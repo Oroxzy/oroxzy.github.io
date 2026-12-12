@@ -25,7 +25,8 @@ const decodeHtml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').
 const decode = (s) => unhold(decodeHtml(s));
 const clone = (m) => JSON.parse(JSON.stringify(m));
 const layer = (id, side, h, gamma, phi, c = 0) => ({ id, side, h, gamma, phi, c, ME: null });
-const stripWhy = (html) => String(html).replace(/<details class="why">[\s\S]*?<\/details>/g, '');
+// Stufe „Erklärt“: dazu die „Warum?“-Boxen und die Boxen „Begriffe“ (js/terms.js)
+const stripWhy = (html) => String(html).replace(/<details class="why">[\s\S]*?<\/details>/g, '').replace(/<div class="d-terms">[\s\S]*?<\/dl><\/div>/g, '');
 const plainText = (html) => decode(String(html).replace(/<\/?(sub|sup|b|i)>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
 
 const BAD = /NaN|undefined|\$\{|\[object|[-−]0\.0+(?![0-9])|Infinity/;
@@ -276,7 +277,7 @@ function exampleGroup() {
       const ownOv = ownHtml(model, run, ov, 'overview', language);
       const ownEx = ownHtml(model, run, ex2, 'exam', language);
       const ownExpl = ownHtml(model, run, expl, 'explain', language);
-      checks.push(check(stripWhy(ownExpl) === ownEx, `${ex.id} · ${language}: Erklärt = Prüfung + „Warum?“-Boxen`));
+      checks.push(check(stripWhy(ownExpl) === ownEx, `${ex.id} · ${language}: Erklärt = Prüfung + „Warum?“-Boxen und Begriffe`));
       checks.push(check(!/class="why"/.test(ownEx) && /class="why"/.test(ownExpl), `${ex.id} · ${language}: „Warum?“-Boxen nur bei Erklärt`));
       const eqCount = (h) => (h.match(/class="sol-eq"/g) || []).length;
       checks.push(check(eqCount(ownOv) < eqCount(ownEx), `${ex.id} · ${language}: Übersicht kürzer als Prüfung (${eqCount(ownOv)} < ${eqCount(ownEx)} Formelzeilen)`));

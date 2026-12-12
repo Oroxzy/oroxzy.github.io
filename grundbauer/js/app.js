@@ -23,6 +23,8 @@ import { enhanceSteps } from '../shared/step-list.js';
 import { beforeRender, afterRender, forgetSteps } from './solution-ui.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
+import { initTermTips } from '../shared/term-tips.js';
+import { termsFor } from './terms.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
@@ -4263,8 +4265,19 @@ function renderFootingSolution(box, last, finish) {
   showSolutionHtml(box, html, mode, finish);
 }
 
+// Liste der Begriffe für die Erklärung beim Überfahren: die des Bereichs (Erddruck, Spundwand, Stützmauer, Böschung,
+// Fundament); neu nur, wenn der Bereich wechselt
+let termList = null;
+function syncTermTips() {
+  const list = termsFor(state.model.mode);
+  if (list === termList) return;
+  termList = list;
+  initTermTips({ terms: list });
+}
+
 // fertiges HTML des Lösungswegs einsetzen: offene Schritte behalten, Schritte und Skizzen-Knöpfe beleben
 function showSolutionHtml(box, html, mode, finish) {
+  syncTermTips();
   const open = [...box.querySelectorAll('details[open] > summary')].map((s) => s.textContent);
   setHtml(box, html);
   box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
@@ -5251,6 +5264,9 @@ function init() {
     renderSolutionHint();
     if (state.last) renderSolution();
   });
+  // Stufe „Erklärt“: Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js) mit der Liste des
+  // Bereichs (js/terms.js; α ist beim Erddruck ein Winkel, bei der Spundwand ein Beiwert) – showSolutionHtml wechselt sie
+  syncTermTips();
   // Schrift-Zoom ist CSS zoom auf <html> und rechnet auch vh mit (bei 90 % endete die Eingabespalte ein Zehntel über
   // dem Fensterrand, bei 125 % ragte sie darunter hinaus): --gb-zoom gleicht das in css/grundbauer.css aus
   initZoom($('zoomControl'), (z) => {

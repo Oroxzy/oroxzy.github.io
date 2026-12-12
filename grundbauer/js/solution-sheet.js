@@ -319,6 +319,18 @@ function heightStep(ctx, sheet) {
       `The coefficients from chapter 8 apply to p = 10 kN/m²: no conversion, the fictitious height equals the wall height.`,
     ));
     body += sk('Hf', res(finalTex(ctx, `H' = H`, '', sheet.Hfict, 'm')));
+    // Stufe „Erklärt“: Erklärsatz und „Warum?“ auch ohne Umrechnung (Übersicht und Prüfung bleiben, wie sie sind)
+    if (ctx.explain) {
+      body += note(tx(
+        'Die fiktive Höhe H′ fasst Wandhöhe und Auflast zu einer Höhe zusammen. Mit ihr liest man die Tabelle Kap. 8.',
+        'The fictitious height H′ combines the wall height and the surcharge into one height. The table in chapter 8 is read with it.',
+      ));
+      body += why(tx('Warum ist H′ = H?', 'Why is H′ = H?'), [
+        tx(`Die Tabelle Kap. 8 ist schon für die übliche Auflast von 10 kN/m² gerechnet. Hier ist die Auflast genau so gross: Es gibt nichts umzurechnen, H′ ist die Wandhöhe H.`,
+          `The table in chapter 8 is already calculated for the usual surcharge of 10 kN/m². Here the surcharge is exactly that large: there is nothing to convert, H′ is the wall height H.`),
+        tx('Bei einer anderen Auflast p würde H′ = H − 0.5 m + p/γ.', 'With a different surcharge p, H′ would be H − 0.5 m + p/γ.'),
+      ]);
+    }
     addStep(ctx, L('Fiktive Höhe', 'Fictitious height'), body);
     sketchLast(ctx, 'sheetHeight', skData(ctx, sheet));
     return;
@@ -658,6 +670,12 @@ function hydraulicSteps(ctx, sheet) {
       body += tagLine(L('Nachweis entfällt', 'Check not needed'), L('Grundwasserspiegel auf oder unter der Sohle', 'groundwater level at or below the excavation base'));
     } else {
       body += tagLine(L('Nachweis entfällt', 'Check not needed'), L('kein Grundwasser', 'no groundwater'));
+    }
+    if (ctx.explain) {
+      body += why(tx('Warum entfällt der Nachweis?', 'Why is the check not needed?'), [
+        tx('Wasser strömt nur unter der Wand durch, wenn es hinter der Wand höher steht als in der Baugrube. Liegt der Grundwasserspiegel auf oder unter der Sohle (oder gibt es keines), drückt von unten nichts gegen den Boden vor der Wand.',
+          'Water only flows below the wall if it stands higher behind the wall than in the excavation. If the groundwater level is at or below the excavation base (or there is none), nothing pushes from below against the soil in front of the wall.'),
+      ]);
     }
     addStep(ctx, title, body);
     return;

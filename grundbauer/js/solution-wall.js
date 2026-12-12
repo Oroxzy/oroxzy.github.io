@@ -542,6 +542,14 @@ function bodyStep(ctx, wall, which, sym) {
     `y_${S} braucht es nur für die Lage des Schwerpunkts in der Skizze; in die Nachweise geht x_${S} ein.`,
     `y_${S} is only needed for the position of the centroid in the sketch; the checks use x_${S}.`,
   ));
+  if (ctx.explain && isKey) {
+    html += why(tx('Wozu die Schubnocke?', 'What is the shear key for?'), [
+      tx('Die Nocke ragt unter der Sohle in den Boden. Will die Mauer gleiten, muss sie den Boden vor der Nocke mitschieben: Die Gleitfuge liegt tiefer, und davor hält mehr Erdwiderstand.',
+        'The key reaches below the base into the soil. If the wall wants to slide, it has to push the soil in front of the key along: the sliding joint lies deeper, and more passive resistance holds in front of it.'),
+      tx('Für ein Rechteck ist A = b_N · t_N, der Schwerpunkt liegt in der Mitte. Das Gewicht der Nocke zählt zum Eigengewicht der Mauer.',
+        'For a rectangle A = b_N · t_N, the centroid lies in the middle. The weight of the key counts towards the self-weight of the wall.'),
+    ]);
+  }
   if (ctx.explain && !isKey) {
     html += why(tx('Warum Teilflächen?', 'Why split into parts?'), [
       tx('Für Rechteck und Dreieck kennt man den Schwerpunkt: Rechteck in der Mitte, Dreieck auf einem Drittel der Höhe bzw. Breite von der langen Seite aus. Der Schwerpunkt der ganzen Fläche ist Σ(A·x)/ΣA.',

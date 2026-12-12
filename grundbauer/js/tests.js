@@ -24,6 +24,7 @@ const MODULES = [
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
   './tests-suggest.js', // Lösungsvorschläge: Böschung flacher / Grundwasser tiefer, Fundament breiter, Abschnitte der Karten
   './tests-photo.js', // Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js), Hinweise DE/EN
+  './tests-terms.js', // Stufe „Erklärt“: Box „Begriffe“ je Schritt und Erklärung beim Überfahren (terms.js, shared/term-tips.js)
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

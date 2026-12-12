@@ -38,6 +38,7 @@ import { footingInput } from './footing.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { eq, res, note, given, why, underlined, unit, relation, checkMark, ratioText, percentText } from '../shared/steps.js';
 import { tx, hold, plainNum, factorText, stepText, solutionContext, addStep, finish } from './solution-sheet.js';
+import { withTerms, termsFor } from './terms.js';
 
 // Abschnitte des Lösungswegs (Schlüssel in solution-parts.js)
 export const FOOTING_PARTS = ['footGeo', 'footPressure', 'footN', 'footFactors', 'footSigma', 'footProof', 'footSettle'];
@@ -1147,7 +1148,14 @@ function roundingLine(d) {
 
 // ---------- Einstieg ----------
 
+// Stufe „Erklärt“: dazu je Schritt die Box „Begriffe“ (js/terms.js) – „Übersicht“ und „Prüfung“ bleiben, wie sie sind
 export function footingSolution(model, ft, opts = {}) {
+  const out = footingSolutionSteps(model, ft, opts);
+  if (!opts || opts.mode !== 'explain' || !out || typeof out.html !== 'string') return out;
+  return { ...out, html: withTerms(out.html, termsFor('footing')) };
+}
+
+function footingSolutionSteps(model, ft, opts = {}) {
   const ctx = solutionContext(opts && typeof opts === 'object' ? opts : {});
   ctx.model = model;
   ctx.f = formats(ctx);

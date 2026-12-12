@@ -1,0 +1,208 @@
+// Tests der Begriffe im Lösungsweg (js/terms.js): Box „Begriffe“ je Schritt und Erklärung beim Überfahren und Antippen
+// der Formelzeichen (shared/term-tips.js), beides nur in der Stufe „Erklärt“.
+// Ohne Browser gibt es kein KaTeX und damit keine Annotationen, aus denen die Box die Zeichen liest: Die Lösungswege
+// laufen hier mit einem Ersatz, der nur die Annotation schreibt (fakeKatex). Im Browser (tests.html) prüft
+// termTipChecks zusätzlich das Markieren im DOM mit echtem KaTeX (window.katexForTests).
+import { GRUND_TERMS, termsFor, liftTex } from './terms.js';
+import { termTipChecks, appTermsBoxCheck } from '../shared/tests-term-tips.js';
+import { termForKey } from '../shared/term-tips.js';
+import { texTerms } from '../shared/design-terms.js';
+import { EXAMPLES } from './examples.js';
+import { compute, exampleModel } from './app.js';
+import { renderSolution } from './solution.js';
+import { slopeSolution } from './solution-slope.js';
+import { footingSolution } from './solution-footing.js';
+import * as earth from './earth-pressure.js';
+import * as sheet from './sheet-pile.js';
+import * as wall from './retaining-wall.js';
+import * as slope from './slope.js';
+import * as footing from './footing.js';
+import { setLanguage, lang } from './i18n.js';
+
+const MODULES = { earth, sheet, wall, slope, footing };
+const AREAS = ['earth', 'sheet', 'wall', 'slope', 'footing'];
+const check = (ok, text) => ({ ok: Boolean(ok), text });
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const decode = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+const plain = (html) => decode(String(html).replace(/<[^>]+>/g, ''));
+
+// Lösungsweg mit einem KaTeX-Ersatz, der nur die Annotation (den TeX-Quelltext) schreibt; danach wie vorher
+function withFakeKatex(fn) {
+  const hadWindow = typeof window !== 'undefined';
+  if (!hadWindow) globalThis.window = {};
+  const before = window.katex;
+  window.katex = { renderToString: (source) => `<span class="katex"><annotation encoding="application/x-tex">${esc(source)}</annotation></span>` };
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete window.katex;
+    else window.katex = before;
+    if (!hadWindow) delete globalThis.window;
+  }
+}
+
+function solutionOf(model, mode) {
+  const run = compute(model, MODULES);
+  const opts = { mode, decimals: 2, start: 1, sketch: false };
+  if (model.mode === 'slope') return slopeSolution(model, run.slope, opts).html;
+  if (model.mode === 'footing') return footingSolution(model, run.footing, opts).html;
+  return renderSolution(model, run.ep, { sheetPile: run.sheet, wall: run.wall }, { mode, decimals: 2, sketch: false });
+}
+
+const sectionsOf = (html) => [...String(html).matchAll(/<section class="sol-step">[\s\S]*?<\/section>/g)].map((m) => m[0]);
+const boxesOf = (html) => [...String(html).matchAll(/<div class="d-terms">[\s\S]*?<\/dl><\/div>/g)].map((m) => m[0]);
+const dtsOf = (html) => [...String(html).matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1]);
+
+// Formelzeichen einer Formel als Schlüssel wie in der gerenderten Formel (K_{\text{ah1}} → K_ah1, \gamma_w → γ_w,
+// \varphi → φ); Zeichen in einem Index (m_{\alpha,i}, \gamma_\gamma) zählen nicht für sich
+const GREEK = { varphi: 'φ', gamma: 'γ', alpha: 'α', beta: 'β', delta: 'δ', theta: 'θ', sigma: 'σ', eta: 'η', psi: 'ψ', Pi: 'Π', infty: '∞', min: 'min', max: 'max' };
+const subText = (s) => s.replace(/\\text\{([^}]*)\}/g, '$1').replace(/\\,/g, '').replace(/\\([A-Za-z]+)/g, (all, name) => GREEK[name] ?? '').replace(/[{} ]/g, '').replace(/-/g, '−');
+function formulaKeys(tex) {
+  const keys = [];
+  const source = tex.replace(/\\mathord\{/g, '{').replace(/\\text\{\([^)]*\)\}/g, '');
+  for (const m of source.matchAll(/(?<!_|_\{|,)(\\[a-zA-Z]+|(?<![A-Za-z\\])[A-Za-z])(?:'|\^\{?\*\}?)?_(\{(?:[^{}]|\{[^{}]*\})*\}|\\?[A-Za-z0-9]+)/g)) {
+    const base = m[1].startsWith('\\') ? GREEK[m[1].slice(1)] : m[1];
+    if (base && base !== 'min' && base !== 'max') keys.push(`${base}_${subText(m[2])}`);
+  }
+  for (const m of source.matchAll(/(?<!_|_\{|,)\\(varphi|gamma|alpha|beta|delta|theta|sigma|eta|psi)(?![a-zA-Z_])/g)) keys.push(GREEK[m[1]]);
+  return keys;
+}
+
+// Ein Beispiel je Bereich (Ruhedruck gehört zum Erddruck)
+const SAMPLES = ['start', 'ruhedruck', 'spundwand-anker', 'stuetzmauer-sohle-nocke', 'boeschung-weiche-schicht', 'fundament-einzel-ausmitte'];
+
+function listChecks() {
+  const checks = [];
+  const bad = GRUND_TERMS.filter((term) => !(term.re instanceof RegExp) || !term.sym || !term.text || !term.text.de || !term.text.en || term.text.de === term.text.en
+    || (term.areas && !term.areas.every((a) => AREAS.includes(a))));
+  checks.push(check(!bad.length, `${GRUND_TERMS.length} Begriffe mit Regel, Zeichen, Text de/en und gültigen Bereichen${bad.length ? ` – falsch: ${bad.map((t) => t.sym).join(' | ')}` : ''}`));
+  const germanEn = GRUND_TERMS.filter((term) => /[äöüÄÖÜß]|\b(der|die|das|und|ist|nicht|mit|Boden|Wand)\b/.test(plain(term.text.en)));
+  checks.push(check(!germanEn.length, `englische Texte ohne deutsche Wörter${germanEn.length ? ` – ${germanEn.map((t) => t.sym).join(' | ')}` : ''}`));
+  // Mehrdeutige Zeichen: je Bereich die passende Erklärung
+  const alpha = (area) => termForKey('α', termsFor(area));
+  checks.push(check(/Wand/.test(alpha('earth').text.de) && /Tabelle Kap\. 8/.test(alpha('sheet').text.de) && alpha('wall') === alpha('earth'),
+    'α: beim Erddruck und bei der Stützmauer die Wandneigung, bei der Spundwand ein Beiwert aus Kap. 8'));
+  const A = (area) => termForKey('A', termsFor(area));
+  checks.push(check(/Ankerkraft/.test(A('sheet').text.de) && /Betonfläche/.test(A('wall').text.de) && /Antrieb/.test(termForKey('A_25', termsFor('slope')).text.de),
+    'A: Ankerkraft (Spundwand), Betonfläche (Stützmauer), A_i Antrieb der Lamelle (Böschung)'));
+  const T = (area) => termForKey('T', termsFor(area));
+  checks.push(check(/Einbindetiefe/.test(T('earth').text.de) && /treibt/.test(T('slope').text.de), 'T: Einbindetiefe (Erddruck, Spundwand, Stützmauer), treibende Kraft (Böschung)'));
+  checks.push(check(termForKey('K_ah2,min', termsFor('earth')) === termForKey('K_ah', termsFor('earth')) && termForKey('K_ph1', termsFor('wall')).sym === 'K<sub>ph</sub>'
+    && termForKey('e_ah2,obennetto', termsFor('earth')).sym === 'e<sub>ah</sub>' && termForKey('W_erf,S240', termsFor('sheet')).sym === 'W<sub>erf</sub>',
+  'Zeichen mit Index in \\text{…}: K_ah2,min, K_ph1, e_ah2,oben mit „netto“, W_erf,S240 finden ihren Begriff'));
+  return { title: 'Erklärt: Liste der Begriffe (js/terms.js)', checks };
+}
+
+function boxChecks() {
+  const checks = [];
+  const before = lang();
+  setLanguage('de');
+  try {
+    const cases = [
+      ['earth', String.raw`K_{\text{ah1}} = \tan^{2}\left(45^{\circ} - \dfrac{\varphi}{2}\right) = 0.406`, ['K<sub>ah</sub>', 'φ']],
+      ['earth', String.raw`e_{\text{ah1,unten}} = K_{\text{ah1}} \cdot \sigma_{\text{v,unten}} = 0.403 \cdot 115.00 = 46.35\,\text{kN/m}^{2}`, ['e<sub>ah</sub>', 'K<sub>ah</sub>', 'σ<sub>v</sub>']],
+      ['earth', String.raw`\delta = \dfrac{2}{3} \cdot \varphi,\quad \alpha = 0^{\circ}`, ['δ', 'φ', 'α']],
+      ['sheet', String.raw`L_{\text{erf}} = \gamma_G \cdot \alpha \cdot H' = 1.0 \cdot 1.81 \cdot 6.00 = 10.86\,\text{m}`, ['L<sub>erf</sub>', 'γ<sub>G</sub>', 'α, β, δ', 'H, H′']],
+      ['wall', String.raw`F_K = \dfrac{M_{\text{stb},d}}{M_{\text{dst},d}} = 5.52`, ['F<sub>K</sub>', 'M<sub>stb</sub>', 'M<sub>dst</sub>']],
+      ['slope', String.raw`Z_i = c_i \cdot b_i + W_i \cdot \tan\varphi_i,\qquad A_i = W_i \cdot \sin\alpha_i`, ['Z<sub>i</sub>', 'c<sub>i</sub>, φ<sub>i</sub>', 'W<sub>i</sub>, b<sub>i</sub>, α<sub>i</sub>', 'A<sub>i</sub>']],
+      // N_q und N_\gamma sind keine Auflast q und keine Wichte γ; \text{kN/m} ist keine Länge m
+      ['footing', String.raw`N_\gamma = 1.8 \cdot (N_q - 1) \cdot \tan\varphi_d = 18.86`, ['N<sub>q</sub>, N<sub>c</sub>, N<sub>γ</sub>', 'φ<sub>k</sub>, φ<sub>d</sub>']],
+      ['footing', String.raw`V_k = V_{G,k} + V_{Q,k} = 360\,\text{kN/m}`, ['V<sub>k</sub>, V<sub>G,k</sub>, V<sub>Q,k</sub>']],
+    ];
+    for (const [area, tex, expected] of cases) {
+      const result = appTermsBoxCheck(termsFor(area), liftTex(tex), expected);
+      checks.push({ ...result, text: `${area}: ${result.text}` });
+    }
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Erklärt: Box „Begriffe“ je Bereich', checks };
+}
+
+function solutionChecks() {
+  const checks = [];
+  const before = lang();
+  try {
+    for (const language of ['de', 'en']) {
+      setLanguage(language);
+      for (const id of SAMPLES) {
+        const example = EXAMPLES.find((e) => e.id === id);
+        if (!example) {
+          checks.push(check(false, `Beispiel ${id} fehlt`));
+          continue;
+        }
+        const model = exampleModel(example);
+        const html = withFakeKatex(() => Object.fromEntries(['overview', 'exam', 'explain'].map((mode) => [mode, solutionOf(model, mode)])));
+        const tag = `${id} · ${language}`;
+        checks.push(check(!html.overview.includes('d-terms') && !html.exam.includes('d-terms'), `${tag}: „Übersicht“ und „Prüfung“ ohne Box „Begriffe“`));
+        const boxes = boxesOf(html.explain);
+        const dts = dtsOf(html.explain);
+        checks.push(check(boxes.length >= 3 && dts.length === new Set(dts).size, `${tag}: „Erklärt“ mit ${boxes.length} Boxen „Begriffe“, jeder Begriff nur einmal (${dts.length})`));
+        const misplaced = sectionsOf(html.explain).filter((s) => s.includes('d-terms') && s.includes('<details class="why"') && s.indexOf('d-terms') > s.indexOf('<details class="why"'));
+        checks.push(check(!misplaced.length, `${tag}: Box „Begriffe“ steht vor der „Warum?“-Box`));
+        if (language === 'en') {
+          const text = plain(boxes.join(' '));
+          const hit = text.match(/[äöüÄÖÜß]|\b(der|die|das|und|ist|Begriffe)\b/);
+          checks.push(check(!hit, `${tag}: Begriffe ohne deutsche Wörter${hit ? ` („${hit[0]}“)` : ''}`));
+        }
+      }
+    }
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Erklärt: Box „Begriffe“ in den Lösungswegen, nur in „Erklärt“', checks };
+}
+
+// Jedes Formelzeichen in den Lösungswegen aller Beispiele hat eine Erklärung: Die Regel des Begriffs findet ihn im
+// TeX der Formel (wie term-tips.js, ohne Inhalt von \text{…}), und sein Schlüssel passt zum Zeichen
+function coverageChecks() {
+  const checks = [];
+  const before = lang();
+  try {
+    for (const language of ['de', 'en']) {
+      setLanguage(language);
+      const missing = new Set();
+      let count = 0;
+      for (const example of EXAMPLES) {
+        const model = exampleModel(example);
+        const list = termsFor(model.mode);
+        const html = withFakeKatex(() => solutionOf(model, 'explain'));
+        for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
+          const tex = decode(m[1]);
+          const found = texTerms(tex, list);
+          for (const key of formulaKeys(tex)) {
+            count++;
+            if (!termForKey(key, found)) missing.add(`${model.mode}: ${key}`);
+          }
+        }
+      }
+      checks.push(check(count > 1000 && !missing.size, `${language}: ${count} Formelzeichen in allen Beispielen haben eine Erklärung${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
+    }
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Erklärt: Formelzeichen aller Beispiele erklärt', checks };
+}
+
+function tipChecks() {
+  const checks = [];
+  const before = lang();
+  setLanguage('de');
+  try {
+    // Im Browser mit echtem KaTeX: Erddruck und Spundwand (α ist dort ein Beiwert), sonst nur die Zuordnung
+    const samples = {
+      earth: { tex: String.raw`e_{\text{ah1,oben}} = K_{\text{ah1}} \cdot \sigma_{\text{v,oben}} = 0.403 \cdot 10.00`, html: 'mit K<sub>ah</sub> und γ<sub>w</sub>', expect: ['e ah1,oben', 'K ah1', 'σ v,oben', 'K ah', 'γ w'] },
+      sheet: { tex: String.raw`L_{\text{erf}} = \gamma_G \cdot \alpha \cdot H'`, html: 'mit M<sub>max</sub>', expect: ['L erf', 'γ G', 'α', 'H', 'M max'] },
+    };
+    for (const area of AREAS) {
+      for (const item of termTipChecks({ terms: termsFor(area), sample: samples[area] || null })) checks.push({ ...item, text: `${area}: ${item.text}` });
+    }
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Erklärt: Begriffe und Erklärung beim Überfahren', checks };
+}
+
+export function testGroups() {
+  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks()];
+}

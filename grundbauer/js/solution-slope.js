@@ -49,6 +49,7 @@ import { verdictTexts } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { eq, res, tex, note, given, why, underlined, unit, relation, checkMark } from '../shared/steps.js';
 import { tx, hold, plainNum, factorText, solutionContext, addStep, finish, stepText } from './solution-sheet.js';
+import { withTerms, termsFor } from './terms.js';
 
 // Abschnitte des Lösungswegs (Schlüssel in solution-parts.js)
 export const SLOPE_PARTS = ['slopeGeo', 'slopeInf', 'slopeWedge', 'slopeCircle', 'slopeProof'];
@@ -420,6 +421,14 @@ function soilStep(ctx, sl, model) {
   }
   const count = layers.length;
   body += tagLine(L(`${count} ${count === 1 ? 'Schicht' : 'Schichten'}`, `${count} ${count === 1 ? 'layer' : 'layers'}`), what);
+  if (ctx.explain && !w) {
+    body += why(tx('Was zählt vom Boden?', 'What counts about the soil?'), [
+      tx('Je Schicht zählen drei Werte: Die Wichte γ macht den Gleitkörper schwer und treibt ihn an, Reibung (φ) und Kohäsion (c) halten ihn fest.',
+        'Three values count per layer: the unit weight γ makes the sliding body heavy and drives it, friction (φ) and cohesion (c) hold it.'),
+      tx('Ohne Grundwasser gibt es an der Gleitfläche keinen Porenwasserdruck: Die ganze Normalkraft erzeugt Reibung.',
+        'Without groundwater there is no pore water pressure on the slip surface: the whole normal force produces friction.'),
+    ]);
+  }
   if (ctx.explain && w) {
     body += why(tx('Warum zieht man den Wasserdruck ab?', 'Why is the water pressure subtracted?'), [
       tx('Der Porenwasserdruck drückt die Körner an der Gleitfläche auseinander. Reibung entsteht nur aus dem Teil der Normalkraft, den die Körner tragen: (W − U) · tan φ statt W · tan φ.',
@@ -1973,7 +1982,14 @@ function roundingLine(d) {
 
 // ---------- Einstieg ----------
 
+// Stufe „Erklärt“: dazu je Schritt die Box „Begriffe“ (js/terms.js) – „Übersicht“ und „Prüfung“ bleiben, wie sie sind
 export function slopeSolution(model, sl, opts = {}) {
+  const out = slopeSolutionSteps(model, sl, opts);
+  if (!opts || opts.mode !== 'explain' || !out || typeof out.html !== 'string') return out;
+  return { ...out, html: withTerms(out.html, termsFor('slope')) };
+}
+
+function slopeSolutionSteps(model, sl, opts = {}) {
   const ctx = solutionContext(opts && typeof opts === 'object' ? opts : {});
   ctx.model = model;
   // Bemessungswerte nach SIA 267 nur, wenn das Ergebnis sie trägt (sl.design); sonst alles wie bisher

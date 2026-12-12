@@ -37,6 +37,7 @@ import { partHead } from './solution-parts.js';
 import { wallSolution } from './solution-wall.js';
 import { verdictTexts } from './verdict.js';
 import { sketchOptions, withSketch } from './solution-sketch.js';
+import { withTerms, termsFor } from './terms.js';
 
 export const SOLUTION_MODES = ['overview', 'exam', 'explain'];
 
@@ -1128,7 +1129,15 @@ export function roundingNote(d) {
 // Knöpfe „Skizze“ (app.js nach dem Aufbau)
 export { bindSketches } from './solution-sketch.js';
 
+// Stufe „Erklärt“: dazu je Schritt die Box „Begriffe“ (js/terms.js) – „Übersicht“ und „Prüfung“ bleiben, wie sie sind
 export function renderSolution(model, ep, extra = {}, opts = {}) {
+  const html = solutionHtml(model, ep, extra, opts);
+  if (!opts || opts.mode !== 'explain' || !html) return html;
+  const area = ep && MODES_OF_EP.includes(ep.mode) ? ep.mode : model && model.mode;
+  return withTerms(html, termsFor(area));
+}
+
+function solutionHtml(model, ep, extra, opts) {
   if (!model || !ep || typeof ep !== 'object') return '';
   const options = opts && typeof opts === 'object' ? opts : {};
   const more = extra && typeof extra === 'object' ? extra : {};
