@@ -7,6 +7,7 @@ const MODULES = [
   './tests-ritter.js', // Ritterschnitt
   './tests-cremona.js', // Krafteck und Cremonaplan
   './tests-figure.js', // Skizze (SVG)
+  './tests-style.js', // Zeichenstile (Einfach, Schraffur, Lehrbuch, Sepia, Tusche)
   './tests-solution.js', // Lösungsweg (Gliederung, Rundung, DE/EN)
   './tests-messages.js', // Meldungen zweisprachig
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)

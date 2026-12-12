@@ -15,6 +15,7 @@ import {
   modelKey, reactsX, reactsZ, LIMITS, SIDES, inputIssues, texLabel, groupTex,
 } from './model.js';
 import { barColor, barColorDark, barColorRules } from './colors.js';
+import { SKETCH_STYLES, DEFAULT_SKETCH_STYLE, sketchTheme } from './sketch-style.js';
 import { step, eq, res, underlined, unit } from '../shared/steps.js';
 import { solveTruss } from './truss-core.js';
 import { EXAMPLES } from './examples.js';
@@ -195,6 +196,19 @@ export const UI_TEXTS = {
   hlNone: ['ohne', 'none'],
   dimRest: ['Rest abblenden', 'Fade the rest'],
   dimRestTip: ['Nicht gewählte Elemente treten zurück, solange etwas ausgewählt ist', 'Unselected elements fade while something is selected'],
+  style: ['Stil', 'Style'],
+  styleTip: ['Zeichenstil der Skizzen: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für Kräfteplan, Druck und Bild)', 'Drawing style of the sketches: simple, hatched, textbook, sepia or ink (also applies to the force diagram, print and image)'],
+  styleGroup: ['Stil der Skizze', 'Sketch style'],
+  styleSimple: ['Einfach', 'Simple'],
+  styleSimpleHint: ['farbige Stäbe, Wertschilder', 'coloured bars, value tags'],
+  styleHatch: ['Schraffur', 'Hatching'],
+  styleHatchHint: ['farbig, Druckstäbe als schraffiertes Band', 'colour, compression bars as hatched bands'],
+  styleBook: ['Lehrbuch', 'Textbook'],
+  styleBookHint: ['schwarzweiss, Serifenschrift', 'black and white, serif'],
+  styleSepia: ['Sepia', 'Sepia'],
+  styleSepiaHint: ['getöntes Papier, braune Tinte', 'tinted paper, brown ink'],
+  styleAccent: ['Tusche', 'Ink'],
+  styleAccentHint: ['Tragwerk schwarz, Kräfte farbig', 'structure in ink, forces in colour'],
   exportImage: ['Bild speichern', 'Save image'],
   exportTip: ['Skizze als Bild speichern (für Berichte und Abgaben)', 'Save the sketch as an image (for reports and assignments)'],
   exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
@@ -875,7 +889,7 @@ const state = {
   decimals: 2,
   view: {
     roman: false, nullCheck: true, grid: true, gridStep: 0.5, snap: true, snapPoints: true,
-    values: true, names: true, lengths: false, dims: true, coords: false, highlight: 'frame', dim: true, colorBy: 'sign', table: 'columns', pivot: 'A', method: 'joints',
+    values: true, names: true, lengths: false, dims: true, coords: false, highlight: 'frame', dim: true, colorBy: 'sign', style: DEFAULT_SKETCH_STYLE, table: 'columns', pivot: 'A', method: 'joints',
   },
   toolOptions: { supportKind: 'auto', supportSide: 'unten', loadF: 10 },
   tool: 'select',
@@ -1003,6 +1017,8 @@ export function restoreView(stored, d) {
     values: bool(v.values, d.values), names: bool(v.names, d.names), lengths: bool(v.lengths, d.lengths), dims: bool(v.dims, d.dims),
     coords: bool(v.coords, d.coords), highlight: HIGHLIGHTS.includes(v.highlight) ? v.highlight : d.highlight, dim: bool(v.dim, d.dim),
     colorBy: v.colorBy === 'bar' ? 'bar' : 'sign', table: v.table === 'rows' ? 'rows' : 'columns',
+    // Zeichenstil der Skizzen (js/sketch-style.js); unbekannt → Vorgabe
+    style: SKETCH_STYLES.includes(v.style) ? v.style : (d && SKETCH_STYLES.includes(d.style) ? d.style : DEFAULT_SKETCH_STYLE),
     pivot: typeof v.pivot === 'string' && /^[A-Z]\d*$/.test(v.pivot) ? v.pivot : 'A',
     method: normalizeMethod(v.method),
   };
@@ -1555,6 +1571,7 @@ function figureView(lockFrame = null) {
     showGrid: v.grid && !printing,
     gridStep: v.gridStep,
     colorBy: v.colorBy,
+    style: v.style,
     cut,
     mechanismNodes: mechanismNodes(),
     issues: result ? result.issues : [],
@@ -1841,7 +1858,7 @@ function renderPolygon() {
   }
   const clockwise = p.sense === 'cw';
   // im Druck niedriger (Krafteck 300 px, Cremonaplan 380 px statt bis 480/560 px), damit es mit dem Lösungsweg auf eine Seite passt
-  const opts = { width: printing ? PRINT_WIDTH : polygonWidth(), decimals: state.decimals, roman: state.view.roman, colorBy: state.view.colorBy, readOff: !!p.readOff, clockwise };
+  const opts = { width: printing ? PRINT_WIDTH : polygonWidth(), decimals: state.decimals, roman: state.view.roman, colorBy: state.view.colorBy, style: state.view.style, readOff: !!p.readOff, clockwise };
   if (printing) opts.maxHeight = p.mode === 'node' ? PRINT_POLYGON_H : PRINT_CREMONA_H;
   try {
     if (p.mode === 'node') {
@@ -3120,7 +3137,8 @@ async function saveImage(format) {
       // Cursor-, Hervorhebungs- und Trefferebenen entfernt shared/export-image.js; Fachwerkers eigene Einblendungen hier
       svg.querySelectorAll('.fw-overlay').forEach((el) => el.remove());
       // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
-      svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+      // „Lehrbuch“ und „Sepia“ behalten ihre Serifenschrift
+    svg.style.fontFamily = sketchTheme(state.view.style).imageFont;
       return [svg];
     }, state.model.title, fileBaseName(state.model.title), { restore });
     toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
@@ -3416,6 +3434,8 @@ function syncViewControls() {
   $('gridSelect').value = String(v.gridStep);
   $('highlightSelect').value = v.highlight;
   $('colorSelect').value = v.colorBy;
+  const styleMenu = $('styleMenu');
+  if (styleMenu) styleMenu.querySelectorAll('input[name="figureStyle"]').forEach((input) => { input.checked = input.value === v.style; });
 }
 
 const VIEW_CHECKS = {
@@ -3442,7 +3462,17 @@ function onViewChange(event) {
     } else scheduleFigure();
     return;
   }
-  if (target.id === 'gridSelect') {
+  if (target.name === 'figureStyle') {
+    // Zeichenstil: Skizze und Kräfteplan neu, Rechnung und Lösungsweg bleiben
+    state.view.style = SKETCH_STYLES.includes(target.value) ? target.value : DEFAULT_SKETCH_STYLE;
+    syncViewControls();
+    storeModel();
+    $('figure').__html = null;
+    if (state.last) {
+      drawFigure();
+      renderPolygon();
+    }
+  } else if (target.id === 'gridSelect') {
     state.view.gridStep = Number(target.value);
     storeModel();
     scheduleFigure();
@@ -3776,8 +3806,8 @@ function init() {
   });
   document.querySelector('#figureCard .figure-tools').addEventListener('change', onViewChange);
 
-  // Menüs „Ansicht“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
-  for (const menu of [$('viewMenu'), $('exportMenu')]) {
+  // Menüs „Ansicht“, „Stil“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
+  for (const menu of [$('viewMenu'), $('styleMenu'), $('exportMenu')]) {
     document.addEventListener('pointerdown', (event) => {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
     });
@@ -3797,6 +3827,21 @@ function init() {
       if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
     });
   }
+  // Stil mit der Maus gewählt: Menü schliessen (mit den Pfeiltasten bleibt es offen, bis Esc oder Enter)
+  let styleByPointer = false;
+  $('styleMenu').addEventListener('pointerdown', () => { styleByPointer = true; });
+  $('styleMenu').addEventListener('keydown', (event) => {
+    styleByPointer = false;
+    if (event.key === 'Enter' && event.target.name === 'figureStyle') {
+      $('styleMenu').open = false;
+      $('styleMenu').querySelector('summary').focus({ preventScroll: true });
+    }
+  });
+  $('styleMenu').addEventListener('change', (event) => {
+    if (event.target.name !== 'figureStyle' || !styleByPointer) return;
+    styleByPointer = false;
+    $('styleMenu').open = false;
+  });
   $('exportMenu').addEventListener('click', (event) => {
     const button = event.target.closest('[data-export]');
     if (!button) return;

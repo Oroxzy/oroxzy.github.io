@@ -22,6 +22,7 @@ import { L } from './i18n.js';
 import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
 import { label as fmt, grouped, escapeHtml } from '../shared/format.js';
 import { groupText } from './model.js';
+import { sketchTheme, SKETCH_STYLES } from './sketch-style.js';
 
 export const PX_PER_CM = 96 / 2.54;
 // Unter dieser Breite (px) gilt die Zeichnung als schmal (Handy)
@@ -48,7 +49,28 @@ const STYLE = '<style>'
   + '--ff-hilfe:#a3b0c2;--ff-halo:var(--card,#171d26);--ff-node:var(--card,#171d26);--ff-hi:rgba(148,163,184,0.16)}'
   + 'html[data-theme="dark"] .ff-fig:not(.print) .ff-bar{color:var(--ff-cd)}'
   + 'html[data-theme="dark"] .ff-fig:not(.print) :is(.ff-zug,.ff-druck) text{fill:currentColor}}'
+  + paperCss()
   + '</style>';
+
+// Zeichenstile (js/sketch-style.js, opts.style): Die Papierstile setzen die Farbvariablen auf ihre Tinte und bleiben
+// im dunklen Farbschema hell (höhere Spezifität als die dunklen Regeln oben und in shared/app.css). „Schraffur“ hat
+// die Farben von „Einfach“ und nur andere Linienstärken.
+function paperCss() {
+  let css = '';
+  for (const key of SKETCH_STYLES) {
+    const T = sketchTheme(key);
+    if (!T.paper) continue;
+    const p = T.pal;
+    const root = `html:root .ff-fig.ff-paper.ff-style-${key}`;
+    css += `${root}{--ff-ink:${p.ink};--ff-muted:${p.muted};--ff-zug:${p.tension};--ff-druck:${p.compression};--ff-null:${p.zero};`
+      + `--ff-last:${p.load};--ff-reak:${p.reaction};--ff-plan:${p.planLoad};--ff-halo:${p.paper};--ff-node:${p.paper};`
+      + `--ff-hilfe:${p.muted};--ff-hi:rgba(100,116,139,0.14)}`
+      + `${root} .ff-bar{color:var(--ff-c)}`
+      + `${root} .ff-zug text{fill:${p.tensionInk}}${root} .ff-druck text{fill:${p.compressionInk}}`;
+  }
+  return `${css}html:root .ff-fig.ff-paper .ff-halo{stroke:var(--ff-halo)}html:root .ff-fig.ff-paper :is(.ff-knot,.ff-paper-bg){fill:var(--ff-node)}`;
+}
+let TH = sketchTheme('simple');
 
 // Klasse und Ersatzfarbe je Art
 const CLASS = {
@@ -68,12 +90,16 @@ const stateOf = (state, F, decimals) => (state === 'zero' || fmt(F, decimals) ==
 // Farbgebung einer Zeichnung: paint(Kraft, Inhalt) setzt die Gruppe in der Farbe nach opts.colorBy.
 // Kraft: Vektor aus forcePolygon, Stab oder Kraft aus cremonaPlan (kind 'bar' | 'load' | 'reaction').
 function painter(opts) {
+  TH = sketchTheme(opts.style);
+  const T = TH;
+  // schwarzweiss (Lehrbuch, Sepia): keine Farbe je Stab, Zug/Druck steht in Linienstärke und Text
+  const bw = T.mono && !T.forces;
   const readOff = !!opts.readOff;
   const decimals = readOff ? 0 : (opts.decimals ?? 2);
   const byBar = opts.colorBy === 'bar';
   const kindOf = (it) => (it.kind === 'bar' ? stateOf(it.state, it.F, decimals) : it.kind);
   const paint = (it, inner, attrs = '', extra = '') => {
-    if (byBar && it.kind === 'bar' && Number.isInteger(it.index)) {
+    if (byBar && !bw && it.kind === 'bar' && Number.isInteger(it.index)) {
       const light = barColor(it.index);
       const dark = barColorDark(it.index);
       return `<g class="${extra ? `${extra} ` : ''}ff-bar" color="${light}" style="--ff-c:${light};--ff-cd:${dark}"${attrs}>${inner}</g>`;
@@ -99,7 +125,15 @@ function painter(opts) {
     if (kind === 'compression') return ` ${L('(Druck)', '(compression)')}`;
     return '';
   };
-  return { byBar, decimals, readOff, kindOf, paint, value, relation, stateWord };
+  // Stäbe im Lageplan: in „Tusche“ ist das Tragwerk schwarz (Kräfte bleiben farbig)
+  const paintStructure = (it, inner, attrs = '', extra = '') => (T.mono && T.forces ? group(kindOf(it) === 'zero' ? 'zero' : 'ink', inner, attrs, extra) : paint(it, inner, attrs, extra));
+  // Linienstärke einer Stabkraft: technische Stile zeichnen Druck breit und Zug fein (auch ohne Farbe lesbar)
+  const barWidth = (it, base) => {
+    if (!T.tech) return base;
+    const kind = kindOf(it);
+    return kind === 'compression' ? Math.max(3.4, base * 1.3) : kind === 'tension' ? 1.5 : 1.2;
+  };
+  return { byBar, decimals, readOff, kindOf, paint, value, relation, stateWord, paintStructure, barWidth, T, bw, tech: T.tech, words: byBar || bw };
 }
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -180,7 +214,12 @@ function rich(content, size, names = null) {
       emit(token);
       return;
     }
-    emit(p.base);
+    if (TH.italic) {
+      out += `<tspan font-style="italic"${lowered ? ` dy="${-shift}"` : ''}>${escapeHtml(p.base)}</tspan>`;
+      lowered = false;
+    } else {
+      emit(p.base);
+    }
     out += `<tspan dy="${shift}" font-size="${small}">${escapeHtml(p.sub)}</tspan>`;
     lowered = true;
     emit(m[2]);
@@ -424,7 +463,7 @@ function scaleBar(x, y, kNPerCm, maxWidth) {
 }
 
 // Legende: kurze Linie in der Farbe und Text; bricht um, wenn die Breite nicht reicht. Liefert die Höhe.
-function legend(x, y, kinds, note, maxWidth) {
+function legend(x, y, kinds, note, maxWidth, tech = false) {
   const names = {
     tension: L('Zug', 'Tension'), compression: L('Druck', 'Compression'), zero: L('Nullstab', 'Zero-force bar'),
     load: L('Last', 'Load'), reaction: L('Lagerkraft', 'Support reaction'), external: L('Last / Lagerkraft', 'Load / reaction'),
@@ -442,7 +481,8 @@ function legend(x, y, kinds, note, maxWidth) {
     const t = names[kind];
     const w = 23 + textWidth(t, 11.5);
     fit(w);
-    out += group(kind, line(cx, cy - 4, cx + 18, cy - 4, 3) + textEl(cx + 23, cy, t, { size: 11.5, anchor: 'start' }));
+    const sw = tech ? { tension: 1.5, compression: 3.4 }[kind] || 2.4 : 3;
+    out += group(kind, line(cx, cy - 4, cx + 18, cy - 4, sw) + textEl(cx + 23, cy, t, { size: 11.5, anchor: 'start' }));
     cx += w + 16;
   }
   if (note) {
@@ -457,7 +497,7 @@ function legend(x, y, kinds, note, maxWidth) {
 
 // Legende je nach Farbgebung: nach Vorzeichen die vorkommenden Arten, nach Stäben Hinweis und Orange für äussere Kräfte
 function legendFor(P, x, y, items, maxWidth, zeroNote) {
-  if (P.byBar) {
+  if (P.byBar && !P.bw) {
     const kinds = items.some((it) => it.kind !== 'bar') ? ['external'] : [];
     const text = L('Stäbe in ihrer Farbe wie im Lageplan', 'Bars in their colour as in the space diagram');
     const first = legend(x, y, kinds, { kind: 'muted', text }, maxWidth);
@@ -467,13 +507,22 @@ function legendFor(P, x, y, items, maxWidth, zeroNote) {
   }
   const kinds = [];
   for (const kind of ['tension', 'compression', 'load', 'reaction']) if (items.some((it) => P.kindOf(it) === kind)) kinds.push(kind);
-  return legend(x, y, kinds, zeroNote, maxWidth);
+  // schwarzweiss nach Stäben: Lasten und Lagerkräfte sind eine Art (wie im farbigen Plan orange)
+  if (P.byBar) {
+    const both = kinds.filter((kind) => kind === 'tension' || kind === 'compression');
+    if (kinds.length > both.length) both.push('external');
+    return legend(x, y, both, zeroNote, maxWidth, P.tech);
+  }
+  return legend(x, y, kinds, zeroNote, maxWidth, P.tech);
 }
 
 function wrapSvg(width, y0, height, body, extraClass = '') {
   const w = Math.ceil(width);
   const h = Math.ceil(height);
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="ff-fig${extraClass ? ` ${extraClass}` : ''}" viewBox="0 ${r1(y0)} ${w} ${h}" width="${w}" height="${h}" color="${FORCE_COLORS.ink}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${STYLE}${body}</svg>`;
+  const T = TH;
+  const cls = `ff-fig${extraClass ? ` ${extraClass}` : ''}${T.tech ? ` ff-tech ff-style-${T.key}` : ''}${T.paper ? ' ff-paper' : ''}`;
+  const paper = T.paper ? `<rect class="ff-paper-bg" x="0" y="${r1(y0)}" width="${w}" height="${h}" fill="${T.pal.paper}"/>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 ${r1(y0)} ${w} ${h}" width="${w}" height="${h}" color="${T.tech ? T.pal.ink : FORCE_COLORS.ink}" font-family="${T.font}">${STYLE}${paper}${body}</svg>`;
 }
 
 // ---------------------------------------------------------------- Krafteck eines Knotens
@@ -575,7 +624,7 @@ export function drawForcePolygon(data, opts = {}) {
   for (const v of drawn) {
     const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
     const [nx, ny] = outward(x1, y1, x2, y2, cx, cy);
-    const content = `${v.label} ${P.relation} ${P.value(v, { signed: true })}${P.byBar ? P.stateWord(v) : ''}`;
+    const content = `${v.label} ${P.relation} ${P.value(v, { signed: true })}${P.words ? P.stateWord(v) : ''}`;
     const at = placer.place(content, LBL_PLACE, segCandidates(x1, y1, x2, y2, nx, ny, content, LBL_PLACE));
     labels.push(P.paint(v, textEl(at.x, at.y, content, { ...LBL, bg: at.bg }), ` data-ref="${v.ref}"`, 'lbl'));
   }
@@ -787,7 +836,7 @@ export function drawCremona(data, opts = {}) {
       const s = { item: b, ref: b.ref, label: b.label, x1: X(b.p[0]), y1: Y(b.p[1]), x2: X(b.q[0]), y2: Y(b.q[1]) };
       segs.push(s);
       placer.seg(s.x1, s.y1, s.x2, s.y2, 1);
-      parts.push(P.paint(b, line(s.x1, s.y1, s.x2, s.y2, 2.4), ` data-ref="${b.ref}"`));
+      parts.push(P.paint(b, line(s.x1, s.y1, s.x2, s.y2, P.barWidth(b, 2.4)), ` data-ref="${b.ref}"`));
     }
     // Lastlinie mit Pfeilen in Umlaufrichtung. Liegen Pfeile aufeinander (z. B. Lasten nach unten, Reaktionen nach
     // oben auf derselben Geraden), wird der spätere um 7 px seitlich versetzt; die Feldpunkte bleiben auf der Linie.
@@ -949,7 +998,7 @@ function panelBody(data, { width, top, P, M, ARROW, scale, minX, maxZ, minZ, ava
     const B = nodes.get(b.b);
     const kind = P.kindOf(b);
     placer.seg(X(A.x), Y(A.z), X(B.x), Y(B.z), 1);
-    parts.push(P.paint(b, line(X(A.x), Y(A.z), X(B.x), Y(B.z), 2.6, kind === 'zero' ? '5 4' : ''), ` data-ref="A:${b.id}" data-ends="P:${b.a},P:${b.b}"`));
+    parts.push(P.paintStructure(b, line(X(A.x), Y(A.z), X(B.x), Y(B.z), P.barWidth(b, 2.6), kind === 'zero' ? '5 4' : ''), ` data-ref="A:${b.id}" data-ends="P:${b.a},P:${b.b}"`));
   }
   for (const f of g.externals) {
     const n = nodes.get(f.node);

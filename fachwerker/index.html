@@ -75,85 +75,87 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612101735">
-<link rel="stylesheet" href="css/figure.css?v=202612101735">
-<link rel="stylesheet" href="css/solution.css?v=202612101735">
-<link rel="stylesheet" href="css/fachwerker.css?v=202612101735">
+<link rel="stylesheet" href="shared/app.css?v=202612122034">
+<link rel="stylesheet" href="css/figure.css?v=202612122034">
+<link rel="stylesheet" href="css/solution.css?v=202612122034">
+<link rel="stylesheet" href="css/fachwerker.css?v=202612122034">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612101735",
-    "./js/colors.js": "./js/colors.js?v=202612101735",
-    "./js/cremona.js": "./js/cremona.js?v=202612101735",
-    "./js/editor.js": "./js/editor.js?v=202612101735",
-    "./js/examples.js": "./js/examples.js?v=202612101735",
-    "./js/explain.js": "./js/explain.js?v=202612101735",
-    "./js/figure.js": "./js/figure.js?v=202612101735",
-    "./js/force-figure.js": "./js/force-figure.js?v=202612101735",
-    "./js/i18n.js": "./js/i18n.js?v=202612101735",
-    "./js/lever.js": "./js/lever.js?v=202612101735",
-    "./js/messages.js": "./js/messages.js?v=202612101735",
-    "./js/model.js": "./js/model.js?v=202612101735",
-    "./js/photo-task.js": "./js/photo-task.js?v=202612101735",
-    "./js/ritter.js": "./js/ritter.js?v=202612101735",
-    "./js/self-check.js": "./js/self-check.js?v=202612101735",
-    "./js/shared-lang.js": "./js/shared-lang.js?v=202612101735",
-    "./js/solution.js": "./js/solution.js?v=202612101735",
-    "./js/truss-core.js": "./js/truss-core.js?v=202612101735",
-    "./js/truss-plan.js": "./js/truss-plan.js?v=202612101735",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612101735",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612101735",
-    "./shared/flash.js": "./shared/flash.js?v=202612101735",
-    "./shared/format.js": "./shared/format.js?v=202612101735",
-    "./shared/header.js": "./shared/header.js?v=202612101735",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612101735",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612101735",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202612101735",
-    "./shared/self-check.js": "./shared/self-check.js?v=202612101735",
-    "./shared/sources.js": "./shared/sources.js?v=202612101735",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612101735",
-    "./shared/steps.js": "./shared/steps.js?v=202612101735",
-    "./shared/sw-update.js": "./shared/sw-update.js?v=202612101735",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612101735"
+    "./js/app.js": "./js/app.js?v=202612122034",
+    "./js/colors.js": "./js/colors.js?v=202612122034",
+    "./js/cremona.js": "./js/cremona.js?v=202612122034",
+    "./js/editor.js": "./js/editor.js?v=202612122034",
+    "./js/examples.js": "./js/examples.js?v=202612122034",
+    "./js/explain.js": "./js/explain.js?v=202612122034",
+    "./js/figure.js": "./js/figure.js?v=202612122034",
+    "./js/force-figure.js": "./js/force-figure.js?v=202612122034",
+    "./js/i18n.js": "./js/i18n.js?v=202612122034",
+    "./js/lever.js": "./js/lever.js?v=202612122034",
+    "./js/messages.js": "./js/messages.js?v=202612122034",
+    "./js/model.js": "./js/model.js?v=202612122034",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612122034",
+    "./js/ritter.js": "./js/ritter.js?v=202612122034",
+    "./js/self-check.js": "./js/self-check.js?v=202612122034",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612122034",
+    "./js/sketch-style.js": "./js/sketch-style.js?v=202612122034",
+    "./js/solution.js": "./js/solution.js?v=202612122034",
+    "./js/truss-core.js": "./js/truss-core.js?v=202612122034",
+    "./js/truss-plan.js": "./js/truss-plan.js?v=202612122034",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612122034",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612122034",
+    "./shared/flash.js": "./shared/flash.js?v=202612122034",
+    "./shared/format.js": "./shared/format.js?v=202612122034",
+    "./shared/header.js": "./shared/header.js?v=202612122034",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612122034",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612122034",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612122034",
+    "./shared/self-check.js": "./shared/self-check.js?v=202612122034",
+    "./shared/sources.js": "./shared/sources.js?v=202612122034",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612122034",
+    "./shared/steps.js": "./shared/steps.js?v=202612122034",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612122034",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612122034"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/colors.js?v=202612101735">
-<link rel="modulepreload" href="./js/cremona.js?v=202612101735">
-<link rel="modulepreload" href="./js/editor.js?v=202612101735">
-<link rel="modulepreload" href="./js/examples.js?v=202612101735">
-<link rel="modulepreload" href="./js/explain.js?v=202612101735">
-<link rel="modulepreload" href="./js/figure.js?v=202612101735">
-<link rel="modulepreload" href="./js/force-figure.js?v=202612101735">
-<link rel="modulepreload" href="./js/i18n.js?v=202612101735">
-<link rel="modulepreload" href="./js/lever.js?v=202612101735">
-<link rel="modulepreload" href="./js/messages.js?v=202612101735">
-<link rel="modulepreload" href="./js/model.js?v=202612101735">
-<link rel="modulepreload" href="./js/photo-task.js?v=202612101735">
-<link rel="modulepreload" href="./js/ritter.js?v=202612101735">
-<link rel="modulepreload" href="./js/self-check.js?v=202612101735">
-<link rel="modulepreload" href="./js/shared-lang.js?v=202612101735">
-<link rel="modulepreload" href="./js/solution.js?v=202612101735">
-<link rel="modulepreload" href="./js/truss-core.js?v=202612101735">
-<link rel="modulepreload" href="./js/truss-plan.js?v=202612101735">
-<link rel="modulepreload" href="./shared/dimension.js?v=202612101735">
-<link rel="modulepreload" href="./shared/export-image.js?v=202612101735">
-<link rel="modulepreload" href="./shared/flash.js?v=202612101735">
-<link rel="modulepreload" href="./shared/format.js?v=202612101735">
-<link rel="modulepreload" href="./shared/header.js?v=202612101735">
-<link rel="modulepreload" href="./shared/i18n-en.js?v=202612101735">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612101735">
-<link rel="modulepreload" href="./shared/photo-import.js?v=202612101735">
-<link rel="modulepreload" href="./shared/self-check.js?v=202612101735">
-<link rel="modulepreload" href="./shared/sources.js?v=202612101735">
-<link rel="modulepreload" href="./shared/step-list.js?v=202612101735">
-<link rel="modulepreload" href="./shared/steps.js?v=202612101735">
-<link rel="modulepreload" href="./shared/sw-update.js?v=202612101735">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612101735">
+<link rel="modulepreload" href="./js/colors.js?v=202612122034">
+<link rel="modulepreload" href="./js/cremona.js?v=202612122034">
+<link rel="modulepreload" href="./js/editor.js?v=202612122034">
+<link rel="modulepreload" href="./js/examples.js?v=202612122034">
+<link rel="modulepreload" href="./js/explain.js?v=202612122034">
+<link rel="modulepreload" href="./js/figure.js?v=202612122034">
+<link rel="modulepreload" href="./js/force-figure.js?v=202612122034">
+<link rel="modulepreload" href="./js/i18n.js?v=202612122034">
+<link rel="modulepreload" href="./js/lever.js?v=202612122034">
+<link rel="modulepreload" href="./js/messages.js?v=202612122034">
+<link rel="modulepreload" href="./js/model.js?v=202612122034">
+<link rel="modulepreload" href="./js/photo-task.js?v=202612122034">
+<link rel="modulepreload" href="./js/ritter.js?v=202612122034">
+<link rel="modulepreload" href="./js/self-check.js?v=202612122034">
+<link rel="modulepreload" href="./js/shared-lang.js?v=202612122034">
+<link rel="modulepreload" href="./js/sketch-style.js?v=202612122034">
+<link rel="modulepreload" href="./js/solution.js?v=202612122034">
+<link rel="modulepreload" href="./js/truss-core.js?v=202612122034">
+<link rel="modulepreload" href="./js/truss-plan.js?v=202612122034">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612122034">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612122034">
+<link rel="modulepreload" href="./shared/flash.js?v=202612122034">
+<link rel="modulepreload" href="./shared/format.js?v=202612122034">
+<link rel="modulepreload" href="./shared/header.js?v=202612122034">
+<link rel="modulepreload" href="./shared/i18n-en.js?v=202612122034">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612122034">
+<link rel="modulepreload" href="./shared/photo-import.js?v=202612122034">
+<link rel="modulepreload" href="./shared/self-check.js?v=202612122034">
+<link rel="modulepreload" href="./shared/sources.js?v=202612122034">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612122034">
+<link rel="modulepreload" href="./shared/steps.js?v=202612122034">
+<link rel="modulepreload" href="./shared/sw-update.js?v=202612122034">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612122034">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612101735"></script>
+<script type="module" src="js/app.js?v=202612122034"></script>
 </head>
 <body>
 <!-- Sprunglinks wie StatiCulator und BeamSmith (erste Elemente der Seite, nur mit Tab sichtbar, shared/app.css .skip-link) -->
@@ -355,6 +357,17 @@
               <option value="frame" data-l10n="hlFrame">Rahmen</option><option value="color" data-l10n="hlColor">Farbe</option><option value="glow" data-l10n="hlGlow">Leuchten</option><option value="none" data-l10n="hlNone">ohne</option>
             </select></label>
             <label class="check" title="Nicht gewählte Elemente treten zurück, solange etwas ausgewählt ist" data-l10n-title="dimRestTip"><input type="checkbox" id="dimCheck" checked> <span data-l10n="dimRest">Rest abblenden</span></label>
+          </div>
+        </details>
+        <!-- Zeichenstil der Skizzen (state.view.style, js/sketch-style.js): gilt auch für Kräfteplan, Druck und Bild -->
+        <details class="view-menu fw-style-menu" id="styleMenu">
+          <summary title="Zeichenstil der Skizzen: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für Kräfteplan, Druck und Bild)" data-l10n-title="styleTip"><span data-l10n="style">Stil</span></summary>
+          <div class="view-menu-panel" role="radiogroup" aria-label="Stil der Skizze" data-l10n-aria="styleGroup">
+            <label class="check"><input type="radio" name="figureStyle" value="simple" checked> <span class="fw-style-name"><span data-l10n="styleSimple">Einfach</span> <small data-l10n="styleSimpleHint">farbige Stäbe, Wertschilder</small></span></label>
+            <label class="check"><input type="radio" name="figureStyle" value="hatch"> <span class="fw-style-name"><span data-l10n="styleHatch">Schraffur</span> <small data-l10n="styleHatchHint">farbig, Druckstäbe als schraffiertes Band</small></span></label>
+            <label class="check"><input type="radio" name="figureStyle" value="book"> <span class="fw-style-name"><span data-l10n="styleBook">Lehrbuch</span> <small data-l10n="styleBookHint">schwarzweiss, Serifenschrift</small></span></label>
+            <label class="check"><input type="radio" name="figureStyle" value="sepia"> <span class="fw-style-name"><span data-l10n="styleSepia">Sepia</span> <small data-l10n="styleSepiaHint">getöntes Papier, braune Tinte</small></span></label>
+            <label class="check"><input type="radio" name="figureStyle" value="accent"> <span class="fw-style-name"><span data-l10n="styleAccent">Tusche</span> <small data-l10n="styleAccentHint">Tragwerk schwarz, Kräfte farbig</small></span></label>
           </div>
         </details>
         <details class="view-menu" id="exportMenu">

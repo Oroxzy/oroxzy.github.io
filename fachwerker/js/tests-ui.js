@@ -55,7 +55,7 @@ function textGroup() {
   const checks = [];
   const table = uiTextTable();
   const keys = Object.keys(table);
-  const same = new Set(['Name', 'System', 'Zoom', 'horizontal', 'Cramer', 'Ritter', 'Link']);
+  const same = new Set(['Name', 'System', 'Zoom', 'horizontal', 'Cramer', 'Ritter', 'Link', 'Sepia']);
   const bad = keys.filter((key) => {
     const [de, en] = table[key];
     return !String(de || '').trim() || !String(en || '').trim() || (de === en && !same.has(de));

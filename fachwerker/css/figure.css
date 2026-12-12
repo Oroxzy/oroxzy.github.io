@@ -20,7 +20,7 @@
 #figure[data-dim="1"] svg.fw-sketch.has-hover:not(.has-sel) [data-ref]:not(.hl-hover) { opacity: 0.6; }
 
 @media screen {
-  html[data-theme="dark"] .fw-sketch:not(.print) {
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) {
     --fw-ink: #e5e7eb; /* Knoten, Lager, Schrift */
     --fw-member: #94a3b8; /* Schraffur */
     --fw-muted: #94a3b8; /* Koordinatenkreuz, Legende */
@@ -39,47 +39,47 @@
   }
 
   /* neutrale Zeichenfarben (eigene Konstanten von figure.js) */
-  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#1f2933"] { stroke: var(--fw-ink); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#1f2933"] { fill: var(--fw-ink); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#52606d"] { stroke: var(--fw-member); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#64748b"] { stroke: var(--fw-muted); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#64748b"] { fill: var(--fw-muted-text); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#ffffff"] { fill: var(--fw-paper); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#ffffff"] { stroke: var(--fw-paper); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [stroke="#1f2933"] { stroke: var(--fw-ink); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [fill="#1f2933"] { fill: var(--fw-ink); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [stroke="#52606d"] { stroke: var(--fw-member); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [stroke="#64748b"] { stroke: var(--fw-muted); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [fill="#64748b"] { fill: var(--fw-muted-text); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [fill="#ffffff"] { fill: var(--fw-paper); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) [stroke="#ffffff"] { stroke: var(--fw-paper); }
 
   /* Stäbe, Dreiecke, Nullstab-Zeichen, Wertschilder und Legende nach Vorzeichen */
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-tension:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-tension { stroke: var(--fw-tension); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-tension:not(.fw-own) text { fill: var(--fw-tension); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-compression:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-compression { stroke: var(--fw-compression); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-compression:not(.fw-own) text { fill: var(--fw-compression); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-zero :is(.fw-bar-line, .fw-zero-mark, .fw-leader, rect),
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-zero { stroke: var(--fw-zero); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-zero text { fill: var(--fw-zero); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-plain:not(.fw-own) :is(.fw-bar-line, .fw-leader, rect) { stroke: var(--fw-unsolved); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-plain:not(.fw-own) text { fill: var(--fw-unsolved); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-tension:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-swatch.fw-tension { stroke: var(--fw-tension); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-tension:not(.fw-own) text { fill: var(--fw-tension); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-compression:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-swatch.fw-compression { stroke: var(--fw-compression); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-compression:not(.fw-own) text { fill: var(--fw-compression); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-zero :is(.fw-bar-line, .fw-zero-mark, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-swatch.fw-zero { stroke: var(--fw-zero); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-zero text { fill: var(--fw-zero); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-plain:not(.fw-own) :is(.fw-bar-line, .fw-leader, rect) { stroke: var(--fw-unsolved); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-plain:not(.fw-own) text { fill: var(--fw-unsolved); }
   /* Farbe je Stab (colorBy 'bar'): dunkle Palette aus js/colors.js, je Stab als Variable --fw-own-dark */
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-own :is(.fw-bar-line, .fw-tri, .fw-leader, rect) { stroke: var(--fw-own-dark); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-own text { fill: var(--fw-own-dark); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-own :is(.fw-bar-line, .fw-tri, .fw-leader, rect) { stroke: var(--fw-own-dark); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-own text { fill: var(--fw-own-dark); }
 
   /* Lagerreaktionen und Lasten */
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-reaction :is(line, path) { stroke: var(--fw-reaction); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-reaction :is(path, text) { fill: var(--fw-reaction); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-load :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-load); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-load path, html[data-theme="dark"] .fw-sketch:not(.print) .fw-load-label text { fill: var(--fw-load); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-reaction :is(line, path) { stroke: var(--fw-reaction); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-reaction :is(path, text) { fill: var(--fw-reaction); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-load :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-load); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-load path, html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-load-label text { fill: var(--fw-load); }
   /* Modus „je Stab“: Lasten und Lagerkräfte orange wie im Kräfteplan */
-  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load, .fw-reaction) :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-plan-load); }
-  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load, .fw-reaction) path,
-  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load-label, .fw-reaction) text { fill: var(--fw-plan-load); }
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print, .fw-paper) :is(.fw-load, .fw-reaction) :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-plan-load); }
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print, .fw-paper) :is(.fw-load, .fw-reaction) path,
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print, .fw-paper) :is(.fw-load-label, .fw-reaction) text { fill: var(--fw-plan-load); }
 
   /* Ritterschnitt, beweglicher Teil, überzählige Stäbe, Eingabefehler, Vorschau */
-  html[data-theme="dark"] .fw-sketch:not(.print) :is(.fw-cut-line, .fw-cut-mark, .fw-cut-bar, .fw-cut-side) { stroke: var(--fw-cut); }
-  html[data-theme="dark"] .fw-sketch:not(.print) circle.fw-cut-side { fill: var(--fw-cut); stroke: none; }
-  html[data-theme="dark"] .fw-sketch:not(.print) :is(.fw-mech, .fw-issue) { stroke: var(--fw-mech); }
-  html[data-theme="dark"] .fw-sketch:not(.print) circle.fw-mech:not(.fw-mech-soft) { fill: var(--fw-mech); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-redundant { stroke: var(--fw-redundant); }
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-cut-number text { fill: var(--fw-cut); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) :is(.fw-cut-line, .fw-cut-mark, .fw-cut-bar, .fw-cut-side) { stroke: var(--fw-cut); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) circle.fw-cut-side { fill: var(--fw-cut); stroke: none; }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) :is(.fw-mech, .fw-issue) { stroke: var(--fw-mech); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) circle.fw-mech:not(.fw-mech-soft) { fill: var(--fw-mech); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-redundant { stroke: var(--fw-redundant); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-cut-number text { fill: var(--fw-cut); }
   /* Akzent (Vorschau, Masse der Auswahl): #2563eb wird in shared/app.css hell; Griff am Lastende ebenso */
   html[data-theme="dark"] .figure .fw-load-end .grip { stroke: #60a5fa; }
 }
@@ -87,7 +87,7 @@
 @media print {
   .fw-sketch :is(.fw-preview, .fw-load-end) { display: none; }
   /* Schwarzweiss-Druck: Druckstäbe zusätzlich kräftiger als Zugstäbe (dazu die offenen Dreiecke an den Enden) */
-  .fw-sketch .fw-compression .fw-bar-line { stroke-width: 4.6px; }
+  .fw-sketch:not(.fw-tech) .fw-compression .fw-bar-line { stroke-width: 4.6px; }
 }
 
 /* ---------- Hebelarm beim Überfahren eines Glieds der Momentensumme (js/lever.js, Grundformen in shared/app.css)
@@ -105,5 +105,60 @@ html[lang="en"] .figure-peek::before { content: "Sketch"; }
 
 /* Prüfrunde 2 (FW2-16): Grund hinter Achsenkreuz und Legende, wenn gezoomt – im dunklen Thema mit dunklem Rand */
 @media screen {
-  html[data-theme="dark"] .fw-sketch:not(.print) .fw-panel-bg { stroke: var(--line); }
+  html[data-theme="dark"] .fw-sketch:not(.print, .fw-paper) .fw-panel-bg { stroke: var(--line); }
+}
+
+/* ---------------------------------------------------------------- Stile „Schraffur“, „Lehrbuch“, „Sepia“ und „Tusche“
+   (view.style, js/sketch-style.js). Wurzel: .fw-tech.fw-style-<Stil>, die Papierstile (book, sepia, accent) zusätzlich
+   .fw-paper. Alle Farben stehen als Attribut am Element; hier stehen nur das Raster, die Massketten von Sepia und das
+   dunkle Farbschema: „Schraffur“ wird wie „Einfach“ dunkel (Regeln oben), die Papierstile bleiben hell auf ihrem Papier
+   – dafür nehmen die Regeln unten die dunklen Zuordnungen aus shared/app.css für .fw-paper zurück. */
+.fw-sketch .fw-paper-bg { pointer-events: none; }
+
+/* Raster abgeschwächt: nur als leise Zeichenhilfe (im Druck ist es ohnehin aus) */
+svg.figure.fw-style-hatch .grid { opacity: 0.6; }
+html:root svg.figure.fw-paper .grid-minor { stroke: #f3f5f8; }
+html:root svg.figure.fw-paper .grid-major { stroke: #e3e8ee; }
+html:root svg.figure.fw-style-sepia .grid-minor { stroke: #f1e8d2; }
+html:root svg.figure.fw-style-sepia .grid-major { stroke: #e8ddc2; }
+
+/* Sepia: Massketten (shared/dimension.js, Farbe als Attribut) in brauner Tinte statt schiefergrau – am Bildschirm, im
+   Druck und im Bild (shared/export-image.js übernimmt die berechneten Farben) */
+html:root svg.fw-sketch.fw-style-sepia line.dim-line { stroke: #7a6650; }
+html:root svg.fw-sketch.fw-style-sepia line.dim-ext { stroke: #a8977c; }
+html:root svg.fw-sketch.fw-style-sepia line.dim-tick { stroke: #4a3828; }
+html:root svg.fw-sketch.fw-style-sepia text.dim-text { fill: #4a3828; }
+/* Lehrbuch und Tusche: Massketten in neutralem Grau der Tinte (html:root: gilt auch im dunklen Schema, das Blatt bleibt hell) */
+html:root svg.fw-sketch:is(.fw-style-book, .fw-style-accent) line.dim-line { stroke: #5b6470; }
+html:root svg.fw-sketch:is(.fw-style-book, .fw-style-accent) line.dim-ext { stroke: #9aa3ad; }
+html:root svg.fw-sketch:is(.fw-style-book, .fw-style-accent) line.dim-tick { stroke: #16191d; }
+html:root svg.fw-sketch:is(.fw-style-book, .fw-style-accent) text.dim-text { fill: #16191d; }
+
+/* Markierung „Farbe“ (shared/app.css füllt alles ausser Weiss): Papier von Sepia bleibt Papier */
+#figure[data-hl="color"] svg.fw-style-sepia :is(.hl-sel, .hl-sel *, .hl-hover, .hl-hover *)[fill="#f6eedb"]:not(.vertex):not(.grip) { fill: #f6eedb; }
+
+@media screen {
+  /* Papierstile im dunklen Schema: Farbattribute behalten ihren Wert (shared/app.css bildet sie sonst dunkel ab) */
+  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#ffffff"] { fill: #ffffff; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#ffffff"] { stroke: #ffffff; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#15803d"] { fill: #15803d; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#15803d"] { stroke: #15803d; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#d0312d"] { fill: #d0312d; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#d0312d"] { stroke: #d0312d; }
+  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#334155"] { stroke: #334155; }
+  /* Griffe, Trefferkreise und Rahmen der Auswahl wie im hellen Schema */
+  html[data-theme="dark"] svg.figure.fw-paper .vertex:is(.hl-hover, .hl-sel) { fill: #ffffff; stroke: #2563eb; }
+  html[data-theme="dark"] svg.figure.fw-paper .vertex.hl-sel { fill: #dbe7ff; }
+  html[data-theme="dark"] svg.figure.fw-paper :is(.grip, .hl-corner) { fill: #ffffff; }
+  html[data-theme="dark"] svg.figure.fw-paper .fw-load-end .grip { stroke: #2563eb; }
+  html[data-theme="dark"] svg.figure.fw-paper :is(.hl-frame-sel, .hl-corner) { stroke: #2563eb; }
+  html[data-theme="dark"] svg.figure.fw-paper .hl-frame-hover { stroke: #a9c4f5; fill: rgba(37, 99, 235, 0.035); }
+  html[data-theme="dark"] svg.figure.fw-paper .fw-hl-band.hl-frame-sel { stroke: rgba(37, 99, 235, 0.36); }
+  html[data-theme="dark"] svg.figure.fw-paper .fw-hl-band.hl-frame-hover { stroke: rgba(37, 99, 235, 0.28); fill: none; }
+  html[data-theme="dark"] svg.figure.fw-paper .cursor-chip { fill: #1f2933; }
+  html[data-theme="dark"] svg.figure.fw-paper .cursor-text { fill: #ffffff; }
+  html[data-theme="dark"] svg.fw-sketch.fw-paper .lever-layer { color: #6d28d9; }
+  html[data-theme="dark"] svg.fw-sketch.fw-paper .lever-layer.ccw { color: #64748b; }
+  /* das Blatt liegt im dunklen Schema als heller Bogen auf der Karte */
+  html[data-theme="dark"] .figure-box svg.fw-paper { border-radius: 6px; }
 }

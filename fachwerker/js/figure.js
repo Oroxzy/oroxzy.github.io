@@ -17,9 +17,10 @@
 // gemerkt; zuletzt bekommt jede Beschriftung die erste Stelle aus ihrer Kandidatenliste, die nichts überdeckt.
 import { L } from './i18n.js';
 import { nodeLabel, barLabel, loadLabel, supportLetters, normAngle } from './model.js';
-import { COLORS as FORCE_COLORS, barColor as ownBarColor, barColorDark as ownBarColorDark, BAR_MODE_LOAD } from './colors.js';
+import { COLORS as FORCE_COLORS, barColor as ownBarColor, barColorDark as ownBarColorDark } from './colors.js';
 import { label, fixed, grouped, length as lengthText, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import { sketchTheme, normalizeSketchStyle } from './sketch-style.js';
 
 // Helle Zeichenfarben (Attribute). Kraftfarben aus js/colors.js; die dunklen Gegenstücke stehen in css/figure.css.
 export const COLORS = {
@@ -41,8 +42,14 @@ export const COLORS = {
   paper: '#ffffff', // Hintergrund von Knoten, Symbolen und Wertschildern
 };
 
+// Zeichenstil der laufenden Zeichnung (js/sketch-style.js): drawFigure setzt TH und PAL aus view.style, die Helfer
+// lesen sie. „Einfach“ hat genau die Farben von COLORS.
+let TH = sketchTheme('simple');
+let PAL = TH.pal;
+
 const NODE_R = 4.5; // Knotenkreis
 const HIT_R = 9; // Trefferkreis zum Ziehen (Klasse vertex)
+const BAND_HALF = 2.8; // halbe Breite des Druckbands (technische Stile)
 const BAR_W = 3.2; // Stab: etwas kräftiger als die Trägerachse in StatiCulator (helle Desktop-Farben auf Weiss)
 const HIT_W = 14; // unsichtbare Trefferlinie
 const LOAD_GAP = NODE_R + 2.5; // Pfeilspitze bis Knotenmitte
@@ -111,7 +118,7 @@ function textWidth(content, size, weight) {
       }
     }
     if (measureContext) {
-      measureContext.font = `${weight || 400} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      measureContext.font = `${fontWeight(weight) || 400} ${size}px ${TH.serif ? TH.font : 'system-ui, -apple-system, "Segoe UI", sans-serif'}`;
       return measureContext.measureText(text).width;
     }
   }
@@ -127,6 +134,15 @@ function textWidth(content, size, weight) {
   return w * size * (weight && weight >= 600 ? 1.05 : 1);
 }
 
+// Schriftstärke im Stil: Serifenschrift (Lehrbuch, Sepia) nur normal oder fett (halbfett wirkt dort zu schwer)
+function fontWeight(weight) {
+  if (!TH.serif || !weight) return weight;
+  return weight >= 700 ? 700 : undefined;
+}
+
+// Formelzeichen kursiv (Stile mit italic): Namen mit Index (O₁, F₂, A_z) und einzelne Buchstaben (A, x, z)
+const italicName = (p, plain) => TH.italic && !plain && /^[A-Za-z]+$/.test(p.base) && (p.sub ? true : p.base.length === 1);
+
 // Name mit tiefgestelltem Index: „S1“ → S₁, „D1'“ → D₁′, „A_x“ → A mit x. Reine Zahlen und römische Ziffern
 // bleiben, wie sie sind.
 function splitName(name) {
@@ -140,11 +156,13 @@ function splitName(name) {
 }
 
 // Strich direkt am Buchstaben, dann der Index: D′₂ (wie im Lösungsweg)
-function richSvg(name, tail, size) {
+function richSvg(name, tail, size, plain = false) {
   const p = splitName(name);
-  if (!p.sub) return escapeHtml(p.base + p.rest + tail);
+  const it = italicName(p, plain);
+  const base = it ? `<tspan font-style="italic">${escapeHtml(p.base + p.rest)}</tspan>` : escapeHtml(p.base + p.rest);
+  if (!p.sub) return it ? base + escapeHtml(tail) : escapeHtml(p.base + p.rest + tail);
   const shift = r1(size * 0.28);
-  return `${escapeHtml(p.base + p.rest)}<tspan dy="${shift}" font-size="${r1(size * 0.78)}">${escapeHtml(p.sub)}</tspan>`
+  return `${base}<tspan dy="${shift}" font-size="${r1(size * 0.78)}">${escapeHtml(p.sub)}</tspan>`
     + `<tspan dy="${-shift}">${escapeHtml(tail)}</tspan>`;
 }
 
@@ -154,11 +172,12 @@ function richWidth(name, tail, size, weight) {
 }
 
 // <text> mit hellem Saum (paint-order), Inhalt = Name (mit Index) + Rest
-function textSvg(x, y, name, tail, { size = 12, color = COLORS.ink, weight, anchor = 'middle', cls = '', attrs = '', halo = true } = {}) {
-  const w = weight ? ` font-weight="${weight}"` : '';
+function textSvg(x, y, name, tail, { size = 12, color = PAL.ink, weight, anchor = 'middle', cls = '', attrs = '', halo = true, plain = false } = {}) {
+  const fw = fontWeight(weight);
+  const w = fw ? ` font-weight="${fw}"` : '';
   const c = cls ? ` class="${cls}"` : '';
-  const h = halo ? ' paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"' : '';
-  return `<text${c} x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${w}${attrs}${h}>${richSvg(name, tail, size)}</text>`;
+  const h = halo ? ` paint-order="stroke" stroke="${PAL.paper}" stroke-width="3" stroke-linejoin="round"` : '';
+  return `<text${c} x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${w}${attrs}${h}>${richSvg(name, tail, size, plain)}</text>`;
 }
 
 // ---------------------------------------------------------------- Pfeile (wie StatiCulator)
@@ -480,6 +499,7 @@ function normalizeView(view, result) {
     showForces: pick(v.showForces, v.showValues) !== false,
     showArrows: v.showArrows !== false,
     colorBy: v.colorBy === 'bar' ? 'bar' : 'sign',
+    style: normalizeSketchStyle(v.style),
     showLengths: !!v.showLengths,
     showGrid: !!pick(v.showGrid, v.grid) && !print,
     gridStep: num(v.gridStep, 1) > 0 ? num(v.gridStep, 1) : 1,
@@ -524,10 +544,22 @@ function supportSymbol(px, py, side, kind) {
   const los = kind === 'los';
   const ground = los ? 28 : 22;
   const parts = [];
-  parts.push(`<path d="M${pt(P(-13, 22))} L${pt(P(0, 0))} L${pt(P(13, 22))}" fill="#ffffff" stroke="${COLORS.ink}" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt"/>`);
-  if (los) parts.push(line(P(-15, 22), P(15, 22), COLORS.ink, 1.5, true));
-  parts.push(line(P(-19, ground), P(19, ground), COLORS.ink, 1.5, true));
-  for (let k = -3; k <= 2; k++) parts.push(line(P(k * 6.5, ground), P(k * 6.5 + 6, ground + 6), COLORS.member, 1.1, false));
+  if (TH.tech) {
+    // Normsymbol im Tuscheplan: Dreieck mittel, Bodenlinie breit, Bodenschraffur fein und dicht („///“)
+    const lw = TH.lw;
+    parts.push(`<path d="M${pt(P(-13, 22))} L${pt(P(0, 0))} L${pt(P(13, 22))}${los ? '' : ' Z'}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="${r1(lw.edge + 0.3)}" stroke-linejoin="miter" stroke-linecap="butt"/>`);
+    if (los) parts.push(line(P(-15, 22), P(15, 22), PAL.ink, r1(lw.edge + 0.3), true));
+    parts.push(line(P(-19, ground), P(19, ground), PAL.ink, lw.cut, true));
+    for (let a = -13.5; a <= 19; a += 5.4) parts.push(line(P(a, ground + lw.cut / 2), P(a - 5.5, ground + 6.2), PAL.member, r1(lw.hatch + 0.3), false));
+    const cs = [P(-20, 0), P(20, 0), P(-20, ground + 6), P(20, ground + 6)];
+    const bx = cs.map((c) => c[0]);
+    const by = cs.map((c) => c[1]);
+    return { svg: parts.join(''), box: { x1: Math.min(...bx), y1: Math.min(...by), x2: Math.max(...bx), y2: Math.max(...by) }, depth: ground + 6 };
+  }
+  parts.push(`<path d="M${pt(P(-13, 22))} L${pt(P(0, 0))} L${pt(P(13, 22))}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="1.5" stroke-linejoin="miter" stroke-linecap="butt"/>`);
+  if (los) parts.push(line(P(-15, 22), P(15, 22), PAL.ink, 1.5, true));
+  parts.push(line(P(-19, ground), P(19, ground), PAL.ink, 1.5, true));
+  for (let k = -3; k <= 2; k++) parts.push(line(P(k * 6.5, ground), P(k * 6.5 + 6, ground + 6), PAL.member, 1.1, false));
   const corners = [P(-20, 0), P(20, 0), P(-20, ground + 6), P(20, ground + 6)];
   const xs = corners.map((c) => c[0]);
   const ys = corners.map((c) => c[1]);
@@ -850,6 +882,9 @@ export function zoomAt(frame, px, py, factor) {
 
 export function drawFigure(model, result, view = {}) {
   const v = normalizeView(view, result);
+  TH = sketchTheme(v.style);
+  PAL = TH.pal;
+  const lw = TH.lw;
   const nodes = new Map();
   for (const n of model.nodes || []) if (fin(n.x) && fin(n.z) && !nodes.has(n.id)) nodes.set(n.id, n);
   const nodesList = [...nodes.values()];
@@ -929,8 +964,10 @@ export function drawFigure(model, result, view = {}) {
   const screen = new Map();
   for (const n of nodesList) screen.set(n.id, S(n.x, n.z));
   // Modus „je Stab“: Lasten und Lagerkräfte orange wie im Kräfteplan (Kurs)
-  const loadColor = v.colorBy === 'bar' ? BAR_MODE_LOAD : COLORS.load;
-  const reactionColor = v.colorBy === 'bar' ? BAR_MODE_LOAD : COLORS.reaction;
+  const loadColor = v.colorBy === 'bar' ? PAL.planLoad : PAL.load;
+  const reactionColor = v.colorBy === 'bar' ? PAL.planLoad : PAL.reaction;
+  // Farbe je Stab: in Lehrbuch und Sepia (schwarzweiss) entfällt sie, in Tusche gilt sie nur für Werte und Dreiecke
+  const ownColors = v.colorBy === 'bar' && !(TH.mono && !TH.forces);
 
   // ---------- Koordinatenkreuz (beim fast leeren Blatt als Ursprung im Modell) und Legende
   const origin = S(0, 0);
@@ -939,15 +976,15 @@ export function drawFigure(model, result, view = {}) {
   const panelParts = v.lock ? [] : shapes;
   if (showOrigin) {
     const [ox0, oy0] = origin;
-    shapes.push(`<g class="fw-axes fw-origin">${arrowSvg(ox0, oy0, ox0 + 30, oy0, COLORS.muted, 1.4, 7)}${textSvg(ox0 + 34, oy0 + 4, 'x', '', { anchor: 'start', color: COLORS.muted })}`
-      + `${arrowSvg(ox0, oy0, ox0, oy0 - 30, COLORS.muted, 1.4, 7)}${textSvg(ox0 + 6, oy0 - 26, 'z', '', { anchor: 'start', color: COLORS.muted })}`
-      + `<circle cx="${r1(ox0)}" cy="${r1(oy0)}" r="2.6" fill="${COLORS.muted}"/></g>`);
+    shapes.push(`<g class="fw-axes fw-origin">${arrowSvg(ox0, oy0, ox0 + 30, oy0, PAL.muted, 1.4, 7)}${textSvg(ox0 + 34, oy0 + 4, 'x', '', { anchor: 'start', color: PAL.muted })}`
+      + `${arrowSvg(ox0, oy0, ox0, oy0 - 30, PAL.muted, 1.4, 7)}${textSvg(ox0 + 6, oy0 - 26, 'z', '', { anchor: 'start', color: PAL.muted })}`
+      + `<circle cx="${r1(ox0)}" cy="${r1(oy0)}" r="2.6" fill="${PAL.muted}"/></g>`);
     placer.rect(ox0 - 4, oy0 - 36, ox0 + 44, oy0 + 6, 3);
   } else {
     // gezoomt oder verschoben liegt die Zeichnung unter Achsenkreuz und Legende: mit Grund und feinem Rand (FW2-16)
-    const panel = v.lock ? `<rect class="fw-panel-bg" x="6" y="2" width="68" height="42" rx="6" fill="#ffffff" fill-opacity="0.9" stroke="#dde3ea"/>` : '';
-    panelParts.push(`<g class="fw-axes">${panel}${arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7)}${textSvg(56, 38, 'x', '', { anchor: 'start', color: COLORS.muted })}`
-      + `${arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7)}${textSvg(26, 14, 'z', '', { anchor: 'start', color: COLORS.muted })}</g>`);
+    const panel = v.lock ? `<rect class="fw-panel-bg" x="6" y="2" width="68" height="42" rx="6" fill="${PAL.paper}" fill-opacity="0.9" stroke="#dde3ea"/>` : '';
+    panelParts.push(`<g class="fw-axes">${panel}${arrowSvg(18, 34, 50, 34, PAL.muted, 1.4, 7)}${textSvg(56, 38, 'x', '', { anchor: 'start', color: PAL.muted })}`
+      + `${arrowSvg(18, 34, 18, 6, PAL.muted, 1.4, 7)}${textSvg(26, 14, 'z', '', { anchor: 'start', color: PAL.muted })}</g>`);
     placer.rect(8, 0, 70, 44, 8);
   }
   if (solved && v.showLegend && model.bars.length) {
@@ -957,24 +994,32 @@ export function drawFigure(model, result, view = {}) {
       const fs = short ? 10.5 : 11.5;
       const sw = short ? 14 : 18;
       const parts = [];
-      const muted = { anchor: 'start', size: fs, color: COLORS.muted };
+      const muted = { anchor: 'start', size: fs, color: PAL.muted };
       const head = short ? '[kN]' : L('Stabkräfte [kN]:', 'Bar forces [kN]:');
       parts.push(textSvg(x, 30, head, '', muted));
       x += textWidth(head, fs) + (short ? 7 : 10);
-      if (v.colorBy === 'bar') {
+      if (v.colorBy === 'bar' && !TH.tech) {
         const text = short ? L('+ Zug, − Druck', '+ tension, − compression')
           : L('+ Zug, − Druck; Farbe je Stab wie im Kräfteplan', '+ tension, − compression; one colour per bar as in the force diagram');
         parts.push(textSvg(x, 30, text, '', muted));
         x += textWidth(text, fs) + 6;
       } else {
         const items = [
-          ['tension', COLORS.tension, L('Zug +', 'tension +')],
-          ['compression', COLORS.compression, short ? L('Druck −', 'compr. −') : L('Druck −', 'compression −')],
-          ['zero', COLORS.zero, short ? L('Null', 'zero') : L('Nullstab', 'zero-force')],
+          ['tension', PAL.tension, L('Zug +', 'tension +')],
+          ['compression', PAL.compression, short ? L('Druck −', 'compr. −') : L('Druck −', 'compression −')],
+          ['zero', PAL.zero, short ? L('Null', 'zero') : L('Nullstab', 'zero-force')],
         ];
-        for (const [key, color, text] of items) {
+        for (const [key, own, text] of items) {
           const zero = key === 'zero';
-          if (zero) {
+          // technische Stile: Linienart wie in der Skizze (Zug eine Linie, Druck Doppellinie), in Tinte, wo die Stäbe
+          // nicht nach Vorzeichen gefärbt sind
+          const inked = TH.tech && (TH.mono || v.colorBy === 'bar');
+          const color = inked ? (zero ? PAL.zero : PAL.ink) : own;
+          const swatch = inked ? 'fw-swatch' : `fw-swatch fw-${key}`;
+          if (TH.tech && !zero) {
+            const offs = key === 'compression' ? [-2.3, 2.3] : [0];
+            for (const o of offs) parts.push(`<line class="${swatch}" x1="${r1(x)}" y1="${r1(26 + o)}" x2="${r1(x + sw)}" y2="${r1(26 + o)}" stroke="${color}" stroke-width="${key === 'compression' ? lw.edge : lw.cut}"/>`);
+          } else if (zero) {
             // Nullstab „— // —“: zwei kurze Stücke, dazwischen die Querstriche
             for (const [p, q] of [[x, x + sw * 0.32], [x + sw * 0.68, x + sw]]) parts.push(`<line class="fw-swatch fw-zero" x1="${r1(p)}" y1="26" x2="${r1(q)}" y2="26" stroke="${color}" stroke-width="${BAR_W}"/>`);
           } else {
@@ -992,8 +1037,8 @@ export function drawFigure(model, result, view = {}) {
     if (lg.x >= W - 8 && !v.k.compact) lg = legend(true);
     if (lg.x < W - 4) {
       const bg = v.lock
-        ? `<rect class="fw-legend-bg fw-panel-bg" x="${lg.left - 4}" y="12" width="${r1(lg.x - lg.left + 4)}" height="28" rx="6" fill="#ffffff" fill-opacity="0.9" stroke="#dde3ea"/>`
-        : `<rect class="fw-legend-bg" x="${lg.left}" y="16" width="${r1(lg.x - lg.left)}" height="20" rx="4" fill="#ffffff" fill-opacity="0.92"/>`;
+        ? `<rect class="fw-legend-bg fw-panel-bg" x="${lg.left - 4}" y="12" width="${r1(lg.x - lg.left + 4)}" height="28" rx="6" fill="${PAL.paper}" fill-opacity="0.9" stroke="#dde3ea"/>`
+        : `<rect class="fw-legend-bg" x="${lg.left}" y="16" width="${r1(lg.x - lg.left)}" height="20" rx="4" fill="${PAL.paper}" fill-opacity="0.92"/>`;
       panelParts.push(`<g class="fw-fig-legend">${bg}${lg.parts.join('')}</g>`);
       placer.rect(lg.left, 14, lg.x, 38, 8);
     }
@@ -1006,9 +1051,9 @@ export function drawFigure(model, result, view = {}) {
     for (const bar of v.ghost.bars || []) {
       const a = gNodes.get(bar.a);
       const b = gNodes.get(bar.b);
-      if (a && b) ghost.push(`<line x1="${r1(a[0])}" y1="${r1(a[1])}" x2="${r1(b[0])}" y2="${r1(b[1])}" stroke="${COLORS.ink}" stroke-width="${BAR_W}"/>`);
+      if (a && b) ghost.push(`<line x1="${r1(a[0])}" y1="${r1(a[1])}" x2="${r1(b[0])}" y2="${r1(b[1])}" stroke="${PAL.ink}" stroke-width="${BAR_W}"/>`);
     }
-    for (const p of gNodes.values()) ghost.push(`<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="#ffffff" stroke="${COLORS.ink}" stroke-width="1.6"/>`);
+    for (const p of gNodes.values()) ghost.push(`<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="1.6"/>`);
   }
 
   // ---------- Stäbe
@@ -1024,13 +1069,15 @@ export function drawFigure(model, result, view = {}) {
     const N = solved ? result.N[i] : NaN;
     const state = barState(N, dec);
     // Farbe: nach Vorzeichen (Zug blau, Druck rot) oder je Stab wie im Kräfteplan; Nullstab immer grau
-    const color = state === 'zero' ? COLORS.zero
-      : v.colorBy === 'bar' ? ownBarColor(i)
-        : { tension: COLORS.tension, compression: COLORS.compression, plain: COLORS.unsolved }[state];
-    const own = v.colorBy === 'bar' && state !== 'zero';
+    const color = state === 'zero' ? PAL.zero
+      : ownColors ? ownBarColor(i)
+        : { tension: PAL.tension, compression: PAL.compression, plain: PAL.unsolved }[state];
+    const own = ownColors && state !== 'zero';
     // Schrift der Wertschilder: bei Zug/Druck der dunklere Ton derselben Farbe (Desktop-Töne sind als Text zu hell)
-    const ink = own ? color : { tension: COLORS.tensionInk, compression: COLORS.compressionInk }[state] || color;
-    barInfo.push({ bar, i, a, b, lenPx, lengthM, N, state, color, ink, own, ownDark: own ? ownBarColorDark(i) : null });
+    const ink = own ? color : { tension: PAL.tensionInk, compression: PAL.compressionInk }[state] || color;
+    // Linie des Stabs: in den schwarzweissen Stilen Tinte (Zug und Druck unterscheidet die Linienart), sonst die Farbe
+    const lineColor = TH.mono ? (state === 'zero' ? PAL.zero : PAL.ink) : color;
+    barInfo.push({ bar, i, a, b, lenPx, lengthM, N, state, color, lineColor, ink, own, ownDark: own ? ownBarColorDark(i) : null });
   });
   // beweglicher Teil: deutlich, wenn das System nicht lösbar ist; dezent (nur Ring), wenn es trotzdem Ergebnisse gibt
   const mechSoft = solved;
@@ -1044,30 +1091,30 @@ export function drawFigure(model, result, view = {}) {
   for (const info of barInfo) {
     const { bar, a, b } = info;
     if (cutSide.size && cutSide.has(bar.a) && cutSide.has(bar.b)) {
-      under.push(seg(a, b, ` class="fw-cut-side" stroke="${COLORS.cut}" stroke-opacity="0.13" stroke-width="12" stroke-linecap="round"`));
+      under.push(seg(a, b, ` class="fw-cut-side" stroke="${PAL.cut}" stroke-opacity="0.13" stroke-width="12" stroke-linecap="round"`));
     }
     if (v.redundantBars.has(bar.id)) {
-      under.push(seg(a, b, ` class="fw-redundant" stroke="${COLORS.redundant}" stroke-opacity="0.3" stroke-width="10" stroke-linecap="round"`));
+      under.push(seg(a, b, ` class="fw-redundant" stroke="${PAL.redundant}" stroke-opacity="0.3" stroke-width="10" stroke-linecap="round"`));
     }
     if (!mechSoft && (v.mechanismNodes.has(bar.a) || v.mechanismNodes.has(bar.b))) {
-      under.push(seg(a, b, ` class="fw-mech" stroke="${COLORS.mechanism}" stroke-opacity="0.2" stroke-width="10" stroke-linecap="round"`));
+      under.push(seg(a, b, ` class="fw-mech" stroke="${PAL.mechanism}" stroke-opacity="0.2" stroke-width="10" stroke-linecap="round"`));
     }
     if (issueBars.has(bar.id)) {
-      under.push(seg(a, b, ` class="fw-issue" stroke="${COLORS.mechanism}" stroke-opacity="0.55" stroke-width="8" stroke-dasharray="4 3"`));
+      under.push(seg(a, b, ` class="fw-issue" stroke="${PAL.mechanism}" stroke-opacity="0.55" stroke-width="8" stroke-dasharray="4 3"`));
     }
     if (cutBars.has(bar.id)) {
-      under.push(seg(a, b, ` class="fw-cut-bar" stroke="${COLORS.cut}" stroke-opacity="0.24" stroke-width="10" stroke-linecap="round"`));
+      under.push(seg(a, b, ` class="fw-cut-bar" stroke="${PAL.cut}" stroke-opacity="0.24" stroke-width="10" stroke-linecap="round"`));
     }
   }
   for (const n of nodesList) {
     const p = screen.get(n.id);
-    if (cutSide.has(n.id)) under.push(`<circle class="fw-cut-side" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="${COLORS.cut}" fill-opacity="0.13"/>`);
+    if (cutSide.has(n.id)) under.push(`<circle class="fw-cut-side" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="${PAL.cut}" fill-opacity="0.13"/>`);
     if (v.mechanismNodes.has(n.id)) {
       under.push(mechSoft
-        ? `<circle class="fw-mech fw-mech-soft" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="none" stroke="${COLORS.mechanism}" stroke-width="1.4" stroke-dasharray="3 2.5"/>`
-        : `<circle class="fw-mech" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="${COLORS.mechanism}" fill-opacity="0.16" stroke="${COLORS.mechanism}" stroke-width="1.6"/>`);
+        ? `<circle class="fw-mech fw-mech-soft" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="none" stroke="${PAL.mechanism}" stroke-width="1.4" stroke-dasharray="3 2.5"/>`
+        : `<circle class="fw-mech" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="${PAL.mechanism}" fill-opacity="0.16" stroke="${PAL.mechanism}" stroke-width="1.6"/>`);
     }
-    if (issueNodes.has(n.id)) under.push(`<circle class="fw-issue" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="none" stroke="${COLORS.mechanism}" stroke-width="1.6" stroke-dasharray="3 2"/>`);
+    if (issueNodes.has(n.id)) under.push(`<circle class="fw-issue" cx="${r1(p[0])}" cy="${r1(p[1])}" r="10" fill="none" stroke="${PAL.mechanism}" stroke-width="1.6" stroke-dasharray="3 2"/>`);
   }
   for (const info of barInfo) {
     const { bar, a, b, state, color, lenPx } = info;
@@ -1090,7 +1137,7 @@ export function drawFigure(model, result, view = {}) {
         const base = [c[0] - dir[0] * s * tri.half, c[1] - dir[1] * s * tri.half];
         const wing = [-dir[1] * tri.wing, dir[0] * tri.wing];
         extra.push(`<path class="fw-tri" d="M${r1(apex[0])},${r1(apex[1])} L${r1(base[0] + wing[0])},${r1(base[1] + wing[1])} L${r1(base[0] - wing[0])},${r1(base[1] - wing[1])} Z"`
-          + ` fill="#ffffff" stroke="${color}" stroke-width="${tri.half < TRI_HALF ? 1.4 : 1.7}" stroke-linejoin="round"/>`);
+          + ` fill="${PAL.paper}" stroke="${color}" stroke-width="${TH.tech ? r1(lw.edge + (tri.half < TRI_HALF ? 0 : 0.3)) : (tri.half < TRI_HALF ? 1.4 : 1.7)}" stroke-linejoin="round"/>`);
         placer.circle(c[0], c[1], tri.half + 1, 3);
       }
     }
@@ -1100,15 +1147,41 @@ export function drawFigure(model, result, view = {}) {
       const slant = [nrm[0] * 6 + u[0] * 3, nrm[1] * 6 + u[1] * 3];
       for (const k of [-2.6, 2.6]) {
         const c = [m[0] + u[0] * k, m[1] + u[1] * k];
-        extra.push(`<line class="fw-zero-mark" x1="${r1(c[0] - slant[0])}" y1="${r1(c[1] - slant[1])}" x2="${r1(c[0] + slant[0])}" y2="${r1(c[1] + slant[1])}" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/>`);
+        extra.push(`<line class="fw-zero-mark" x1="${r1(c[0] - slant[0])}" y1="${r1(c[1] - slant[1])}" x2="${r1(c[0] + slant[0])}" y2="${r1(c[1] + slant[1])}" stroke="${TH.tech ? info.lineColor : color}" stroke-width="${TH.tech ? r1(lw.edge + 0.2) : 1.6}" stroke-linecap="round"/>`);
       }
       placer.circle(m[0], m[1], 8, 5);
     }
     // je Stab: helle Farbe als Attribut, dunkle als Variable (css/figure.css)
     const own = info.own ? ' fw-own' : '';
     const style = info.own ? ` style="--fw-own: ${color}; --fw-own-dark: ${info.ownDark}"` : '';
+    let body;
+    if (!TH.tech) {
+      body = `<line class="fw-bar-line" ${ends} stroke="${color}" stroke-width="${BAR_W}" stroke-linecap="butt"${dash}/>`;
+    } else if (state === 'compression') {
+      // Druckstab: Band aus zwei Kanten auf Papier (verdeckt, was darunter kreuzt); im Stil „Schraffur“ schraffiert
+      const lc = info.lineColor;
+      const off = [nrm[0] * BAND_HALF, nrm[1] * BAND_HALF];
+      const q = (p, sgn) => `${r1(p[0] + sgn * off[0])},${r1(p[1] + sgn * off[1])}`;
+      body = `<polygon class="fw-band" points="${q(a, 1)} ${q(b, 1)} ${q(b, -1)} ${q(a, -1)}" fill="${PAL.paper}"/>`;
+      if (TH.key === 'hatch') {
+        let d = '';
+        for (let t = NODE_R + 1; t + 2 * BAND_HALF <= lenPx - NODE_R - 1; t += 4.6) {
+          const p0 = [a[0] + u[0] * t - off[0], a[1] + u[1] * t - off[1]];
+          const p1 = [a[0] + u[0] * (t + 2 * BAND_HALF) + off[0], a[1] + u[1] * (t + 2 * BAND_HALF) + off[1]];
+          d += `M${r1(p0[0])},${r1(p0[1])}L${r1(p1[0])},${r1(p1[1])}`;
+        }
+        if (d) body += `<path class="fw-bar-line fw-band-hatch" d="${d}" fill="none" stroke="${lc}" stroke-width="${lw.hatch}" stroke-opacity="0.85"/>`;
+      }
+      for (const sgn of [1, -1]) {
+        body += `<line class="fw-bar-line fw-band-edge" x1="${r1(a[0] + sgn * off[0])}" y1="${r1(a[1] + sgn * off[1])}" x2="${r1(b[0] + sgn * off[0])}" y2="${r1(b[1] + sgn * off[1])}" stroke="${lc}" stroke-width="${lw.edge}" stroke-linecap="butt"/>`;
+      }
+    } else if (state === 'zero') {
+      body = `<line class="fw-bar-line" ${ends} stroke="${info.lineColor}" stroke-width="${r1(lw.thin + 0.4)}" stroke-linecap="butt"${dash}/>`;
+    } else {
+      body = `<line class="fw-bar-line" ${ends} stroke="${info.lineColor}" stroke-width="${lw.cut}" stroke-linecap="butt"/>`;
+    }
     shapes.push(`<g class="fw-bar fw-${state}${own}${hl(ref)}" data-ref="${ref}" data-ends="P:${bar.a},P:${bar.b}"${style}>`
-      + `<line class="fw-bar-line" ${ends} stroke="${color}" stroke-width="${BAR_W}" stroke-linecap="butt"${dash}/>${extra.join('')}`
+      + `${body}${extra.join('')}`
       + `<line ${ends} stroke="transparent" stroke-width="${HIT_W}"/></g>`);
     placer.segment(a[0], a[1], b[0], b[1], 2, 3, ref);
   }
@@ -1165,7 +1238,7 @@ export function drawFigure(model, result, view = {}) {
   for (const n of nodesList) {
     const p = screen.get(n.id);
     const ref = `P:${n.id}`;
-    shapes.push(`<circle class="fw-node${hl(ref)}" data-ref="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="#ffffff" stroke="${COLORS.ink}" stroke-width="1.6"/>`);
+    shapes.push(`<circle class="fw-node${hl(ref)}" data-ref="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="${TH.tech ? r1(lw.edge + 0.3) : 1.6}"/>`);
     placer.circle(p[0], p[1], NODE_R + 2, 6);
     if (!v.print) handles.push(`<circle class="vertex drag${hl(ref)}" data-ref="${ref}" data-drag="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${HIT_R}" fill="transparent"/>`);
   }
@@ -1192,11 +1265,11 @@ export function drawFigure(model, result, view = {}) {
       const m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
       for (const k of [-2.5, 2.5]) {
         const c = [m[0] + u[0] * k, m[1] + u[1] * k];
-        overlay.push(seg([c[0] - nn[0] * 7, c[1] - nn[1] * 7], [c[0] + nn[0] * 7, c[1] + nn[1] * 7], ` class="fw-cut-mark" stroke="${COLORS.cut}" stroke-width="1.8"`));
+        overlay.push(seg([c[0] - nn[0] * 7, c[1] - nn[1] * 7], [c[0] + nn[0] * 7, c[1] + nn[1] * 7], ` class="fw-cut-mark" stroke="${PAL.cut}" stroke-width="1.8"`));
       }
     }
     if (lp) {
-      overlay.push(seg(lp[0], lp[1], ` class="fw-cut-line" stroke="${COLORS.cut}" stroke-width="2.2" stroke-dasharray="9 5" stroke-linecap="round"`));
+      overlay.push(seg(lp[0], lp[1], ` class="fw-cut-line" stroke="${PAL.cut}" stroke-width="2.2" stroke-dasharray="9 5" stroke-linecap="round"`));
       placer.segment(lp[0][0], lp[0][1], lp[1][0], lp[1][1], 2, 2);
       placer.loose();
       const number = cut.number !== undefined && cut.number !== null && String(cut.number).trim() ? String(cut.number).trim().slice(0, 4) : '';
@@ -1205,7 +1278,7 @@ export function drawFigure(model, result, view = {}) {
         for (const [end, sgn] of [[lp[0], -1], [lp[1], 1]]) {
           const w = textWidth(number, 13, 700) + 6;
           const c = beside(end, [dir[0] * sgn, dir[1] * sgn], w, 15.6, 3);
-          labels.push(`<g class="fw-cut-number">${textSvg(c.cx, c.cy + 13 * 0.34, number, '', { size: 13, weight: 700, color: COLORS.cut })}</g>`);
+          labels.push(`<g class="fw-cut-number">${textSvg(c.cx, c.cy + 13 * 0.34, number, '', { size: 13, weight: 700, color: PAL.cut })}</g>`);
           placer.rect(c.cx - w / 2, c.cy - 8, c.cx + w / 2, c.cy + 8, 6);
           placer.loose();
         }
@@ -1253,7 +1326,7 @@ export function drawFigure(model, result, view = {}) {
     contentRight = Math.max(contentRight, p[0] + e.r);
   }
   // ---------- Beschriftungen
-  const placeText = (name, tail, candidates, { size = 12, color = COLORS.ink, weight, cls = '', ref, attrs = '', reach, optional } = {}) => {
+  const placeText = (name, tail, candidates, { size = 12, color = PAL.ink, weight, cls = '', ref, attrs = '', reach, optional } = {}) => {
     const w = richWidth(name, tail, size, weight) + 9; // etwas Luft zu Stäben und Pfeilen
     // mit Index reicht die Schrift tiefer: Kasten höher, Grundlinie etwas höher
     const sub = !!splitName(name).sub;
@@ -1281,7 +1354,7 @@ export function drawFigure(model, result, view = {}) {
       beside([p[0] + g[0] * (depth + 4), p[1] + g[1] * (depth + 4)], t, w, h, 22),
     ];
     const c = placer.place(cands, w, h, { tag: ref });
-    if (c) labels.push(`<g class="lbl fw-support-letter${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, letter, '', { size, weight: 700 })}</g>`);
+    if (c) labels.push(`<g class="lbl fw-support-letter${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, letter, '', { size, weight: 700, plain: true })}</g>`);
   }
 
   // Reaktionen: Komponente quer zum Lager zuerst (neben ihrem Pfeil), dann die in Lagerrichtung neben dem Schaft
@@ -1388,7 +1461,7 @@ export function drawFigure(model, result, view = {}) {
     const c = placer.place(t.candidates.map((k) => anchorToCenter(k, w, size)), w, size * 1.2);
     if (!c) continue;
     labels.push(textSvg(c.cx, c.cy + size * 0.34, t.text, '', {
-      size, color: t.focus ? COLORS.preview : DIM_STYLE.text, weight, attrs: `${t.attrs}${t.focus ? '' : ' class="dim-text"'}`,
+      size, color: t.focus ? PAL.preview : DIM_STYLE.text, weight, attrs: `${t.attrs}${t.focus ? '' : ' class="dim-text"'}`,
     }));
   }
 
@@ -1431,7 +1504,7 @@ export function drawFigure(model, result, view = {}) {
       for (const gap of [5, 11]) for (const d of ranked) cands.push(beside(p, [Math.cos(d.ang), Math.sin(d.ang)], w, h, NODE_R + gap));
       const ref = `P:${n.id}`;
       const c = placer.place(cands, w, h, { tag: ref, reach: 30, optional: v.dense });
-      if (c) nodeNameLabels.push(`<g class="lbl fw-node-name${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, name, '', { size, weight: 600 })}</g>`);
+      if (c) nodeNameLabels.push(`<g class="lbl fw-node-name${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, name, '', { size, weight: 600, plain: true })}</g>`);
     }
   };
   placeNodeNames();
@@ -1564,12 +1637,19 @@ export function drawFigure(model, result, view = {}) {
       const deg = r1((rot * 180) / Math.PI);
       // Bezugslinie, wenn der Stab nicht durch das Schild läuft
       const leader = lead
-        ? `<line class="fw-leader" x1="${r1(lead.lx * lead.k)}" y1="${r1(lead.ly * lead.k)}" x2="${r1(lead.lx)}" y2="${r1(lead.ly)}" stroke="${color}" stroke-width="0.9" stroke-opacity="0.75"/>`
+        ? `<line class="fw-leader" x1="${r1(lead.lx * lead.k)}" y1="${r1(lead.ly * lead.k)}" x2="${r1(lead.lx)}" y2="${r1(lead.ly)}" stroke="${TH.mono ? info.lineColor : color}" stroke-width="0.9" stroke-opacity="0.75"/>`
         : '';
+      // technische Stile: Schild ohne Rahmen, nur Papier hinter der Schrift (unterbricht den Stab wie eine Masszahl)
+      const hw = r1(vr.w / 2);
+      const hh = r1(vr.h / 2);
+      const tag = TH.tech
+        ? `<polygon class="fw-tag" points="${-hw},${-hh} ${hw},${-hh} ${hw},${hh} ${-hw},${hh}" fill="${PAL.paper}"/>`
+        : `<rect x="${r1(-vr.w / 2)}" y="${r1(-vr.h / 2)}" width="${r1(vr.w)}" height="${r1(vr.h)}" rx="3.5" fill="${PAL.paper}" stroke="${color}" stroke-width="1"/>`;
+      const tw = fontWeight(600);
       out.push(`<g class="lbl fw-value fw-${state}${own}${hl(ref)}" data-ref="${ref}"${style} transform="translate(${r1(c.cx)} ${r1(c.cy)})${deg ? ` rotate(${deg})` : ''}">${leader}`
-        + `<rect x="${r1(-vr.w / 2)}" y="${r1(-vr.h / 2)}" width="${r1(vr.w)}" height="${r1(vr.h)}" rx="3.5" fill="#ffffff" stroke="${color}" stroke-width="1"/>`
-        + `<text x="0" y="${r1(vr.size * 0.36)}" text-anchor="middle" font-size="${vr.size}" font-weight="600" fill="${info.ink || color}" paint-order="stroke">${richSvg(vr.name, vr.tail, vr.size)}`
-        + `${vr.more ? `<tspan class="fw-len-part" fill="${COLORS.muted}" font-weight="500">${escapeHtml(vr.more)}</tspan>` : ''}</text></g>`);
+        + tag
+        + `<text x="0" y="${r1(vr.size * 0.36)}" text-anchor="middle" font-size="${vr.size}"${tw ? ` font-weight="${tw}"` : ''} fill="${info.ink || color}" paint-order="stroke">${richSvg(vr.name, vr.tail, vr.size)}`
+        + `${vr.more ? `<tspan class="fw-len-part" fill="${PAL.muted}" font-weight="500">${escapeHtml(vr.more)}</tspan>` : ''}</text></g>`);
     }
     return { out, tight };
   };
@@ -1622,7 +1702,7 @@ export function drawFigure(model, result, view = {}) {
         const weight = focus ? 700 : undefined;
         const content = dimText(zs[i - 1].value - zs[i].value);
         const attrs = ` data-dim="z" data-a="${owners(zs[i])}" data-b="${owners(zs[i - 1])}" data-va="${zs[i].value}" data-vb="${zs[i - 1].value}"${focus ? '' : ' class="dim-text"'}`;
-        const color = focus ? COLORS.preview : DIM_STYLE.text;
+        const color = focus ? PAL.preview : DIM_STYLE.text;
         const tw = textWidth(content, size, weight) + 4;
         const ty = (ya + yb) / 2;
         // gedreht links der Masslinie, sonst rechts; zu kurz: waagrecht daneben
@@ -1664,14 +1744,14 @@ export function drawFigure(model, result, view = {}) {
   const pv = v.preview;
   if (pv && typeof pv === 'object') {
     const pt = (q) => (Array.isArray(q) && fin(q[0]) && fin(q[1]) ? S(q[0], q[1]) : null);
-    const color = COLORS.preview;
+    const color = PAL.preview;
     if (pv.kind === 'bar' && screen.has(pv.from) && pt(pv.to)) {
       const a = screen.get(pv.from);
       const b = pt(pv.to);
       const na = nodes.get(pv.from);
       const len = Math.hypot(pv.to[0] - na.x, pv.to[1] - na.z);
       previews.push(seg(a, b, ` stroke="${color}" stroke-width="${BAR_W}" stroke-dasharray="6 4" stroke-linecap="round"`));
-      previews.push(`<circle cx="${r1(b[0])}" cy="${r1(b[1])}" r="${NODE_R}" fill="#ffffff" stroke="${color}" stroke-width="1.6"/>`);
+      previews.push(`<circle cx="${r1(b[0])}" cy="${r1(b[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${color}" stroke-width="1.6"/>`);
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 30) {
         const text = `${lengthText(len, dec)} m`;
         const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -1682,7 +1762,7 @@ export function drawFigure(model, result, view = {}) {
       }
     } else if (pv.kind === 'node' && pt(pv.at)) {
       const p = pt(pv.at);
-      previews.push(`<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R + 1}" fill="#ffffff" stroke="${color}" stroke-width="1.6" stroke-dasharray="3 2"/>`);
+      previews.push(`<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R + 1}" fill="${PAL.paper}" stroke="${color}" stroke-width="1.6" stroke-dasharray="3 2"/>`);
       previews.push(`<line x1="${r1(p[0] - 9)}" y1="${r1(p[1])}" x2="${r1(p[0] + 9)}" y2="${r1(p[1])}" stroke="${color}" stroke-width="1"/>`
         + `<line x1="${r1(p[0])}" y1="${r1(p[1] - 9)}" x2="${r1(p[0])}" y2="${r1(p[1] + 9)}" stroke="${color}" stroke-width="1"/>`);
     } else if (pv.kind === 'load' && screen.has(pv.node) && pt(pv.to)) {
@@ -1736,7 +1816,7 @@ export function drawFigure(model, result, view = {}) {
       const py = S(0, k * step)[1];
       lines.push(`<line x1="0" y1="${pix(py)}" x2="${W}" y2="${pix(py)}" class="${isMajor(k * step) ? 'grid-major' : 'grid-minor'}"/>`);
     }
-    grid.push(`<g class="grid" stroke="#eef1f5" stroke-width="1" shape-rendering="crispEdges">${lines.join('')}</g>`);
+    grid.push(`<g class="grid" stroke="${PAL.grid}" stroke-width="1" shape-rendering="crispEdges">${lines.join('')}</g>`);
   }
 
   // ---------- Meterzahlen am linken und unteren Rand beim (fast) leeren Blatt
@@ -1752,7 +1832,7 @@ export function drawFigure(model, result, view = {}) {
     const stepFor = (minPx) => nice.find((c) => c >= unitStep - 1e-9 && Math.abs(c / unitStep - Math.round(c / unitStep)) < 1e-6 && c * frame.scale >= minPx)
       || Math.max(unitStep, 1000);
     const fmt = (value) => String(Math.round(value * 1000) / 1000).replace('-', '−');
-    const muted = { size: 10, color: COLORS.muted };
+    const muted = { size: 10, color: PAL.muted };
     const { x0, x1, z0, z1 } = frame.visible;
     const sx = stepFor(30);
     // steht unten schon die Masskette (ab dem ersten Stab), entfallen die unteren Meterzahlen – sie lägen darauf (FW2-15)
@@ -1760,7 +1840,7 @@ export function drawFigure(model, result, view = {}) {
     for (let k = Math.ceil(x0 / sx); !chainBelow && k * sx <= x1 && rulers.length < 400; k++) {
       const px = S(k * sx, 0)[0];
       if (px < 34 || px > W - 10) continue;
-      rulers.push(`<line x1="${r1(px)}" y1="${H}" x2="${r1(px)}" y2="${H - 5}" stroke="${COLORS.muted}" stroke-width="1"/>`);
+      rulers.push(`<line x1="${r1(px)}" y1="${H}" x2="${r1(px)}" y2="${H - 5}" stroke="${PAL.muted}" stroke-width="1"/>`);
       rulers.push(textSvg(px, H - 8, fmt(k * sx), '', { ...muted }));
     }
     const sz = stepFor(22);
@@ -1776,7 +1856,7 @@ export function drawFigure(model, result, view = {}) {
   // ---------- Markierung (Hover/Auswahl): Saum wie StatiCulator (#figure[data-hl="glow"])
   const halo = (id, opacity) => `<filter id="${id}" filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">`
     + '<feMorphology in="SourceAlpha" operator="dilate" radius="2.4" result="d"/><feGaussianBlur in="d" stdDeviation="1.3" result="b"/>'
-    + `<feFlood flood-color="${COLORS.preview}" flood-opacity="${opacity}"/><feComposite in2="b" operator="in" result="h"/>`
+    + `<feFlood flood-color="${PAL.preview}" flood-opacity="${opacity}"/><feComposite in2="b" operator="in" result="h"/>`
     + '<feMerge><feMergeNode in="h"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
   const defs = v.print ? '' : `<defs>${halo('sc-hl-hover', 0.32)}${halo('sc-hl-sel', 0.6)}</defs>`;
 
@@ -1784,6 +1864,8 @@ export function drawFigure(model, result, view = {}) {
   const anyHover = v.hoverSource === 'table' && [...hovered].some((ref) => emitted.has(ref));
   const classes = ['figure', 'fw-sketch'];
   if (v.colorBy === 'bar') classes.push('fw-by-bar');
+  if (TH.tech) classes.push('fw-tech', `fw-style-${TH.key}`);
+  if (TH.paper) classes.push('fw-paper');
   if (v.print) classes.push('print');
   if (anySel) classes.push('has-sel');
   if (anyHover) classes.push('has-hover');
@@ -1794,12 +1876,13 @@ export function drawFigure(model, result, view = {}) {
 
   const layer = (cls, parts) => (parts.length ? `<g class="${cls}">${parts.join('')}</g>` : '');
   const svg = `<svg class="${classes.join(' ')}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}"`
-    + ` shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`
-    + `${defs}${grid.join('')}${layer('fw-ruler', rulers)}${ghost.length ? `<g class="drag-ghost">${ghost.join('')}</g>` : ''}${layer('fw-under', under)}`
+    + ` shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="${TH.font}">`
+    + `${defs}${TH.paper ? `<rect class="fw-paper-bg" x="0" y="0" width="${W}" height="${H}" fill="${PAL.paper}"/>` : ''}${grid.join('')}${layer('fw-ruler', rulers)}${ghost.length ? `<g class="drag-ghost">${ghost.join('')}</g>` : ''}${layer('fw-under', under)}`
     + `${shapes.join('')}${layer('fw-dims', dimParts)}${layer('fw-cut-layer', overlay)}${valueLabels.join('')}${labels.join('')}${panelParts === shapes ? '' : panelParts.join('')}`
     + `${previews.length ? `<g class="fw-preview">${previews.join('')}</g>` : ''}${handles.join('')}</svg>`;
   // gesetzte Beschriftungen (Mitte, Grösse, Neigung) – z. B. für Treffer und Tests; Stabschilder als value:A:id
   frame.labels = placer.placed;
+  frame.style = TH.key;
   frame.note = noteText;
   return { svg, frame };
 }
