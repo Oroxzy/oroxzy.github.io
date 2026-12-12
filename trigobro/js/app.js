@@ -1757,6 +1757,30 @@ const SPLIT_GUTTER = 32; // Griff 20 px und zwei Abstände à 6 px (css/trigobro
 export const SPLIT_SKETCH_MIN_PX = 360;
 export const SPLIT_SOLUTION_MIN_PX = 420;
 
+// Breitbild: Höhe der Skizze (CSS-Pixel), damit die Karte bis zum Fensterrand reicht wie die Skizzen-Spalte in
+// StatiCulator, BeamSmith und Schaler (dort max-height: 100vh / --ui-zoom − --topbar-h − --inputs-drop − 24 px).
+// Vorher war sie auch im Breitbild auf 560 px und 0,62 × Breite begrenzt und wurde nur kleiner, nie grösser (Nutzer
+// 12.12.: bei 1640 × 1220 rund 400 px leer unter der Skizze). viewHeight: window.innerHeight (Bildschirm-Pixel), zoom:
+// Schrift-Zoom (CSS zoom auf <html>), topbar: --topbar-h, drop: wie weit die Karte gerade tiefer steht als beim Kleben
+// (figureDrop; oben auf der Seite unter der ganzen, auch zweizeiligen Kopfzeile), chrome: Kartenkopf, Bedienhilfe und
+// Innenabstand der Karte ohne die Skizze. Unten bleiben 12 px Rand wie bei der Eingabe. Mindestens 260 px wie sonst.
+export const WIDE_FIGURE_MIN = 260;
+export function wideFigureHeight({ viewHeight, zoom = 1, topbar = 62, drop = 0, chrome = 0 }) {
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const room = viewHeight / z - (topbar || 0) - (drop || 0) - (chrome || 0) - 24;
+  return Math.max(WIDE_FIGURE_MIN, Math.floor(Number.isFinite(room) ? room : 0));
+}
+
+// Wie weit die klebende Skizzen-Karte gerade tiefer steht als beim Kleben, in Pixeln der Seite (gleiche Rechnung wie
+// inputsDrop in shared/ui-prefs.js von StatiCulator Web, das TrigoBros gemeinsamer Teil noch nicht hat): top und
+// height aus getBoundingClientRect (Bildschirm-Pixel), offsetHeight und stickyTop (berechnetes top) in Pixeln der
+// Seite; height / offsetHeight rechnet den Schrift-Zoom um. Klebt sie (oder klebt sie gar nicht): 0.
+export function figureDrop({ top = 0, height = 0, offsetHeight = 0, stickyTop = 0, sticky = true }) {
+  if (!sticky) return 0;
+  const scale = height > 0 && offsetHeight > 0 ? height / offsetHeight : 1;
+  return Math.max(0, Math.round(top / scale - stickyTop));
+}
+
 export function clampSplit(r) {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
 }
@@ -2522,10 +2546,9 @@ function init() {
     const box = $('figure');
     const width = Math.max(260, Math.round(box.clientWidth || 640));
     if (!figureHasTriangle()) return { width, height: win.output && win.output.kind === 'failure' ? 120 : 170 };
-    let height = Math.round(Math.max(260, Math.min(560, width * 0.62)));
-    // Breitbild: die Skizze klebt oben und soll ganz ins Fenster passen
-    if (wideActive()) height = Math.max(260, Math.min(height, figureRoom()));
-    return { width, height };
+    // Breitbild: die Skizze klebt oben und füllt die Spalte bis zum Fensterrand (wideFigureHeight)
+    if (wideActive()) return { width, height: figureRoom() };
+    return { width, height: Math.round(Math.max(260, Math.min(560, width * 0.62))) };
   }
 
   // Gerät ohne Maus (Handy, Tablet): Finger-Hinweise statt Maus-Hinweisen (Prüfrunde 2, TB2-24)
@@ -2538,15 +2561,20 @@ function init() {
     return document.documentElement.classList.contains('wide') && getComputedStyle($('wideSplit')).display !== 'none';
   }
 
-  // Platz für die Skizze im Fenster: ohne Kopfzeile, Kartenkopf, Bedienhilfe und Ränder (in CSS-Pixeln, Schrift-Zoom
-  // berücksichtigt)
+  // Platz für die Skizze im Fenster: ohne Kopfzeile, Kartenkopf, Bedienhilfe und Ränder, oben auf der Seite auch ohne
+  // das Stück, um das die Karte dort tiefer steht (in CSS-Pixeln, Schrift-Zoom berücksichtigt)
   function figureRoom() {
-    const root = document.documentElement;
-    const style = getComputedStyle(root);
-    const zoom = parseFloat(style.zoom) || 1;
-    const topbar = parseFloat(style.getPropertyValue('--topbar-h')) || 62;
-    const chrome = $('figureCard').offsetHeight - $('figure').offsetHeight;
-    return Math.floor(window.innerHeight / zoom - topbar - chrome - 24);
+    const style = getComputedStyle(document.documentElement);
+    const card = $('figureCard');
+    const cardStyle = getComputedStyle(card);
+    const box = card.getBoundingClientRect();
+    return wideFigureHeight({
+      viewHeight: window.innerHeight,
+      zoom: parseFloat(style.zoom) || 1,
+      topbar: parseFloat(style.getPropertyValue('--topbar-h')) || 62,
+      drop: figureDrop({ top: box.top, height: box.height, offsetHeight: card.offsetHeight, stickyTop: parseFloat(cardStyle.top) || 0, sticky: cardStyle.position === 'sticky' }),
+      chrome: card.offsetHeight - $('figure').offsetHeight,
+    });
   }
 
   function figureState() {
@@ -3153,9 +3181,18 @@ function init() {
     const { width, height } = figureSize();
     if (`${width}x${height}` !== lastFigureSize) scheduleFigure();
   };
-  if (window.ResizeObserver) new ResizeObserver(refitFigure).observe(figureBox);
+  if (window.ResizeObserver) {
+    new ResizeObserver(refitFigure).observe(figureBox);
+    // Breitbild: Die Kopfzeile bricht z. B. nach A+ erst etwas später auf zwei Zeilen um (shared/header.js setzt dann
+    // --topbar-h/--topbar-hide neu); die Höhe der Skizze hängt davon ab
+    const bar = document.querySelector('.topbar');
+    if (bar) new ResizeObserver(refitFigure).observe(bar);
+  }
   // zusätzlich die Fensterhöhe (Breitbild: die Skizze passt sich ihr an) und falls der Beobachter einmal nicht meldet
   window.addEventListener('resize', refitFigure);
+  // Breitbild: Beim Blättern rückt die Karte bis zum Kleben hoch und wächst mit (figureDrop); danach ändert sich die
+  // Grösse nicht mehr und refitFigure zeichnet nichts neu
+  window.addEventListener('scroll', () => { if (wideActive()) refitFigure(); }, { passive: true });
 
   // ---------- Breitbild ----------
   // Eingabe | Skizze | Lösungsweg nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam); der Browser merkt

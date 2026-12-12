@@ -8,7 +8,7 @@ import {
   MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
   SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt, decodeModel, modelFromData,
   splitBounds, effectiveSplit, SPLIT_SKETCH_MIN_PX, SPLIT_SOLUTION_MIN_PX, isMissingDataMessage, missingText, fieldLabel, tidyFieldText,
-  readLength, foreignUnit, LENGTH_UNITS,
+  readLength, foreignUnit, LENGTH_UNITS, wideFigureHeight, figureDrop, WIDE_FIGURE_MIN,
 } from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
@@ -872,6 +872,60 @@ async function reviewChecks() {
   return checks;
 }
 
+// ---------- Breitbild: Höhe der Skizze (js/app.js wideFigureHeight, figureDrop) ----------
+// Nutzer 12.12.: Bei 1640 × 1220 endete die Skizzen-Karte bei etwa 815 px, darunter rund 400 px leer. Die Höhe war
+// auch im Breitbild auf 560 px und 0,62 × Breite begrenzt. Jetzt wie die Skizzen-Spalte in StatiCulator, BeamSmith und
+// Schaler: bis 12 px über dem Fensterrand, bei jedem Schrift-Zoom, mit zweizeiliger Kopfzeile und oben auf der Seite.
+// Die Unterkante der Karte in Bildschirm-Pixeln ist (Kopfzeile + 12 + Abstand + Kartenteile + Skizze) × Zoom.
+async function wideHeightChecks() {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  const bottom = ({ viewHeight, zoom, topbar, drop, chrome }) => (topbar + 12 + drop + chrome + wideFigureHeight({ viewHeight, zoom, topbar, drop, chrome })) * zoom;
+
+  // Fall aus dem Bildschirmfoto: 1640 × 1220, Kopfzeile einzeilig 54 px, Kartenkopf und Bedienhilfe 146 px
+  const shot = { viewHeight: 1220, zoom: 1, topbar: 54, drop: 0, chrome: 146 };
+  const h = wideFigureHeight(shot);
+  check(h === 996 && h > 560, `1640 × 1220: Skizze ${h} px hoch (früher höchstens 560 px), Karte endet bei ${bottom(shot)} von 1220 px`);
+
+  // Unterkante bei jedem Zoom und jeder Kopfzeile 12 px × Zoom über dem Fensterrand (abgerundet: höchstens 1 px × Zoom mehr)
+  const cases = [];
+  for (const viewHeight of [1220, 1080]) {
+    for (const zoom of [0.9, 1, 1.1, 1.2, 1.25, 1.3]) {
+      for (const [topbar, drop, label] of [[54, 0, 'einzeilig'], [52, 58, 'zweizeilig, oben auf der Seite'], [52, 0, 'zweizeilig, geblättert']]) {
+        const end = bottom({ viewHeight, zoom, topbar, drop, chrome: 148 });
+        const gap = viewHeight - end;
+        if (!(gap >= 12 * zoom - 1e-9 && gap < 13 * zoom + 1e-9)) cases.push(`${viewHeight} px, ${Math.round(zoom * 100)} %, ${label}: Rand ${gap.toFixed(1)} px`);
+      }
+    }
+  }
+  check(!cases.length, `Unterkante 12 px × Zoom über dem Fensterrand bei 90–130 % Schrift, Fensterhöhe 1220 und 1080, Kopfzeile ein- und zweizeilig${cases.length ? ` – ${cases.join('; ')}` : ''}`);
+
+  // grösserer Zoom → in Pixeln der Seite niedriger; oben auf der Seite um den Abstand kürzer; nie unter 260 px
+  const at = (zoom, drop = 0) => wideFigureHeight({ viewHeight: 1080, zoom, topbar: 54, drop, chrome: 148 });
+  check(at(0.9) > at(1) && at(1) > at(1.1) && at(1.1) > at(1.3), `Höhe folgt dem Schrift-Zoom: 90 % ${at(0.9)}, 100 % ${at(1)}, 110 % ${at(1.1)}, 130 % ${at(1.3)} px`);
+  check(at(1) - at(1, 58) === 58, 'oben auf der Seite (Karte 58 px tiefer unter der Namenszeile) um genau so viel niedriger');
+  check(wideFigureHeight({ viewHeight: 400, zoom: 1.3, topbar: 52, drop: 58, chrome: 200 }) === WIDE_FIGURE_MIN && WIDE_FIGURE_MIN === 260
+    && wideFigureHeight({ viewHeight: NaN }) === WIDE_FIGURE_MIN && wideFigureHeight({ viewHeight: 1000, zoom: 0 }) === wideFigureHeight({ viewHeight: 1000, zoom: 1 }),
+    'niedriges Fenster: mindestens 260 px; fehlende Fensterhöhe → 260 px; Zoom 0 gilt als 100 %');
+
+  // Abstand zum Kleben aus den Massen der Karte (Bildschirm-Pixel ÷ Zoom − berechnetes top)
+  check(figureDrop({ top: 139, height: 1100, offsetHeight: 1000, stickyTop: 64 }) === 62
+    && figureDrop({ top: 66, height: 1000, offsetHeight: 1000, stickyTop: 66 }) === 0
+    && figureDrop({ top: -300, height: 1000, offsetHeight: 1000, stickyTop: 66 }) === 0
+    && figureDrop({ top: 400, height: 1000, offsetHeight: 1000, stickyTop: 66, sticky: false }) === 0,
+    'figureDrop: oben auf der Seite mit 110 % (139 px ÷ 1,1 − 64 = 62), klebend 0, vom Seitenende hochgeschoben 0, nicht klebend 0');
+
+  // app.js: im Breitbild ohne die alte Grenze, nachgemessen beim Blättern und wenn die Kopfzeile umbricht
+  const app = await readWebFile('../js/app.js');
+  const sizeFn = (app.match(/\n {2}function figureSize\(\) \{[\s\S]*?\n {2}\}/) || [''])[0];
+  check(/if \(wideActive\(\)\) return \{ width, height: figureRoom\(\) \};/.test(sizeFn) && sizeFn.indexOf('wideActive()') < sizeFn.indexOf('560'),
+    'figureSize: im Breitbild figureRoom() ohne die Grenze 560 px / 0,62 × Breite (die gilt nur ausserhalb)');
+  check(/window\.addEventListener\('scroll', \(\) => \{ if \(wideActive\(\)\) refitFigure\(\); \}, \{ passive: true \}\);/.test(app)
+    && /new ResizeObserver\(refitFigure\)\.observe\(bar\);/.test(app),
+    'Skizze passt sich beim Blättern (bis sie klebt) und beim Umbruch der Kopfzeile an');
+  return checks;
+}
+
 // ---------- Breitbild-Modus: Grenze zwischen Skizze und Lösungsweg, Aufbau in index.html und CSS ----------
 
 async function wideChecks() {
@@ -1395,6 +1449,7 @@ export async function testGroups() {
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Befunde aus dem Review (U1–U5, E1–E12)', checks: await reviewChecks() });
     groups.push({ title: 'Oberfläche: Breitbild (Grenze zwischen Skizze und Lösungsweg, Aufbau)', checks: await wideChecks() });
+    groups.push({ title: 'Oberfläche: Breitbild – Skizze reicht bis zum Fensterrand, auch mit Schrift-Zoom und zweizeiliger Kopfzeile', checks: await wideHeightChecks() });
     groups.push({ title: 'Oberfläche: Prüfrunde 05.12. (Meldungen, Markierungen, Druck, Barrierefreiheit)', checks: await reviewRoundDecemberChecks() });
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Prüfrunde 2 (sofort rechnen, Fehler als Sätze, Aufbau)', checks: await reviewRound2Checks() });
