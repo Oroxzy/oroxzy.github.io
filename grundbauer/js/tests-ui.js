@@ -875,12 +875,13 @@ async function familyGroup() {
   const tests = await readWebFile('tests.html');
   if (tests) checks.push(check(tests.includes("await import('./js/tests.js')") && tests.includes('Internetverbindung'), 'tests.html: Selbsttest offline mit klarem Satz statt endlos „Läuft …“'));
   // Schrift-Zoom ist CSS zoom auf <html> und rechnet vh mit: Bei 90 % endete die Eingabespalte ein Zehntel über dem
-  // Fensterrand. Grundbauer teilt vh durch --gb-zoom (shared/app.css bleibt gleich wie in StatiCulator)
-  const [css, figCss, appJs] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js'].map(readWebFile));
-  if (css && figCss && appJs) {
-    checks.push(check(css.includes('.inputs { max-height: calc(100vh / var(--gb-zoom, 1) - var(--topbar-h, 62px) - 24px); }')
+  // Fensterrand. Die Eingabespalte regelt shared/app.css selbst (vh durch --ui-zoom, gleich wie in StatiCulator); keine
+  // eigene Regel mehr, die das überdeckt. Die stehende Skizze im Breitbild teilt vh durch --gb-zoom.
+  const [css, figCss, appJs, sharedCss] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js', 'shared/app.css'].map(readWebFile));
+  if (css && figCss && appJs && sharedCss) {
+    checks.push(check(!/\.inputs\s*\{[^}]*max-height/.test(css) && sharedCss.includes('100vh / var(--ui-zoom, 1)')
       && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("setProperty('--gb-zoom', String(z))"),
-    'Schrift-Zoom: Eingabespalte und stehende Skizze reichen auch bei 90 % und 125 % bis an den Fensterrand (vh durch --gb-zoom)'));
+    'Schrift-Zoom: Eingabespalte (shared/app.css, --ui-zoom) und stehende Skizze (--gb-zoom) reichen auch bei 90 % und 125 % bis an den Fensterrand'));
   }
   return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
 }
