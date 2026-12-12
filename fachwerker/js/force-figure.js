@@ -3,10 +3,19 @@
 // Feldbezeichnungen (Bow'sche Notation). Die Daten liefert cremona.js.
 //
 // Massstab: 1 cm der Zeichnung (bei 100 %, 96 px pro Zoll) entspricht `scale` kN. Ohne Vorgabe (opts.scale) wird
-// ein runder Massstab gewählt, mit dem die Figur in opts.width passt. Ein Massstabsbalken stimmt bei jedem Zoom.
-// Die Zeichnung ist nie breiter als opts.width (ausser bei einem festen Massstab, der nicht passt): So bleibt die
-// Schrift in Originalgrösse (mindestens 11 px). Schmal (unter 520 px, Handy) steht der freigeschnittene Knoten über
-// dem Krafteck, Titel brechen um, und der Cremonaplan zeigt nur die Namen (Werte stehen in der Tabelle).
+// ein runder Massstab gewählt (feine Stufen, niceScale), mit dem die Figur in opts.width und die verfügbare Höhe passt.
+// Die Höhe wächst mit der Breite; am Bildschirm (opts.viewHeight, Fensterhöhe in CSS-px) auch über 480/560 px hinaus,
+// bis der Plan etwa 80 % der Fensterhöhe füllt: So wird er im breiten Fenster grösser, wie die Skizze. Der Lageplan hat
+// die Höhenregel der Skizze (sketchMaxHeight). Ein Massstabsbalken stimmt bei jedem Zoom.
+// Grösse wie die Systemskizze (js/figure.js): Die Zeichnung wird für die Breite opts.width neu angeordnet (nicht als
+// Bild gestreckt) und ist nie breiter (ausser bei einem festen Massstab, der nicht passt): So bleibt die Schrift in
+// Originalgrösse (mindestens 11 px). Mit dem Schrift-Zoom der Seite (opts.fontScale, sonst der CSS-Zoom auf <html>)
+// wachsen Schrift und Pfeile halb so stark mit wie in der Skizze: Die Zeichnung wird um textGrow schmaler angeordnet
+// und um denselben Faktor grösser gezeigt (width/height-Attribute, viewBox in Zeichnungseinheiten). Schmal (unter
+// 520 px durch den Schrift-Zoom, Handy) steht der freigeschnittene Knoten über dem Krafteck, Titel brechen um, und
+// der Cremonaplan zeigt nur die Namen (Werte stehen in der Tabelle).
+// Zeichenstil (opts.style, js/sketch-style.js) wie die Skizze: Papier, Farben, Schrift, Strichstärken; der Lageplan
+// zeichnet Stäbe, Knoten und Pfeile mit denselben Bausteinen wie die Skizze (Druckstab als Band usw.).
 // Farben (js/colors.js, gleich wie in der Skizze), opts.colorBy:
 // - 'sign' (Standard): Zug türkis, Druck korallrot (Farben der Desktop-App, Schrift dunkler), Nullstab grau, Lasten
 //   dunkel, Reaktionen grün; Hilfslinien (Wirkungslinien der gesuchten Kräfte) neutral grau;
@@ -22,7 +31,7 @@ import { L } from './i18n.js';
 import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
 import { label as fmt, grouped, escapeHtml } from '../shared/format.js';
 import { groupText } from './model.js';
-import { sketchTheme, SKETCH_STYLES } from './sketch-style.js';
+import { sketchTheme, SKETCH_STYLES, fontScaleOf, textGrow, sketchMaxHeight, barBodySvg, zeroMarkSvg, nodeStrokeWidth, NODE_R } from './sketch-style.js';
 
 export const PX_PER_CM = 96 / 2.54;
 // Unter dieser Breite (px) gilt die Zeichnung als schmal (Handy)
@@ -68,9 +77,24 @@ function paperCss() {
       + `${root} .ff-bar{color:var(--ff-c)}`
       + `${root} .ff-zug text{fill:${p.tensionInk}}${root} .ff-druck text{fill:${p.compressionInk}}`;
   }
-  return `${css}html:root .ff-fig.ff-paper .ff-halo{stroke:var(--ff-halo)}html:root .ff-fig.ff-paper :is(.ff-knot,.ff-paper-bg){fill:var(--ff-node)}`;
+  return `${css}html:root .ff-fig.ff-paper .ff-halo{stroke:var(--ff-halo)}html:root .ff-fig.ff-paper :is(.ff-knot,.ff-paper-bg,.fw-band){fill:var(--ff-node)}html:root .ff-fig.ff-paper .ff-halo-bg{fill:var(--ff-halo)}`;
 }
 let TH = sketchTheme('simple');
+// Faktor, um den die laufende Zeichnung grösser gezeigt wird als angeordnet (Schrift-Zoom, siehe sizing)
+let GROW = 1;
+
+// Breite: gezeigt (opts.width, mindestens min) und angeordnet (um textGrow schmaler); schmal wie die Skizze, wenn die
+// gezeigte Breite durch den Schriftfaktor unter NARROW liegt. tall(base): Höhendeckel des Plans in Zeichnungseinheiten,
+// base oder am Bildschirm (opts.viewHeight) bis 80 % der Fensterhöhe
+const VIEW_SHARE = 0.8;
+function sizing(opts, fallback, min) {
+  const shown = Math.max(min, Math.round(opts.width || fallback));
+  const f = fontScaleOf(opts);
+  GROW = textGrow(f);
+  const width = GROW === 1 ? shown : Math.max(min, Math.round(shown / GROW));
+  const view = opts.viewHeight > 0 ? (VIEW_SHARE * opts.viewHeight) / GROW : 0;
+  return { width, compact: shown / f < NARROW, maxHeight: opts.maxHeight > 0 ? opts.maxHeight / GROW : 0, tall: (base) => Math.max(base, view) };
+}
 
 // Klasse und Ersatzfarbe je Art
 const CLASS = {
@@ -127,22 +151,27 @@ function painter(opts) {
   };
   // Stäbe im Lageplan: in „Tusche“ ist das Tragwerk schwarz (Kräfte bleiben farbig)
   const paintStructure = (it, inner, attrs = '', extra = '') => (T.mono && T.forces ? group(kindOf(it) === 'zero' ? 'zero' : 'ink', inner, attrs, extra) : paint(it, inner, attrs, extra));
-  // Linienstärke einer Stabkraft: technische Stile zeichnen Druck breit und Zug fein (auch ohne Farbe lesbar)
+  // Linienstärke einer Stabkraft: technische Stile zeichnen Druck breit und Zug fein (auch ohne Farbe lesbar), aus den
+  // Strichstärken des Stils (Tusche kräftiger)
   const barWidth = (it, base) => {
     if (!T.tech) return base;
     const kind = kindOf(it);
-    return kind === 'compression' ? Math.max(3.4, base * 1.3) : kind === 'tension' ? 1.5 : 1.2;
+    const lw = T.lw;
+    return kind === 'compression' ? r1(Math.max(lw.cut + 1.2, base * 1.3)) : kind === 'tension' ? r1(lw.edge + 0.3) : r1(lw.thin + 0.5);
   };
   return { byBar, decimals, readOff, kindOf, paint, value, relation, stateWord, paintStructure, barWidth, T, bw, tech: T.tech, words: byBar || bw };
 }
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
-// Runder Massstab (kN pro cm) ≥ v: 1, 2, 2.5, 5 · 10^n
+// Runder Massstab (kN pro cm) ≥ v: 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 · 10^n. Die Stufen liegen höchstens ein Drittel
+// auseinander, damit der Plan den Platz zu mindestens drei Vierteln füllt (mit 1, 2, 2.5, 5 oft nur zur Hälfte, und
+// er wuchs im breiteren Fenster nicht mit)
+export const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
 export function niceScale(v) {
   if (!(v > 0) || !Number.isFinite(v)) return 1;
   const e = Math.floor(Math.log10(v));
-  for (const m of [1, 2, 2.5, 5, 10]) {
+  for (const m of [...NICE_STEPS, 10]) {
     const s = m * Math.pow(10, e);
     if (s >= v * (1 - 1e-12)) return Number(s.toPrecision(12));
   }
@@ -243,8 +272,11 @@ function textWidth(content, size) {
 
 // bg: Kasten { x1, x2, y1, y2 } – liegt der Text auf einer Linie, bekommt er dort einen Grund in Kartenfarbe (der
 // schmale Saum allein lässt die Linie zwischen den Zeichen durchscheinen)
+// Schriftstärke wie in der Skizze: Serifenschrift (Lehrbuch, Sepia) nur normal oder fett (halbfett wirkt dort zu schwer)
+const fontWeight = (weight) => (TH.serif && weight ? (weight >= 700 ? 700 : '') : weight);
 function textEl(x, y, content, { size = 12, anchor = 'middle', weight = '', italic = false, names = null, bg = null } = {}) {
-  const extra = (weight ? ` font-weight="${weight}"` : '') + (italic ? ' font-style="italic"' : '');
+  const fw = fontWeight(weight);
+  const extra = (fw ? ` font-weight="${fw}"` : '') + (italic ? ' font-style="italic"' : '');
   const back = bg ? `<rect class="ff-halo-bg" x="${r1(bg.x1 - 1)}" y="${r1(bg.y1)}" width="${r1(bg.x2 - bg.x1 + 2)}" height="${r1(bg.y2 - bg.y1)}" rx="3" fill="#ffffff" fill-opacity="0.92" stroke="none"/>` : '';
   return `${back}<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"${extra} fill="currentColor" class="ff-halo" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${rich(content, size, names)}</text>`;
 }
@@ -279,7 +311,8 @@ function titleLines(parts, size, maxWidth) {
 }
 const TITLE = 13;
 const TITLE_STEP = 17;
-const titleSvg = (x, y, lines) => group('ink', lines.map((t, i) => textEl(x, y + i * TITLE_STEP, t, { size: TITLE, anchor: 'start', weight: 600 })).join(''));
+// Überschrift halbfett, in Serifenschrift fett
+const titleSvg = (x, y, lines) => group('ink', lines.map((t, i) => textEl(x, y + i * TITLE_STEP, t, { size: TITLE, anchor: 'start', weight: TH.serif ? 700 : 600 })).join(''));
 
 // Liang–Barsky: schneidet die Strecke das Rechteck?
 function segmentHitsRect(s, b) {
@@ -463,7 +496,8 @@ function scaleBar(x, y, kNPerCm, maxWidth) {
 }
 
 // Legende: kurze Linie in der Farbe und Text; bricht um, wenn die Breite nicht reicht. Liefert die Höhe.
-function legend(x, y, kinds, note, maxWidth, tech = false) {
+// widthOf(kind): Linienstärke wie im Plan (technische Stile: Druck breit, Zug fein), sonst 3 px
+function legend(x, y, kinds, note, maxWidth, widthOf = null) {
   const names = {
     tension: L('Zug', 'Tension'), compression: L('Druck', 'Compression'), zero: L('Nullstab', 'Zero-force bar'),
     load: L('Last', 'Load'), reaction: L('Lagerkraft', 'Support reaction'), external: L('Last / Lagerkraft', 'Load / reaction'),
@@ -481,7 +515,7 @@ function legend(x, y, kinds, note, maxWidth, tech = false) {
     const t = names[kind];
     const w = 23 + textWidth(t, 11.5);
     fit(w);
-    const sw = tech ? { tension: 1.5, compression: 3.4 }[kind] || 2.4 : 3;
+    const sw = widthOf ? widthOf(kind) : 3;
     out += group(kind, line(cx, cy - 4, cx + 18, cy - 4, sw) + textEl(cx + 23, cy, t, { size: 11.5, anchor: 'start' }));
     cx += w + 16;
   }
@@ -497,6 +531,7 @@ function legend(x, y, kinds, note, maxWidth, tech = false) {
 
 // Legende je nach Farbgebung: nach Vorzeichen die vorkommenden Arten, nach Stäben Hinweis und Orange für äussere Kräfte
 function legendFor(P, x, y, items, maxWidth, zeroNote) {
+  const widthOf = P.tech ? (kind) => (kind === 'tension' || kind === 'compression' ? P.barWidth({ kind: 'bar', state: kind, F: 1 }, 2.4) : 2.4) : null;
   if (P.byBar && !P.bw) {
     const kinds = items.some((it) => it.kind !== 'bar') ? ['external'] : [];
     const text = L('Stäbe in ihrer Farbe wie im Lageplan', 'Bars in their colour as in the space diagram');
@@ -511,9 +546,9 @@ function legendFor(P, x, y, items, maxWidth, zeroNote) {
   if (P.byBar) {
     const both = kinds.filter((kind) => kind === 'tension' || kind === 'compression');
     if (kinds.length > both.length) both.push('external');
-    return legend(x, y, both, zeroNote, maxWidth, P.tech);
+    return legend(x, y, both, zeroNote, maxWidth, widthOf);
   }
-  return legend(x, y, kinds, zeroNote, maxWidth, P.tech);
+  return legend(x, y, kinds, zeroNote, maxWidth, widthOf);
 }
 
 function wrapSvg(width, y0, height, body, extraClass = '') {
@@ -522,20 +557,22 @@ function wrapSvg(width, y0, height, body, extraClass = '') {
   const T = TH;
   const cls = `ff-fig${extraClass ? ` ${extraClass}` : ''}${T.tech ? ` ff-tech ff-style-${T.key}` : ''}${T.paper ? ' ff-paper' : ''}`;
   const paper = T.paper ? `<rect class="ff-paper-bg" x="0" y="${r1(y0)}" width="${w}" height="${h}" fill="${T.pal.paper}"/>` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 ${r1(y0)} ${w} ${h}" width="${w}" height="${h}" color="${T.tech ? T.pal.ink : FORCE_COLORS.ink}" font-family="${T.font}">${STYLE}${paper}${body}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 ${r1(y0)} ${w} ${h}" width="${Math.round(w * GROW)}" height="${Math.round(h * GROW)}" color="${T.tech ? T.pal.ink : FORCE_COLORS.ink}" font-family="${T.font}">${STYLE}${paper}${body}</svg>`;
 }
 
 // ---------------------------------------------------------------- Krafteck eines Knotens
 
 // opts: width (px, Standard 640), scale (kN pro cm; leer = automatisch), decimals (2), withNode (freigeschnittener Knoten
-// links daneben, schmal darüber), maxHeight (px für das Krafteck), colorBy ('sign' | 'bar'), readOff (abgelesen:
+// links daneben, schmal darüber), maxHeight (px für das Krafteck), viewHeight (Fensterhöhe in CSS-px: Krafteck darf bis
+// 80 % davon hoch werden), fontScale (Schrift-Zoom), colorBy ('sign' | 'bar'), readOff (abgelesen:
 // ganze kN mit ≙). Liefert { svg, scale (kN pro cm), pxPerKN, width, height, crowded (Beschriftungen, die überdecken) }.
 export function drawForcePolygon(data, opts = {}) {
   if (!data || !data.ok) return { svg: '', scale: null, pxPerKN: null };
   const P = painter(opts);
-  const width0 = Math.max(260, Math.round(opts.width || 640));
+  const size = sizing(opts, 640, 260);
+  const width0 = size.width;
   const withNode = !!opts.withNode;
-  const narrow = width0 < NARROW;
+  const narrow = size.compact;
   const stacked = withNode && narrow;
   const nodeW = withNode && !stacked ? Math.round(Math.min(300, Math.max(200, width0 * 0.36))) : 0;
   const M = narrow ? 50 : 64;
@@ -562,7 +599,7 @@ export function drawForcePolygon(data, opts = {}) {
   const spanX = Math.max(maxX - minX, tiny);
   const spanZ = Math.max(maxZ - minZ, tiny);
   const availW = Math.max(120, width0 - nodeW - 2 * M);
-  const availH = opts.maxHeight > 0 ? opts.maxHeight : Math.max(160, Math.min(480, availW * 0.95));
+  const availH = size.maxHeight || Math.max(160, Math.min(size.tall(480), availW * 0.95));
   const kNPerCm = opts.scale > 0 ? opts.scale : niceScale((Math.max(spanX / availW, spanZ / availH) || 1) * PX_PER_CM);
   const k = PX_PER_CM / kNPerCm;
   const polyW = (maxX - minX) * k;
@@ -663,7 +700,8 @@ export function drawForcePolygon(data, opts = {}) {
   const yMin = Math.min(0, ...placer.boxes.map((b) => b.y1 - 4));
   const yMax = Math.max(height, ...placer.boxes.map((b) => b.y2 + 4));
   const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-polygon');
-  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placer.crowded + freeCrowded };
+  // width, height: gezeigte Grösse (px); pxPerKN in Zeichnungseinheiten
+  return { svg, scale: kNPerCm, pxPerKN: k, width: Math.round(Math.ceil(width) * GROW), height: Math.round(Math.ceil(yMax - yMin) * GROW), crowded: placer.crowded + freeCrowded };
 }
 
 // Text zum Knotenschritt: was bekannt ist, was gesucht ist und wie man das Krafteck schliesst
@@ -756,14 +794,16 @@ function freeBody(data, { x, y, R, P, half: room = Infinity }) {
 // ---------------------------------------------------------------- Cremonaplan
 
 // opts: width (640), scale (kN pro cm; leer = automatisch), decimals (2), withTruss (Lageplan mit Feldern oben,
-// Standard ja), node (Knoten-ID: dessen Krafteck im Plan hervorheben), maxHeight (px für den Plan), colorBy ('sign' |
+// Standard ja), node (Knoten-ID: dessen Krafteck im Plan hervorheben), maxHeight (px für den Plan), viewHeight und
+// fontScale wie beim Krafteck, colorBy ('sign' |
 // 'bar'; nach Stäben stehen die Werte mit Vorzeichen, Zug +, Druck −), readOff (ganze kN mit ≙).
 // Beschriftung „B_z = 20.00 kN“ wie im Krafteck; schmal oder dicht nur die Namen (die Werte stehen in der Tabelle).
 export function drawCremona(data, opts = {}) {
   if (!data || !data.ok) return { svg: '', scale: null, pxPerKN: null };
   const P = painter(opts);
-  const width0 = Math.max(280, Math.round(opts.width || 640));
-  const compact = width0 < NARROW;
+  const size = sizing(opts, 640, 280);
+  const width0 = size.width;
+  const compact = size.compact;
   const withTruss = opts.withTruss !== false;
   const parts = [];
   const labels = [];
@@ -791,7 +831,7 @@ export function drawCremona(data, opts = {}) {
   const spanX = Math.max(maxX - minX, tiny);
   const spanZ = Math.max(maxZ - minZ, tiny);
   const availW = Math.max(120, width0 - 2 * M);
-  const availH = opts.maxHeight > 0 ? opts.maxHeight : Math.max(200, Math.min(560, availW * 0.9));
+  const availH = size.maxHeight || Math.max(200, Math.min(size.tall(560), availW * 0.9));
   const kNPerCm = opts.scale > 0 ? opts.scale : niceScale((Math.max(spanX / availW, spanZ / availH) || 1) * PX_PER_CM);
   const k = PX_PER_CM / kNPerCm;
   const polyW = (maxX - minX) * k;
@@ -947,7 +987,8 @@ export function drawCremona(data, opts = {}) {
   const yMin = Math.min(0, ...allBoxes.map((b) => b.y1 - 4));
   const yMax = Math.max(height, ...allBoxes.map((b) => b.y2 + 4));
   const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-cremona');
-  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placers.reduce((s, p) => s + p.crowded, 0), dense };
+  // width, height: gezeigte Grösse (px); pxPerKN in Zeichnungseinheiten
+  return { svg, scale: kNPerCm, pxPerKN: k, width: Math.round(Math.ceil(width) * GROW), height: Math.round(Math.ceil(yMax - yMin) * GROW), crowded: placers.reduce((s, p) => s + p.crowded, 0), dense };
 }
 
 // Lageplan: Fachwerk, äussere Kräfte aussen (Pfeile auf ihrer Seite), Feldbezeichnungen a, b … und 1, 2 …;
@@ -965,7 +1006,7 @@ function trussPanel(data, { width, y, P, compact }) {
   const head = titleLines([L('Lageplan mit Feldern', 'Space diagram with regions'), L('Bow’sche Bezeichnung', 'Bow’s notation')], TITLE, width - 16);
   const top0 = y + 18 + (head.length - 1) * TITLE_STEP + 10;
   const availW = width - 2 * M;
-  const availH = Math.min(300, width * 0.42);
+  const availH = sketchMaxHeight(width);
   const spanX = maxX - minX;
   const spanZ = maxZ - minZ;
   const s = Math.min(spanX > 0 ? availW / spanX : Infinity, spanZ > 0 ? availH / spanZ : Infinity, 400);
@@ -997,8 +1038,20 @@ function panelBody(data, { width, top, P, M, ARROW, scale, minX, maxZ, minZ, ava
     const A = nodes.get(b.a);
     const B = nodes.get(b.b);
     const kind = P.kindOf(b);
-    placer.seg(X(A.x), Y(A.z), X(B.x), Y(B.z), 1);
-    parts.push(P.paintStructure(b, line(X(A.x), Y(A.z), X(B.x), Y(B.z), P.barWidth(b, 2.6), kind === 'zero' ? '5 4' : ''), ` data-ref="A:${b.id}" data-ends="P:${b.a},P:${b.b}"`));
+    const p = [X(A.x), Y(A.z)];
+    const q = [X(B.x), Y(B.z)];
+    placer.seg(p[0], p[1], q[0], q[1], 1);
+    // wie in der Skizze (js/sketch-style.js): technische Stile Druckstab als Band auf Papier, Zugstab breite Linie,
+    // Nullstab fein gestrichelt mit „//“; „Einfach“ farbige Linie. Farbe über die Gruppe (currentColor).
+    let body = barBodySvg(P.T, p, q, kind, { color: 'currentColor', paper: P.T.pal.paper });
+    if (kind === 'zero') {
+      body += zeroMarkSvg(P.T, p, q, 'currentColor');
+      // Querstriche freihalten (wie in der Skizze)
+      const mx = (p[0] + q[0]) / 2;
+      const my = (p[1] + q[1]) / 2;
+      placer.block({ x1: mx - 8, x2: mx + 8, y1: my - 8, y2: my + 8 });
+    }
+    parts.push(P.paintStructure(b, body, ` data-ref="A:${b.id}" data-ends="P:${b.a},P:${b.b}"`));
   }
   for (const f of g.externals) {
     const n = nodes.get(f.node);
@@ -1012,10 +1065,12 @@ function panelBody(data, { width, top, P, M, ARROW, scale, minX, maxZ, minZ, ava
     const tipX = px + q * dx;
     const tipY = py + q * dy;
     placer.block({ x1: tipX - 5, x2: tipX + 5, y1: tipY - 5, y2: tipY + 5 });
-    parts.push(P.paint(f, arrow(px + p * dx, py + p * dy, tipX, tipY, 2.4, 10), ` data-ref="${f.ref}" data-key="${f.key}"`));
+    // Pfeile wie in der Skizze: Lasten 1.6 px mit Spitze 9.5 px, Lagerkräfte 1.9 px mit Spitze 10 px
+    const [aw, ah] = f.kind === 'reaction' ? [1.9, 10] : [1.6, 9.5];
+    parts.push(P.paint(f, arrow(px + p * dx, py + p * dy, tipX, tipY, aw, ah), ` data-ref="${f.ref}" data-key="${f.key}"`));
   }
   for (const n of g.nodes) {
-    parts.push(group('ink', `<circle cx="${r1(X(n.x))}" cy="${r1(Y(n.z))}" r="3.6" fill="#ffffff" class="ff-knot" stroke="currentColor" stroke-width="1.4"/>`, ` data-ref="P:${n.id}"`));
+    parts.push(group('ink', `<circle cx="${r1(X(n.x))}" cy="${r1(Y(n.z))}" r="${NODE_R}" fill="#ffffff" class="ff-knot" stroke="currentColor" stroke-width="${nodeStrokeWidth(P.T)}"/>`, ` data-ref="P:${n.id}"`));
     placer.block({ x1: X(n.x) - 6, x2: X(n.x) + 6, y1: Y(n.z) - 6, y2: Y(n.z) + 6 });
   }
   // Feldbezeichnungen zuerst (wichtigste Beschriftung), dann Kräfte, zuletzt die Stabnamen

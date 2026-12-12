@@ -1470,14 +1470,23 @@ function figureWidth() {
 }
 
 // Breite der Skizzenkarte geändert: alles neu (Skizze und Krafteck richten sich nach der Breite). Nicht beim Zeichnen
-// und nicht während des Ziehens am Griff des Breitbilds (erst beim Loslassen).
+// und nicht während des Ziehens am Griff des Breitbilds (erst beim Loslassen). Ändert sich nur die Breite des
+// Kräfteplans (Breitbild: Ergebnisspalte) oder die Fensterhöhe (Höhendeckel der Pläne), wird nur er neu gezeichnet.
 let shownFigureWidth = 0;
+let shownPolygonWidth = 0;
+let shownViewHeight = 0;
 function checkFigureWidth() {
   if (splitDragging || (editor && editor.active())) return;
   const width = figureWidth();
-  if (width === shownFigureWidth) return;
+  const polygon = polygonWidth();
+  const view = polygonViewHeight();
+  if (width === shownFigureWidth && polygon === shownPolygonWidth && view === shownViewHeight) return;
+  const figureChanged = width !== shownFigureWidth;
   shownFigureWidth = width;
-  scheduleUpdate();
+  shownPolygonWidth = polygon;
+  shownViewHeight = view;
+  if (figureChanged) scheduleUpdate();
+  else if (state.last) renderPolygon();
 }
 
 function mechanismNodes() {
@@ -1802,9 +1811,24 @@ function renderForces() {
 
 // ---------- Krafteck und Cremonaplan (js/cremona.js, js/force-figure.js)
 
+// Breite wie die Skizze (figureWidth): die ganze Karte, auch im Breitbild bis zum Fensterrand; force-figure.js ordnet
+// die Zeichnung für diese Breite und den Schrift-Zoom an (nicht als Bild gestreckt)
 function polygonWidth() {
+  if (printing) return PRINT_WIDTH;
   const box = $('polygonBody');
-  return Math.round(Math.min(960, Math.max(300, (box && box.clientWidth) || 600)));
+  if (!box) return 600;
+  const style = getComputedStyle(box);
+  const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+  return Math.round(Math.min(1600, Math.max(260, inner || 600)));
+}
+
+// Fensterhöhe in CSS-px der Seite (Schrift-Zoom herausgerechnet): Krafteck und Cremonaplan dürfen im breiten Fenster
+// bis 80 % davon hoch werden. Erst ab 640 px Breite (sonst begrenzt die Breite; am Handy kein Neuzeichnen, wenn die
+// Adressleiste beim Rollen ein- und ausfährt), nicht im Druck.
+function polygonViewHeight() {
+  if (printing || polygonWidth() < 640) return 0;
+  const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+  return Math.round(window.innerHeight / zoom);
 }
 
 // Meldung eines Moduls ({ code, params }) oder ein Ersatztext
@@ -1859,8 +1883,9 @@ function renderPolygon() {
     return;
   }
   const clockwise = p.sense === 'cw';
-  // im Druck niedriger (Krafteck 300 px, Cremonaplan 380 px statt bis 480/560 px), damit es mit dem Lösungsweg auf eine Seite passt
-  const opts = { width: printing ? PRINT_WIDTH : polygonWidth(), decimals: state.decimals, roman: state.view.roman, colorBy: state.view.colorBy, style: state.view.style, readOff: !!p.readOff, clockwise };
+  // im Druck niedriger (Krafteck 300 px, Cremonaplan 380 px statt bis 480/560 px oder 80 % der Fensterhöhe), damit es
+  // mit dem Lösungsweg auf eine Seite passt
+  const opts = { width: polygonWidth(), viewHeight: polygonViewHeight(), decimals: state.decimals, roman: state.view.roman, colorBy: state.view.colorBy, style: state.view.style, readOff: !!p.readOff, clockwise };
   if (printing) opts.maxHeight = p.mode === 'node' ? PRINT_POLYGON_H : PRINT_CREMONA_H;
   try {
     if (p.mode === 'node') {
@@ -3955,7 +3980,13 @@ function init() {
 
   // Neue Kartenbreite (Fenster, Breitbild, Griff): Skizze 1:1 neu zeichnen
   shownFigureWidth = figureWidth();
-  if (window.ResizeObserver) new ResizeObserver(checkFigureWidth).observe($('figure'));
+  shownPolygonWidth = polygonWidth();
+  shownViewHeight = polygonViewHeight();
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(checkFigureWidth);
+    observer.observe($('figure'));
+    observer.observe($('polygonBody'));
+  }
   window.addEventListener('resize', checkFigureWidth); // zusätzlich die Fensterbreite, falls der Beobachter einmal nicht meldet
 
   // Name für die Kopfzeile im Ausdruck (bleibt im Browser gespeichert)

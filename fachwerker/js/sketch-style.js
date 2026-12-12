@@ -119,3 +119,82 @@ export function sketchTheme(style) {
 // Name und Kurzbeschreibung fürs Menü, [deutsch, englisch]
 export const sketchStyleLabel = (style) => DEFS[normalizeSketchStyle(style)].label;
 export const sketchStyleHint = (style) => DEFS[normalizeSketchStyle(style)].hint;
+
+// ---------------------------------------------------------------- Gemeinsam für Systemskizze und Lageplan
+// Grösse und Stäbe zeichnen Systemskizze (js/figure.js) und Lageplan im Cremonaplan (js/force-figure.js) mit denselben
+// Bausteinen, damit beide in jedem Stil und bei jedem Schrift-Zoom gleich aussehen.
+
+// Schriftfaktor (Knöpfe A−/A+, shared/ui-prefs.js): opts.fontScale, sonst im Browser der CSS-Zoom auf <html>, sonst 1
+export function fontScaleOf(opts) {
+  const f = opts && opts.fontScale;
+  if (typeof f === 'number' && Number.isFinite(f) && f > 0) return Math.min(3, Math.max(0.5, f));
+  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
+    const z = parseFloat(document.documentElement.style.zoom);
+    if (Number.isFinite(z) && z > 0) return Math.min(3, Math.max(0.5, z));
+  }
+  return 1;
+}
+// Schrift und Pfeile wachsen mit dem Schriftfaktor f halb so stark mit wie die Seite (150 % → 125 %), sonst wären die
+// Zeichnungen am Handy überfüllt
+export const textGrow = (f) => 1 + (f - 1) * 0.5;
+// Höhe einer Fachwerkskizze (Systemskizze und Lageplan) bei der Breite W: höchstens etwa die halbe Breite, 220 bis 480 px
+// (hohe Türme und kleine Konsolen werden nicht riesig)
+export const sketchMaxHeight = (W) => Math.min(480, Math.max(220, 0.45 * W));
+
+export const NODE_R = 4.5; // Knotenkreis
+export const BAND_HALF = 2.8; // halbe Breite des Druckbands (technische Stile)
+export const BAR_W = 3.2; // Stab in „Einfach“: etwas kräftiger als die Trägerachse in StatiCulator
+
+const r1 = (v) => Math.round(v * 10) / 10;
+const unitOf = (a, b) => {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return { len, u: len > 0 ? [(b[0] - a[0]) / len, (b[1] - a[1]) / len] : [1, 0] };
+};
+
+// Linienbild eines Stabs von a nach b ([x, y] in px), state 'tension' | 'compression' | 'zero' | 'plain' (ohne
+// Ergebnis): „Einfach“ farbige Linie (color, Nullstab gestrichelt); technische Stile Druckstab als Band aus zwei Kanten
+// auf Papier (paper; verdeckt, was darunter kreuzt; „Schraffur“ schraffiert), Zugstab breite Linie, Nullstab fein
+// gestrichelt, alles in lineColor.
+export function barBodySvg(T, a, b, state, { color, lineColor = color, paper }) {
+  const lw = T.lw;
+  const { len, u } = unitOf(a, b);
+  const nrm = [-u[1], u[0]];
+  const ends = `x1="${r1(a[0])}" y1="${r1(a[1])}" x2="${r1(b[0])}" y2="${r1(b[1])}"`;
+  const dash = state === 'zero' ? ' stroke-dasharray="7 4"' : '';
+  if (!T.tech) return `<line class="fw-bar-line" ${ends} stroke="${color}" stroke-width="${BAR_W}" stroke-linecap="butt"${dash}/>`;
+  if (state === 'zero') return `<line class="fw-bar-line" ${ends} stroke="${lineColor}" stroke-width="${r1(lw.thin + 0.4)}" stroke-linecap="butt"${dash}/>`;
+  if (state !== 'compression') return `<line class="fw-bar-line" ${ends} stroke="${lineColor}" stroke-width="${lw.cut}" stroke-linecap="butt"/>`;
+  const off = [nrm[0] * BAND_HALF, nrm[1] * BAND_HALF];
+  const q = (p, sgn) => `${r1(p[0] + sgn * off[0])},${r1(p[1] + sgn * off[1])}`;
+  let body = `<polygon class="fw-band" points="${q(a, 1)} ${q(b, 1)} ${q(b, -1)} ${q(a, -1)}" fill="${paper}"/>`;
+  if (T.key === 'hatch') {
+    let d = '';
+    for (let t = NODE_R + 1; t + 2 * BAND_HALF <= len - NODE_R - 1; t += 4.6) {
+      const p0 = [a[0] + u[0] * t - off[0], a[1] + u[1] * t - off[1]];
+      const p1 = [a[0] + u[0] * (t + 2 * BAND_HALF) + off[0], a[1] + u[1] * (t + 2 * BAND_HALF) + off[1]];
+      d += `M${r1(p0[0])},${r1(p0[1])}L${r1(p1[0])},${r1(p1[1])}`;
+    }
+    if (d) body += `<path class="fw-bar-line fw-band-hatch" d="${d}" fill="none" stroke="${lineColor}" stroke-width="${lw.hatch}" stroke-opacity="0.85"/>`;
+  }
+  for (const sgn of [1, -1]) {
+    body += `<line class="fw-bar-line fw-band-edge" x1="${r1(a[0] + sgn * off[0])}" y1="${r1(a[1] + sgn * off[1])}" x2="${r1(b[0] + sgn * off[0])}" y2="${r1(b[1] + sgn * off[1])}" stroke="${lineColor}" stroke-width="${lw.edge}" stroke-linecap="butt"/>`;
+  }
+  return body;
+}
+
+// Nullstab wie im Kurs und in der Desktop-App: zwei Querstriche „//“ über der Stabmitte
+export function zeroMarkSvg(T, a, b, color) {
+  const { u } = unitOf(a, b);
+  const nrm = [-u[1], u[0]];
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const slant = [nrm[0] * 6 + u[0] * 3, nrm[1] * 6 + u[1] * 3];
+  let out = '';
+  for (const k of [-2.6, 2.6]) {
+    const c = [m[0] + u[0] * k, m[1] + u[1] * k];
+    out += `<line class="fw-zero-mark" x1="${r1(c[0] - slant[0])}" y1="${r1(c[1] - slant[1])}" x2="${r1(c[0] + slant[0])}" y2="${r1(c[1] + slant[1])}" stroke="${color}" stroke-width="${T.tech ? r1(T.lw.edge + 0.2) : 1.6}" stroke-linecap="round"/>`;
+  }
+  return out;
+}
+
+// Knotenkreis wie in der Skizze (ohne Klasse und Verweis)
+export const nodeStrokeWidth = (T) => (T.tech ? r1(T.lw.edge + 0.3) : 1.6);

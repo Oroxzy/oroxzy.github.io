@@ -20,7 +20,7 @@ import { nodeLabel, barLabel, loadLabel, supportLetters, normAngle } from './mod
 import { COLORS as FORCE_COLORS, barColor as ownBarColor, barColorDark as ownBarColorDark } from './colors.js';
 import { label, fixed, grouped, length as lengthText, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
-import { sketchTheme, normalizeSketchStyle } from './sketch-style.js';
+import { sketchTheme, normalizeSketchStyle, fontScaleOf as pageFontScale, textGrow, sketchMaxHeight, NODE_R, BAR_W, barBodySvg, zeroMarkSvg, nodeStrokeWidth } from './sketch-style.js';
 
 // Helle Zeichenfarben (Attribute). Kraftfarben aus js/colors.js; die dunklen Gegenstücke stehen in css/figure.css.
 export const COLORS = {
@@ -47,10 +47,8 @@ export const COLORS = {
 let TH = sketchTheme('simple');
 let PAL = TH.pal;
 
-const NODE_R = 4.5; // Knotenkreis
 const HIT_R = 9; // Trefferkreis zum Ziehen (Klasse vertex)
-const BAND_HALF = 2.8; // halbe Breite des Druckbands (technische Stile)
-const BAR_W = 3.2; // Stab: etwas kräftiger als die Trägerachse in StatiCulator (helle Desktop-Farben auf Weiss)
+// Knotenkreis NODE_R, Druckband BAND_HALF und Stablinie BAR_W: js/sketch-style.js (gleich im Lageplan des Cremonaplans)
 const HIT_W = 14; // unsichtbare Trefferlinie
 const LOAD_GAP = NODE_R + 2.5; // Pfeilspitze bis Knotenmitte
 const TRI_AT = NODE_R + 13; // Mitte der Zug/Druck-Dreiecke ab Knotenmitte
@@ -444,7 +442,7 @@ const angDist = (a, b) => {
 // Schriftfaktor f (Knöpfe A−/A+ der Oberfläche): Die Skizze gilt als um f schmaler (früher knapp bzw. nur Stabnamen),
 // Schrift und Pfeile wachsen halb so stark mit (150 % → 125 %), sonst wäre sie am Handy überfüllt.
 function sizesFor(width, f = 1) {
-  const grow = 1 + (f - 1) * 0.5;
+  const grow = textGrow(f);
   const base = width / f < 520
     ? { compact: true, load: 40, react: 34, reactSide: 46, label: 10.5, value: 10, node: 11, letter: 12.5, dim: 11 }
     : { compact: false, load: 56, react: 44, reactSide: 60, label: 12, value: 11.5, node: 12.5, letter: 14, dim: DIM_STYLE.size };
@@ -453,15 +451,9 @@ function sizesFor(width, f = 1) {
   return out;
 }
 
-// Schriftfaktor: view.fontScale, sonst im Browser der CSS-Zoom auf <html> (shared/ui-prefs.js), sonst 1
-function fontScaleOf(view) {
-  if (fin(view.fontScale) && view.fontScale > 0) return clamp(view.fontScale, 0.5, 3);
-  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
-    const z = parseFloat(document.documentElement.style.zoom);
-    if (fin(z) && z > 0) return clamp(z, 0.5, 3);
-  }
-  return 1;
-}
+// Schriftfaktor: view.fontScale, sonst im Browser der CSS-Zoom auf <html> (shared/ui-prefs.js), sonst 1 – gleich wie
+// im Cremonaplan (js/sketch-style.js)
+const fontScaleOf = (view) => pageFontScale(view);
 
 function refSet(value) {
   if (!value) return new Set();
@@ -758,7 +750,7 @@ function denseFigure(model, nodes, v) {
     const fit = v.fit || { x0: Math.min(...list.map((n) => n.x)), x1: Math.max(...list.map((n) => n.x)), z0: Math.min(...list.map((n) => n.z)), z1: Math.max(...list.map((n) => n.z)) };
     const spanX = fit.x1 - fit.x0;
     const spanZ = fit.z1 - fit.z0;
-    const maxH = Math.min(480, Math.max(220, 0.45 * v.width));
+    const maxH = sketchMaxHeight(v.width);
     s = Infinity;
     if (spanX > 1e-9) s = Math.max(1e-6, v.width - 120) / spanX;
     if (spanZ > 1e-9) s = Math.min(s, maxH / spanZ);
@@ -787,7 +779,7 @@ function computeBase(nodesList, plans, v) {
   const zValues = new Set(inside.map((n) => n.z)).size;
   const dimRight = v.showDims && zValues >= 2 ? 52 : 0;
   // Höhe der Zeichnung höchstens etwa die halbe Breite (hohe Türme und kleine Konsolen werden nicht riesig)
-  const maxH = Math.min(480, Math.max(220, 0.45 * W));
+  const maxH = sketchMaxHeight(W);
   const margins = (s) => {
     let left = SIDE_MIN;
     let right = SIDE_MIN;
@@ -1119,11 +1111,9 @@ export function drawFigure(model, result, view = {}) {
   for (const info of barInfo) {
     const { bar, a, b, state, color, lenPx } = info;
     const ref = `A:${bar.id}`;
-    const dash = state === 'zero' ? ' stroke-dasharray="7 4"' : '';
     const ends = `x1="${r1(a[0])}" y1="${r1(a[1])}" x2="${r1(b[0])}" y2="${r1(b[1])}"`;
     const extra = [];
     const u = lenPx > 0 ? [(b[0] - a[0]) / lenPx, (b[1] - a[1]) / lenPx] : [1, 0];
-    const nrm = [-u[1], u[0]];
     // Zug/Druck-Pfeile wie im Kurs-Lageplan: offene Dreiecke nahe jedem Knoten, Zug vom Knoten weg zur Stabmitte,
     // Druck zum Knoten hin
     // Kurze Stäbe am Bildschirm (Handy, FW2-3): Pfeile höchstens 15 % der Stablänge (mindestens 6 px) und näher am
@@ -1141,45 +1131,17 @@ export function drawFigure(model, result, view = {}) {
         placer.circle(c[0], c[1], tri.half + 1, 3);
       }
     }
-    // Nullstab wie im Kurs und in der Desktop-App: zwei Querstriche „//“ über der Stabmitte
+    // Nullstab wie im Kurs und in der Desktop-App: zwei Querstriche „//“ über der Stabmitte (js/sketch-style.js)
     if (state === 'zero') {
-      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const slant = [nrm[0] * 6 + u[0] * 3, nrm[1] * 6 + u[1] * 3];
-      for (const k of [-2.6, 2.6]) {
-        const c = [m[0] + u[0] * k, m[1] + u[1] * k];
-        extra.push(`<line class="fw-zero-mark" x1="${r1(c[0] - slant[0])}" y1="${r1(c[1] - slant[1])}" x2="${r1(c[0] + slant[0])}" y2="${r1(c[1] + slant[1])}" stroke="${TH.tech ? info.lineColor : color}" stroke-width="${TH.tech ? r1(lw.edge + 0.2) : 1.6}" stroke-linecap="round"/>`);
-      }
-      placer.circle(m[0], m[1], 8, 5);
+      extra.push(zeroMarkSvg(TH, a, b, TH.tech ? info.lineColor : color));
+      placer.circle((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 8, 5);
     }
     // je Stab: helle Farbe als Attribut, dunkle als Variable (css/figure.css)
     const own = info.own ? ' fw-own' : '';
     const style = info.own ? ` style="--fw-own: ${color}; --fw-own-dark: ${info.ownDark}"` : '';
-    let body;
-    if (!TH.tech) {
-      body = `<line class="fw-bar-line" ${ends} stroke="${color}" stroke-width="${BAR_W}" stroke-linecap="butt"${dash}/>`;
-    } else if (state === 'compression') {
-      // Druckstab: Band aus zwei Kanten auf Papier (verdeckt, was darunter kreuzt); im Stil „Schraffur“ schraffiert
-      const lc = info.lineColor;
-      const off = [nrm[0] * BAND_HALF, nrm[1] * BAND_HALF];
-      const q = (p, sgn) => `${r1(p[0] + sgn * off[0])},${r1(p[1] + sgn * off[1])}`;
-      body = `<polygon class="fw-band" points="${q(a, 1)} ${q(b, 1)} ${q(b, -1)} ${q(a, -1)}" fill="${PAL.paper}"/>`;
-      if (TH.key === 'hatch') {
-        let d = '';
-        for (let t = NODE_R + 1; t + 2 * BAND_HALF <= lenPx - NODE_R - 1; t += 4.6) {
-          const p0 = [a[0] + u[0] * t - off[0], a[1] + u[1] * t - off[1]];
-          const p1 = [a[0] + u[0] * (t + 2 * BAND_HALF) + off[0], a[1] + u[1] * (t + 2 * BAND_HALF) + off[1]];
-          d += `M${r1(p0[0])},${r1(p0[1])}L${r1(p1[0])},${r1(p1[1])}`;
-        }
-        if (d) body += `<path class="fw-bar-line fw-band-hatch" d="${d}" fill="none" stroke="${lc}" stroke-width="${lw.hatch}" stroke-opacity="0.85"/>`;
-      }
-      for (const sgn of [1, -1]) {
-        body += `<line class="fw-bar-line fw-band-edge" x1="${r1(a[0] + sgn * off[0])}" y1="${r1(a[1] + sgn * off[1])}" x2="${r1(b[0] + sgn * off[0])}" y2="${r1(b[1] + sgn * off[1])}" stroke="${lc}" stroke-width="${lw.edge}" stroke-linecap="butt"/>`;
-      }
-    } else if (state === 'zero') {
-      body = `<line class="fw-bar-line" ${ends} stroke="${info.lineColor}" stroke-width="${r1(lw.thin + 0.4)}" stroke-linecap="butt"${dash}/>`;
-    } else {
-      body = `<line class="fw-bar-line" ${ends} stroke="${info.lineColor}" stroke-width="${lw.cut}" stroke-linecap="butt"/>`;
-    }
+    // Linienbild wie im Lageplan des Cremonaplans (js/sketch-style.js): technische Stile Druckstab als Band auf Papier
+    // (verdeckt, was darunter kreuzt; „Schraffur“ schraffiert), Zugstab breite Linie, Nullstab fein gestrichelt
+    const body = barBodySvg(TH, a, b, state, { color, lineColor: info.lineColor, paper: PAL.paper });
     shapes.push(`<g class="fw-bar fw-${state}${own}${hl(ref)}" data-ref="${ref}" data-ends="P:${bar.a},P:${bar.b}"${style}>`
       + `${body}${extra.join('')}`
       + `<line ${ends} stroke="transparent" stroke-width="${HIT_W}"/></g>`);
@@ -1238,7 +1200,7 @@ export function drawFigure(model, result, view = {}) {
   for (const n of nodesList) {
     const p = screen.get(n.id);
     const ref = `P:${n.id}`;
-    shapes.push(`<circle class="fw-node${hl(ref)}" data-ref="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="${TH.tech ? r1(lw.edge + 0.3) : 1.6}"/>`);
+    shapes.push(`<circle class="fw-node${hl(ref)}" data-ref="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${PAL.ink}" stroke-width="${nodeStrokeWidth(TH)}"/>`);
     placer.circle(p[0], p[1], NODE_R + 2, 6);
     if (!v.print) handles.push(`<circle class="vertex drag${hl(ref)}" data-ref="${ref}" data-drag="${ref}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="${HIT_R}" fill="transparent"/>`);
   }

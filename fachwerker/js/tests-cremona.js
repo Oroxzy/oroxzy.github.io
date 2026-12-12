@@ -3,11 +3,12 @@ import { solveTruss } from './truss-core.js';
 import { clone } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { forcePolygon, cremonaPlan, nodeSequence, checkPlanar } from './cremona.js';
-import { drawForcePolygon, drawCremona, niceScale, PX_PER_CM } from './force-figure.js';
+import { drawForcePolygon, drawCremona, niceScale, NICE_STEPS, PX_PER_CM } from './force-figure.js';
 import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
 import { MESSAGES, messageText } from './messages.js';
 import { setLanguage } from './i18n.js';
 import { makeModel, randomTruss } from './tests-core.js';
+import { fontScaleOf, textGrow, sketchMaxHeight } from './sketch-style.js';
 
 const mod360 = (a) => ((a % 360) + 360) % 360;
 const near = (p, q, tol) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol;
@@ -370,7 +371,7 @@ function figureGroup() {
   const faText = plainText(fa.svg);
   checks.push({ ok: svgProblems(fa.svg).length === 0, text: `Krafteck-SVG wohlgeformt ${svgProblems(fa.svg).join(', ')}` });
   checks.push({ ok: ['A:0', 'A:1', 'R:0', 'P:1'].every((ref) => fa.svg.includes(`data-ref="${ref}"`)), text: 'Krafteck trägt data-ref für Stäbe, Reaktion und Knoten' });
-  checks.push({ ok: [1, 2, 2.5, 5].some((m) => Math.abs(fa.scale / Math.pow(10, Math.floor(Math.log10(fa.scale))) - m) < 1e-9) && faText.includes(`1 cm ≙ ${fa.scale} kN`), text: `Massstab rund und angezeigt (1 cm ≙ ${fa.scale} kN)` });
+  checks.push({ ok: NICE_STEPS.some((m) => Math.abs(fa.scale / Math.pow(10, Math.floor(Math.log10(fa.scale))) - m) < 1e-9) && faText.includes(`1 cm ≙ ${fa.scale} kN`), text: `Massstab rund und angezeigt (1 cm ≙ ${fa.scale} kN)` });
   checks.push({ ok: Math.abs(fa.pxPerKN - PX_PER_CM / fa.scale) < 1e-9, text: 'Massstab: px pro kN = px pro cm / (kN pro cm)' });
   checks.push({ ok: fa.svg.includes('data-start="1"') && faText.includes('Start'), text: 'Startpunkt markiert' });
   checks.push({ ok: fa.svg.includes(COLORS.tension) && fa.svg.includes(COLORS.compression) && fa.svg.includes(COLORS.reaction) && fa.svg.includes('currentColor'), text: 'Farben aus colors.js: Zug blau, Druck rot, Reaktion grün, Linien mit currentColor' });
@@ -444,7 +445,7 @@ function figureGroup() {
   const noTruss = drawCremona(plan, { withTruss: false });
   checks.push({ ok: svgProblems(noTruss.svg).length === 0 && !noTruss.svg.includes('Lageplan') && noTruss.svg.includes('Cremonaplan'), text: 'Cremonaplan auch ohne Lageplan' });
   checks.push({ ok: drawCremona({ ok: false }).svg === '' && drawForcePolygon(null).svg === '', text: 'ohne Daten: leere Zeichnung' });
-  checks.push({ ok: niceScale(3.2) === 5 && niceScale(0.021) === 0.025 && niceScale(10) === 10 && niceScale(11) === 20, text: 'runde Massstäbe 1, 2, 2.5, 5 · 10ⁿ' });
+  checks.push({ ok: niceScale(3.2) === 4 && niceScale(0.021) === 0.025 && niceScale(10) === 10 && niceScale(11) === 12 && niceScale(6.5) === 8 && niceScale(8.1) === 10 && niceScale(0.13) === 0.15, text: 'runde Massstäbe 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 · 10ⁿ' });
 
   // Alle Beispiele zeichnen, breit und schmal
   const bad = [];
@@ -563,7 +564,7 @@ function groupingGroup() {
   const seen = {};
   for (const lang of ['de', 'en']) {
     setLanguage(lang, { store: false });
-    const svgs = [drawForcePolygon(nodeA, { width: 640, withNode: true }).svg, drawForcePolygon(nodeA, { readOff: true }).svg, drawCremona(plan, { width: 800 }).svg];
+    const svgs = [drawForcePolygon(nodeA, { width: 640, withNode: true, scale: 500 }).svg, drawForcePolygon(nodeA, { readOff: true }).svg, drawCremona(plan, { width: 800 }).svg];
     const [fa, read, pc] = svgs.map(plainText);
     const want = [
       [fa, `D1 = −2${T}561.25 kN`], [fa, `U1 = +1${T}600.00 kN`], [fa, `Az = 2${T}000.00 kN`], [fa, `1${T}500 kN`],
@@ -591,6 +592,90 @@ function groupingGroup() {
   return { title: 'Krafteck und Cremonaplan: Tausendertrennung (Restpunkt Prüfrunde 2)', checks };
 }
 
+// Grösse wie die Systemskizze: für die gezeigte Breite neu angeordnet (nicht gestreckt, auch breiter als 960 px), mit
+// dem Schrift-Zoom wachsen Schrift und Pfeile halb so stark mit (shared textGrow), schmal wie die Skizze
+function sizeGroup() {
+  const checks = [];
+  const trapez = clone(EXAMPLES.find((e) => e.id === 'trapez').model);
+  const r = solveTruss(trapez);
+  const plan = cremonaPlan(trapez, r, { clockwise: true });
+  const poly = forcePolygon(trapez, r, 1);
+  const dims = (svg) => {
+    const vb = svg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
+    return { vbW: vb[2], vbH: vb[3], w: Number(svg.match(/ width="([\d.]+)"/)[1]), h: Number(svg.match(/ height="([\d.]+)"/)[1]) };
+  };
+  // Schrift auf dem Bildschirm (ohne die Indizes): Grösse in der Zeichnung mal gezeigt/angeordnet
+  const shownMin = (svg) => {
+    const d = dims(svg);
+    return Math.min(...[...svg.matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map((m) => Number(m[1]))) * (d.w / d.vbW);
+  };
+  const wide = [1100, 1364, 1600].map((width) => [width, dims(drawCremona(plan, { width }).svg), dims(drawForcePolygon(poly, { width, withNode: true }).svg)]);
+  checks.push({ ok: wide.every(([width, c, p]) => c.w === width && c.vbW === width && p.w === width && p.vbW === width), text: `breit (1100–1600 px): Cremonaplan und Krafteck in voller Breite angeordnet, nicht gestreckt (${wide.map(([w, c]) => `${w}→${c.vbW}`).join(', ')})` });
+  const same = [320, 640, 1400].every((width) => drawCremona(plan, { width, fontScale: 1 }).svg === drawCremona(plan, { width }).svg && drawForcePolygon(poly, { width, withNode: true, fontScale: 1 }).svg === drawForcePolygon(poly, { width, withNode: true }).svg);
+  checks.push({ ok: same, text: 'Schrift 100 %: wie ohne Schriftfaktor' });
+  const z = drawCremona(plan, { width: 800, fontScale: 1.3 });
+  const zd = dims(z.svg);
+  const grow = 1 + 0.3 * 0.5;
+  checks.push({ ok: zd.w === 800 && zd.vbW === Math.round(800 / grow) && Math.abs(zd.h - zd.vbH * grow) <= 1 && z.width === 800, text: `Schrift 130 %: gezeigt 800 px, angeordnet ${zd.vbW} px (Schrift und Pfeile × ${grow} wie in der Skizze)` });
+  const zp = dims(drawForcePolygon(poly, { width: 800, withNode: true, fontScale: 1.3 }).svg);
+  checks.push({ ok: zp.w === 800 && zp.vbW === Math.round(800 / grow), text: 'Schrift 130 %: Krafteck ebenso' });
+  // schmal wie die Skizze: gezeigte Breite durch den Schriftfaktor unter 520 px → nur Namen
+  const values = (svg) => plainText(svg).includes('25.61');
+  checks.push({ ok: values(drawCremona(plan, { width: 700 }).svg) && values(drawCremona(plan, { width: 700, fontScale: 1.3 }).svg) && !values(drawCremona(plan, { width: 600, fontScale: 1.3 }).svg) && values(drawCremona(plan, { width: 600 }).svg), text: 'schmal wie die Skizze: 600 px bei 130 % nur Namen, bei 100 % mit Werten' });
+  // Schrift auf dem Bildschirm mindestens 11 px, in jeder Breite und bei 100 % und 130 %
+  const small = [];
+  for (const fontScale of [1, 1.3]) {
+    for (const width of [280, 320, 375, 520, 714, 960, 1364, 1600]) {
+      const c = drawCremona(plan, { width, fontScale }).svg;
+      const p = drawForcePolygon(poly, { width, withNode: true, fontScale }).svg;
+      if (shownMin(c) < 11 - 1e-9) small.push(`Cremona ${width}/${fontScale}: ${shownMin(c).toFixed(1)}`);
+      if (shownMin(p) < 11 - 1e-9) small.push(`Krafteck ${width}/${fontScale}: ${shownMin(p).toFixed(1)}`);
+      if (svgProblems(c).length || svgProblems(p).length) small.push(`${width}/${fontScale}: ${svgProblems(c).concat(svgProblems(p)).join(', ')}`);
+    }
+  }
+  checks.push({ ok: small.length === 0, text: `Schrift ≥ 11 px in allen Breiten (280–1600 px) bei 100 % und 130 %${small.length ? ` – ${small.slice(0, 3).join('; ')}` : ''}` });
+  // Grösse mit der Breite (Nutzerwunsch 12.12.: Pläne blieben in jeder Fenstergrösse gleich gross): feine runde
+  // Massstäbe, Höhe am Bildschirm bis 80 % der Fensterhöhe, Lageplan mit der Höhenregel der Skizze
+  const steps = [...NICE_STEPS, 10];
+  checks.push({ ok: steps.every((m, i) => i === 0 || m / steps[i - 1] <= 4 / 3 + 1e-9), text: `Massstabsstufen höchstens 4/3 auseinander (Plan füllt den Platz zu mindestens 75 %): ${NICE_STEPS.join(', ')}` });
+  const VIEW = 950;
+  const bad = [];
+  let n = 0;
+  for (const ex of EXAMPLES) {
+    const model = clone(ex.model);
+    const res = solveTruss(model);
+    const cp = res.ok ? cremonaPlan(model, res) : null;
+    if (!cp || !cp.ok) continue;
+    n++;
+    const zs = cp.fields.map((f) => f.z);
+    const spanZ = Math.max(...zs) - Math.min(...zs);
+    const k = [600, 900, 1364].map((width) => drawCremona(cp, { width, fontScale: 1, viewHeight: VIEW }).pxPerKN);
+    if (!(k[0] <= k[1] && k[1] <= k[2] && k[2] >= 1.5 * k[0])) bad.push(`${ex.id}: ${k.map((v) => v.toFixed(2)).join(' → ')} px/kN`);
+    const print = drawCremona(cp, { width: 1364, fontScale: 1 });
+    const low = drawCremona(cp, { width: 1364, fontScale: 1, viewHeight: 500 });
+    const tall = drawCremona(cp, { width: 1364, fontScale: 1, viewHeight: VIEW });
+    if (spanZ * print.pxPerKN > 560 + 1e-6 || low.svg !== print.svg) bad.push(`${ex.id}: ohne Fensterhöhe ${(spanZ * print.pxPerKN).toFixed(0)} px hoch`);
+    if (spanZ * tall.pxPerKN > 0.8 * VIEW + 1e-6) bad.push(`${ex.id}: ${(spanZ * tall.pxPerKN).toFixed(0)} px hoch, mehr als 80 % von ${VIEW}`);
+    // Lageplan: Knoten höchstens so hoch wie in der Skizze (sketchMaxHeight)
+    for (const width of [375, 1364]) {
+      const svg = drawCremona(cp, { width, fontScale: 1 }).svg;
+      const ys = [...svg.slice(0, svg.indexOf('Cremonaplan (Gesamt')).matchAll(/<circle [^>]*cy="([\d.-]+)"[^>]*r="4.5"/g)].map((m) => Number(m[1]));
+      if (ys.length && Math.max(...ys) - Math.min(...ys) > sketchMaxHeight(width) + 0.5) bad.push(`${ex.id}: Lageplan ${width} px zu hoch`);
+    }
+  }
+  checks.push({ ok: n >= 20 && bad.length === 0, text: `${n} Beispiele: Kräfteplan wächst mit der Breite (600 → 1364 px mindestens × 1.5), am Bildschirm bis 80 % der Fensterhöhe, ohne sie (Druck) höchstens 560 px; Lageplan höchstens so hoch wie die Skizze${bad.length ? ` – ${bad.slice(0, 3).join('; ')}` : ''}` });
+  const k8 = clone(EXAMPLES.find((e) => e.id === 'kap4-b8').model);
+  const k8plan = cremonaPlan(k8, solveTruss(k8));
+  const k8h = [375, 1364].map((width) => {
+    const svg = drawCremona(k8plan, { width, fontScale: 1 }).svg;
+    const ys = [...svg.slice(0, svg.indexOf('Cremonaplan (Gesamt')).matchAll(/<circle [^>]*cy="([\d.-]+)"[^>]*r="4.5"/g)].map((m) => Number(m[1]));
+    return Math.max(...ys) - Math.min(...ys);
+  });
+  checks.push({ ok: Math.abs(k8h[0] - 220) < 0.5 && Math.abs(k8h[1] - 480) < 0.5, text: `hoher Lageplan (kap4-b8) wie die Skizze 220 / 480 px hoch bei 375 / 1364 px (${k8h.map((h) => h.toFixed(0)).join(' / ')})` });
+  checks.push({ ok: textGrow(1) === 1 && textGrow(1.5) === 1.25 && fontScaleOf({ fontScale: 1.3 }) === 1.3 && fontScaleOf({ fontScale: 9 }) === 3 && (typeof document !== 'undefined' || fontScaleOf({}) === 1), text: 'Schriftfaktor gemeinsam mit der Skizze (js/sketch-style.js): 150 % → Schrift × 1.25' });
+  return { title: 'Krafteck und Cremonaplan: Grösse wie die Skizze', checks };
+}
+
 export function testGroups() {
-  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup(), groupingGroup()];
+  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup(), groupingGroup(), sizeGroup()];
 }

@@ -167,6 +167,71 @@ function planGroup() {
   return { title: 'Stile: Krafteck und Cremonaplan', checks };
 }
 
+// Lageplan im Cremonaplan wie die Systemskizze: gleiche Stäbe (Band, Linie, Nullstab), Knoten, Pfeile, Schrift und
+// Strichstärken in jedem Stil; Papier bleibt im dunklen Schema Papier
+function spaceGroup() {
+  const checks = [];
+  const { model, result } = example('trapez');
+  const zeroEx = example('uebpr-a4');
+  const cre = (m, r, style, colorBy = 'sign') => drawCremona(cremonaPlan(m, r, { clockwise: true, colorBy }), { width: 800, style, colorBy }).svg;
+  const fig = (m, r, style, colorBy = 'sign') => drawFigure(m, r, { width: 800, style, colorBy, labels: { nodes: true, bars: true } }).svg;
+  // Inhalt der Stabgruppe im Lageplan (die Gruppen dort tragen data-ends)
+  const spaceBar = (svg, id) => {
+    const m = svg.match(new RegExp(`<g class="[^"]*" color="[^"]*"(?: style="[^"]*")? data-ref="A:${id}" data-ends="[^"]*">(.*?)</g>`));
+    return m ? m[1] : '';
+  };
+  const lineWidths = (part) => [...part.matchAll(/class="fw-bar-line[^"]*"[^>]*stroke-width="([\d.]+)"/g)].map((x) => x[1]).join(',');
+  const state = (i) => (result.N[i] > 1e-9 ? 'tension' : result.N[i] < -1e-9 ? 'compression' : 'zero');
+  const comp = model.bars.findIndex((b, i) => state(i) === 'compression');
+  const tens = model.bars.findIndex((b, i) => state(i) === 'tension');
+  for (const style of SKETCH_STYLES) {
+    const c = cre(model, result, style);
+    const f = fig(model, result, style);
+    const same = model.bars.every((b) => lineWidths(spaceBar(c, b.id)) !== '' && lineWidths(spaceBar(c, b.id)) === lineWidths(barGroup(f, b.id)));
+    const T = sketchTheme(style);
+    const band = spaceBar(c, model.bars[comp].id);
+    const shape = T.tech
+      ? count(band, 'class="fw-band"') === 1 && count(band, 'fw-band-edge') === 2 && (style === 'hatch') === band.includes('fw-band-hatch') && !spaceBar(c, model.bars[tens].id).includes('fw-band')
+      : !c.includes('class="fw-band"');
+    checks.push({ ok: same && shape, text: `${T.key}: Stäbe im Lageplan wie in der Skizze (${T.tech ? 'Druckstab als Band, Zugstab als Linie' : 'farbige Linie'}, Strichstärken ${lineWidths(spaceBar(c, model.bars[comp].id))} / ${lineWidths(spaceBar(c, model.bars[tens].id))})` });
+    const node = (svg) => (svg.match(/data-ref="P:0"><circle [^>]*r="([\d.]+)"[^>]*stroke-width="([\d.]+)"/) || []).slice(1).join('/');
+    const figNode = (f.match(/<circle class="fw-node[^"]*" data-ref="P:0" [^>]*r="([\d.]+)"[^>]*stroke-width="([\d.]+)"/) || []).slice(1).join('/');
+    checks.push({ ok: node(c) !== '' && node(c) === figNode, text: `${T.key}: Knoten im Lageplan wie in der Skizze (r/Strich ${node(c)})` });
+  }
+  // Nullstab: fein gestrichelt mit „//“ wie in der Skizze
+  const zi = zeroEx.model.bars.findIndex((b, i) => Math.abs(zeroEx.result.N[i]) < 1e-9);
+  const zeroOk = SKETCH_STYLES.every((s) => {
+    const part = spaceBar(cre(zeroEx.model, zeroEx.result, s), zeroEx.model.bars[zi].id);
+    return count(part, 'class="fw-zero-mark"') === 2 && part.includes('stroke-dasharray="7 4"') && lineWidths(part) === lineWidths(barGroup(fig(zeroEx.model, zeroEx.result, s), zeroEx.model.bars[zi].id));
+  });
+  checks.push({ ok: zeroOk, text: 'Nullstab im Lageplan gestrichelt mit „//“ wie in der Skizze (alle Stile)' });
+  // Pfeile wie in der Skizze: Lasten 1.6 px, Lagerkräfte 1.9 px
+  const book = cre(model, result, 'book');
+  const arrowWidth = (ref) => (book.match(new RegExp(`data-ref="${ref}" data-key="[^"]*"><line [^>]*stroke-width="([\\d.]+)"`)) || [])[1];
+  checks.push({ ok: arrowWidth('L:0') === '1.6' && arrowWidth('R:0') === '1.9', text: `Lageplan: Lastpfeil ${arrowWidth('L:0')} px, Lagerkraft ${arrowWidth('R:0')} px wie in der Skizze` });
+  // Schrift: Serifenschrift nur normal oder fett wie in der Skizze
+  checks.push({ ok: ['book', 'sepia'].every((s) => !cre(model, result, s).includes('font-weight="600"') && cre(model, result, s).includes('font-weight="700"')) && cre(model, result, 'simple').includes('font-weight="600"'), text: 'Lehrbuch und Sepia: Beschriftung normal, Überschriften fett (kein Halbfett wie in der Skizze)' });
+  // Strichstärken des Kräfteplans aus dem Stil (Tusche kräftiger), Legende gleich
+  const planW = (style) => {
+    const svg = cre(model, result, style);
+    const bar = (i) => (svg.match(new RegExp(`<g class="[^"]*" color="[^"]*" data-ref="A:${model.bars[i].id}"><line [^>]*stroke-width="([\\d.]+)"`)) || [])[1];
+    return [bar(comp), bar(tens)];
+  };
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const lwOk = TECH.every((s) => {
+    const lw = sketchTheme(s).lw;
+    const [c, t] = planW(s);
+    const legend = cre(model, result, s).match(/stroke-width="([\d.]+)" stroke-linecap="round"\/><text [^>]*>Druck/);
+    return Number(c) === r1(lw.cut + 1.2) && Number(t) === r1(lw.edge + 0.3) && legend && Number(legend[1]) === Number(c);
+  });
+  checks.push({ ok: lwOk && Number(planW('accent')[0]) > Number(planW('book')[0]), text: `Kräfteplan: Strichstärken aus dem Stil (Druck ${TECH.map((s) => planW(s)[0]).join('/')} px), Legende gleich` });
+  // dunkles Schema: Papierstile behalten Papier auch unter Druckband und Schildern (sonst Kartenfarbe aus shared/app.css)
+  checks.push({ ok: book.includes('html:root .ff-fig.ff-paper :is(.ff-knot,.ff-paper-bg,.fw-band){fill:var(--ff-node)}') && book.includes('html:root .ff-fig.ff-paper .ff-halo-bg{fill:var(--ff-halo)}'), text: 'Papierstile im dunklen Schema: Druckband und Grund der Schilder bleiben Papier' });
+  const noBad = SKETCH_STYLES.every((s) => ['sign', 'bar'].every((by) => !/NaN|undefined|Infinity/.test(cre(model, result, s, by) + cre(zeroEx.model, zeroEx.result, s, by))));
+  checks.push({ ok: noBad, text: 'Lageplan in allen Stilen und Farbgebungen ohne fehlerhafte Werte' });
+  return { title: 'Stile: Lageplan wie die Skizze', checks };
+}
+
 export function testGroups() {
-  return [choiceGroup(), figureGroup(), planGroup()];
+  return [choiceGroup(), figureGroup(), planGroup(), spaceGroup()];
 }
