@@ -1,9 +1,10 @@
 // Tests der gemeinsamen Bedienung, gleich in allen Apps und ohne Browser prüfbar: Sprache aus Adresse, Speicher und
 // alten Schlüsseln (shared/i18n.js), Farbschema unter einem Schlüssel für alle Apps (shared/ui-prefs.js), Höhe der
-// klebenden Kopfzeile (shared/header.js), neue Version melden (shared/sw-update.js), Verlauf für ↶/↷ über den
-// Sprachwechsel (shared/i18n.js stashHistory, takeHistory).
+// klebenden Kopfzeile (shared/header.js), Schrift-Zoom und Höhe der Eingabespalte (shared/ui-prefs.js), neue
+// Version melden (shared/sw-update.js), Verlauf für ↶/↷ über den Sprachwechsel (shared/i18n.js stashHistory,
+// takeHistory).
 import { pickLang, langReloadUrl, LANG_KEY, LEGACY_LANG_KEYS, stashHistory, takeHistory, useLang } from './i18n.js';
-import { pickTheme, THEME_KEY, LEGACY_THEME_KEYS } from './ui-prefs.js';
+import { pickTheme, THEME_KEY, LEGACY_THEME_KEYS, setZoomStyle, inputsDrop } from './ui-prefs.js';
 import { headerLayout, STUCK_MARGIN } from './header.js';
 import { versionFrom, isNewVersion, SW_HOSTS } from './sw-update.js';
 
@@ -154,6 +155,33 @@ export function headerChecks() {
   return checks;
 }
 
+// Schrift-Zoom und Fensterhöhe: CSS zoom rechnet vh mit, darum --ui-zoom für app.css; die klebende Eingabespalte ist
+// um --inputs-drop kürzer, solange sie tiefer steht als beim Kleben (oben auf der Seite), damit sie bei jedem Zoom und
+// jeder Stelle der Seite genau bis 12 px über den Fensterrand reicht
+export function zoomHeightChecks() {
+  const checks = [];
+  const same = (text, got, want) => checks.push({ ok: show(got) === show(want), text: `${text}: ${show(got)}${show(got) === show(want) ? '' : ` statt ${show(want)}`}` });
+  // <html> ohne Browser: style mit zoom und setProperty
+  const root = { style: { zoom: '', vars: {}, setProperty(name, value) { this.vars[name] = value; } } };
+  setZoomStyle(root, 0.9);
+  same('90 %: zoom und --ui-zoom', [root.style.zoom, root.style.vars['--ui-zoom']], ['0.9', '0.9']);
+  setZoomStyle(root, 1.3);
+  same('130 %: zoom und --ui-zoom', [root.style.zoom, root.style.vars['--ui-zoom']], ['1.3', '1.3']);
+  setZoomStyle(root, 1);
+  same('100 %: kein zoom, --ui-zoom 1', [root.style.zoom, root.style.vars['--ui-zoom']], ['', '1']);
+  // Spalte klebt bei top 64 px; zweizeilig steht sie oben auf der Seite 62 px tiefer (Namenszeile und Rand)
+  same('100 %, oben auf der Seite: 62 px kürzer', inputsDrop({ top: 126, height: 812, offsetHeight: 812, stickyTop: 64 }), 62);
+  same('100 %, 40 px geblättert: noch 22 px', inputsDrop({ top: 86, height: 812, offsetHeight: 812, stickyTop: 64 }), 22);
+  same('100 %, klebt: 0 (sonst bliebe unten eine Lücke)', inputsDrop({ top: 64, height: 812, offsetHeight: 812, stickyTop: 64 }), 0);
+  same('90 %: Bildschirm-Pixel in Pixel der Seite umgerechnet', inputsDrop({ top: 113.4, height: 730.8, offsetHeight: 812, stickyTop: 64 }), 62);
+  same('130 %: ebenso', inputsDrop({ top: 163.8, height: 910, offsetHeight: 700, stickyTop: 64 }), 62);
+  same('130 %, klebt: 0', inputsDrop({ top: 83.2, height: 910, offsetHeight: 700, stickyTop: 64 }), 0);
+  same('Seitenende schiebt die Spalte hoch: 0, nicht negativ', inputsDrop({ top: -200, height: 812, offsetHeight: 812, stickyTop: 64 }), 0);
+  same('Schmal (Spalte rollt mit der Seite): 0', inputsDrop({ top: 400, height: 812, offsetHeight: 812, stickyTop: 64, sticky: false }), 0);
+  same('Ausgeblendet (Höhe 0): ohne Umrechnung', inputsDrop({ top: 70, height: 0, offsetHeight: 0, stickyTop: 64 }), 6);
+  return checks;
+}
+
 // Neue Version: die Seite kennt ihre Version aus ?v= ihrer Adresse, sw.js meldet seine
 export function versionChecks() {
   const checks = [];
@@ -175,6 +203,7 @@ export function shellGroups() {
     { title: 'Sprachwechsel: Verlauf für ↶/↷ bleibt', source: 'shared/i18n.js (stashHistory, takeHistory)', checks: historyCarryChecks() },
     { title: 'Farbschema: ein Schlüssel für alle Apps', source: 'shared/ui-prefs.js (pickTheme)', checks: themePickChecks() },
     { title: 'Kopfzeile: was beim Blättern klebt', source: 'shared/header.js (headerLayout)', checks: headerChecks() },
+    { title: 'Schrift-Zoom: Eingabespalte reicht bis an den Fensterrand', source: 'shared/ui-prefs.js (setZoomStyle, inputsDrop), shared/app.css', checks: zoomHeightChecks() },
     { title: 'Offline-Speicher: neue Version melden', source: 'shared/sw-update.js, sw.js', checks: versionChecks() },
   ];
 }

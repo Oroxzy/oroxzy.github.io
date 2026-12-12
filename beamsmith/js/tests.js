@@ -12,8 +12,9 @@ import { cutForces, shearAreas, deflectionParts, tableDeflection, momentDerivati
 import { buildBeamLine } from './beam-line.js';
 import { fileContent, isOwnFile, parseFileText, shareSettings } from './file-check.js';
 import { renderSolution } from './solution.js';
-import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks, diagramChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks, diagramChecks, wideHeightChecks } from './tests-ui.js';
 import { englishGroups } from './tests-english.js';
+import { termTipChecks } from '../shared/tests-term-tips.js';
 
 const TOLERANCE = 0.005; // kN bzw. kNm: Sollwerte sind exakte Formeln
 
@@ -335,6 +336,27 @@ function exampleGroupChecks() {
 }
 
 // Alle Gruppen für tests.html und tools/run-web-tests.mjs
+// Erklärsätze nur in der Stufe „Erklärt“: Übersicht und Prüfung bleiben, wie sie waren
+function explainNoteChecks() {
+  const checks = [];
+  for (const id of ['demo', 'kragarm', 'einfeld-q']) {
+    const example = EXAMPLES.find((e) => e.id === id);
+    if (!example) {
+      checks.push({ ok: false, text: `Beispiel ${id} fehlt` });
+      continue;
+    }
+    const result = solve(example.model);
+    const forces = internalForces(result);
+    const plain = renderSolution(result, forces, 2, { explain: false });
+    const explained = renderSolution(result, forces, 2, { explain: true });
+    const notes = (html) => (html.match(/<p class="sol-note">/g) || []).length;
+    const said = ['Jetzt ist nur noch', 'Am Kragarm trägt die Einspannung', 'Für jedes Innenlager', 'Jedes Feld wird als einfacher Balken', 'Das grösste Moment liegt dort'];
+    const leaked = said.filter((text) => plain.includes(text));
+    checks.push({ ok: !leaked.length && notes(explained) > notes(plain), text: `${id}: Erklärsätze nur in „Erklärt“ (${notes(plain)} → ${notes(explained)} Hinweise)${leaked.length ? ` – auch ohne: ${leaked.join(', ')}` : ''}` });
+  }
+  return checks;
+}
+
 export function allTestGroups() {
   const groups = runTests().map(({ example, checks }) => ({ title: example.title, source: example.source, checks }));
   for (const group of runCoreTests()) groups.push({ title: `Rechenkern: ${group.title}`, source: 'Lehrbuchformeln (Einfeldträger, Kragarm, Durchlaufträger, Einspannungen)', checks: group.checks });
@@ -352,12 +374,18 @@ export function allTestGroups() {
   groups.push({ title: 'Bedienung: Beispielliste', source: 'js/examples.js EXAMPLE_GROUPS (Einfeld, Durchlauf, Einspannung)', checks: exampleGroupChecks() });
   groups.push({ title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)', checks: deleteChecks() });
   groups.push({ title: 'V- und M-Fläche: Schrift am Handy, „V = 0 bei x“', source: 'shared/diagrams.js (textScale, Papierfläche; gleiche Erwartung wie StatiCulator Web)', checks: diagramChecks() });
+  groups.push({ title: 'Erklärt: Erklärung beim Überfahren und Antippen der Formelzeichen', source: 'shared/term-tips.js, shared/design-terms.js; Erklärsätze in js/solution.js und js/solution-continuous.js', checks: [
+    ...termTipChecks({ sample: { tex: String.raw`M_{A}\, l_{1} + 2\, M_{B}\, (l_{1} + l_{2}) + M_{C}\, l_{2} = -(\mathcal{R}_{1} + \mathcal{L}_{2})`, html: 'mit q<sub>d</sub> und M<sub>Rd</sub>', expect: ['M A', 'l 1', 'M B', 'ℛ 1', 'ℒ 2', 'q d', 'M Rd'] } }),
+    ...explainNoteChecks(),
+  ] });
   groups.push(...englishGroups());
   return groups;
 }
 
-export function renderTests(target) {
+export async function renderTests(target) {
   const groups = allTestGroups();
+  // nur hier im Browser, nicht in tools/run-web-tests.mjs: berechnete Stile von index.html
+  groups.push({ title: 'Breitbild: Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (nur im Browser)', source: 'css/beamsmith.css .figure-col, shared/app.css .inputs', checks: await wideHeightChecks() });
   let passed = 0;
   let failed = 0;
   const rows = [];

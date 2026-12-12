@@ -38,7 +38,10 @@
     html.wide .figure-col {
       display: flex; flex-direction: column; gap: 12px; grid-column: 1; grid-row: 1 / -1; min-width: 0;
       position: sticky; top: calc(var(--topbar-h, 62px) + 12px); z-index: 2;
-      max-height: calc(100vh - var(--topbar-h, 62px) - 24px); overflow: auto; padding-right: 2px;
+      /* Höhe wie die Eingabespalte (shared/app.css .inputs): 100vh durch --ui-zoom, weil der Schrift-Zoom vh mitrechnet
+         (sonst bei A− unten eine Lücke, bei A+ ragt das Ende unter den Fensterrand), und oben auf der Seite um
+         --inputs-drop kürzer, solange die Spalte noch tiefer steht als beim Kleben */
+      max-height: calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--inputs-drop, var(--topbar-hide, 0px)) - 24px); overflow: auto; padding-right: 2px;
       /* schmale Leiste, Platz immer frei: Die Skizze wird nicht schmaler, sobald Flächen oder Biegelinie die Spalte
          höher als das Fenster machen */
       scrollbar-width: thin; scrollbar-gutter: stable;

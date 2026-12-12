@@ -1,6 +1,10 @@
 // Englisch nur für BeamSmith Web (index.html und web/js/). Texte, die auch StatiCulator Web hat, und die der
 // gemeinsamen Module stehen in web/shared/i18n-en.js. Schlüssel = deutscher Text genau wie im Code (shared/i18n.js).
 export default {
+  // Stufe „Erklärt“: Erklärsätze im Lösungsweg (js/solution-continuous.js)
+  "Am Kragarm trägt die Einspannung alles allein: Ihre senkrechte Kraft ${0} gleicht die Summe der senkrechten Lasten aus, nach oben positiv.": "On a cantilever the fixed support carries everything alone: its vertical force ${0} balances the sum of the vertical loads, upwards positive.",
+  "Für jedes Innenlager und jede Einspannung eine Gleichung: Die Biegelinie hat über dem Lager keinen Knick, beide Seiten sind dort gleich verdreht.": "One equation for every inner support and every fixed support: the deflection curve has no kink over the support, both sides rotate by the same amount there.",
+  "Jedes Feld wird als einfacher Balken mit seinen Lasten und den Stützmomenten an den Enden gerechnet. Ein Innenlager sammelt die Querkräfte der Felder links und rechts davon.": "Each span is calculated as a simple beam with its loads and the support moments at its ends. An inner support collects the shear forces of the spans to its left and right.",
   // index.html
   "BeamSmith – Durchlaufträger": "BeamSmith – Continuous beam",
   "Durchlaufträger mit beliebig vielen Lagern und Einspannungen: Lagerkräfte, Querkraft, Moment und Biegelinie mit Lösungsweg (Gleichgewicht, Dreimomentengleichung), Träger- und Stützennachweis.": "Continuous beams with any number of supports and fixed supports: support reactions, shear force, bending moment and deflection curve with a worked solution (equilibrium, three-moment equation), beam and column checks.",

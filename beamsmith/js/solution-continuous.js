@@ -1,7 +1,7 @@
 // Lösungsweg für den Kragarm mit Einspannung und für statisch unbestimmte Durchlaufträger (Dreimomentengleichung).
 // Gleicher Stil wie der Träger auf zwei Lagern (solution.js): Schritte mit Gleichung, doppelt unterstrichenem
 // Ergebnis und im Erklärmodus „Warum?“-Boxen mit den Werten der Aufgabe.
-import { tex, step, why, unit, n, qProduct, momentBody, relation, shownMomentSum, termRow, termsTableHtml } from './solution.js';
+import { tex, step, why, unit, n, qProduct, momentBody, relation, shownMomentSum, termRow, termsTableHtml, explainNote } from './solution.js';
 import { sumTitle, AXIS_HINT, SENSE_HINT, senseHtml, senseTex, turn, signedSum, equationTex, reactionTex, underlined } from '../shared/steps.js';
 import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
 import { t, t_, tr } from '../shared/i18n.js';
@@ -52,6 +52,7 @@ export function cantileverBlocks(result, decimals, explain) {
     const calc = -shown.reduce((sum, term) => sum + term.sign * term.value, 0);
     body += `<div class="sol-res">${tex(reactionTex(`${A}_z`, clamp.Rz, decimals, ['up', 'down'], 'kN', relation(calc, n(clamp.Rz, decimals))))}</div>`;
     if (explain) {
+      body += explainNote(tr`Am Kragarm trägt die Einspannung alles allein: Ihre senkrechte Kraft ${htmlName(`${A}_z`)} gleicht die Summe der senkrechten Lasten aus, nach oben positiv.`);
       body += why(t('Warum reicht hier das Gleichgewicht?'), [
         tr`Die Einspannung <b>${escapeHtml(A)}</b> hält den Träger senkrecht fest (${htmlName(`${A}_z`)}) und verhindert, dass er sich verdreht (Einspannmoment ${htmlName(`M_${A}`)}). Mehr Lager gibt es nicht: zwei Unbekannte, zwei Gleichungen (ΣV = 0 und ΣM = 0). Der Kragarm ist <b>statisch bestimmt</b>.`,
         steps.v.downward >= 0
@@ -287,6 +288,7 @@ export function continuousBlocks(result, decimals, explain) {
       body += `<div class="sol-eq">${tex(`${signedSum(simplified)} ${relation(rhsCalc, rhsText)} ${rhsText}`)}</div>`;
     }
     if (explain) {
+      body += explainNote(t('Für jedes Innenlager und jede Einspannung eine Gleichung: Die Biegelinie hat über dem Lager keinen Knick, beide Seiten sind dort gleich verdreht.'));
       body += why(t('Woher kommt die Gleichung?'), [
         t('Am Innenlager stossen zwei Felder zusammen. Jedes dreht sich am Lager unter seinen Lasten (Belastungsglieder) und unter den Stützmomenten an seinen Enden. Weil der Träger durchläuft, müssen beide Felder am Lager <b>gleich</b> verdreht sein – daraus entsteht genau diese Gleichung.'),
         t('Es kommen immer nur drei Momente vor: das am Lager selbst und die an den beiden Nachbarlagern. Deshalb heisst sie Dreimomentengleichung (Clapeyron). EI ist überall gleich und fällt heraus.'),
@@ -343,6 +345,7 @@ export function continuousBlocks(result, decimals, explain) {
       if (sp.type === 'einspannung' && sp.reaction) body += `<div class="sol-res">${tex(momentResult(`M_${sp.name}`, sp.reaction.M, decimals))}<span class="sol-note-inline">${t(' (äusseres Einspannmoment, Drehsinn auf den Träger)')}</span></div>`;
     }
     if (explain) {
+      body += explainNote(t('Jedes Feld wird als einfacher Balken mit seinen Lasten und den Stützmomenten an den Enden gerechnet. Ein Innenlager sammelt die Querkräfte der Felder links und rechts davon.'));
       body += why(t('Wie kommen die Lagerkräfte zustande?'), [
         t('Jedes Feld ist jetzt ein einfacher Balken mit bekannten Randmomenten. Seine Lagerkräfte sind die des einfachen Balkens (A₀, B₀) plus ein Anteil aus dem Unterschied der Randmomente: (M<sub>rechts</sub> − M<sub>links</sub>) / l. Er hebt das eine Ende so viel, wie er das andere drückt.'),
         t('Ein Innenlager bekommt Kraft aus beiden angrenzenden Feldern; dazu kommen Lasten auf einem Kragarm und Einzellasten genau auf dem Lager.'),

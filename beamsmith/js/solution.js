@@ -7,6 +7,7 @@ import {
 } from '../shared/steps.js';
 import { cantileverBlocks, continuousBlocks } from './solution-continuous.js';
 import { t, t_, tr } from '../shared/i18n.js';
+import { termsBox } from '../shared/design-terms.js';
 
 // Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
 export { tex, unit, step, why, relation };
@@ -200,6 +201,22 @@ function solutionHtml(result, decimals, stepsHtml, approx) {
 
 // options.deflection: Grundlage der Biegelinie wie im Bild (app.js deflectionInfo: gewähltes Profil der Bemessung oder
 // E und I der Karte „Träger“); ohne Angabe E und I des Rechenkerns
+// Stufe „Erklärt“: je Schritt die Box „Begriffe“ mit den neuen Formelzeichen (shared/design-terms.js), vor der
+// „Warum?“-Box; jeder Begriff nur beim ersten Schritt, in dem er vorkommt
+function withTerms(blocks, explain) {
+  if (!explain) return blocks;
+  const seen = new Set();
+  return blocks.map((html) => {
+    const box = termsBox(html, seen);
+    if (!box) return html;
+    const at = html.indexOf('<details class="why"');
+    return at >= 0 ? html.slice(0, at) + box + html.slice(at) : html.replace(/<\/section>$/, `${box}</section>`);
+  });
+}
+
+// Erklärsatz, nur in der Stufe „Erklärt“ (die Stufen „Übersicht“ und „Prüfung“ bleiben, wie sie sind)
+export const explainNote = (html) => `<p class="sol-note">${html}</p>`;
+
 export function renderSolution(result, forces, decimals = 2, options = {}) {
   const explain = !!options.explain;
   const basis = options.deflection || null;
@@ -214,11 +231,11 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
   // Kragarm mit Einspannung und statisch unbestimmte Systeme: eigener Lösungsweg (solution-continuous.js)
   if (result.kind === 'cantilever') {
     const own = cantileverBlocks(result, decimals, explain);
-    return solutionHtml(result, decimals, [...own, ...tailBlocks(result, forces, decimals, explain, own.length + 1, basis)].join(''), approx);
+    return solutionHtml(result, decimals, withTerms([...own, ...tailBlocks(result, forces, decimals, explain, own.length + 1, basis)], explain).join(''), approx);
   }
   if (result.kind === 'continuous') {
     const own = continuousBlocks(result, decimals, explain);
-    return solutionHtml(result, decimals, [...own, ...tailBlocks(result, forces, decimals, explain, own.length + 1, basis)].join(''), approx);
+    return solutionHtml(result, decimals, withTerms([...own, ...tailBlocks(result, forces, decimals, explain, own.length + 1, basis)], explain).join(''), approx);
   }
 
   const { steps } = result;
@@ -308,7 +325,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const downCalc = -v.terms.reduce((sum, term) => sum + (Math.sign(term.value) || 1) * shownV(term), 0);
     body += `<div class="sol-eq">${tex(`${texName(v.unknown)} ${relation(downCalc, down)} ${down} ${known >= 0 ? '-' : '+'} ${knownText} ${relation(vCalc, vText)} ${vText}${unit('kN')}`)}</div>`;
     body += `<div class="sol-res">${tex(reactionTex(v.unknown, v.result, decimals))}</div>`;
-    if (explain) body += explainV(result, decimals);
+    if (explain) body += explainNote(tr`Jetzt ist nur noch ${htmlName(v.unknown)} unbekannt: Alle senkrechten Kräfte zusammen ergeben null, nach oben positiv.`) + explainV(result, decimals);
     blocks.push(step(3, sumTitle('V'), AXIS_HINT.V, body));
   }
 
@@ -322,7 +339,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
   }
 
   blocks.push(...tailBlocks(result, forces, decimals, explain, 5, basis));
-  return solutionHtml(result, decimals, blocks.join(''), approx);
+  return solutionHtml(result, decimals, withTerms(blocks, explain).join(''), approx);
 }
 
 // Lagerkräfte als Karten über dem Lösungsweg wie StatiCulator: je Lager Art, Kraft mit Pfeil (Index tiefgestellt wie in
@@ -381,7 +398,7 @@ export function tailBlocks(result, forces, decimals, explain, number, basis = nu
       body += `<p class="sol-note">${tr`An der Einspannung springt M um das Einspannmoment: ${clamps.map((c) => tr`${htmlName(c.label)} = ${fixed(Math.abs(c.c), decimals)} kNm ${senseHtml(c.c)} bei x = ${measure(c.x)} m`).join('; ')}. Am eingespannten Trägerende ist M also nicht 0.`}</p>`;
     }
     body += `<details class="sol-details"><summary>${t('Werte an allen Stellen (links / rechts der Stelle)')}</summary><table class="sol-table"><thead><tr><th class="num">x [m]</th><th class="num">V [kN]</th><th class="num">M [kNm]</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
-    if (explain) body += explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
+    if (explain) body += explainNote(t('Das grösste Moment liegt dort, wo die Querkraft V durch null geht oder ihr Vorzeichen wechselt. An Lagern und Einzellasten springt V um die Kraft.')) + explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
     blocks.push(step(number, t_('Schnittgrössen'), t_('V positiv: Kräfte links vom Schnitt nach oben · M positiv: Zug unten'), body));
     const deflection = deflectionBlock(result, decimals, explain, basis);
     if (deflection) blocks.push(step(number + 1, t_('Biegelinie'), t_('w positiv nach unten'), deflection));

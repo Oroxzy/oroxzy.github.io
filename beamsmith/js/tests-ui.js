@@ -1,11 +1,13 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
-// (js/photo-task.js), Breitbild (js/wide.js)
+// (js/photo-task.js), Breitbild (js/wide.js); dazu nur im Browser die Höhe der Skizzen-Spalte im Breitbild
+// (wideHeightChecks)
 import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings, fileContent, isOwnFile, isOldFileFormat, FILE_APP } from './file-check.js';
 import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve, internalForces, resolveModel, DEFAULT_BEAM } from './statik.js';
 import { computeLayout } from './figure.js';
 import { renderDiagrams } from '../shared/diagrams.js';
+import { setZoomStyle } from '../shared/ui-prefs.js';
 import { renderSolution, sectionTex } from './solution.js';
 import { buildBeamLine } from './beam-line.js';
 import {
@@ -214,6 +216,47 @@ export function wideChecks() {
   add(tight.min === tight.max && tight.min > 0.5 && tight.min < 0.6, `Zu schmal für beide Mindestbreiten: ein fester Anteil (${tight.min})`);
   add(splitRange(0).min === SPLIT_MIN && splitRange(0).max === SPLIT_MAX, 'Raster ohne Breite: 25 … 75 %');
   add(shownSplit(480, 928) === 0.341 && shownSplit(0, 500) === null && shownSplit(1200, 100) === SPLIT_MAX, 'Gezeigter Anteil aus den Spaltenbreiten (aria-valuenow), begrenzt auf 25–75 %');
+  return checks;
+}
+
+// Breitbild, nur im Browser (tests.html; Node rechnet keine Stile): Die Skizzen-Spalte ist so hoch wie die Eingabe,
+// auch mit Schrift-Zoom (Nutzer 11.12.: bei A− endete sie über dem Fensterrand, bei A+ ragte sie darunter) und oben
+// auf der Seite (--inputs-drop). Markup und Stile von index.html stehen dazu ohne Skripte in einem unsichtbaren Rahmen
+// (die App liest und schreibt dort keinen Speicher), 1700 px breit, mit Breitbild; den Zoom setzt setZoomStyle wie in
+// der App. Gleich wie in StatiCulator Web (dort heisst die Spalte .wide-figures).
+export async function wideHeightChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position: absolute; left: -10000px; top: 0; width: 1700px; height: 900px; border: 0;';
+  try {
+    const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+    // ohne <script> und Modul-Vorladen (srcdoc löst Adressen wie tests.html auf, liegt im selben Ordner)
+    frame.srcdoc = html.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<link rel="modulepreload"[^>]*>/gi, '');
+    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame); });
+    const doc = frame.contentDocument;
+    const root = doc.documentElement;
+    root.classList.add('wide');
+    const maxHeight = (selector) => getComputedStyle(doc.querySelector(selector)).maxHeight;
+    const sketch = {};
+    for (const [label, zoom, drop] of [['90 %', 0.9, ''], ['100 %', 1, ''], ['110 %', 1.1, ''], ['100 %, oben auf der Seite (--inputs-drop 30 px)', 1, '30px']]) {
+      setZoomStyle(root, zoom);
+      if (drop) root.style.setProperty('--inputs-drop', drop);
+      else root.style.removeProperty('--inputs-drop');
+      const fig = maxHeight('.figure-col');
+      const inputs = maxHeight('.inputs');
+      sketch[label] = parseFloat(fig);
+      add(fig === inputs && fig !== 'none', `${label}: Skizzen-Spalte ${fig}, Eingabe ${inputs}`);
+    }
+    add(sketch['90 %'] > sketch['100 %'] && sketch['100 %'] > sketch['110 %'] && sketch['100 %'] - sketch['100 %, oben auf der Seite (--inputs-drop 30 px)'] === 30,
+      'Höhe in Pixeln der Seite folgt dem Zoom (bei A− höher, bei A+ niedriger) und ist oben auf der Seite kürzer');
+  } catch (error) {
+    add(false, `Rahmen mit index.html: ${error && error.message ? error.message : error}`);
+  } finally {
+    frame.remove();
+  }
   return checks;
 }
 
