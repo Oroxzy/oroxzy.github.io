@@ -11,6 +11,8 @@ import { sketchKit } from './sketch-style.js';
 
 export const r1 = (v) => Math.round(v * 10) / 10;
 export const f = (v, d = 2) => fixed(v, d);
+// Masszahl mit 2 Stellen, mit 3 nur wenn nötig (Randabstand 0.685, Ankerlage 0.575): so geht jede Kette auf
+export const fm = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? f(v, 2) : f(v, 3));
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export { DIM_STYLE };
 
@@ -73,7 +75,7 @@ export function drawKit(id) {
   // ----- Masse -----
   const dimText = (x, y, s, { anchor = 'middle', rot = 0 } = {}) => `<text class="dim-text" x="${r1(x)}" y="${r1(y)}" font-size="${DIM_STYLE.size}" text-anchor="${anchor}" fill="${DIM_STYLE.text}"${rot ? ` transform="rotate(${rot} ${r1(x)} ${r1(y)})"` : ''}>${fmt(s, false)}</text>`;
   // senkrechtes Mass zwischen y1 und y2 bei x, Hilfslinien ab xFrom
-  function vDim(x, y1, y2, text, xFrom = null) {
+  function vDim(x, y1, y2, text, xFrom = null, { plate = false, out = 0 } = {}) {
     let s = '';
     if (xFrom !== null) {
       const dir = Math.sign(x - xFrom) || 1;
@@ -82,6 +84,28 @@ export function drawKit(id) {
     }
     s += dimLine(x, Math.min(y1, y2) - DIM_STYLE.lineOver, x, Math.max(y1, y2) + DIM_STYLE.lineOver);
     s += dimSlash(x, y1, true) + dimSlash(x, y2, true);
+    // Feld niedriger, als die Zahl lang ist (z. B. 0.20 m über dem Spiegel): Zahl waagrecht zwischen die Hilfslinien
+    // setzen statt gedreht über beide Schrägstriche
+    const fits = (t) => xFrom !== null && Math.abs(xFrom - x) > textWidth(t, DIM_STYLE.size) * 0.85 + 13;
+    if (Math.abs(y2 - y1) < textWidth(text, DIM_STYLE.size) * 0.85 + 2 && (fits(text) || fits(text.replace(/ m$/, '')))) {
+      // reicht der Platz bis zum Bauteil nicht, fällt die Einheit weg (sie steht am Mass daneben)
+      if (!fits(text)) text = text.replace(/ m$/, '');
+      const tw = textWidth(text, DIM_STYLE.size) * 0.85;
+      const side = Math.sign(xFrom - x) || 1;
+      const xt = x + side * 9;
+      const ym = (y1 + y2) / 2;
+      return s + `<rect class="sk-paper sk-dim-plate" x="${r1(side > 0 ? xt - 2 : xt - tw - 2)}" y="${r1(ym - 6)}" width="${r1(tw + 4)}" height="12" rx="2" fill="${pal.paper}"/>` + dimText(xt, ym + 4, text, { anchor: side > 0 ? 'start' : 'end' });
+    }
+    // out (±1): Feld einer Kette, in das die gedrehte Zahl nicht passt (eng liegende Gurte) – Zahl waagrecht auf die
+    // freie Seite der Masslinie; unter 12 px Feldhöhe ohne Zahl (zwei Nachbarn stiessen sonst zusammen)
+    if (out && Math.abs(y2 - y1) < textWidth(text, DIM_STYLE.size) * 0.85 + 2) {
+      return Math.abs(y2 - y1) < 12 ? s : s + dimText(x + out * 9, (y1 + y2) / 2 + 4, text, { anchor: out > 0 ? 'start' : 'end' });
+    }
+    // plate: Schild hinter der gedrehten Zahl, wo Höhenlinien das Mass kreuzen (h_s im Druckbild)
+    if (plate) {
+      const th = Math.min(textWidth(text, DIM_STYLE.size) * 0.9 + 4, Math.abs(y2 - y1) - 2 * DIM_STYLE.slash - 2);
+      if (th > 8) s += `<rect class="sk-paper sk-dim-plate" x="${r1(x - DIM_STYLE.textGap - 10.5)}" y="${r1((y1 + y2) / 2 - th / 2)}" width="13.5" height="${r1(th)}" rx="2" fill="${pal.paper}"/>`;
+    }
     return s + dimText(x - DIM_STYLE.textGap, (y1 + y2) / 2, text, { rot: -90 });
   }
   // Masszahl über einer waagrechten Masslinie
@@ -109,19 +133,35 @@ export function drawKit(id) {
       if (pa !== null && pb !== null) return (pa + pb) / 2;
       return pa !== null ? pa + 30 : pb !== null ? pb - 30 : null;
     };
-    if (group && n >= 4 && fields.slice(1, -1).every((g) => Math.abs(g.d - fields[1].d) < 1e-6)) {
+    let grouped = group && n >= 4 && fields.slice(1, -1).every((g) => Math.abs(g.d - fields[1].d) < 1e-4);
+    if (grouped && n > 3) {
+      // kurze Kette (z. B. Wand 1.20 m): „n × s = Summe“ stiesse an die Zahlen der Randfelder – dann jedes Feld einzeln
+      const [p0, pa, pb, p1] = [X(fields[0].a), X(fields[1].a), X(fields[n - 2].b), X(fields[n - 1].b)];
+      const half = (t) => (textWidth(t, DIM_STYLE.size) * 0.9) / 2;
+      const tg = half(`${n - 2} × ${fm(fields[1].d)} = ${fm(fields[n - 2].b - fields[1].a)}`);
+      if ([p0, pa, pb, p1].every((v) => v !== null) && ((pa + pb) / 2 - tg < (p0 + pa) / 2 + half(fm(fields[0].d)) + 4 || (pa + pb) / 2 + tg > (pb + p1) / 2 - half(fm(fields[n - 1].d)) - 4)) grouped = false;
+    }
+    if (grouped) {
       const k = n - 2;
       const inner = fields[1].d;
       for (const g of [fields[0], fields[n - 1]]) {
         const m = mid(g.a, g.b);
-        if (m !== null) s += hText(m, y, f(g.d));
+        if (m !== null) s += hText(m, y, fm(g.d));
       }
       const m = mid(fields[1].a, fields[n - 2].b);
-      if (m !== null) s += hText(m, y, k > 1 ? `${k} × ${f(inner)} = ${f(k * inner)}` : f(inner));
+      if (m !== null) {
+        // „n × s = Summe“ ist breiter als ein Feld: Schild in Papierfarbe, damit keine Hilfslinie durch die Zahl läuft
+        const t = k > 1 ? `${k} × ${fm(inner)} = ${fm(fields[n - 2].b - fields[1].a)}` : fm(inner);
+        const tw = textWidth(t, DIM_STYLE.size) + 4;
+        // und 2 px höher als die Randfelder, damit die Schrägstriche darunter die Ziffern nicht berühren
+        const up = k > 1 ? 2 : 0;
+        if (k > 1) s += `<rect class="sk-paper sk-dim-plate" x="${r1(m - tw / 2)}" y="${r1(y - up - DIM_STYLE.textGap - 10.5)}" width="${r1(tw)}" height="11.5" rx="2" fill="${pal.paper}"/>`;
+        s += hText(m, y - up, t);
+      }
     } else {
       for (const g of fields) {
         const m = mid(g.a, g.b);
-        if (m !== null && (X(g.a) === null || X(g.b) === null || Math.abs(X(g.b) - X(g.a)) > 22)) s += hText(m, y, f(g.d));
+        if (m !== null && (X(g.a) === null || X(g.b) === null || Math.abs(X(g.b) - X(g.a)) > 22)) s += hText(m, y, fm(g.d));
       }
     }
     return s;
@@ -157,7 +197,7 @@ export function drawKit(id) {
   const patRect = (x, y, wd, h, base, pat, cls = '') => rect(x, y, wd, h, { fill: base, stroke: 'none', cls }) + (pat ? rect(x, y, wd, h, { fill: pat, stroke: 'none' }) : '');
 
   // ----- <svg> -----
-  const open = (cls, W, H, aria) => `<svg class="diagram sk sk-fw sk-st-${S.style} ${cls}${S.svgClass ? ` ${S.svgClass}` : ''}" viewBox="0 0 ${r1(W)} ${r1(H)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
+  const open = (cls, W, H, aria) => `<svg class="diagram sk sk-fw sk-st-${S.style} ${cls}${S.svgClass ? ` ${S.svgClass}` : ''}" viewBox="0 0 ${r1(W)} ${r1(H)}" style="--sk-w:${r1(W)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
   // Papierstile: Masse in der Tinte des Stils, eigene Klassen (bleiben im dunklen Farbschema dunkel auf Papier)
   function close(body) {
     let s = `${body}${S.defs()}</svg>`;

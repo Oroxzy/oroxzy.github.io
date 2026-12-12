@@ -172,15 +172,17 @@ export function trenchSectionFigure(model, r) {
   const xb = xR - hw;
   const tanA = Math.tan(clamp(t.strut.alpha || 0, 0, 59) * RAD);
   const half = (count * bw + (count - 1) * 2) / 2;
-  // geneigte Spriesse: alle gleich gerichtet, linkes Ende tiefer (oder höher, wenn unten der Platz fehlt); reicht der
-  // Platz für den Winkel nicht, wird flacher gezeichnet (die Beschriftung nennt den Winkel der Rechnung)
+  // geneigte Spriesse: alle gleich gerichtet, linkes Ende tiefer wie in der Rechnung (Lage z an der rechten, gerechneten
+  // Wand, unteres Ende an der Gegenwand um b · tan α tiefer; die Eingabe hält es über der Sohle). Reicht der Platz für
+  // den Winkel nicht, wird flacher gezeichnet (die Beschriftung nennt den Winkel der Rechnung); nur wenn unten gar
+  // kein Platz ist, nach oben
   let dyStrut = 0;
   if (tanA > 0 && r.wall.levels.length) {
     const dy = (xb - xa) * tanA;
     const ys = r.wall.levels.map((lv) => Y(lv.s));
     const down = Math.min(dy, yS - half - 6 - Math.max(...ys));
     const up = Math.min(dy, Math.min(...ys) - Y(0) - half);
-    dyStrut = down >= up ? Math.max(0, down) : -Math.max(0, up);
+    dyStrut = down >= Math.min(dy, 6) ? down : -Math.max(0, up);
   }
   r.wall.levels.forEach((lv, i) => {
     const y = Y(lv.s);
@@ -349,7 +351,7 @@ export function trenchWalerFigure(model, r) {
   const yL0 = yTop + 4;
   if (r.soldier) {
     for (const x of wl.posts) s += K.arrow(X(x), yL0, X(x), P.yWall - 2, pal.earth, { width: 1.9, head: 7, cls: 'sk-earth' });
-    over += K.label(x0, yTop - 8, `F = R_${g.name} = ${f(g.R)} kN ${L('je Träger', 'per pile')}, b_T = ${f(t.post.spacing)} m`, { ...T.earth });
+    over += K.label(x0, yTop - 8, `F = R_${g.name} = ${f(g.R)} kN ${L('je Träger', 'per pile')}, b_T = ${f(t.post.spacing)} m, ${L('erster Träger', 'first pile')} δ = ${f(wl.offsetM)} m`, { ...T.earth });
   } else {
     const n = Math.max(6, Math.round(Wpx / 26));
     s += K.line(X(0), yL0, X(wl.L), yL0, { color: pal.earth, width: lw.edge, cls: 'sk-moment-hatch' });
@@ -357,7 +359,7 @@ export function trenchWalerFigure(model, r) {
     over += K.label(x0, yTop - 8, `q = R_${g.name} = ${f(g.R)} kN/m`, { ...T.earth });
   }
   over += K.txt(W - 46, yTop - 8, L('Grundriss', 'Plan'), { ...T.muted, anchor: 'end', size: 10 });
-  // Lagerkräfte = Kräfte in den Spriessen
+  // Lagerkräfte = Kräfte in den Spriessen (in der gezeichneten Lage der Träger)
   const yR = P.yEnd + 22;
   sol.reactions.forEach((re, j) => {
     const x = X(re.s);
@@ -365,8 +367,17 @@ export function trenchWalerFigure(model, r) {
     over += K.label(x + 6, P.yEnd + 7, f(re.R, 1), { ...T.react, size: 10 });
     over += K.txt(x, yR + 4, `S${j + 1}`, { ...T.brace, size: 10, anchor: 'middle', weight: '600' });
   });
+  // Nachweis des Spriesses mit einer anderen Lage der Träger (Rühlwand: δ für die grösste Spriesskraft) oder aus einer
+  // anderen Lage der Longarinen: massgebende Spriesskraft wie im Nachweis dazuschreiben
+  const sg = r.strut.gov;
+  const otherOffset = r.soldier && Math.abs(wl.offsetR - wl.offsetM) > 1e-9;
+  const govText = otherOffset || sg !== g
+    ? L(`Spriesskraft massgebend${sg !== g ? ` in Lage ${sg.name}` : ''}${otherOffset ? ` mit erstem Träger bei δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`,
+      `Governing strut force${sg !== g ? ` at level ${sg.name}` : ''}${otherOffset ? ` with the first pile at δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`)
+    : '';
+  if (govText) over += K.label(x0, yR + 22, govText, { ...T.react, size: 10.5 });
   // Masskette
-  const yd = yR + 30;
+  const yd = yR + 30 + (govText ? 18 : 0);
   const pts = [0, ...wl.supports, wl.L].filter((v, i, a) => i === 0 || v - a[i - 1] > 1e-9);
   s += K.hChain(yd, pts.map(X), pts.slice(1).map((v, i) => f(v - pts[i])));
   // V und M
@@ -395,7 +406,11 @@ export function trenchWalerFigure(model, r) {
       }
     } else for (const q of keyValues(pn.pts, [0, ...keys, wl.L], vmax, true)) cand.push(q);
     cand.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
-    for (const q of cand) over += put(X(q.s), Yv(q.v) + (pn.flip * q.v >= 0 ? 12 : -4), q.v, T[pn.kind], 'middle', 1);
+    // Zahl ausserhalb der Fläche; ist dort kein Platz (z. B. Titel darüber), innen an der Spitze
+    for (const q of cand) {
+      const out = pn.flip * q.v >= 0;
+      over += put(X(q.s), Yv(q.v) + (out ? 12 : -4), q.v, T[pn.kind], 'middle', 1) || put(X(q.s), Yv(q.v) + (out ? -4 : 12), q.v, T[pn.kind], 'middle', 1);
+    }
   }
   const H = panels[1].yc + HALF + 24;
   const aria = L(`Longarine der Lage ${g.name} im Grundriss: Last, Spriesse, Querkraft und Moment`, `Waler of level ${g.name} in plan: load, struts, shear and moment`);

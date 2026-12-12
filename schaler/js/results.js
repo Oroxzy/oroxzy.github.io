@@ -1,6 +1,6 @@
-// Schaler – Rechnen und Ergebnis zusammenfassen: computeAll (Prüfen + Rechnen), Kurzergebnis (Chips und
-// Nachweisköpfe), Hinweise zum Gültigkeitsbereich, Quellenliste. Ohne DOM (Strings), damit die Tests sie prüfen.
-import { designHead } from '../shared/steps.js';
+// Schaler – Rechnen und Ergebnis zusammenfassen: computeAll (Prüfen + Rechnen), Kurzergebnis (Urteil, Werte in
+// Gruppen und Nachweiszeilen, Bausteine in result-kit.js), Hinweise zum Gültigkeitsbereich, Quellenliste. Ohne DOM
+// (Strings), damit die Tests sie prüfen.
 import { fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { validate } from './model.js';
@@ -8,8 +8,9 @@ import { computeFormwork, TIES } from './formwork.js';
 import { computeBuoyancy } from './buoyancy.js';
 import { computeTrench } from './trench.js';
 import { trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
-import { methodName } from './solution.js';
+import { methodName, byWalerText } from './solution.js';
 import { catalogSourcesHtml, nm, stackText } from './catalog.js';
+import { resultHtml, panel } from './result-kit.js';
 
 const f = (v, d = 2) => fixed(v, d);
 
@@ -33,33 +34,61 @@ export function computeAll(model) {
   return { issues, fw };
 }
 
-const chip = (name, value, sub = '') => `<div class="chip"><span class="chip-name">${name}</span><strong>${value}</strong>${sub ? `<span>${sub}</span>` : ''}</div>`;
+// Zahl der Warnungen in der Liste unter dem Ergebnis (steht im Kopf der Karte)
+const warnCount = (model, all) => messages(model, all).filter((x) => x.kind === 'warn').length;
 
+// Karte „Ergebnis“: Kopf mit Gesamturteil, Werte in Gruppen (Druck, Kräfte, System), Nachweiszeilen (result-kit.js)
 export function summaryHtml(model, all) {
-  if (all.trench) return trenchSummaryHtml(model, all.trench);
+  if (all.trench) return trenchSummaryHtml(model, all.trench, { warnings: warnCount(model, all) });
   if (all.buoy) {
     const r = all.buoy;
-    let s = '<div class="sol-summary">';
-    s += chip('F<sub>A</sub>', `${f(r.FA, 3)} kN`, L('Auftrieb', 'Uplift'));
-    s += chip('G', `${f(r.G, 3)} kN`, L('Eigengewicht', 'Self-weight'));
-    s += chip('F<sub>res</sub>', `${f(r.res, 3)} kN`, r.floats ? L('nach oben – halten', 'upwards – hold down') : L('Eigengewicht hält', 'self-weight holds'));
-    if (r.holder) s += chip(L('Halterungen', 'Holders'), `${r.holder.count} × ${f(r.holder.F)} kN`, r.holder.e ? L(`Abstand ${f(r.holder.e)} m`, `spacing ${f(r.holder.e)} m`) : '');
-    s += '</div>';
-    s += designHead({ title: L('Auftrieb', 'Uplift'), bar: false, state: r.floats ? 'warn' : 'good', warn: L('Teil schwimmt auf: Halterung nötig', 'Part floats: hold-down needed'), verdict: r.floats ? '' : L('✓ Eigengewicht hält das Teil', '✓ Self-weight holds the part') });
-    return s;
+    const h = r.holder;
+    const rows = [];
+    // Abstand grösser als das Teil (eine Halterung genügt): keinen Abstand von z. B. 50 m bei 1 m Rohr nennen
+    if (h) rows.push({ name: L('Halterungen', 'Holders'), value: `${h.count} × ${f(h.F)} kN`, sub: h.e ? (h.e < h.l ? L(`Abstand ${f(h.e)} m`, `spacing ${f(h.e)} m`) : L(`Abstand e ≥ Länge l = ${f(h.l)} m`, `spacing e ≥ length l = ${f(h.l)} m`)) : '' });
+    const checks = [{ title: L('Auftrieb', 'Uplift'), bar: false, state: r.floats ? 'warn' : 'good', warn: L('Teil schwimmt auf: Halterung nötig', 'Part floats: hold-down needed'), verdict: r.floats ? '' : L('✓ Eigengewicht hält das Teil', '✓ Self-weight holds the part') }];
+    return resultHtml({
+      checks,
+      showChecks: false,
+      head: {
+        warnings: warnCount(model, all),
+        title: r.floats ? L('Teil schwimmt auf: Halterung nötig', 'Part floats: hold-down needed') : L('Eigengewicht hält das Teil', 'Self-weight holds the part'),
+        sub: r.floats ? (h ? L(`${h.count} Halterung${h.count > 1 ? 'en' : ''} zu ${f(h.F)} kN`, `${h.count} holder${h.count > 1 ? 's' : ''} of ${f(h.F)} kN`) : L('Resultierende nach oben', 'Resultant upwards')) : L('Keine Halterung gegen Auftrieb nötig', 'No hold-down against uplift needed'),
+        side: { sym: 'F<sub>res</sub>', value: f(r.res, 3), unit: 'kN', sub: r.floats ? L('nach oben', 'upwards') : L('nach unten', 'downwards') },
+      },
+      panels: [
+        panel(L('Auftrieb', 'Uplift'), { main: { sym: 'F<sub>A</sub>', value: f(r.FA, 3), unit: 'kN', sub: L('Wichte × verdrängtes Volumen', 'unit weight × displaced volume') } }),
+        panel(L('Eigengewicht', 'Self-weight'), { main: { sym: 'G', value: f(r.G, 3), unit: 'kN', sub: L('hält das Teil unten', 'holds the part down') } }),
+        panel(L('Resultierende', 'Resultant'), { main: { sym: 'F<sub>res</sub>', value: f(r.res, 3), unit: 'kN', sub: r.floats ? L('nach oben – halten', 'upwards – hold down') : L('Eigengewicht hält', 'self-weight holds') }, rows }),
+      ],
+    });
   }
   const r = all.fw;
   const pr = r.pressure;
-  let s = '<div class="sol-summary">';
-  s += chip('σ<sub>max</sub>', `${f(pr.sigma)} kN/m²`, `${methodName(model.pressure.method)}${model.pressure.method === 'din' || model.pressure.method === 'es' ? `, h<sub>s</sub> = ${f(pr.hs)} m` : ''}`);
-  if (r.rate && r.rate.v) s += chip('v', `${f(r.rate.v)} m/h`, L('Steiggeschwindigkeit', 'Rate of rise'));
-  s += chip('F', `${f(r.resultants.F)} kN/m`, L('Resultierende je m Wand', 'Resultant per m of wall'));
-  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), r.panel ? (r.brace ? L('kN/m je m Wand an den Riegeln (Höhe der Ankerlagen)', 'kN/m per m of wall at the walers (tie levels)') : L('kN/m je m Wand an den Ankerlagen', 'kN/m per m of wall at the tie levels')) : L('kN/m je m Wand', 'kN/m per m of wall'));
-  if (r.panel) s += chip(nm(r.panel.name), stackText(r.panel.stack), L(`Ankerlagen ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
-  if (r.gurtAuto) s += chip(L('Gurte', 'Walers'), r.gurts.map((y) => f(y)).join(' · '), L('m über der Unterkante, automatisch gelegt', 'm above the base, placed automatically'));
+  const withHs = model.pressure.method === 'din' || model.pressure.method === 'es';
+  const perM = r.column ? L('je m Seitenbreite', 'per m of side width') : L('je m Wand', 'per m of wall');
+
+  // Druck
+  const pressureRows = [{ name: L('Verfahren', 'Method'), value: methodName(model.pressure.method) }];
+  if (withHs) pressureRows.push({ name: `h<sub>s</sub> · ${L('hydrostatische Höhe', 'hydrostatic height')}`, value: `${f(pr.hs)} m` });
+  if (r.rate && r.rate.v) pressureRows.push({ name: `v · ${L('Steiggeschwindigkeit', 'Rate of rise')}`, value: `${f(r.rate.v)} m/h` });
+  const pressurePanel = panel(L('Druck', 'Pressure'), { main: { sym: 'σ<sub>max</sub>', label: L('Frischbetondruck', 'Fresh concrete pressure'), value: f(pr.sigma), unit: 'kN/m²' }, rows: pressureRows });
+
+  // Kräfte
+  const where = r.panel ? (r.brace ? L('je m Wand an den Riegeln (Höhe der Ankerlagen)', 'per m of wall at the walers (tie levels)') : L('je m Wand an den Ankerlagen', 'per m of wall at the tie levels')) : perM;
+  const forceRows = [{ cap: `${L('Lagerkräfte', 'Reactions')} · ${where}` }, ...r.reactions.map((x) => ({ name: x.name, value: `${f(x.R)} kN/m` }))];
+  const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'F', label: L('Resultierende', 'Resultant'), value: f(r.resultants.F), unit: 'kN/m', sub: perM }, rows: forceRows });
+
+  // System: Abstand von Ankern bzw. Böcken als Hauptwert, der Rest als Zeilen
+  let main = null;
+  const rows = [];
+  const put = (hero, row) => { if (main) rows.push(row); else main = hero; };
+  if (r.panel) rows.push({ name: nm(r.panel.name), value: stackText(r.panel.stack), sub: L(`Ankerlagen ${r.gurts.map((y) => fm(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => fm(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`) });
+  if (r.gurtAuto) rows.push({ name: L('Gurte', 'Walers'), value: `${r.gurts.map((y) => f(y)).join(' · ')} m`, sub: L('über der Unterkante, automatisch gelegt', 'above the base, placed automatically') });
   if (r.ties && r.ties.column) {
     const t = r.ties;
-    s += chip(L('Anker', 'Ties'), `${r.tieCount} ${L('Stück', 'pcs')}`, L(`4 je Gurt, aussen · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN je Anker`, `4 per waler, outside · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN per tie`));
+    const sub = L(`4 je Gurt, aussen · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN je Anker`, `4 per waler, outside · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN per tie`);
+    put({ label: L('Anker', 'Ties'), value: `${r.tieCount}`, unit: L('Stück', 'pcs'), sub }, { name: L('Anker', 'Ties'), value: `${r.tieCount} ${L('Stück', 'pcs')}`, sub });
   } else if (r.ties) {
     const t = r.ties;
     const row = r.tieRow;
@@ -71,44 +100,55 @@ export function summaryHtml(model, all) {
     if (row.element) {
       // Gurt je Element: Ankerstellen aus dem Riegel, Ankerkraft aus seiner grössten Lagerkraft je kN/m
       const we = r.walerElement;
-      s += chip(L('Gurt je Element', 'Waler per panel'), `ℓ = ${f(we.len)} m · ${we.n} ${L('Anker', 'ties')}`, L(`Einflussbreite a = ${f(t.a, 3)} m · `, `tributary width a = ${f(t.a, 3)} m · `) + capText);
-    } else s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${aTxt} m`, L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `) + capText);
+      const label = L('Gurt je Element', 'Waler per panel');
+      const sub = L(`${we.n} Anker · Einflussbreite a = ${f(t.a, 3)} m · `, `${we.n} ties · tributary width a = ${f(t.a, 3)} m · `) + capText;
+      put({ sym: 'ℓ', label, value: f(we.len), unit: 'm', sub }, { name: label, value: `ℓ = ${f(we.len)} m`, sub });
+    } else {
+      const label = r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing');
+      const sub = (t.byWaler && t.byWaler.a !== null ? L(`Anker erf. ${reqTxt} m, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `, `tie req. ${reqTxt} m, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `) : L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `)) + capText;
+      put({ sym: 'a', label, value: aTxt, unit: 'm', sub }, { name: label, value: `a = ${aTxt} m`, sub });
+    }
     const ly = r.lyingRow;
     if (row.element) {
       const last = row.last;
-      s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, L(`${row.nE} Riegel${last ? `, der letzte als Ausgleich ℓ = ${f(last.len)} m mit ${last.n} Anker${last.n > 1 ? 'n' : ''}` : ''}`, `${row.nE} walers${last ? `, the last as filler ℓ = ${f(last.len)} m with ${last.n} tie${last.n > 1 ? 's' : ''}` : ''}`));
-    } else s += chip(L('Ankerstellen', 'Tie positions'), `${row.n}${ly ? ` / ${ly.n}` : ''} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden${ly ? `; liegend ${ly.n}: zwei je Element (ℓ = ${f(ly.len)} m)` : ''}`, `at every panel joint (w = ${f(row.w)} m) and at the ends${ly ? `; lying ${ly.n}: two per panel (ℓ = ${f(ly.len)} m)` : ''}`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+      rows.push({ name: L('Ankerstellen', 'Tie positions'), value: `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, sub: L(`${row.nE} Riegel${last ? `, der letzte als Ausgleich ℓ = ${f(last.len)} m mit ${last.n} Anker${last.n > 1 ? 'n' : ''}` : ''}`, `${row.nE} walers${last ? `, the last as filler ℓ = ${f(last.len)} m with ${last.n} tie${last.n > 1 ? 's' : ''}` : ''}`) });
+    } else rows.push({ name: L('Ankerstellen', 'Tie positions'), value: `${row.n}${ly ? ` / ${ly.n}` : ''} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, sub: row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden${ly ? `; liegend ${ly.n}: zwei je Element (ℓ = ${f(ly.len)} m)` : ''}`, `at every panel joint (w = ${f(row.w)} m) and at the ends${ly ? `; lying ${ly.n}: two per panel (ℓ = ${f(ly.len)} m)` : ''}`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`) });
   }
   if (r.brace) {
     const b = r.brace;
     const row = r.braceRow;
     const fa = b.anchor.inclined ? `F<sub>A</sub> = ${f(b.per.FA)} kN (${f(b.anchor.phi, 0)}°)` : `Z = ${f(b.per.Z)} kN`;
-    s += chip(b.frame ? nm(b.frame.name) : L('Stützbock', 'Brace frame'), `e = ${f(b.e)} m`, L(`je Bock: S = ${f(b.per.S)} kN, Anker ${fa}`, `per frame: S = ${f(b.per.S)} kN, anchor ${fa}`));
-    s += chip(L('Bockstellen', 'Frame positions'), `${row.n} ${L('Böcke', 'frames')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+    const name = b.frame ? nm(b.frame.name) : L('Stützbock', 'Brace frame');
+    const sub = L(`je Bock: S = ${f(b.per.S)} kN, Anker ${fa}`, `per frame: S = ${f(b.per.S)} kN, anchor ${fa}`);
+    put({ sym: 'e', label: L('Bockabstand', 'Frame spacing'), value: f(b.e), unit: 'm', sub: `${name} · ${sub}` }, { name, value: `e = ${f(b.e)} m`, sub });
+    rows.push({ name: L('Bockstellen', 'Frame positions'), value: `${row.n} ${L('Böcke', 'frames')}`, sub: row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`) });
   }
-  s += '</div>';
+  const systemPanel = panel(L('System', 'System'), { main, rows });
+
+  // Nachweise
+  const checks = [];
+  const add = (title, eta, govern = '') => checks.push({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good', govern });
+  const panelTitle = () => L(`Rahmenschalung ${nm(r.panel.name)} (σ<sub>max</sub> ≤ p<sub>zul</sub>)`, `Panel formwork ${nm(r.panel.name)} (σ<sub>max</sub> ≤ p<sub>perm</sub>)`);
+  if (r.panel) add(panelTitle(), r.panel.eta);
   if (r.ties) {
     const t = r.ties;
-    if (r.panel) s += designHead({ title: L(`Rahmenschalung ${nm(r.panel.name)} (σ_max ≤ p_zul)`, `Panel formwork ${nm(r.panel.name)} (σ_max ≤ p_perm)`), eta: r.panel.eta, state: r.panel.eta > 1 + 1e-9 ? 'bad' : 'good' });
-    s += designHead({ title: r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `${r.panel ? 'tie level' : 'waler'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
+    const g = t.rows.reduce((q, x) => (x.eta > q.eta ? x : q)).name;
+    add(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), t.etaMax, L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${g}`, `${r.panel ? 'tie level' : 'waler'} ${g}`));
   }
-  if (r.panel && !r.ties) s += designHead({ title: L(`Rahmenschalung ${nm(r.panel.name)} (σ_max ≤ p_zul)`, `Panel formwork ${nm(r.panel.name)} (σ_max ≤ p_perm)`), eta: r.panel.eta, state: r.panel.eta > 1 + 1e-9 ? 'bad' : 'good' });
   if (r.panelWaler) {
     const pw = r.panelWaler;
-    const eta = Math.max(pw.etaM, pw.etaV, pw.etaVM);
     const name = pw.maker || !(pw.n > 1) ? pw.profile : `${pw.n} × ${pw.profile}`;
-    s += designHead({ title: L(`Riegel ${name}`, `Waler ${name}`), eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
+    add(L(`Riegel ${name}`, `Waler ${name}`), Math.max(pw.etaM, pw.etaV, pw.etaVM));
   }
-  if (r.brace) s += designHead({ title: r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
+  if (r.brace) add(r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), r.brace.eta);
   if (r.members) {
     const m = r.members;
-    const head = (title, eta) => designHead({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
-    s += head(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV || 0));
-    if (m.beam.ok) s += head(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV));
-    s += head(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM));
-    s += head(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta);
+    add(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV || 0));
+    if (m.beam.ok) add(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV));
+    add(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM));
+    add(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta);
   }
-  return s;
+  return resultHtml({ checks, head: { warnings: warnCount(model, all) }, panels: [pressurePanel, forcePanel, systemPanel] });
 }
 
 // Ergebnis je Zeile der Schalungsteile unter der Skizze: { schlüssel: HTML } mit Ausnutzung und dem massgebenden
@@ -136,7 +176,7 @@ export function partsResults(model, all) {
     const mw = m.waler;
     if (mw.doka) out.waler = pill(mw.eta, `q<sub>k</sub>/q<sub>R,k</sub> · ${L('Riegel', 'waler')} ℓ = ${f(mw.len)} m · ${mw.layout}`);
     else if (mw.element) out.waler = pill(wl[1], `${wl[0]} · ${L('Riegel', 'waler')} ℓ = ${f(mw.len)} m, ${mw.ties} ${L('Anker', 'ties')}`);
-    else out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(mw.l)} m`);
+    else out.waler = pill(wl[1], `${wl[0]} · ℓ = ${fm(mw.l)} m`);
     const mmw = (v) => f((v || 0) * 1000);
     out.flat = pill(m.flatness.eta, `Σ w = ${mmw(m.flatness.wSum)} mm`)
       + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${m.waler.doka ? L('Gurt ohne Wert (Doka)', 'waler no value (Doka)') : `${L('Gurt', 'waler')} ${mmw(m.waler.w)}`}</span>`;
@@ -145,11 +185,11 @@ export function partsResults(model, all) {
     // Rahmenschalung mit Stützböcken: Riegel über den Bockabstand
     const pw = r.panelWaler;
     const wl = gov([[L('Biegung', 'bending'), pw.etaM], [L('Schub', 'shear'), pw.etaV], [L('Vergleich', 'combined'), pw.etaVM]]);
-    out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(pw.l)} m · w = ${f(pw.w * 1000)} mm`);
+    out.waler = pill(wl[1], `${wl[0]} · ℓ = ${fm(pw.l)} m · w = ${f(pw.w * 1000)} mm`);
   }
   if (r.panel) {
     const rel = r.panel.eta > 1 + 1e-9 ? '>' : '≤';
-    out.panel = pill(r.panel.eta, L(`σ_max = ${f(r.pressure.sigma)} ${rel} p_zul = ${r.panel.pzul} kN/m²`, `σ_max = ${f(r.pressure.sigma)} ${rel} p_perm = ${r.panel.pzul} kN/m²`));
+    out.panel = pill(r.panel.eta, L(`σ<sub>max</sub> = ${f(r.pressure.sigma)} ${rel} p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `σ<sub>max</sub> = ${f(r.pressure.sigma)} ${rel} p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
   }
   if (r.ties) {
     const t = r.ties;
@@ -162,7 +202,9 @@ export function partsResults(model, all) {
     const fr = b.frame;
     const warn = fr && ((fr.pmax && r.pressure.sigma > fr.pmax + 1e-9) || b.outside || (b.emax && b.mode === 'given' && b.e > b.emax + 1e-9));
     const sub = `e = ${f(b.e)} m · ${r.braceRow.n} ${L('Böcke', 'frames')}`;
-    out.frame = fr ? `<span class="sch-pill ${warn ? 'warn' : 'good'}">${warn ? L('prüfen', 'check') : L('Tabelle', 'table')}</span><span class="sch-part-sub">${sub}</span>` : `<span class="sch-part-sub">${sub}</span>`;
+    // ohne frei zugängliche Belastungstabelle (oder eigener Bock): Abstand nur aus den Ankern, Bock selbst prüfen
+    const noTable = !fr || !b.emax;
+    out.frame = `<span class="sch-pill ${warn || noTable ? 'warn' : 'good'}">${warn || noTable ? L('prüfen', 'check') : L('Tabelle', 'table')}</span><span class="sch-part-sub">${sub}${noTable ? L(' · ohne Tabelle', ' · no table') : ''}</span>`;
     const n = b.count ? L(`${b.count} je Bock · ${b.count * r.braceRow.n} Stück`, `${b.count} per frame · ${b.count * r.braceRow.n} pcs`) : L(`${f(b.anchorF)} kN je Bock`, `${f(b.anchorF)} kN per frame`);
     out.slab = pill(b.eta, n);
   }
@@ -176,6 +218,13 @@ const fm = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? f(v, 2) : f(
 export function messages(model, all) {
   const out = [];
   if (all.trench) return trenchMessages(model, all.trench);
+  if (all.buoy) {
+    // Eigengewicht hält das Teil unten (günstig): ein Lastfaktor über 1 macht das Ergebnis unsicher
+    const b = model.buoyancy;
+    if (b.gammaG > 1 + 1e-9) out.push({ kind: 'warn', path: 'buoyancy.gammaG', text: L(`γ_G = ${f(b.gammaG)} > 1: Das Eigengewicht wirkt hier günstig (es hält das Teil unten). Ein Faktor über 1 vergrössert es und liegt auf der unsicheren Seite; üblich ist γ_G ≤ 1.`, `γ_G = ${f(b.gammaG)} > 1: the self-weight acts favourably here (it holds the part down). A factor above 1 increases it and is on the unsafe side; usually γ_G ≤ 1.`) });
+    if (b.gammaA < 1 - 1e-9) out.push({ kind: 'warn', path: 'buoyancy.gammaA', text: L(`γ_A = ${f(b.gammaA)} < 1: Der Auftrieb wirkt ungünstig. Ein Faktor unter 1 verkleinert ihn und liegt auf der unsicheren Seite.`, `γ_A = ${f(b.gammaA)} < 1: the uplift acts unfavourably. A factor below 1 reduces it and is on the unsafe side.`) });
+    return out;
+  }
   if (!all.fw) return out;
   for (const w of all.fw.warnings) {
     const v = (x, d = 2) => f(x, d);
@@ -211,9 +260,33 @@ export function messages(model, all) {
     const lyG = !!g.own;
     out.push({ kind: 'warn', text: L(`Anker überlastet: Z = ${f(g.Z)} kN > ${f(tp.F)} kN in Ankerlage ${g.name} bei a = ${f(g.a)} m (${lyG ? 'liegendes Element, zwei Anker je Element' : 'Elementbreite'}). Stärkeren Ankerstab wählen, langsamer betonieren oder schmalere Elemente nach der Unterlage.`, `Tie overloaded: Z = ${f(g.Z)} kN > ${f(tp.F)} kN at tie level ${g.name} with a = ${f(g.a)} m (${lyG ? 'lying panel, two ties per panel' : 'panel width'}). Choose a stronger tie rod, place more slowly or use narrower panels per the document.`) });
   }
+  const tr = all.fw.tieRow;
+  // Gurt mit dem wirklichen Abstand der beiden Stellen nachgewiesen (Spannweite a wäre länger als die Wand)
+  const walerRaised = !!((all.fw.members && all.fw.members.waler && all.fw.members.waler.raised) || (all.fw.panelWaler && all.fw.panelWaler.raised));
+  if (tr && tr.raised) out.push({ kind: 'note', text: L(`Wand kürzer als zwei Ankerabstände: je Gurt trotzdem zwei Anker (sonst dreht die Schalung um den einen), im Abstand ${fm(tr.s)} m. Die Anker sind mit a = ${f(all.fw.ties.a)} m gerechnet, das liegt auf der sicheren Seite${walerRaised ? `; der Gurt mit seiner wirklichen Spannweite l = ${fm(tr.s)} m` : ''}.`, `Wall shorter than two tie spacings: still two ties per waler (otherwise the formwork rotates about the single one), spaced ${fm(tr.s)} m. The ties are calculated with a = ${f(all.fw.ties.a)} m, which is on the safe side${walerRaised ? `; the waler with its actual span l = ${fm(tr.s)} m` : ''}.`) });
+  // Abstand „rechnen“ durch Gurt bzw. Ebenheit verkleinert, oder kein Abstand ab 0.30 m reicht
+  const byW = (all.fw.ties && all.fw.ties.byWaler) || (all.fw.brace && all.fw.brace.byWaler);
+  if (byW) {
+    const isTie = !!(all.fw.ties && all.fw.ties.byWaler);
+    const t = byWalerText(byW);
+    const sym = isTie ? 'a' : 'e';
+    if (byW.a !== null) {
+      out.push({ kind: 'note', path: isTie ? 'system.tie.spacingMode' : 'system.brace.spacingMode', text: isTie
+        ? L(`Ankerabstand auf a = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Der Anker allein erlaubte a = ${f(byW.a0)} m; dort lägen ${t.was}.`, `Tie spacing reduced to a = ${f(byW.a)} m, governed by the ${t.names}. The tie alone would allow a = ${f(byW.a0)} m; there: ${t.was}.`)
+        : L(`Bockabstand auf e = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Anker und Tabelle allein erlaubten e = ${f(byW.a0)} m; dort lägen ${t.was}.`, `Frame spacing reduced to e = ${f(byW.a)} m, governed by the ${t.names}. Anchors and table alone would allow e = ${f(byW.a0)} m; there: ${t.was}.`) });
+    } else {
+      out.push({ kind: 'warn', path: 'members.waler.profile', text: L(`${t.names} ${byW.by.length > 1 ? 'halten' : 'hält'} bei keinem ${isTie ? 'Ankerabstand' : 'Bockabstand'} ab ${sym} = ${f(byW.min)} m (bei ${sym} = ${f(byW.a0)} m: ${t.was}). Stärkeres oder doppeltes Profil wählen oder die Gurte enger setzen.`, `The ${t.names} ${byW.by.length > 1 ? 'do' : 'does'} not hold at any ${isTie ? 'tie' : 'frame'} spacing from ${sym} = ${f(byW.min)} m (at ${sym} = ${f(byW.a0)} m: ${t.was}). Choose a stronger or double section or place the walers closer.`) });
+    }
+  }
+  // Ebenheit, die kein kleinerer Abstand retten kann: Schalhaut und Träger allein schon über s_zul
+  const mb = all.fw.members;
+  if (mb && mb.flatness.eta > 1 + 1e-9) {
+    const rest = mb.sheet.w + (mb.beam.ok ? mb.beam.w : 0);
+    if (rest >= mb.flatness.limit - 1e-12) out.push({ kind: 'note', path: 'members.beam.spacing', text: L(`Ebenheit: Schalhaut und Träger biegen sich allein schon ${f(rest * 1000)} mm durch (zulässig ${f(mb.flatness.limit * 1000)} mm). Ein kleinerer Ankerabstand hilft hier nicht: Träger enger oder steifer wählen oder die Gurte enger setzen.`, `Flatness: sheathing and beams alone already deflect ${f(rest * 1000)} mm (permissible ${f(mb.flatness.limit * 1000)} mm). A smaller tie spacing does not help here: choose closer or stiffer beams or place the walers closer.`) });
+  }
   const fr = all.fw.brace && all.fw.brace.frame;
   // Bock nur für Rahmenschalung (Doka AL) an einer Trägerschalung
-  if (fr && fr.panelOnly && !all.fw.panel) out.push({ kind: 'warn', text: L(`${nm(fr.name)}: Der Hersteller sieht diesen Bock nur für Rahmenschalung vor. Unter der Skizze Schalungsart „Rahmenschalung“ wählen.`, `${nm(fr.name)}: the manufacturer intends this frame for frame formwork only. Choose formwork type “Panel formwork” below the sketch.`) });
+  if (fr && fr.panelOnly && !all.fw.panel) out.push({ kind: 'warn', path: 'system.form', text: L(`${nm(fr.name)}: Der Hersteller sieht diesen Bock nur für Rahmenschalung vor. Unter der Skizze Schalungsart „Rahmenschalung“ wählen.`, `${nm(fr.name)}: the manufacturer intends this frame for frame formwork only. Choose formwork type “Panel formwork” below the sketch.`) });
   if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });
   // Bockabstand: aus der Ankerkraft gerechnet; zu eng ist unpraktisch, über der Tabelle des Herstellers nicht zulässig
   const bd = all.fw.brace;
@@ -225,7 +298,18 @@ export function messages(model, all) {
     const overP = fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9;
     if (bd.outside && !overP) out.push({ kind: 'warn', text: L(`H = ${f(all.fw.H)} m mit σ_max = ${f(all.fw.pressure.sigma)} kN/m² steht nicht in der Belastungstabelle${src}. Die Einflussbreite ist auf den kleinsten Wert der Tabelle begrenzt (e ≤ ${f(bd.emax)} m); den Einsatz mit dem Hersteller klären.`, `H = ${f(all.fw.H)} m with σ_max = ${f(all.fw.pressure.sigma)} kN/m² is not in the load table${srcEn}. The influence width is limited to the smallest value in the table (e ≤ ${f(bd.emax)} m); check the use with the manufacturer.`) });
     if (bd.emax && bd.mode === 'given' && bd.e > bd.emax + 1e-9) out.push({ kind: 'warn', text: L(`e = ${f(bd.e)} m > ${f(bd.emax)} m: Der Hersteller gibt für diesen Bock höchstens ${f(bd.emax)} m Einflussbreite an${src}.`, `e = ${f(bd.e)} m > ${f(bd.emax)} m: the manufacturer allows at most ${f(bd.emax)} m influence width for this frame${srcEn}.`) });
-    if (bd.mode === 'calc' && bd.e < 0.75 - 1e-9) {
+    // Bock ohne Belastungstabelle: Abstand nur aus der Verankerung, Strebe, Pfosten und Anschlüsse nicht nachgewiesen
+    if (!bd.emax) out.push({ kind: 'warn', text: fr
+      ? L(`${nm(fr.name)}: Keine frei zugängliche Belastungstabelle hinterlegt. e = ${f(bd.e)} m folgt nur aus den Ankern${bd.byWaler && bd.byWaler.a !== null ? ' und dem Gurt' : ''}; Strebe (S = ${f(bd.per.S)} kN je Bock), Pfosten und Anschlüsse nach der Unterlage des Herstellers prüfen.`, `${nm(fr.name)}: no freely accessible load table stored. e = ${f(bd.e)} m follows from the anchors${bd.byWaler && bd.byWaler.a !== null ? ' and the waler' : ''} only; check strut (S = ${f(bd.per.S)} kN per frame), post and connections against the manufacturer’s document.`)
+      : L(`Eigener Bock: e = ${f(bd.e)} m folgt nur aus den Ankern${bd.byWaler && bd.byWaler.a !== null ? ' und dem Gurt' : ''}. Strebe (S = ${f(bd.per.S)} kN je Bock), Pfosten und Anschlüsse sind hier nicht nachgewiesen.`, `Own frame: e = ${f(bd.e)} m follows from the anchors${bd.byWaler && bd.byWaler.a !== null ? ' and the waler' : ''} only. Strut (S = ${f(bd.per.S)} kN per frame), post and connections are not checked here.`) });
+    // eigener Bock: Gurte über dem Strebenanschluss lassen den Pfosten auskragen (Biegung nicht nachgewiesen)
+    if (!fr && bd.above.length) out.push({ kind: 'warn', path: 'system.brace.hd', text: L(`Gurt ${bd.above.join(', ')} über dem Strebenanschluss h_d = ${f(bd.hd)} m: Der Pfosten kragt dort aus, seine Biegung ist nicht nachgewiesen. Strebe höher anschliessen oder Pfosten nachweisen.`, `Waler ${bd.above.join(', ')} above the strut connection h_d = ${f(bd.hd)} m: the post cantilevers there and its bending is not checked. Connect the strut higher or check the post.`) });
+    // Anker senkrecht: nimmt nur den Zug Z; die waagrechte Kraft am Fuss bleibt offen
+    if (!bd.anchor.inclined) out.push({ kind: 'warn', path: 'system.brace.anchorMode', text: L(`Anker senkrecht: Er nimmt nur den Zug Z auf. Die waagrechte Kraft H = ${f(bd.per.H)} kN je Bock am Fuss ist nicht nachgewiesen: Reibung unter dem Bock oder Schubanker nach der Unterlage des Herstellers nachweisen, oder den Anker schräg setzen.`, `Vertical anchor: it takes the tension Z only. The horizontal force H = ${f(bd.per.H)} kN per frame at the foot is not checked: verify friction under the frame or a shear anchor per the manufacturer’s document, or set the anchor inclined.`) });
+    // Wand kürzer als zwei Abstände: trotzdem zwei Böcke
+    if (row && row.raised) out.push({ kind: 'note', text: L(`Wand kürzer als zwei Bockabstände: trotzdem zwei Böcke (sonst dreht die Schalung um den einen), im Abstand ${fm(row.s)} m. Die Böcke sind mit e = ${f(bd.e)} m gerechnet, das liegt auf der sicheren Seite${walerRaised ? `; der ${all.fw.panel ? 'Riegel' : 'Gurt'} mit seiner wirklichen Spannweite l = ${fm(row.s)} m` : ''}.`, `Wall shorter than two frame spacings: still two frames (otherwise the formwork rotates about the single one), spaced ${fm(row.s)} m. The frames are calculated with e = ${f(bd.e)} m, which is on the safe side${walerRaised ? `; the waler with its actual span l = ${fm(row.s)} m` : ''}.`) });
+    // sehr eng nur, wenn schon die Anker es verlangen (nicht, wenn der Gurt den Abstand verkleinert hat)
+    if (bd.mode === 'calc' && (bd.byWaler ? bd.byWaler.a0 : bd.e) < 0.75 - 1e-9) {
       const per = bd.anchor.FA * 1.0;
       out.push({ kind: 'warn', text: L(`Sehr enge Bockstellung: e = ${f(bd.e)} m, das sind ${row ? row.n : '?'} Böcke. Der Abstand kommt aus der Ankerkraft: e = Tragkraft der Anker je Bock / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. Die Doka-Tabellen rechnen mit 0.75 m bis 1.25 m je Bock (Variabel S. 14, AL S. 26). Mehr oder stärkere Anker je Bock wählen: Für e = 1.00 m muss ein Bock F_A = ${f(per)} kN verankern.`, `Very close frame spacing: e = ${f(bd.e)} m, i.e. ${row ? row.n : '?'} frames. The spacing follows from the anchor force: e = anchor capacity per frame / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. The Doka tables use 0.75 m to 1.25 m per frame (Variabel p. 14, AL p. 26). Choose more or stronger anchors per frame: for e = 1.00 m one frame must anchor F_A = ${f(per)} kN.`) });
     }
@@ -239,6 +323,8 @@ export function sourcesHtml() {
   const items = [
     L('<strong>DIN 18218:2010-01</strong> Frischbetondruck auf lotrechte Schalungen – Formeln, Faktor K₁, Wichte, Temperatur und Grenzen nach der frei zugänglichen Leseprobe <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, Kap. 2.4 Frischbetondruck (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>',
       '<strong>DIN 18218:2010-01</strong> Fresh concrete pressure on vertical formwork – formulas, factor K₁, unit weight, temperature and limits after the freely available sample chapter <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, ch. 2.4 (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>'),
+    L('<strong>DIN 18218:2010-01, F5, F6 und SVB:</strong> σ<sub>hk,max</sub> = 25 + C · v · K₁ ≥ 30 kN/m² mit C = 30 / 38 / 33 nach A. Schmitt: <em>Beitrag zur realitätsnahen Beschreibung des horizontalen Frischbetondrucks in Elementwänden mit integriertem Dämmstoff</em>, Dissertation TU Kaiserslautern 2017, Tab. 2-3: <a href="https://kluedo.ub.rptu.de/frontdoor/index/index/docId/4807" rel="noopener">kluedo.ub.rptu.de</a>; für SVB bestätigt durch Y. Gamil, J. Nilimaa, M. Emborg: <em>Lateral Formwork Pressure for Self-Compacting Concrete</em>, Materials 14 (2021) 4767, Gl. (6) und Bild 3: <a href="https://doi.org/10.3390/ma14164767" rel="noopener">doi.org/10.3390/ma14164767</a>. Die Leseprobe oben nennt dafür abweichend C · v · K₁ (44 / 62.5 / 52.5); das passt nicht zu Bild 3.',
+      '<strong>DIN 18218:2010-01, F5, F6 and SCC:</strong> σ<sub>hk,max</sub> = 25 + C · v · K₁ ≥ 30 kN/m² with C = 30 / 38 / 33 after A. Schmitt: <em>Beitrag zur realitätsnahen Beschreibung des horizontalen Frischbetondrucks in Elementwänden mit integriertem Dämmstoff</em>, doctoral thesis TU Kaiserslautern 2017, tab. 2-3: <a href="https://kluedo.ub.rptu.de/frontdoor/index/index/docId/4807" rel="noopener">kluedo.ub.rptu.de</a>; for SCC confirmed by Y. Gamil, J. Nilimaa, M. Emborg: <em>Lateral Formwork Pressure for Self-Compacting Concrete</em>, Materials 14 (2021) 4767, eq. (6) and fig. 3: <a href="https://doi.org/10.3390/ma14164767" rel="noopener">doi.org/10.3390/ma14164767</a>. The sample chapter above gives C · v · K₁ (44 / 62.5 / 52.5) instead; this does not match fig. 3.'),
     L('Bemessung von Schalhaut, Träger und Gurt, γ_F = 1.5, Kennwerte Mehrschichtenplatte 21 mm und Holzschalungsträger H 20: Musterlösung Aufgabe 4.1 (Stützenschalung) zum selben Buch, dort auch die Spannweite des Säulenriegels ℓ = Stützenseite + 2 · 0.20 m und die Anker aussen an den Ecken: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>',
       'Design of sheathing, beam and waler, γ_F = 1.5, values of 21 mm plywood and timber beam H 20: worked solution 4.1 (column formwork) of the same book, also the span of the column waler ℓ = column side + 2 · 0.20 m with the ties outside at the corners: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>'),
     L('Tragkraft der Ankerstäbe (15 FA: 90 kN, 20 FA: 160 kN, 26 FA: 283 kN, Muttern und Muffen 26 E: 250 kN): Prospekt <em>DYWIDAG Schalungsankersysteme</em>, Stand 12/2025: <a href="https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure" rel="noopener">concrete.dywidag.com</a>',
@@ -254,4 +340,4 @@ export function sourcesHtml() {
   return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><h3 class="sch-sub">${escapeHtml(L('Herstellerkatalog (Ankerstäbe, Schalungsplatten, Träger, Rahmenschalungen, Stützböcke, Dübel)', 'Manufacturer catalogue (tie rods, formwork sheets, beams, panel formwork, brace frames, anchors)'))}</h3><ul class="sch-sources">${cat.map((x) => `<li>${x}</li>`).join('')}</ul><p class="help">${escapeHtml(L('Werte der Hersteller: zulässige Lasten bzw. Richtwerte wie in den Unterlagen; Bemessungswerte der Träger = 1.5 × zulässig, der Schalungsplatten f_d = 0.9 · f_k / 1.3 (wie Doka, Formwork sheets S. 6). Die Unterlagen und die Typenstatik des Herstellers gehen immer vor.', 'Manufacturer values: permissible loads or recommended values as in the documents; design values of the beams = 1.5 × permissible, of the formwork sheets f_d = 0.9 · f_k / 1.3 (as Doka, Formwork sheets p. 6). The manufacturer’s documents and type calculations always take precedence.'))}</p><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
 }
 
-export const tieName = (type) => (TIES[type] ? TIES[type].name : L('eigene Tragkraft', 'own capacity'));
+export const tieName = (type) => (TIES[type] ? nm(TIES[type].name) : L('eigene Tragkraft', 'own capacity'));

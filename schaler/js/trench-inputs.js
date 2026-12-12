@@ -82,7 +82,7 @@ export function trenchCards() {
         sel('trench.strut.profile', L('Profil Spriess', 'Strut section'), [], { optionsOf: (m) => names('rolled', m.trench.strut.family) }),
         num('trench.strut.alpha', L('Neigung des Spriesses', 'Strut inclination'), 'α', '°'),
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling')),
-        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b', show: (m) => m.trench.strut.buckling }),
+        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => m.trench.strut.buckling }),
         sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES)),
       ],
     },
@@ -106,7 +106,7 @@ export function trenchCards() {
         num('trench.heave.q', L('Last auf der Sohle', 'Load on the base'), 'q', 'kN/m²', { show: (m) => m.trench.heave.on }),
         sel('trench.heave.ncMode', L('Tragfähigkeitsbeiwert', 'Bearing capacity factor'), [['skempton', L('N_c nach Skempton (langer Graben)', 'N_c after Skempton (long trench)')], ['input', L('N_c eingeben', 'enter N_c')]], { show: (m) => m.trench.heave.on }),
         num('trench.heave.nc', L('Tragfähigkeitsbeiwert', 'Bearing capacity factor'), 'N<sub>c</sub>', '', { show: (m) => m.trench.heave.on && m.trench.heave.ncMode === 'input' }),
-        num('trench.heave.Freq', L('Geforderte Sicherheit', 'Required safety factor'), 'F<sub>erf</sub>', '', { show: (m) => m.trench.heave.on }),
+        num('trench.heave.Freq', L('Geforderte Sicherheit', 'Required safety factor'), L('F<sub>erf</sub>', 'F<sub>req</sub>'), '', { show: (m) => m.trench.heave.on }),
       ],
     },
   ];

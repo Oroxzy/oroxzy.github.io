@@ -1,10 +1,11 @@
 // Schaler – Grabenspriessung: Lösungsweg, Kurzergebnis, Hinweise und Quellen (HTML-Strings, ohne DOM).
 // Rechnung in trench.js; Reihenfolge: Erddruck → Wand → Longarine → Spriess → Grundbruch.
-import { step, eq, res, note as noteRaw, given as givenRaw, underlined, unit, proofLine, designHead, why } from '../shared/steps.js';
+import { step, eq, res, note as noteRaw, given as givenRaw, underlined, unit, proofLine, why } from '../shared/steps.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import './shared-lang.js';
 import { LEHMANN, WALL_FAMILY_NAMES } from './trench.js';
+import { resultHtml, panel } from './result-kit.js';
 
 const f = (v, d = 2) => fixed(v, d);
 const subs = (html) => String(html).replace(/([A-Za-zσγτληΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)?)/g, '$1<sub>$2</sub>');
@@ -12,7 +13,16 @@ const given = (html) => givenRaw(subs(html));
 const note = (html) => noteRaw(subs(html));
 const u = unit;
 const cm3 = (mm3) => mm3 / 1000;
+// Fusszeiger „erforderlich“ in den Formeln, auf Englisch „required“ (wie in den Kurzergebnissen)
+const ERF = () => L('\\text{erf}', '\\text{req}');
 const state = (eta) => (eta <= 1 + 1e-9 ? 'good' : 'bad'); // NaN und ∞: nicht erfüllt
+// Wert knapp unter einer Grenze mit so vielen Stellen (2 … 4), dass er sichtbar kleiner ist: „F = 1.2996 < 1.30“
+// statt „F = 1.30 < 1.30“ (Grundbruch knapp nicht erfüllt)
+const fBelow = (v, lim) => {
+  let d = 2;
+  while (d < 4 && Math.round(v * 10 ** d) >= Math.round(lim * 10 ** d)) d++;
+  return f(v, d);
+};
 
 // Einheiten je nach Wand: Dielen und Spundwand je m Wand, Rühlwand je Träger
 const units = (r) => (r.soldier
@@ -23,6 +33,11 @@ export const footName = (foot) => ({ free: L('frei (Kragarm bis zur Sohle)', 'fr
 export const wallKindName = (t) => (t.wall === 'soldier' ? L('Rühlwand', 'Soldier pile wall') : L('Kanaldielen / Spundwand', 'Trench sheets / sheet piles'));
 const wallFamilyName = (fam) => L(...(WALL_FAMILY_NAMES[fam] || [fam, fam]));
 const levelText = (lv) => (lv.z < 0 ? L(`${f(-lv.z)} m über Gelände`, `${f(-lv.z)} m above ground`) : L(`${f(lv.z)} m unter Gelände`, `${f(lv.z)} m below ground`));
+// Spriesse mit Zug (Warnungen „strutLift“ aus trench.js): „Lage A S2: R = −380.70 kN, Lage B S2: …“
+// Rühlwand: kleinste Lagerkraft über alle Lagen der Träger (ungünstigste)
+const liftList = (lifts, r) => lifts.map((x) => `${L('Lage', 'level')} ${x.level} S${x.strut}: R = ${f(x.R)} kN`).join(', ') + (r.soldier ? L(', Träger in der ungünstigsten Lage', ', piles in the most unfavourable position') : '');
+// Abhilfe bei Zug im Spriess: Spriesse anders verteilen, Kragarme kürzen (falls vorhanden)
+const liftAdvice = (t) => L(`Spriesse anders verteilen${t.waler.cL > 0 || t.waler.cR > 0 ? ' oder die Kragarme der Longarine kürzen' : ''}.`, `Arrange the struts differently${t.waler.cL > 0 || t.waler.cR > 0 ? ' or shorten the waler cantilevers' : ''}.`);
 
 // ---------- Lösungsweg ----------
 
@@ -58,7 +73,9 @@ export function trenchSolution(model, r, { explain = false } = {}) {
   const w = r.wall;
   {
     const wallTitle = r.soldier ? L('Rühlwandträger', 'Soldier pile') : L('Wand (Dielen)', 'Wall (sheets)');
-    let body = given(L(`Wand von ${f(t.top)} m über Gelände bis zur Sohle, Länge ${f(w.L)} m; Fuss ${footName(t.foot)}`, `Wall from ${f(t.top)} m above ground down to the base, length ${f(w.L)} m; toe ${footName(t.foot)}`));
+    // Fuss frei mit der untersten Lage an der Sohle: kein Kragarm
+    const toe = t.foot === 'free' && w.levels[w.levels.length - 1].z >= t.h - 1e-9 ? L('frei (unterste Lage an der Sohle)', 'free (lowest level at the base)') : footName(t.foot);
+    let body = given(L(`Wand von ${f(t.top)} m über Gelände bis zur Sohle, Länge ${f(w.L)} m; Fuss ${toe}`, `Wall from ${f(t.top)} m above ground down to the base, length ${f(w.L)} m; toe ${toe}`));
     body += given(L(`Lager an den Longarinen: ${w.levels.map((lv) => `${lv.name} ${levelText(lv)}`).join(', ')}`, `Supports at the walers: ${w.levels.map((lv) => `${lv.name} ${levelText(lv)}`).join(', ')}`));
     body += given(L(`Last q = ${f(r.q)} kN/m ab Gelände bis zur Sohle${t.top > 0 ? ' (über Gelände unbelastet)' : ''}`, `Load q = ${f(r.q)} kN/m from ground level to the base${t.top > 0 ? ' (unloaded above ground)' : ''}`));
     for (const lv of w.levels) body += eq(`R_{${lv.name}} = ${f(lv.R)}${u(U.R)}`);
@@ -67,7 +84,7 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     }
     const sumR = w.levels.reduce((s, lv) => s + lv.R, 0) + (w.foot ? w.foot.R : 0);
     body += note(L(`Kontrolle: Σ R = ${f(sumR)} = q · h = ${f(r.q)} · ${f(t.h)} = ${f(r.q * t.h)} ${U.R}`, `Check: Σ R = ${f(sumR)} = q · h = ${f(r.q)} · ${f(t.h)} = ${f(r.q * t.h)} ${U.R}`));
-    body += res(`M_{max} = ${underlined(`${f(w.M)}${u(U.M)}`)}`);
+    body += res(`M_{\\max} = ${underlined(`${f(w.M)}${u(U.M)}`)}`);
     const atLevel = w.levels.find((lv) => Math.abs(lv.s - w.Mat) < 1e-6);
     const where = atLevel ? L(` an Lage ${atLevel.name}`, ` at level ${atLevel.name}`) : w.foot && Math.abs(w.L - w.Mat) < 1e-6 ? L(' am Fuss', ' at the toe') : '';
     const depth = w.Mat - t.top;
@@ -77,8 +94,8 @@ export function trenchSolution(model, r, { explain = false } = {}) {
 
   // 4. Wand bemessen
   {
-    let body = eq(`M_d = \\gamma_F \\cdot M_{max} = ${f(t.gammaF)} \\cdot ${f(w.M)} = ${f(w.Md)}${u(U.M)}`);
-    body += res(`W_{erf} = \\dfrac{\\gamma_M \\cdot M_d}{f_y} = \\dfrac{${f(t.gammaM)} \\cdot ${f(w.Md)} \\cdot 10^3}{${f(w.fy, 0)}} = ${underlined(`${f(cm3(w.Wreq), 1)}${u(U.W)}`)}`);
+    let body = eq(`M_d = \\gamma_F \\cdot M_{\\max} = ${f(t.gammaF)} \\cdot ${f(w.M)} = ${f(w.Md)}${u(U.M)}`);
+    body += res(`W_{${ERF()}} =\\dfrac{\\gamma_M \\cdot M_d}{f_y} = \\dfrac{${f(t.gammaM)} \\cdot ${f(w.Md)} \\cdot 10^3}{${f(w.fy, 0)}} = ${underlined(`${f(cm3(w.Wreq), 1)}${u(U.W)}`)}`);
     if (r.soldier) {
       body += given(L(`Gewählt ${escapeHtml(w.name)}, ${t.grade}: W_y = ${f(cm3(w.W), 1)} cm³`, `Chosen ${escapeHtml(w.name)}, ${t.grade}: W_y = ${f(cm3(w.W), 1)} cm³`));
     } else {
@@ -87,7 +104,7 @@ export function trenchSolution(model, r, { explain = false } = {}) {
       if (v.single) body += eq(`W = \\dfrac{W_{\\text{${L('Profil', 'section')}}}}{b} = \\dfrac{${f(cm3(v.Wone), 1)}${u('cm^3')}}{${f(v.b / 1000, 3)}${u('m')}} = ${f(cm3(v.W), 1)}${u('cm^3/m')}`);
       else body += eq(`W = ${f(cm3(v.W), 1)}${u('cm^3/m')}\\quad \\text{(${L('je m Wand', 'per m of wall')})}`);
     }
-    body += proofLine({ label: L('Biegung', 'Bending'), num: cm3(w.Wreq), den: cm3(w.W), numName: 'W_{erf}', denName: 'W', digits: 1 });
+    body += proofLine({ label: L('Biegung', 'Bending'), num: cm3(w.Wreq), den: cm3(w.W), numName: `W_{${ERF()}}`, denName: 'W', digits: 1 });
     const best = w.best;
     if (best && best.name !== w.name) body += note(L(`Leichtestes passendes Profil dieser Reihe: ${escapeHtml(best.name)} (W = ${f(cm3(best.W), 1)} ${U.Wtxt}).`, `Lightest suitable section of this series: ${escapeHtml(best.name)} (W = ${f(cm3(best.W), 1)} ${U.Wtxt}).`));
     else if (!best) body += note(L('Kein Profil dieser Reihe reicht.', 'No section of this series is sufficient.'));
@@ -104,15 +121,16 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     body += given(r.soldier
       ? L(`Last: Einzellasten F = R je Träger alle b_T = ${f(t.post.spacing)} m. Die Lage der Träger zu den Spriessen ist offen: gerechnet in der ungünstigsten, erster Träger δ = ${f(wl.offsetM)} m vom linken Ende für das Moment${Math.abs(wl.offsetR - wl.offsetM) > 1e-9 ? `, δ = ${f(wl.offsetR)} m für die Spriesskraft` : ' und die Spriesskraft'} (${wl.posts.length} Träger)`, `Load: point loads F = R per soldier pile every b_T = ${f(t.post.spacing)} m. The position of the piles relative to the struts is open: calculated in the most unfavourable one, first pile δ = ${f(wl.offsetM)} m from the left end for the moment${Math.abs(wl.offsetR - wl.offsetM) > 1e-9 ? `, δ = ${f(wl.offsetR)} m for the strut force` : ' and the strut force'} (${wl.posts.length} piles)`)
       : L('Last: Streckenlast q = Lagerkraft der Wand R in dieser Lage', 'Load: line load q = wall reaction R at this level'));
+    if (tw.n > 1) body += note(L('Gerechnet als Durchlaufträger über alle Spriesse (ohne Stoss). Ist die Longarine an den Spriessen gestossen, trägt jedes Feld für sich: Die Feldmomente sind dann grösser als hier.', 'Calculated as a continuous beam over all struts (no splices). If the waler is spliced at the struts, each span carries on its own: the span moments are then larger than here.'));
     if (w.levels.length > 1) {
       body += `<table class="grid sch-grid"><thead><tr><th>${escapeHtml(L('Lage', 'Level'))}</th><th>${r.soldier ? 'F [kN]' : 'q [kN/m]'}</th><th>M<sub>max</sub> [kNm]</th><th>R<sub>max</sub> [kN]</th></tr></thead><tbody>${w.levels.map((lv) => `<tr${lv === g ? ' class="strong"' : ''}><td>${lv.name}</td><td>${f(lv.R)}</td><td>${f(lv.waler.M)}</td><td>${f(lv.waler.Rmax)}</td></tr>`).join('')}</tbody></table>`;
       body += note(L(`Massgebend ist Lage ${g.name}.`, `Level ${g.name} governs.`));
     }
-    body += eq(`${r.soldier ? 'F' : 'q'}_{${g.name}} = ${f(g.R)}${u(r.soldier ? 'kN' : 'kN/m')}\\quad\\Rightarrow\\quad M_{max} = ${f(g.waler.M)}${u('kNm')}`);
-    body += eq(`M_d = \\gamma_F \\cdot M_{max} = ${f(t.gammaF)} \\cdot ${f(g.waler.M)} = ${f(g.waler.Md)}${u('kNm')}`);
-    body += res(`W_{erf} = \\dfrac{\\gamma_M \\cdot M_d}{f_y} = \\dfrac{${f(t.gammaM)} \\cdot ${f(g.waler.Md)} \\cdot 10^3}{${f(wl.fy, 0)}} = ${underlined(`${f(cm3(g.waler.Wreq), 1)}${u('cm^3')}`)}`);
+    body += eq(`${r.soldier ? 'F' : 'q'}_{${g.name}} = ${f(g.R)}${u(r.soldier ? 'kN' : 'kN/m')}\\quad\\Rightarrow\\quad M_{\\max} = ${f(g.waler.M)}${u('kNm')}`);
+    body += eq(`M_d = \\gamma_F \\cdot M_{\\max} = ${f(t.gammaF)} \\cdot ${f(g.waler.M)} = ${f(g.waler.Md)}${u('kNm')}`);
+    body += res(`W_{${ERF()}} =\\dfrac{\\gamma_M \\cdot M_d}{f_y} = \\dfrac{${f(t.gammaM)} \\cdot ${f(g.waler.Md)} \\cdot 10^3}{${f(wl.fy, 0)}} = ${underlined(`${f(cm3(g.waler.Wreq), 1)}${u('cm^3')}`)}`);
     body += given(L(`Gewählt ${wl.count > 1 ? `${wl.count} × ` : ''}${escapeHtml(tw.profile)}, ${t.grade}: W = ${wl.count > 1 ? `${wl.count} · ${f(cm3(wl.rec.Wy), 1)} = ` : ''}${f(cm3(g.waler.W), 1)} cm³`, `Chosen ${wl.count > 1 ? `${wl.count} × ` : ''}${escapeHtml(tw.profile)}, ${t.grade}: W = ${wl.count > 1 ? `${wl.count} · ${f(cm3(wl.rec.Wy), 1)} = ` : ''}${f(cm3(g.waler.W), 1)} cm³`));
-    body += proofLine({ label: L('Biegung', 'Bending'), num: cm3(g.waler.Wreq), den: cm3(g.waler.W), numName: 'W_{erf}', denName: 'W', digits: 1 });
+    body += proofLine({ label: L('Biegung', 'Bending'), num: cm3(g.waler.Wreq), den: cm3(g.waler.W), numName: `W_{${ERF()}}`, denName: 'W', digits: 1 });
     if (wl.best && wl.best.name !== tw.profile) body += note(L(`Leichtestes passendes Profil dieser Reihe: ${wl.count > 1 ? `${wl.count} × ` : ''}${escapeHtml(wl.best.name)}.`, `Lightest suitable section of this series: ${wl.count > 1 ? `${wl.count} × ` : ''}${escapeHtml(wl.best.name)}.`));
     else if (!wl.best) body += note(L(`Kein Profil dieser Reihe reicht${wl.count < 4 ? ' – mehr Profile nebeneinander, kürzere Felder oder eine andere Reihe wählen' : ''}.`, `No section of this series is sufficient${wl.count < 4 ? ' – use more sections side by side, shorter spans or another series' : ''}.`));
     add(L('Longarine', 'Waler'), L('Durchlaufträger über die Spriesse, je Lage', 'continuous beam over the struts, per level'), body);
@@ -123,9 +141,15 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     const s = r.strut;
     const g = s.gov;
     const res0 = s.res;
-    let body = given(L(`Grösste Lagerkraft der Longarine: Lage ${g.name}, R = ${f(g.waler.Rmax)} kN`, `Largest waler reaction: level ${g.name}, R = ${f(g.waler.Rmax)} kN`));
-    if (t.strut.alpha > 0) body += eq(`N = \\dfrac{R}{\\cos\\alpha} = \\dfrac{${f(g.waler.Rmax)}}{\\cos ${f(t.strut.alpha, 1)}^\\circ} = ${f(g.strut.N)}${u('kN')}`);
-    else body += eq(`N = R = ${f(g.strut.N)}${u('kN')}`);
+    const sNo = `S${g.waler.RmaxIdx + 1}`;
+    let body = given(L(`Grösste Druckkraft aus der Longarine (grösste positive Lagerkraft): Lage ${g.name}, Spriess ${sNo}, R = ${f(g.waler.Rmax)} kN`, `Largest compression from the waler (largest positive reaction): level ${g.name}, strut ${sNo}, R = ${f(g.waler.Rmax)} kN`));
+    const lifts = r.warnings.filter((x) => x.kind === 'strutLift');
+    if (lifts.length) body += note(L(`Zug im Spriess (negative Lagerkraft der Longarine): ${liftList(lifts, r)}. Ein Spriess ist für Druck gebaut – unter Zug löst er sich von der Longarine, die dann anders trägt als gerechnet. ${liftAdvice(t)}`, `Tension in the strut (negative waler reaction): ${liftList(lifts, r)}. A strut is built for compression – under tension it comes away from the waler, which then carries differently from the calculation. ${liftAdvice(t)}`));
+    if (t.strut.alpha > 0) {
+      body += eq(`N = \\dfrac{R}{\\cos\\alpha} = \\dfrac{${f(g.waler.Rmax)}}{\\cos ${f(t.strut.alpha, 1)}^\\circ} = ${f(g.strut.N)}${u('kN')}`);
+      body += eq(`V = R \\cdot \\tan\\alpha = ${f(g.waler.Rmax)} \\cdot \\tan ${f(t.strut.alpha, 1)}^\\circ = ${f(g.strut.V)}${u('kN')}`);
+      body += note(L(`V: senkrechte Komponente je Spriess. Anschluss des Spriesses und Auflager der Longarine (Konsole) müssen sie aufnehmen – nicht nachgewiesen. Beide Wände sind mit denselben Lagen gerechnet (vereinfacht): An der Gegenwand liegt das untere Ende um b · tan α = ${f(t.width)} · tan ${f(t.strut.alpha, 1)}° = ${f(t.width * r.strut.tanA)} m tiefer.`, `V: vertical component per strut. The strut connection and the waler bearing (bracket) must carry it – not checked. Both walls are calculated with the same levels (simplified): on the opposite wall the lower end lies b · tan α = ${f(t.width)} · tan ${f(t.strut.alpha, 1)}° = ${f(t.width * r.strut.tanA)} m deeper.`));
+    } else body += eq(`N = R = ${f(g.strut.N)}${u('kN')}`);
     body += res(`N_d = \\gamma_F \\cdot N = ${f(t.gammaF)} \\cdot ${f(g.strut.N)} = ${underlined(`${f(g.strut.Nd)}${u('kN')}`)}`);
     body += given(L(`Gewählt ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`, `Chosen ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`));
     const c4 = res0.cls === 4 && Number.isFinite(res0.Aeff);
@@ -155,8 +179,9 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     let body = given(L(`Scherfestigkeit c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, b = ${f(t.width)} m, Last auf der Sohle q = ${f(th.q, 1)} kN/m²`, `Shear strength c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, b = ${f(t.width)} m, load on the base q = ${f(th.q, 1)} kN/m²`));
     if (th.ncMode === 'skempton') body += eq(hv.ratio < 2.5 ? `N_c = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{t}{b}\\right) = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{${f(t.h)}}{${f(t.width)}}\\right) = ${f(hv.Nc, 2)}` : `\\dfrac{t}{b} = ${f(hv.ratio, 2)} \\ge 2.5:\\quad N_c = 7.5`);
     else body += given(L(`N_c = ${f(hv.Nc, 2)} (eingegeben)`, `N_c = ${f(hv.Nc, 2)} (entered)`));
-    body += res(`F = \\dfrac{N_c \\cdot c}{\\gamma \\cdot t + p - q} = \\dfrac{${f(hv.Nc, 2)} \\cdot ${f(th.c, 1)}}{${f(t.gamma, 1)} \\cdot ${f(t.h)} + ${f(t.p, 1)} - ${f(th.q, 1)}} = ${underlined(Number.isFinite(hv.F) ? f(hv.F, 2) : '\\infty')}`);
-    if (Number.isFinite(hv.F)) body += proofLine({ label: L('Grundbruch', 'Base heave'), num: hv.Freq, den: hv.F, numName: 'F_{erf}', denName: 'F', digits: 2 });
+    const Fs = hv.ok ? f(hv.F, 2) : fBelow(hv.F, hv.Freq);
+    body += res(`F = \\dfrac{N_c \\cdot c}{\\gamma \\cdot t + p - q} = \\dfrac{${f(hv.Nc, 2)} \\cdot ${f(th.c, 1)}}{${f(t.gamma, 1)} \\cdot ${f(t.h)} + ${f(t.p, 1)} - ${f(th.q, 1)}} = ${underlined(Number.isFinite(hv.F) ? Fs : '\\infty')}`);
+    if (Number.isFinite(hv.F)) body += proofLine({ label: L('Grundbruch', 'Base heave'), num: hv.Freq, den: Fs, eta: hv.Freq / hv.F, numName: `F_{${ERF()}}`, denName: 'F', digits: 2 });
     else body += note(L('Die Last auf der Sohle ist mindestens so gross wie γ · t + p: Nichts treibt die Sohle hoch, ein Grundbruch tritt nicht auf.', 'The load on the base is at least γ · t + p: nothing drives the base up, base heave does not occur.'));
     body += note(L('Nur bei weichen bindigen Böden nötig (Reibungswinkel unter 25°). N_c nach Skempton für einen langen Graben.', 'Only needed for soft cohesive soils (friction angle below 25°). N_c after Skempton for a long trench.'));
     add(L('Grundbruch nach Skempton', 'Base heave after Skempton'), L('Sohle bricht unter dem Gewicht der seitlichen Erdmassen auf', 'the base heaves under the weight of the soil beside the trench'), body);
@@ -166,29 +191,38 @@ export function trenchSolution(model, r, { explain = false } = {}) {
 
 // ---------- Kurzergebnis ----------
 
-const chip = (name, value, sub = '') => `<div class="chip"><span class="chip-name">${name}</span><strong>${value}</strong>${sub ? `<span>${sub}</span>` : ''}</div>`;
-
-export function trenchSummaryHtml(model, r) {
+// Karte „Ergebnis“ wie beim Schalungsdruck (result-kit.js): Kopf mit Gesamturteil, Gruppen Boden, Kräfte, Bauteile,
+// dann die Nachweiszeilen. warnings: Zahl der Warnungen aus trenchMessages (steht im Kopf)
+export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
   const t = model.trench;
   const U = units(r);
   const w = r.wall;
-  let s = '<div class="sol-summary">';
-  s += chip('e<sub>ah</sub>', `${f(r.eah)} kN/m²`, L(`nach Lehmann, K<sub>ah</sub> = ${f(r.Kah, 3)}`, `after Lehmann, K<sub>ah</sub> = ${f(r.Kah, 3)}`));
-  s += chip(L('Lagerkräfte', 'Reactions'), w.levels.map((lv) => `${lv.name} = ${f(lv.R)}`).join(' · '), `${U.R} ${U.per}`);
-  s += chip(r.soldier ? L('Träger', 'Soldier pile') : L('Wand', 'Wall'), escapeHtml(w.name), `M<sub>max</sub> = ${f(w.M)} ${U.M} · W<sub>${L('erf', 'req')}</sub> = ${f(cm3(w.Wreq), 1)} ${U.Wtxt}`);
   const g = r.waler.gov;
-  s += chip(L('Longarine', 'Waler'), `${r.waler.count > 1 ? `${r.waler.count} × ` : ''}${escapeHtml(t.waler.profile)}`, `M<sub>max</sub> = ${f(g.waler.M)} kNm · ${L('Lage', 'level')} ${g.name}`);
-  s += chip(L('Spriess', 'Strut'), escapeHtml(r.strut.name), `N<sub>d</sub> = ${f(r.strut.Nd)} kN · ${L('Lage', 'level')} ${r.strut.gov.name}`);
-  if (r.heave) s += chip(L('Grundbruch', 'Base heave'), `F = ${Number.isFinite(r.heave.F) ? f(r.heave.F) : '∞'}`, `N<sub>c</sub> = ${f(r.heave.Nc)} · F<sub>${L('erf', 'req')}</sub> = ${f(r.heave.Freq)}`);
-  s += '</div>';
-  s += designHead({ title: r.soldier ? L('Rühlwandträger (Biegung)', 'Soldier pile (bending)') : L('Dielen (Biegung)', 'Sheets (bending)'), eta: w.eta, state: state(w.eta) });
-  s += designHead({ title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) });
-  s += designHead({ title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) });
+  const req = L('erf', 'req');
+
+  const soilRows = [{ name: `K<sub>ah</sub> · ${L('Erddruckbeiwert', 'Earth pressure coefficient')}`, value: f(r.Kah, 3) }, { name: `E<sub>ah</sub> = e<sub>ah</sub> · h`, value: `${f(r.Eah)} kN/m` }];
+  if (r.heave) soilRows.push({ name: L('Grundbruch', 'Base heave'), value: `F = ${Number.isFinite(r.heave.F) ? (r.heave.ok ? f(r.heave.F) : fBelow(r.heave.F, r.heave.Freq)) : '∞'}`, sub: `N<sub>c</sub> = ${f(r.heave.Nc)} · F<sub>${req}</sub> = ${f(r.heave.Freq)}` });
+  const soilPanel = panel(L('Boden', 'Soil'), { main: { sym: 'e<sub>ah</sub>', label: L('Erddruck nach Lehmann', 'Earth pressure after Lehmann'), value: f(r.eah), unit: 'kN/m²' }, rows: soilRows });
+
+  const forceRows = [{ cap: `${L('Lagerkräfte der Wand', 'Wall reactions')} · ${U.per}` }, ...w.levels.map((lv) => ({ name: `${L('Lage', 'Level')} ${lv.name}`, value: `${f(lv.R)} ${U.R}` }))];
+  const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'N<sub>d</sub>', label: L('Spriesskraft', 'Strut force'), value: f(r.strut.Nd), unit: 'kN', sub: `${L('Lage', 'level')} ${r.strut.gov.name}` }, rows: forceRows });
+
+  const partPanel = panel(L('Bauteile', 'Members'), { rows: [
+    { name: r.soldier ? L('Träger', 'Soldier pile') : L('Wand', 'Wall'), value: escapeHtml(w.name), sub: `M<sub>max</sub> = ${f(w.M)} ${U.M} · W<sub>${req}</sub> = ${f(cm3(w.Wreq), 1)} ${U.Wtxt}` },
+    { name: L('Longarine', 'Waler'), value: `${r.waler.count > 1 ? `${r.waler.count} × ` : ''}${escapeHtml(t.waler.profile)}`, sub: `M<sub>max</sub> = ${f(g.waler.M)} kNm · ${L('Lage', 'level')} ${g.name}` },
+    { name: L('Spriess', 'Strut'), value: escapeHtml(r.strut.name), sub: `N<sub>d</sub> = ${f(r.strut.Nd)} kN · ${L('Lage', 'level')} ${r.strut.gov.name}` },
+  ] });
+
+  const checks = [
+    { title: r.soldier ? L('Rühlwandträger (Biegung)', 'Soldier pile (bending)') : L('Dielen (Biegung)', 'Sheets (bending)'), eta: w.eta, state: state(w.eta) },
+    { title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) },
+    { title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) },
+  ];
   if (r.heave) {
     const eta = Number.isFinite(r.heave.F) ? r.heave.Freq / r.heave.F : 0;
-    s += designHead({ title: L('Grundbruch (F ≥ F_erf)', 'Base heave (F ≥ F_req)').replace('F_erf', 'F<sub>erf</sub>').replace('F_req', 'F<sub>req</sub>'), eta, state: state(eta) });
+    checks.push({ title: L('Grundbruch (F ≥ F_erf)', 'Base heave (F ≥ F_req)').replace('F_erf', 'F<sub>erf</sub>').replace('F_req', 'F<sub>req</sub>'), eta, state: state(eta) });
   }
-  return s;
+  return resultHtml({ checks, head: { warnings }, panels: [soilPanel, forcePanel, partPanel] });
 }
 
 // ---------- Hinweise ----------
@@ -201,13 +235,18 @@ export function trenchMessages(model, r) {
     if (x.kind === 'strutUnsupported') out.push({ kind: 'warn', text: L(`Spriess ${x.name}: ${x.text}. Ein dickeres oder kleineres Rohr wählen.`, `Strut ${x.name}: ${x.text}. Choose a thicker or smaller tube.`) });
     if (x.kind === 'tension') out.push({ kind: 'warn', text: L(`Lage ${x.level} (${f(x.z)} m) bekommt Zug (R = ${f(x.R)}): Die Wand zieht dort von der Longarine weg, ein Spriess kann das nicht halten. Lagen anders verteilen.`, `Level ${x.level} (${f(x.z)} m) gets tension (R = ${f(x.R)}): the wall pulls away from the waler there, a strut cannot hold that. Rearrange the levels.`) });
   }
-  if (r.heave && !r.heave.ok) out.push({ kind: 'warn', text: L(`Grundbruch: F = ${f(r.heave.F)} < ${f(r.heave.Freq)}. Wand tiefer einbinden, Sohle belasten oder Boden verbessern.`, `Base heave: F = ${f(r.heave.F)} < ${f(r.heave.Freq)}. Embed the wall deeper, load the base or improve the soil.`) });
+  const lifts = r.warnings.filter((x) => x.kind === 'strutLift');
+  if (lifts.length) out.push({ kind: 'warn', text: L(`Spriess auf Zug (${liftList(lifts, r)}): Die Longarine zieht dort am Spriess, er hebt ab. Die Rechnung gilt dann nicht mehr. ${liftAdvice(t)}`, `Strut in tension (${liftList(lifts, r)}): the waler pulls on the strut there, it lifts off. The calculation then no longer holds. ${liftAdvice(t)}`) });
+  if (r.heave && !r.heave.ok) out.push({ kind: 'warn', text: L(`Grundbruch: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Wand tiefer einbinden, Sohle belasten oder Boden verbessern.`, `Base heave: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Embed the wall deeper, load the base or improve the soil.`) });
   if (r.heave && t.kMode === 'phi' && t.phi >= 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° ≥ 25°: Der Grundbruchnachweis nach Skempton ist nur bei weichen bindigen Böden nötig.`, `φ = ${f(t.phi, 1)}° ≥ 25°: the base heave check after Skempton is only needed for soft cohesive soils.`) });
   if (!r.heave && t.kMode === 'phi' && t.phi < 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° < 25°: weicher bindiger Boden – Grundbruch nach Skempton nachweisen.`, `φ = ${f(t.phi, 1)}° < 25°: soft cohesive soil – check base heave after Skempton.`) });
-  if (t.wall === 'sheet' && t.foot === 'free') out.push({ kind: 'note', text: L('Fuss frei: Die Dielen kragen unter der untersten Lage bis zur Sohle aus. Eine Einbindung unter die Sohle ist nicht gerechnet.', 'Free toe: the sheets cantilever below the lowest level down to the base. Embedment below the base is not calculated.') });
+  // Fuss frei: Kragarm nur, wenn die unterste Lage über der Sohle liegt (Prüfrunde 12.12.: der Hinweis stand auch bei
+  // einer Lage an der Sohle, und bei der Rühlwand fehlte er)
+  if (t.foot === 'free' && r.wall.levels[r.wall.levels.length - 1].z < t.h - 1e-9) out.push({ kind: 'note', text: t.wall === 'soldier' ? L('Fuss frei: Die Träger kragen unter der untersten Lage bis zur Sohle aus. Eine Einbindung unter die Sohle ist nicht gerechnet.', 'Free toe: the soldier piles cantilever below the lowest level down to the base. Embedment below the base is not calculated.') : L('Fuss frei: Die Dielen kragen unter der untersten Lage bis zur Sohle aus. Eine Einbindung unter die Sohle ist nicht gerechnet.', 'Free toe: the sheets cantilever below the lowest level down to the base. Embedment below the base is not calculated.') });
   if (t.foot !== 'free') out.push({ kind: 'note', text: L(`Fuss ${t.foot === 'fixed' ? 'eingespannt' : 'gestützt'}: Die Kraft am Fuss (R_F${t.foot === 'fixed' ? ', M_F' : ''}) muss der Boden unter der Sohle aufnehmen – Einbindetiefe nicht nachgewiesen.`, `Toe ${t.foot === 'fixed' ? 'fixed' : 'supported'}: the force at the toe (R_F${t.foot === 'fixed' ? ', M_F' : ''}) must be carried by the soil below the base – embedment depth not checked.`) });
   if (t.wall === 'soldier') out.push({ kind: 'note', text: L('Rühlwand: Die Ausfachung zwischen den Trägern (Holzbohlen, Kanaldielen, Spritzbeton) ist nicht nachgewiesen.', 'Soldier pile wall: the lagging between the piles (timber planks, trench sheets, shotcrete) is not checked.') });
-  out.push({ kind: 'note', text: L('Nicht nachgewiesen: Querkraft, Durchbiegung, Anschlüsse von Longarine und Spriess, Eigengewicht des Spriesses. Grundwasser ist nicht berücksichtigt.', 'Not checked: shear, deflection, connections of waler and strut, self-weight of the strut. Groundwater is not considered.') });
+  const vText = t.strut.alpha > 0 ? L(`, senkrechte Komponente der geneigten Spriesse V = R · tan α = ${f(r.strut.V)} kN (Anschluss, Konsole der Longarine)`, `, vertical component of the inclined struts V = R · tan α = ${f(r.strut.V)} kN (connection, waler bracket)`) : '';
+  out.push({ kind: 'note', text: L(`Nicht nachgewiesen: Querkraft, Durchbiegung, Kippen der Longarine (über den Spriessen ist ihr freier Flansch gedrückt), Anschlüsse von Longarine und Spriess, Eigengewicht des Spriesses${vText}. Grundwasser ist nicht berücksichtigt.`, `Not checked: shear, deflection, lateral-torsional buckling of the waler (over the struts its free flange is in compression), connections of waler and strut, self-weight of the strut${vText}. Groundwater is not considered.`) });
   return out;
 }
 

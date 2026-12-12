@@ -30,9 +30,16 @@ export const COLUMN_TIE_CLEAR = 0.2;
 // amax Einflussbreite: n = ⌈L/amax⌉ Stellen im Abstand s, Randabstand r = (L − (n − 1)·s)/2 auf beiden Seiten.
 // s = L/n auf 5 cm abgerundet; wird dadurch der Rand zu breit (r + s/2 > amax), auf 1 cm, sonst genau L/n.
 // Einflussbreite: innen s, am Rand r + s/2 (beides ≤ amax).
-export function spreadPoints(L, amax) {
+// minN: kleinste Anzahl (Anker je Gurt, Böcke je Wand: 2, sonst dreht die Schalung um die eine Stelle)
+export function spreadPoints(L, amax, minN = 1) {
   if (!(amax > 0) || !Number.isFinite(amax)) throw new RangeError(`spreadPoints: Einflussbreite ${amax}`);
-  const n = Math.max(1, Math.ceil(L / amax - 1e-9));
+  const nNeed = Math.max(1, Math.ceil(L / amax - 1e-9));
+  const n = Math.max(minN, nNeed);
+  if (n > nNeed) {
+    // kürzer als nötig: Stellen gleichmässig, je eine halbe Teilung vom Ende
+    const s = round6(L / n);
+    return { n, s, r: round6(s / 2), xs: Array.from({ length: n }, (_, i) => round6(s / 2 + i * s)), edge: s, width: s, step: 0, L, amax, raised: true };
+  }
   if (n === 1) return { n, s: 0, r: round6(L / 2), xs: [round6(L / 2)], edge: L, width: L, step: 0, L, amax };
   let s = L / n;
   let step = 0;
@@ -179,7 +186,7 @@ export function computeFormwork(model) {
   // Gurt je Element (Riegel mit festen Ankerstellen): Anker an den Stellen der Riegel, Ankerkraft aus dem Riegel
   if (walerByElement(model)) out.walerElement = walerElement(model.members.waler, out.length);
   const tieIn = out.walerElement ? { ...sys.tie, spacingMode: 'given', spacing: out.walerElement.aEff } : panelTie(sys.tie, out.panel);
-  const rowOf = (a) => (out.panel ? panelTieRow(out.length, out.panel.w) : out.walerElement ? elementTieRow(out.length, out.walerElement) : spreadPoints(out.length, a));
+  const rowOf = (a) => (out.panel ? panelTieRow(out.length, out.panel.w) : out.walerElement ? elementTieRow(out.length, out.walerElement) : spreadPoints(out.length, a, 2));
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
@@ -204,7 +211,7 @@ export function computeFormwork(model) {
     brace.outside = !!brace.emax && !frameRow(brace.frameData, H, out.pressure.sigma);
     out.brace = braceDesign(out.reactions, brace);
     if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
-    out.braceRow = spreadPoints(out.length, out.brace.e);
+    out.braceRow = spreadPoints(out.length, out.brace.e, 2);
   }
   // Ansicht: Träger im Abstand a_T bzw. Elementstösse der Rahmenschalung (Standardbreite, Rest am Ende)
   if (out.panel) {
@@ -214,14 +221,88 @@ export function computeFormwork(model) {
     out.members = null; // Rahmenschalung: Schalhaut und Rahmen nach Unterlage des Herstellers (p ≤ p_zul)
     // mit Stützböcken: Riegel auf Höhe der Ankerlagen der Elemente (dort ist das Element nach der Unterlage gelagert)
     // tragen die Lagerkräfte zu den Böcken; nachgewiesen wie der Gurt der Trägerschalung über den Bockabstand e
-    if (out.brace) out.panelWaler = walerCheck(out, model.members);
+    if (out.brace) {
+      out.panelWaler = walerCheck(out, model.members);
+      spacingByWaler(out, model, rowOf);
+    }
   } else {
     const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
     out.beamRow = spreadPoints(out.length, aT);
     out.members = memberChecks(out, model.members, sys); // Schalungsteile unter der Skizze: immer nachgewiesen
+    spacingByWaler(out, model, rowOf);
   }
   out.ok = true;
   return out;
+}
+
+// Abstand „rechnen“ (Anker a bzw. Stützbock e): Der Gurt (bei Rahmenschalung der Riegel) spannt über diesen Abstand,
+// sein Moment wächst mit a², die Durchbiegung mit a⁴. Hält er mit dem Abstand aus Anker bzw. Bock nicht (Biegung,
+// Schub, Vergleich; mit Trägerschalung auch die Ebenheit Σ w ≤ s_zul), gilt der grösste kleinere Abstand in
+// 5-cm-Schritten, bei dem alles hält – schrittweise von oben, weil die Randfelder das Ergebnis nicht gleichmässig
+// ändern (Prüfrunde 12.12.: a = 1.45 m gab 101 %, a = 1.50 m 92 %). Die Ebenheit zählt nur, wenn Schalhaut und
+// Träger allein noch unter s_zul bleiben (sonst hilft kein kleinerer Abstand). Unter WALER_A_MIN wird nicht gesucht.
+export const WALER_A_MIN = 0.3;
+function spacingByWaler(out, model, rowOf) {
+  const sys = model.system;
+  const m = model.members;
+  const tie = !!(out.ties && !out.ties.column && !out.walerElement && !out.panel && sys.tie.spacingMode === 'calc');
+  const brace = !!(out.brace && sys.brace.spacingMode === 'calc');
+  if (!m || (!tie && !brace)) return;
+  const mem = out.members;
+  const rest = mem ? mem.sheet.w + (mem.beam.ok ? mem.beam.w : 0) : null;
+  const wLim = m.wLimit / 1000;
+  const flat = !!mem && rest < wLim - 1e-12;
+  const trial = (a) => (tie ? { ...out, ties: { ...out.ties, a }, tieRow: rowOf(a) } : { ...out, brace: { ...out.brace, e: a }, braceRow: spreadPoints(out.length, a, 2) });
+  const state = (fw) => {
+    const w = walerCheck(fw, m);
+    const etaW = Math.max(w.etaM, w.etaV, w.etaVM);
+    const etaF = flat ? (rest + w.w) / wLim : 0;
+    const by = [];
+    if (etaW > 1 + 1e-9) by.push('waler');
+    if (etaF > 1 + 1e-9) by.push('flatness');
+    return { etaW, etaF, by };
+  };
+  const a0 = tie ? out.ties.a : out.brace.e;
+  const s0 = state(out);
+  if (!s0.by.length) return;
+  let above = s0;
+  let a = null;
+  for (let k = 1; a0 - 0.05 * k >= WALER_A_MIN - 1e-9; k++) {
+    const ak = round6(a0 - 0.05 * k);
+    const sk = state(trial(ak));
+    if (!sk.by.length) {
+      a = ak;
+      break;
+    }
+    above = sk;
+  }
+  // by: was beim nächstgrösseren Schritt (ohne Lösung: beim kleinsten) noch nicht hielt; etaW0, etaF0: Auslastung bei a0
+  const info = { a0, a, by: above.by, etaW0: s0.etaW, etaF0: flat ? s0.etaF : null, min: WALER_A_MIN, panel: !!out.panel };
+  if (a !== null) {
+    if (tie) {
+      out.ties = tieAt(out.ties, a);
+      out.tieRow = rowOf(a);
+      out.tieCount = tieCount(out, out.gurts);
+    } else {
+      out.brace = braceAt(out.brace, a);
+      out.braceRow = spreadPoints(out.length, a, 2);
+    }
+    if (mem) out.members = memberChecks(out, m, sys);
+    else out.panelWaler = walerCheck(out, m);
+  }
+  if (tie) out.ties.byWaler = info;
+  else out.brace.byWaler = info;
+}
+
+// Anker bzw. Bock mit kleinerem Abstand: Kräfte je Stelle im Verhältnis (alle linear in a bzw. e)
+function tieAt(ties, a) {
+  const rows = ties.rows.map((r) => (r.own ? r : { ...r, a, Z: r.R * a, eta: (r.R * a) / ties.F }));
+  return { ...ties, rows, a, etaMax: Math.max(...rows.map((r) => r.eta)) };
+}
+function braceAt(b, e) {
+  const k = e / b.e;
+  const per = Object.fromEntries(Object.entries(b.per).map(([key, v]) => [key, v * k]));
+  return { ...b, e, per, eta: per.FA / b.anchorF };
 }
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
@@ -475,7 +556,11 @@ export function walerCheck(fw, m) {
   const gF = m.gammaF;
   const wl = m.waler;
   // Stütze: Spannweite zwischen den Ankern aussen (w + 2·Randabstand), Last vereinfacht auf der ganzen Länge
-  const span = fw.ties ? (fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : fw.ties.a) : fw.brace.e;
+  // Wand kürzer als zwei Abstände (je Gurt trotzdem zwei Stellen, raised): Spannweite = wirklicher Abstand s < a bzw. e.
+  // Mit a spannte der Gurt weiter, als die Wand lang ist (Prüfrunde 12.12.: niedrige Wand, a = 13.5 m bei L = 3 m)
+  const row0 = fw.ties ? (fw.ties.column ? null : fw.tieRow) : fw.braceRow;
+  const raised = !!(row0 && row0.raised);
+  const span = fw.ties && fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : raised ? row0.s : fw.ties ? fw.ties.a : fw.brace.e;
   const qk = fw.Rmax;
   const qdW = gF * qk;
   const we = fw.walerElement;
@@ -492,7 +577,7 @@ export function walerCheck(fw, m) {
     waler = { element: true, doka: true, l: we.len, len: we.len, layout: we.layout, n: we.n, xs: we.xs, last: we.last, qk, qR: we.qR, NR: we.NR, profile: wl.profile, eta0, ratio, etaLast, eta, etaM: eta, etaV: 0, etaVM: 0, w: 0 };
   } else {
     const cross = walerCross(wl.profile, wl.count);
-    waler = { l: we ? we.len : span, qk, qd: qdW, profile: wl.profile, n: cross.n, prof: cross.prof, maker: cross.maker };
+    waler = { l: we ? we.len : span, qk, qd: qdW, profile: wl.profile, n: cross.n, prof: cross.prof, maker: cross.maker, raised: !we && raised };
     waler.I = cross.I; // cm⁴
     waler.W = cross.W; // cm³
     waler.S = cross.S; // cm³

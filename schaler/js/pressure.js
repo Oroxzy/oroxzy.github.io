@@ -1,10 +1,12 @@
 // Schaler – Frischbetondruck und hydrostatischer Druck (Rechenkern ohne DOM).
 //
 // Verfahren (umschaltbar):
-//   din        DIN 18218:2010 – σ_hk,max = (A_n·v + B_n)·K1 ≥ 25 kN/m² (F1–F4), C_n·v·K1 ≥ 30 kN/m² (F5, F6, SVB);
+//   din        DIN 18218:2010 – σ_hk,max = (A_n·v + B_n)·K1 ≥ 25 kN/m² (F1–F4), 25 + C_n·v·K1 ≥ 30 kN/m² (F5, F6, SVB);
 //              Faktor K1 für das Erstarrungsende t_E, Faktor λ = γ_c/25 für andere Wichten, Temperatur-Zuschlag oder
 //              -Abschlag; höchstens hydrostatisch γ_c·H. Quelle: frei zugängliche Leseprobe „Schalungsplanung – Ein
-//              Lehr- und Übungsbuch“, Kap. 2.4 (schalungsplanung.de), Tabellen 2.3–2.5.
+//              Lehr- und Übungsbuch“, Kap. 2.4 (schalungsplanung.de), Tabellen 2.3–2.5. F5, F6, SVB nicht nach der Leseprobe
+//              (sie nennt C·v·K1 mit 44 / 62.5 / 52.5), sondern nach Schmitt 2017, Tab. 2-3 (Dissertation TU Kaiserslautern),
+//              bestätigt durch Gamil et al. 2021, Gl. (6) und Bild 3: SVB (1 + 0.26·v·t_E)·γ_c = 25 + 32.5·v·K1.
 //   es         Ertingshausen/Specht – P = (7.5·v + 21)·K mit K nach Konsistenz und Betontemperatur (Tabelle vom Nutzer
 //              für die App freigegeben); höchstens hydrostatisch.
 //   hydro      voll hydrostatisch (Frischbeton): σ = γ_c·H.
@@ -22,9 +24,9 @@ export const DIN_CLASSES = {
   F2: { A: 10, B: 19, min: 25, k: 0.053, table: [1.0, 1.25, 1.8] },
   F3: { A: 14, B: 18, min: 25, k: 0.077, table: [1.0, 1.4, 2.15] },
   F4: { A: 17, B: 17, min: 25, k: 0.14, table: [1.0, 1.7, 3.1] },
-  F5: { C: 44, min: 30, table: [1.0, 2.0, 4.0] },
-  F6: { C: 62.5, min: 30, table: [1.0, 2.0, 4.0] },
-  SVB: { C: 52.5, min: 30, table: [1.0, 2.0, 4.0] },
+  F5: { B: 25, C: 30, min: 30, table: [1.0, 2.0, 4.0] },
+  F6: { B: 25, C: 38, min: 30, table: [1.0, 2.0, 4.0] },
+  SVB: { B: 25, C: 33, min: 30, table: [1.0, 2.0, 4.0] },
 };
 export const DIN_CLASS_IDS = Object.keys(DIN_CLASSES);
 export const DIN_TABLE_TE = [5, 10, 20];
@@ -130,8 +132,9 @@ export function maxPressure(input) {
   const cls = input.din.cls;
   const c = DIN_CLASSES[cls];
   const k1 = dinK1(cls, input.din.tE);
+  // F1–F4: (A·v + B)·K1; F5, F6, SVB: 25 + C·v·K1 (K1 nur am Glied mit v)
   const base = isFlowing(cls) ? c.C * v : c.A * v + c.B;
-  const withK = base * k1.value;
+  const withK = isFlowing(cls) ? c.B + base * k1.value : base * k1.value;
   const atMin = withK < c.min;
   const sigma0 = atMin ? c.min : withK;
   const lambda = gamma / GAMMA_C;

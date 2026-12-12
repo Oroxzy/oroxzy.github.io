@@ -195,7 +195,18 @@ export function trenchKit(id) {
       s += dimSlash(x, y, true);
       if (xFrom !== null) s += extLine(xFrom - DIM_STYLE.gap, y, x - DIM_STYLE.extOver, y);
     });
-    for (let i = 0; i < ys.length - 1; i++) if (ys[i + 1] - ys[i] >= 15) s += dimText(x - DIM_STYLE.textGap, (ys[i] + ys[i + 1]) / 2, texts[i], true);
+    // Zahl im Feld, wenn sie zwischen die Schrägstriche passt. Ein zu kleines Endfeld (z. B. 0.30 Wandkopf über
+    // Gelände) trägt seine Zahl ausserhalb der Kette; ein zu kleines Feld in der Mitte bleibt ohne Zahl.
+    const last = ys.length - 2;
+    for (let i = 0; i <= last; i++) {
+      const tw = textWidth(texts[i], DIM_STYLE.size) * 0.85;
+      const d = ys[i + 1] - ys[i];
+      let ym = null;
+      if (d >= tw + 2 || (last === 0 && d >= 15)) ym = (ys[i] + ys[i + 1]) / 2;
+      else if (d >= 6 && i === 0 && ys[0] - DIM_STYLE.lineOver - tw - 2 >= 3) ym = ys[0] - DIM_STYLE.lineOver - tw / 2 - 2;
+      else if (d >= 6 && i === last && last > 0) ym = ys[i + 1] + DIM_STYLE.lineOver + tw / 2 + 2;
+      if (ym !== null) s += dimText(x - DIM_STYLE.textGap, ym, texts[i], true);
+    }
     return s;
   }
   // waagrechte Masskette an y über die Stellen xs (px); yFrom: Hilfslinien von dort (Zahl oder Funktion von x)
@@ -322,7 +333,7 @@ export function trenchKit(id) {
     }
     return d;
   }
-  const open = (cls, W, H, aria) => `<svg class="diagram sk ${cls} sk-hatched${S.svgClass ? ` ${S.svgClass}` : ''}" data-style="${S.style}" viewBox="0 0 ${r1(W)} ${r1(H)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
+  const open = (cls, W, H, aria) => `<svg class="diagram sk ${cls} sk-hatched${S.svgClass ? ` ${S.svgClass}` : ''}" data-style="${S.style}" viewBox="0 0 ${r1(W)} ${r1(H)}" style="--sk-w:${r1(W)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
   // Papierstile bleiben im dunklen Farbschema hell: Die gemeinsame app.css färbt in .figure-box Elemente nach dem
   // Wert des Attributs um ([fill="#ffffff"] usw.) und hellt die Masse auf (line.dim-line, text.dim-text …). Gross
   // geschriebene Farbwerte und eigene Klassennamen der Masse (pdim-*) treffen diese Regeln nicht.

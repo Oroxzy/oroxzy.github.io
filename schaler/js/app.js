@@ -3,17 +3,17 @@
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
-import { readNumber, escapeHtml } from '../shared/format.js';
+import { readNumber, escapeHtml, plain } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-prefs.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
 import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
-import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, toLink, fromLink, MEDIA, topInput } from './model.js';
+import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, toLink, fromLink, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
-import { cardsHtml, partsHtml } from './inputs.js';
+import { cardsHtml, partsHtml, newGurtHeight } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
@@ -64,6 +64,9 @@ export const UI_TEXTS = {
   task: ['Aufgabe', 'Task'],
   titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
   namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (appears in the printout)'],
+  // Name der Felder für Bildschirmleser (ein Platzhalter allein gilt nicht als Beschriftung)
+  titleLabel: ['Titel der Aufgabe', 'Title of the task'],
+  nameLabel: ['Name für den Ausdruck', 'Name for the printout'],
   modeLabel: ['Berechnung', 'Calculation'],
   modePressure: ['Schalungsdruck', 'Formwork pressure'],
   modeBuoyancy: ['Auftrieb', 'Uplift'],
@@ -160,6 +163,7 @@ function restoreSnapshot(text) {
 }
 
 function undo() {
+  flushCommit();
   if (!state.undo.length) return;
   state.redo.push(snapshot());
   restoreSnapshot(state.undo.pop());
@@ -167,6 +171,7 @@ function undo() {
 }
 
 function redo() {
+  flushCommit();
   if (!state.redo.length) return;
   state.undo.push(snapshot());
   restoreSnapshot(state.redo.pop());
@@ -181,19 +186,34 @@ function updateHistoryButtons() {
 let commitTimer = 0;
 const commitSoon = () => {
   clearTimeout(commitTimer);
-  commitTimer = setTimeout(commit, 600);
+  commitTimer = setTimeout(() => {
+    commitTimer = 0;
+    commit();
+  }, 600);
 };
+
+// Getipptes, das commitSoon noch nicht gemerkt hat, zuerst als eigenen Schritt merken: vor Rückgängig, Wiederholen,
+// Neu, Beispiel, Datei, Link und Wechsel der Berechnung (sonst sprang ↶ innert 0.6 s über diesen Stand hinweg)
+function flushCommit() {
+  if (!commitTimer) return;
+  clearTimeout(commitTimer);
+  commitTimer = 0;
+  commit();
+}
 
 // ---------- Eingabe ----------
 
 // Eingabe steht an zwei Stellen: Karten links, Schalungsteile unter der Skizze
 const inputBoxes = () => [$('inputCards'), $('parts')];
+// Feld zu einem Pfad (oder das erste darunter: 'system.gurts' → 'system.gurts.0'); eine leere Liste (Gurte, Teile,
+// Lagen): ihr Knopf „+ …“
+const ADD_FOR = { 'system.gurts': 'add-gurt', 'buoyancy.items': 'add-item', 'trench.levels': 'add-level' };
 const findField = (path) => {
   for (const box of inputBoxes()) {
-    const el = box.querySelector(`[data-path="${path}"]`) || box.querySelector(`[data-path^="${path}"]`);
+    const el = box.querySelector(`[data-path="${path}"]`) || box.querySelector(`[data-path^="${path}."]`);
     if (el) return el;
   }
-  return null;
+  return ADD_FOR[path] ? $('inputCards').querySelector(`[data-action="${ADD_FOR[path]}"]`) : null;
 };
 
 function renderInputs() {
@@ -219,6 +239,7 @@ function renderInputs() {
     const on = b.dataset.mode === state.model.mode;
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1; // ein Tab-Halt für die Gruppe, Pfeiltasten wählen (start)
   }
 }
 
@@ -247,7 +268,6 @@ function onFieldInput(event) {
     delete state.raw[r.path];
     el.removeAttribute('aria-invalid');
   }
-  if (!el.dataset.text) state.exampleId = state.exampleId; // Beispiel bleibt gewählt, Werte geändert
   scheduleUpdate();
   commitSoon();
 }
@@ -271,28 +291,46 @@ function onFieldChange(event) {
     commit();
     return;
   }
-  // Gurte und Lagen nach der Eingabe der Höhe ordnen
-  if ((r.path.startsWith('system.gurts.') || r.path.startsWith('trench.levels.')) && r.ok) {
-    state.model.system.gurts.sort((a, b) => a - b);
-    state.model.trench.levels.sort((a, b) => a - b);
-    renderInputs();
-    update();
+  // Gurte und Lagen nach der Eingabe der Höhe ordnen – nur wenn alle gültig sind: Der Rohtext eines ungültigen Felds
+  // hängt an seinem Platz in der Liste (state.raw) und stünde nach dem Ordnen bei einem anderen Gurt
+  const list = r.path.startsWith('system.gurts.') ? state.model.system.gurts : r.path.startsWith('trench.levels.') ? state.model.trench.levels : null;
+  if (list && r.ok && list.every(Number.isFinite)) {
+    const before = list.join();
+    list.sort((a, b) => a - b);
+    // Werte an ihrem Platz neu schreiben, die Karte nicht neu aufbauen: Mit Tab kommt change, wenn der Fokus schon
+    // unterwegs ist – ein Neuaufbau entfernte sein Ziel, und der Fokus fiel an den Anfang der Seite (Prüfrunde 12.12.)
+    if (list.join() !== before) {
+      const prefix = r.path.replace(/\d+$/, '');
+      list.forEach((v, k) => {
+        const input = findField(`${prefix}${k}`);
+        if (input) input.value = plain(v);
+      });
+      update();
+    }
   }
   commit();
 }
+
+// Listen mit Knöpfen „+ …“ und „✕“: Pfad der Einträge und Knopf zum Hinzufügen
+const LISTS = {
+  'add-gurt': 'system.gurts.', 'del-gurt': 'system.gurts.',
+  'add-item': 'buoyancy.items.', 'del-item': 'buoyancy.items.',
+  'add-level': 'trench.levels.', 'del-level': 'trench.levels.',
+};
+const ADD_OF = { 'del-gurt': 'add-gurt', 'del-item': 'add-item', 'del-level': 'add-level' };
 
 function onCardClick(event) {
   const btn = event.target.closest('[data-action]');
   if (!btn) return;
   const m = state.model;
+  const action = btn.dataset.action;
   const i = Number(btn.dataset.index);
-  switch (btn.dataset.action) {
+  const hadFocus = document.activeElement === btn;
+  switch (action) {
     case 'add-gurt': {
       const g = m.system.gurts;
-      const top = topInput(m) === null ? m.pressure.H : topInput(m);
-      const last = g.length ? Math.max(...g.filter(Number.isFinite)) : 0;
-      g.push(Math.round(Math.min(top, last + 0.6) * 100) / 100);
-      g.sort((a, b) => a - b);
+      g.push(newGurtHeight(m));
+      if (g.every(Number.isFinite)) g.sort((a, b) => a - b);
       break;
     }
     case 'del-gurt':
@@ -305,12 +343,21 @@ function onCardClick(event) {
       m.buoyancy.items.splice(i, 1);
       break;
     default:
-      if (!trenchAction(m, btn.dataset.action, i)) return;
+      if (!trenchAction(m, action, i)) return;
   }
-  state.raw = {};
+  // Rohtext ungültiger Felder dieser Liste verwerfen (die Plätze haben sich verschoben); andere Felder behalten ihn
+  for (const path of Object.keys(state.raw)) if (path.startsWith(LISTS[action])) delete state.raw[path];
   renderInputs();
   update();
   commit();
+  // Tastatur: Der Knopf ist nach dem Neuaufbau ein neuer. Fokus auf denselben Knopf, beim Entfernen auf das nächste
+  // „✕“ (sonst „+ …“), statt an den Anfang der Seite zu fallen
+  if (hadFocus) {
+    const box = $('inputCards');
+    const same = [...box.querySelectorAll(`[data-action="${action}"]`)].filter((b) => !b.disabled);
+    const next = ADD_OF[action] ? same[Math.min(i, same.length - 1)] || box.querySelector(`[data-action="${ADD_OF[action]}"]`) : same[0];
+    if (next) next.focus();
+  }
 }
 
 // ---------- Ausgabe ----------
@@ -323,6 +370,20 @@ function scheduleUpdate() {
 
 function update() {
   clearTimeout(updateTimer);
+  try {
+    showOutput();
+  } catch (error) {
+    // Absturz in Rechnung oder Skizze (Grenzfall der Eingabe): Die Seite bleibt bedienbar und sagt es, ↶ holt den
+    // Stand davor zurück. Sonst brach auch der Start mit einem so gespeicherten Stand ab.
+    console.error(error);
+    for (const id of ['figure', 'figureMore', 'summary', 'solution']) $(id).classList.add('is-stale');
+    $('messages').innerHTML = '';
+    $('inputIssues').innerHTML = `<li class="error"><span class="msg">${escapeHtml(L('Mit dieser Eingabe bricht die Rechnung ab. Zuletzt geänderten Wert prüfen oder mit ↶ zurück.', 'The calculation stops with these inputs. Check the value changed last or go back with ↶.'))}</span></li>`;
+  }
+}
+
+// Meldungen, Skizzen, Ergebnis und Lösungsweg zur Eingabe
+function showOutput() {
   const m = state.model;
   const all = computeAll(m);
   const issues = $('inputIssues');
@@ -362,7 +423,7 @@ function update() {
       + (all.fw.brace ? cap(L('Grundriss der Bodenplatte – Stützböcke und Anker in der Platte, Masse in m', 'Plan of the base slab – brace frames and anchors in the slab, dimensions in m'), slabPlanFigure(m, all.fw)) : '')
       + (all.fw.members ? cap(L('Querschnitte Träger und Gurt – Masse in mm aus den Datenblättern', 'Cross-sections of beam and waler – dimensions in mm from the data sheets'), memberSectionFigure(m, all.fw)) : '');
   $('summary').innerHTML = summaryHtml(m, all);
-  $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}"><button type="button">${subs(escapeHtml(x.text))}</button></li>`).join('');
+  $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}">${x.path ? `<button type="button" data-path="${escapeHtml(x.path)}">` : '<span class="msg">'}${subs(escapeHtml(x.text))}${x.path ? '</button>' : '</span>'}</li>`).join('');
   const explain = document.documentElement.dataset.solMode === 'explain';
   const solution = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw, { explain });
   const box2 = $('solution');
@@ -408,15 +469,23 @@ function renderExampleSelect() {
 function loadExample(id) {
   const ex = exampleById(id);
   if (!ex) return;
+  flushCommit();
+  const name = state.model.name;
   state.model = exampleModel(ex, lang() === 'en');
+  state.model.name = name; // der eigene Name für den Ausdruck bleibt
   state.exampleId = id;
   state.raw = {};
   renderAll();
   commit();
 }
 
+// Neu: Vorgabewerte der gewählten Berechnung (Schalungsdruck, Auftrieb oder Graben bleibt gewählt, der eigene Name
+// für den Ausdruck auch)
 function newModel() {
+  flushCommit();
+  const { mode, name } = state.model;
   state.model = defaultModel();
+  Object.assign(state.model, { mode, name });
   state.exampleId = '';
   state.raw = {};
   renderAll();
@@ -468,6 +537,7 @@ const LINK_OPENED = () => L('Link geöffnet – ↶ holt deinen bisherigen Stand
 function openFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
+    flushCommit();
     try {
       state.model = fromFile(String(reader.result));
       state.exampleId = '';
@@ -482,11 +552,16 @@ function openFile(file) {
   reader.readAsText(file);
 }
 
-function printPage() {
+// Kopf des Ausdrucks: Titel, Name, Datum (auch bei Strg+P über beforeprint)
+function fillPrintHeader() {
   $('printTitle').textContent = state.model.title || (state.model.mode === 'trench' ? L('Grabenspriessung', 'Trench shoring') : state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
   $('printName').textContent = state.model.name || '';
   $('printName').classList.toggle('blank', !state.model.name);
   $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
+}
+
+function printPage() {
+  fillPrintHeader();
   window.print();
 }
 
@@ -495,9 +570,17 @@ function applyLocalization() {
   document.title = L('Schaler – Schalungsdruck mit Lösungsweg', 'Schaler – formwork pressure with worked solution');
   $('sources').innerHTML = sourcesHtml();
   refreshWideTexts();
+  relabelPrefs();
   if (state.exampleId) {
     const ex = exampleById(state.exampleId);
     if (ex && [ex.title, ex.titleEn].includes(state.model.title)) state.model.title = lang() === 'en' ? ex.titleEn : ex.title;
+    // Teile im Auftrieb: Name aus dem Beispiel in der neuen Sprache, solange nicht von Hand geändert
+    const exItems = ex && ex.model.buoyancy && ex.model.buoyancy.items;
+    const items = state.model.buoyancy && state.model.buoyancy.items;
+    if (exItems && items) items.forEach((it, i) => {
+      const src = exItems[i];
+      if (src && src.nameEn && [src.name, src.nameEn].includes(it.name)) it.name = lang() === 'en' ? src.nameEn : src.name;
+    });
   }
   renderAll();
 }
@@ -562,16 +645,33 @@ function start() {
     box.addEventListener('change', onFieldChange);
     box.addEventListener('click', onCardClick);
   }
-  $('modeSwitch').addEventListener('click', (event) => {
-    const b = event.target.closest('[data-mode]');
-    if (!b || b.dataset.mode === state.model.mode) return;
-    state.model.mode = b.dataset.mode;
+  const chooseMode = (mode) => {
+    if (mode === state.model.mode) return;
+    flushCommit();
+    state.model.mode = mode;
     renderAll();
     commit();
+  };
+  $('modeSwitch').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-mode]');
+    if (b) chooseMode(b.dataset.mode);
+  });
+  // Tastatur wie bei der Stufe des Lösungswegs (shared/ui-prefs.js initModeSwitch): Pfeile, Pos1 und Ende wählen
+  $('modeSwitch').addEventListener('keydown', (event) => {
+    const keys = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1, Home: 'first', End: 'last' };
+    const b = event.target.closest('[data-mode]');
+    if (!b || !(event.key in keys) || event.altKey || event.ctrlKey || event.metaKey) return;
+    const list = [...$('modeSwitch').querySelectorAll('[data-mode]')];
+    const step = keys[event.key];
+    const at = list.indexOf(b);
+    const next = list[step === 'first' ? 0 : step === 'last' ? list.length - 1 : (at + step + list.length) % list.length];
+    event.preventDefault();
+    chooseMode(next.dataset.mode);
+    next.focus();
   });
   $('titleInput').addEventListener('input', (event) => { state.model.title = event.target.value; commitSoon(); });
   $('nameInput').addEventListener('input', (event) => { state.model.name = event.target.value; commitSoon(); });
-  $('inputIssues').addEventListener('click', (event) => {
+  const jumpToField = (event) => {
     const b = event.target.closest('[data-path]');
     if (!b) return;
     const el = findField(b.dataset.path);
@@ -579,7 +679,9 @@ function start() {
     const more = el.closest('details');
     if (more) more.open = true;
     el.focus();
-  });
+  };
+  $('inputIssues').addEventListener('click', jumpToField);
+  $('messages').addEventListener('click', jumpToField);
   $('exampleSelect').addEventListener('change', (event) => {
     if (event.target.value) loadExample(event.target.value);
     else {
@@ -615,14 +717,13 @@ function start() {
       redo();
     }
   });
-  window.addEventListener('beforeprint', () => {
-    if (!$('printDate').textContent) $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
-  });
+  window.addEventListener('beforeprint', fillPrintHeader);
 
   // Link im offenen Tab (Adresszeile, Lesezeichen): wie Öffnen einer Datei, ↶ holt den Stand davor zurück
   window.addEventListener('hashchange', () => {
     const m = linkedModel();
     if (!m) return;
+    flushCommit();
     state.model = m;
     state.exampleId = '';
     state.raw = {};

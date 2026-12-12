@@ -42,7 +42,8 @@ export function computeBuoyancy(buoy) {
   if (buoy.holder && buoy.holder.on && buoy.holder.F > 0 && out.floats) {
     const lengths = rows.filter((r) => r.item.kind !== 'volume').map((r) => r.item.l);
     const same = lengths.length === rows.length && lengths.every((l) => Math.abs(l - lengths[0]) < 1e-9);
-    const count = Math.ceil(res / buoy.holder.F - 1e-9);
+    // mindestens eine: Das Teil schwimmt auf (sonst gab F_res / F_zul < 10⁻⁹ null Halterungen, Prüfrunde 12.12.)
+    const count = Math.max(1, Math.ceil(res / buoy.holder.F - 1e-9));
     out.holder = { F: buoy.holder.F, count, l: same ? lengths[0] : null, perM: same ? res / lengths[0] : null };
     if (same) out.holder.e = buoy.holder.F / out.holder.perM;
   }

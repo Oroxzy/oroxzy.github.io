@@ -56,13 +56,168 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .dim-ext { stroke: #64748b; }
 }
 
-/* Ergebnis: Nachweisköpfe untereinander */
-#summary .d-head { margin-top: 8px; }
+/* ---------- Karte „Ergebnis“ (js/result-kit.js): Kopf mit Gesamturteil, Werte in Gruppen, Nachweiszeilen ----------
+   Ruhig und neutral; Farbe trägt nur der Zustand: grün erfüllt, gelb ab 90 % Ausnutzung, rot über 100 %.
+   Die Nachweiszeilen kommen aus designHead (shared/steps.js) und werden hier nur für #summary neu gezeichnet.
+   Schmal oder breit entscheidet die Breite der Karte selbst (Container „schr“), nicht die des Fensters: Im Breitbild
+   ist die Karte auch auf grossen Bildschirmen schmal. */
+#resultCard {
+  --schr-good: #15803d; --schr-good-fill: #16a34a; --schr-good-bg: #f1f9f4; --schr-good-line: #c3e5cf;
+  --schr-tight: #b45309; --schr-tight-fill: #d97706; --schr-tight-bg: #fff8ea; --schr-tight-line: #f0d59b;
+  --schr-bad: #b91c1c; --schr-bad-fill: #dc2626; --schr-bad-bg: #fdf1f1; --schr-bad-line: #f0bcbc;
+  --schr-panel: #f8fafc; --schr-track: #e3e8ee; --schr-on-fill: #ffffff;
+}
+@media screen {
+  html[data-theme="dark"] #resultCard {
+    --schr-good: #4ade80; --schr-good-fill: #22c55e; --schr-good-bg: #11241a; --schr-good-line: #1f4d33;
+    --schr-tight: #fbbf24; --schr-tight-fill: #f59e0b; --schr-tight-bg: #2a2310; --schr-tight-line: #6b5420;
+    --schr-bad: #f87171; --schr-bad-fill: #ef4444; --schr-bad-bg: #321a1a; --schr-bad-line: #7f2d2d;
+    --schr-panel: #1b222c; --schr-track: #2b3442; --schr-on-fill: #0f141b;
+  }
+}
+#summary { container: schr / inline-size; }
+.schr { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.schr-over { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.schr-sym { font-weight: 700; color: var(--text); }
+.schr-unit { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+
+/* Kopf: Zeichen, Urteil mit massgebendem Bauteil, rechts die höchste Ausnutzung als Ring */
+.schr-verdict { --tone: var(--schr-good); --tone-fill: var(--schr-good-fill); --tone-bg: var(--schr-good-bg); --tone-line: var(--schr-good-line);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 14px 16px;
+  border: 1px solid var(--tone-line); border-radius: 14px; background: var(--tone-bg); }
+.schr-verdict:is(.tight, .warn) { --tone: var(--schr-tight); --tone-fill: var(--schr-tight-fill); --tone-bg: var(--schr-tight-bg); --tone-line: var(--schr-tight-line); }
+.schr-verdict.bad { --tone: var(--schr-bad); --tone-fill: var(--schr-bad-fill); --tone-bg: var(--schr-bad-bg); --tone-line: var(--schr-bad-line); }
+.schr-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--tone-fill); color: var(--schr-on-fill); font-size: 15px; font-weight: 800; line-height: 1; }
+.schr-verdict-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.schr-verdict-title { font-size: 17px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.schr-verdict-sub { font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.schr-pill { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; padding: 2px 10px 2px 3px; border: 1px solid var(--schr-tight-line); border-radius: 999px;
+  background: var(--card); color: var(--schr-tight); font-size: 12px; font-weight: 600; }
+.schr-pill::before { content: "!"; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--schr-tight-fill); color: var(--schr-on-fill); font-size: 11px; font-weight: 800; }
+.schr-ring { --ring: var(--schr-good-fill); --ring-text: var(--text); display: grid; grid-template-columns: 68px; justify-items: center; }
+.schr-ring.tight { --ring: var(--schr-tight-fill); --ring-text: var(--schr-tight); }
+.schr-ring.bad { --ring: var(--schr-bad-fill); --ring-text: var(--schr-bad); }
+.schr-ring svg { grid-area: 1 / 1; width: 68px; height: 68px; }
+.schr-ring circle { fill: none; stroke-width: 6; }
+.schr-ring-track { stroke: var(--schr-track); }
+.schr-ring-val { stroke: var(--ring); stroke-linecap: round; }
+.schr-ring strong { grid-area: 1 / 1; align-self: center; color: var(--ring-text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.schr-ring strong.long { font-size: 12.5px; }
+.schr-ring > span { margin-top: 2px; max-width: 84px; color: var(--muted); font-size: 10.5px; line-height: 1.2; text-align: center; }
+.schr-side { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; text-align: right; }
+.schr-side strong { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.schr-side strong .schr-sym { font-size: 14px; color: var(--muted); }
+.schr-side strong .schr-unit { margin-left: 4px; }
+.schr-side > span { color: var(--muted); font-size: 11.5px; }
+
+/* Gruppen: je ein Hauptwert gross, darunter die Nebenwerte als Zeilen */
+/* drei Gruppen nebeneinander; in der mittelbreiten Karte (Breitbild, Tablet hoch) zwei, die dritte über beide Spalten */
+.schr-panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@container schr (max-width: 639px) {
+  .schr-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .schr-panel:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@container schr (max-width: 429px) { .schr-panels { grid-template-columns: minmax(0, 1fr); } }
+.schr-panels:empty { display: none; }
+.schr-panel { min-width: 0; padding: 12px 14px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--schr-panel); }
+.schr-hero-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; color: var(--muted); font-size: 12.5px; }
+.schr-hero-name .schr-sym { font-size: 14px; }
+.schr-hero-val { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin-top: 1px; }
+.schr-hero-val strong { font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.schr-hero-sub { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.schr-hero { padding-bottom: 6px; }
+.schr-rows { margin: 4px 0 0; border-top: 1px solid var(--line); }
+.schr-panel-plain .schr-rows { margin-top: -4px; border-top: none; }
+.schr-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; padding: 5px 0; font-size: 13px; line-height: 1.35; }
+.schr-row + .schr-row { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.schr-row dt { min-width: 0; color: var(--muted); }
+.schr-row dt sub, .schr-hero-name sub, .schr-side sub { font-size: 0.75em; }
+.schr-row dd { margin: 0 0 0 auto; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.schr-row dd.schr-row-sub { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 12px; font-weight: 400; text-align: left; }
+.schr-row-cap { padding-bottom: 2px; }
+.schr-row-cap dt { font-size: 11.5px; }
+.schr-row-cap + .schr-row { border-top: none; padding-top: 2px; }
+
+/* Nachweise: eine Zeile je Nachweis – Name, Stelle, Balken, Prozent, Urteil; alle Zeilen in denselben Spalten */
+.schr-checks { display: grid; grid-template-columns: auto minmax(min-content, 1fr) minmax(80px, 200px) auto auto; column-gap: 14px;
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+#summary .d-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; row-gap: 5px; margin: 0; padding: 9px 14px;
+  border: none; border-radius: 0; background: none; box-shadow: inset 3px 0 0 transparent; }
+#summary .d-head + .d-head { border-top: 1px solid var(--line); }
+#summary .d-head:has(.d-bar.tight) { box-shadow: inset 3px 0 0 var(--schr-tight-fill); }
+#summary .d-head.bad { background: var(--schr-bad-bg); box-shadow: inset 3px 0 0 var(--schr-bad-fill); }
+#summary .d-head.warn { background: var(--schr-tight-bg); box-shadow: inset 3px 0 0 var(--schr-tight-fill); }
+#summary .d-head-title { grid-column: 1; grid-row: 1; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+#summary .d-head-eta { display: contents; }
+#summary .d-gov { grid-column: 2; grid-row: 1; font-size: 12px; }
+#summary .d-bar { grid-column: 3; grid-row: 1; width: 100%; height: 6px; background: var(--schr-track); }
+#summary .d-bar.good > span { background: var(--schr-good-fill); }
+#summary .d-bar.tight > span { background: var(--schr-tight-fill); }
+#summary .d-bar.bad > span { background: var(--schr-bad-fill); }
+#summary .d-eta { grid-column: 4; grid-row: 1; min-width: 46px; margin: 0; font-size: 14px; font-weight: 700; text-align: right; white-space: nowrap; }
+#summary .d-eta.good { color: var(--text); }
+#summary .d-eta.tight { color: var(--schr-tight); }
+#summary .d-eta.bad { color: var(--schr-bad); }
+#summary .d-verdict { grid-column: 5; grid-row: 1; font-size: 12px; font-weight: 600; }
+#summary .d-head.good .d-verdict { color: var(--schr-good); }
+#summary .d-head.bad .d-verdict { color: var(--schr-bad); }
+#summary .d-head.warn .d-verdict { color: var(--schr-tight); }
+/* schmale Karte (Handy, Breitbild): zwei Zeilen – Name, Stelle und Prozent, darunter Balken und Urteil */
+@container schr (max-width: 599px) {
+  .schr-checks { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; }
+  #summary .d-head { padding: 9px 12px; }
+  #summary .d-gov { grid-column: 2; }
+  #summary .d-eta { grid-column: 3; }
+  #summary .d-bar { grid-column: 1; grid-row: 2; }
+  #summary .d-verdict { grid-column: 2 / -1; grid-row: 2; text-align: right; }
+}
+@container schr (max-width: 400px) {
+  .schr-verdict { gap: 4px 10px; padding: 12px; }
+  .schr-verdict-title { font-size: 16px; }
+  .schr-hero-val strong { font-size: 24px; }
+}
+
+/* Meldungen (Eingabefehler, Warnungen, Hinweise) */
 .issues li.note { background: var(--soft); color: var(--muted); }
 .issues li.note button { border-color: var(--line); cursor: default; }
 .issues li.note button::before { content: "i"; left: 11px; font-style: italic; }
 .issues li.warn button, .issues li.note button { cursor: default; }
 .issues li.warn button:hover, .issues li.note button:hover { text-decoration: none; }
+/* Hinweis mit Sprungziel (data-path): Klick springt zum Feld wie bei den Eingabefehlern */
+.issues li button[data-path] { cursor: pointer; }
+.issues li button[data-path]:hover { text-decoration: underline; }
+/* Hinweis ohne Sprungziel: kein Knopf (kein leerer Tab-Halt), gleich gezeichnet wie die Zeilen mit Knopf */
+.issues li > .msg { display: block; padding: 5px 8px 5px 26px; border: 1px solid transparent; border-radius: 7px; position: relative; }
+.issues li > .msg::before { position: absolute; left: 11px; top: 5px; font-weight: 700; }
+.issues li.warn > .msg { border-color: #f5d48f; }
+.issues li.warn > .msg::before { content: "!"; }
+.issues li.note > .msg { border-color: var(--line); }
+.issues li.note > .msg::before { content: "i"; font-style: italic; }
+.issues li.error > .msg { border-color: #f3b4b4; }
+.issues li.error > .msg::before { content: "✕"; }
+@media screen { html[data-theme="dark"] .issues li.warn > .msg { border-color: #6b5420; } html[data-theme="dark"] .issues li.error > .msg { border-color: #7f2d2d; } }
+
+/* Hinweise und Warnungen unter dem Ergebnis: Warnungen zuerst und im Kasten, Hinweise ruhig darunter */
+#messages:not(:empty) { margin-top: 14px; gap: 5px; }
+#messages:not(:empty)::before { content: "Hinweise und Warnungen"; order: -2; margin-bottom: 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
+#messages li { border-radius: 10px; font-size: 12.8px; line-height: 1.45; }
+#messages li > :is(button, .msg) { padding: 7px 12px 7px 36px; border-radius: 10px; }
+#messages li > :is(button, .msg)::before { left: 10px; top: 8px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-size: 11px; font-style: normal; font-weight: 800; line-height: 1; }
+#messages li.warn { order: -1; background: var(--schr-tight-bg); color: var(--text); }
+#messages li.warn > :is(button, .msg) { border-color: var(--schr-tight-line); }
+#messages li.warn > :is(button, .msg)::before { background: var(--schr-tight-fill); color: var(--schr-on-fill); }
+#messages li.note { background: none; color: var(--muted); }
+#messages li.note > :is(button, .msg) { padding-block: 3px; border-color: transparent; }
+#messages li.note > :is(button, .msg)::before { top: 4px; background: var(--schr-track); color: var(--muted); font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+
+@media print {
+  .schr-verdict, .schr-panel, .schr-checks-box, #summary .d-head { break-inside: avoid; }
+  .schr-icon, .schr-pill::before, #summary .d-bar, #summary .d-bar > span, #messages li > :is(button, .msg)::before { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .schr-hero-val strong { font-size: 20px; }
+  .schr-verdict-title { font-size: 15px; }
+  .schr { gap: 8px; }
+}
 
 /* Quellen */
 .sch-sources { margin: 0; padding-left: 20px; font-size: var(--fs-s); line-height: 1.45; }
@@ -88,14 +243,21 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 @container app (max-width: 640px) {
   .sch-fig { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; }
-  .sch-fig svg.sk-section { min-width: 560px; }
-  .sch-fig svg.sk-beamfig { min-width: 520px; }
-  .sch-fig svg.sk-front, .sch-fig svg.sk-members { min-width: 520px; }
+  /* Jede Skizze mindestens im Massstab 0.9 ihrer viewBox (--sk-w setzt der Zeichner am <svg>): Schrift 10 wird so
+     nie kleiner als 9 px, auch bei breiten Bildern (Ansicht, Querschnitte, Stützbock, Auftrieb) */
+  .sch-fig svg.sk { min-width: calc(var(--sk-w, 620) * 0.9px); }
+  /* Auftrieb: die Skizze steht ohne .sch-fig direkt in der .figure-box */
+  .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 0.9px); }
 }
 @media print {
   .sch-fig { break-inside: avoid; overflow: visible; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; max-width: none !important; }
-  .sch-fig svg.sk { min-width: 0 !important; }
+  .sch-fig svg.sk, .figure-box > svg.sk-buoy { min-width: 0 !important; }
+  /* Schnitt und Querkraft/Moment sind zusammen höher als eine Seite: dann zwischen den Bildern umbrechen, nie in
+     einem Bild, und die Unterschrift bleibt bei ihrem Bild */
+  .sch-fig-cell, .figure-box svg.sk { break-inside: avoid; }
+  .sch-fig figcaption { break-after: avoid; }
 }
 
 /* Skizzen im dunklen Thema (hell stehen die Farben als Attribut) */
@@ -149,8 +311,12 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 .sch-part-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
 .sch-part-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--soft); color: var(--accent); font-size: 12px; font-weight: 700; }
 .sch-part-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
-.sch-pf { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); }
-.sch-pf-label { color: var(--muted); white-space: nowrap; }
+/* Ein Feld ist nie breiter als sein Block: eine lange Beschriftung (z. B. „Hebelarm bis zur Abstützung hinten …“)
+   bricht auf dem Handy um, statt die Seite breiter zu machen. Kurze bleiben einzeilig (das Feld rückt vorher auf
+   die nächste Zeile). */
+.sch-pf { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); max-width: 100%; min-width: 0; }
+.sch-pf-label { color: var(--muted); min-width: 0; }
+.sch-pf > .sch-input { flex: 0 0 auto; }
 .sch-pf input[type="text"] { width: 72px; text-align: right; }
 .sch-pf .sch-unit { min-width: 0; }
 .sch-pf-main { flex: 1 1 240px; min-width: 0; }

@@ -50,11 +50,11 @@ export const TIES = {
   dw15: { name: 'DYWIDAG 15 FA (Ø 15 mm)', d: 15, F: 90, doc: 'dywidag', page: 3, quote: '15 FA 0105 … Bruchlast 190 kN, Tragkraft 90 kN' },
   dw20: { name: 'DYWIDAG 20 FA (Ø 20 mm)', d: 20, F: 160, doc: 'dywidag', page: 3, quote: '20 FA 0105 … Bruchlast 345 kN, Tragkraft 160 kN' },
   dw26: { name: 'DYWIDAG 26 FA (Ø 26.5 mm)', d: 26.5, F: 250, note: ['Muttern/Muffen 26 E: 250 kN (Stab 283 kN)', 'nuts/couplers 26 E: 250 kN (rod 283 kN)'], doc: 'dywidag', page: '3, 7', quote: '26 FA 0105 … Tragkraft 283 kN; Nutzlasten von Muttern und Muffen … 26 E…: 250 kN' },
-  doka15: { name: 'Doka Ankerstab 15,0', d: 15, F: 90, doc: 'dokaTop50', page: 15, quote: 'Zul. Tragkraft nach DIN 18216: 90 kN' },
-  doka20: { name: 'Doka Ankerstab 20,0', d: 20, F: 160, doc: 'dokaTop50', page: 16, quote: 'Zul. Tragkraft nach DIN 18216: 160 kN (Ausgabe 11/2017: 150 kN)' },
-  peri15: { name: 'PERI Tie Rod DW 15', d: 15, F: 90, doc: 'periTies', page: 28, quote: 'Permissible tension force 90 kN' },
-  peri20: { name: 'PERI Tie Rod DW 20', d: 20, F: 150, doc: 'periTies', page: 29, quote: 'Permissible tension force 150 kN' },
-  peri26: { name: 'PERI Tie Rod DW 26', d: 26.5, F: 250, doc: 'periTies', page: 29, quote: 'Permissible tension force 250 kN' },
+  doka15: { name: ['Doka Ankerstab 15,0', 'Doka tie rod 15.0'], d: 15, F: 90, doc: 'dokaTop50', page: 15, quote: 'Zul. Tragkraft nach DIN 18216: 90 kN' },
+  doka20: { name: ['Doka Ankerstab 20,0', 'Doka tie rod 20.0'], d: 20, F: 160, doc: 'dokaTop50', page: 16, quote: 'Zul. Tragkraft nach DIN 18216: 160 kN (Ausgabe 11/2017: 150 kN)' },
+  peri15: { name: ['PERI Ankerstab DW 15', 'PERI tie rod DW 15'], d: 15, F: 90, doc: 'periTies', page: 28, quote: 'Permissible tension force 90 kN' },
+  peri20: { name: ['PERI Ankerstab DW 20', 'PERI tie rod DW 20'], d: 20, F: 150, doc: 'periTies', page: 29, quote: 'Permissible tension force 150 kN' },
+  peri26: { name: ['PERI Ankerstab DW 26', 'PERI tie rod DW 26'], d: 26.5, F: 250, doc: 'periTies', page: 29, quote: 'Permissible tension force 250 kN' },
 };
 
 // Tragkraft eines DYWIDAG-Stabs zum Gewinde des Dübels (Stützbock: Stab passend zum Dübel)
@@ -64,10 +64,10 @@ export const barForThread = (d) => Object.values(TIES).find((t) => t.doc === 'dy
 // (Höhe h, Gurt bf × tf, Steg tw). „h20“ = Musterlösung 4.1 (wie bisher).
 export const BEAMS = {
   h20: { name: ['Holzschalungsträger H 20 (Musterlösung 4.1)', 'Timber formwork beam H 20 (worked solution 4.1)'], M: 5, Q: 11, EI: 450, h: 200, bf: 80, tf: 40, tw: 27, doc: 'muster' },
-  'doka-h20top': { name: 'Doka-Träger H20 top', M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 17, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
-  'doka-h20eco': { name: 'Doka-Träger H20 eco', M: 5, Q: 11, EI: 450, kg: 4.7, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 19, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
-  'doka-h20pro': { name: 'Doka-Träger H20 pro', M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 18, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
-  'doka-xt20': { name: 'Doka-Träger XT20', M: 7, Q: 15, EI: 585, kg: 5.0, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 16, quote: 'Perm. shear force Q 15.0 (16.5) kN, perm. moment M 7.0 kNm, flexural stiffness EI 585 kNm2', note: ['Q = 15 kN; 16.5 kN nur mit den Auflagerbedingungen der Zulassung Z-9.1-920', 'Q = 15 kN; 16.5 kN only with the support conditions of approval Z-9.1-920'] },
+  'doka-h20top': { name: ['Doka-Träger H20 top', 'Doka beam H20 top'], M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 17, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
+  'doka-h20eco': { name: ['Doka-Träger H20 eco', 'Doka beam H20 eco'], M: 5, Q: 11, EI: 450, kg: 4.7, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 19, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
+  'doka-h20pro': { name: ['Doka-Träger H20 pro', 'Doka beam H20 pro'], M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 18, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
+  'doka-xt20': { name: ['Doka-Träger XT20', 'Doka beam XT20'], M: 7, Q: 15, EI: 585, kg: 5.0, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 16, quote: 'Perm. shear force Q 15.0 (16.5) kN, perm. moment M 7.0 kNm, flexural stiffness EI 585 kNm2', note: ['Q = 15 kN; 16.5 kN nur mit den Auflagerbedingungen der Zulassung Z-9.1-920', 'Q = 15 kN; 16.5 kN only with the support conditions of approval Z-9.1-920'] },
   // GT 24: Gitterträger (Gurte 80 × 60, Höhe 240). Q = 13 kN: die aktuelle Broschüre nennt 14 kN für Druckstreben,
   // die ältere für Zugstreben 13 kN – hier der kleinere Wert
   'peri-gt24': { name: 'PERI GT 24', M: 7, Q: 13, EI: 887, A: 28, kg: 5.9, h: 240, bf: 80, tf: 60, tw: 0, lattice: true, doc: 'periGT24', page: 11, quote: 'Perm. Q on the compression struts QD = 14 kN, perm. bending moment M = 7 kNm, flexural stiffness 887 kNm2; QZ adm. = 13,0 kN (ältere Broschüre)', note: ['zul Q = 13 kN: kleinerer Wert aus Druckstreben (14 kN) und Zugstreben (13 kN, ältere Broschüre); M und A gelten bei Auflagerung in den Knoten', 'perm. Q = 13 kN: smaller of compression struts (14 kN) and tension struts (13 kN, older brochure); M and A apply when supported at the nodes'] },
@@ -89,8 +89,8 @@ const sheetD = (fk) => (fk === null ? null : Math.round(((SHEET_KMOD * fk) / SHE
 const eFromEI = (EI, t) => Math.round(EI / ((t / 1000) ** 3 / 12) / 1000);
 export const SHEETS = {
   muster21: { name: ['Mehrschichtenplatte 21 mm (Musterlösung 4.1)', 'Multi-ply board 21 mm (worked solution 4.1)'], t: 21, fm: 18.47, fv: 5.12, E: 6610, doc: 'muster' },
-  'doka-3so21': { name: 'Doka-Schalungsplatte 3-SO 21 mm', t: 21, fmk: 30, fvk: null, EI: 7.2, fm: sheetD(30), fv: null, E: eFromEI(7.2, 21), doc: 'doka3SO', page: 1, quote: 'fm 30 (charakteristische Biegefestigkeit), EI 7,2 kNm²/m, parallel zur Faserrichtung' },
-  'doka-3so27': { name: 'Doka-Schalungsplatte 3-SO 27 mm', t: 27, fmk: 25, fvk: null, EI: 14.0, fm: sheetD(25), fv: null, E: eFromEI(14.0, 27), doc: 'doka3SO', page: 1, quote: 'fm 25 (charakteristische Biegefestigkeit), EI 14,0 kNm²/m, parallel zur Faserrichtung' },
+  'doka-3so21': { name: ['Doka-Schalungsplatte 3-SO 21 mm', 'Doka formwork sheet 3-SO 21 mm'], t: 21, fmk: 30, fvk: null, EI: 7.2, fm: sheetD(30), fv: null, E: eFromEI(7.2, 21), doc: 'doka3SO', page: 1, quote: 'fm 30 (charakteristische Biegefestigkeit), EI 7,2 kNm²/m, parallel zur Faserrichtung' },
+  'doka-3so27': { name: ['Doka-Schalungsplatte 3-SO 27 mm', 'Doka formwork sheet 3-SO 27 mm'], t: 27, fmk: 25, fvk: null, EI: 14.0, fm: sheetD(25), fv: null, E: eFromEI(14.0, 27), doc: 'doka3SO', page: 1, quote: 'fm 25 (charakteristische Biegefestigkeit), EI 14,0 kNm²/m, parallel zur Faserrichtung' },
   'upm-birch21': { name: ['Birke-Filmsperrholz 21 mm (UPM WISA-Form Birch)', 'Birch film-faced plywood 21 mm (UPM WISA-Form Birch)'], t: 21, fmk: 39.4, fvk: 2.6, fm: sheetD(39.4), fv: sheetD(2.6), E: 9858, doc: 'upmWisa', page: 3, quote: 'fm ∥ 39,4, Rollschub fr ∥ 2,6 (charakteristisch), Em ∥ 9858 (Mittelwert), 15 Furniere', note: ['gleicher Wertesatz bei Doka Dokaplex und Xface 21 mm (f_m, E nach Handbuch für finnisches Sperrholz)', 'same set of values for Doka Dokaplex and Xface 21 mm (f_m, E per the Handbook of Finnish Plywood)'] },
 };
 
@@ -135,7 +135,10 @@ export const PANELS = {
 export function panelTieRow(L, w) {
   const nE = Math.max(1, Math.ceil(L / w - 1e-9));
   const joints = Array.from({ length: nE - 1 }, (_, i) => Math.round((i + 1) * w * 1e6) / 1e6);
-  return { n: nE + 1, nE, w, xs: [0, ...joints, L], joints, L, panel: true, s: w, r: 0, edge: Math.min(w, L) / 2 };
+  // Ausgleich unter 5 cm am Ende: kein eigenes Element, der Anker im letzten Stoss genügt (sonst zwei Anker 1 cm nebeneinander)
+  const tiny = nE > 1 && L - joints[joints.length - 1] < 0.05 - 1e-9;
+  const xs = tiny ? [0, ...joints.slice(0, -1), L] : [0, ...joints, L];
+  return { n: xs.length, nE, w, xs, joints, L, panel: true, s: w, r: 0, edge: Math.min(w, L) / 2 };
 }
 
 // Ankerstellen liegender Elemente längs der Wand: Elemente der Länge len ab dem linken Ende, je Element zwei Anker
@@ -148,7 +151,8 @@ export function lyingTieRow(L, ly) {
   const xs = [];
   for (let k = 0; k < nE; k++) for (const x of ly.xa) if (k * ly.len + x <= L - 0.1 + 1e-9) xs.push(r6(k * ly.len + x));
   if (!xs.length) xs.push(r6(L / 2));
-  else if (L - xs[xs.length - 1] > ly.xa[0] + 1e-9) xs.push(r6(L - ly.xa[0]));
+  // Randanker nur, wenn er mindestens 0.10 m neben dem letzten liegt (sonst zwei Anker fast an derselben Stelle)
+  else if (L - xs[xs.length - 1] > ly.xa[0] + 1e-9 && L - ly.xa[0] - xs[xs.length - 1] >= 0.1 - 1e-9) xs.push(r6(L - ly.xa[0]));
   const joints = Array.from({ length: nE - 1 }, (_, i) => Math.round((i + 1) * ly.len * 1e6) / 1e6);
   return { n: xs.length, nE, len: ly.len, xa: ly.xa, xs, joints, L, a: ly.len / 2 };
 }
@@ -470,9 +474,9 @@ export const BRACE_FRAMES = {
   'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', gap: 0.23, emax: [{ H: 3.25, p: 60, e: 1.35 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: '18, 24', drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300P, ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
   'meva-stb450': { name: 'MEVA STB 450', Hmin: 3.7, Hmax: 5.2, pmax: 75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-98', emax: [{ H: 4.9, p: 75, e: 1.35 }, { H: 5.2, p: 60, e: 1.35 }, { H: 5.2, p: 75, e: 1.25 }], geo: { X: 0.2, doc: 'mevaSTBauv', page: 25, drawn: ['liegender Schalung, X = 20 cm', 'horizontal panels, X = 20 cm'] }, shape: MEVA_450, ref: { p: 60, H: 5.2, e: 1.25, Z: 424.26, V: 287.71, V1: 12.29 } },
   // Hünnebeck: Lastangaben je m Wand (Z gesamt, V1 vorn, V2 hinten), Verankerungsaustritt unter 45°, bis 60 kN/m²
-  'hb-sb325': { name: 'Hünnebeck Stützbock 325', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 36, emax: [{ H: 2.5, p: 40, e: 1.87 }, { H: 2.5, p: 50, e: 1.7 }, { H: 2.5, p: 60, e: 1.63 }, { H: 2.75, p: 40, e: 1.63 }, { H: 2.75, p: 50, e: 1.45 }, { H: 2.75, p: 60, e: 1.37 }, { H: 3, p: 40, e: 1.45 }, { H: 3, p: 50, e: 1.27 }, { H: 3, p: 60, e: 1.18 }, { H: 3.25, p: 40, e: 1.24 }, { H: 3.25, p: 50, e: 1.13 }, { H: 3.25, p: 60, e: 1.03 }], geo: { X: 0.1, page: '15, 16', drawn: ['MANTO liegend, X = 10 cm im Bild gemessen, da nicht bemasst', 'MANTO lying, X = 10 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_325, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
-  'hb-sb500': { name: 'Hünnebeck Stützbock 500', Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 3.5, p: 40, e: 2.16 }, { H: 3.5, p: 50, e: 1.88 }, { H: 3.5, p: 60, e: 1.72 }, { H: 4, p: 40, e: 1.8 }, { H: 4, p: 50, e: 1.55 }, { H: 4, p: 60, e: 1.39 }, { H: 4.5, p: 40, e: 1.55 }, { H: 4.5, p: 50, e: 1.31 }, { H: 4.5, p: 60, e: 1.16 }, { H: 5, p: 40, e: 0.97 }, { H: 5, p: 50, e: 0.97 }, { H: 5, p: 60, e: 0.97 }], geo: { X: 0.29, page: '14, 17', drawn: ['Holzträgerschalung H 20, X = 29 cm im Bild gemessen, da nicht bemasst', 'H 20 timber beam formwork, X = 29 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500, ref: { p: 60, H: 5.0, e: 1.0, Z: 322, V: 226, V1: 2 } },
-  'hb-sb500u': { name: 'Hünnebeck Stützbock 500 mit SB-Unterteil 200', Hmax: 6.6, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 5.5, p: 40, e: 1.74 }, { H: 5.5, p: 50, e: 1.45 }, { H: 5.5, p: 60, e: 1.27 }, { H: 6, p: 40, e: 1.56 }, { H: 6, p: 50, e: 1.3 }, { H: 6, p: 60, e: 1.13 }, { H: 6.6, p: 40, e: 0.97 }, { H: 6.6, p: 50, e: 0.97 }, { H: 6.6, p: 60, e: 0.97 }], geo: { X: 0.23, page: '14, 19', drawn: ['MANTO mit SB-Gurt 240, X = 23 cm im Bild gemessen, da nicht bemasst', 'MANTO with SB waler 240, X = 23 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500U, ref: { p: 40, H: 6.6, e: 1.0, Z: 328, V: 200, V1: 31 } },
+  'hb-sb325': { name: ['Hünnebeck Stützbock 325', 'Hünnebeck brace frame 325'], Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 36, emax: [{ H: 2.5, p: 40, e: 1.87 }, { H: 2.5, p: 50, e: 1.7 }, { H: 2.5, p: 60, e: 1.63 }, { H: 2.75, p: 40, e: 1.63 }, { H: 2.75, p: 50, e: 1.45 }, { H: 2.75, p: 60, e: 1.37 }, { H: 3, p: 40, e: 1.45 }, { H: 3, p: 50, e: 1.27 }, { H: 3, p: 60, e: 1.18 }, { H: 3.25, p: 40, e: 1.24 }, { H: 3.25, p: 50, e: 1.13 }, { H: 3.25, p: 60, e: 1.03 }], geo: { X: 0.1, page: '15, 16', drawn: ['MANTO liegend, X = 10 cm im Bild gemessen, da nicht bemasst', 'MANTO lying, X = 10 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_325, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
+  'hb-sb500': { name: ['Hünnebeck Stützbock 500', 'Hünnebeck brace frame 500'], Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 3.5, p: 40, e: 2.16 }, { H: 3.5, p: 50, e: 1.88 }, { H: 3.5, p: 60, e: 1.72 }, { H: 4, p: 40, e: 1.8 }, { H: 4, p: 50, e: 1.55 }, { H: 4, p: 60, e: 1.39 }, { H: 4.5, p: 40, e: 1.55 }, { H: 4.5, p: 50, e: 1.31 }, { H: 4.5, p: 60, e: 1.16 }, { H: 5, p: 40, e: 0.97 }, { H: 5, p: 50, e: 0.97 }, { H: 5, p: 60, e: 0.97 }], geo: { X: 0.29, page: '14, 17', drawn: ['Holzträgerschalung H 20, X = 29 cm im Bild gemessen, da nicht bemasst', 'H 20 timber beam formwork, X = 29 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500, ref: { p: 60, H: 5.0, e: 1.0, Z: 322, V: 226, V1: 2 } },
+  'hb-sb500u': { name: ['Hünnebeck Stützbock 500 mit SB-Unterteil 200', 'Hünnebeck brace frame 500 with SB base section 200'], Hmax: 6.6, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 5.5, p: 40, e: 1.74 }, { H: 5.5, p: 50, e: 1.45 }, { H: 5.5, p: 60, e: 1.27 }, { H: 6, p: 40, e: 1.56 }, { H: 6, p: 50, e: 1.3 }, { H: 6, p: 60, e: 1.13 }, { H: 6.6, p: 40, e: 0.97 }, { H: 6.6, p: 50, e: 0.97 }, { H: 6.6, p: 60, e: 0.97 }], geo: { X: 0.23, page: '14, 19', drawn: ['MANTO mit SB-Gurt 240, X = 23 cm im Bild gemessen, da nicht bemasst', 'MANTO with SB waler 240, X = 23 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500U, ref: { p: 40, H: 6.6, e: 1.0, Z: 328, V: 200, V1: 31 } },
   // PERI: Höhen nach der Montageanleitung V2.0 (S. 6), 60 kN/m² nach der Broschüre 09/2018 (S. 5); die
   // Belastungstabellen stehen in der „PERI Design Information Brace Frame SB“, die nicht frei abrufbar ist
   'peri-sb-a': { name: 'PERI SB-A', Hmax: 3.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A']) },

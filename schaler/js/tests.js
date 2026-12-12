@@ -9,16 +9,18 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES, walerElement, elementTieRow } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, MAKER_WALERS, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, toLink, fromLink, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
+import { etaTone, verdictOf, verdictHead, panel } from './result-kit.js';
+import { percentText } from '../shared/steps.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
-import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN } from './trench.js';
+import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain } from './trench.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
@@ -28,6 +30,9 @@ import { bucklingResistance } from '../shared/steel-buckling.js';
 import { fixed } from '../shared/format.js';
 import { headerLayout } from '../shared/header.js';
 import { profileRecord } from '../shared/steel-sections.js';
+// Prüfrunde 12.12. Eingabe/App
+import { BACK_BASES, getPath, setPath } from './model.js';
+import { newGurtHeight } from './inputs.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const fmt = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) : String(v));
@@ -67,13 +72,17 @@ export function coreGroups() {
     eqv(din('F2', 2).sigma, 39, 'F2: 10·2 + 19');
     eqv(din('F3', 2).sigma, 46, 'F3: 14·2 + 18');
     eqv(din('F4', 2).sigma, 51, 'F4: 17·2 + 17');
-    eqv(din('F5', 2).sigma, 88, 'F5: 44·2');
-    eqv(din('F6', 2).sigma, 125, 'F6: 62.5·2');
-    eqv(din('SVB', 2).sigma, 105, 'SVB: 52.5·2');
+    // F5, F6, SVB: 25 + C·v·K1 (DIN 18218:2010 Tab. 1 nach Schmitt 2017, Tab. 2-3; nicht C·v·K1 wie in der Leseprobe)
+    eqv(din('F5', 2).sigma, 85, 'F5: 25 + 30·2');
+    eqv(din('F6', 2).sigma, 101, 'F6: 25 + 38·2');
+    eqv(din('SVB', 2).sigma, 91, 'SVB: 25 + 33·2');
+    eqv(din('F6', 1, { tE: 10 }).sigma, 101, 'F6, t_E = 10 h, v = 1: 25 + 38·1·2 = 101 (Gamil et al. 2021, Bild 3: rund 100)');
+    eqv(din('SVB', 1, { tE: 10 }).sigma, 91, 'SVB, t_E = 10 h, v = 1: 25 + 33·2 = 91 ≈ (1 + 0.26·1·10)·25 = 90 (Gamil et al. 2021, Gl. 6)', 1.01);
     // Mindestwerte
     eqv(din('F1', 0.5).sigma, 25, 'F1 bei v = 0.5: Mindestwert 25');
     check(din('F1', 0.5).atMin, 'F1 bei v = 0.5: Mindestwert erkannt');
-    eqv(din('F5', 0.5).sigma, 30, 'F5 bei v = 0.5: Mindestwert 30');
+    eqv(din('F5', 0.1).sigma, 30, 'F5 bei v = 0.1: 25 + 3 = 28 → Mindestwert 30');
+    check(!din('F5', 0.5).atMin && Math.abs(din('F5', 0.5).sigma - 40) < 1e-9, 'F5 bei v = 0.5: 25 + 15 = 40, über dem Mindestwert');
     // K1: Tabellenwerte und Formel
     eqv(dinK1('F3', 10).value, 1.4, 'K1 F3, 10 h (Tabelle)');
     eqv(dinK1('F2', 20).value, 1.8, 'K1 F2, 20 h (Tabelle)');
@@ -612,7 +621,7 @@ export function coreGroups() {
     check(ph.includes('data-path="system.form"') && ph.includes('data-path="system.panel.type"') && ph.includes('data-path="system.panel.stack"') && !ph.includes('data-path="system.tie.spacing"'), 'Teile: Bauart, System und Aufbau; Ankerabstand nach System');
     check(!/data-path="system\.gurts|data-path="pressure\.top"/.test(cardsHtml(m)), 'links: keine Gurtlage und keine Schalungshöhe');
     const pr = partsResults(m, a);
-    check(/sch-pill good/.test(pr.panel) && /≤ p_zul = 60/.test(pr.panel) && !pr.sheet && !pr.beam && !pr.waler, 'Ergebnis: Rahmenelemente mit σ_max ≤ p_zul, keine Schalhaut, Träger, Gurte');
+    check(/sch-pill good/.test(pr.panel) && /≤ p<sub>zul<\/sub> = 60/.test(pr.panel) && !pr.sheet && !pr.beam && !pr.waler, 'Ergebnis: Rahmenelemente mit σ_max ≤ p_zul, keine Schalhaut, Träger, Gurte');
     const sol = pressureSolution(m, fw);
     check(sol.includes('Rahmenschalung') && sol.includes('Elementstoss') && !sol.includes('Biegung der Schalhaut') && !/f_{m,d}/.test(sol), 'Lösungsweg: Rahmenschalung, Anker in den Stössen, kein Schalhautnachweis');
     const fig = pressureFigure(m, fw) + frontFigure(m, fw);
@@ -626,7 +635,7 @@ export function coreGroups() {
     syncCatalog(hp, 'system.panel.type');
     hp.pressure.rate.v = 3;
     const ah = computeAll(hp);
-    check(ah.fw.panel.eta > 1 && messages(hp, ah).some((x) => x.kind === 'warn' && /p_zul = 40/.test(x.text)) && /sch-pill bad/.test(partsResults(hp, ah).panel) && /> p_zul/.test(partsResults(hp, ah).panel), `Frami bei σ_max = ${ah.fw.pressure.sigma.toFixed(0)} > 40: Warnung`);
+    check(ah.fw.panel.eta > 1 && messages(hp, ah).some((x) => x.kind === 'warn' && /p_zul = 40/.test(x.text)) && /sch-pill bad/.test(partsResults(hp, ah).panel) && /> p<sub>zul<\/sub>/.test(partsResults(hp, ah).panel), `Frami bei σ_max = ${ah.fw.pressure.sigma.toFixed(0)} > 40: Warnung`);
     const st = cloneModel(m);
     st.pressure.H = 3.0;
     st.system.panel.stack = '2.70+1.35';
@@ -670,7 +679,7 @@ export function coreGroups() {
     check(ad.issues.length === 0 && fd.panel.stack.id === '2.50+L1.00+L0.25' && fd.gurts.join('/') === '0.53/1.97/2.5/3.5', `DOMINO H = 3.70: 2.50 + 1.00 + 0.25 liegend (${fd.gurts.join('/')})`);
     check(near(fd.ties.a, 1.0) && near(fd.ties.lying.a, 1.25) && fd.ties.rows.map((x) => x.a).join('/') === '1/1/1.25/1.25', `DOMINO: stehend a = 1.00, liegend a_L = 2.50/2 = 1.25 (${fd.ties.rows.map((x) => x.a).join('/')})`);
     check(fd.lyingRow.n === 4 && fd.tieRow.n === 6 && fd.tieCount === 6 * 2 + 4 * 2, `L = 5: stehend 6, liegend 4 je Lage = ${fd.tieCount} Anker`);
-    check(/a = 1\.00 \/ 1\.25 m/.test(summaryHtml(dl, ad)) && /a_\{L,erf\}/.test(pressureSolution(dl, fd)), 'DOMINO: Ankerabstand „1.00 / 1.25“, a_L,erf im Lösungsweg');
+    check(/Ankerabstand<\/span><\/div><div class="schr-hero-val"><strong>1\.00 \/ 1\.25<\/strong><span class="schr-unit">m</.test(summaryHtml(dl, ad)) && /a_\{L,\\text\{erf\}\}/.test(pressureSolution(dl, fd)), 'DOMINO: Ankerabstand „1.00 / 1.25“, a_L,erf im Lösungsweg');
     // Lage mit eigenem Abstand für sich: a_L,erf aus der eigenen Lage, Ausnutzung mit a_L
     const td = tieDesign([{ name: 'A', R: 50 }, { name: 'C', R: 80 }], { spacingMode: 'given', spacing: 1.0, levelA: [1.0, 1.25], levelOwn: [false, true] }, 90);
     check(td.governing.name === 'A' && near(td.aReq, 1.8) && td.lying && near(td.lying.aReq, 90 / 80) && near(td.rows[1].Z, 100) && near(td.etaMax, 100 / 90), `eigene Lage: a_erf = 1.80 (A), a_L,erf = 1.125 (C), Z_C = 80 · 1.25 = 100 > 90 (η = ${td.etaMax.toFixed(3)})`);
@@ -902,7 +911,7 @@ export function coreGroups() {
       va.system.gurts = [0.3, 1.3, 2.4];
       va.system.brace.frame = 'doka-variabel-a';
       syncCatalog(va, 'system.brace.frame');
-      check(pressureSolution(va, computeAll(va).fw).includes('\\min(1.50;\\ e_{max})'), 'Variabel A, H = 3 m: Lösungsweg zeigt e = min(e_erf; e_max)');
+      check(pressureSolution(va, computeAll(va).fw).includes('\\min(1.50;\\ e_{\\max})'), 'Variabel A, H = 3 m: Lösungsweg zeigt e = min(e_erf; e_max)');
       va.system.brace.spacingMode = 'given';
       va.system.brace.spacing = 0.6;
       check(!messages(va, computeAll(va)).some((x) => /Sehr enge/.test(x.text)), 'vorgegebener Abstand 0.60 m: keine Warnung „sehr enge Bockstellung“');
@@ -979,9 +988,14 @@ export function coreGroups() {
     g.system.form = 'girder';
     g.system.gurtMode = 'manual';
     g.system.gurts = [...r.gurts];
+    // Trägerschalung: dort zählt auch die Ebenheit, sie kann den Bockabstand verkleinern; zum Vergleich gleiches e
+    const rc = computeAll(g).fw;
+    check(rc.brace.e <= r.brace.e + 1e-9 && (rc.brace.e === r.brace.e || (rc.brace.byWaler && rc.brace.byWaler.by.includes('flatness'))), `Trägerschalung: e = ${rc.brace.e} m (Ebenheit), Rahmenschalung ${r.brace.e} m`);
+    g.system.brace.spacingMode = 'given';
+    g.system.brace.spacing = r.brace.e;
     const rg = computeAll(g).fw;
     eqv(rg.brace.M, r.brace.M, 'Kippmoment wie bei Gurten auf gleicher Höhe');
-    eqv(rg.brace.e, r.brace.e, 'Bockabstand wie bei Gurten auf gleicher Höhe');
+    eqv(rg.brace.e, r.brace.e, 'Bockabstand wie bei Gurten auf gleicher Höhe (vorgegeben)');
     eqv(rg.members.waler.M, r.panelWaler.M, 'Riegelmoment wie der Gurt der Trägerschalung');
     eqv(rg.members.waler.etaVM, r.panelWaler.etaVM, 'Vergleichsspannung wie der Gurt der Trägerschalung');
     // Eingabe, Ergebnis, Lösungsweg
@@ -1570,7 +1584,541 @@ export function coreGroups() {
     const solw = pressureSolution(normalizeModel(defaultModel()), computeFormwork(normalizeModel(defaultModel())));
     check(/\\cdot 10\^\{-6\}\} \\cdot 10\^\{-3\}/.test(solw) && /\\cdot 10\^3 = /.test(solw), 'Einheiten: σ_m mit · 10⁻³, w mit · 10³');
   }));
+  // Zweite Prüfrunde 11.12. (drei Lese-Prüfer): Bock, Abstände, Eingabe, Auftrieb, Massketten, Texte
+  groups.push(group('Prüfrunde 11.12. (2): Bock, Abstände, Eingabe, Auftrieb, Masse', (check, eqv) => {
+    const ex = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    const msg = (m) => messages(m, computeAll(m)).map((x) => x.text).join(' | ');
+    // senkrechter Anker: waagrechte Kraft am Fuss nicht nachgewiesen → Warnung
+    const v = ex('single-brace');
+    v.pressure.method = 'hydro';
+    v.pressure.H = 2;
+    v.system.gurts = [0.3, 1.0, 1.7];
+    Object.assign(v.system.brace, { frame: 'custom', hd: 1.8, b: 2.5, anchor: 'cast15', count: 2, anchorMode: 'vertical' });
+    check(validate(v).length === 0 && /Anker senkrecht/.test(msg(v)) && /Eigener Bock/.test(msg(v)), 'Anker senkrecht: Warnung zur waagrechten Kraft H, eigener Bock: Strebe und Pfosten nicht nachgewiesen');
+    // Bock ohne Belastungstabelle: „prüfen“ statt „Tabelle“
+    const u = ex('single-brace');
+    u.pressure.H = 4.5;
+    u.system.gurts = [0.3, 1.5, 2.7, 3.9];
+    u.system.brace.frame = 'doka-universal-a';
+    syncCatalog(u, 'system.brace.frame');
+    u.system.brace.anchor = 'cast26';
+    const uA = computeAll(u);
+    check(/Keine frei zugängliche Belastungstabelle/.test(msg(u)) && /sch-pill warn/.test(partsResults(u, uA).frame) && /ohne Tabelle/.test(partsResults(u, uA).frame), 'Doka Universal: ohne Tabelle → Warnung und „prüfen“');
+    check(/sch-pill good/.test(partsResults(ex('single-brace'), computeAll(ex('single-brace'))).frame), 'Doka Variabel mit Tabelle: weiter „Tabelle“');
+    // eigener Bock mit Strebe tief unten: Gurte darüber gemeldet
+    const h = ex('single-brace');
+    Object.assign(h.system.brace, { frame: 'custom', hd: 1.0 });
+    check(messages(h, computeAll(h)).some((x) => x.path === 'system.brace.hd' && /Gurt B, C, D über dem Strebenanschluss/.test(x.text)), 'eigener Bock: Gurte über h_d gemeldet');
+    // kurze Wand: trotzdem zwei Anker je Gurt bzw. zwei Böcke
+    const w = ex('wall-es');
+    w.pressure.plan.L = 1.5;
+    const wA = computeAll(w);
+    check(wA.fw.tieRow.n === 2 && wA.fw.tieRow.raised && /trotzdem zwei Anker/.test(msg(w)), `Wand 1.50 m: zwei Anker je Gurt (${wA.fw.tieRow.xs.join(', ')})`);
+    v.pressure.plan.L = 10;
+    check(computeAll(v).fw.braceRow.n >= 2, 'eigener Bock mit grossem e: mindestens zwei Böcke');
+    check(spreadPoints(1.5, 1.95).n === 1 && spreadPoints(1.5, 1.95, 2).n === 2, 'spreadPoints: kleinste Anzahl nur auf Wunsch');
+    // Anker nicht 1 cm nebeneinander am Wandende
+    check(JSON.stringify(panelTieRow(1.36, 1.35).xs) === '[0,1.36]', 'Rahmenschalung 1.36 m: kein Anker 1 cm vor dem Ende');
+    check(JSON.stringify(lyingTieRow(2.71, PANELS['doka-framax'].lying).xs) === '[0.575,2.125]', 'liegend 2.71 m: kein Randanker 1 cm neben dem letzten');
+    // Eingabe: leerer Gurt, gleiche Höhen, Beiwerte, Wichte, Name des Werts
+    const g = ex('wall-din');
+    g.system.gurts[1] = NaN;
+    check(JSON.stringify(validate(g).map((x) => x.path)) === '["system.gurts.1"]', 'leere Gurthöhe: ein Fehler am richtigen Feld');
+    const g2 = ex('wall-din');
+    g2.system.gurts[2] = g2.system.gurts[1];
+    check(JSON.stringify(validate(g2).map((x) => x.path)) === '["system.gurts.2"]', 'gleiche Gurthöhe: am zweiten Gurt');
+    const fx = ex('wall-din');
+    fx.members.gammaF = 0.9;
+    fx.members.waler.gammaM = 0.5;
+    fx.pressure.gamma = 2400;
+    const fp = validate(fx).map((x) => x.path);
+    check(['members.gammaF', 'members.waler.gammaM', 'pressure.gamma'].every((p) => fp.includes(p)), 'γ_F, γ_M unter 1 und Wichte 2400 (kg/m³ statt kN/m³) abgelehnt');
+    const sh = ex('wall-din');
+    sh.members.sheet.type = 'custom';
+    sh.members.sheet.t = 0;
+    check(validate(sh).some((x) => x.path === 'members.sheet.t' && /^Dicke t > 0/.test(x.text)), 'Meldung nennt den Wert: „Dicke t > 0 eingeben“');
+    // Auftrieb: Lastfaktoren auf der unsicheren Seite, unbekannte Art
+    const b = ex('buoy-pipes');
+    b.buoyancy.gammaG = 1.35;
+    b.buoyancy.gammaA = 0.9;
+    const bm = messages(b, computeAll(b));
+    check(bm.some((x) => x.path === 'buoyancy.gammaG') && bm.some((x) => x.path === 'buoyancy.gammaA'), 'Auftrieb: γ_G > 1 und γ_A < 1 gewarnt');
+    const bk = ex('buoy-pipes');
+    bk.buoyancy.items[0].kind = 'box';
+    check(validate(bk).some((x) => x.path === 'buoyancy.items.0.kind'), 'Auftrieb: unbekannte Art abgelehnt');
+    // Massketten gehen auf: Summe der Felder = Länge (3 Stellen, wenn nötig)
+    for (const id of ['wall-din', 'back-rock', 'wall-es']) {
+      const m = ex(id);
+      const svg = frontFigure(m, computeAll(m).fw);
+      const t = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((x) => x[1]);
+      const i = t.findIndex((x) => / × .* = /.test(x));
+      const sum = Number(t[i - 2]) + Number(t[i].split(' = ')[1]) + Number(t[i - 1]);
+      eqv(sum, m.pressure.plan.L, `${id}: Rand + n × s + Rand = L in der Ansicht`, 1e-3);
+    }
+    // Abstützung hinten: Schnitt und Grundriss mit demselben Mass
+    const sb = ex('single-brace');
+    const sbA = computeAll(sb);
+    const a = Number(pressureFigure(sb, sbA.fw).match(/>a = ([\d.]+)</)[1]);
+    const X = Number(pressureFigure(sb, sbA.fw).match(/>X = ([\d.]+)</)[1]);
+    const rear = Number(slabPlanFigure(sb, sbA.fw).match(/>bis Abstützung ([\d.]+)</)[1]);
+    eqv(rear, a - X, 'Grundriss „bis Abstützung“ = a − X aus dem Schnitt', 1e-6);
+    // Englisch: Formelzeichen perm/req, keine deutschen Reste in den Auswahllisten
+    setLanguage('en', { store: false });
+    const solEn = pressureSolution(sb, sbA.fw);
+    const partsEn = partsHtml(ex('wall-din'));
+    setLanguage('de', { store: false });
+    check(/F_\{\\text\{perm\}\}/.test(solEn) && /e_\{\\text\{req\}\}/.test(solEn) && !/zul\}|erf\}/.test(solEn), 'Englisch: F_perm, e_req statt F_zul, e_erf');
+    check(!/zul M|p_zul/.test(partsEn), 'Englisch: Träger- und Systemlisten ohne „zul“');
+  }));
   groups.push(...trenchGroups());
+  groups.push(group('Prüfrunde 12.12. Schalungsrechnung: Längen im Lösungsweg, Gurt an kurzer Wand, Namen', (check, eqv) => {
+    const ex = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    // Lösungsweg: Längen mit drei Stellen, wo sie nicht auf den Zentimeter aufgehen (Framax 0.575 / 2.125 m,
+    // Doka Variabel h_d = 1.865 m); vorher 0.58 / 2.13 / 1.87, und die eingesetzten Zahlen gaben nicht das Ergebnis
+    const sp = ex('single-panel');
+    const spA = computeAll(sp);
+    const sol = pressureSolution(sp, spA.fw);
+    check(sol.includes('y_{A} = 0.575') && sol.includes('y_{B} = 2.125') && sol.includes('B \\cdot (2.125 - 0.575)'), 'Lagerkräfte: y_A = 0.575, y_B = 2.125 m wie gerechnet (vorher 0.58 / 2.13)');
+    const mm = sol.match(/M = \\Sigma R_i \\cdot y_i = (.*?) (=|\\approx) ([\d.]+)\\,/);
+    const mSum = mm ? mm[1].split(' + ').reduce((s, t) => s + t.split(' \\cdot ').map(Number).reduce((a, b) => a * b, 1), 0) : NaN;
+    check(!!mm && mm[1].includes('0.575') && mm[1].includes('2.125') && (mm[2] === '\\approx' || Math.abs(mSum - Number(mm[3])) < 0.006) && Math.abs(mSum - Number(mm[3])) < 0.02, `Stützbock: M = ΣR·y mit 0.575 / 2.125, „≈“ nur für die letzte Stelle (${mm ? `${mm[1]} → ${mm[3]}` : 'fehlt'})`);
+    check(sol.includes('}{1.865}') && !/h_d = 1\.87\b/.test(sol) && !sol.includes('}{1.87}'), 'Stützbock: S_h = M / 1.865 (vorher 1.87)');
+    // Wand kürzer als zwei Ankerabstände: Gurt mit dem wirklichen Abstand der beiden Anker, nicht mit a > L
+    const w = ex('wall-es');
+    w.pressure.plan.L = 1.5;
+    const wA = computeAll(w);
+    const wl = wA.fw.members.waler;
+    check(wA.fw.tieRow.raised && wl.raised && Math.abs(wl.l - wA.fw.tieRow.s) < 1e-9 && wl.l < wA.fw.ties.a, `kurze Wand: Gurt ℓ = s = ${wl.l} m statt a = ${wA.fw.ties.a} m`);
+    eqv(wl.M, (1.5 * wA.fw.Rmax * wl.l ** 2) / 8, 'kurze Wand: M_d = q_d · s² / 8', 1e-9);
+    check(messages(w, wA).some((x) => /trotzdem zwei Anker/.test(x.text) && /a = 1\.95 m gerechnet/.test(x.text) && /wirklichen Spannweite l = 0\.75 m/.test(x.text)), 'Hinweis: Anker mit a = 1.95 m, Gurt mit s = 0.75 m');
+    check(pressureSolution(w, wA.fw).includes('Abstand der beiden Anker l = 0.75 m') && /ℓ = 0\.75 m/.test(partsResults(w, wA).waler), 'Lösungsweg und Teil „Gurt“: ℓ = 0.75 m');
+    // niedrige Wand: a aus der Ankerkraft weit über L; vorher Gurt mit ℓ = a = 13.50 m bei L = 3 m (879 %)
+    const lw = normalizeModel(merge(defaultModel(), { pressure: { H: 0.8, top: 0.8, rate: { mode: 'direct', v: 2 }, plan: { kind: 'wall', L: 3 } }, system: { gurts: [0.2, 0.6] } }));
+    const lwA = computeAll(lw);
+    check(lwA.fw && lwA.fw.ties.a > 10 && Math.abs(lwA.fw.members.waler.l - 1.5) < 1e-9 && lwA.fw.members.waler.etaVM < 1, `niedrige Wand: a = ${lwA.fw && lwA.fw.ties.a} m, Gurt mit ℓ = 1.50 m erfüllt`);
+    const dn = computeAll(ex('wall-din'));
+    check(!dn.fw.members.waler.raised && dn.fw.members.waler.l === dn.fw.ties.a, 'normale Wand: Gurt weiter mit ℓ = a');
+    // Stützböcke: Wand kürzer als zwei Bockabstände, Gurt mit dem Abstand der beiden Böcke
+    const bw = ex('single-brace');
+    bw.pressure.plan.L = 0.9;
+    const bwA = computeAll(bw);
+    check(bwA.fw && bwA.fw.braceRow.raised && Math.abs(bwA.fw.members.waler.l - bwA.fw.braceRow.s) < 1e-9 && messages(bw, bwA).some((x) => /trotzdem zwei Böcke/.test(x.text) && /der Gurt mit seiner wirklichen Spannweite/.test(x.text)), 'Stützbock, kurze Wand: Gurt mit dem Abstand der beiden Böcke');
+    // Gurt je Element: M̂ mit vier gültigen Ziffern (vorher 0.0144 statt 0.01444, q_d · M̂ ging nicht auf)
+    const mp = defaultModel();
+    mp.system.form = 'girder';
+    mp.members.waler.profile = 'PERI SRZ U100';
+    mp.members.waler.mode = 'span';
+    syncCatalog(mp, 'members.waler.profile');
+    const mpA = computeAll(mp);
+    const me = mpA.fw ? pressureSolution(mp, mpA.fw).match(/M_d = q_d \\cdot \\hat M = ([\d.]+) \\cdot ([\d.]+) = ([\d.]+)/) : null;
+    check(!!me && Math.abs(Number(me[1]) * Number(me[2]) - Number(me[3])) <= 0.0015 * Number(me[3]), `Gurt je Element: q_d · M̂ = M_d mit den gezeigten Zahlen (${me ? me.slice(1).join(' · ') : 'fehlt'})`);
+    // v mit mehr Stellen als gezeigt: „≈“ statt „=“ in σ_hk und h_E
+    const vm = ex('wall-din');
+    vm.pressure.rate = { ...vm.pressure.rate, mode: 'direct', v: 0.5556 };
+    const vs = pressureSolution(vm, computeAll(vm).fw);
+    check(/h_E = v \\cdot t_E = 0\.56 \\cdot [\d.]+ \\approx/.test(vs) && /\\sigma_\{hk\} = \(A \\cdot v \+ B\) \\cdot K_1 = \(\d+ \\cdot 0\.56 \+ \d+\) \\cdot [\d.]+ \\approx/.test(vs), 'v = 0.5556 m/h, gezeigt 0.56: σ_hk und h_E mit „≈“');
+    check(/h_E = v \\cdot t_E = [\d.]+ \\cdot [\d.]+ = /.test(pressureSolution(ex('wall-din'), dn.fw)), 'v mit zwei Stellen: h_E mit „=“');
+    // Namen der Hersteller zweisprachig (Handelsnamen bleiben), englische Anführungszeichen im Quellenhinweis
+    const tm = ex('wall-din');
+    tm.system.tie.type = 'peri15';
+    const inDe = cardsHtml(tm) + partsHtml(tm);
+    let inEn = '';
+    let solEn = '';
+    let solEnDin = '';
+    setLanguage('en', { store: false });
+    try {
+      inEn = cardsHtml(tm) + partsHtml(tm);
+      solEn = pressureSolution(tm, computeAll(tm).fw);
+      solEnDin = pressureSolution(ex('wall-din'), dn.fw);
+    } finally {
+      setLanguage('de', { store: false });
+    }
+    check(inEn.includes('PERI tie rod DW 15') && inEn.includes('Doka tie rod 15.0') && !/Ankerstab|Tie Rod/.test(inEn) && solEn.includes('Tie PERI tie rod DW 15'), 'Englisch: „PERI tie rod DW 15“, „Doka tie rod 15.0“ (vorher „Doka Ankerstab 15,0“)');
+    check(inDe.includes('PERI Ankerstab DW 15') && inDe.includes('Doka Ankerstab 15,0') && !inDe.includes('Tie Rod'), 'Deutsch: „PERI Ankerstab DW 15“ (vorher „PERI Tie Rod DW 15“)');
+    check(!solEnDin.includes('„'), 'Englisch: Quellenhinweis ohne deutsche Anführungszeichen');
+    // Name eines Teils mit „_“ wird im Lösungsweg nicht zum Index
+    const bu = ex('buoy-pipes');
+    bu.buoyancy.items[0].name = 'Rohr_DN100';
+    const bs = buoyancySolution(bu, computeAll(bu).buoy);
+    check(bs.includes('Rohr&#95;DN100') && !bs.includes('<sub>DN100</sub>'), 'Auftrieb: Name „Rohr_DN100“ bleibt Text');
+  }));
+  groups.push(group('Prüfrunde 12.12. Optik: Massketten, Schrift in der viewBox, Formelzeichen', (check, eqv) => {
+    const ex = (id, en = false) => exampleModel(EXAMPLES.find((e) => e.id === id), en);
+    // alle Skizzen eines Modells
+    const figs = (m) => {
+      const all = computeAll(m);
+      if (all.trench) return { sec: trenchSectionFigure(m, all.trench), wall: trenchWallFigure(m, all.trench), front: trenchFrontFigure(m, all.trench), waler: trenchWalerFigure(m, all.trench) };
+      if (all.buoy) return { buoy: buoyancyFigure(m, all.buoy) };
+      return { sec: pressureFigure(m, all.fw), beam: beamFigure(m, all.fw), front: frontFigure(m, all.fw), slab: all.fw.brace ? slabPlanFigure(m, all.fw) : '', mem: all.fw.members ? memberSectionFigure(m, all.fw) : '' };
+    };
+    // Texte einer Skizze mit geschätztem Umriss (Breite 0.56 em je Zeichen wie textWidth; gedreht: Länge senkrecht)
+    const texts = (svg) => [...svg.matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)].map(([, attrs, inner]) => {
+      const a = (n) => (new RegExp(` ${n}="([^"]*)"`).exec(attrs) || [])[1];
+      const t = inner.replace(/<[^>]+>/g, '').replace(/​/g, '').replace(/&[a-z]+;/g, 'x');
+      const size = Number(a('font-size')) || 12;
+      const len = t.length * size * 0.56;
+      const x = Number(a('x'));
+      const y = Number(a('y'));
+      const anchor = a('text-anchor') || 'start';
+      const rot = /rotate\(-90/.test(attrs);
+      const lo = anchor === 'middle' ? -len / 2 : anchor === 'end' ? -len : 0;
+      return rot ? { t, rot, x0: x - size, x1: x + 0.3 * size, y0: y - lo - len, y1: y - lo, x, y } : { t, rot, x0: x + lo, x1: x + lo + len, y0: y - size, y1: y + 0.3 * size, x, y };
+    });
+    const vb = (svg) => /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg).slice(1).map(Number);
+
+    // 1. Jede Schrift liegt in der viewBox, in beiden Sprachen; --sk-w am <svg> = Breite der viewBox (für die
+    //    Mindestgrösse auf dem Handy in css/schaler.css)
+    for (const en of [false, true]) {
+      setLanguage(en ? 'en' : 'de', { store: false });
+      const bad = [];
+      let skw = true;
+      for (const e of EXAMPLES) {
+        for (const [key, svg] of Object.entries(figs(ex(e.id, en)))) {
+          if (!svg) continue;
+          const [W, H] = vb(svg);
+          if (!new RegExp(`style="--sk-w:${W}"`).test(svg)) skw = false;
+          for (const b of texts(svg)) if (b.x0 < -6 || b.y0 < -3 || b.x1 > W + 6 || b.y1 > H + 3) bad.push(`${e.id}/${key} „${b.t}“`);
+        }
+      }
+      check(bad.length === 0, `${en ? 'EN' : 'DE'}: alle Beschriftungen der 12 Beispiele innerhalb der viewBox${bad.length ? ` – ausserhalb: ${bad.slice(0, 4).join(', ')}` : ''}`);
+      check(skw, `${en ? 'EN' : 'DE'}: jede Skizze trägt --sk-w = Breite der viewBox`);
+    }
+    setLanguage('de', { store: false });
+
+    // 2. „n × s = Summe“ steht auf einem Schild (keine Hilfslinie durch die Zahl) und die Kette geht auf
+    for (const id of ['wall-din', 'single-brace', 'single-panel', 'back-rock']) {
+      const m = ex(id);
+      const svg = frontFigure(m, computeAll(m).fw);
+      const groupsOf = [...svg.matchAll(/<rect class="sk-paper sk-dim-plate"[^>]*\/><text class="dim-text"[^>]*>(\d+) × ([\d.]+) = ([\d.]+)<\/text>/g)];
+      const all = [...svg.matchAll(/>(\d+) × ([\d.]+) = ([\d.]+)</g)];
+      check(all.length > 0 && groupsOf.length === all.length, `${id}: ${all.length} Kettenmass(e) „n × s = Summe“, jedes mit Schild`);
+      for (const g of all) eqv(Number(g[1]) * Number(g[2]), Number(g[3]), `${id}: ${g[1]} × ${g[2]} = ${g[3]}`, 2e-3);
+    }
+    // kurze Wand: kein Sammelmass, das an die Randfelder stösst; die Felder einzeln summieren zu L
+    {
+      const m = ex('wall-din');
+      m.pressure.plan.L = 1.2;
+      const svg = frontFigure(m, computeAll(m).fw);
+      const tx = texts(svg).filter((b) => !b.rot && /^[\d.]+$/.test(b.t) || / × /.test(b.t));
+      const rows = new Map();
+      for (const b of tx) rows.set(b.y, [...(rows.get(b.y) || []), b]);
+      let clash = 0;
+      for (const row of rows.values()) {
+        row.sort((p, q) => p.x0 - q.x0);
+        for (let i = 1; i < row.length; i++) if (row[i].x0 < row[i - 1].x1 - 3) clash++;
+      }
+      check(clash === 0, `Wand 1.20 m: Masszahlen einer Kette stossen nicht aneinander (${clash} Überschneidungen)`);
+      const top = Math.min(...[...rows.keys()]);
+      const sum = rows.get(top).reduce((s, b) => s + (/ × /.test(b.t) ? Number(b.t.split(' = ')[1]) : Number(b.t)), 0);
+      eqv(sum, 1.2, 'Wand 1.20 m: Kette der Träger summiert zu L', 1e-3);
+    }
+
+    // 3. Senkrechte Masse: zu kleines Feld nicht gedreht über die Schrägstriche
+    {
+      const m = ex('back-rock');
+      const svg = pressureFigure(m, computeAll(m).fw);
+      const b = texts(svg).find((x) => /^0\.20( m)?$/.test(x.t));
+      check(b && !b.rot && /sk-dim-plate/.test(svg), 'Felswand: 0.20 über dem Spiegel waagrecht zwischen den Hilfslinien');
+      check(/class="sk-paper sk-dim-plate"[^>]*\/><text class="dim-text"[^>]*rotate\(-90[^>]*>h<tspan/.test(svg), 'h_s im Druckbild mit Schild (Höhenlinien kreuzen die Zahl nicht)');
+      const c = ex('wall-din');
+      const w0 = vb(pressureFigure(c, computeAll(c).fw))[0];
+      c.system.gurts = [0.3, 0.5, 3.3];
+      const svgC = pressureFigure(c, computeAll(c).fw);
+      const t20 = texts(svgC).find((x) => x.t === '0.20');
+      check(t20 && !t20.rot && t20.x1 <= vb(svgC)[0] && vb(svgC)[0] > w0, 'Gurte 0.20 m auseinander: Zahl waagrecht rechts der Kette, Bild dafür breiter');
+      const front = texts(frontFigure(c, computeAll(c).fw)).filter((x) => /^\d\.\d+$/.test(x.t) && x.rot);
+      let hit = 0;
+      for (let i = 0; i < front.length; i++) for (let j = i + 1; j < front.length; j++) if (Math.abs(front[i].x - front[j].x) < 4 && Math.min(front[i].y1, front[j].y1) - Math.max(front[i].y0, front[j].y0) > 2) hit++;
+      check(hit === 0, 'Ansicht mit engen Gurten: gedrehte Masszahlen überschneiden sich nicht');
+    }
+    // Graben: Wandkopf 0.30 über Gelände steht ausserhalb der Kette, nicht im 0.60-Feld
+    {
+      const m = ex('trench-soldier');
+      const all = computeAll(m);
+      for (const [name, svg] of [['Schnitt', trenchSectionFigure(m, all.trench)], ['Ansicht', trenchFrontFigure(m, all.trench)]]) {
+        const tx = texts(svg).filter((x) => x.rot && /^\d\.\d\d$/.test(x.t));
+        let hit = 0;
+        for (let i = 0; i < tx.length; i++) for (let j = i + 1; j < tx.length; j++) if (Math.abs(tx[i].x - tx[j].x) < 4 && Math.min(tx[i].y1, tx[j].y1) - Math.max(tx[i].y0, tx[j].y0) > 0) hit++;
+        check(tx.some((x) => x.t === '0.30') && hit === 0, `Rühlwand ${name}: 0.30 und 0.60 der Masskette überschneiden sich nicht`);
+      }
+    }
+
+    // 4. Formelzeichen: Wort-Indizes aufrecht, Englisch ohne deutsche Reste
+    {
+      const t = ex('trench-soldier');
+      const tr = computeAll(t).trench;
+      const de = trenchSolution(t, tr, { explain: true });
+      setLanguage('en', { store: false });
+      const en = trenchSolution(t, tr, { explain: true });
+      const w = ex('wall-din');
+      const enW = pressureSolution(w, computeAll(w).fw, { explain: true });
+      const bu = ex('buoy-pipes', true);
+      const enB = buoyancySolution(bu, computeAll(bu).buoy);
+      setLanguage('de', { store: false });
+      check(/W_\{\\text\{erf\}\}/.test(de) && /M_\{\\max\}/.test(de) && !/_\{erf\}|_\{max\}/.test(de), 'Graben DE: W_erf und M_max mit aufrechtem Index');
+      check(/W_\{\\text\{req\}\}/.test(en) && !/erf\}/.test(en), 'Graben EN: W_req statt W_erf');
+      check(/perm\. V = /.test(enW) && !/perm\. Q/.test(enW), 'EN: Träger mit perm. V wie in der Auswahlliste (nicht perm. Q)');
+      check(/F_\{\\text\{res\}\}/.test(enB) && /n_\{\\text\{req\}\}/.test(enB) && !/_\{(res|req|perm)\}/.test(enB), 'Auftrieb EN: F_res, n_req, F_perm aufrecht');
+    }
+  }));
+
+  groups.push(group('Prüfrunde 12.12.: Eingabe, Auswahllisten, Link und Datei', (check) => {
+    // Datei oder Link mit veränderten Daten laden (wie fromFile in app.js)
+    const load = (fn) => {
+      const src = cloneModel(defaultModel());
+      fn(src);
+      return fromFile(JSON.stringify({ kind: 'schaler', version: 1, model: src }));
+    };
+    // 1. Auswahllisten: Ein Wert, den die Liste nicht kennt, wird beim Laden zur Vorgabe. Vorher zeigte die Liste ihren
+    //    ersten Eintrag, gerechnet wurde aber mit dem anderen Wert.
+    const odd = load((s) => {
+      Object.assign(s.pressure.plan, { kind: 'kreis' });
+      Object.assign(s.pressure.rate, { mode: 'pumpe' });
+      s.system.tie.spacingMode = 'auto';
+      s.system.brace.spacingMode = '';
+      Object.assign(s.buoyancy, { medium: 'oel', gamma: 9, items: [{ kind: 'kugel', gUnit: 't', n: 2 }, 7, null] });
+      s.system.kind = 'back';
+      s.system.back.base = 'cast15'; // Anker der Bodenplatte, nicht in der Liste der Dübel
+    });
+    check(odd.pressure.plan.kind === 'wall' && odd.pressure.rate.mode === 'output' && odd.system.tie.spacingMode === 'calc' && odd.system.brace.spacingMode === 'calc', 'unbekannte Werte: Wand, Steiggeschwindigkeit aus Betonierleistung, Abstände berechnen');
+    check(odd.buoyancy.medium === 'custom' && odd.buoyancy.gamma === 9, 'unbekanntes Medium: eigene Wichte, die geladene Wichte bleibt');
+    const items = odd.buoyancy.items;
+    check(items.length === 3 && items[0].kind === 'pipe' && items[0].gUnit === 'kg' && items[0].n === 2, 'Teil mit unbekannter Form und Einheit: Rohr und kg, die Anzahl bleibt');
+    items[1].name = 'Kasten';
+    check(items[2].name === '' && items[1] !== items[2], 'Teile, die kein Objekt sind: je eine eigene Kopie der Vorgaben (vorher dasselbe Objekt)');
+    check(BACK_BASES.includes(odd.system.back.base), `Rückverankerung mit einem Anker der Bodenplatte: Dübel aus der Liste (${odd.system.back.base})`);
+    // jede Auswahlliste zeigt nach einem unbekannten Wert genau eine gewählte Option, in allen Beispielen
+    const selects = (m) => [...(cardsHtml(m) + partsHtml(m)).matchAll(/<select[^>]*data-path="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)].map((x) => ({ path: x[1], n: (x[2].match(/ selected/g) || []).length }));
+    const bad = new Set();
+    for (const base of [odd, ...EXAMPLES.map((ex) => exampleModel(ex))]) {
+      for (const sel of selects(base)) {
+        const src = cloneModel(base);
+        setPath(src, sel.path, 'unbekannt');
+        const m = fromFile(JSON.stringify({ kind: 'schaler', model: src }));
+        const again = selects(m).find((x) => x.path === sel.path);
+        if (again && again.n !== 1) bad.add(`${sel.path} = ${JSON.stringify(getPath(m, sel.path))}`);
+      }
+    }
+    check(bad.size === 0, `Auswahllisten nach unbekanntem Wert: immer genau eine Option gewählt${bad.size ? ` – nicht bei ${[...bad].join(', ')}` : ''}`);
+
+    // 2. Meldung nur zu einem sichtbaren Feld: ungültiger Wert, dann Bauteil, Bauart, Schalungsart, Verfahren … gewechselt
+    //    (vorher: Stütze mit „Abstand höchstens“, Rahmenschalung mit Stützböcken und Stichmass – Feld verborgen, die
+    //    Meldung liess sich nicht beheben). Leere Liste: der Knopf „+ …“ ist das Ziel.
+    const ADD = { 'system.gurts': 'add-gurt', 'buoyancy.items': 'add-item', 'trench.levels': 'add-level' };
+    const visible = (m, path) => {
+      const html = cardsHtml(m) + partsHtml(m);
+      return html.includes(`data-path="${path}"`) || html.includes(`data-path="${path}.`) || (!!ADD[path] && html.includes(`data-action="${ADD[path]}"`));
+    };
+    const numPaths = (m) => [...(cardsHtml(m) + partsHtml(m)).matchAll(/<input type="text"[^>]*data-path="([^"]+)"[^>]*data-unit=/g)].map((x) => x[1]);
+    const SWITCH = [['pressure.plan.kind', 'column'], ['system.kind', 'single'], ['system.kind', 'back'], ['system.kind', 'double'], ['system.form', 'panel'], ['system.form', 'girder'], ['pressure.method', 'liquid'], ['pressure.method', 'hydro'], ['pressure.method', 'es'], ['system.gurtMode', 'auto'], ['members.waler.mode', 'element'], ['buoyancy.holder.on', false], ['pressure.din.useTemp', false], ['members.sheet.type', 'muster21'], ['members.beam.type', 'h20'], ['system.tie.type', 'dw15'], ['system.brace.anchor', 'cast15'], ['system.brace.frame', 'custom'], ['pressure.rate.mode', 'direct']];
+    const hidden = new Set();
+    let cases = 0;
+    for (const ex of EXAMPLES.filter((x) => x.model.mode !== 'trench')) {
+      const base = exampleModel(ex);
+      for (const path of numPaths(base)) {
+        for (const [sp, sv] of SWITCH) {
+          const m = cloneModel(base);
+          setPath(m, path, NaN);
+          setPath(m, sp, sv);
+          syncCatalog(m, sp);
+          cases++;
+          for (const x of validate(m)) if (!visible(m, x.path)) hidden.add(`${ex.id}: ${path} ungültig, ${sp} = ${sv} → ${x.path}`);
+        }
+      }
+    }
+    check(cases > 1000 && hidden.size === 0, `${cases} Fälle: jede Meldung mit sichtbarem Feld${hidden.size ? ` – nicht: ${[...hidden].slice(0, 4).join('; ')}` : ''}`);
+    const col = cloneModel(defaultModel());
+    Object.assign(col.system.tie, { spacingMode: 'given', spacing: NaN });
+    col.pressure.plan.kind = 'column';
+    check(validate(col).length === 0, 'Stütze: kein Ankerabstand geprüft (Anker an den Ecken, Feld verborgen)');
+    col.pressure.plan.kind = 'wall';
+    check(validate(col).some((x) => x.path === 'system.tie.spacing'), 'Wand: Ankerabstand „höchstens“ geprüft');
+    const flat = exampleModel(EXAMPLES[0]);
+    flat.members.wLimit = 0;
+    check(validate(flat).some((x) => x.path === 'members.wLimit'), 'Trägerschalung: Stichmass geprüft');
+
+    // 3. „+ Gurt“ (app.js über newGurtHeight): oben 0.6 m dazu bis zur Oberkante, dann in die grösste Lücke – nicht
+    //    zweimal auf die Oberkante (vorher „Zwei Gurte auf gleicher Höhe“)
+    const ng = cloneModel(defaultModel()); // H = 3.0 m, Gurte 0.4, 1.6, 2.7
+    const added = [];
+    for (let k = 0; k < 4; k++) {
+      const y = newGurtHeight(ng);
+      added.push(y);
+      ng.system.gurts.push(y);
+      ng.system.gurts.sort((a, b) => a - b);
+    }
+    check(added[0] === 3 && added[1] === 1 && new Set(ng.system.gurts).size === ng.system.gurts.length && validate(ng).length === 0, `„+ Gurt“ viermal: ${added.join(', ')} m, keine zwei Gurte auf gleicher Höhe`);
+    const ngBad = cloneModel(defaultModel());
+    ngBad.pressure.H = NaN;
+    ngBad.system.gurts = [NaN];
+    check(Number.isFinite(newGurtHeight(ngBad)), '„+ Gurt“ bei ungültiger Höhe: trotzdem eine Zahl');
+
+    // 4. Nutzertext (Titel, Name, Teilnamen) aus einem Link: als Text, nie als HTML
+    const evil = '<img src=x onerror=alert(1)>';
+    const xs = exampleModel(EXAMPLES.find((ex) => ex.id === 'buoy-pipes'));
+    Object.assign(xs, { title: evil, name: evil });
+    xs.buoyancy.items[0].name = evil;
+    const linked = fromLink(toLink(xs));
+    const out = cardsHtml(linked) + buoyancySolution(linked, computeAll(linked).buoy);
+    check(linked.title === evil && linked.name === evil && !out.includes('<img') && out.includes('&lt;img'), 'Link mit HTML in Titel, Name und Teilname: Eingabe und Lösungsweg zeigen ihn als Text');
+    let threw = false;
+    try {
+      fromLink('%%%kein-base64');
+    } catch {
+      threw = true;
+    }
+    check(threw, 'kaputter Link: Fehler (app.js meldet „Der Link enthält keine gültige Eingabe.“)');
+
+    // 5. Englisch: Formelzeichen der Eingabe wie im Lösungsweg (Grundbruch F_req statt F_erf)
+    const tr = cloneModel(defaultModel());
+    tr.mode = 'trench';
+    tr.trench.heave.on = true;
+    setLanguage('en', { store: false });
+    let enCards = '';
+    try {
+      enCards = cardsHtml(tr);
+    } finally {
+      setLanguage('de', { store: false });
+    }
+    check(/F<sub>req<\/sub>/.test(enCards) && !/F<sub>erf<\/sub>/.test(enCards), 'Englisch: geforderte Sicherheit F_req');
+  }));
+
+  // Ankerabstand „rechnen“: Anker, Gurt und Ebenheit (12.12.). Vorher nur der Anker; Gurt 127 %, Ebenheit 155 %
+  groups.push(group('Ankerabstand aus Anker, Gurt und Ebenheit', (check, eqv) => {
+    const ex = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    const calc = (mod) => {
+      const m = ex('wall-members');
+      m.system.tie.spacingMode = 'calc';
+      if (mod) mod(m);
+      return m;
+    };
+    const m = calc();
+    const r = computeAll(m).fw;
+    const bw = r.ties.byWaler;
+    check(!!bw && bw.a0 === 1.75 && r.ties.a === 1.4 && bw.by.join() === 'waler,flatness', `UPN 120 doppelt: Anker allein 1.75 m, gewählt ${r.ties.a} m (massgebend ${bw && bw.by.join(', ')})`);
+    const wl = r.members.waler;
+    check(Math.max(wl.etaM, wl.etaV, wl.etaVM) <= 1 && r.members.flatness.eta <= 1, `bei a = 1.40 m halten Gurt (${(wl.etaVM * 100).toFixed(0)} %) und Ebenheit (${(r.members.flatness.eta * 100).toFixed(0)} %)`);
+    eqv(r.ties.etaMax, (r.ties.governing.R * 1.4) / 90, 'Anker mit dem kleineren Abstand nachgewiesen');
+    check(r.tieRow.n === 9 && r.tieCount === 27, `Ankerstellen neu verteilt: ${r.tieRow.n} je Gurt, ${r.tieCount} Stück`);
+    // ein Schritt grösser hält nicht (grösster Abstand in 5-cm-Schritten)
+    const up = calc((x) => { x.system.tie.spacingMode = 'given'; x.system.tie.spacing = 1.45; });
+    const ru = computeAll(up).fw.members;
+    check(Math.max(ru.waler.etaM, ru.waler.etaV, ru.waler.etaVM) > 1 || ru.flatness.eta > 1, 'a = 1.45 m hält nicht');
+    // Meldung, Lösungsweg, Ergebnis
+    const msg = messages(m, computeAll(m));
+    check(msg.some((x) => x.kind === 'note' && x.path === 'system.tie.spacingMode' && /auf a = 1.40 m verkleinert, massgebend: Gurt und Ebenheit/.test(x.text)), 'Hinweis nennt Abstand und Massgebendes');
+    const sol = pressureSolution(m, r);
+    check(/a_\{\\text\{Anker\}\} = 1.75/.test(sol) && /massgebend: Gurt und Ebenheit/.test(sol) && /hielten Gurt und Ebenheit nicht/.test(sol), 'Lösungsweg: Abstand aus dem Anker, dann der gewählte');
+    // vorgegebener Abstand bleibt
+    check(!computeAll(ex('wall-members')).fw.ties.byWaler, 'Abstand vorgegeben: unverändert');
+    // Ebenheit, die kein Abstand rettet: nur der Gurt bestimmt, Hinweis zu Trägern
+    const h = calc((x) => { x.pressure.H = 2; x.system.gurts = [0.3, 1.7]; });
+    const rh = computeAll(h);
+    check(rh.fw.ties.a === 1.85 && rh.fw.ties.byWaler.etaF0 === null && messages(h, rh).some((x) => x.path === 'members.beam.spacing' && /hilft hier nicht/.test(x.text)), 'Schalhaut und Träger allein über s_zul: a nur aus dem Gurt, Hinweis zu den Trägern');
+    // kein Abstand reicht: Warnung am Gurtprofil, Abstand aus dem Anker bleibt
+    const n = calc((x) => { x.members.waler.fyk = 5; });
+    const rn = computeAll(n);
+    check(rn.fw.ties.a === 1.75 && rn.fw.ties.byWaler.a === null && messages(n, rn).some((x) => x.kind === 'warn' && x.path === 'members.waler.profile' && /Gurt hält bei keinem Ankerabstand ab a = 0.30 m/.test(x.text)), 'Gurt viel zu schwach: Warnung, a bleibt 1.75 m');
+    // Stützbock: Bockabstand ebenso, Kräfte je Bock mit dem kleineren e
+    const b = ex('single-brace');
+    Object.assign(b.system.brace, { frame: 'custom', hd: 2.4, b: 2.5, anchor: 'cast26', count: 2 });
+    b.members.waler.profile = 'UPN 80';
+    b.members.waler.count = 1;
+    const rb = computeAll(b).fw.brace;
+    check(rb.byWaler && rb.byWaler.a0 === 2.9 && rb.e === 0.7, `eigener Bock, UPN 80: e = ${rb.byWaler && rb.byWaler.a0} → ${rb.e} m`);
+    eqv(rb.per.FA, rb.anchor.FA * rb.e, 'F_A je Bock mit dem kleineren e');
+    // Rahmenschalung mit Böcken: nur der Riegel zählt (Ebenheit nach Hersteller)
+    const p = ex('single-panel');
+    p.members.waler.profile = 'UPN 80';
+    p.members.waler.count = 1;
+    const rp = computeAll(p).fw;
+    check(rp.brace.byWaler && rp.brace.byWaler.etaF0 === null && rp.brace.e === 0.6 && Math.max(rp.panelWaler.etaM, rp.panelWaler.etaVM) <= 1, `Rahmenschalung, Riegel UPN 80: e = 1.25 → ${rp.brace.e} m`);
+    check(!computeAll(ex('single-panel')).fw.brace.byWaler, 'Beispiel Rahmenschalung: Riegel hält, e unverändert');
+    // Englisch
+    setLanguage('en', { store: false });
+    const en = messages(m, computeAll(m)).map((x) => x.text).join(' ');
+    setLanguage('de', { store: false });
+    check(/Tie spacing reduced to a = 1.40 m, governed by the waler and flatness/.test(en), 'Englisch: Hinweis übersetzt');
+  }));
+
+  groups.push(group('Ergebniskarte: Urteil, Gruppen, Nachweiszeilen', (check) => {
+    const plain = (html) => html.replace(/<[^>]+>/g, '');
+    const headOf = (html) => (html.match(/<div class="schr-verdict (\w+)">([\s\S]*?)<div class="schr-panels">/) || []);
+    const ringOf = (html) => (html.match(/class="schr-ring (\w+)"[\s\S]*?<strong[^>]*>([^<]*)<\/strong>/) || []);
+    const exModel = (id, en = false) => normalizeModel(exampleModel(EXAMPLES.find((x) => x.id === id), en));
+    check(etaTone(0.9) === 'good' && etaTone(0.901) === 'tight' && etaTone(1) === 'tight' && etaTone(1.001) === 'bad' && etaTone(NaN) === 'bad' && etaTone(Infinity) === 'bad', 'Farbe nach Ausnutzung: bis 90 % grün, darüber gelb, über 100 % und ohne Wert rot');
+    // Kopf zeigt Urteil und höchste Ausnutzung
+    const m = exModel('wall-members');
+    const all = computeAll(m);
+    const sum = summaryHtml(m, all);
+    const [, tone, head] = headOf(sum);
+    const mb = all.fw.members;
+    const etaBeam = Math.max(mb.beam.etaM, mb.beam.etaV);
+    check(tone === 'tight' && /Alle 5 Nachweise erfüllt/.test(head) && /Massgebend: Träger/.test(plain(head)), `Kopf: „Alle 5 Nachweise erfüllt“, massgebend der Träger (${tone})`);
+    check(ringOf(sum)[1] === 'tight' && ringOf(sum)[2] === `${percentText(etaBeam)} %` && etaBeam > 0.9 && etaBeam <= 1, `Kopf: höchste Ausnutzung ${ringOf(sum)[2]} im Ring, gelb ab 90 %`);
+    check(sum.indexOf('schr-verdict') < sum.indexOf('schr-panel') && sum.indexOf('schr-panel') < sum.indexOf('d-head'), 'Reihenfolge: Urteil, Werte, Nachweise');
+    check((sum.match(/<section class="schr-panel/g) || []).length === 3 && /Druck<\/h3>[\s\S]*Kräfte<\/h3>[\s\S]*System<\/h3>/.test(sum), 'Werte in drei Gruppen: Druck, Kräfte, System');
+    check(new RegExp(`schr-hero-val"><strong>${fixed(all.fw.pressure.sigma, 2).replace('.', '\\.')}</strong><span class="schr-unit">kN/m²`).test(sum) && new RegExp(`<strong>${fixed(all.fw.ties.a, 2).replace('.', '\\.')}</strong><span class="schr-unit">m<`).test(sum), 'Hauptwerte gross: σ_max und Ankerabstand mit Einheit');
+    check(all.fw.reactions.every((x) => sum.includes(`<dt>${x.name}</dt><dd>${fixed(x.R, 2)} kN/m</dd>`)), 'Lagerkräfte: eine Zeile je Gurt');
+    check(!/class="chip|sol-summary/.test(sum), 'keine alten Kacheln mehr');
+    // nicht erfüllt: Zahl, Namen, Ring über 100 % und rot
+    const bad = cloneModel(m);
+    bad.members.beam.spacing = 0.9;
+    const allBad = computeAll(bad);
+    const sumBad = summaryHtml(bad, allBad);
+    const nBad = (sumBad.match(/class="d-head bad"/g) || []).length;
+    const [, toneBad, headBad] = headOf(sumBad);
+    check(allBad.issues.length === 0 && nBad >= 1 && toneBad === 'bad' && plain(headBad).includes(`${nBad} von 5 Nachweisen nicht erfüllt`) && /Nicht erfüllt: [^<]*Träger/.test(plain(headBad)), `Träger zu weit: Kopf rot, „${nBad} von 5 Nachweisen nicht erfüllt“ mit Namen`);
+    check(ringOf(sumBad)[1] === 'bad' && parseFloat(ringOf(sumBad)[2]) > 100, `nicht erfüllt: Ring rot mit ${ringOf(sumBad)[2]}`);
+    setLanguage('en', { store: false });
+    const sumEn = summaryHtml(bad, computeAll(bad));
+    const okEn = summaryHtml(m, computeAll(m));
+    setLanguage('de', { store: false });
+    check(plain(headOf(sumEn)[2]).includes(`${nBad} of 5 checks not satisfied`) && /All 5 checks satisfied/.test(okEn) && /Governing: Beam/.test(plain(okEn)) && /highest utilisation/.test(okEn) && /Pressure<\/h3>/.test(okEn), 'Kopf und Gruppen auf Englisch');
+    // Warnungen stehen im Kopf, so viele wie in der Liste
+    const wm = exModel('single-brace');
+    wm.system.brace.anchorMode = 'vertical';
+    const wAll = computeAll(wm);
+    const nWarn = messages(wm, wAll).filter((x) => x.kind === 'warn').length;
+    check(wAll.issues.length === 0 && nWarn >= 1 && summaryHtml(wm, wAll).includes(`<span class="schr-pill">${nWarn === 1 ? '1 Warnung' : `${nWarn} Warnungen`}</span>`), `Kopf nennt die Warnungen (${nWarn})`);
+    check(!/schr-pill/.test(sum) || messages(m, all).some((x) => x.kind === 'warn'), 'ohne Warnung kein Zähler im Kopf');
+    // alle Beispiele, beide Sprachen: Kopf zählt die Nachweiszeilen, der Ring zeigt die grösste Ausnutzung der Zeilen
+    for (const lang2 of ['de', 'en']) {
+      setLanguage(lang2, { store: false });
+      for (const ex of EXAMPLES) {
+        const em = exModel(ex.id, lang2 === 'en');
+        const ea = computeAll(em);
+        if (ea.issues.length) { check(false, `${ex.id} (${lang2}): Eingabefehler`); continue; }
+        const s = summaryHtml(em, ea);
+        const [, t2, h2] = headOf(s);
+        const rows = [...s.matchAll(/<div class="d-head (\w+)">[\s\S]*?class="d-eta \w+">([^<]*)</g)];
+        if (ea.buoy) {
+          check(t2 === (ea.buoy.floats ? 'warn' : 'good') && /schr-side/.test(s) && h2.includes(`${fixed(ea.buoy.res, 3)}<span class="schr-unit">kN`) && rows.length === 0, `${ex.id} (${lang2}): Kopf mit Urteil und F_res, ohne Nachweiszeile`);
+        } else {
+          const n = rows.length;
+          const nb = rows.filter((x) => x[1] === 'bad').length;
+          const said = plain(h2).match(lang2 === 'de' ? /Alle (\d+) Nachweise erfüllt|(\d+) von (\d+) Nachweisen nicht erfüllt/ : /All (\d+) checks satisfied|(\d+) of (\d+) checks not satisfied/);
+          check(n >= 2 && said && (nb ? Number(said[2]) === nb && Number(said[3]) === n : Number(said[1]) === n) && (t2 === 'bad') === (nb > 0), `${ex.id} (${lang2}): Kopf zählt ${n} Nachweise, ${nb} nicht erfüllt (${t2})`);
+          const top = rows.map((x) => parseFloat(x[2])).reduce((a, b) => Math.max(a, b), 0);
+          check(parseFloat(ringOf(s)[2]) === top && ringOf(s)[1] === (top > 100 ? 'bad' : top > 90 ? 'tight' : 'good'), `${ex.id} (${lang2}): Ring zeigt die höchste Ausnutzung ${ringOf(s)[2]}`);
+        }
+        check((s.match(/<section class="schr-panel/g) || []).length === 3 && !/NaN|undefined|Infinity/.test(s), `${ex.id} (${lang2}): drei Gruppen, keine leeren Werte`);
+      }
+    }
+    setLanguage('de', { store: false });
+    // Graben: Spriess nicht nachweisbar zählt als nicht erfüllt, der Ring nimmt die grösste gerechnete Ausnutzung
+    const tm = { trench: normalizeTrench({ ...defaultTrench(), strut: { ...defaultTrench().strut, family: 'ROR', profile: 'ROR 273x4' } }) };
+    const tr = computeTrench(tm.trench);
+    const ts = trenchSummaryHtml(tm, tr, { warnings: 2 });
+    check(tr.strut.res.unsupported && headOf(ts)[1] === 'bad' && /1 von \d Nachweisen nicht erfüllt/.test(plain(headOf(ts)[2])) && /Nicht erfüllt: Spriess/.test(plain(headOf(ts)[2])) && Number.isFinite(parseFloat(ringOf(ts)[2])) && /2 Warnungen/.test(ts), 'Graben, Rohr der Klasse 4: Kopf rot, Spriess genannt, Ring mit Zahl, Warnungen gezählt');
+    check(/Boden<\/h3>[\s\S]*Kräfte<\/h3>[\s\S]*Bauteile<\/h3>/.test(ts) && tr.wall.levels.every((lv) => ts.includes(`<dt>Lage ${lv.name}</dt>`)), 'Graben: Gruppen Boden, Kräfte, Bauteile; Lagerkraft je Lage');
+    // Bausteine: ohne Nachweis kein Ring, lange Zahl kleiner gesetzt, leere Gruppe entfällt
+    check(/Gerechnet, ohne Nachweis/.test(verdictHead([])) && !/schr-ring/.test(verdictHead([])) && panel('x', {}) === '', 'ohne Nachweis: Kopf ohne Ring; Gruppe ohne Inhalt entfällt');
+    const big = verdictHead([{ title: 'A', eta: 24.42, state: 'bad' }, { title: 'B', eta: 0.5, state: 'good' }]);
+    check(/<strong class="long">2442 %<\/strong>/.test(big) && /stroke-dasharray="163\.4 163\.4"/.test(big) && /1 von 2 Nachweisen nicht erfüllt/.test(big), 'Ring über 100 %: voll, Zahl kleiner gesetzt');
+    check(verdictOf([{ title: 'A', eta: 0.5, state: 'good' }]).tone === 'good' && /Nachweis erfüllt/.test(verdictHead([{ title: 'A', eta: 0.5, state: 'good' }])) && !/Massgebend/.test(verdictHead([{ title: 'A', eta: 0.5, state: 'good' }])), 'ein Nachweis: „Nachweis erfüllt“ ohne „Massgebend“');
+  }));
+
   return groups;
 }
 
@@ -1909,6 +2457,190 @@ function trenchGroups() {
     setTrenchStyle(before, { store: false });
   }));
 
+  // Prüfrunde Graben: Spriess auf Zug, geneigte Spriesse, Spriesskraft in der Skizze der Longarine, Plausibilität
+  groups.push(group('Graben: Spriess auf Zug, geneigter Spriess, Skizze der Longarine, Plausibilität', (check, eqv) => {
+    setLanguage('de', { store: false });
+    const fx = (v, d = 2) => fixed(v, d);
+    const run = (extra) => {
+      const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+      m.trench = T(extra);
+      return [m, computeTrench(m.trench)];
+    };
+    const lifts = (r) => r.warnings.filter((w) => w.kind === 'strutLift');
+    // Spriess aus der grössten POSITIVEN Lagerkraft der Longarine; eine negative (Spriess auf Zug) wird gemeldet
+    {
+      const [m, r] = run({ waler: { a: 0.5, n: 2, cL: 2, cR: 2 } });
+      const B = r.levels[1];
+      const Rs = B.waler.sol.reactions.map((x) => x.R);
+      check(Rs[0] > 0 && Rs[1] < 0 && Rs[2] > 0, `Kragarme 2 m, a = 0.5 m: mittlerer Spriess mit Zug (${Rs.map((x) => x.toFixed(1)).join(' / ')} kN)`);
+      eqv(B.waler.Rmax, Math.max(...Rs), 'Spriesskraft = grösste positive Lagerkraft, nicht die betragsgrösste');
+      check(B.waler.RmaxIdx === 0 && B.strut.N > 0, 'massgebender Spriess S1 auf Druck');
+      check(r.strut.Nd > 0 && r.strut.eta > 1, `Spriess überlastet erkannt (η = ${(r.strut.eta * 100).toFixed(0)} %, vorher 0 %)`);
+      check(lifts(r).length === 2 && lifts(r).every((w) => w.strut === 2 && w.R < 0), 'Zug im Spriess S2 in beiden Lagen gemeldet');
+      eqv(lifts(r).find((w) => w.level === 'B').R, Rs[1], 'gemeldeter Zug = Lagerkraft des Spriesses S2');
+      const msg = trenchMessages(m, r).filter((x) => x.kind === 'warn').map((x) => x.text).join(' ');
+      const sol = trenchSolution(m, r);
+      check(/Spriess auf Zug/.test(msg) && msg.includes(fx(Rs[1])) && /Zug im Spriess/.test(sol) && sol.includes(fx(Rs[1])), `Hinweis und Lösungsweg nennen den Zug (R = ${fx(Rs[1])} kN)`);
+      const [, r2] = run({ waler: { a: 1, n: 2, cL: 1, cR: 1 } });
+      const l2 = lifts(r2).find((w) => w.level === 'B');
+      check(l2 && l2.strut === 2 && Math.abs(l2.R + 15.5) < 0.1, `Kragarme 1 m, a = 1 m: kleiner Zug im mittleren Spriess gemeldet (${l2 && l2.R.toFixed(1)} kN)`);
+      check(lifts(run({})[1]).length === 0 && lifts(run({ waler: { a: 2, n: 3, cL: 0.5, cR: 0.5 } })[1]).length === 0, 'Vorgabe und kurze Kragarme: kein Zug im Spriess');
+      // Rühlwand: Einzellasten nur in einem Feld (b_T = 3 a) heben den fernen Spriess ab, ungünstigste Trägerlage
+      const [ms, rs] = run({ wall: 'soldier', foot: 'fixed', post: { spacing: 3 }, waler: { a: 1, n: 3, cL: 0, cR: 0 } });
+      check(lifts(rs).length > 0 && /ungünstigsten Lage/.test(trenchMessages(ms, rs).map((x) => x.text).join(' ')), `Rühlwand b_T = 3 · a: Zug im Spriess erkannt (${lifts(rs).map((w) => `${w.level} S${w.strut} ${w.R.toFixed(1)}`).join(', ')})`);
+      check(rs.levels.every((lv) => lv.waler.Rmax >= Math.max(...lv.waler.sol.reactions.map((x) => x.R)) - 1e-9), 'Rühlwand: Spriesskraft nie kleiner als in der gezeichneten Trägerlage');
+    }
+    // geneigter Spriess: unteres Ende (z + b · tan α) nicht unter der Sohle; V = R · tan α ausgewiesen
+    {
+      check(issuesOf(T({ strut: { alpha: 45 }, levels: [0.8, 3.0] })).includes('trench.strut.alpha'), 'geneigt: 3.0 + 1.8 · tan 45° = 4.8 m > h = 4.2 m: Fehler');
+      check(issuesOf(T({ strut: { alpha: 45 }, levels: [0.8, 2.4] })).length === 0, 'geneigt: unteres Ende genau an der Sohle (2.4 + 1.8 = 4.2 m): zulässig');
+      check(issuesOf(T({ strut: { alpha: 15 } })).length === 0 && issuesOf(T({ levels: [0.8, 4.2] })).length === 0, 'Vorgabe mit 15° zulässig; waagrecht: Lage an der Sohle zulässig');
+      check(issuesOf(T({ strut: { alpha: 10 }, levels: [0.8, 4.2] })).includes('trench.strut.alpha'), 'geneigt: Lage an der Sohle, unteres Ende darunter: Fehler');
+      const [mi, ri] = run({ strut: { alpha: 15 } });
+      const V = ri.strut.gov.waler.Rmax * Math.tan((15 * Math.PI) / 180);
+      eqv(ri.strut.V, V, 'geneigt: V = R · tan α');
+      const soli = trenchSolution(mi, ri);
+      const notChecked = (alpha) => { const [mm, rr] = run({ strut: { alpha } }); return trenchMessages(mm, rr).find((x) => /Nicht nachgewiesen/.test(x.text)).text; };
+      check(soli.includes('V = R \\cdot \\tan\\alpha') && soli.includes(fx(V)) && /denselben Lagen/.test(soli), `geneigt: V = ${fx(V)} kN im Lösungsweg, gleiche Lagen an beiden Wänden genannt`);
+      check(notChecked(15).includes(`V = R · tan α = ${fx(V)} kN`) && !/tan α/.test(notChecked(0)), 'geneigt: V unter „Nicht nachgewiesen“, waagrecht nicht');
+    }
+    // Skizze der Longarine: Spriesskraft wie im Nachweis (Rühlwand: Trägerlage für R kann von der für M abweichen)
+    {
+      const ms = exampleModel(EXAMPLES.find((e) => e.id === 'trench-soldier'));
+      ms.trench.post.spacing = 2.5;
+      const rs = computeTrench(ms.trench);
+      const wal = trenchWalerFigure(ms, rs);
+      const drawn = Math.max(...rs.waler.gov.waler.sol.reactions.map((x) => x.R));
+      check(Math.abs(rs.waler.offsetR - rs.waler.offsetM) > 1e-6 && rs.strut.gov.waler.Rmax > drawn + 1, `Beispiel Rühlwand, b_T = 2.5 m: Spriess in anderer Trägerlage massgebend (${fx(rs.strut.gov.waler.Rmax, 1)} > ${fx(drawn, 1)} kN)`);
+      check(wal.includes(`${fx(rs.strut.gov.waler.Rmax, 1)} kN (S${rs.strut.gov.waler.RmaxIdx + 1})`) && wal.includes(`δ = ${fx(rs.waler.offsetR)} m`) && wal.includes(`δ = ${fx(rs.waler.offsetM)} m`), 'Skizze: gezeichnete Trägerlage und massgebende Spriesskraft wie im Nachweis');
+      let same = true;
+      for (const extra of [{}, { waler: { a: 0.5, n: 2, cL: 2, cR: 2 } }, { wall: 'soldier', foot: 'fixed', post: { spacing: 2.0 }, waler: { a: 4, n: 2 } }, { wall: 'soldier', foot: 'fixed', post: { spacing: 3 }, waler: { a: 1, n: 3, cL: 0, cR: 0 } }]) {
+        const [m, r] = run(extra);
+        same = same && trenchWalerFigure(m, r).includes(fx(r.strut.gov.waler.Rmax, 1));
+      }
+      check(same, 'Skizze der Longarine nennt immer die Spriesskraft des Nachweises');
+    }
+    // Plausibilität (keine Normwerte): Breite ab 0.3 m, Lagen ab 0.1 m auseinander, F_erf ≥ 1, Wichte bis 60 kN/m³
+    {
+      check(issuesOf(T({ width: 0.1 })).includes('trench.width') && issuesOf(T({ width: 0.3 })).length === 0, 'Grabenbreite 0.1 m: Fehler, 0.3 m zulässig');
+      check(issuesOf(T({ levels: [1, 1.05] })).some((p) => p.startsWith('trench.levels')) && issuesOf(T({ levels: [1, 1.1] })).length === 0, 'Lagen 5 cm auseinander: Fehler, 10 cm zulässig');
+      const heave = (Freq) => T({ heave: { on: true, c: 20, q: 0, ncMode: 'skempton', Freq } });
+      check(issuesOf(heave(0.9)).includes('trench.heave.Freq') && issuesOf(heave(1)).length === 0, 'Grundbruch F_erf = 0.9: Fehler, 1.0 zulässig');
+      check(issuesOf(T({ gamma: 100 })).includes('trench.gamma') && issuesOf(T({ gamma: 60 })).length === 0, 'Wichte 100 kN/m³ (in kg/m³ vertippt): Fehler, 60 zulässig');
+      const texts = [];
+      validateTrench(T({ width: 0.1, levels: [1, 1.05], heave: { on: true, c: 20, q: 0, ncMode: 'skempton', Freq: 0.9 } }), (ok, path, de, en) => { if (!ok) texts.push(de, en); });
+      check(texts.length >= 8 && texts.every((x) => /plausib/i.test(x)), 'Breite, Lagenabstand und F_erf: als Plausibilität formuliert (de und en)');
+    }
+  }));
+
+  // Prüfrunde 12.12. Graben/Auftrieb: ungünstigste Lage der Rühlwandträger exakt (vorher 48 Schritte: M bis 6 %,
+  // R bis 2 % zu tief), Halterungen, Wichte des Mediums, Grundbruch knapp verfehlt, Fuss frei, Lage nahe der Sohle
+  groups.push(group('Prüfrunde 12.12. Graben/Auftrieb: Trägerlage, Halterungen, Grundbruch, Fuss', (check, eqv) => {
+    setLanguage('de', { store: false });
+    const run = (extra) => {
+      const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+      m.trench = T(extra);
+      return [m, computeTrench(m.trench)];
+    };
+    const msgs = (m, r) => trenchMessages(m, r).map((x) => x.text);
+    // Longarine unter Einzellasten 1 (Dreimomentensatz) wie der Durchlaufträger aus beam.js: Träger auf einem Spriess,
+    // am Ende, auf den Kragarmen
+    {
+      let dev = 0;
+      for (const w of [{ cL: 0, n: 1, a: 2, cR: 0, ps: [0, 0.7, 2] }, { cL: 0.4, n: 3, a: 1.5, cR: 0.9, ps: [0, 0.4, 1.3, 3.1, 5.3] }, { cL: 0.7, n: 2, a: 2.5, cR: 0.3, ps: [0.2, 2.9, 5.6] }, { cL: 1.2, n: 4, a: 1, cR: 1.1, ps: [0.5, 1.7, 3.2, 4.9, 6.3] }]) {
+        const L0 = w.cL + w.n * w.a + w.cR;
+        const sb = solveBeam({ length: L0, supports: Array.from({ length: w.n + 1 }, (_, j) => w.cL + j * w.a), load: [], points: w.ps.map((s) => ({ s, P: 1 })) });
+        const u = walerUnitTrain(w.ps, w);
+        dev = Math.max(dev, ...u.R.map((R, j) => Math.abs(R - sb.reactions[j].R)), Math.abs(u.M - Math.max(sb.Mmax.value, -sb.Mmin.value)));
+      }
+      check(dev < 1e-6, `Longarine unter Trägerlasten wie beam.js (grösste Abweichung ${dev.toExponential(1)})`);
+    }
+    // grösstes Moment: Träger genau an der Spitze des Kragarms c_r = 0.9 m, also M = F · c_r (48 Schritte: 0.84 · F)
+    {
+      const [, r] = run({ wall: 'soldier', foot: 'fixed', post: { spacing: 3.1 }, waler: { a: 4, n: 3, cL: 0.4, cR: 0.9 } });
+      eqv(r.waler.gov.waler.M / r.waler.gov.R, 0.9, 'Rühlwand b_T = 3.1 m, a = 4 m, c_r = 0.9 m: M / F = c_r (Träger am Ende des Kragarms)');
+      check(r.waler.posts.some((x) => Math.abs(x - r.waler.L) < 1e-9), 'gezeichnete Trägerlage: ein Träger am Ende der Longarine');
+    }
+    // grösste und kleinste Spriesskraft nie unter einem feinen Raster der Trägerlage (200 Schritte, beam.js)
+    {
+      for (const ex of [{ post: { spacing: 3.1 }, waler: { a: 1.5, n: 3, cL: 0.4, cR: 0.9 } }, { post: { spacing: 3 }, waler: { a: 1, n: 3, cL: 0, cR: 0 } }]) {
+        const [m, r] = run({ wall: 'soldier', foot: 'fixed', ...ex });
+        const w = m.trench.waler;
+        const Lw = w.cL + w.n * w.a + w.cR;
+        let rMax = -Infinity;
+        let lo = -Infinity;
+        for (let k = 0; k < 200; k++) {
+          const d = (k * m.trench.post.spacing) / 200;
+          const ps = [];
+          for (let i = 0; d + i * m.trench.post.spacing <= Lw + 1e-9; i++) ps.push(d + i * m.trench.post.spacing);
+          const sb = solveBeam({ length: Lw, supports: Array.from({ length: w.n + 1 }, (_, j) => w.cL + j * w.a), load: [], points: ps.map((s) => ({ s, P: 1 })) });
+          rMax = Math.max(rMax, ...sb.reactions.map((x) => x.R));
+          lo = Math.max(lo, ...sb.reactions.map((x) => -x.R));
+        }
+        const g = r.strut.gov;
+        const appR = g.waler.Rmax / g.R;
+        const lift = r.warnings.filter((x) => x.kind === 'strutLift').map((x) => -x.R / r.levels.find((lv) => lv.name === x.level).R);
+        check(appR >= rMax - 1e-9 && appR <= rMax * 1.01, `b_T = ${ex.post.spacing} m, a = ${ex.waler.a} m: R_max / F = ${appR.toFixed(4)} ≥ Raster ${rMax.toFixed(4)}`);
+        check(lo <= 0 || (lift.length > 0 && Math.max(...lift) >= lo - 1e-9), `b_T = ${ex.post.spacing} m, a = ${ex.waler.a} m: Zug im Spriess mindestens wie im Raster (${lo.toFixed(4)} · F)`);
+      }
+    }
+    // Träger knapp neben einem Spriess (c_l → 0): Werte stetig, keine Rundungsfehler aus winzigen Elementen
+    {
+      const [, r0] = run({ wall: 'soldier', foot: 'fixed', waler: { cL: 0 } });
+      for (const cL of [1e-5, 1e-4, 1e-3]) {
+        const [, r1] = run({ wall: 'soldier', foot: 'fixed', waler: { cL } });
+        check(near(r1.waler.gov.waler.M, r0.waler.gov.waler.M, 1e-3) && near(r1.strut.gov.waler.Rmax, r0.strut.gov.waler.Rmax, 1e-3), `Rühlwand c_l = ${cL} m: M und R wie bei c_l = 0 (${r1.waler.gov.waler.M.toFixed(2)} / ${r1.strut.gov.waler.Rmax.toFixed(2)})`);
+      }
+    }
+    // Grundbruch knapp verfehlt: F mit so vielen Stellen, dass F < F_erf sichtbar ist (vorher „1.30 < 1.30“)
+    {
+      const [m, r] = run({ heave: { on: true, c: 17.545, q: 0, ncMode: 'skempton', Freq: 1.3 } });
+      const warn = msgs(m, r).find((x) => x.startsWith('Grundbruch:')) || '';
+      const hit = warn.match(/F = (\d+\.\d+) < (\d+\.\d+)/);
+      check(!r.heave.ok && hit && Number(hit[1]) < Number(hit[2]), `Grundbruch knapp verfehlt: „${hit ? hit[0] : warn}“`);
+      check(hit && trenchSolution(m, r).includes(hit[1]) && trenchSummaryHtml(m, r).includes(`F = ${hit[1]}`), 'gleicher Wert im Lösungsweg und im Kurzergebnis');
+      const [m2, r2] = run({ heave: { on: true, c: 17.6, q: 0, ncMode: 'skempton', Freq: 1.3 } });
+      check(r2.heave.ok && trenchSummaryHtml(m2, r2).includes(`F = ${fixed(r2.heave.F, 2)}`), 'erfüllt: F mit zwei Stellen');
+    }
+    // Fuss frei: Hinweis auf den Kragarm nur mit einer Lage über der Sohle, auch bei der Rühlwand
+    {
+      const free = (extra) => { const [m, r] = run(extra); return msgs(m, r).filter((x) => x.startsWith('Fuss frei')); };
+      check(free({ levels: [0.8, 4.2] }).length === 0 && /unterste Lage an der Sohle/.test(trenchSolution(...run({ levels: [0.8, 4.2] }))), 'Fuss frei, unterste Lage an der Sohle: kein Kragarm genannt');
+      check(free({ levels: [0.8, 2.8] }).some((x) => /Dielen kragen/.test(x)) && free({ wall: 'soldier', levels: [0.8, 2.8] }).some((x) => /Träger kragen/.test(x)), 'Fuss frei mit Kragarm: Hinweis bei Dielen und bei der Rühlwand');
+      check(msgs(...run({})).some((x) => /Kippen der Longarine/.test(x)), 'Kippen der Longarine unter „Nicht nachgewiesen“');
+    }
+    // Fuss gestützt oder eingespannt: Lage mindestens 0.1 m über der Sohle (wie zwischen zwei Lagen)
+    {
+      check(issuesOf(T({ foot: 'pinned', levels: [0.8, 4.15] })).includes('trench.levels.1') && issuesOf(T({ foot: 'pinned', levels: [0.8, 4.1] })).length === 0, 'Fuss gestützt, h = 4.2 m: Lage bei 4.15 m Fehler, bei 4.10 m zulässig');
+      check(issuesOf(T({ foot: 'fixed', levels: [0.8, 4.2] })).includes('trench.levels.1'), 'Fuss eingespannt: Lage an der Sohle Fehler');
+    }
+    // Spriessabstand ab 0.3 m (a = 10⁻⁷ m brach die Rechnung ab); Knicklänge nur mit Knicknachweis geprüft
+    {
+      let res = null;
+      try { res = computeTrench(T({ waler: { a: 1e-7 } })); } catch (e) { res = { thrown: String(e) }; }
+      check(issuesOf(T({ waler: { a: 1e-7 } })).includes('trench.waler.a') && issuesOf(T({ waler: { a: 0.3 } })).length === 0 && res && res.ok === false && !res.thrown, 'Spriessabstand 10⁻⁷ m: Eingabefehler, Rechnung meldet ok = false statt abzustürzen; 0.3 m zulässig');
+      check(issuesOf(T({ strut: { buckling: false, lk: -1 } })).length === 0 && issuesOf(T({ strut: { buckling: true, lk: -1 } })).includes('trench.strut.lk'), 'Knicklänge −1 m: nur mit Knicknachweis ein Fehler (sonst ist das Feld verborgen)');
+      eqv(computeTrench(T({ strut: { buckling: false, lk: -1 } })).strut.Lk, 1.8, 'ohne Knicknachweis: verborgene Knicklänge zählt nicht, l_K = b');
+    }
+    // Auftrieb: mindestens eine Halterung; Abstand grösser als das Teil nicht als Zahl im Kurzergebnis
+    {
+      const mb = normalizeModel(merge(defaultModel(), { mode: 'buoyancy', buoyancy: { medium: 'water', gamma: 10, gammaA: 1.5, gammaG: 0, items: [{ kind: 'pipe', n: 1, D: 0.001, l: 2.5, g: 25, gUnit: 'kg' }], holder: { on: true, F: 1e5 } } }));
+      const all = computeAll(mb);
+      check(validate(mb).length === 0 && all.buoy.floats && all.buoy.holder.count === 1, `F_res / F_zul = ${(all.buoy.res / 1e5).toExponential(1)}: eine Halterung (vorher 0)`);
+      check(summaryHtml(mb, all).includes('Abstand e ≥ Länge l = 2.50 m') && buoyancySolution(mb, all.buoy).includes('e ≥ l = 2.50 m'), 'Abstand grösser als das Teil: Kurzergebnis und Lösungsweg nennen e ≥ l');
+      const mg = (gamma) => validate(normalizeModel(merge(defaultModel(), { mode: 'buoyancy', buoyancy: { gamma } }))).map((x) => x.path);
+      check(mg(2400).includes('buoyancy.gamma') && mg(60).length === 0, 'Wichte des Mediums 2400 (kg/m³ statt kN/m³): Fehler, 60 zulässig');
+    }
+    setLanguage('en', { store: false });
+    {
+      const [m, r] = run({ wall: 'soldier', levels: [0.8, 2.8] });
+      const en = msgs(m, r).join(' ');
+      const g = validate(normalizeModel(merge(defaultModel(), { mode: 'buoyancy', buoyancy: { gamma: 2400 } }))).find((x) => x.path === 'buoyancy.gamma');
+      check(/soldier piles cantilever/.test(en) && /lateral-torsional buckling of the waler/.test(en) && g && /kN\/m³ above 0 up to 60/.test(g.text), 'englische Texte (Fuss frei, Kippen, Wichte)');
+    }
+    setLanguage('de', { store: false });
+  }));
+
   return groups;
 }
 
@@ -1998,6 +2730,10 @@ async function uiGroup() {
       check(sol.querySelector('.katex') !== null, `${ex.id}: Formeln mit KaTeX`);
       check(doc.querySelector('#figure svg') !== null, `${ex.id}: Skizze angezeigt`);
       check(!doc.getElementById('solution').classList.contains('is-stale'), `${ex.id}: Ergebnis aktuell`);
+      // Karte „Ergebnis“: Kopf mit Urteil, drei Gruppen, nichts ragt über die Karte hinaus
+      const sumBox = doc.getElementById('summary');
+      const cardBox = doc.getElementById('resultCard').getBoundingClientRect();
+      check(!!sumBox.querySelector('.schr-verdict .schr-verdict-title') && sumBox.querySelectorAll('.schr-panel').length === 3 && [...sumBox.querySelectorAll('.schr-verdict, .schr-panel, .d-head')].every((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.left >= cardBox.left - 0.5 && b.right <= cardBox.right + 0.5; }), `${ex.id}: Ergebnis mit Urteil und drei Gruppen, alles in der Karte`);
     }
     // Eingabe: ungültige Höhe → Fehler, gültig → wieder aktuell
     win.schaler.loadExample('wall-din');
@@ -2181,11 +2917,13 @@ async function uiGroup() {
 // Danach Sprache und gespeicherte Wahl wie vorher (die Oberflächenprüfung klickt DE | EN, das speichert die Wahl).
 export async function allTestGroups() {
   const before = lang();
-  let stored = null;
+  // gespeicherte Wahl der Sprache und die im Browser gespeicherte Eingabe (schaler-model): Die Oberflächenprüfung lädt
+  // Beispiele und klickt „Neu“ – das überschrieb sonst die Arbeit in Schaler (Prüfrunde 12.12.)
+  const keep = {};
   try {
-    stored = typeof localStorage !== 'undefined' ? localStorage.getItem(LANGUAGE_KEY) : null;
+    if (typeof localStorage !== 'undefined') for (const key of [LANGUAGE_KEY, 'schaler-model']) keep[key] = localStorage.getItem(key);
   } catch {
-    stored = null;
+    // ohne Speicher: nichts zu merken
   }
   setLanguage('de', { store: false });
   try {
@@ -2197,9 +2935,9 @@ export async function allTestGroups() {
   } finally {
     setLanguage(before, { store: false });
     try {
-      if (typeof localStorage !== 'undefined') {
-        if (stored === null) localStorage.removeItem(LANGUAGE_KEY);
-        else localStorage.setItem(LANGUAGE_KEY, stored);
+      for (const [key, value] of Object.entries(keep)) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
       }
     } catch {
       // ohne Speicher: nichts zurückzusetzen

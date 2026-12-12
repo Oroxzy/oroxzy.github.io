@@ -3,11 +3,11 @@
 // app.js baut beides neu, wenn sich Aufbau oder Sprache ändern; beim Tippen bleiben die Felder stehen.
 import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
-import { getPath } from './model.js';
+import { getPath, BACK_BASES, topInput } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
 import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
-import { consistencyName } from './solution.js';
+import { consistencyName, subs } from './solution.js';
 import { trenchCards } from './trench-inputs.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
@@ -23,8 +23,7 @@ const isWall = (m) => m.pressure.plan.kind !== 'column';
 const isDouble = (m) => m.system.kind === 'double';
 const hasTies = (m) => m.system.kind === 'double' || m.system.kind === 'back';
 const isBrace = (m) => m.system.kind === 'single';
-// Dübel für die Rückverankerung in Fels oder Bestand (ohne die Anker der Bodenplatte aus den Stützbock-Tabellen)
-const BACK_BASES = ['fels15', 'fels20', 'ig15', 'ed15', 'ba15', 'ba15gfk'];
+// Dübel für die Rückverankerung: BACK_BASES in model.js (dort hält syncCatalog die Wahl in dieser Liste)
 const baseText = (id) => `${nm(ANCHOR_BASES[id].name)} – ${ANCHOR_BASES[id].N} kN`;
 
 // Karten: { id, title, show, help?, fields, extra? }
@@ -38,7 +37,8 @@ export function cardSpecs() {
       help: L('Die Teile der Schalung (Schalhaut, Träger, Gurte, Anker, Stützbock) wählst du unter der Skizze.', 'Choose the formwork parts (sheathing, beams, walers, ties, brace frame) below the sketch.'),
       fields: [
         sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]]),
-        sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames')], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete')]]),
+        // Stütze: nur zweihäuptig (einhäuptige Arten ausgegraut)
+        sel('system.kind', L('Bauart', 'Type'), [], { optionsOf: (m) => { const col = m.pressure.plan.kind === 'column'; return [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames'), col], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete'), col]]; } }),
         num('pressure.plan.L', L('Länge des Betonierabschnitts', 'Length of the pour section'), 'L', 'm', { show: isWall }),
         num('pressure.plan.d', L('Wanddicke', 'Wall thickness'), 'd', 'm', { show: isWall }),
         num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !isWall(m) }),
@@ -78,7 +78,7 @@ export function cardSpecs() {
         num('pressure.din.tE', L('Erstarrungsende', 'Final setting time'), 't<sub>E</sub>', 'h', { show: isDin }),
         check('pressure.din.useTemp', L('Einbautemperatur berücksichtigen', 'Consider placing temperature'), { show: isDin }),
         num('pressure.din.tPlace', L('Frischbetontemperatur beim Einbau', 'Concrete temperature at placing'), 'T<sub>c</sub>', '°C', { show: (m) => isDin(m) && m.pressure.din.useTemp }),
-        num('pressure.din.tRef', L('Referenztemperatur zu t_E', 'Reference temperature for t_E'), 'T<sub>ref</sub>', '°C', { show: (m) => isDin(m) && m.pressure.din.useTemp }),
+        num('pressure.din.tRef', L('Referenztemperatur zum Erstarrungsende', 'Reference temperature for the end of setting'), 'T<sub>ref</sub>', '°C', { show: (m) => isDin(m) && m.pressure.din.useTemp }),
         sel('pressure.es.consistency', L('Konsistenz', 'Consistency'), ['stiff', 'stiffPlastic', 'plastic', 'softPlastic', 'fluid'].map((id) => [id, consistencyName(id)]), { show: isEs }),
         num('pressure.es.temp', L('Betontemperatur', 'Concrete temperature'), 'T', '°C', { show: isEs }),
         num('pressure.gamma', L('Wichte Frischbeton', 'Unit weight of fresh concrete'), 'γ<sub>c</sub>', 'kN/m³', { show: (m) => m.pressure.method !== 'liquid' }),
@@ -114,7 +114,7 @@ export function cardSpecs() {
       extra: 'items',
       after: [
         check('buoyancy.holder.on', L('Halterungen bemessen', 'Design hold-downs')),
-        num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per holder'), 'F<sub>zul</sub>', 'kN', { show: (m) => m.buoyancy.holder.on }),
+        num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per holder'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
       ],
     },
     // Grabenspriessung (trench-inputs.js)
@@ -125,7 +125,8 @@ export function cardSpecs() {
 // Eingabefeld-HTML (Wert aus dem Modell; text: Rohtext, falls ein Feld gerade ungültig ist)
 function fieldHtml(field, model, raw) {
   if (field.type === 'heading') return `<h3 class="sch-sub">${escapeHtml(field.label)}</h3>`;
-  if (field.type === 'note') return `<p class="help sch-note">${escapeHtml(field.text(model))}</p>`;
+  // Hinweis: Text escaped, Formelzeichen x_y tiefgestellt
+  if (field.type === 'note') return `<p class="help sch-note">${subs(escapeHtml(field.text(model)))}</p>`;
   const value = getPath(model, field.path);
   const id = `f-${(field.key || field.path).replace(/\./g, '-')}`;
   if (field.type === 'check') {
@@ -133,11 +134,29 @@ function fieldHtml(field, model, raw) {
   }
   const label = `<span class="sch-label">${escapeHtml(field.label)}${field.sym ? ` <span class="sch-sym">${field.sym}</span>` : ''}</span>`;
   if (field.type === 'select') {
-    const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('');
+    const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text, off]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}${off ? ' disabled' : ''}>${escapeHtml(text)}</option>`).join('');
     return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><select id="${id}" data-path="${field.path}">${opts}</select></span></label>`;
   }
   const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
   return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" data-path="${field.path}" data-unit="${escapeHtml(field.unit || '')}"${field.nullable ? ' data-nullable="1"' : ''}${field.int ? ' data-int="1"' : ''} value="${escapeHtml(text)}"${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ''}><span class="sch-unit">${escapeHtml(field.unit || '')}</span></span></label>`;
+}
+
+// Höhe für „+ Gurt“ (app.js): 0.6 m über dem obersten, höchstens an der Oberkante; ist dort kein Platz mehr, in der
+// Mitte der grössten Lücke zwischen Unterkante, Gurten und Oberkante (wie „+ Lage“ beim Graben) – nicht ein zweiter
+// Gurt auf derselben Höhe (Prüfrunde 12.12.)
+export function newGurtHeight(model) {
+  const t = topInput(model) === null ? model.pressure.H : topInput(model);
+  const top = Number.isFinite(t) && t > 0 ? t : 3;
+  const known = model.system.gurts.filter((y) => Number.isFinite(y) && y >= 0 && y <= top).sort((a, b) => a - b);
+  const last = known.length ? known[known.length - 1] : 0;
+  let y = Math.min(top, last + 0.6);
+  if (known.length && y - last < 0.05) {
+    const marks = [0, ...known, top];
+    let gap = { size: -1, mid: top / 2 };
+    for (let k = 1; k < marks.length; k++) if (marks[k] - marks[k - 1] > gap.size) gap = { size: marks[k] - marks[k - 1], mid: (marks[k] + marks[k - 1]) / 2 };
+    y = gap.mid;
+  }
+  return Math.round(y * 100) / 100;
 }
 
 function gurtsHtml(model, raw) {
@@ -197,7 +216,7 @@ export function partSpecs(model) {
       key: 'panel',
       title: L('Rahmenelemente', 'Panels'),
       main: [
-        sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).map(([id, x]) => [id, L(`${nm(x.name)} – p_zul = ${x.pzul} kN/m²`, `${nm(x.name)} – p_perm = ${x.pzul} kN/m²`)]), hidden),
+        sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).map(([id, x]) => [id, L(`${nm(x.name)} – zulässig ${x.pzul} kN/m²`, `${nm(x.name)} – permissible ${x.pzul} kN/m²`)]), hidden),
         sel('system.panel.stack', L('Aufbau', 'Arrangement'), [['auto', L('passend zu H', 'to suit H')], ...panelStacks(pd).map((st) => [st.id, stackText(st)])]),
       ],
     });
@@ -218,7 +237,7 @@ export function partSpecs(model) {
     key: 'beam',
     title: L('Träger', 'Beams'),
     main: [
-      sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, `${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], hidden),
+      sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, L(`${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`, `${nm(b.name)} – perm. M = ${b.M} kNm, perm. V = ${b.Q} kN`)]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], hidden),
       num('members.beam.spacing', L('Abstand', 'Spacing'), 'a<sub>T</sub>', 'm'),
     ],
     extra: [
@@ -267,13 +286,13 @@ export function partSpecs(model) {
       key: 'tie',
       title: back ? L('Anker und Dübel', 'Ties and anchors') : L('Anker', 'Ties'),
       main: [
-        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
+        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${nm(t.name)} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
         sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { hideLabel: true, show: () => back }),
         // Gurt je Element: Ankerstellen aus dem Riegel, kein Abstand einzugeben
         sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) }),
         num('system.tie.spacing', L('höchstens', 'at most'), 'a', 'm', { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) && x.system.tie.spacingMode === 'given' }),
       ],
-      extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (x) => x.system.tie.type === 'custom' })],
+      extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (x) => x.system.tie.type === 'custom' })],
     });
   }
   if (isBrace(m)) {
@@ -298,10 +317,10 @@ export function partSpecs(model) {
       main: [
         sel('system.brace.anchor', L('Anker in der Bodenplatte', 'Anchor in the base slab'), [...Object.keys(ANCHOR_BASES).map((id) => [id, baseText(id)]), ['custom', L('eigene Tragkraft je Bock', 'own capacity per frame')]], hidden),
         num('system.brace.count', L('je Bock', 'per frame'), 'n<sub>A</sub>', L('Stück', 'pcs'), { show: (x) => x.system.brace.anchor !== 'custom', int: true }),
-        num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), 'F<sub>zul</sub>', 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
+        num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
       ],
       more: [
-        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]]),
+        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { wide: true }),
         num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (x) => x.system.brace.anchorMode === 'inclined' }),
       ],
     });
@@ -309,7 +328,7 @@ export function partSpecs(model) {
   if (!usesPanel(m)) rows.push({
     key: 'flat',
     title: L('Ebenheit', 'Flatness'),
-    main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), 's<sub>zul</sub>', 'mm')],
+    main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), L('s<sub>zul</sub>', 's<sub>perm</sub>'), 'mm')],
     more: [num('members.gammaF', L('Teilsicherheitsbeiwert der Einwirkung (alle Nachweise)', 'Partial factor on the action (all checks)'), 'γ<sub>F</sub>', '')],
   });
   return rows;
@@ -323,11 +342,11 @@ function partFieldHtml(field, model, raw) {
   const label = field.hideLabel ? '' : `<span class="sch-pf-label">${lab}</span>`;
   const aria = field.hideLabel ? ` aria-label="${escapeHtml(field.label)}"` : '';
   if (field.type === 'select') {
-    const option = ([v, text]) => `<option value="${escapeHtml(v)}"${String(v) === String(value) ? ' selected' : ''}>${escapeHtml(text)}</option>`;
+    const option = ([v, text, off]) => `<option value="${escapeHtml(v)}"${String(v) === String(value) ? ' selected' : ''}${off ? ' disabled' : ''}>${escapeHtml(text)}</option>`;
     const opts = field.groups
       ? field.groups(model).map(([g, names]) => `<optgroup label="${escapeHtml(g)}">${names.map((n) => option([n, n])).join('')}</optgroup>`).join('')
       : (field.optionsOf ? field.optionsOf(model) : field.options).map(option).join('');
-    return `<label class="sch-pf sch-pf-sel${field.hideLabel ? ' sch-pf-main' : ''}" for="${id}">${label}<select id="${id}" data-path="${field.path}"${aria}>${opts}</select></label>`;
+    return `<label class="sch-pf sch-pf-sel${field.hideLabel || field.wide ? ' sch-pf-main' : ''}" for="${id}">${label}<select id="${id}" data-path="${field.path}"${aria}>${opts}</select></label>`;
   }
   const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
   return `<label class="sch-pf" for="${id}">${label}<span class="sch-input"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" data-path="${field.path}" data-unit="${escapeHtml(field.unit || '')}"${field.int ? ' data-int="1"' : ''} value="${escapeHtml(text)}"><span class="sch-unit">${escapeHtml(field.unit || '')}</span></span></label>`;

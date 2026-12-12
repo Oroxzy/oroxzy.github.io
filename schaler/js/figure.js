@@ -16,7 +16,7 @@ import { L } from './i18n.js';
 import { pressureAt } from './pressure.js';
 import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
-import { drawKit, lengthAxis, textWidth, r1, f, clamp, DIM_STYLE } from './figure-kit.js';
+import { drawKit, lengthAxis, textWidth, r1, f, fm, clamp, DIM_STYLE } from './figure-kit.js';
 import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
 import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, beamCross, steelCross } from './figure-parts.js';
 import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
@@ -233,7 +233,7 @@ export function pressureFigure(model, r) {
     const base = br.cap ? br.cap.base : null;
     const phi = an && an.inclined ? an.phi : 90;
     const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
-    over += K.txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
+    over += K.txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN/m`, `${frName}: forces per m of wall in kN/m`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
     // Bock nach der Zeichnung des Herstellers (massstäblich, Austritt des Ankers in X ab der Betonfläche) oder als
     // Dreiecksrahmen: Stiel direkt hinter den Gurten, Strebe in h_d, Fussträger bis b, Fussspindel hinten
     const xPost = xc1 + depthR; // Hinterkante der Gurte
@@ -356,7 +356,7 @@ export function pressureFigure(model, r) {
   const knee = r.profile.find((p, i) => i > 0 && p.p === sigmaMax && r.profile[i + 1] && r.profile[i + 1].p < p.p) || r.profile[0];
   const lowKnee = knee.y < 0.12 * r.top;
   over += K.label(X(sigmaMax) + 6, lowKnee ? y0 - 8 : Y(knee.y) + 17, `σ_max = ${f(sigmaMax)} kN/m²`, { color: liquid ? pal.water : pal.load, cls: 'sk-load-text', weight: '600' });
-  if (knee.y > 1e-6 && model.pressure.method !== 'hydro') s += K.vDim(XB - 196, yS, Y(knee.y), `h_s = ${f(surface - knee.y)} m`, X(sigmaMax));
+  if (knee.y > 1e-6 && model.pressure.method !== 'hydro') s += K.vDim(XB - 196, yS, Y(knee.y), `h_s = ${f(surface - knee.y)} m`, X(sigmaMax), { plate: true });
   // Träger mit Lagern (Gurte) und Lagerkräften
   s += K.line(XB, yT, XB, y0, pal.ink, 3, { cls: 'sk-beam', cap: 'square' });
   for (const y of levels) s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}" stroke-linejoin="round"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}"/></g>`;
@@ -372,12 +372,14 @@ export function pressureFigure(model, r) {
   const ys = [0, ...r.reactions.map((g) => g.s), r.top];
   for (let i = 0; i < ys.length - 1; i++) {
     if (ys[i + 1] - ys[i] < 1e-6) continue;
-    s += K.vDim(xd2, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
+    s += K.vDim(xd2, Y(ys[i + 1]), Y(ys[i]), fm(ys[i + 1] - ys[i]), null, { out: 1 });
   }
   for (const y of ys) s += extLine(XB + 22, Y(y), xd2 + DIM_STYLE.extOver, Y(y));
   over += K.title(XB - 180, L('Druck und Lager', 'Pressure and supports'));
 
-  const W = xd2 + 24;
+  // enge Felder tragen ihre Zahl waagrecht rechts der Kette: dafür etwas mehr Rand
+  const tight = ys.some((y, i) => i > 0 && Math.abs(Y(y) - Y(ys[i - 1])) >= 12 && Math.abs(Y(y) - Y(ys[i - 1])) < textWidth(fm(y - ys[i - 1]), DIM_STYLE.size) * 0.85 + 2);
+  const W = xd2 + 24 + (tight ? 16 : 0);
   const aria = L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall');
   return K.open('sk-section sk-hatched', W, total, aria) + K.close(s + over);
 }
@@ -764,7 +766,7 @@ export function frontFigure(model, r) {
   const ys = [0, ...r.gurts, Ht];
   for (let i = 0; i < ys.length - 1; i++) {
     if (ys[i + 1] - ys[i] < 1e-6) continue;
-    s += K.vDim(xd, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
+    s += K.vDim(xd, Y(ys[i + 1]), Y(ys[i]), fm(ys[i + 1] - ys[i]), null, { out: 1 });
   }
   for (const y of ys) s += extLine(X(xMax) + 24, Y(y), xd + DIM_STYLE.extOver, Y(y));
   // links: Höhe
@@ -802,17 +804,19 @@ export function slabPlanFigure(model, r) {
   if (pbg) {
     zF = pbg.zF;
     zE = pbg.zE !== null ? pbg.zE : zF + 0.05;
-    zR = shp ? zE + shp.rear : zE + br.b;
+    // Abstützung hinten wie im Schnitt: Systemmass a des Herstellers (ab Betonfläche, verschoben um dX)
+    zR = geo && geo.a ? geo.a + pbg.dX : shp ? zE + shp.rear : zE + br.b;
     zB = shp ? zE + Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]])) : zR + 0.05;
   } else if (shp) {
     zE = geo.X;
     zF = Math.max(0.06, geo.X + Math.min(...shp.boxes.map((b) => b[0])));
-    zR = geo.X + shp.rear;
+    zR = geo.a ? geo.a : geo.X + shp.rear; // wie im Schnitt: a des Herstellers
+
     zB = geo.X + Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]]));
   } else if (geo) {
     zE = geo.X;
     zF = Math.max(0.06, geo.X - 0.05);
-    zR = zE + br.b;
+    zR = geo.a ? geo.a : zE + br.b;
     zB = zR + 0.05;
   } else {
     zF = 0.3;
@@ -823,7 +827,7 @@ export function slabPlanFigure(model, r) {
   const margin = 0.35; // Platte über die Böcke hinaus
   const W = 760;
   const padL = 40;
-  const padR = 150;
+  const padR = 164; // Platz für „bis Abstützung 2.18“ / „to rear support 2.18“ auch in breiterer Schrift (Android)
   const availW = W - padL - padR;
   const depth = d + zB + margin;
   const maxSc = Math.min(150, 330 / depth);
@@ -906,7 +910,8 @@ export function slabPlanFigure(model, r) {
   // Beschriftung
   lab += K.label(X(0) + 8, (yW + y0) / 2 + 4, L(`Wand d = ${f(d)}`, `Wall d = ${f(d)}`), { size: 11, weight: '600', cls: 'sk-plan-label', ital: false });
   const xEnd = X(Lw + margin);
-  lab += K.txt(xEnd - 6, ySlab - 6, L('Bodenplatte', 'Base slab'), { anchor: 'end', size: 11, color: pal.muted, cls: 'sk-muted' });
+  // mit Schild: die Hilfslinie des Wandendes läuft sonst durch das Wort
+  lab += K.label(xEnd - 6, ySlab - 6, L('Bodenplatte', 'Base slab'), { anchor: 'end', size: 11, color: pal.muted, cls: 'sk-muted' });
   // Masse längs der Wand: Rand – Böcke – Rand, darunter L
   const yA = ySlab + 28;
   const yB = yA + DIM_STYLE.chainGap;
@@ -956,7 +961,7 @@ export function buoyancyFigure(model, r) {
   s += K.line(bx, by, bx + bw, by, water ? pal.water : pal.concreteLine, w.edge, { cls: 'sk-surface' }) + K.levelMark(bx + bw - 30, by, water ? pal.water : pal.muted);
   for (const x of [bx - 5, bx + bw]) s += K.patRect(x, by - 8, 5, bh + 13, pal.plywood, S.hatch('plywood'), 'sk-wood') + K.rect(x, by - 8, 5, bh + 13, { fill: 'none', stroke: pal.woodLine, width: w.edge });
   s += K.patRect(bx, by + bh, bw, 5, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(bx, by + bh, bw, 5, { fill: 'none', stroke: pal.woodLine, width: w.edge });
-  over += K.txt(28, 50, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: pal.muted, cls: 'sk-muted' });
+  over += K.txt(28, 50, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : b.medium === 'custom' ? L(`Medium γ = ${f(b.gamma, 1)} kN/m³`, `Medium γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: pal.muted, cls: 'sk-muted' });
   // Teile nebeneinander (Querschnitt, höchstens 12 Symbole)
   const shapes = [];
   r.rows.forEach((row) => {
@@ -1046,7 +1051,7 @@ export function memberSectionFigure(model, r) {
       over += note(cx + bf / 2 + 6, yb + tf / 2 + 4, f(beam.tf, 0));
     }
     s += K.hDim(cx - bf / 2, cx + bf / 2, yb + h + 16, f(beam.bf, 0));
-    s += K.vDim(cx - ww / 2 + 2, yb, yb + h, `h = ${f(beam.h, 0)}`, cx - bf / 2);
+    s += K.vDim(Math.max(16, cx - ww / 2 + 2), yb, yb + h, `h = ${f(beam.h, 0)}`, cx - bf / 2); // Masszahl nicht über den linken Rand
     const hint = beam.lattice ? L('Gitterträger: Gurte im Schnitt, Strebe in Ansicht', 'lattice girder: chords in section, strut in elevation') : !beam.rect && !beam.tw ? L('Stegdicke im Datenblatt nicht angegeben', 'web thickness not given in the data sheet') : '';
     over += K.txt(16, yb + h + 40, beam.name, { size: 10.5, weight: '600', ital: false });
     if (hint) over += note(16, yb + h + 54, hint);
