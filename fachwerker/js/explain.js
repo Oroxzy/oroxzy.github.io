@@ -233,3 +233,93 @@ export function whyRitterParallel(x) {
 }
 
 export { list as joinNames };
+
+// ---------------------------------------------------------------- Erklärsätze
+
+// Kurzer Erklärsatz unter der Rechnung eines Schritts, nur in der Stufe „Erklärt“ (solution.js ruft ihn nur dann auf):
+// was der Schritt tut, in einem oder zwei Sätzen; das Warum steht in der Box darunter. Eigene Klasse fw-sol-explain,
+// damit die Tests ihn von den Sätzen unterscheiden, die in allen Stufen stehen.
+const explainNote = (de, en) => `<p class="sol-note fw-sol-explain">${L(de, en)}</p>`;
+
+// x: { pivot (Lagerbuchstabe), unknown (HTML) }
+export function noteMoment(x) {
+  return explainNote(`Für die Lagerkräfte zählt das Fachwerk als Ganzes, wie ein starrer Körper; die Stabkräfte sind innere Kräfte und kommen hier nicht vor. Jede Kraft mal ihr Hebelarm um ${x.pivot}, alle zusammen ergeben null – daraus folgt ${x.unknown}.`,
+    `For the support reactions the truss counts as a whole, like one rigid body; the bar forces are internal and do not appear here. Each force times its lever arm about ${x.pivot}, all added up, gives zero – this yields ${x.unknown}.`);
+}
+
+// x: { axis ('H' | 'V'), unknown (HTML) }
+export function noteAxis(x) {
+  return x.axis === 'H'
+    ? explainNote(`Alle waagrechten Kräfte am ganzen Fachwerk ergeben zusammen null, nach rechts positiv. Unbekannt ist nur ${x.unknown}.`,
+      `All horizontal forces on the whole truss add up to zero, positive to the right. Only ${x.unknown} is unknown.`)
+    : explainNote(`Alle senkrechten Kräfte am ganzen Fachwerk ergeben zusammen null, nach oben positiv. Unbekannt ist nur ${x.unknown}.`,
+      `All vertical forces on the whole truss add up to zero, positive upwards. Only ${x.unknown} is unknown.`);
+}
+
+// x: { r (Anzahl Lagerkomponenten) }
+export function noteFixedDirect(x) {
+  return explainNote(`${x.r} Lagerkomponenten, aber nur 3 Gleichungen am ganzen Fachwerk: Darum beginnt die Rechnung an einem Knoten statt bei den Lagern.`,
+    `${x.r} support components but only 3 equations for the whole truss: so the calculation starts at a node instead of at the supports.`);
+}
+
+export function noteNoZeroBars() {
+  return explainNote('Kein Knoten passt zu einer der Regeln 1–3. Alle Stäbe kommen in den Knotengleichungen vor; ein Stab kann dort trotzdem 0 ergeben.',
+    'No node fits one of rules 1–3. All bars appear in the node equations; a bar may still come out as 0 there.');
+}
+
+// x: { node (HTML), kind ('two' | 'one' | 'fixed' | 'balance'), unknowns (HTML-Liste „D1 und U1“) }
+export function noteNode(x) {
+  if (x.kind === 'fixed') {
+    return explainNote(`Am Lagerknoten ${x.node} sind alle Stabkräfte bekannt. Aus ΣH = 0 und ΣV = 0 folgen die beiden Lagerkräfte, nach rechts bzw. oben angesetzt.`,
+      `All bar forces at the support node ${x.node} are known. ΣH = 0 and ΣV = 0 give the two support reactions, assumed to the right and upwards.`);
+  }
+  if (x.kind === 'balance') {
+    return explainNote(`Am Knoten ${x.node} sind alle Kräfte schon bekannt. Beide Gleichungen müssen 0 ergeben – eine Kontrolle der Rechnung.`,
+      `All forces at node ${x.node} are already known. Both equations must give 0 – a check of the calculation.`);
+  }
+  if (x.kind === 'one') {
+    return explainNote(`Am Knoten ${x.node} ist nur noch ${x.unknowns} unbekannt, als Zug angesetzt. Eine Gleichung liefert die Stabkraft, die andere dient als Kontrolle.`,
+      `At node ${x.node} only ${x.unknowns} is still unknown, assumed as tension. One equation gives the bar force, the other one serves as a check.`);
+  }
+  return explainNote(`Am Knoten ${x.node} sind nur noch ${x.unknowns} unbekannt. Beide werden als Zug angesetzt (Pfeil vom Knoten weg); ein negatives Ergebnis heisst Druck.`,
+    `At node ${x.node} only ${x.unknowns} are still unknown. Both are assumed as tension (arrow away from the node); a negative result means compression.`);
+}
+
+// x: { list (true: Liste der Gründe je Knoten steht darüber) }
+export function noteStuck(x) {
+  return explainNote(`Das Knotenverfahren braucht einen Knoten, an dem sich die Unbekannten mit ΣH = 0 und ΣV = 0 bestimmen lassen. Einen solchen gibt es hier nicht mehr${x.list ? '; die Liste nennt den Grund je Knoten' : ''}.`,
+    `The method of joints needs a node where the unknowns can be found from ΣH = 0 and ΣV = 0. There is no such node left here${x.list ? '; the list gives the reason for each node' : ''}.`);
+}
+
+export function noteSummary() {
+  return explainNote('Alle Stabkräfte auf einen Blick: Ein Zugstab zieht am Knoten, ein Druckstab drückt auf ihn. Darunter die Lagerkräfte mit ihrer Richtung.',
+    'All bar forces at a glance: a tension bar pulls on the node, a compression bar pushes on it. Below them the support reactions with their direction.');
+}
+
+export function noteRemaining() {
+  return explainNote('Das Gesamtsystem löst alle Knotengleichungen auf einmal – so rechnet ein Statikprogramm.',
+    'The whole system solves all node equations at once – the way a structural analysis program works.');
+}
+
+// x: { bar (HTML), point (Text, z. B. „Knoten 3“ oder „R“), others (HTML-Liste), single (true: Drehpunkt auf dem einen
+//      anderen Stab, Schnitt durch zwei Stäbe) }
+export function noteRitterPoint(x) {
+  return x.single
+    ? explainNote(`Drehpunkt ist ${x.point} auf ${x.others}: Dieser Stab hat keinen Hebelarm. In der Momentensumme bleibt nur ${x.bar} unbekannt.`,
+      `The pivot is ${x.point} on ${x.others}: this bar has no lever arm. Only ${x.bar} remains unknown in the moment sum.`)
+    : explainNote(`Drehpunkt ist ${x.point}, der Schnittpunkt von ${x.others}. Diese Stäbe haben dort keinen Hebelarm, unbekannt bleibt nur ${x.bar}.`,
+      `The pivot is ${x.point}, the intersection of ${x.others}. These bars have no lever arm there; only ${x.bar} remains unknown.`);
+}
+
+// x: { bar (HTML), others (HTML-Liste), count (Anzahl der anderen Stäbe), axis ('H' | 'V' | 'P') }
+export function noteRitterAxis(x) {
+  const one = x.count === 1;
+  if (x.axis === 'P') {
+    return explainNote(`Gezählt werden nur die Kraftanteile quer zu ${x.others} (Zeichen ⊥). ${one ? 'Dieser Stab hat' : 'Diese Stäbe haben'} quer zu sich keinen Anteil, darum bleibt nur ${x.bar} unbekannt.`,
+      `Only the force components across ${x.others} count (sign ⊥). ${one ? 'This bar has' : 'These bars have'} no component across ${one ? 'itself' : 'themselves'}, so only ${x.bar} remains unknown.`);
+  }
+  const de = x.axis === 'V' ? 'senkrechten' : 'waagrechten';
+  const en = x.axis === 'V' ? 'vertical' : 'horizontal';
+  return explainNote(`Nur die ${de} Kraftanteile zählen. ${x.others} ${one ? 'hat' : 'haben'} keinen ${de} Anteil, darum bleibt nur ${x.bar} unbekannt.`,
+    `Only the ${en} force components count. ${x.others} ${one ? 'has' : 'have'} no ${en} component, so only ${x.bar} remains unknown.`);
+}

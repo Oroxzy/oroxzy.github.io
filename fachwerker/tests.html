@@ -19,6 +19,10 @@
 <h1>Fachwerker – Selbsttest</h1>
 <p><a href="./">← zurück zu Fachwerker</a></p>
 <div id="out">Läuft …</div>
+<!-- KaTeX nur für den Test der Erklärung beim Überfahren (shared/tests-term-tips.js); die übrigen Tests lesen die
+     Formeln ohne KaTeX als <code>…</code> -->
+<script src="vendor/katex/katex.min.js"></script>
+<script>window.katexForTests = window.katex; delete window.katex;</script>
 <script type="module">
   // FW2-23: Die Testdateien stehen nicht im Offline-Speicher. Lassen sie sich nicht laden, steht hier ein Satz
   // statt „Läuft …“ ohne Ende (ein statischer import würde das ganze Skript still abbrechen).

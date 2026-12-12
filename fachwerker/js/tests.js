@@ -9,6 +9,7 @@ const MODULES = [
   './tests-figure.js', // Skizze (SVG)
   './tests-style.js', // Zeichenstile (Einfach, Schraffur, Lehrbuch, Sepia, Tusche)
   './tests-solution.js', // Lösungsweg (Gliederung, Rundung, DE/EN)
+  './tests-terms.js', // Stufe „Erklärt“: Begriffe, Erklärung beim Überfahren, Erklärsätze
   './tests-messages.js', // Meldungen zweisprachig
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
 ];

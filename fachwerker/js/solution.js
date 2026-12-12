@@ -37,7 +37,10 @@ import { suggestCuts, ritterCut } from './ritter.js';
 import {
   whyDeterminacy, whyMoment, whyAxis, whyCheck, whyFixedDirect, whyGlobal, whyZeroBars, whyNode, programNote, whyStuck,
   whySummary, whyRitterCut, whyRitterPoint, whyRitterParallel,
+  noteMoment, noteAxis, noteFixedDirect, noteNoZeroBars, noteNode, noteStuck, noteSummary, noteRemaining, noteRitterPoint, noteRitterAxis,
 } from './explain.js';
+import { termsBox } from '../shared/design-terms.js';
+import { FACHWERK_TERMS } from './terms.js';
 
 const ANGLE_COLOR = '#7c3aed'; // Winkel wie im Kurs violett
 const COEF = 4; // Stellen der Beiwerte beim Einsetzungsverfahren
@@ -504,6 +507,7 @@ function momentReactionStep(ctx, reactions, number) {
   let body = m.html + reactionRes(ctx, u.support, u.comp, reactionRef(ctx, u.support, u.comp), m.sol);
   body += zeroLeverNote(ctx, m.zero, escapeHtml(P)) + m.table;
   if (ctx.explain) {
+    body += noteMoment({ pivot: escapeHtml(P), unknown: supHtml(ctx, u.support, u.comp) });
     body += whyMoment({
       pivot: escapeHtml(P), unknown: supHtml(ctx, u.support, u.comp), lever: m.leverText,
       zero: m.zero.map((t) => t.name).join(', '), loose: ctx.model.supports[mo.point.support].kind === 'los',
@@ -531,6 +535,7 @@ function axisReactionStep(ctx, reactions, axis, number) {
   body += reactionRes(ctx, a.unknown.support, comp, reactionRef(ctx, a.unknown.support, comp), solveFor(items, 1, null));
   if (!items.length) body += note(axis === 'H' ? t(NO_HORIZONTAL) : L('Keine senkrechten Kräfte.', 'No vertical forces.'));
   if (ctx.explain) {
+    if (items.length) body += noteAxis({ axis, unknown: supHtml(ctx, a.unknown.support, comp) });
     const loose = ctx.model.supports.findIndex((s) => s.kind === 'los');
     body += whyAxis({ axis, unknown: supHtml(ctx, a.unknown.support, comp), support: escapeHtml(letterOf(ctx, a.unknown.support)), loose: axis === 'H' && loose >= 0 && loose !== a.unknown.support && reactsZ(ctx.model.supports[loose]) ? escapeHtml(letterOf(ctx, loose)) : '', hasLoads: a.terms.some((t) => t.kind === 'load') });
   }
@@ -583,7 +588,7 @@ function fixedDirectStep(ctx, plan, number, fixedNumbers) {
   const where = fixedNumbers.length ? L(`${fixedNumbers.length > 1 ? 'Schritte' : 'Schritt'} ${fixedNumbers.join(' und ')}`, `${fixedNumbers.length > 1 ? 'steps' : 'step'} ${fixedNumbers.join(' and ')}`) : '';
   body += given(L(`Zwei Festlager (${names.join(', ')}): Mit ΣH, ΣV und ΣM am ganzen Fachwerk lassen sich die ${plan.determinacy.r} Lagerkomponenten nicht bestimmen. Sie folgen am Schluss aus dem Knotengleichgewicht an den Lagerknoten${where ? ` (${where})` : ''}.`,
     `Two pinned supports (${names.join(', ')}): ΣH, ΣV and ΣM for the whole truss cannot determine the ${plan.determinacy.r} support components. They follow at the end from the equilibrium of the support nodes${where ? ` (${where})` : ''}.`));
-  if (ctx.explain) body += whyFixedDirect({ first: where });
+  if (ctx.explain) body += noteFixedDirect({ r: plan.determinacy.r }) + whyFixedDirect({ first: where });
   return step(number, L('Lagerkräfte', 'Support reactions'), L('zwei Festlager: erst nach den Stabkräften', 'two pinned supports: after the bar forces'), body);
 }
 
@@ -628,7 +633,7 @@ function zeroStep(ctx, plan, number) {
     body += res(`${all.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined(zeroTex(ctx.d))}`);
     body += note(L('In der Skizze mit „//“ markieren. Sie fallen in den folgenden Knotengleichungen weg.', 'Mark them with “//” in the sketch. They drop out of the following node equations.'));
   }
-  if (ctx.explain) body += whyZeroBars();
+  if (ctx.explain) body += (hits.length ? '' : noteNoZeroBars()) + whyZeroBars();
   return step(number, L('Nullstäbe', 'Zero-force bars'), L('Regeln 1–3, vorab', 'rules 1–3, first'), body);
 }
 
@@ -1041,6 +1046,7 @@ function nodeStepOnce(ctx, plan, s, number) {
   // Freischnittskizze neben der Rechnung (Kurs: „daneben eine kleine Freischnittskizze“), auf schmalen Bildschirmen darüber
   // Breit: Skizze rechts neben der Rechnung; schmal (Containerabfrage in css/solution.css): Skizze über der Rechnung
   let body = `<div class="fw-node-step"><div class="fw-node-flex"><div class="fw-node-sketch">${nodeSketch(ctx, s, groups)}</div><div class="fw-node-calc">${calc}</div></div></div>`;
+  if (ctx.explain) body += noteNode({ node: nodeHtml(ctx, s.node), kind: s.kind, unknowns: s.unknown.map((u) => barHtml(ctx, u.bar)).join(L(' und ', ' and ')) });
   if (ctx.explain && s.kind !== 'balance') {
     const firstDirect = c.order.find((o) => o.method === 'direct' && o.bar !== undefined);
     const program = s.kind === 'two' && s.system && s.system.numerators && !cramer
@@ -1107,7 +1113,7 @@ function stuckStep(ctx, plan, number, cutOption) {
     if (reactsX(s)) body += reactionRes(ctx, si, 'x', reactionRef(ctx, si, 'x'), null);
     if (reactsZ(s)) body += reactionRes(ctx, si, 'z', reactionRef(ctx, si, 'z'), null);
   }
-  if (ctx.explain) body += whyStuck({ open: open.map((id) => barHtml(ctx, id)).join(', '), cut: cutText });
+  if (ctx.explain) body += noteStuck({ list: items.length > 0 }) + whyStuck({ open: open.map((id) => barHtml(ctx, id)).join(', '), cut: cutText });
   return step(number, L('Knotenverfahren bleibt stecken', 'Method of joints gets stuck'), L('offene Stäbe aus dem Gesamtsystem', 'open bars from the whole system'), body);
 }
 
@@ -1142,7 +1148,7 @@ function summaryStep(ctx, number, extra = '') {
   });
   if (parts.length) body += res(parts.join(',\\qquad '));
   body += extra;
-  if (ctx.explain) body += whySummary();
+  if (ctx.explain) body += noteSummary() + whySummary();
   // Kopf oben bündig neben der hohen Tabelle (css/solution.css .fw-sol-top)
   return step(number, L('Zusammenfassung', 'Summary'), L('Stabkräfte: Druck als Betrag, Zug positiv · Lagerkräfte als Betrag mit Pfeil', 'bar forces: compression as magnitude, tension positive · support reactions as magnitude with arrow'), body)
     .replace('<section class="sol-step">', '<section class="sol-step fw-sol-top">');
@@ -1265,10 +1271,27 @@ function ritterProcedure(ctx, p, opts, start) {
     let body = given(L(`Weder ein Schnitt noch ein Knoten mit höchstens 2 Unbekannten erreicht ${names}; die Werte stammen aus dem Gesamtsystem.`,
       `Neither a section nor a node with at most 2 unknowns reaches ${names}; the values come from the whole system.`));
     for (const id of rest) body += barRes(ctx, id, barRef(ctx, id), null, L(' – aus dem Gesamtsystem', ' – from the whole system'));
+    if (ctx.explain) body += noteRemaining();
     blocks.push(step(++n, L('Übrige Stäbe', 'Remaining bars'), L('aus dem Gesamtsystem', 'from the whole system'), body));
   }
   if (fixedDirect) for (const s of p.steps.filter((x) => x.kind === 'fixed')) blocks.push(nodeStepHtml(ctx, p, s, ++n));
   return { blocks, n, cuts: cuts.map((c) => c.number), chosenError };
+}
+
+// Stufe „Erklärt“: je Schritt die Box „Begriffe“ mit den neuen Formelzeichen (shared/design-terms.js, Liste terms.js),
+// vor der „Warum?“-Box; jeder Begriff nur beim ersten Schritt, in dem er vorkommt (seen je Lösungsweg bzw. Ritterschnitt).
+// Ohne KaTeX (Node-Tests) gibt es keine Formel-Annotationen und damit keine Box.
+function withTerms(ctx, blocks) {
+  if (!ctx.explain) return blocks;
+  const seen = new Set();
+  return blocks.map((html) => {
+    const box = termsBox(html, seen, FACHWERK_TERMS);
+    if (!box) return html;
+    const at = html.indexOf('<details class="why"');
+    if (at >= 0) return html.slice(0, at) + box + html.slice(at);
+    const end = html.lastIndexOf('</section>');
+    return end >= 0 ? html.slice(0, end) + box + html.slice(end) : html + box;
+  });
 }
 
 // renderSolution(model, result, plan, { decimals, roman, explain, nullCheck, lang, cut, cutNumber, pivot, method })
@@ -1290,12 +1313,12 @@ export function renderSolution(model, result, plan, opts = {}) {
   const blocks = [];
   let n = 0;
   blocks.push(determinacyStep(ctx, det, ++n));
-  if (!result.ok) return roundingNote(approxStart) + blocks.join('');
+  if (!result.ok) return roundingNote(approxStart) + withTerms(ctx, blocks).join('');
   // Kopf: Hinweis zu „≈“ (nur wenn eins vorkommt), grüne Lagerkarten, Verfahren
   const chips = supportChips(model, result, opts);
   if (!p || !p.ok) {
     blocks.push(summaryStep(ctx, ++n, note(L('Der Rechenweg Knoten für Knoten ist nicht verfügbar; die Werte stammen aus dem Gesamtsystem.', 'The node-by-node calculation is not available; the values come from the whole system.'))));
-    return roundingNote(approxStart) + chips + blocks.join('');
+    return roundingNote(approxStart) + chips + withTerms(ctx, blocks).join('');
   }
 
   // 2. Lagerkräfte
@@ -1337,7 +1360,7 @@ export function renderSolution(model, result, plan, opts = {}) {
   const warn = p.mismatches && p.mismatches.length ? `<div class="sol-error">${escapeHtml(messageText({ code: 'planMismatch', params: { count: p.mismatches.length } }))}</div>` : '';
   blocks.push(summaryStep(ctx, ++n, warn));
   const chosen = chosenError ? `<p class="sol-note">${escapeHtml(L('Der gewählte Schnitt lässt sich nicht rechnen:', 'The chosen section cannot be calculated:'))} ${escapeHtml(messageText(chosenError))}</p>` : '';
-  return roundingNote(approxStart) + chips + methodNote(ctx, cutNumbers) + chosen + blocks.join('');
+  return roundingNote(approxStart) + chips + methodNote(ctx, cutNumbers) + chosen + withTerms(ctx, blocks).join('');
 }
 
 // ---------------------------------------------------------------- Ritterschnitt
@@ -1376,6 +1399,7 @@ function ritterEquationOnce(ctx, cut, e, number) {
     const terms = e.terms.map((t) => termOf(ctx, t));
     const m = momentLines(ctx, { pointTex, terms, unknownSym: T, unknownName: Hb, unknownLever: e.unknown.lever, unknownSense: e.unknown.sense });
     body += m.html + barRes(ctx, e.bar, ref, m.sol) + zeroLeverNote(ctx, m.zero, pointName) + m.table;
+    if (ctx.explain) body += noteRitterPoint({ bar: Hb, point: atNode ? L(`Knoten ${pointName}`, `node ${pointName}`) : 'R', others, single: e.point.bars.length === 1 });
     if (ctx.explain && e.point.bars.length === 1) {
       body += why(L(`Warum um Knoten ${pointName}?`, `Why about node ${pointName}?`), [
         L(`Der Knoten ${pointName} liegt auf dem anderen geschnittenen Stab ${others}: Dessen Hebelarm ist 0, in ΣM = 0 bleibt nur <b>${Hb}</b> (Hebelarm ${m.leverText} m).`,
@@ -1417,6 +1441,7 @@ function ritterEquationOnce(ctx, cut, e, number) {
     body += eq(`\\Sigma ${axis}${EQ0}:\\quad ${symLine([...items, unknownItem])}${EQ0}`);
     if (items.length) body += eq(`\\hookrightarrow\\ ${subLine([...items, unknownItem])}${EQ0}`);
     body += barRes(ctx, e.bar, ref, solveFor(items, unknownItem.sign, trig));
+    if (ctx.explain) body += noteRitterAxis({ bar: Hb, others, count: e.parallel.length, axis: e.type });
     if (ctx.explain && e.parallel.length === 1) {
       body += why(L(`Warum Σ${e.type === 'P' ? 'F⊥' : e.type}?`, `Why Σ${e.type === 'P' ? 'F⊥' : e.type}?`), [
         L(`Der andere geschnittene Stab ${others} hat in dieser Richtung keinen Anteil: In der Gleichung bleibt nur <b>${Hb}</b>.`, `The other cut bar ${others} has no component in this direction: only <b>${Hb}</b> remains in the equation.`),
@@ -1437,7 +1462,7 @@ export function renderRitter(model, result, cut, opts = {}) {
   // Schnittnummer „n–n“: opts.number (z. B. Nummer des Vorschlags), sonst aus ritterForBar, sonst 1
   const number = Number.isInteger(opts.number) && opts.number > 0 ? opts.number : cut.cut && cut.cut.number ? cut.cut.number : 1;
   const approxStart = approxMark();
-  const steps = ritterSteps(ctx, cut, number, 1).join('');
+  const steps = withTerms(ctx, ritterSteps(ctx, cut, number, 1)).join('');
   return roundingNote(approxStart) + steps;
 }
 

@@ -27,6 +27,8 @@ import { parseNumber, readNumber, numberIssue, plain, escapeHtml, fixed, grouped
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
+import { initTermTips } from '../shared/term-tips.js';
+import { FACHWERK_TERMS } from './terms.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, flashFigure, toast } from '../shared/flash.js';
@@ -3515,6 +3517,8 @@ function init() {
     storeModel();
     scheduleUpdate();
   });
+  // Stufe „Erklärt“: Formelzeichen im Lösungsweg und in den „Warum?“-Texten erklären sich beim Überfahren und Antippen
+  initTermTips({ terms: FACHWERK_TERMS });
   initZoom($('zoomControl'), () => scheduleUpdate());
   initJumpBar();
   // DE | EN: shared speichert die Wahl (baustatik-web-lang), Fachwerker setzt die Texte selbst neu – die Arbeit samt
