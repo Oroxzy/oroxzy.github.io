@@ -24,7 +24,7 @@ import { EXAMPLES, exampleProject } from './examples.js';
 const STORE_KEY = 'mauerwerker-web-project'; // { file, project: Text der Projektdatei .json }
 const OLD_STORE_KEY = 'mauerwerker-project'; // bis Version 202612051811, früheres Format: einmal übernommen, dann gelöscht
 const THEME_KEY = 'mauerwerker-theme';
-const WORKER_URL = './engine/calc-worker.js?v=202612101720';
+const WORKER_URL = './engine/calc-worker.js?v=202612122102';
 const HARD_LIMIT_MS = 45000; // Sicherheitsnetz, falls die Engine die 30-s-Frist nicht selbst einhält
 const HISTORY_MAX = 60;
 const $ = (id) => document.getElementById(id);

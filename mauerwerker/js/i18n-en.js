@@ -1,7 +1,9 @@
 // Englische Texte nur dieser App (Schlüssel: deutscher Text). Gemeinsame Texte: shared/i18n-en.js.
 // Prüfung: node tools/i18n-check.mjs (jeder umhüllte Text hat einen Eintrag, Platzhalter ${0} … stimmen).
 export default {
-  // Seite
+  // Seite (Knöpfe der Kopfzeile, die das gemeinsame Wörterbuch nicht mehr kennt)
+  'Drucken / PDF': 'Print / PDF',
+  '◐ Auto': '◐ Auto',
   'Mauerwerker – Mauerwerk planen mit Bedarfsliste': 'Mauerwerker – plan masonry walls with a bill of materials',
   'Wände im Läuferverband planen: Steine, Zuschnitte, Stürze und Mörtel rechnet die App nach Regeln für Verband, Fugen und Sturzauflager. Öffnungen rasten beim Ziehen an Steinkanten ein.': 'Plan walls in stretcher bond: the app works out blocks, cuts, lintels and mortar by rules for bond, joints and lintel bearings. Openings snap to block edges while you drag them.',
   'Mauerwerk planen mit Bedarfsliste': 'Plan masonry with a bill of materials',
