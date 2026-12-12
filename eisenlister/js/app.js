@@ -4526,13 +4526,10 @@ function initMoreMenu() {
 async function init() {
   initMoreMenu();
   initWide();
-  // Zoomfaktor als CSS-Variable: die klebende Eingabespalte rechnet damit ihre Höhe (sonst endet sie bei 90 % zu früh)
-  const setZoomVar = (z) => {
-    document.documentElement.style.setProperty('--app-zoom', String(Number(z) || 1));
+  // Schrift-Zoom: die vergrösserte Skizze neu einpassen (die Höhe der Eingabespalte regelt shared/app.css selbst)
+  initZoom($('zoomControl'), () => {
     if (state.sketchMax) requestAnimationFrame(() => { applySketchMax(); splitDone(); });
-  };
-  initZoom($('zoomControl'), setZoomVar);
-  setZoomVar(document.documentElement.style.zoom || 1);
+  });
   initJumpBar();
   const theme = THEMES.includes(prefGet('theme')) ? prefGet('theme') : 'auto';
   applyTheme(theme);

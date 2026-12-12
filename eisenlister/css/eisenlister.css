@@ -539,9 +539,8 @@ table.rev-table td.tools { padding-top: 6px; }
 }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
 
-/* Eingabespalte bis zum unteren Rand, auch mit A− / A+: CSS-Zoom verkleinert die Höhe sichtbar mit, darum durch den
-   Zoomfaktor teilen (--app-zoom setzt app.js; shared/app.css rechnet ohne Zoom) */
-@container app (min-width: 981px) { .inputs { max-height: calc(100vh / var(--app-zoom, 1) - var(--topbar-h, 62px) - 24px); } }
+/* Eingabespalte bis zum unteren Rand, auch mit A− / A+: regelt shared/app.css selbst (100vh / --ui-zoom, dazu
+   --inputs-drop der zweizeiligen Kopfzeile) */
 /* Handy: lange Formnamen («Stab mit zwei Endhaken») zweizeilig statt abgeschnitten */
 @container app (max-width: 640px) {
   .palette .tile .nm { height: auto; min-height: 30px; box-sizing: border-box; padding: 7px 32px 6px 8px; line-height: 1.2; white-space: normal;

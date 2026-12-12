@@ -1,23 +1,96 @@
 // Zahlen lesen und formatieren.
+import { t, tr } from './i18n.js';
 
-// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' als Tausendertrenner.
-// Leere Eingabe → null, ungültige Eingabe → NaN.
-export function parseNumber(text) {
-  if (text === null || text === undefined) return null;
-  if (typeof text === 'number') return Number.isFinite(text) ? text : NaN;
-  const t = String(text).trim().replace(/[’'\s]/g, '').replace(',', '.').replace('−', '-');
-  if (t === '') return null;
-  if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return NaN;
-  const value = Number(t);
+// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' und Leerzeichen als Tausendertrenner,
+// Minus auch als „−“, „–“ oder „—“ (Word macht aus „-“ einen Halbgeviertstrich). Stehen Punkt und Komma beide
+// in der Zahl, trennt das letzte die Dezimalen („1.000,5“ und „1,000.5“ → 1000.5). Ein Name davor („a = 3“,
+// „F1 = 10“) fällt weg. Eine angehängte Einheit („12.5 kN“, „2,4m“) gilt, wenn sie zur Einheit des Felds passt
+// (expected, z. B. 'kN' oder ['kN', 'kN/m']); Längen werden umgerechnet („240 cm“ in einem m-Feld → 2.4).
+// Ohne expected oder mit fremder Einheit ist der Wert ungültig – den Grund sagt numberIssue().
+// Leere Eingabe → null, ungültige Eingabe → NaN. (Prüfrunde 2: SC2-13, BS2-15, FW2-7, TB2-20)
+export function parseNumber(text, expected) {
+  return readNumber(text, expected).value;
+}
+
+// Einheiten gleich schreiben: „kN·m“ = „kNm“, „N/mm²“ = „N/mm2“ = „MPa“, Gross/klein egal
+const unitKey = (u) => {
+  const k = String(u).toLowerCase().replace(/[·.\s]/g, '').replace(/²/g, '2').replace(/³/g, '3').replace(/⁴/g, '4');
+  return k === 'mpa' ? 'n/mm2' : k;
+};
+const LENGTH = { mm: 0.001, cm: 0.01, m: 1, km: 1000 };
+
+// Zahl ohne Einheit lesen (Trenner, Minuszeichen, Punkt und Komma wie oben); ungültig → NaN
+function toNumber(text) {
+  let n = String(text).replace(/[’'\s]/g, '').replace(/[−–—]/g, '-');
+  if (n.includes(',') && n.includes('.')) {
+    n = n.lastIndexOf(',') > n.lastIndexOf('.') ? n.replace(/\./g, '').replace(',', '.') : n.replace(/,/g, '');
+  } else {
+    n = n.replace(',', '.');
+  }
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(n)) return NaN;
+  const value = Number(n);
   return Number.isFinite(value) ? value : NaN;
 }
 
+// Wie parseNumber, mit Grund: { value, issue, unit, converted }. issue: '' (gültig oder leer), 'number' (keine
+// Zahl) oder 'unit' (Einheit passt nicht zum Feld). converted: Länge umgerechnet (die App darf das kurz melden).
+export function readNumber(text, expected) {
+  const result = (value, issue = '', unit = '', converted = false) => ({ value, issue, unit, converted });
+  if (text === null || text === undefined) return result(null);
+  if (typeof text === 'number') return Number.isFinite(text) ? result(text) : result(NaN, 'number');
+  const s = String(text).trim().replace(/^[A-Za-zΑ-Ωα-ω][\w,{}]*\s*=\s*/, '');
+  if (s === '') return result(null);
+  const direct = toNumber(s);
+  if (Number.isFinite(direct)) return result(direct);
+  // Zahl und Einheit: „12.5 kN“, „2,4m“, „10 kN/m“
+  const match = s.match(/^(.*?[\d.])\s*([A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*)$/);
+  if (!match) return result(NaN, 'number');
+  const unit = match[2].replace(/\.$/, '');
+  let value = toNumber(match[1]);
+  if (!Number.isFinite(value)) return result(NaN, 'number', unit);
+  const wanted = (Array.isArray(expected) ? expected : expected ? [expected] : []).map(unitKey);
+  const key = unitKey(unit);
+  if (wanted.includes(key)) return result(value, '', unit);
+  // Länge in einem Längenfeld: umrechnen
+  const target = wanted.find((w) => LENGTH[w]);
+  if (target && LENGTH[key]) {
+    value = (value * LENGTH[key]) / LENGTH[target];
+    return result(Math.round(value * 1e9) / 1e9, '', unit, true);
+  }
+  return result(NaN, 'unit', unit);
+}
+// Kurzer Grund zu einer ungültigen Eingabe (übersetzt): „Einheit passt nicht: erwartet kN“, „Zahl ohne Einheit
+// eingeben“ (Feld ohne Einheit) oder „keine gültige Zahl“; gültig oder leer: ''
+export function numberIssue(text, expected) {
+  const read = readNumber(text, expected);
+  if (!read.issue) return '';
+  if (read.issue === 'unit') {
+    const first = Array.isArray(expected) ? expected[0] : expected;
+    return first ? tr`Einheit passt nicht: erwartet ${first}` : t('Zahl ohne Einheit eingeben');
+  }
+  return t('keine gültige Zahl');
+}
+
+// Zahl mit Tausendertrennung durch ein schmales Leerzeichen (U+202F) und Minus „−“: „17 556“, „8 360“ – eine
+// Schreibweise für Lösungsweg, Flächen und Bild (statt toLocaleString mit „17'556“, BS2-16)
+export const THIN = ' ';
+export function grouped(value, decimals = 0) {
+  const text = fixed(value, decimals);
+  if (text === '–') return text;
+  const [int, dec] = text.replace('-', '').split('.');
+  const body = int.replace(/\B(?=(\d{3})+(?!\d))/g, THIN);
+  return `${text.startsWith('-') ? '−' : ''}${body}${dec ? `.${dec}` : ''}`;
+}
+
 // Fester Dezimalstellen-Text ohne „-0.00“, kaufmännisch gerundet: toFixed allein rundet
-// 3.425 zu 3.42 (binäre Darstellung 3.42499…), hier wird es 3.43.
+// 3.425 zu 3.42 (binäre Darstellung 3.42499…), hier wird es 3.43. Der Zuschlag dafür wächst mit dem Betrag, aber
+// höchstens bis 0.001 der letzten Stelle: sonst kippte er bei sehr grossen Zahlen die letzte Stelle
+// (6300000000.00 wurde 6300000000.01).
 export function fixed(value, decimals = 2) {
   if (!Number.isFinite(value)) return '–';
   const factor = Math.pow(10, decimals);
-  const rounded = (Math.sign(value) * Math.round(Math.abs(value) * factor * (1 + 1e-12))) / factor;
+  const scaled = Math.abs(value) * factor;
+  const rounded = (Math.sign(value) * Math.round(scaled + Math.min(scaled * 1e-12, 1e-3))) / factor;
   const v = Math.abs(rounded) < 0.5 / factor ? 0 : rounded;
   return v.toFixed(decimals);
 }
@@ -70,6 +143,9 @@ function texText(text) {
 export function htmlName(name) {
   const text = String(name);
   const i = text.indexOf('_');
+  // „F1“ wie im Lösungsweg (texName) mit tiefgestellter Nummer: F<sub>1</sub> (X-10)
+  const numbered = text.match(/^([A-Za-z]+)(\d+)$/);
+  if (i < 0 && numbered) return `${numbered[1]}<sub>${numbered[2]}</sub>`;
   if (i <= 0 || i === text.length - 1) return escapeHtml(text);
   return `${escapeHtml(text.slice(0, i))}<sub>${escapeHtml(text.slice(i + 1))}</sub>`;
 }
@@ -84,4 +160,30 @@ export function length(value, decimals = 2) {
     if (Math.abs(value - Math.round(value * Math.pow(10, d)) / Math.pow(10, d)) < 1e-9) return fixed(value, d);
   }
   return fixed(value, 3);
+}
+
+// Name für Beschriftungen in Skizzen mit Index-Strich: „F1“ → „F_1“ (Nummer tiefgestellt wie im Lösungsweg),
+// „q2 (Teil 1)“ → „q_2 (Teil 1)“; „A_z“, Namen ohne Ziffer am Ende und Nummern über 3 Stellen bleiben (X-10, BS2-18)
+export function indexName(name) {
+  const text = String(name);
+  return text.includes('_') ? text : text.replace(/^([A-Za-z]+)(\d{1,3})(?=\s|$)/, '$1_$2');
+}
+
+// Name, Index und Rest eines Texts mit Index: „A_z = 20.00 kN“ → ['A', 'z', ' = 20.00 kN'], sonst null. Ein Index ist
+// höchstens 3 Zeichen lang und endet vor einem Leerzeichen oder „=“; länger („Schnee_Dach“) ist er Teil des Namens
+// und bleibt normaler Text (BS2-18).
+export function indexParts(content) {
+  const match = String(content).match(/^([^\s_=]+)_([^\s_=]{1,3})(?=[\s=]|$)(.*)$/);
+  return match ? [match[1], match[2], match[3]] : null;
+}
+
+// SVG-Text mit tiefgestelltem Index wie im Lösungsweg (X-10): „A_z = 20.00 kN“ → A mit z tiefgestellt, „M_max = …“.
+// Ein Index pro Text (indexParts); size: Schriftgrösse des Texts in px. Mit dy statt baseline-shift, das nicht jeder
+// Browser kann. Ohne Index: nur maskiert. ratio: Grösse des Index (Skizzen 0.84: bei 12 px noch 10 px, SC2-3).
+export function svgIndexText(content, size, ratio = 0.78) {
+  const parts = indexParts(content);
+  if (!parts) return escapeHtml(content);
+  const shift = Math.round(size * 0.28 * 10) / 10;
+  return `${escapeHtml(parts[0])}<tspan dy="${shift}" font-size="${Math.round(size * ratio * 10) / 10}">${escapeHtml(parts[1])}</tspan>`
+    + `<tspan dy="${-shift}">${escapeHtml(parts[2])}</tspan>`;
 }
