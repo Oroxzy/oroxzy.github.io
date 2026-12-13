@@ -2895,46 +2895,68 @@ function trenchGroups() {
   groups.push(group('Baugrube einseitig: Schrägsteifen und Widerlager', (check, eqv) => {
     const RAD = Math.PI / 180;
     const P = (extra = {}, abut = {}, rake = {}) => T({ layout: 'pit', h: 3.2, top: 0.2, width: 7.5, gamma: 19, kMode: 'phi', phi: 34, p: 10, levels: [1.1], foot: 'pinned', waler: { a: 1.5, n: 4, cL: 0, cR: 0 }, strut: { family: 'HEB', profile: 'HEB 120', alpha: 0, lk: null, buckling: true }, ...extra, rake: { mode: 'alpha', alpha: 40, dist: 2.5, ...rake }, abut: { l: 2.2, b: 1.3, d: 1.2, emb: 0.7, gc: 24, deltaMode: 'phi', delta: 30, sigR: 350, gRh: 1.1, passive: false, gRe: 1.4, ...abut } });
-    // Geometrie: Fuss an der Oberkante des Fundaments, h_s = d − t
+    // Geometrie (Variante B, 13.12.2026): je Steife ein Fundament, alle gleich geneigt, Fuss in der Mitte der Lagerfläche
+    // L_s = h_Steife + 0.2 m rechtwinklig zur Steife an der wandseitigen Oberkante, Kopf vor der Longarine (x_0 = h_Longarine)
     const t0 = P();
     const g = rakerGeometry(t0, [1.1]);
+    const sa = Math.sin(40 * RAD);
+    const ca = Math.cos(40 * RAD);
     eqv(g.hs, 0.5, 'h_s = d_F − t_F = 0.50 m');
-    eqv(g.c, (3.2 - 1.1 - 0.5) / Math.tan(40 * RAD), 'c aus α der untersten Steife');
-    eqv(g.list[0].alpha, 40, 'α der untersten Steife = Eingabe');
-    eqv(g.list[0].L, Math.hypot(g.c, 1.6), 'Steifenlänge √(c² + Δy²)');
-    const g2 = rakerGeometry(P({ levels: [0.6, 1.8] }), [0.6, 1.8]);
-    check(g2.list[0].alpha > g2.list[1].alpha && near(g2.list[1].alpha, 40), 'zwei Lagen: obere Steife steiler, untere mit α = 40°');
+    eqv(g.Ls, 0.12 + 0.2, 'L_s = h_Steife + 2 · 0.10 m (HEB 120)');
+    eqv(g.x0, 0.12, 'x_0 = h_Longarine (HEB 120)');
+    eqv(g.yP, 0.5 - (0.32 / 2) * ca, 'Fusspunkt y_P = h_s − L_s · cos α / 2');
+    const dy0 = 3.2 - 1.1 - g.yP;
+    eqv(g.list[0].dy, dy0, 'Δy = h − z − y_P');
+    eqv(g.list[0].xP, 0.12 + dy0 / Math.tan(40 * RAD), 'x_P = x_0 + Δy / tan α');
+    eqv(g.list[0].c, g.list[0].xP - (0.32 / 2) * sa, 'c = x_P − L_s · sin α / 2 (Vorderkante Fundament)');
+    eqv(g.list[0].L, dy0 / sa, 'Steifenlänge l = Δy / sin α');
+    eqv(Math.atan2(g.list[0].dy, g.list[0].xP - g.x0) / RAD, 40, 'Steife vom Kopf zum Fusspunkt mit α');
+    const g2 = rakerGeometry(P({ levels: [0.6, 1.8] }, { l: 1.0 }), [0.6, 1.8]);
+    check(near(g2.list[0].alpha, 40) && near(g2.list[1].alpha, 40), 'zwei Lagen: beide Steifen mit α = 40°');
+    eqv(g2.list[0].c - g2.list[1].c, 1.2 / Math.tan(40 * RAD), 'zwei Lagen: Fundamente um Δz / tan α hintereinander');
+    eqv(g2.cMax, g2.list[0].c, 'c_max: Fundament der oberen Steife');
     const gd = rakerGeometry(P({}, {}, { mode: 'dist', dist: 2.0 }), [1.1]);
-    eqv(gd.c, 2.0, 'Abstand c eingegeben');
-    eqv(gd.list[0].alpha, Math.atan2(1.6, 2.0) / RAD, 'α = atan(Δy / c)');
+    eqv(gd.list[0].c, 2.0, 'Abstand c der untersten Steife eingegeben');
+    const sd = Math.sin(gd.alpha * RAD);
+    const cd = Math.cos(gd.alpha * RAD);
+    eqv((2.0 + 0.16 * sd - 0.12) * (sd / cd), 1.6 + 0.16 * cd, 'α aus c: (c + L_s/2 · sin α − x_0) · tan α = Δh + L_s/2 · cos α');
     // Rechnung
     const r = computeTrench(t0);
     const lv = r.levels[0];
     check(r.pit && r.abut && r.rake && r.wall && r.waler, 'Baugrube: Wand, Longarine, Steifen, Widerlager gerechnet');
-    eqv(lv.strut.N, lv.waler.Rmax / Math.cos(40 * RAD), 'N = R / cos α');
+    eqv(lv.strut.N, lv.waler.Rmax / ca, 'N = R / cos α');
     eqv(lv.strut.V, lv.waler.Rmax * Math.tan(40 * RAD), 'V = R · tan α');
     eqv(lv.rake.Lk, lv.rake.L, 'l_K = Steifenlänge (leer)');
     const res = strutResistance('HEB 120', { grade: 'S355', Lk: lv.rake.L, gammaM: 1.05, buckling: true });
     eqv(lv.strut.NRd, res.NRd, 'Knickwiderstand mit steel-buckling.js und l_K = Steifenlänge');
     eqv(computeTrench(P({ strut: { family: 'HEB', profile: 'HEB 120', lk: 1.2, buckling: true } })).levels[0].rake.Lk, 1.2, 'l_K eingegeben');
     const ab = r.abut;
-    eqv(ab.H, lv.waler.Rmax, 'H = Σ R');
-    eqv(ab.V, lv.strut.V, 'V = Σ R · tan α');
+    const b0 = ab.blocks[0];
+    check(ab.blocks.length === 1 && b0.name === 'A', 'eine Lage: ein Fundament A');
+    eqv(b0.H, lv.waler.Rmax, 'H = R der Steife');
+    eqv(b0.V, lv.strut.V, 'V = R · tan α');
     eqv(ab.G, 24 * 2.2 * 1.3 * 1.2, 'G = γ_c · l · b · d');
-    eqv(ab.slide.Rhd, ((ab.G + ab.V) * Math.tan(34 * RAD)) / 1.1, 'Gleiten: R_h,d = (G + V) · tan φ / γ_R,h (Ortbeton δ = φ)');
-    eqv(ab.slide.Hd, 1.5 * ab.H, 'H_d = γ_F · H');
-    const M = ab.H * 1.2 - ab.V * 1.1;
-    eqv(ab.bear.e, M / (ab.G + ab.V), 'Ausmitte e = (H · d − V · l/2) / (G + V)');
-    const Nd = 1.5 * (ab.G + ab.V);
-    eqv(ab.bear.sMax, (Nd / (2.2 * 1.3)) * (1 + (6 * Math.abs(ab.bear.e)) / 2.2), 'σ_max als Trapez (e ≤ l/6)');
+    eqv(b0.slide.Rhd, ((ab.G + b0.V) * Math.tan(34 * RAD)) / 1.1, 'Gleiten: R_h,d = (G + V) · tan φ / γ_R,h (Ortbeton δ = φ)');
+    eqv(b0.slide.Hd, 1.5 * b0.H, 'H_d = γ_F · H');
+    eqv(ab.yF, 1.2 - 0.16 * ca, 'y_F = d_F − L_s · cos α / 2');
+    eqv(ab.xF, 1.1 - 0.16 * sa, 'x_F = l_F/2 − L_s · sin α / 2');
+    const M = b0.H * ab.yF - b0.V * ab.xF;
+    eqv(b0.bear.e, M / (ab.G + b0.V), 'Ausmitte e = (H · y_F − V · x_F) / (G + V)');
+    const Nd = 1.5 * (ab.G + b0.V);
+    eqv(b0.bear.sMax, (Nd / (2.2 * 1.3)) * (1 + (6 * Math.abs(b0.bear.e)) / 2.2), 'σ_max als Trapez (e ≤ l/6)');
+    check(ab.slide === ab.govSlide.slide && ab.bear === ab.govBear.bear, 'Kurzform slide/bear = massgebendes Fundament');
+    // zwei Lagen: je Steife ein Fundament mit ihrer eigenen Last
+    const r2 = computeTrench(P({ levels: [0.6, 1.8] }, { l: 1.0 }));
+    check(r2.abut.blocks.length === 2 && r2.abut.blocks.every((b, i) => near(b.H, Math.max(0, r2.levels[i].waler.Rmax))), 'zwei Lagen: zwei Fundamente, H je Fundament = R der eigenen Steife');
+    check(r2.abut.govSlide.slide.eta >= Math.max(...r2.abut.blocks.map((b) => b.slide.eta)) - 1e-12, 'massgebend für Gleiten: grösste Ausnutzung');
     // Erdwiderstand wahlweise
     const rp = computeTrench(P({}, { passive: true }));
     const Kp = Math.tan((45 + 17) * RAD) ** 2;
-    eqv(rp.abut.slide.Ep, 0.5 * 19 * 0.7 ** 2 * Kp * 1.3, 'E_p = ½ · γ · t² · K_p · b (Rankine)');
-    eqv(rp.abut.slide.Rhd, ab.slide.Rhd + rp.abut.slide.Ep / 1.4, 'R_h,d mit E_p / γ_R,e');
+    eqv(rp.abut.Ep, 0.5 * 19 * 0.7 ** 2 * Kp * 1.3, 'E_p = ½ · γ · t² · K_p · b (Rankine)');
+    eqv(rp.abut.blocks[0].slide.Rhd, b0.slide.Rhd + rp.abut.Ep / 1.4, 'R_h,d mit E_p / γ_R,e');
     // klaffende Fuge: kurzes, hohes Fundament
     const rg = computeTrench(P({}, { l: 0.8, d: 1.5, emb: 1.0 }));
-    const bg = rg.abut.bear;
+    const bg = rg.abut.blocks[0].bear;
     check(bg.gap, `kurzes hohes Fundament: Fuge klafft (e = ${fixed(bg.e, 3)} m > l/6)`);
     if (Number.isFinite(bg.sMax)) eqv(bg.sMax, (2 * bg.Nd) / (3 * 1.3 * (0.4 - Math.abs(bg.e))), 'σ_max als Dreieck bei klaffender Fuge');
     // Eingabefehler
@@ -2944,7 +2966,12 @@ function trenchGroups() {
     check(err(P({}, {}, { alpha: 80 })).some(([pth]) => pth === 'trench.rake.alpha'), `α 80° > ${RAKE_LIMITS.max}°: Fehler an der Neigung`);
     check(err(P({}, {}, { alpha: 5 })).some(([pth]) => pth === 'trench.rake.alpha'), `α 5° < ${RAKE_LIMITS.min}°: Fehler an der Neigung`);
     check(err(P({}, {}, { mode: 'dist', dist: 0.5 })).some(([pth, de]) => pth === 'trench.rake.dist' && /ausserhalb/.test(de)), 'c 0.50 m: Steife steiler als 70°, Fehler am Abstand');
-    check(err(P({ levels: [0.5, 2.0] }, {}, { mode: 'dist', dist: 0.7 })).some(([pth, de]) => pth === 'trench.rake.dist' && /Lage A/.test(de)), 'zwei Lagen, c 0.70 m: obere Steife zu steil, Meldung nennt Lage A');
+    check(err(P({ levels: [0.6, 1.8] })).some(([pth, de]) => pth === 'trench.rake.alpha' && /Lagen A und B/.test(de) && /überlappen/.test(de)), 'zwei Lagen, l_F 2.20 m > Δz / tan α: Fundamente überlappen, Meldung nennt A und B');
+    check(err(P({ levels: [0.6, 1.8] }, { l: 1.4 })).some(([pth, de]) => pth === 'trench.rake.alpha' && /streift/.test(de)), 'zwei Lagen, l_F 1.40 m: obere Steife streift das untere Fundament');
+    check(err(P({ levels: [0.6, 1.8] }, { l: 1.0 })).length === 0, 'zwei Lagen, l_F 1.00 m: ohne Eingabefehler');
+    check(err(P({}, { emb: 1.0 })).some(([pth, de]) => pth === 'trench.abut.emb' && /Lagerfläche/.test(de)), 'Oberkante 0.20 m über der Sohle < L_s · cos α: Lagerfläche unter der Sohle, Fehler an der Einbindung');
+    check(err(P({}, { l: 0.15 })).some(([pth, de]) => pth === 'trench.abut.l' && /zu kurz/.test(de)), 'l_F 0.15 m < L_s · sin α: Fundament zu kurz für die Lagerfläche');
+    check(err(P({ levels: [2.4] }, {}, { alpha: 70 })).some(([pth, de]) => pth === 'trench.rake.alpha' && /Longarine/.test(de)), 'steil und tief: Fundament zu nah an der Longarine');
     check(err(P({}, { d: 2.4, emb: 0.2 })).some(([pth]) => pth === 'trench.abut.d'), 'Fundament ragt bis zur Lage: Fehler an der Höhe');
     check(err(P({}, { emb: 1.5 })).some(([pth]) => pth === 'trench.abut.emb'), 'Einbindung grösser als die Höhe: Fehler');
     check(err(P({}, { b: 2.0 })).some(([pth, de]) => pth === 'trench.abut.b' && /überlappen/.test(de)), 'b_F > a: Fundamente überlappen');
@@ -2957,7 +2984,7 @@ function trenchGroups() {
       setLanguage(lng, { store: false });
       for (const extra of [{}, { levels: [0.6, 1.9], wall: 'soldier', foot: 'fixed', post: { family: 'HEB', profile: 'HEB 160', spacing: 1.5 } }]) {
         const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
-        m.trench = P(extra, { passive: !!extra.wall });
+        m.trench = P(extra, extra.wall ? { passive: true, l: 1.0 } : {});
         const all = computeAll(m);
         const tag = `${extra.wall || 'sheet'} (${lng})`;
         check(all.issues.length === 0 && all.trench && all.trench.pit, `${tag}: gerechnet`);
@@ -2971,7 +2998,9 @@ function trenchGroups() {
         check(!/Spriess \(|Strut \(/.test(sum) && (lng === 'de' ? /Schrägsteife \(Knicken\)/ : /Raker \(buckling\)/).test(sum) && (lng === 'de' ? /Widerlager \(Gleiten\)/ : /Abutment \(sliding\)/).test(sum), `${tag}: Ergebnis mit Steife und Widerlager, ohne Spriess`);
         check(msg.some((x) => (lng === 'de' ? /EAB/ : /EAB/).test(x.text)) && msg.some((x) => (lng === 'de' ? /Nicht nachgewiesen/ : /Not checked/).test(x.text)), `${tag}: Hinweis Lastfigur und nicht Nachgewiesenes`);
         const sec = figs[0];
-        check(/sk-conc/.test(sec) && (sec.match(/<g transform="rotate\(/g) || []).length === all.trench.levels.length && /sk-moment-hatch/.test(sec), `${tag}: Schnitt mit Fundament, ${all.trench.levels.length} Steife(n), Erddruck`);
+        check((sec.match(/class="sk-conc"/g) || []).length === all.trench.levels.length && (sec.match(/<g transform="rotate\(/g) || []).length === all.trench.levels.length && /sk-moment-hatch/.test(sec), `${tag}: Schnitt mit ${all.trench.levels.length} Fundament(en), ${all.trench.levels.length} Steife(n), Erddruck`);
+        check(/stroke-dasharray="6 4"/.test(sec) && (lng === 'de' ? /Lagerfläche/ : /bearing face/).test(sol), `${tag}: Berme gestrichelt, Lagerfläche im Lösungsweg`);
+        if (all.trench.levels.length > 1) check((lng === 'de' ? /Fundament A/ : /Footing A/).test(sum) && (lng === 'de' ? /Fundament B/ : /Footing B/).test(sum), `${tag}: Ergebnis mit beiden Fundamenten`);
         const wN = Number((sec.match(/viewBox="0 0 ([\d.]+)/) || [])[1]);
         check(wN > 300 && wN < 1100, `${tag}: Breite der Skizze ${wN}`);
         const cards = cardsHtml(m);
@@ -2984,7 +3013,7 @@ function trenchGroups() {
     mf.trench = P();
     const fr = trenchFrame(mf.trench);
     const geoF = rakerGeometry(mf.trench, mf.trench.levels);
-    check(fr.k * (geoF.c + 2.2 + 0.3) <= 250 + 1e-6, 'Massstab: Fundament und Abstand passen waagrecht in 250 px');
+    check(fr.k * (geoF.cMax + 2.2 + 0.3) <= 250 + 1e-6, 'Massstab: Fundamente und Abstand passen waagrecht in 250 px');
     const wPit = Number(/viewBox="0 0 ([\d.]+)/.exec(trenchSectionFigure(mf, computeAll(mf).trench))[1]);
     check(wPit <= 620, `Schnitt der Baugrube höchstens 620 breit wie der Graben (figRow: 0.75 · Breite muss in die Zelle), hier ${wPit}`);
     const src = sourcesHtml();

@@ -20,7 +20,7 @@ const RAD = Math.PI / 180;
 // ---------- Schnitt quer zum Graben ----------
 // Gemeinsamer Höhenmassstab von Schnitt und Wand (stehen nebeneinander): gleiche px je m, gleiche Lage des
 // Wandkopfs und gleiche Bildhöhe, damit Lagen, Gelände und Sohle in beiden Bildern auf einer Linie liegen
-// Baugrube: auch so, dass Fundament und Abstand zur Wand waagrecht im gleichen Massstab Platz haben (höchstens
+// Baugrube: auch so, dass die Fundamente und ihr Abstand zur Wand waagrecht im gleichen Massstab Platz haben (höchstens
 // PIT_SPAN_PX, damit die ganze Skizze nicht breiter wird als der Schnitt des Grabens, etwa 600: figRow in app.js
 // verlangt 0.75 · Breite, sonst wird sie links abgeschnitten)
 export function trenchFrame(t) {
@@ -30,7 +30,7 @@ export function trenchFrame(t) {
     const zs = t.levels.filter(Number.isFinite);
     if (zs.length) {
       const g = rakerGeometry(t, zs);
-      const span = g.c + t.abut.l + PIT_MARGIN;
+      const span = g.cMax + t.abut.l + PIT_MARGIN; // bis hinter das fernste Fundament
       if (Number.isFinite(span) && span > 0) k = Math.min(k, PIT_SPAN_PX / span);
     }
   }

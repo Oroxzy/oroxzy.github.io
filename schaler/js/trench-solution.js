@@ -201,16 +201,22 @@ function rakerSteps(t, r, add) {
   const a = t.abut;
   const ab = r.abut;
   const geo = r.rake;
-  // Geometrie
+  // Geometrie: je Steife ein Fundament, alle Steifen gleich geneigt, Fuss in der Mitte der Lagerfläche
   {
-    let body = given(L(`Fundament: l_F = ${f(a.l)} m, b_F = ${f(a.b)} m, d_F = ${f(a.d)} m, davon t_F = ${f(a.emb)} m unter der Sohle. Die Steifen enden an der wandseitigen Oberkante, h_s = d_F − t_F = ${f(geo.hs)} m über der Sohle`, `Footing: l_F = ${f(a.l)} m, b_F = ${f(a.b)} m, d_F = ${f(a.d)} m, of which t_F = ${f(a.emb)} m below the base. The rakers end at the top edge facing the wall, h_s = d_F − t_F = ${f(geo.hs)} m above the base`));
+    const al = f(geo.alpha, 1);
+    let body = given(L(`Fundament je Steife: l_F = ${f(a.l)} m, b_F = ${f(a.b)} m, d_F = ${f(a.d)} m, davon t_F = ${f(a.emb)} m unter der Sohle, Oberkante h_s = d_F − t_F = ${f(geo.hs)} m über der Sohle`, `One footing per raker: l_F = ${f(a.l)} m, b_F = ${f(a.b)} m, d_F = ${f(a.d)} m, of which t_F = ${f(a.emb)} m below the base, top h_s = d_F − t_F = ${f(geo.hs)} m above the base`));
+    body += given(L(`Lagerfläche rechtwinklig zur Steife an der wandseitigen Oberkante: L_s = h_Steife + 2 · 0.10 = ${f(geo.hp, 3)} + 0.20 = ${f(geo.Ls, 3)} m. Kopf der Steife vor der Longarine: x_0 = h_Longarine = ${f(geo.x0, 3)} m vor der Wand`, `Bearing face perpendicular to the raker at the top edge facing the wall: L_s = h_raker + 2 · 0.10 = ${f(geo.hp, 3)} + 0.20 = ${f(geo.Ls, 3)} m. Raker head in front of the waler: x_0 = h_waler = ${f(geo.x0, 3)} m in front of the wall`));
     const low = lvs[lvs.length - 1];
-    if (t.rake.mode === 'alpha') body += eq(`c = \\dfrac{h - z_{${low.name}} - h_s}{\\tan\\alpha_{${low.name}}} = \\dfrac{${f(t.h)} - ${f(low.z)} - ${f(geo.hs)}}{\\tan ${f(t.rake.alpha, 1)}^\\circ} = ${f(geo.c)}${u('m')}`);
-    else body += given(L(`Abstand Wand – Vorderkante Fundament c = ${f(geo.c)} m (eingegeben)`, `Distance wall – front of footing c = ${f(geo.c)} m (entered)`));
-    for (const lv of lvs) body += eq(`\\alpha_{${lv.name}} = \\arctan\\dfrac{h - z_{${lv.name}} - h_s}{c} = \\arctan\\dfrac{${f(lv.rake.dy)}}{${f(geo.c)}} = ${f(lv.rake.alpha, 1)}^\\circ,\\qquad l_{${lv.name}} = \\sqrt{c^2 + ${f(lv.rake.dy)}^2} = ${f(lv.rake.L)}${u('m')}`);
-    body += res(`c + l_F = ${f(geo.c)} + ${f(a.l)} = ${f(geo.c + a.l)} \\le B = ${f(t.width)}${u('m')}`);
-    body += note(L(`Gemessen ab der Wand (Longarine und Steifenkopf vereinfacht ohne Dicke). Je Steifenachse (Abstand a = ${f(t.waler.a)} m) ein Fundament.`, `Measured from the wall (waler and raker head simplified without thickness). One footing per raker axis (spacing a = ${f(t.waler.a)} m).`));
-    add(L('Geometrie der Schrägsteifen', 'Geometry of the rakers'), L('vom Kopf an der Lage bis zum Fundament', 'from the head at the level down to the footing'), body);
+    if (t.rake.mode === 'alpha') body += given(L(`Neigung aller Steifen α = ${al}° (eingegeben)`, `Inclination of all rakers α = ${al}° (entered)`));
+    else {
+      body += given(L(`Abstand Wand – Fundament der untersten Steife c_${low.name} = ${f(t.rake.dist)} m (eingegeben), alle Steifen gleich geneigt`, `Distance wall – footing of the lowest raker c_${low.name} = ${f(t.rake.dist)} m (entered), all rakers equally inclined`));
+      body += eq(`\\left(c_{${low.name}} + \\dfrac{L_s}{2} \\sin\\alpha - x_0\\right) \\cdot \\tan\\alpha = h - z_{${low.name}} - h_s + \\dfrac{L_s}{2} \\cos\\alpha\\quad\\Rightarrow\\quad \\alpha = ${al}^\\circ`);
+    }
+    body += eq(`y_P = h_s - \\dfrac{L_s}{2} \\cdot \\cos\\alpha = ${f(geo.hs)} - \\dfrac{${f(geo.Ls, 3)}}{2} \\cdot \\cos ${al}^\\circ = ${f(geo.yP, 3)}${u('m')}\\quad \\text{(${L('Fusspunkt über der Sohle', 'foot point above the base')})}`);
+    body += `<table class="grid sch-grid"><thead><tr><th>${escapeHtml(L('Lage', 'Level'))}</th><th>Δy = h − z − y<sub>P</sub> [m]</th><th>x<sub>P</sub> − x<sub>0</sub> = Δy / tan α [m]</th><th>l = Δy / sin α [m]</th><th>c = x<sub>P</sub> − L<sub>s</sub> · sin α / 2 [m]</th></tr></thead><tbody>${lvs.map((lv) => `<tr><td>${lv.name}</td><td>${f(lv.rake.dy)}</td><td>${f(lv.rake.dx)}</td><td>${f(lv.rake.L)}</td><td>${f(lv.rake.c)}</td></tr>`).join('')}</tbody></table>`;
+    body += res(`c_{\\max} + l_F = ${f(geo.cMax)} + ${f(a.l)} = ${f(geo.cMax + a.l)} \\le B = ${f(t.width)}${u('m')}`);
+    body += note(L(`c: Abstand Wand – wandseitige Vorderkante des Fundaments. Je Steifenachse (Abstand a = ${f(t.waler.a)} m) liegen die Fundamente hintereinander; die obere Steife geht über das untere Fundament hinweg. Die Länge L_s der Lagerfläche ist eine Annahme der App (Kopfplatte mit 0.10 m Rand je Seite).`, `c: distance wall – front edge of the footing facing the wall. Per raker axis (spacing a = ${f(t.waler.a)} m) the footings lie one behind the other; the upper raker passes over the lower footing. The length L_s of the bearing face is an assumption of the app (end plate with a 0.10 m margin each side).`));
+    add(L('Geometrie der Schrägsteifen', 'Geometry of the rakers'), L('vom Kopf an der Longarine bis zur Lagerfläche des Fundaments', 'from the head at the waler down to the bearing face of the footing'), body);
   }
   // Steifen
   {
@@ -240,30 +246,42 @@ function rakerSteps(t, r, add) {
     else if (!s.best && g.strut.Nd > 0) body += note(L('Kein Profil dieser Reihe reicht – eine andere Reihe wählen oder die Steifen enger setzen.', 'No section of this series is sufficient – choose another series or place the rakers closer together.'));
     add(L('Schrägsteifen', 'Rakers'), s.buckling ? L('Druck mit Knicken nach SIA 263', 'compression with buckling to SIA 263') : L('Druck', 'compression'), body);
   }
-  // Widerlager: Lasten, Gleiten
+  // Widerlager: Lasten, Gleiten (je Fundament, ausführlich das massgebende)
   {
-    const sl = ab.slide;
-    let body = given(L(`Lasten je Fundament aus den Steifen: ${ab.loads.map((x) => `${x.name}: R = ${f(x.R)} kN`).join(', ')}`, `Loads per footing from the rakers: ${ab.loads.map((x) => `${x.name}: R = ${f(x.R)} kN`).join(', ')}`));
-    body += eq(`H = \\sum R = ${f(ab.H)}${u('kN')},\\qquad V = \\sum R \\cdot \\tan\\alpha = ${f(ab.V)}${u('kN')}`);
+    const gs = ab.govSlide;
+    const sl = gs.slide;
+    const tA = `\\tan ${f(geo.alpha, 1)}^\\circ`;
+    let body = given(L('Je Steife ein Fundament: H = R (Lagerkraft der Longarine an der Steife), V = R · tan α', 'One footing per raker: H = R (waler reaction at the raker), V = R · tan α'));
     body += eq(`G = \\gamma_c \\cdot l_F \\cdot b_F \\cdot d_F = ${f(a.gc, 1)} \\cdot ${f(a.l)} \\cdot ${f(a.b)} \\cdot ${f(a.d)} = ${f(ab.G)}${u('kN')}`);
-    body += eq(`H_d = \\gamma_F \\cdot H = ${f(t.gammaF)} \\cdot ${f(ab.H)} = ${f(sl.Hd)}${u('kN')}`);
     body += given(a.deltaMode === 'phi' ? L(`Sohlfuge Ortbeton: δ = φ = ${f(ab.delta, 1)}°`, `Base joint cast in situ: δ = φ = ${f(ab.delta, 1)}°`) : L(`Reibungswinkel der Sohlfuge δ = ${f(ab.delta, 1)}° (eingegeben)`, `Base friction angle δ = ${f(ab.delta, 1)}° (entered)`));
-    if (sl.Ep > 0) {
-      body += eq(`K_p = \\tan^2\\left(45^\\circ + \\dfrac{\\varphi}{2}\\right) = ${f(sl.Kp, 3)},\\qquad E_p = \\tfrac{1}{2} \\cdot \\gamma \\cdot t_F^2 \\cdot K_p \\cdot b_F = 0.5 \\cdot ${f(t.gamma, 1)} \\cdot ${f(a.emb)}^2 \\cdot ${f(sl.Kp, 3)} \\cdot ${f(a.b)} = ${f(sl.Ep)}${u('kN')}`);
-      body += res(`R_{h,d} = \\dfrac{(G + V) \\cdot \\tan\\delta}{\\gamma_{R,h}} + \\dfrac{E_p}{\\gamma_{R,e}} = \\dfrac{(${f(ab.G)} + ${f(ab.V)}) \\cdot \\tan ${f(ab.delta, 1)}^\\circ}{${f(a.gRh)}} + \\dfrac{${f(sl.Ep)}}{${f(a.gRe)}} = ${underlined(`${f(sl.Rhd)}${u('kN')}`)}`);
-    } else body += res(`R_{h,d} = \\dfrac{(G + V) \\cdot \\tan\\delta}{\\gamma_{R,h}} = \\dfrac{(${f(ab.G)} + ${f(ab.V)}) \\cdot \\tan ${f(ab.delta, 1)}^\\circ}{${f(a.gRh)}} = ${underlined(`${f(sl.Rhd)}${u('kN')}`)}`);
+    if (ab.Ep > 0) body += eq(`K_p = \\tan^2\\left(45^\\circ + \\dfrac{\\varphi}{2}\\right) = ${f(ab.Kp, 3)},\\qquad E_p = \\tfrac{1}{2} \\cdot \\gamma \\cdot t_F^2 \\cdot K_p \\cdot b_F = 0.5 \\cdot ${f(t.gamma, 1)} \\cdot ${f(a.emb)}^2 \\cdot ${f(ab.Kp, 3)} \\cdot ${f(a.b)} = ${f(ab.Ep)}${u('kN')}`);
+    if (ab.blocks.length > 1) {
+      body += `<table class="grid sch-grid"><thead><tr><th>${escapeHtml(L('Fundament', 'Footing'))}</th><th>H [kN]</th><th>V [kN]</th><th>H<sub>d</sub> [kN]</th><th>R<sub>h,d</sub> [kN]</th><th>η</th></tr></thead><tbody>${ab.blocks.map((b) => `<tr${b === gs ? ' class="strong"' : ''}><td>${b.name}</td><td>${f(b.H)}</td><td>${f(b.V)}</td><td>${f(b.slide.Hd)}</td><td>${f(b.slide.Rhd)}</td><td>${f(b.slide.eta, 2)}</td></tr>`).join('')}</tbody></table>`;
+      body += note(L(`Massgebend ist das Fundament der Lage ${gs.name}.`, `The footing of level ${gs.name} governs.`));
+    }
+    body += eq(`H = R_{${gs.name}} = ${f(gs.H)}${u('kN')},\\qquad V = H \\cdot ${tA} = ${f(gs.V)}${u('kN')},\\qquad H_d = \\gamma_F \\cdot H = ${f(t.gammaF)} \\cdot ${f(gs.H)} = ${f(sl.Hd)}${u('kN')}`);
+    if (ab.Ep > 0) body += res(`R_{h,d} = \\dfrac{(G + V) \\cdot \\tan\\delta}{\\gamma_{R,h}} + \\dfrac{E_p}{\\gamma_{R,e}} = \\dfrac{(${f(ab.G)} + ${f(gs.V)}) \\cdot \\tan ${f(ab.delta, 1)}^\\circ}{${f(a.gRh)}} + \\dfrac{${f(ab.Ep)}}{${f(a.gRe)}} = ${underlined(`${f(sl.Rhd)}${u('kN')}`)}`);
+    else body += res(`R_{h,d} = \\dfrac{(G + V) \\cdot \\tan\\delta}{\\gamma_{R,h}} = \\dfrac{(${f(ab.G)} + ${f(gs.V)}) \\cdot \\tan ${f(ab.delta, 1)}^\\circ}{${f(a.gRh)}} = ${underlined(`${f(sl.Rhd)}${u('kN')}`)}`);
     body += proofLine({ label: L('Gleiten', 'Sliding'), num: sl.Hd, den: sl.Rhd, eta: sl.eta, numName: 'H_d', denName: 'R_{h,d}', digits: 1 });
-    body += note(sl.Ep > 0
+    body += note(ab.Ep > 0
       ? L('G und V wirken günstig und sind ohne Beiwert angesetzt. Der Erdwiderstand vor dem eingebundenen Teil (Rankine, ohne Wandreibung, Sohle unbelastet) wird erst bei einer Verschiebung des Blocks voll wirksam; der Boden vor dem Block darf dafür nicht ausgehoben werden.', 'G and V act favourably and are taken without a factor. The passive resistance in front of the embedded part (Rankine, no wall friction, unloaded base) only develops fully when the block moves; the soil in front of the block must not be excavated.')
       : L('G und V wirken günstig und sind ohne Beiwert angesetzt. Der Erdwiderstand vor dem Block ist nicht angesetzt (er braucht Verschiebung und ist nicht sicher vorhanden); er wäre eine Reserve.', 'G and V act favourably and are taken without a factor. The passive earth resistance in front of the block is not included (it needs displacement and is not reliably present); it would be a reserve.'));
     add(L('Widerlager: Gleiten', 'Abutment: sliding'), L('Reibung in der Sohlfuge nach EN 1997-1, 6.5.3', 'friction in the base joint to EN 1997-1, 6.5.3'), body);
   }
-  // Widerlager: Sohldruck
+  // Widerlager: Sohldruck (je Fundament, ausführlich das massgebende)
   {
-    const b = ab.bear;
-    let body = eq(`M = H \\cdot d_F - V \\cdot \\dfrac{l_F}{2} = ${f(ab.H)} \\cdot ${f(a.d)} - ${f(ab.V)} \\cdot \\dfrac{${f(a.l)}}{2} = ${f(b.M)}${u('kNm')}`);
+    const gb = ab.govBear;
+    const b = gb.bear;
+    const al = f(geo.alpha, 1);
+    let body = eq(`y_F = d_F - \\dfrac{L_s}{2} \\cdot \\cos\\alpha = ${f(a.d)} - \\dfrac{${f(geo.Ls, 3)}}{2} \\cdot \\cos ${al}^\\circ = ${f(ab.yF, 3)}${u('m')},\\qquad x_F = \\dfrac{l_F}{2} - \\dfrac{L_s}{2} \\cdot \\sin\\alpha = \\dfrac{${f(a.l)}}{2} - \\dfrac{${f(geo.Ls, 3)}}{2} \\cdot \\sin ${al}^\\circ = ${f(ab.xF, 3)}${u('m')}`);
+    body += note(L('Die Steife drückt in der Mitte der Lagerfläche: y_F über der Sohlfuge, x_F von der Mitte der Sohlfläche zur Wand hin.', 'The raker presses at the centre of the bearing face: y_F above the base joint, x_F from the centre of the base towards the wall.'));
+    if (ab.blocks.length > 1) {
+      body += `<table class="grid sch-grid"><thead><tr><th>${escapeHtml(L('Fundament', 'Footing'))}</th><th>M [kNm]</th><th>e [m]</th><th>σ<sub>max</sub> [kN/m²]</th><th>η</th></tr></thead><tbody>${ab.blocks.map((x) => `<tr${x === gb ? ' class="strong"' : ''}><td>${x.name}</td><td>${f(x.bear.M)}</td><td>${f(x.bear.e, 3)}</td><td>${Number.isFinite(x.bear.sMax) ? f(x.bear.sMax, 1) : '∞'}</td><td>${Number.isFinite(x.bear.eta) ? f(x.bear.eta, 2) : '–'}</td></tr>`).join('')}</tbody></table>`;
+      body += note(L(`Massgebend ist das Fundament der Lage ${gb.name}.`, `The footing of level ${gb.name} governs.`));
+    }
+    body += eq(`M = H \\cdot y_F - V \\cdot x_F = ${f(gb.H)} \\cdot ${f(ab.yF, 3)} - ${f(gb.V)} \\cdot ${f(ab.xF, 3)} = ${f(b.M)}${u('kNm')}`);
     body += eq(`e = \\dfrac{M}{G + V} = \\dfrac{${f(b.M)}}{${f(b.Nk)}} = ${f(b.e, 3)}${u('m')}\\quad(${b.gap ? '>' : '\\le'}\\ l_F/6 = ${f(a.l / 6, 3)}${u('m')})`);
-    body += note(L(`Moment um die Mitte der Sohlfläche: H greift an der Oberkante an (d_F über der Sohlfuge), V an der wandseitigen Kante. e > 0: Resultierende zur wandabgewandten Seite${b.e < 0 ? ', hier zur Wand hin' : ''}.`, `Moment about the centre of the base: H acts at the top edge (d_F above the base joint), V at the edge facing the wall. e > 0: resultant towards the side away from the wall${b.e < 0 ? ', here towards the wall' : ''}.`));
+    body += note(L(`Moment um die Mitte der Sohlfläche. e > 0: Resultierende zur wandabgewandten Seite${b.e < 0 ? ', hier zur Wand hin' : ''}.`, `Moment about the centre of the base. e > 0: resultant towards the side away from the wall${b.e < 0 ? ', here towards the wall' : ''}.`));
     body += eq(`N_d = \\gamma_F \\cdot (G + V) = ${f(t.gammaF)} \\cdot ${f(b.Nk)} = ${f(b.Nd)}${u('kN')}`);
     if (!b.gap) body += res(`\\sigma_{\\max} = \\dfrac{N_d}{l_F \\cdot b_F} \\cdot \\left(1 + \\dfrac{6 \\cdot |e|}{l_F}\\right) = \\dfrac{${f(b.Nd)}}{${f(a.l)} \\cdot ${f(a.b)}} \\cdot \\left(1 + \\dfrac{6 \\cdot ${f(Math.abs(b.e), 3)}}{${f(a.l)}}\\right) = ${underlined(`${f(b.sMax, 1)}${u('kN/m^2')}`)}`);
     else if (Number.isFinite(b.sMax)) body += res(`\\sigma_{\\max} = \\dfrac{2 \\cdot N_d}{3 \\cdot b_F \\cdot (l_F/2 - |e|)} = \\dfrac{2 \\cdot ${f(b.Nd)}}{3 \\cdot ${f(a.b)} \\cdot (${f(a.l / 2, 3)} - ${f(Math.abs(b.e), 3)})} = ${underlined(`${f(b.sMax, 1)}${u('kN/m^2')}`)}`) + note(L(`Die Fuge klafft: Nur ${f(b.lc)} m der Länge l_F tragen (Dreieck).`, `The joint opens: only ${f(b.lc)} m of the length l_F bears (triangle).`));
@@ -377,22 +395,22 @@ function pitSummaryHtml(t, r, warnings) {
   const ab = r.abut;
   const req = L('erf', 'req');
   const forceRows = [{ cap: `${L('Lagerkräfte der Wand', 'Wall reactions')} · ${U.per}` }, ...w.levels.map((lv) => ({ name: `${L('Lage', 'Level')} ${lv.name}`, value: `${f(lv.R)} ${U.R}`, sub: `α = ${f(lv.rake.alpha, 1)}° · l = ${f(lv.rake.L)} m` })),
-    { cap: L('Widerlager je Steifenachse', 'Abutment per raker axis') },
-    { name: 'H · V', value: `${f(ab.H)} · ${f(ab.V)} kN`, sub: `G = ${f(ab.G)} kN · e = ${f(ab.bear.e, 3)} m` }];
+    { cap: L('Fundamente je Steife', 'Footings per raker') },
+    ...ab.blocks.map((b) => ({ name: `${L('Fundament', 'Footing')} ${b.name}`, value: `H ${f(b.H)} · V ${f(b.V)} kN`, sub: `c = ${f(b.c)} m · e = ${f(b.bear.e, 3)} m` }))];
   const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'N<sub>d</sub>', label: L('Steifenkraft', 'Raker force'), value: f(r.strut.Nd), unit: 'kN', sub: `${L('Lage', 'level')} ${sg.name}` }, rows: forceRows });
   const a = t.abut;
   const partPanel = panel(L('Bauteile', 'Members'), { rows: [
     { name: r.soldier ? L('Träger', 'Soldier pile') : L('Wand', 'Wall'), value: escapeHtml(w.name), sub: `M<sub>max</sub> = ${f(w.M)} ${U.M} · W<sub>${req}</sub> = ${f(cm3(w.Wreq), 1)} ${U.Wtxt}` },
     { name: L('Longarine', 'Waler'), value: `${r.waler.count > 1 ? `${r.waler.count} × ` : ''}${escapeHtml(t.waler.profile)}`, sub: `M<sub>max</sub> = ${f(g.waler.M)} kNm · ${L('Lage', 'level')} ${g.name}` },
     { name: L('Schrägsteife', 'Raker'), value: escapeHtml(r.strut.name), sub: `N<sub>d</sub> = ${f(r.strut.Nd)} kN · l<sub>K</sub> = ${f(sg.rake.Lk)} m` },
-    { name: L('Fundament', 'Footing'), value: `${f(a.l)} × ${f(a.b)} × ${f(a.d)} m`, sub: `c = ${f(r.rake.c)} m · σ<sub>max</sub> = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m²` },
+    { name: ab.blocks.length > 1 ? L(`${ab.blocks.length} Fundamente je`, `${ab.blocks.length} footings each`) : L('Fundament', 'Footing'), value: `${f(a.l)} × ${f(a.b)} × ${f(a.d)} m`, sub: `G = ${f(ab.G)} kN · σ<sub>max</sub> = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m²` },
   ] });
   const checks = [
     { title: r.soldier ? L('Rühlwandträger (Biegung)', 'Soldier pile (bending)') : L('Dielen (Biegung)', 'Sheets (bending)'), eta: w.eta, state: state(w.eta) },
     { title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) },
     { title: r.strut.buckling ? L('Schrägsteife (Knicken)', 'Raker (buckling)') : L('Schrägsteife (Druck)', 'Raker (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${sg.name}`, `level ${sg.name}`) },
-    { title: L('Widerlager (Gleiten)', 'Abutment (sliding)'), eta: ab.slide.eta, state: state(ab.slide.eta) },
-    { title: L('Widerlager (Sohldruck)', 'Abutment (bearing pressure)'), eta: ab.bear.eta, state: state(ab.bear.eta) },
+    { title: L('Widerlager (Gleiten)', 'Abutment (sliding)'), eta: ab.slide.eta, state: state(ab.slide.eta), ...(ab.blocks.length > 1 ? { govern: L(`Fundament ${ab.govSlide.name}`, `footing ${ab.govSlide.name}`) } : {}) },
+    { title: L('Widerlager (Sohldruck)', 'Abutment (bearing pressure)'), eta: ab.bear.eta, state: state(ab.bear.eta), ...(ab.blocks.length > 1 ? { govern: L(`Fundament ${ab.govBear.name}`, `footing ${ab.govBear.name}`) } : {}) },
   ];
   if (r.heave) checks.push(heaveCheck(r));
   return resultHtml({ checks, head: { warnings }, panels: [soilPanelOf(r), forcePanel, partPanel] });
@@ -440,9 +458,10 @@ export function trenchMessages(model, r) {
   const lifts = r.warnings.filter((x) => x.kind === 'strutLift');
   if (r.pit) {
     const ab = r.abut;
-    if (ab.slide.eta > 1 + 1e-9) out.push({ kind: 'warn', text: L(`Widerlager gleitet: H_d = ${f(ab.slide.Hd)} kN > R_h,d = ${f(ab.slide.Rhd)} kN. Fundament schwerer oder grösser, die Steifen enger setzen (weniger Last je Fundament) oder einen Schubzahn vorsehen (nicht gerechnet).`, `Abutment slides: H_d = ${f(ab.slide.Hd)} kN > R_h,d = ${f(ab.slide.Rhd)} kN. Make the footing heavier or larger, place the rakers closer together (less load per footing) or provide a shear key (not calculated).`) });
-    if (ab.bear.eta > 1 + 1e-9) out.push({ kind: 'warn', text: L(`Sohldruck zu gross: σ_max = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m² > σ_R,d = ${f(t.abut.sigR, 1)} kN/m². Fundament länger oder breiter wählen.`, `Base pressure too high: σ_max = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m² > σ_R,d = ${f(t.abut.sigR, 1)} kN/m². Choose a longer or wider footing.`) });
-    if (r.warnings.some((x) => x.kind === 'abutGap')) out.push({ kind: 'warn', text: L(`Fundament: Ausmitte e = ${f(ab.bear.e, 3)} m > l_F/3 = ${f(t.abut.l / 3, 3)} m – die Sohlfuge klafft über mehr als die halbe Länge, das Fundament steht nahe am Kippen. Länger wählen.`, `Footing: eccentricity e = ${f(ab.bear.e, 3)} m > l_F/3 = ${f(t.abut.l / 3, 3)} m – the base joint opens over more than half the length, the footing is close to overturning. Choose a longer one.`) });
+    const fn = (b) => (ab.blocks.length > 1 ? L(` (Fundament ${b.name})`, ` (footing ${b.name})`) : '');
+    if (ab.slide.eta > 1 + 1e-9) out.push({ kind: 'warn', text: L(`Widerlager gleitet${fn(ab.govSlide)}: H_d = ${f(ab.slide.Hd)} kN > R_h,d = ${f(ab.slide.Rhd)} kN. Fundament schwerer oder grösser, die Steifen enger setzen (weniger Last je Fundament) oder einen Schubzahn vorsehen (nicht gerechnet).`, `Abutment slides${fn(ab.govSlide)}: H_d = ${f(ab.slide.Hd)} kN > R_h,d = ${f(ab.slide.Rhd)} kN. Make the footing heavier or larger, place the rakers closer together (less load per footing) or provide a shear key (not calculated).`) });
+    if (ab.bear.eta > 1 + 1e-9) out.push({ kind: 'warn', text: L(`Sohldruck zu gross${fn(ab.govBear)}: σ_max = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m² > σ_R,d = ${f(t.abut.sigR, 1)} kN/m². Fundament länger oder breiter wählen.`, `Base pressure too high${fn(ab.govBear)}: σ_max = ${Number.isFinite(ab.bear.sMax) ? f(ab.bear.sMax, 1) : '∞'} kN/m² > σ_R,d = ${f(t.abut.sigR, 1)} kN/m². Choose a longer or wider footing.`) });
+    for (const x of r.warnings.filter((w) => w.kind === 'abutGap')) out.push({ kind: 'warn', text: L(`Fundament ${x.name}: Ausmitte e = ${f(x.e, 3)} m > l_F/3 = ${f(t.abut.l / 3, 3)} m – die Sohlfuge klafft über mehr als die halbe Länge, das Fundament steht nahe am Kippen. Länger wählen.`, `Footing ${x.name}: eccentricity e = ${f(x.e, 3)} m > l_F/3 = ${f(t.abut.l / 3, 3)} m – the base joint opens over more than half the length, the footing is close to overturning. Choose a longer one.`) });
   }
   if (lifts.length) out.push({ kind: 'warn', text: L(`Spriess auf Zug (${liftList(lifts, r)}): Die Longarine zieht dort am Spriess, er hebt ab. Die Rechnung gilt dann nicht mehr. ${liftAdvice(t)}`, `Strut in tension (${liftList(lifts, r)}): the waler pulls on the strut there, it lifts off. The calculation then no longer holds. ${liftAdvice(t)}`) });
   if (r.heave && !r.heave.ok) out.push({ kind: 'warn', text: L(`Grundbruch: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Wand tiefer einbinden, Sohle belasten oder Boden verbessern.`, `Base heave: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Embed the wall deeper, load the base or improve the soil.`) });
@@ -455,7 +474,7 @@ export function trenchMessages(model, r) {
   if (t.wall === 'soldier') out.push({ kind: 'note', text: L('Rühlwand: Die Ausfachung zwischen den Trägern (Holzbohlen, Kanaldielen, Spritzbeton) ist nicht nachgewiesen.', 'Soldier pile wall: the lagging between the piles (timber planks, trench sheets, shotcrete) is not checked.') });
   if (r.pit) {
     out.push({ kind: 'note', text: L('Einseitige Baugrube: Erddruck als Rechteck nach Lehmann wie beim Graben. Für Baugrubenwände kennt die EAB eigene Lastfiguren; die sind nicht frei zugänglich und darum nicht verwendet.', 'One-sided pit: earth pressure as a rectangle after Lehmann as for a trench. For excavation walls the EAB has its own load figures; they are not freely available and therefore not used.') });
-    out.push({ kind: 'note', text: L(`Nicht nachgewiesen: Querkraft, Durchbiegung, Kippen der Longarine, Anschlüsse von Longarine und Steife, Eigengewicht der Steifen, die senkrechte Kraft V = R · tan α an der Wand (hebt Longarine und Wand an: Konsole, Reibung), Beton und Bewehrung des Fundaments, ${r.abut.slide.Ep > 0 ? 'Verschiebung des Fundaments bis zum vollen Erdwiderstand' : 'Erdwiderstand vor dem Fundament (Reserve)'}, Grundbruch unter dem Fundament (σ_R,d aus dem Gutachten), Böschung oder Gegenwand der Baugrube. Grundwasser ist nicht berücksichtigt.`, `Not checked: shear, deflection, lateral-torsional buckling of the waler, connections of waler and raker, self-weight of the rakers, the vertical force V = R · tan α at the wall (lifts waler and wall: bracket, friction), concrete and reinforcement of the footing, ${r.abut.slide.Ep > 0 ? 'displacement of the footing until the full passive resistance develops' : 'passive resistance in front of the footing (reserve)'}, bearing failure below the footing (σ_R,d from the report), slope or opposite side of the pit. Groundwater is not considered.`) });
+    out.push({ kind: 'note', text: L(`Nicht nachgewiesen: Querkraft, Durchbiegung, Kippen der Longarine, Anschlüsse von Longarine und Steife, Eigengewicht der Steifen, die senkrechte Kraft V = R · tan α an der Wand (hebt Longarine und Wand an: Konsole, Reibung), Beton und Bewehrung des Fundaments, ${r.abut.Ep > 0 ? 'Verschiebung des Fundaments bis zum vollen Erdwiderstand' : 'Erdwiderstand vor dem Fundament (Reserve)'}, Grundbruch unter dem Fundament (σ_R,d aus dem Gutachten), Böschung oder Gegenwand der Baugrube, Einbindung der Wand unter die Sohle, Bauzustände (Aushub mit Berme, Steifen nacheinander einbauen): gerechnet ist der Endzustand. Grundwasser ist nicht berücksichtigt.`, `Not checked: shear, deflection, lateral-torsional buckling of the waler, connections of waler and raker, self-weight of the rakers, the vertical force V = R · tan α at the wall (lifts waler and wall: bracket, friction), concrete and reinforcement of the footing, ${r.abut.Ep > 0 ? 'displacement of the footing until the full passive resistance develops' : 'passive resistance in front of the footing (reserve)'}, bearing failure below the footing (σ_R,d from the report), slope or opposite side of the pit, embedment of the wall below the base, construction stages (excavation with a berm, installing the rakers one after the other): the final state is calculated. Groundwater is not considered.`) });
     return out;
   }
   const vText = t.strut.alpha > 0 ? L(`, senkrechte Komponente der geneigten Spriesse V = R · tan α = ${f(r.strut.V)} kN (Anschluss, Konsole der Longarine)`, `, vertical component of the inclined struts V = R · tan α = ${f(r.strut.V)} kN (connection, waler bracket)`) : '';
