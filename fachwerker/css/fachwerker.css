@@ -227,6 +227,24 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-polygon-options select { max-width: 100%; min-width: 0; }
 .fw-polygon-options select { padding: 3px 6px; }
 .fw-polygon svg { max-width: 100%; height: auto; }
+/* Andere Reihenfolge im Krafteck: Hinweis unter der Figur und Fenster mit kleinen Bildern (js/app.js openVariants).
+   Das Fenster hat selbst keinen Innenabstand: Ein Klick direkt auf <dialog> liegt daneben und schliesst es. */
+.fw-variant-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+.fw-variant-dialog { width: min(780px, calc(100vw / var(--ui-zoom, 1) - 24px)); max-height: calc(100vh / var(--ui-zoom, 1) - 24px); padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); box-shadow: 0 18px 50px rgba(15, 23, 42, 0.3); }
+.fw-variant-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+.fw-variant-inner { padding: 18px 20px 16px; }
+.fw-variant-dialog h2 { margin: 0 0 6px; font-size: 17px; }
+.fw-variant-dialog .help { margin: 0 0 12px; color: var(--muted); }
+.fw-variant-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; } /* Spalten setzt openVariants */
+.fw-variant { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-height: 0; padding: 6px; border: 1.5px solid var(--line); border-radius: 8px; text-align: left; font-size: var(--fs-s, 12.5px); }
+.fw-variant[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fw-variant-cap b { font-weight: 600; }
+.fw-variant-tag { color: var(--muted); }
+.fw-variant.bad .fw-variant-tag { color: var(--red); }
+.fw-variant svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+.fw-variant-note { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; }
+.fw-variant-note[hidden] { display: none; }
+.fw-variant-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 
 /* ---------- Ritterschnitt ---------- */
 .fw-cut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 8px; }
@@ -322,6 +340,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 @media print {
   .result-head { display: none !important; }
   .fw-toolbar, .fw-tool-options, .fw-polygon-options, .fw-polygon-tools, .fw-cut-row button:not(.fw-chip), .fw-cut-row:has(.fw-suggest), .fw-chip-x, .dim-editor { display: none !important; }
+  .fw-variant-hint, .fw-variant-dialog { display: none !important; }
   #forcesCard .card-tools, #ritterCard > .help, .fw-cover-note { display: none !important; }
   .figure .fw-overlay, .figure .cursor-layer { display: none !important; }
   .fw-forces-table { font-size: 11px; max-width: none; }

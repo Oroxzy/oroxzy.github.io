@@ -237,6 +237,10 @@ export const UI_TEXTS = {
   polygonSense: ['Umlaufsinn', 'Direction'],
   senseCw: ['im Uhrzeigersinn ↻', 'clockwise ↻'],
   senseCcw: ['gegen den Uhrzeigersinn ↺', 'anticlockwise ↺'],
+  variantOpen: ['Andere Reihenfolge …', 'Other order …'],
+  variantOpenTip: ['Die Kräfte in anderer Reihenfolge aneinanderreihen: Figuren ohne Überschneidung, die offensten zuerst', 'Chain the forces in another order: figures without overlaps, the most open first'],
+  variantHelp: ['Die Kräfte am Knoten heben sich auf, darum schliesst das Krafteck in jeder Reihenfolge. Hier stehen Reihenfolgen, bei denen sich nichts überschneidet, die offensten zuerst. Ein Klick übernimmt die Figur.', 'The forces at the node cancel out, so the force polygon closes in any order. Here are orders in which nothing overlaps, the most open first. A click takes over the figure.'],
+  variantClose: ['Schliessen', 'Close'],
   ritterTitle: ['Ritterschnitt', 'Method of sections (Ritter)'],
   ritterHelp: ['Werkzeug „Schnitt“ wählen, dann 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.', 'Choose the “Section” tool, then click 2 or 3 bars or drag a line across the truss. The section splits the truss into two parts; for each part ΣH = 0, ΣV = 0 and ΣM = 0 hold.'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
@@ -907,7 +911,8 @@ const state = {
   cutCount: 0,
   slopes: new Map(), // Last-ID → als Steigung eingegebenes α („3:2“), nur für die Anzeige
   rejected: new Map(), // „Verweis|Feld“ → Meldungscode: Wert über der Grenze, nicht ins Modell übernommen (rangeCode)
-  polygon: { mode: 'node', node: null, sense: 'cw', readOff: false },
+  // orders: andere Reihenfolge im Krafteck je Knoten (Knoten-ID → Schlüssel der Kräfte, cremona.js polygonVariants)
+  polygon: { mode: 'node', node: null, sense: 'cw', readOff: false, orders: {} },
 };
 
 const mods = { figure: null, plan: null, ritter: null, cremona: null, forceFigure: null, solution: null };
@@ -1034,7 +1039,18 @@ function restoreOptions(stored) {
     loadF: typeof o.loadF === 'number' && o.loadF > 0 && o.loadF < 1e6 ? o.loadF : 10,
   };
   const p = stored.polygon && typeof stored.polygon === 'object' ? stored.polygon : {};
-  state.polygon = { mode: p.mode === 'cremona' ? 'cremona' : 'node', node: Number.isInteger(p.node) ? p.node : null, sense: p.sense === 'ccw' ? 'ccw' : 'cw', readOff: p.readOff === true };
+  state.polygon = { mode: p.mode === 'cremona' ? 'cremona' : 'node', node: Number.isInteger(p.node) ? p.node : null, sense: p.sense === 'ccw' ? 'ccw' : 'cw', readOff: p.readOff === true, orders: storedOrders(p.orders) };
+}
+
+// Gespeicherte Reihenfolgen im Krafteck: nur Listen von Schlüsseln (Text) je Knoten-ID; ob sie zum Fachwerk passen,
+// prüft forcePolygon (sonst gilt der Umlaufsinn)
+function storedOrders(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, keys] of Object.entries(raw).slice(0, 500)) {
+    if (/^-?\d+$/.test(id) && Array.isArray(keys) && keys.length <= 200 && keys.every((k) => typeof k === 'string' && k.length <= 40)) out[id] = keys.slice();
+  }
+  return out;
 }
 
 const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;
@@ -1869,6 +1885,9 @@ function renderPolygon() {
   const note = (text) => `<p class="fw-empty">${escapeHtml(text)}</p>`;
   const usable = result.ok && !!mods.cremona && !!mods.forceFigure && !covered();
   for (const id of ['polygonNode', 'polygonReadOff', 'polygonSense']) $(id).disabled = !usable;
+  // „Andere Reihenfolge …“ nur im Krafteck je Knoten und ab vier Kräften (drei Kräfte ergeben immer dasselbe Dreieck)
+  $('polygonVariant').hidden = true;
+  polygonShown = null;
   $('polygonMode').querySelectorAll('button').forEach((button) => { button.disabled = !usable; });
   if (!result.ok) {
     setHtml($('polygonBody'), note(L('Krafteck und Cremonaplan erscheinen, sobald das Fachwerk lösbar ist.', 'The force polygon and the Cremona diagram appear as soon as the truss can be solved.')));
@@ -1893,12 +1912,26 @@ function renderPolygon() {
         setHtml($('polygonBody'), note(L('Erst Knoten setzen.', 'Place nodes first.')));
         return;
       }
-      const data = mods.cremona.forcePolygon(model, result, nodeId, { clockwise, roman: state.view.roman, colorBy: state.view.colorBy });
+      // eigene Reihenfolge (Fenster „Andere Reihenfolge“); passt sie nicht mehr zum Fachwerk, gilt wieder der Umlaufsinn
+      const order = p.orders[nodeId] || null;
+      const data = mods.cremona.forcePolygon(model, result, nodeId, { clockwise, roman: state.view.roman, colorBy: state.view.colorBy, order });
       if (!data || data.ok === false) {
         setHtml($('polygonBody'), note(errorText(data && data.error, L('Das Krafteck liess sich nicht zeichnen.', 'The force polygon could not be drawn.'))));
         return;
       }
-      setHtml($('polygonBody'), svgOf(mods.forceFigure.drawForcePolygon(data, { ...opts, withNode: true })));
+      if (order && !data.variant) delete p.orders[nodeId];
+      const forces = data.vectors.filter((v) => v.F > data.tolerance).length;
+      const choose = forces >= 4 && typeof mods.cremona.polygonVariants === 'function' && typeof mods.forceFigure.drawPolygonThumb === 'function';
+      $('polygonVariant').hidden = !choose;
+      polygonShown = { nodeId, label: data.label };
+      // Hinweis unter dem Krafteck (nicht im Druck): andere Reihenfolge gewählt, oder die Figur überschneidet sich
+      let hint = '';
+      if (choose && !printing && data.variant) {
+        hint = `<p class="fw-variant-hint">${escapeHtml(L('Andere Reihenfolge als im Cremonaplan.', 'Different order from the Cremona diagram.'))} <button type="button" class="small" data-variant-reset>${escapeHtml(L('Zurück zum Umlaufsinn', 'Back to the direction order'))}</button></p>`;
+      } else if (choose && !printing && data.crossing) {
+        hint = `<p class="fw-variant-hint">${escapeHtml(L('Dieses Krafteck überschneidet sich.', 'This force polygon overlaps itself.'))} <button type="button" class="small" data-variant-open>${escapeHtml(L('Andere Reihenfolge …', 'Other order …'))}</button></p>`;
+      }
+      setHtml($('polygonBody'), svgOf(mods.forceFigure.drawForcePolygon(data, { ...opts, withNode: true })) + hint);
     } else {
       const data = mods.cremona.cremonaPlan(model, result, { clockwise, roman: state.view.roman, colorBy: state.view.colorBy });
       if (!data || data.ok === false) {
@@ -1912,6 +1945,72 @@ function renderPolygon() {
     setHtml($('polygonBody'), note(L('Das Krafteck liess sich nicht zeichnen.', 'The force polygon could not be drawn.')));
   }
   applyHighlight();
+}
+
+// Krafteck in anderer Reihenfolge (cremona.js polygonVariants): Fenster mit kleinen Bildern, die heutige Reihenfolge
+// (wie im Cremonaplan) zuerst, dann die offensten ohne Überschneidung. Ein Klick übernimmt die Figur für diesen Knoten.
+let polygonShown = null; // { nodeId, label } des gezeigten Kraftecks
+let variantChoices = []; // Schlüssel je Bild im Fenster (null = Umlaufsinn)
+function openVariants() {
+  if (!polygonShown || !state.last || !state.last.result.ok || !mods.cremona || !mods.forceFigure) return;
+  const model = state.model;
+  const result = state.last.result;
+  const p = state.polygon;
+  const { nodeId } = polygonShown;
+  const clockwise = p.sense === 'cw';
+  const common = { roman: state.view.roman, colorBy: state.view.colorBy };
+  const pv = mods.cremona.polygonVariants(model, result, nodeId, { clockwise, ...common });
+  if (!pv || !pv.ok) return;
+  const chosen = p.orders[nodeId] ? p.orders[nodeId].join(' ') : '';
+  const cards = [];
+  variantChoices = [null];
+  const firstNote = pv.current.crossing ? L('überschneidet sich', 'overlaps itself') : pv.current.best ? L('am offensten', 'most open') : '';
+  cards.push({ title: L('wie im Cremonaplan', 'as in the Cremona diagram'), note: firstNote, bad: pv.current.crossing, order: null, on: !chosen });
+  pv.variants.forEach((v, i) => {
+    variantChoices.push(v.keys);
+    // die offenste heisst so (ausser die heutige ist es), die übrigen sind ab 1 gezählt
+    const nr = pv.current.best ? i + 1 : i;
+    const title = nr === 0 ? L('am offensten', 'most open') : L(`Variante ${nr}`, `Variant ${nr}`);
+    cards.push({ title, note: v.convex ? L('konvex', 'convex') : '', bad: false, order: v.keys, on: v.keys.join(' ') === chosen });
+  });
+  $('variantTitle').textContent = L(`Andere Reihenfolge · Knoten ${pv.label}`, `Other order · node ${pv.label}`);
+  const shown = pv.variants.length;
+  let text = '';
+  if (!shown) text = L('Keine andere Reihenfolge ohne Überschneidung.', 'No other order without overlaps.');
+  else if (!pv.complete) text = L(`Bei ${pv.forces} Kräften gibt es sehr viele Reihenfolgen; die Suche endet nach einer Zehntelsekunde. Hier stehen die offensten der ${pv.count} bis dahin gefundenen Figuren.`, `With ${pv.forces} forces there are very many orders; the search stops after a tenth of a second. Shown are the most open of the ${pv.count} figures found so far.`);
+  else if (pv.count > shown + 1) text = L(`${pv.count} Figuren ohne Überschneidung; hier stehen die offensten.`, `${pv.count} figures without overlaps; the most open are shown.`);
+  $('variantNote').textContent = text;
+  $('variantNote').hidden = !text;
+  const dialog = $('variantDialog');
+  const list = $('variantList');
+  setHtml(list, '');
+  if (!dialog.open) dialog.showModal();
+  // Bilder in der Breite der Kachel zeichnen (nicht verkleinert, Namen bleiben 11 px): am Handy zwei Spalten, mit
+  // grosser Schrift eine, am Bildschirm drei bis vier
+  const W = list.clientWidth || 300;
+  const GAP = 10;
+  const cols = Math.min(4, Math.max(W >= 290 ? 2 : 1, Math.floor((W + GAP) / 210)));
+  const cardW = (W - (cols - 1) * GAP) / cols;
+  const width = Math.max(120, Math.floor(cardW - 15));
+  const height = Math.round(width * 0.72);
+  list.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  const thumb = (order) => svgOf(mods.forceFigure.drawPolygonThumb(mods.cremona.forcePolygon(model, result, nodeId, { clockwise, ...common, order }), { style: state.view.style, colorBy: state.view.colorBy, width, height }));
+  setHtml(list, cards.map((c, i) => `<button type="button" class="fw-variant${c.bad ? ' bad' : ''}" data-variant="${i}" aria-pressed="${c.on}"><span class="fw-variant-cap"><b>${escapeHtml(c.title)}</b>${c.note ? ` <span class="fw-variant-tag">${escapeHtml(c.note)}</span>` : ''}</span>${thumb(c.order)}</button>`).join(''));
+  // Fokus auf die gezeigte Figur; das Fenster beginnt oben (showModal setzt den Fokus vorher auf „Schliessen“ unten)
+  const pressed = list.querySelector('[aria-pressed="true"]');
+  if (pressed) pressed.focus({ preventScroll: true });
+  dialog.scrollTop = 0;
+  if (pressed && pressed.dataset.variant !== '0') pressed.scrollIntoView({ block: 'nearest' });
+}
+
+// index: Bild im Fenster (0 = Umlaufsinn); ohne Fenster (Hinweis „Zurück zum Umlaufsinn“) gilt 0
+function chooseVariant(index) {
+  if (!polygonShown) return;
+  const keys = index > 0 && index < variantChoices.length ? variantChoices[index] : null;
+  if (keys) state.polygon.orders[polygonShown.nodeId] = keys.slice();
+  else delete state.polygon.orders[polygonShown.nodeId];
+  storeModel();
+  renderPolygon();
 }
 
 function pickPolygonNode(nodeId) {
@@ -3012,6 +3111,7 @@ function loadModel(model, { exampleId = '', cut = [], remember = true, message =
   state.drawFit = null;
   state.drawFrame = null;
   state.polygon.node = null;
+  state.polygon.orders = {};
   resetSteps();
   clearSelection();
   window.history.replaceState(null, '', location.pathname + location.search);
@@ -3732,6 +3832,24 @@ function init() {
     storeModel();
     renderForces();
   });
+  // Andere Reihenfolge im Krafteck: Knopf, Hinweis unter dem Krafteck, Fenster (Klick auf ein Bild, Schliessen,
+  // Klick neben das Fenster, Esc)
+  $('polygonVariant').addEventListener('click', openVariants);
+  $('polygonBody').addEventListener('click', (event) => {
+    if (event.target.closest('[data-variant-open]')) openVariants();
+    else if (event.target.closest('[data-variant-reset]')) chooseVariant(0);
+  });
+  $('variantList').addEventListener('click', (event) => {
+    const card = event.target.closest('[data-variant]');
+    if (!card) return;
+    chooseVariant(Number(card.dataset.variant));
+    $('variantDialog').close();
+  });
+  $('variantClose').addEventListener('click', () => $('variantDialog').close());
+  // das Fenster selbst hat keinen Innenabstand (der liegt im inneren Block): ein Klick direkt darauf ist daneben
+  $('variantDialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
   for (const id of ['polygonBody']) {
     // Krafteck: Überfahren eines Stabs markiert ihn auch in der Skizze und in den Tabellen
     $(id).addEventListener('pointerover', (event) => {
@@ -3796,7 +3914,12 @@ function init() {
     renderPolygon();
   });
   $('polygonSense').addEventListener('change', (event) => {
-    state.polygon.sense = event.target.value === 'ccw' ? 'ccw' : 'cw';
+    const sense = event.target.value === 'ccw' ? 'ccw' : 'cw';
+    // eine andere Reihenfolge wird andersherum umfahren (Spiegelbild durch die Mitte), die erste Kraft bleibt vorn
+    if (sense !== state.polygon.sense) {
+      for (const [id, keys] of Object.entries(state.polygon.orders)) state.polygon.orders[id] = [keys[0], ...keys.slice(1).reverse()];
+    }
+    state.polygon.sense = sense;
     storeModel();
     renderPolygon();
   });

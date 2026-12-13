@@ -579,8 +579,8 @@ export function drawForcePolygon(data, opts = {}) {
   const tiny = Math.max(data.scale, 1e-12) * 1e-9;
   const step = data.step && data.step.construct && data.step.construct.possible ? data.step.construct : null;
 
-  // Kopf (bricht um, wenn er nicht in die Breite passt)
-  const sense = data.clockwise ? L('im Uhrzeigersinn', 'clockwise') : L('gegen den Uhrzeigersinn', 'anticlockwise');
+  // Kopf (bricht um, wenn er nicht in die Breite passt); eine andere Reihenfolge (polygonVariants) steht im Titel
+  const sense = data.variant ? L('andere Reihenfolge', 'other order') : data.clockwise ? L('im Uhrzeigersinn', 'clockwise') : L('gegen den Uhrzeigersinn', 'anticlockwise');
   const head = titleLines([L(`Krafteck zu Knoten ${data.label}`, `Force polygon for node ${data.label}`), sense], TITLE, width0 - 16);
   const headH = 18 + (head.length - 1) * TITLE_STEP + 10;
   // Freischnitt: links neben dem Krafteck oder (schmal) darüber
@@ -702,6 +702,54 @@ export function drawForcePolygon(data, opts = {}) {
   const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-polygon');
   // width, height: gezeigte Grösse (px); pxPerKN in Zeichnungseinheiten
   return { svg, scale: kNPerCm, pxPerKN: k, width: Math.round(Math.ceil(width) * GROW), height: Math.round(Math.ceil(yMax - yMin) * GROW), crowded: placer.crowded + freeCrowded };
+}
+
+// Kleines Bild eines Kraftecks für die Auswahl anderer Reihenfolgen (js/app.js, Fenster „Andere Reihenfolge“): nur
+// Pfeile, Startpunkt und Namen, im Zeichenstil der Skizze (Papier, Farben, Schrift). Feste Grösse opts.width ×
+// opts.height (Standard 220 × 160 px; die Seite skaliert das Bild auf die Breite der Kachel), Namen 11 px, ohne
+// Massstab: Jedes Bild füllt seinen Rahmen. Liefert { svg, crowded }.
+export function drawPolygonThumb(data, opts = {}) {
+  if (!data || !data.ok) return { svg: '', crowded: 0 };
+  const P = painter(opts);
+  GROW = 1;
+  const W = Math.round(opts.width || 220);
+  const H = Math.round(opts.height || 160);
+  const M = 24;
+  const tiny = Math.max(data.scale, 1e-12) * 1e-9;
+  const xs = data.points.map((p) => p[0]);
+  const zs = data.points.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const k = Math.min((W - 2 * M) / Math.max(maxX - minX, tiny), (H - 2 * M) / Math.max(maxZ - minZ, tiny));
+  const x0 = (W - (maxX - minX) * k) / 2;
+  const y0 = (H - (maxZ - minZ) * k) / 2;
+  const X = (x) => x0 + (x - minX) * k;
+  const Y = (z) => y0 + (maxZ - z) * k;
+  const placer = makePlacer({ x1: 2, x2: W - 2, y1: 2, y2: H - 2 });
+  const parts = [];
+  const labels = [];
+  const drawn = data.vectors.filter((v) => v.F > tiny);
+  for (const v of drawn) {
+    const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
+    placer.seg(x1, y1, x2, y2, 1);
+    placer.block({ x1: x2 - 5, x2: x2 + 5, y1: y2 - 5, y2: y2 + 5 });
+    parts.push(P.paint(v, arrow(x1, y1, x2, y2, 2.2, 9)));
+  }
+  const sx = X(data.points[0][0]);
+  const sy = Y(data.points[0][1]);
+  parts.push(group('ink', `<circle cx="${r1(sx)}" cy="${r1(sy)}" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/>`, ' data-start="1"'));
+  placer.block({ x1: sx - 6, x2: sx + 6, y1: sy - 6, y2: sy + 6 });
+  const cx = X(data.points.reduce((s, p) => s + p[0], 0) / data.points.length);
+  const cy = Y(data.points.reduce((s, p) => s + p[1], 0) / data.points.length);
+  for (const v of drawn) {
+    const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
+    const [nx, ny] = outward(x1, y1, x2, y2, cx, cy);
+    const at = placer.place(v.label, 11, segCandidates(x1, y1, x2, y2, nx, ny, v.label, 11, 3));
+    labels.push(P.paint(v, textEl(at.x, at.y, v.label, { size: 11, weight: LBL.weight, bg: at.bg })));
+  }
+  return { svg: wrapSvg(W, 0, H, parts.join('') + labels.join(''), 'ff-thumb'), crowded: placer.crowded };
 }
 
 // Text zum Knotenschritt: was bekannt ist, was gesucht ist und wie man das Krafteck schliesst

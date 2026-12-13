@@ -13,8 +13,12 @@
 // Im Uhrzeigersinn folgen die Kräfte mit abnehmendem Positionswinkel aufeinander. Krafteck und Cremonaplan
 // benutzen dieselbe Reihenfolge, darum ist jedes Krafteck ein Ausschnitt des Cremonaplans.
 //
-// forcePolygon(model, result, nodeId, { clockwise, start, known, unknown, roman })
-//   → { ok, node, label, clockwise, vectors, points, closure, closed, tolerance, scale, forceScale, cyclic, step }
+// forcePolygon(model, result, nodeId, { clockwise, start, known, unknown, order, roman })
+//   → { ok, node, label, clockwise, vectors, points, closure, closed, tolerance, scale, forceScale, cyclic, step,
+//       variant, crossing }
+//   order: eigene Reihenfolge (Schlüssel aller Kräfte des Knotens, aus polygonVariants); passt sie nicht oder gibt es
+//   einen Knotenschritt, gilt der Umlaufsinn. variant: die eigene Reihenfolge gilt. crossing: Die Figur überschneidet
+//   sich selbst (Seiten kreuzen oder berühren sich, oder eine Kraft läuft auf der vorigen zurück).
 //   vectors[i] = { kind: 'load'|'reaction'|'bar', id, index (Stab: Index in model.bars), comp, key, ref, label, fx, fz, F, N, state, known,
 //                  pos, side: 'push'|'pull'|'bar', ux, uz, other, from: [x, z], to: [x, z] }
 //   state: 'tension' | 'compression' | 'zero' (nur Stäbe; sonst null)
@@ -27,6 +31,10 @@
 //   loadLine: [{ kind, id, comp, key, ref, label, node, fx, fz, F, from, to, p, q }]   äussere Kräfte im Umlaufsinn ab a
 //   nodes: [{ node, label, items: [{ key, ref, from, to }], fields, samePolygon }]   Krafteck je Knoten im Plan
 //   steps: Knotenschritte wie nodeSequence; check: { residual, lengthError, angleError, lineClosure, ok }
+// polygonVariants(model, result, nodeId, { clockwise, limit, budgetMs })
+//   → { ok, node, label, forces, current: { keys, crossing }, variants: [{ keys, gap, minAngle, area, convex, current }],
+//       count, complete }   andere Reihenfolgen ohne Überschneidung, die offensten zuerst (siehe orderVariants)
+// orderVariants(vectors [{ key, fx, fz }], { clockwise, limit, budgetMs, current }) → { variants, count, complete, currentKey }
 // nodeSequence(model) → { steps: [{ node, known: [Stab-IDs], unknown: [Stab-IDs] }], open, complete }
 // checkPlanar(model) → null | { code, params }
 import { nodeMap, barsAtNode, loadComponents, barLabel, loadLabel, nodeLabel, supportLetters } from './model.js';
@@ -425,7 +433,10 @@ export function forcePolygon(model, result, nodeId, options = {}) {
   }
   if (unknownKeys) unknownKeys = new Set(ring.filter((it) => unknownKeys.has(it.key)).map((it) => it.key));
 
-  const { order, cyclic } = orderAround(ring, { clockwise, start, unknownKeys });
+  // eigene Reihenfolge (andere Variante des Kraftecks): nur ohne Knotenschritt und nur, wenn sie genau die Kräfte des
+  // Knotens enthält
+  const custom = !unknownKeys && Array.isArray(options.order) ? ringInOrder(ring, options.order) : null;
+  const { order, cyclic } = custom ? { order: custom, cyclic: true } : orderAround(ring, { clockwise, start, unknownKeys });
   const vectors = [];
   const points = [[0, 0]];
   let x = 0;
@@ -447,6 +458,8 @@ export function forcePolygon(model, result, nodeId, options = {}) {
     ok: true, node: nodeId, label, clockwise, vectors, points, closure, closed: closure.abs <= tolerance,
     tolerance, scale, forceScale: ctx.scale, cyclic, step: null,
     zeroBars: vectors.filter((v) => v.state === 'zero').map((v) => v.id),
+    variant: !!custom,
+    crossing: figureOf(vectors.filter((v) => v.F > ctx.tiny)).overlaps,
   };
   if (unknownKeys) data.step = stepConstruction(vectors, points);
   return data;
@@ -484,6 +497,252 @@ function stepConstruction(vectors, points) {
   const vertex = points[known.length + 1];
   step.construct = { possible: true, from: P, lines, meet, miss: Math.hypot(meet[0] - vertex[0], meet[1] - vertex[1]) };
   return step;
+}
+
+// ---------------------------------------------------------------- Andere Reihenfolgen im Krafteck
+//
+// Die Kräfte am Knoten heben sich auf: Das Krafteck schliesst in JEDER Reihenfolge. Im Umlaufsinn (Standard, wie im
+// Cremonaplan) kann es sich aber selbst überschneiden (in den Beispielen bei etwa jedem dritten Knoten mit drei und
+// mehr Kräften). Gesucht sind Reihenfolgen ohne Überschneidung, die offensten zuerst: nach der „Luft“ (kleinster
+// Abstand zweier nicht benachbarter Seiten, bezogen auf die grösste Kraft), dann nach dem spitzesten Winkel, dann nach
+// der Fläche. Nach der Kraftrichtung sortiert ergibt sich die konvexe Figur (grösste Fläche, nie überschnitten); sie
+// ist immer dabei. Als dieselbe Figur gelten: anderer Startpunkt, andersherum umfahren (Spiegelbild durch den
+// Mittelpunkt; welche Richtung gezeigt wird, bestimmt der Umlaufsinn) und gleich gerichtete Kräfte auf einer Linie in
+// anderer Folge.
+// Die Suche zählt systematisch auf (erste Kraft fest) und verwirft einen Zweig, sobald eine neue Seite eine frühere
+// schneidet oder berührt oder auf der vorigen zurückläuft. Bis etwa 8 Kräfte dauert das Millisekunden; sonst endet sie
+// nach budgetMs (complete = false) mit den bis dahin gefundenen. (Die Desktop-App mischte die Kräfte zufällig und
+// prüfte jede Mischung einzeln; das dauerte Minuten.)
+
+const GAP_MIN = 1e-6; // Abstand (relativ zur grössten Kraft), unter dem sich Seiten berühren
+const VARIANT_LIMIT = 8;
+const VARIANT_BUDGET_MS = 120;
+const VARIANT_CAP = 20000; // höchstens so viele verschiedene Figuren merken
+const clock = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+
+// Strecke s = [x1, z1, x2, z2]
+function pointSegDist(px, pz, s) {
+  const dx = s[2] - s[0];
+  const dz = s[3] - s[1];
+  const L2 = dx * dx + dz * dz;
+  const t = L2 > 0 ? Math.max(0, Math.min(1, ((px - s[0]) * dx + (pz - s[1]) * dz) / L2)) : 0;
+  return Math.hypot(px - (s[0] + t * dx), pz - (s[1] + t * dz));
+}
+const turnOf = (ax, az, bx, bz, cx, cz) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+// Abstand zweier Strecken (0, wenn sie sich kreuzen)
+function segDist(a, b) {
+  const d1 = turnOf(a[0], a[1], a[2], a[3], b[0], b[1]);
+  const d2 = turnOf(a[0], a[1], a[2], a[3], b[2], b[3]);
+  const d3 = turnOf(b[0], b[1], b[2], b[3], a[0], a[1]);
+  const d4 = turnOf(b[0], b[1], b[2], b[3], a[2], a[3]);
+  if (d1 * d2 < 0 && d3 * d4 < 0) return 0;
+  return Math.min(pointSegDist(a[0], a[1], b), pointSegDist(a[2], a[3], b), pointSegDist(b[0], b[1], a), pointSegDist(b[2], b[3], a));
+}
+const parallel = (u, v, F) => Math.abs(u.fx * v.fz - u.fz * v.fx) <= 1e-9 * F * F;
+// v folgt auf u und läuft auf ihm zurück (Gegenrichtung auf derselben Linie)
+const foldsBack = (u, v, F) => parallel(u, v, F) && u.fx * v.fx + u.fz * v.fz < 0;
+const sameDirection = (u, v, F) => parallel(u, v, F) && u.fx * v.fx + u.fz * v.fz > 0;
+
+// Figur einer Folge von Kräften (nur Kräfte ≠ 0): gap = Luft (kleinster Abstand nicht benachbarter Seiten / grösste
+// Kraft; Dreieck: Infinity), minAngle = spitzester Winkel zwischen zwei aufeinanderfolgenden Seiten (Grad; gerade
+// Durchläufe zählen nicht), area = Fläche mit Vorzeichen (> 0: gegen den Uhrzeigersinn umfahren; / grösste Kraft²),
+// overlaps = die Figur überschneidet sich (ab drei Kräften; zwei Kräfte liegen immer aufeinander)
+function figureOf(vecs) {
+  const n = vecs.length;
+  const F = Math.max(0, ...vecs.map((v) => Math.hypot(v.fx, v.fz)));
+  if (n < 3 || !(F > 0)) return { gap: Infinity, minAngle: 180, area: 0, overlaps: false };
+  const segs = [];
+  let x = 0;
+  let z = 0;
+  for (const v of vecs) {
+    segs.push([x, z, x + v.fx, z + v.fz]);
+    x += v.fx;
+    z += v.fz;
+  }
+  let gap = Infinity;
+  for (let a = 0; a < n; a++) for (let b = a + 2; b < n; b++) if (!(a === 0 && b === n - 1)) gap = Math.min(gap, segDist(segs[a], segs[b]));
+  let folds = false;
+  let minAngle = 180;
+  let area = 0;
+  for (let k = 0; k < n; k++) {
+    const u = vecs[k];
+    const v = vecs[(k + 1) % n];
+    if (foldsBack(u, v, F)) folds = true;
+    const bend = (Math.abs(Math.atan2(u.fx * v.fz - u.fz * v.fx, u.fx * v.fx + u.fz * v.fz)) * 180) / Math.PI;
+    const inner = 180 - bend;
+    if (inner > 0.5 && inner < 179.5) minAngle = Math.min(minAngle, inner);
+    area += segs[k][0] * segs[k][3] - segs[k][2] * segs[k][1];
+  }
+  return { gap: gap / F, minAngle, area: area / 2 / (F * F), overlaps: folds || gap <= GAP_MIN * F };
+}
+
+// Schlüssel der Figur: gleich gerichtete Kräfte hintereinander zu einer Seite zusammengefasst, Seiten gerundet, der
+// kleinste Text über alle Startpunkte und beide Umlaufrichtungen
+function outlineKey(vecs, F) {
+  const n = vecs.length;
+  let s = 0;
+  while (s < n && sameDirection(vecs[(s + n - 1) % n], vecs[s], F)) s++;
+  if (s === n) s = 0;
+  const sides = [];
+  for (let k = 0; k < n; k++) {
+    const v = vecs[(s + k) % n];
+    const last = sides[sides.length - 1];
+    if (last && sameDirection(last, v, F)) {
+      last.fx += v.fx;
+      last.fz += v.fz;
+    } else {
+      sides.push({ fx: v.fx, fz: v.fz });
+    }
+  }
+  const q = F * 1e-6;
+  const text = sides.map((v) => `${Math.round(v.fx / q)},${Math.round(v.fz / q)}`);
+  let best = null;
+  for (const seq of [text, text.slice().reverse()]) {
+    for (let r = 0; r < seq.length; r++) {
+      const t = rotate(seq, r).join(' ');
+      if (best === null || t < best) best = t;
+    }
+  }
+  return best;
+}
+
+// offener zuerst: mehr Luft, dann weniger spitze Winkel, dann mehr Fläche
+function byOpenness(p, q) {
+  if (Math.abs(p.gap - q.gap) > 1e-3) return q.gap - p.gap;
+  if (Math.abs(p.minAngle - q.minAngle) > 0.5) return q.minAngle - p.minAngle;
+  return q.area - p.area;
+}
+
+// Reihenfolgen ohne Überschneidung für Kräfte [{ key, fx, fz }] (die Summe ist null). clockwise: Jede Variante wird so
+// gezeigt, dass sie im Uhrzeigersinn (sonst gegen ihn) umfahren wird. current: Schlüssel der heutigen Reihenfolge; ihre
+// Figur steht nicht in variants, currentBest sagt, ob sie die offenste ist.
+// → { variants: [{ keys, gap, minAngle, area, convex }] (die offensten limit), count (Figuren ohne Überschneidung, die
+//     heutige mitgezählt), complete (alle Reihenfolgen geprüft), currentKey, currentBest }
+export function orderVariants(vectors, options = {}) {
+  const { clockwise = true, limit = VARIANT_LIMIT, budgetMs = VARIANT_BUDGET_MS, current = null } = options;
+  const vecs = vectors.filter((v) => Math.hypot(v.fx, v.fz) > 0);
+  const n = vecs.length;
+  const F = Math.max(0, ...vecs.map((v) => Math.hypot(v.fx, v.fz)));
+  const found = new Map(); // Schlüssel der Figur → Variante
+  let complete = true;
+  if (n < 3 || !(F > 0)) return { variants: [], count: 0, complete, currentKey: null, currentBest: false };
+  const add = (idx, convex = false) => {
+    const seq = idx.map((i) => vecs[i]);
+    const fig = figureOf(seq);
+    if (fig.overlaps) return;
+    const shape = outlineKey(seq, F);
+    const old = found.get(shape);
+    if (old) {
+      if (convex) old.convex = true;
+      return;
+    }
+    if (found.size >= VARIANT_CAP) {
+      complete = false;
+      return;
+    }
+    // im Uhrzeigersinn umfahren heisst Fläche < 0; sonst andersherum (die erste Kraft bleibt vorn)
+    const ord = (fig.area < 0) === clockwise ? idx : [idx[0], ...idx.slice(1).reverse()];
+    found.set(shape, { shape, keys: ord.map((i) => vecs[i].key), gap: fig.gap, minAngle: fig.minAngle, area: Math.abs(fig.area), convex });
+  };
+  // konvex: nach der Kraftrichtung sortiert
+  const dirs = vecs.map((v) => Math.atan2(v.fz, v.fx));
+  add(vecs.map((_, i) => i).sort((a, b) => dirs[a] - dirs[b]), true);
+
+  // alle Reihenfolgen mit der ersten Kraft vorn; ein Zweig endet, sobald die neue Seite eine frühere schneidet oder
+  // berührt oder auf der vorigen zurückläuft. Als Nächstes wird zuerst die Kraft mit der kleinsten Drehung gegen den
+  // Uhrzeigersinn versucht: Der erste Weg ist die konvexe Figur, die folgenden weichen am Ende wenig davon ab. So
+  // liefert auch eine Suche, die bei vielen Kräften nach budgetMs endet, offene Figuren.
+  const t0 = clock();
+  const eps = GAP_MIN * F;
+  const order = [0];
+  const used = vecs.map((_, i) => i === 0);
+  const segs = [[0, 0, vecs[0].fx, vecs[0].fz]];
+  const turnFrom = (a, b) => {
+    const d = (dirs[b] - dirs[a]) % (2 * Math.PI);
+    return d < 0 ? d + 2 * Math.PI : d;
+  };
+  let tries = 0;
+  const walk = () => {
+    const k = order.length;
+    const [, , px, pz] = segs[k - 1];
+    const last = k === n - 1;
+    const prev = order[k - 1];
+    const next = [];
+    for (let i = 1; i < n; i++) if (!used[i]) next.push(i);
+    next.sort((a, b) => turnFrom(prev, a) - turnFrom(prev, b));
+    for (const i of next) {
+      if (!complete) return;
+      if (++tries % 256 === 0 && clock() - t0 > budgetMs) {
+        complete = false;
+        return;
+      }
+      const v = vecs[i];
+      if (foldsBack(vecs[order[k - 1]], v, F) || (last && foldsBack(v, vecs[0], F))) continue;
+      const s = [px, pz, px + v.fx, pz + v.fz];
+      let free = true;
+      for (let j = last ? 1 : 0; j < k - 1 && free; j++) if (segDist(s, segs[j]) <= eps) free = false;
+      if (!free) continue;
+      used[i] = true;
+      order.push(i);
+      segs.push(s);
+      if (last) add(order.slice());
+      else walk();
+      used[i] = false;
+      order.pop();
+      segs.pop();
+    }
+  };
+  walk();
+
+  let currentKey = null;
+  if (Array.isArray(current)) {
+    const byKey = new Map(vecs.map((v) => [v.key, v]));
+    const seq = current.map((key) => byKey.get(key)).filter(Boolean);
+    if (seq.length === n) currentKey = outlineKey(seq, F);
+  }
+  const all = [...found.values()].sort(byOpenness);
+  const variants = all.filter((v) => v.shape !== currentKey).slice(0, limit).map(({ shape, ...v }) => v);
+  return { variants, count: all.length, complete, currentKey, currentBest: all.length > 0 && all[0].shape === currentKey };
+}
+
+// Startpunkt wie im Umlaufsinn: äussere Kräfte möglichst zuerst, sonst die erste ab „12 Uhr“
+function usualStart(seq, clockwise) {
+  const external = (it) => (it.kind === 'bar' ? 1 : 0);
+  let best = null;
+  for (let r = 0; r < seq.length; r++) {
+    const rot = rotate(seq, r);
+    const c1 = inversions(rot, external);
+    const pos = mod360(rot[0].pos);
+    const c3 = clockwise ? mod360(90 - pos) : mod360(pos - 90);
+    if (!best || c1 < best.c1 || (c1 === best.c1 && c3 < best.c3 - 1e-9)) best = { rot, c1, c3 };
+  }
+  return best ? best.rot : seq;
+}
+
+// Kräfte des Knotens in einer vorgegebenen Reihenfolge (Schlüssel); null, wenn die Liste nicht genau diese Kräfte enthält
+function ringInOrder(ring, keys) {
+  if (keys.length !== ring.length || new Set(keys).size !== keys.length) return null;
+  const byKey = new Map(ring.map((it) => [it.key, it]));
+  const out = keys.map((key) => byKey.get(key));
+  return out.every(Boolean) ? out : null;
+}
+
+// Andere Reihenfolgen für das Krafteck eines Knotens (Schlüssel für forcePolygon({ order })); Kräfte = 0 (Nullstäbe)
+// stehen am Ende
+export function polygonVariants(model, result, nodeId, options = {}) {
+  const { clockwise = true, limit = VARIANT_LIMIT, budgetMs = VARIANT_BUDGET_MS, roman = false } = options;
+  const base = forcePolygon(model, result, nodeId, { clockwise, roman });
+  if (!base.ok) return base;
+  const live = base.vectors.filter((v) => v.F > base.tolerance);
+  const rest = base.vectors.filter((v) => !(v.F > base.tolerance)).map((v) => v.key);
+  const byKey = new Map(base.vectors.map((v) => [v.key, v]));
+  const found = orderVariants(live.map((v) => ({ key: v.key, fx: v.fx, fz: v.fz })), { clockwise, limit, budgetMs, current: live.map((v) => v.key) });
+  const variants = found.variants.map((v) => ({ ...v, keys: usualStart(v.keys.map((key) => byKey.get(key)), clockwise).map((it) => it.key).concat(rest) }));
+  return {
+    ok: true, node: nodeId, label: base.label, forces: live.length,
+    current: { keys: base.vectors.map((v) => v.key), crossing: base.crossing, best: found.currentBest },
+    variants, count: found.count, complete: found.complete,
+  };
 }
 
 // ---------------------------------------------------------------- Reihenfolge der Knoten (Cremonaplan, Knotenschritte)

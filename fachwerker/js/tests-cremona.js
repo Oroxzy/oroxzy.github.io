@@ -2,13 +2,13 @@
 import { solveTruss } from './truss-core.js';
 import { clone } from './model.js';
 import { EXAMPLES } from './examples.js';
-import { forcePolygon, cremonaPlan, nodeSequence, checkPlanar } from './cremona.js';
-import { drawForcePolygon, drawCremona, niceScale, NICE_STEPS, PX_PER_CM } from './force-figure.js';
+import { forcePolygon, cremonaPlan, nodeSequence, checkPlanar, polygonVariants, orderVariants } from './cremona.js';
+import { drawForcePolygon, drawCremona, drawPolygonThumb, niceScale, NICE_STEPS, PX_PER_CM } from './force-figure.js';
 import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
 import { MESSAGES, messageText } from './messages.js';
 import { setLanguage } from './i18n.js';
 import { makeModel, randomTruss } from './tests-core.js';
-import { fontScaleOf, textGrow, sketchMaxHeight } from './sketch-style.js';
+import { fontScaleOf, textGrow, sketchMaxHeight, SKETCH_STYLES } from './sketch-style.js';
 
 const mod360 = (a) => ((a % 360) + 360) % 360;
 const near = (p, q, tol) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol;
@@ -676,6 +676,146 @@ function sizeGroup() {
   return { title: 'Krafteck und Cremonaplan: Grösse wie die Skizze', checks };
 }
 
+// ---------------------------------------------------------------- andere Reihenfolgen im Krafteck
+
+// Fläche mit Vorzeichen der Ecken (> 0: gegen den Uhrzeigersinn umfahren)
+const signedArea = (points) => {
+  let a = 0;
+  for (let k = 0; k + 1 < points.length; k++) a += points[k][0] * points[k + 1][1] - points[k + 1][0] * points[k][1];
+  return a / 2;
+};
+// Kreuzen sich zwei nicht benachbarte Seiten echt? (unabhängig von cremona.js gerechnet; Kräfte = 0 zählen nicht,
+// Rundungsreste an gemeinsamen Ecken auch nicht)
+function selfCrossing(data) {
+  const vecs = data.vectors.filter((v) => v.F > data.tolerance);
+  const n = vecs.length;
+  const pts = [[0, 0]];
+  for (const v of vecs) pts.push([pts[pts.length - 1][0] + v.fx, pts[pts.length - 1][1] + v.fz]);
+  const tol = 1e-9 * data.scale * data.scale;
+  const side = (a, b, c) => {
+    const s = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    return Math.abs(s) <= tol ? 0 : s;
+  };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const [p, q, r, t] = [pts[i], pts[i + 1], pts[j], pts[j + 1]];
+      if (side(p, q, r) * side(p, q, t) < 0 && side(r, t, p) * side(r, t, q) < 0) return true;
+    }
+  }
+  return false;
+}
+// gleiche Folge bis auf Startpunkt und Richtung
+const cyclicKey = (keys) => {
+  let best = null;
+  for (const seq of [keys, keys.slice().reverse()]) {
+    for (let r = 0; r < seq.length; r++) {
+      const t = seq.slice(r).concat(seq.slice(0, r)).join(' ');
+      if (best === null || t < best) best = t;
+    }
+  }
+  return best;
+};
+
+function variantGroup() {
+  const checks = [];
+  let nodes = 0;
+  let crossing = 0;
+  let rescued = 0;
+  let shown = 0;
+  let slowest = 0;
+  const bad = [];
+  for (const ex of EXAMPLES) {
+    const model = clone(ex.model);
+    const result = solveTruss(model);
+    if (!result.ok) continue;
+    for (const node of model.nodes) {
+      for (const clockwise of [true, false]) {
+        const t0 = Date.now();
+        const pv = polygonVariants(model, result, node.id, { clockwise });
+        slowest = Math.max(slowest, Date.now() - t0);
+        if (!pv.ok || pv.forces < 4) continue;
+        const where = `${ex.id} Knoten ${pv.label}${clockwise ? '' : ' ↺'}`;
+        const base = forcePolygon(model, result, node.id, { clockwise });
+        if (pv.current.crossing !== base.crossing || pv.current.keys.join(' ') !== keys(base)) bad.push(`${where}: heutige Reihenfolge falsch gemeldet`);
+        if (selfCrossing(base) && !base.crossing) bad.push(`${where}: Kreuzung nicht erkannt`);
+        if (clockwise) {
+          nodes++;
+          if (base.crossing) crossing++;
+          if (base.crossing && pv.variants.length) rescued++;
+          shown += pv.variants.length;
+        }
+        if (!pv.complete && pv.forces <= 8) bad.push(`${where}: Suche bei ${pv.forces} Kräften nicht vollständig`);
+        if (!pv.current.best && !pv.variants.some((v) => v.convex)) bad.push(`${where}: konvexe Figur fehlt`);
+        const seen = new Set();
+        pv.variants.forEach((v, i) => {
+          const d = forcePolygon(model, result, node.id, { clockwise, order: v.keys });
+          if (!d.ok || !d.variant) {
+            bad.push(`${where}: Variante ${i + 1} nicht übernommen`);
+            return;
+          }
+          if (!d.closed) bad.push(`${where}: Variante ${i + 1} offen`);
+          if (d.crossing || selfCrossing(d)) bad.push(`${where}: Variante ${i + 1} überschneidet sich`);
+          if ((signedArea(d.points) < 0) !== clockwise) bad.push(`${where}: Variante ${i + 1} falsch umfahren`);
+          if (d.vectors.length !== base.vectors.length) bad.push(`${where}: Variante ${i + 1} mit ${d.vectors.length} statt ${base.vectors.length} Kräften`);
+          if (i > 0 && v.gap > pv.variants[i - 1].gap + 1e-3) bad.push(`${where}: Variante ${i + 1} offener als die davor`);
+          const ck = cyclicKey(v.keys.filter((k) => d.vectors.find((x) => x.key === k).F > d.tolerance));
+          if (seen.has(ck)) bad.push(`${where}: Variante ${i + 1} doppelt`);
+          seen.add(ck);
+        });
+      }
+    }
+  }
+  checks.push({ ok: nodes >= 60 && crossing >= 20 && rescued === crossing && bad.length === 0, text: `${nodes} Knoten mit vier und mehr Kräften: ${crossing} Kraftecke im Umlaufsinn überschneiden sich, für alle gibt es andere Reihenfolgen (${shown} Bilder); jede Variante schliesst, überschneidet sich nicht, wird im gewählten Umlaufsinn umfahren, steht einmal da (auch nicht gespiegelt), offenste zuerst, konvexe Figur dabei${bad.length ? ` – ${bad.slice(0, 3).join('; ')}` : ''}` });
+  checks.push({ ok: slowest <= 400, text: `Suche je Knoten schnell: langsamster Knoten ${slowest} ms (Grenze 120 ms Suche, dann die bis dahin besten)` });
+
+  // gerade Strecken: gleich gerichtete Kräfte in anderer Folge sind dieselbe Figur; zurücklaufende Kräfte überschneiden
+  const v = (key, fx, fz) => ({ key, fx, fz });
+  const square = orderVariants([v('a', 1, 0), v('b', 0, 1), v('c', -1, 0), v('d', 0, -1)], { current: ['a', 'b', 'c', 'd'] });
+  checks.push({ ok: square.count === 1 && square.variants.length === 0 && square.currentBest && square.complete, text: 'Quadrat aus vier Kräften: nur eine Figur ohne Überschneidung (die heutige, am offensten)' });
+  const twin = orderVariants([v('a', 1, 0), v('b', 1, 0), v('c', 0, 1), v('d', -2, 0), v('e', 0, -1)], { current: ['a', 'b', 'c', 'd', 'e'] });
+  checks.push({ ok: twin.count === 1 && twin.variants.length === 0, text: `zwei gleich gerichtete Kräfte hintereinander: dieselbe Figur, nicht doppelt (${twin.count})` });
+  // viele Kräfte: Suche endet nach budgetMs mit den bis dahin besten, die konvexe Figur ist dabei
+  const many = [];
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < 13; i++) {
+    const a = (i * 2.399963) % (2 * Math.PI);
+    const r = 3 + ((i * 7) % 5);
+    many.push(v(`k${i}`, r * Math.cos(a), r * Math.sin(a)));
+    sx += r * Math.cos(a);
+    sz += r * Math.sin(a);
+  }
+  many.push(v('k13', -sx, -sz));
+  const t1 = Date.now();
+  const big = orderVariants(many, { budgetMs: 40, limit: 8 });
+  const ms = Date.now() - t1;
+  checks.push({ ok: !big.complete && big.variants.length === 8 && big.variants.some((x) => x.convex) && ms < 400, text: `14 Kräfte: Suche nach 40 ms beendet (${ms} ms), 8 Figuren, die konvexe dabei` });
+  // eine Reihenfolge, die nicht zum Knoten passt, gilt nicht; mit Knotenschritt gilt der Umlaufsinn
+  const tm = clone(EXAMPLES.find((e) => e.id === 'trapez').model);
+  const tr = solveTruss(tm);
+  const tn = tm.nodes.find((n) => forcePolygon(tm, tr, n.id).label === '2');
+  const plain = forcePolygon(tm, tr, tn.id);
+  const wrong = forcePolygon(tm, tr, tn.id, { order: keys(plain).split(' ').slice(1) });
+  const dup = forcePolygon(tm, tr, tn.id, { order: [...keys(plain).split(' ').slice(1), keys(plain).split(' ')[1]] });
+  const step = forcePolygon(tm, tr, tn.id, { order: keys(plain).split(' ').reverse(), known: [] });
+  checks.push({ ok: plain.crossing && !wrong.variant && keys(wrong) === keys(plain) && !dup.variant && !step.variant, text: 'Trapez Knoten 2: heutiges Krafteck überschneidet sich; falsche Reihenfolge (fehlende oder doppelte Kraft) und Knotenschritt behalten den Umlaufsinn' });
+  // kleine Bilder im Zeichenstil, Schrift mindestens 11 px
+  const pv = polygonVariants(tm, tr, tn.id);
+  const thumbs = SKETCH_STYLES.map((st) => {
+    const data = forcePolygon(tm, tr, tn.id, { order: pv.variants[0].keys });
+    return { st, svg: drawPolygonThumb(data, { style: st, colorBy: 'sign' }).svg };
+  });
+  const thumbBad = thumbs.filter(({ svg }) => {
+    const sizes = [...svg.matchAll(/<text [^>]*font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+    return !svg.startsWith('<svg') || /NaN|undefined/.test(svg) || (svg.match(/<path d="M/g) || []).length !== 4 || !sizes.length || Math.min(...sizes) < 11;
+  });
+  checks.push({ ok: pv.variants.length >= 1 && thumbBad.length === 0, text: `kleine Bilder in allen ${thumbs.length} Zeichenstilen: vier Pfeile, Namen mindestens 11 px` });
+  const titled = drawForcePolygon(forcePolygon(tm, tr, tn.id, { order: pv.variants[0].keys }), { width: 640 }).svg;
+  checks.push({ ok: titled.includes('andere Reihenfolge') && !titled.includes('im Uhrzeigersinn'), text: 'Krafteck in anderer Reihenfolge: „andere Reihenfolge“ im Titel statt des Umlaufsinns' });
+  return { title: 'Krafteck: andere Reihenfolgen ohne Überschneidung', checks };
+}
+
 export function testGroups() {
-  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup(), groupingGroup(), sizeGroup()];
+  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup(), groupingGroup(), sizeGroup(), variantGroup()];
 }
