@@ -281,7 +281,7 @@ export function diagramChecks() {
   const bases = (svg) => [...svg.matchAll(/data-base="([\d.]+)"/g)].map((m) => Number(m[1]));
   add(same(heights(big), heights(plain).map((h, i) => (i ? 294 + 26 : 294) + 25.2)) && big.includes('dg-scaled'), `Bild höher: ${heights(plain).join('/')} → ${heights(big).join('/')}, Klasse dg-scaled (CSS lässt den Untertitel dann in Ruhe)`);
   add(bases(big).length === 2 && bases(big).every((b, i) => Math.abs(b - (bases(plain)[i] * 1.4 + 25.2)) < 0.15), `Achse mit Faktor 1.4 tiefer: ${bases(plain).join('/')} → ${bases(big).join('/')}`);
-  add(renderDiagrams(forces, layout, result, 2, { textScale: 3 }) === big && renderDiagrams(forces, layout, result, 2, { textScale: 0.5 }) === plain, 'Faktor begrenzt auf 1 bis 1.4');
+  add(renderDiagrams(forces, layout, result, 2, { textScale: 3 }) === renderDiagrams(forces, layout, result, 2, { textScale: 1.7 }) && renderDiagrams(forces, layout, result, 2, { textScale: 0.5 }) === plain, 'Faktor begrenzt auf 1 bis 1.7 (shared/diagrams.js TEXT_SCALE_MAX)');
   const zero = plain.match(/<rect class="dg-paper"[^>]*\/><text[^>]*>V = 0 bei x = [^<]*<\/text>/);
   add(zero, `„V = 0 bei x“ auf einer Fläche in Papierfarbe${zero ? '' : ' – fehlt'}`);
   // „V = 0 bei x“ bleibt im Feld seiner Nullstelle: zwischen Punkt und Textanfang (Anker) liegt kein Lager

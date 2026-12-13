@@ -75,69 +75,76 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612122031">
-<link rel="stylesheet" href="css/beamsmith.css?v=202612122031">
+<link rel="stylesheet" href="shared/app.css?v=202612130757">
+<link rel="stylesheet" href="css/beamsmith.css?v=202612130757">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612122031",
-    "./js/beam-core.js": "./js/beam-core.js?v=202612122031",
-    "./js/beam-line.js": "./js/beam-line.js?v=202612122031",
-    "./js/bemessung.js": "./js/bemessung.js?v=202612122031",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612122031",
-    "./js/design-ui.js": "./js/design-ui.js?v=202612122031",
-    "./js/examples.js": "./js/examples.js?v=202612122031",
-    "./js/figure.js": "./js/figure.js?v=202612122031",
-    "./js/file-check.js": "./js/file-check.js?v=202612122031",
-    "./js/i18n-en.js": "./js/i18n-en.js?v=202612122031",
-    "./js/photo-task.js": "./js/photo-task.js?v=202612122031",
-    "./js/self-check.js": "./js/self-check.js?v=202612122031",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612122031",
-    "./js/solution.js": "./js/solution.js?v=202612122031",
-    "./js/statik.js": "./js/statik.js?v=202612122031",
-    "./js/three-moment.js": "./js/three-moment.js?v=202612122031",
-    "./js/wide.js": "./js/wide.js?v=202612122031",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202612122031",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612122031",
-    "./shared/column-check.js": "./shared/column-check.js?v=202612122031",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202612122031",
-    "./shared/design-form.js": "./shared/design-form.js?v=202612122031",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202612122031",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202612122031",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612122031",
-    "./shared/explain.js": "./shared/explain.js?v=202612122031",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612122031",
-    "./shared/flash.js": "./shared/flash.js?v=202612122031",
-    "./shared/format.js": "./shared/format.js?v=202612122031",
-    "./shared/header.js": "./shared/header.js?v=202612122031",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612122031",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612122031",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202612122031",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202612122031",
-    "./shared/self-check.js": "./shared/self-check.js?v=202612122031",
-    "./shared/sources.js": "./shared/sources.js?v=202612122031",
-    "./shared/span.js": "./shared/span.js?v=202612122031",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612122031",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612122031",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612122031",
-    "./shared/steps.js": "./shared/steps.js?v=202612122031",
-    "./shared/sw-update.js": "./shared/sw-update.js?v=202612122031",
-    "./shared/term-tips.js": "./shared/term-tips.js?v=202612122031",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202612122031",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612122031",
-    "./data/profiles.js": "./data/profiles.js?v=202612122031"
+    "./js/app.js": "./js/app.js?v=202612130757",
+    "./js/beam-core.js": "./js/beam-core.js?v=202612130757",
+    "./js/beam-line.js": "./js/beam-line.js?v=202612130757",
+    "./js/bemessung.js": "./js/bemessung.js?v=202612130757",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612130757",
+    "./js/design-ui.js": "./js/design-ui.js?v=202612130757",
+    "./js/examples.js": "./js/examples.js?v=202612130757",
+    "./js/figure.js": "./js/figure.js?v=202612130757",
+    "./js/file-check.js": "./js/file-check.js?v=202612130757",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202612130757",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612130757",
+    "./js/self-check.js": "./js/self-check.js?v=202612130757",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612130757",
+    "./js/solution.js": "./js/solution.js?v=202612130757",
+    "./js/statik.js": "./js/statik.js?v=202612130757",
+    "./js/three-moment.js": "./js/three-moment.js?v=202612130757",
+    "./js/wide.js": "./js/wide.js?v=202612130757",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202612130757",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612130757",
+    "./shared/column-check.js": "./shared/column-check.js?v=202612130757",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202612130757",
+    "./shared/design-form.js": "./shared/design-form.js?v=202612130757",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202612130757",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202612130757",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612130757",
+    "./shared/explain.js": "./shared/explain.js?v=202612130757",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612130757",
+    "./shared/flash.js": "./shared/flash.js?v=202612130757",
+    "./shared/format.js": "./shared/format.js?v=202612130757",
+    "./shared/header.js": "./shared/header.js?v=202612130757",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612130757",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612130757",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612130757",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202612130757",
+    "./shared/self-check.js": "./shared/self-check.js?v=202612130757",
+    "./shared/sources.js": "./shared/sources.js?v=202612130757",
+    "./shared/span.js": "./shared/span.js?v=202612130757",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612130757",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612130757",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612130757",
+    "./shared/steps.js": "./shared/steps.js?v=202612130757",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612130757",
+    "./shared/term-tips.js": "./shared/term-tips.js?v=202612130757",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202612130757",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612130757",
+    "./data/profiles.js": "./data/profiles.js?v=202612130757"
   }
 }
 </script>
-<link rel="modulepreload" href="js/design-ui.js?v=202612122031">
-<link rel="modulepreload" href="js/figure.js?v=202612122031">
-<link rel="modulepreload" href="js/beam-core.js?v=202612122031">
-<link rel="modulepreload" href="js/bemessung.js?v=202612122031">
-<link rel="modulepreload" href="shared/beam-steps.js?v=202612122031">
+<link rel="modulepreload" href="js/design-ui.js?v=202612130757">
+<link rel="modulepreload" href="js/figure.js?v=202612130757">
+<link rel="modulepreload" href="js/beam-core.js?v=202612130757">
+<link rel="modulepreload" href="shared/beam-steps.js?v=202612130757">
+<link rel="modulepreload" href="js/bemessung.js?v=202612130757">
+<link rel="modulepreload" href="js/solution-continuous.js?v=202612130757">
+<link rel="modulepreload" href="js/three-moment.js?v=202612130757">
+<link rel="modulepreload" href="shared/self-check.js?v=202612130757">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_Main-Regular.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_Math-Italic.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_AMS-Regular.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612122031"></script>
+<script type="module" src="js/app.js?v=202612130757"></script>
 </head>
 <body>
 <a class="skip-link" href="#figure" data-skip="figure">Zur Skizze</a>
@@ -309,6 +316,7 @@
           <li>Blaues Mass anklicken: Wert ändern</li>
           <li>Beim Ziehen: Alt ohne Einrasten, Umschalttaste nur waagrecht oder senkrecht</li>
           <li>Über ein Glied einer Gleichung im Lösungsweg fahren: Die Skizze zeigt Last und Hebelarm</li>
+          <li>In „Erklärt“: Maus über ein Formelzeichen – ein Fenster erklärt es</li>
         </ul></div>
         <div class="help-group help-keys"><h3 class="help-title">Tastatur</h3><ul>
           <li>Tab bis in die Skizze, dann wählt Tab nacheinander Lager, Lasten und Trägerende</li>
@@ -323,6 +331,7 @@
           <li>Lager anheben oder absenken (Hänger, Stütze): lange drücken, dann ziehen – oder Feld z in der Karte „Lager“</li>
           <li>Blaues Mass antippen: Wert ändern</li>
           <li>Glied einer Gleichung im Lösungsweg antippen: Die Skizze zeigt Last und Hebelarm</li>
+          <li>In „Erklärt“: Formelzeichen antippen – ein Fenster erklärt es</li>
         </ul></div>
       </div>
       <p class="drag-hint">Mit „Massstab“ zeichnet die Skizze nach Längen- und Kräftemassstab (Werte in cm fürs Blatt).</p>
@@ -427,9 +436,10 @@
 <div id="figurePeek" class="figure-peek" aria-hidden="true" hidden></div>
 <div id="derivePanel" class="derive-panel" aria-hidden="true" hidden></div>
 <!-- Nur auf der Website: Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies). Den Offline-Speicher
-     (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website. -->
+     (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website. Offline nicht laden: Die
+     Anfrage scheitert dann und steht als Fehler in der Konsole (Abnahme 12.12.). -->
 <script>
-  if (location.hostname === 'oroxzy.github.io') {
+  if (location.hostname === 'oroxzy.github.io' && navigator.onLine) {
     const beacon = document.createElement('script');
     beacon.type = 'module';
     beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';

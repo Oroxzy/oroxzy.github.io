@@ -12,79 +12,72 @@
 // bekommen eine kurze Offline-Seite statt der App. Gleich aufgebaut wie sw.js von StatiCulator Web.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612122031';
+const VERSION = '202612130757';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612122031",
-  "./css/beamsmith.css?v=202612122031",
-  "./js/app.js?v=202612122031",
-  "./js/beam-core.js?v=202612122031",
-  "./js/beam-line.js?v=202612122031",
-  "./js/bemessung.js?v=202612122031",
-  "./js/cursor-derive.js?v=202612122031",
-  "./js/design-ui.js?v=202612122031",
-  "./js/examples.js?v=202612122031",
-  "./js/figure.js?v=202612122031",
-  "./js/file-check.js?v=202612122031",
-  "./js/i18n-en.js?v=202612122031",
-  "./js/photo-task.js?v=202612122031",
-  "./js/self-check.js?v=202612122031",
-  "./js/solution-continuous.js?v=202612122031",
-  "./js/solution.js?v=202612122031",
-  "./js/statik.js?v=202612122031",
-  "./js/three-moment.js?v=202612122031",
-  "./js/wide.js?v=202612122031",
-  "./shared/beam-check.js?v=202612122031",
-  "./shared/beam-steps.js?v=202612122031",
-  "./shared/column-check.js?v=202612122031",
-  "./shared/column-steps.js?v=202612122031",
-  "./shared/design-form.js?v=202612122031",
-  "./shared/design-terms.js?v=202612122031",
-  "./shared/diagrams.js?v=202612122031",
-  "./shared/dimension.js?v=202612122031",
-  "./shared/explain.js?v=202612122031",
-  "./shared/export-image.js?v=202612122031",
-  "./shared/flash.js?v=202612122031",
-  "./shared/format.js?v=202612122031",
-  "./shared/header.js?v=202612122031",
-  "./shared/i18n-en.js?v=202612122031",
-  "./shared/i18n.js?v=202612122031",
-  "./shared/photo-import.js?v=202612122031",
-  "./shared/section-svg.js?v=202612122031",
-  "./shared/self-check.js?v=202612122031",
-  "./shared/sources.js?v=202612122031",
-  "./shared/span.js?v=202612122031",
-  "./shared/steel-buckling.js?v=202612122031",
-  "./shared/steel-sections.js?v=202612122031",
-  "./shared/step-list.js?v=202612122031",
-  "./shared/steps.js?v=202612122031",
-  "./shared/sw-update.js?v=202612122031",
-  "./shared/term-tips.js?v=202612122031",
-  "./shared/timber-values.js?v=202612122031",
-  "./shared/ui-prefs.js?v=202612122031",
-  "./data/profiles.js?v=202612122031",
+  "./shared/app.css?v=202612130757",
+  "./css/beamsmith.css?v=202612130757",
+  "./js/app.js?v=202612130757",
+  "./js/beam-core.js?v=202612130757",
+  "./js/beam-line.js?v=202612130757",
+  "./js/bemessung.js?v=202612130757",
+  "./js/cursor-derive.js?v=202612130757",
+  "./js/design-ui.js?v=202612130757",
+  "./js/examples.js?v=202612130757",
+  "./js/figure.js?v=202612130757",
+  "./js/file-check.js?v=202612130757",
+  "./js/i18n-en.js?v=202612130757",
+  "./js/photo-task.js?v=202612130757",
+  "./js/self-check.js?v=202612130757",
+  "./js/solution-continuous.js?v=202612130757",
+  "./js/solution.js?v=202612130757",
+  "./js/statik.js?v=202612130757",
+  "./js/three-moment.js?v=202612130757",
+  "./js/wide.js?v=202612130757",
+  "./shared/beam-check.js?v=202612130757",
+  "./shared/beam-steps.js?v=202612130757",
+  "./shared/column-check.js?v=202612130757",
+  "./shared/column-steps.js?v=202612130757",
+  "./shared/design-form.js?v=202612130757",
+  "./shared/design-terms.js?v=202612130757",
+  "./shared/diagrams.js?v=202612130757",
+  "./shared/dimension.js?v=202612130757",
+  "./shared/explain.js?v=202612130757",
+  "./shared/export-image.js?v=202612130757",
+  "./shared/flash.js?v=202612130757",
+  "./shared/format.js?v=202612130757",
+  "./shared/header.js?v=202612130757",
+  "./shared/i18n-en.js?v=202612130757",
+  "./shared/i18n.js?v=202612130757",
+  "./shared/photo-import.js?v=202612130757",
+  "./shared/section-svg.js?v=202612130757",
+  "./shared/self-check.js?v=202612130757",
+  "./shared/sources.js?v=202612130757",
+  "./shared/span.js?v=202612130757",
+  "./shared/steel-buckling.js?v=202612130757",
+  "./shared/steel-sections.js?v=202612130757",
+  "./shared/step-list.js?v=202612130757",
+  "./shared/steps.js?v=202612130757",
+  "./shared/sw-update.js?v=202612130757",
+  "./shared/term-tips.js?v=202612130757",
+  "./shared/timber-values.js?v=202612130757",
+  "./shared/ui-prefs.js?v=202612130757",
+  "./data/profiles.js?v=202612130757",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2",
   "./vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2",
-  "./vendor/katex/fonts/KaTeX_Fraktur-Bold.woff2",
-  "./vendor/katex/fonts/KaTeX_Fraktur-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Main-Bold.woff2",
   "./vendor/katex/fonts/KaTeX_Main-BoldItalic.woff2",
   "./vendor/katex/fonts/KaTeX_Main-Italic.woff2",
   "./vendor/katex/fonts/KaTeX_Main-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Math-BoldItalic.woff2",
   "./vendor/katex/fonts/KaTeX_Math-Italic.woff2",
-  "./vendor/katex/fonts/KaTeX_SansSerif-Bold.woff2",
-  "./vendor/katex/fonts/KaTeX_SansSerif-Italic.woff2",
-  "./vendor/katex/fonts/KaTeX_SansSerif-Regular.woff2",
-  "./vendor/katex/fonts/KaTeX_Script-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Size1-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Size2-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Size3-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Size4-Regular.woff2",
-  "./vendor/katex/fonts/KaTeX_Typewriter-Regular.woff2",
   "./favicon.svg",
   "./manifest.webmanifest",
   "./icons/icon-180.png",
@@ -130,13 +123,14 @@ const fromCache = (request, options) => caches.open(CACHE)
   .then((hit) => hit || caches.match(request, options));
 
 // kurze Seite, wenn offline etwas anderes als die App aufgerufen wird; in beiden Sprachen (die Wahl liegt im
-// Speicher der Seite, den der Service Worker nicht lesen kann)
+// Speicher der Seite, den der Service Worker nicht lesen kann). Status 200 und ein leeres Icon: sonst stehen offline
+// „status of 503“ und eine gescheiterte Anfrage nach /favicon.ico als Fehler in der Konsole (Abnahme 2)
 function offlinePage(url) {
   const tests = url.pathname.endsWith('/tests.html');
   const de = tests ? 'Der Selbsttest braucht eine Internetverbindung.' : 'Diese Seite ist ohne Internetverbindung nicht verfügbar.';
   const en = tests ? 'The self-test needs an internet connection.' : 'This page is not available without an internet connection.';
   const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Offline – BeamSmith</title><style>
+<title>Offline – BeamSmith</title><link rel="icon" href="data:,"><style>
 body { margin: 0; padding: 32px 16px; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f3f5f8; color: #1f2933; }
 main { max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 18px 22px; }
 h1 { margin: 0 0 8px; font-size: 19px; } p { margin: 6px 0; } .en { color: #526071; }
@@ -144,7 +138,7 @@ a { color: #2563eb; font-weight: 600; } a:focus-visible { outline: 2px solid #25
 @media (prefers-color-scheme: dark) { body { background: #0f141b; color: #e5e9ef; } main { background: #171d26; border-color: #2a3442; } .en { color: #9aa7b6; } a { color: #7aa7ff; } }
 </style></head><body><main><h1>Offline</h1><p>${de}</p><p class="en" lang="en">${en}</p>
 <p><a href="${SCOPE}">← BeamSmith</a> – offline verfügbar · <span lang="en">available offline</span></p></main></body></html>`;
-  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+  return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
 self.addEventListener('fetch', (event) => {
@@ -168,12 +162,13 @@ self.addEventListener('fetch', (event) => {
         .then((hit) => hit || offlinePage(url))));
     return;
   }
-  // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)
+  // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken); offline und nicht im Speicher: leere Antwort 504
+  // statt einer unbehandelten Ablehnung („Uncaught (in promise) TypeError: Failed to fetch“ im Service Worker)
   event.respondWith(fromCache(request).then((hit) => hit || fetch(request).then((response) => {
     if (response.ok && response.type === 'basic') {
       const copy = response.clone();
       caches.open(CACHE).then((cache) => cache.put(request, copy));
     }
     return response;
-  })));
+  }).catch(() => new Response('', { status: 504, statusText: 'Offline' }))));
 });

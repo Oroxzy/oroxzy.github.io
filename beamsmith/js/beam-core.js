@@ -309,7 +309,7 @@ export function modelEI(model) {
 export function modelProblems(model) {
   const problems = [];
   if (!model) return [t('Kein Modell.')];
-  if (!isFiniteNumber(model.length) || model.length < MINIMUM_BEAM_LENGTH) problems.push(t('Die Trägerlänge fehlt oder ist zu klein.'));
+  if (!isFiniteNumber(model.length) || model.length < MINIMUM_BEAM_LENGTH) problems.push(t('Die Trägerlänge fehlt, ist ungültig oder zu klein.'));
   if (!isFiniteNumber(model.E) || model.E <= 0.0) problems.push(t('Der Elastizitätsmodul E muss grösser als 0 sein.'));
   if (!isFiniteNumber(model.I) || model.I <= 0.0) problems.push(t('Das Trägheitsmoment I muss grösser als 0 sein.'));
   if (!isFiniteNumber(model.A) || model.A <= 0.0) problems.push(t('Die Querschnittsfläche A muss grösser als 0 sein.'));
@@ -331,7 +331,7 @@ export function modelProblems(model) {
     } else if (support.kind !== SUPPORT_HINGE && support.kind !== SUPPORT_ROLLER) {
       problems.push(tr`${name}: unbekannte Lagerart.`);
     }
-    if (seen.some((other) => Math.abs(other - position) < EPSILON)) problems.push(tr`${name} liegt an derselben Stelle wie ein anderes Lager.`);
+    if (seen.some((other) => Math.abs(other - position) < EPSILON)) problems.push(tr`${name} liegt an derselben Stelle wie ein anderes Lager – eines verschieben oder löschen.`);
     seen.push(position);
   });
   model.loads.forEach((load, index) => {

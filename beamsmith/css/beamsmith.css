@@ -136,3 +136,29 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
    Spalte von E und A */
 #beamTable td.label.strong { font-weight: 600; color: var(--text); vertical-align: middle; }
 #beamTable label.cell.unit-after span { min-width: 40px; text-align: left; }
+
+/* Prüfrunde 12.12. */
+/* Knopf „▥ Breitbild“ eingeschaltet, hell: Schrift dunkler (Akzent auf hellem Akzentgrund war 4.48:1, jetzt über 6:1) */
+@media screen {
+  html:not([data-theme="dark"]) .wide-button[aria-pressed="true"],
+  html:not([data-theme="dark"]) .wide-button[aria-pressed="true"]:hover { color: #1d4ed8; }
+}
+/* Breitbild: Die Eingabespalte ist nur 400–430 px breit. Das Richtungsfeld der Lasten wird wie am Handy nicht
+   zusammengedrückt (vorher 18 px, der Pfeil ↓/↑ war abgeschnitten); dafür ist die Namensspalte schmaler. */
+@media screen {
+  @container app (width >= 1400px) {
+    html.wide #loadTable td.dir { width: 46px; min-width: 46px; }
+    html.wide #loadTable td.dir select { min-width: 44px; }
+    html.wide #loadTable td.label { width: 52px; }
+    html.wide #loadTable .name-input[type="text"] { width: 48px; }
+  }
+}
+/* Schmale Eingabe (Handy mit Schrift ab etwa 120 %; der Schrift-Zoom verkleinert die Breite in CSS-px): L und E,
+   I und A untereinander statt nebeneinander, sonst schneidet das Feld E „210000“ zu „21000“ ab */
+@container app (width < 330px) {
+  #beamTable, #beamTable tbody { display: block; }
+  #beamTable tr { display: grid; grid-template-columns: 1.6em minmax(0, 1fr); align-items: center; column-gap: 4px; }
+  /* Eigengewicht: Häkchen auf eigener Zeile, das Feld darunter in voller Breite */
+  #beamTable tr[data-index="selfweight"], #beamTable tr[data-index="profile"] { grid-template-columns: minmax(0, 1fr); }
+  #beamTable td.label, #beamTable td.label[colspan] { width: auto; }
+}

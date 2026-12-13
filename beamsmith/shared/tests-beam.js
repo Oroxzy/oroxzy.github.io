@@ -36,7 +36,8 @@ export function relationErrors(html) {
 
 // system: Länge in m, Lager [Art, x], Gleichlasten q in kN/m von x1 bis x2 (nach unten)
 // design: material 'steel' (family, profile, grade, plastic) oder 'timber' (timber, b, h, exposure, lA); gamma, limit
-// blocks: Bausteine je Schritt (stepBlocks) – gleiche Zeilenarten und Nachschlage-Marken in beiden Apps.
+// blocks: Bausteine je Schritt (stepBlocks) – gleiche Zeilenarten und Nachschlage-Marken in beiden Apps. Im Nachweis
+// zuletzt die Angabe „Nicht nachgewiesen: Kippen …“ (given, in jeder Stufe sichtbar).
 // proofs: [Bezeichnung, Verhältnis oder null]. Verhältnisse von Hand: IPE 300 S235 W_pl,y = 628 cm³,
 // M_Rd = 628 · 23.5 / 1.05 = 14 055 kNcm = 140.6 kNm; A_v = 25.7 cm², V_Rd = 25.7 · 23.5 / (√3 · 1.05) = 332 kN;
 // W_el,y = 557 cm³, M_Rd = 124.7 kNm. GL24h 160/400: W = 160 · 400² / 6 = 4.27 · 10⁶ mm³, M_Rd = 4.27 · 16 = 68.3 kNm,
@@ -49,7 +50,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Nachweis'],
     // 45 / 140.6 = 0.32; 30 / 332 = 0.09; w = 5 · 10 · 6⁴ / (384 · 17 550) = 9.6 mm, 9.6 / 15 = 0.64
     proofs: [['Biegung', '0.32'], ['Querkraft', '0.09'], ['Durchbiegung', '0.64']],
-    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "proof proof proof given"],
   },
   {
     id: 'steel-cantilever', title: 'Stahl IPE 300 S235, Feld 6 m und Kragarm 2 m, q = 10 kN/m (M_Feld = 35.6 kNm), l/400',
@@ -58,7 +59,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Nachweis'],
     // A = 26.67 kN, M_max bei x = 2.67 m: 26.67 · 2.67 − 10 · 2.67² / 2 = 35.6 kNm → 35.6 / 140.6 = 0.25
     proofs: [['Biegung', '0.25'], ['Querkraft', null], ['Durchbiegung Feld', null], ['Durchbiegung Kragarm rechts', null]],
-    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res res note", "proof proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res res note", "proof proof proof proof given"],
   },
   {
     id: 'steel-elastic', title: 'Stahl IPE 300 S235 elastisch, γ_F = 1.5, ohne Durchbiegung',
@@ -67,7 +68,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Nachweis'],
     // M_d = 1.5 · 45 = 67.5 kNm, 67.5 / 124.7 = 0.54; V_d = 45 kN, 45 / 332 = 0.14
     proofs: [['Biegung', '0.54'], ['Querkraft', '0.14']],
-    blocks: ["res res", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "proof proof"],
+    blocks: ["res res", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "proof proof given"],
   },
   {
     id: 'steel-span', title: 'Stahl IPE 300 S235, Einfeldträger 6 m, dazu grösste Spannweite für q_d = 20 kN/m',
@@ -76,7 +77,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Grösste Spannweite', 'Nachweis'],
     // l_V = 2 · 332 / 20 = 33.2 m, l_M = √(8 · 140.6 / 20) = 7.50 m → l_max = 7.50 m (Biegung massgebend)
     proofs: [['Biegung', '0.32'], ['Querkraft', '0.09'], ['Durchbiegung', '0.64']],
-    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "eq eq res note", "proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "eq eq res note", "proof proof proof given"],
   },
   {
     // Schnittgrössen von Hand: ohne System keine Durchbiegung (und beim Holz kein Querdruck)
@@ -98,7 +99,7 @@ export const BEAM_OUTLINE_CASES = [
     // M_Rd = 880.4 · 35.5 / 1.05 = 29 767 kNcm = 297.7 kNm (W_el,y = 836.4 gäbe 282.8,
     // plastisch mit W_pl,y = 919.8 wären es 311.0), 45 / 297.7 = 0.15
     proofs: [['Biegung', '0.15'], ['Querkraft', null], ['Durchbiegung', null]],
-    blocks: ["res res note", "given res note", "given+src given eq eq res sketch", "eq+src eq res note sketch", "eq res note", "proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src given eq eq res sketch", "eq+src eq res note sketch", "eq res note", "proof proof proof given"],
   },
   {
     id: 'timber', title: 'Holz GL24h 160/400, Einfeldträger 6 m, q = 10 kN/m, l/400',
@@ -107,7 +108,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Lager', 'Durchbiegung', 'Nachweis'],
     // 45 / 68.3 = 0.66; 30 / 76.8 = 0.39
     proofs: [['Biegung', '0.66'], ['Schub', '0.39'], ['Durchbiegung', null]],
-    blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof"],
+    blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof given"],
   },
   {
     id: 'timber-bearing', title: 'Holz GL24h 160/400 bewittert (η_w = 0.8), Auflagerlänge 100 mm',
@@ -116,7 +117,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Lager', 'Durchbiegung', 'Nachweis'],
     // 45 / 54.6 = 0.82; 30 / 61.4 = 0.49; σ_c,90,d = 30 000 / (160 · 100) = 1.88, 1.88 / 1.52 = 1.23 > 1.0
     proofs: [['Biegung', '0.82'], ['Schub', '0.49'], ['Querdruck A', '1.23'], ['Querdruck B', '1.23'], ['Durchbiegung', null]],
-    blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof proof proof"],
+    blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof proof proof given"],
   },
 ];
 
@@ -200,7 +201,7 @@ export function explainErrors(html, want, from = 0) {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen (Prüfrunde 2, X-9: „am Lager“, „Lagerkraft“)
 export const BEAM_EXPLAIN_HASH = {
-  steel: '905ce23d', 'steel-cantilever': '0d613131', 'steel-elastic': '2dbf04a1', 'steel-span': '2d313257', 'steel-manual': '8b797b2b', 'steel-class3': '16475e15', timber: '8fa70f80', 'timber-bearing': '8fa70f80',
+  steel: '9580a896', 'steel-cantilever': '10295002', 'steel-elastic': '2140f512', 'steel-span': '8bbe74b8', 'steel-manual': '5c6b7a74', 'steel-class3': 'a8c4dc7e', timber: 'a8688341', 'timber-bearing': 'a8688341',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)

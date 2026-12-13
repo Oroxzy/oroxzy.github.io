@@ -60,7 +60,7 @@ export function stepsChecks() {
   // Begriffe auch aus den Angaben (HTML): η_w beim Holzträger, f_c,90,d im Querdruck-Schritt
   const terms = termsBox(given('η<sub>w</sub> = 0.8 (Feuchteklasse 2), η<sub>t</sub> = 1.0') + given('f<sub>c,90,d</sub> = 1.80 N/mm² (Festwert SIA 265)'), new Set());
   const termNames = [...terms.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  checks.push({ ok: termNames.includes('ηw') && termNames.includes('fc,90,d') && !termNames.includes('η'), text: `Begriffe aus Angaben: ${termNames.join(', ')}` });
+  checks.push({ ok: termNames.includes('ηw, ηt') && termNames.includes('fc,90,d') && !termNames.includes('η'), text: `Begriffe aus Angaben: ${termNames.join(', ')}` });
 
   // drei Werte (Querschnittswerte der Stütze)
   p = texParts('A = 78.08\\,\\text{cm}^{2}\\text{},\\qquad i_y = 8.54\\,\\text{cm},\\qquad i_z = 5.07\\,\\text{cm}');
@@ -164,6 +164,9 @@ export function parserChecks() {
   const bad = cases.filter(([text, unit, want]) => !same(parseNumber(text, unit), want)).map(([text, unit]) => `„${text}“${unit ? ` (${unit})` : ''} → ${parseNumber(text, unit)}`);
   return [
     { ok: !bad.length, text: `${cases.length} Eingaben: Komma, Tausender, −/–/—, Einheit des Felds, cm → m${bad.length ? ` – falsch: ${bad.join(' | ')}` : ''}` },
+    // „1e400“ ist richtig geschrieben, aber zu gross: nicht „Einheit passt nicht“ (Prüfrunde 12.12., R-A8)
+    { ok: numberIssue('1e400', 'kN') === 'Zahl zu gross' && numberIssue('-1e400 kN', 'kN') === 'Zahl zu gross' && Number.isNaN(parseNumber('1e400', 'kN')) && parseNumber('1e30', 'kN') === 1e30,
+      text: `Zu grosse Zahl: „1e400“ → „${numberIssue('1e400', 'kN')}“` },
     { ok: numberIssue('5 N', 'kN') === 'Einheit passt nicht: erwartet kN' && numberIssue('12.5 kN') === 'Zahl ohne Einheit eingeben' && numberIssue('abc') === 'keine gültige Zahl' && numberIssue('12.5 kN', 'kN') === '',
       text: `Grund: „5 N“ im kN-Feld → „${numberIssue('5 N', 'kN')}“` },
     { ok: grouped(17556.4) === '17\u202f556' && grouped(-8360) === '−8\u202f360' && grouped(999) === '999' && grouped(1234.5, 1) === '1\u202f234.5',

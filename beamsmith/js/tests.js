@@ -14,6 +14,10 @@ import { fileContent, isOwnFile, parseFileText, shareSettings } from './file-che
 import { renderSolution } from './solution.js';
 import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks, diagramChecks, wideHeightChecks } from './tests-ui.js';
 import { englishGroups } from './tests-english.js';
+import { pruefungGroups, leistungChecks } from './tests-pruefung.js';
+import { figurePruefungChecks } from './tests-figure-pruefung.js';
+import { figureAbnahmeChecks } from './tests-figure-abnahme.js';
+import { uiAbnahmeChecks, uiAbnahmeBrowserChecks, peekAbnahmeChecks, peekAbnahmeBrowserChecks } from './tests-ui-abnahme.js';
 import { termTipChecks } from '../shared/tests-term-tips.js';
 
 const TOLERANCE = 0.005; // kN bzw. kNm: Sollwerte sind exakte Formeln
@@ -379,6 +383,14 @@ export function allTestGroups() {
     ...explainNoteChecks(),
   ] });
   groups.push(...englishGroups());
+  groups.push(...pruefungGroups());
+  groups.push({ title: 'Prüfrunde 12.12.: Systemskizze am Handy, mit Schrift-Zoom und im Massstab', source: 'js/figure.js (Masskette, Platzierer, Masshilfslinien, Schriftfaktor, Massstab)', checks: figurePruefungChecks() });
+  groups.push({ title: 'Abnahme 1: Systemskizze – Lagernamen beim eigenen Lager, keine Schrift auf Träger, Lagersymbolen und Stützen', source: 'js/figure.js (Platzierer, Lagernamen, Höhenmasse im Massstab)', checks: figureAbnahmeChecks() });
+  // in Node liest uiAbnahmeChecks() app.js von der Platte, im Browser gilt uiAbnahmeBrowserChecks() in renderTests
+  const tipChecks = uiAbnahmeChecks();
+  if (tipChecks.length) groups.push({ title: 'Abnahme 1: Glied-Hinweis und Formelzeichen-Fenster nicht übereinander', source: 'js/app.js termTipSpot, positionTip, initTermHover', checks: tipChecks });
+  const peekChecks = peekAbnahmeChecks();
+  if (peekChecks.length) groups.push({ title: 'Abnahme 2: Schwebende Skizze nie auf der überfahrenen Gleichung', source: 'js/app.js figurePeekSpot, peekLine, showFigurePeek', checks: peekChecks });
   return groups;
 }
 
@@ -386,6 +398,9 @@ export async function renderTests(target) {
   const groups = allTestGroups();
   // nur hier im Browser, nicht in tools/run-web-tests.mjs: berechnete Stile von index.html
   groups.push({ title: 'Breitbild: Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (nur im Browser)', source: 'css/beamsmith.css .figure-col, shared/app.css .inputs', checks: await wideHeightChecks() });
+  groups.push({ title: 'Prüfrunde 12.12.: Leistung beim Start und Offline-Speicher (nur im Browser)', source: 'js/app.js init, tools/stamp-web-version.mjs → index.html, sw.js', checks: await leistungChecks() });
+  groups.push({ title: 'Abnahme 1: Glied-Hinweis und Formelzeichen-Fenster nicht übereinander (nur im Browser)', source: 'js/app.js termTipSpot, positionTip, initTermHover', checks: await uiAbnahmeBrowserChecks() });
+  groups.push({ title: 'Abnahme 2: Schwebende Skizze nie auf der überfahrenen Gleichung (nur im Browser)', source: 'js/app.js figurePeekSpot, peekLine, showFigurePeek', checks: await peekAbnahmeBrowserChecks() });
   let passed = 0;
   let failed = 0;
   const rows = [];

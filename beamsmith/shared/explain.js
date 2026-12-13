@@ -9,8 +9,10 @@
 // und Absätze beim Bauen (shared/i18n.js). Die Absätze der Apps (x.loadNote, x.pick, x.list) und die Texte der
 // Knicklänge (k.yText, k.zText aus column-check.js) kommen schon übersetzt an; der Name des Feldes der Durchbiegung
 // (w.what, deutsch, daran hängt Logik) wird hier übersetzt.
-import { why } from './steps.js';
+import { why, note } from './steps.js';
+import { TERMS, termsBoxOf } from './design-terms.js';
 import { fixed, escapeHtml } from './format.js';
+import { upFixed, downFixed } from './beam-steps.js';
 import { t, t_, tr } from './i18n.js';
 
 const f = (value, digits) => fixed(value, digits);
@@ -21,6 +23,13 @@ const list = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 const app = (value) => list(value).filter(Boolean).map((html) => ({ app: html }));
 
 // Auf Modulebene nur markiert, übersetzt beim Verwenden mit t()
+// Nachweis-Schritt in „Erklärt“: ein sichtbarer Satz und der Begriff η (Ausnutzung) vor dem Kasten „Wie liest man den
+// Nachweis?“ – jeder Schritt hat Satz und Begriffe (Prüfrunde 12.12., X8); η steht sonst nur im Ergebniskopf
+function proofIntro() {
+  return note(t('Jede Zeile vergleicht Einwirkung und Widerstand: Bis 1.0 ist der Nachweis erfüllt, massgebend ist die grösste Ausnutzung η.'))
+    + termsBoxOf(TERMS.filter((term) => term.sym === 'η'));
+}
+
 const W_ERF = t_('Aus M<sub>d</sub> ≤ M<sub>Rd</sub> = W·f<sub>y</sub>/γ<sub>M1</sub> folgt W<sub>erf</sub> = M<sub>d</sub>·γ<sub>M1</sub>/f<sub>y</sub>. Einheiten: M<sub>d</sub> in kNcm (kNm × 100), f<sub>y</sub> in kN/cm², dann W in cm³.');
 const NOT_CHECKED_BEAM = t_('Nicht untersucht sind Kippen, die Interaktion von Biegung und Querkraft und beim Holz das Kriechen.');
 
@@ -54,7 +63,7 @@ export function beamWhy(title, x) {
     const w = x.deflection;
     return why(t('Warum mit Gebrauchslasten?'), [
       t('Die Durchbiegung ist ein Nachweis der Gebrauchstauglichkeit: charakteristische Lasten ohne γ. Grenzwerte: l/400 für Haupttragelemente (Pfetten, Balkendecken), l/300 für Sekundärträger (Sparren), l/500 bei rissgefährdeten Bauteilen, Kragarm 2·c/400.'),
-      `${t('Beim Durchlaufträger gilt die Grenze je Feld mit seiner Spannweite l von Lager zu Lager (eine Einspannung zählt als Lager), am Kragarm mit der Kraglänge c. Die App rechnet die Biegelinie aus der Momentenlinie mit E · I des Profils, darum auch mit Kragarmen.')}${w ? ` ${tr`Massgebend: ${escapeHtml(t(w.what))}, w = ${f(w.w * 1000, 1)} mm bei w<sub>zul</sub> = ${f(w.allowed * 1000, 1)} mm.`}` : ''}`,
+      `${t('Beim Durchlaufträger gilt die Grenze je Feld mit seiner Spannweite l von Lager zu Lager (eine Einspannung zählt als Lager), am Kragarm mit der Kraglänge c. Die App rechnet die Biegelinie aus der Momentenlinie mit E · I des Profils, darum auch mit Kragarmen.')}${w ? ` ${tr`Massgebend: ${escapeHtml(t(w.what))}, w = ${f(w.w * 1000, 1)} mm bei w<sub>zul</sub> = ${downFixed(w.allowed * 1000, 1)} mm.`}` : ''}`,
       t('Einfeldträger mit Gleichlast: w = 5·q·l⁴/(384·E·I), Einzellast in der Mitte: w = F·l³/(48·E·I). Bei langen Trägern ist oft die Durchbiegung massgebend: I<sub>erf</sub> = 5·q·l⁴/(384·E·w<sub>zul</sub>).'),
     ]);
   }
@@ -64,10 +73,10 @@ export function beamWhy(title, x) {
     ]);
   }
   if (key === 'Nachweis') {
-    return why(t('Wie liest man den Nachweis?'), [
+    return proofIntro() + why(t('Wie liest man den Nachweis?'), [
       steel
-        ? t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, unter 1.0 (bis 100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus Biegung, Querkraft (bei Querschnittsklasse 4 auch der Zeile Querschnittsklasse) und Durchbiegung.')
-        : t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, unter 1.0 (bis 100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus Biegung, Schub, Querdruck und Durchbiegung.'),
+        ? t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, bis 1.0 (100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus Biegung, Querkraft (bei Querschnittsklasse 4 auch der Zeile Querschnittsklasse) und Durchbiegung.')
+        : t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, bis 1.0 (100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus Biegung, Schub, Querdruck und Durchbiegung.'),
       x.sls
         ? t('Die Durchbiegung zählt hier auch für die Wahl des Querschnitts („… auch nach Durchbiegung wählen“).')
         : t('Für die Wahl des Querschnitts zählt die Durchbiegung erst mit dem Haken „… auch nach Durchbiegung wählen“; im Nachweis steht sie immer.'),
@@ -124,8 +133,8 @@ export function beamWhy(title, x) {
     return why(t('Wie kommt man auf h?'), [
       t('Biegung: W = b·h²/6 ≥ M<sub>d</sub>/f<sub>m,d</sub>, also h<sub>M</sub> = √(6·M<sub>d</sub>/(f<sub>m,d</sub>·b)). Schub: τ = 1.5·V<sub>d</sub>/(b·h) ≤ f<sub>v,d</sub>, also h<sub>V</sub> = 1.5·V<sub>d</sub>/(f<sub>v,d</sub>·b).'),
       x.b > 0
-        ? tr`Die Breite nimmt man an (hier b = ${f(x.b, 0)} mm) und rundet die Höhe auf: Brettschichtholz auf 40 mm (Lamellen), Vollholz auf 20 mm.`
-        : t('Die Breite nimmt man an (z. B. 120, 160, 200 mm) und rundet die Höhe auf: Brettschichtholz auf 40 mm (Lamellen), Vollholz auf 20 mm.'),
+        ? tr`Die Breite nimmt man an (hier b = ${f(x.b, 0)} mm) und rundet die Höhe auf ein Vielfaches von 40 mm (Brettschichtholz, Lamellen) bzw. 20 mm (Vollholz) auf.`
+        : t('Die Breite nimmt man an (z. B. 120, 160, 200 mm) und rundet die Höhe auf ein Vielfaches von 40 mm (Brettschichtholz, Lamellen) bzw. 20 mm (Vollholz) auf.'),
       ...app(x.pick),
     ]);
   }
@@ -162,7 +171,7 @@ function shapeName(family) {
 }
 
 // x: { timber, r (column-check.js steelColumn bzw. timberColumn), name, family (Stahl), k (columnLengths), material
-// ({ lambda0, glulam }, Holz), table (k_c wie aus der Tabelle), gamma (Lastbeiwert von Hand), list (Absätze der App
+// ({ lambda0, glulam }, Holz), table (Tabellenzeile k_c zur Erklärung), gamma (Lastbeiwert von Hand), list (Absätze der App
 // zum Schritt „Nachweis“) }. Den Schritt „Stütze auf Lager …“ und die Last aus Flächenlasten erklärt die App selbst.
 // Ohne r (kein Profil reicht) gibt es nur die Boxen zu Last und Knicklänge.
 export function columnWhy(title, x) {
@@ -204,9 +213,11 @@ export function columnWhy(title, x) {
       const lk = Math.max(r.y.Lk, r.z.Lk) * 1000;
       return why(t('Was ist λ<sub>rel</sub>?'), [
         round
-          ? tr`λ = L<sub>K</sub> / i, beide in mm. Grenze λ ≤ 150 (Windverbände 200), daraus d<sub>min</sub> = 4 · L<sub>K</sub> / 150 = ${f((4 * lk) / 150, 0)} mm.`
-          : tr`λ = L<sub>K</sub> / i, beide in mm. Grenze λ ≤ 150 (Windverbände 200), daraus b<sub>min</sub> = L<sub>K,z</sub> / (0.289 · 150) = ${f((r.z.Lk * 1000) / (0.289 * 150), 0)} mm.`,
-        x.material
+          ? tr`λ = L<sub>K</sub> / i, beide in mm. Grenze λ ≤ 150 (Windverbände 200), daraus d<sub>min</sub> = 4 · L<sub>K</sub> / 150 = ${upFixed((4 * lk) / 150, 0)} mm.`
+          : tr`λ = L<sub>K</sub> / i, beide in mm. Grenze λ ≤ 150 (Windverbände 200), daraus b<sub>min</sub> = L<sub>K,z</sub> / (0.289 · 150) = ${upFixed((r.z.Lk * 1000) / (0.289 * 150), 0)} mm.`,
+        x.material && x.material.lambda0 < (x.material.glulam ? 60 : 57)
+          ? tr`λ<sub>rel</sub> = λ/π · √(f<sub>c,0,k</sub>/E<sub>0,05</sub>) vergleicht mit der Euler-Knickspannung. Vereinfacht, wie an der Bauschule üblich: λ/57 für Vollholz, λ/60 für Brettschichtholz – aber nie mehr als der genaue Wert. Für diese Holzart ist er kleiner: λ<sub>0</sub> = ${x.material.lambda0}.`
+          : x.material
           ? tr`λ<sub>rel</sub> = λ/π · √(f<sub>c,0,k</sub>/E<sub>0,05</sub>) vergleicht mit der Euler-Knickspannung. Vereinfacht, wie an der Bauschule üblich: λ/57 für Vollholz, λ/60 für Brettschichtholz (hier λ<sub>0</sub> = ${x.material.lambda0}).`
           : t('λ<sub>rel</sub> = λ/π · √(f<sub>c,0,k</sub>/E<sub>0,05</sub>) vergleicht mit der Euler-Knickspannung. Vereinfacht, wie an der Bauschule üblich: λ/57 für Vollholz, λ/60 für Brettschichtholz.'),
       ]);
@@ -215,11 +226,11 @@ export function columnWhy(title, x) {
       return x.table
         ? why(t('Wie liest man k<sub>c</sub> ab?'), [
           t('Tabelle HBT S. 52: Zeilen λ<sub>rel</sub> in Schritten von 0.02, Spalten Vollholz und Brettschichtholz. λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert dann zwischen zwei Zeilen (ungerade Hundertstel), nimmt man die nächsthöhere.'),
-          t('Brettschichtholz ist gerader und gleichmässiger als Vollholz: β<sub>c</sub> = 0.1 statt 0.2, darum ein etwas höheres k<sub>c</sub>. Die App rechnet die Tabellenzeile selbst nach SIA 265; die Seitenangabe zeigt, wo man nachschlagen kann.'),
+          t('Brettschichtholz ist gerader und gleichmässiger als Vollholz: β<sub>c</sub> = 0.1 statt 0.2, darum ein etwas höheres k<sub>c</sub>. Die App rechnet k<sub>c</sub> genau nach SIA 265 und zeigt die Tabellenzeile nur zur Erklärung; die Seitenangabe zeigt, wo man nachschlagen kann.'),
         ])
         : why(t('Woher kommt k<sub>c</sub>?'), [
           t('Hier exakt nach SIA 265 gerechnet: k = 0.5·[1 + β<sub>c</sub>(λ<sub>rel</sub> − 0.3) + λ<sub>rel</sub>²], dann k<sub>c</sub> = 1 / (k + √(k² − λ<sub>rel</sub>²)). Bis λ<sub>rel</sub> = 0.3 ist k<sub>c</sub> = 1.'),
-          t('Die Tabelle HBT S. 52 gibt dieselben Werte in Schritten von 0.02 an; mit „k<sub>c</sub> wie aus der HBT-Tabelle“ rechnet die App mit der Tabellenzeile, wie an der Bauschule üblich.'),
+          t('Die Tabelle HBT S. 52 gibt dieselben Werte in Schritten von 0.02 an; mit „k<sub>c</sub>-Tabellenzeile (HBT) zeigen“ steht die Tabellenzeile zur Erklärung im Lösungsweg, gerechnet wird genau.'),
         ]);
     }
     if (key.startsWith('Knickwiderstand')) {
@@ -250,7 +261,7 @@ export function columnWhy(title, x) {
       return why(t('Warum diese Knickspannungskurve?'), [
         t('Echte Stützen sind nie ganz gerade und haben Eigenspannungen aus dem Walzen oder Schweissen. Die Kurven a bis d fassen das zusammen; ein grösseres α<sub>K</sub> bedeutet mehr Abminderung (a 0.21, b 0.34, c 0.49, d 0.76).'),
         t('Zuordnung nach SIA 263 Figur 7: hohe Walzprofile ((h − t<sub>f</sub>)/b &gt; 1.2, z. B. IPE, HEA/HEB/HEM ab 400) um y → a, um z → b; gedrungene H-Profile ((h − t<sub>f</sub>)/b ≤ 1.2, HEA/HEB/HEM bis 360) um y → b, um z → c; t<sub>f</sub> &gt; 100 mm → d. Warmgefertigte Hohlprofile RRW → a. Kaltgefertigte RRK, U-Profile und die Rundrohre ROR (im Katalog „nahtlos und geschweisst“, nicht sicher warmgefertigt) → c.'),
-        t('χ<sub>K</sub> ist der Anteil der plastischen Normalkraft, der wegen des Knickens noch übrig bleibt; im Lösungsweg auf drei Stellen gerundet wie von Hand. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.'),
+        t('χ<sub>K</sub> ist der Anteil der plastischen Normalkraft, der wegen des Knickens noch übrig bleibt; im Lösungsweg auf drei Stellen gezeigt, gerechnet mit dem genauen Wert. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.'),
       ]);
     }
     if (key.startsWith('Knickwiderstand')) {
@@ -262,8 +273,8 @@ export function columnWhy(title, x) {
     }
   }
   if (key === 'Nachweis') {
-    return why(t('Wie liest man den Nachweis?'), [
-      t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, unter 1.0 (bis 100 %) erfüllt. Fürs Knicken N<sub>d</sub> / N<sub>K,Rd</sub>.'),
+    return proofIntro() + why(t('Wie liest man den Nachweis?'), [
+      t('Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, bis 1.0 (100 %) erfüllt. Fürs Knicken N<sub>d</sub> / N<sub>K,Rd</sub>.'),
       ...app(x.list),
       t('Nicht nachgewiesen sind Knicken mit Biegung (Interaktion), die Anschlüsse und das Fundament.'),
     ]);
@@ -309,8 +320,8 @@ export function tensionWhy(title, x) {
     ]);
   }
   if (key === 'Nachweis') {
-    return why(t('Wie liest man den Nachweis?'), [
-      t('N<sub>d</sub> / N<sub>t,Rd</sub>: unter 1.0 (bis 100 %) ist der Nachweis erfüllt. Ein gezogener Stab knickt nicht – darum gibt es keine Knicklänge und keine Abminderung wie χ<sub>K</sub> oder k<sub>c</sub>.'),
+    return proofIntro() + why(t('Wie liest man den Nachweis?'), [
+      t('N<sub>d</sub> / N<sub>t,Rd</sub>: bis 1.0 (100 %) ist der Nachweis erfüllt. Ein gezogener Stab knickt nicht – darum gibt es keine Knicklänge und keine Abminderung wie χ<sub>K</sub> oder k<sub>c</sub>.'),
       ...app(x.list),
       t('Nicht nachgewiesen sind der Anschluss (Nettoquerschnitt, Verbindungsmittel) und Zug mit Biegung.'),
     ]);

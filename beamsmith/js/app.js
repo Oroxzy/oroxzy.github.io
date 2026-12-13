@@ -5,9 +5,9 @@ import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
 import { buildBeamLine, lineDeflectionAt, lineMarks } from './beam-line.js';
-import { renderSolution, renderMessages, hasLoads } from './solution.js';
-import { EXAMPLES, EXAMPLE_GROUPS, exampleById, emptyModel, deletionPlan } from './examples.js';
-import { parseNumber, readNumber, numberIssue, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
+import { renderSolution, renderMessages, hasLoads, fieldMessage, mergeMessages, forceText, shownForce, shownSign } from './solution.js';
+import { EXAMPLES, EXAMPLE_GROUPS, exampleById, emptyModel, deletionPlan, exampleTitleKeyOf, recentTitle } from './examples.js';
+import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamLine } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-prefs.js';
@@ -38,6 +38,23 @@ const MAX_SUPPORTS = 128;
 const MAX_LOADS = 512;
 // Längere Träger rechnet die App, warnt aber (meist mm statt m getippt)
 const MAX_PLAUSIBLE_LENGTH = 1000;
+// Übliche Bereiche der Querschnittswerte und Lasten: ausserhalb rechnet BeamSmith weiter, fragt aber am Feld nach der
+// Einheit (E = 210 statt 210 000 N/mm², q = 10 000 statt 10 kN/m). Grenzen weit gefasst: Blech bis Brettschichtholz-
+// Träger, Holz (E ≈ 7 000) bis Stahl (210 000). Prüfrunde 12.12. (vorher still durchgerechnet, w = 6 619 mm)
+const PLAUSIBLE_SECTION = { E: [1000, 500000, 'N/mm²'], I: [0.001, 1e8, 'cm⁴'], A: [0.01, 1e5, 'cm²'] };
+const MAX_PLAUSIBLE_LOAD = 1e5; // kN bzw. kN/m
+// Darüber verliert die Rechnung die Genauigkeit oder läuft über: Fehler statt einer falschen Meldung „verschieblich“
+const MAX_COMPUTABLE = 1e12;
+// Zahl für diese Meldungen: gross oder sehr klein als Zehnerpotenz (2.1 · 10¹¹ statt 210000000000 oder 1e+30)
+const SUPERSCRIPT = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+function plausibleNumber(value) {
+  if (!Number.isFinite(value)) return `> 10${[...'308'].map((c) => SUPERSCRIPT[c]).join('')}`;
+  const size = Math.abs(value);
+  if (size === 0 || (size >= 0.001 && size < 1e6)) return plain(value);
+  const [mantissa, exponent] = value.toExponential(2).split('e');
+  const m = mantissa.replace(/\.?0+$/, '');
+  return `${m === '1' ? '' : `${m} · `}10${[...String(Number(exponent))].map((c) => SUPERSCRIPT[c]).join('')}`;
+}
 // Eingabefelder, in denen getippt wird (Strg+Z und Pfeile bleiben dort im Feld)
 const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
 // Lagernamen A, B, C … in der Reihenfolge der Tabelle
@@ -566,14 +583,16 @@ function update() {
   // Beim Ziehen nur Skizze und Diagramme nachführen (je unter 1 ms). Der Lösungsweg mit KaTeX
   // kostet rund 10 ms und folgt beim Loslassen, ebenso das Speichern.
   if (drag) return;
-  setHtml($('messages'), renderMessages(result));
+  const issues = checkInputs(model);
+  const shownResult = topMessages(result, issues);
+  setHtml($('messages'), renderMessages(shownResult));
   const example = exampleById(state.exampleId);
   const title = (model.title || '').trim();
   setHtml($('taskTitle'), title
     ? `<strong>${escapeHtml(title)}</strong>${example && t(example.title) === title ? `<span>${escapeHtml(t(example.source))}</span>` : ''}`
     : `<strong>${t('Eigenes System')}</strong>`);
-  setHtml($('summary'), result.ok ? '' : `<div class="sol-error">${escapeHtml(result.error)}</div>`);
-  showInputIssues(checkInputs(model));
+  setHtml($('summary'), result.ok ? '' : `<div class="sol-error">${escapeHtml(shownResult.error)}</div>`);
+  showInputIssues(issues);
   renderScaleCard();
   updateDesign();
   updateSelfCheck();
@@ -785,7 +804,13 @@ function checkInputs(model) {
   else if (L > MAX_PLAUSIBLE_LENGTH) add('warn', 'beam', 1, 'L', tr`Trägerlänge L = ${plain(L)} m ist aussergewöhnlich lang (mehr als ${MAX_PLAUSIBLE_LENGTH} m). Stimmt die Einheit (Meter)?`);
   const beam = model.beam;
   [['E', t('E (Elastizitätsmodul)')], ['I', t('I (Trägheitsmoment)')], ['A', t('A (Fläche)')]].forEach(([field, text]) => {
-    if (!num(beam[field]) || beam[field] <= 0) add('error', 'beam', field === 'E' ? 1 : 'section', field, `${text} ${num(beam[field]) ? notPositive() : missing(beam[field])}.`);
+    const row = field === 'E' ? 1 : 'section';
+    const value = beam[field];
+    const [lo, hi, unit] = PLAUSIBLE_SECTION[field];
+    if (!num(value) || value <= 0) add('error', 'beam', row, field, `${text} ${num(value) ? notPositive() : missing(value)}.`);
+    else if (value > MAX_COMPUTABLE) add('error', 'beam', row, field, tr`${text} = ${plausibleNumber(value)} ${unit} ist zu gross zum Rechnen. Stimmt die Einheit (${unit})?`);
+    else if (value < lo) add('warn', 'beam', row, field, tr`${text} = ${plausibleNumber(value)} ${unit} ist aussergewöhnlich klein (üblich ab ${plausibleNumber(lo)} ${unit}). Stimmt die Einheit (${unit})?`);
+    else if (value > hi) add('warn', 'beam', row, field, tr`${text} = ${plausibleNumber(value)} ${unit} ist aussergewöhnlich gross (üblich bis ${plausibleNumber(hi)} ${unit}). Stimmt die Einheit (${unit})?`);
   });
   if (beam.selfWeight && !num(beam.g)) add('error', 'beam', 'selfweight', 'g', tr`Eigengewicht g ${missing(beam.g)}.`);
 
@@ -798,7 +823,7 @@ function checkInputs(model) {
     else if (s.type === 'einspannung' && Math.abs(s.x) > 1e-6 && Math.abs(s.x - L) > 1e-6) add('error', 'support', i, 'type', tr`Lager ${s.name}: Eine Einspannung geht nur am Trägeranfang (x = 0) oder am Trägerende (x = ${plain(L)} m).`);
     const twin = model.supports.findIndex((o, j) => j < i && num(o.x) && num(s.x) && Math.abs(o.x - s.x) < 1e-6);
     if (twin >= 0) {
-      add('error', 'support', i, 'x', tr`Lager ${model.supports[twin].name} und ${s.name} liegen an derselben Stelle.`);
+      add('error', 'support', i, 'x', tr`Lager ${model.supports[twin].name} und ${s.name} liegen an derselben Stelle – eines verschieben oder löschen.`);
       add('error', 'support', twin, 'x', null);
     }
   });
@@ -821,7 +846,7 @@ function checkInputs(model) {
   }
   const rollers = model.supports.filter((s) => s.type === 'rolle').length;
   if (model.supports.length >= 2 && rollers === model.supports.length) {
-    add('warn', 'support', 0, 'type', t('Nur Loslager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Üblich ist ein Festlager.'));
+    add('warn', 'support', 0, 'type', t('Nur Loslager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Ein Lager als Festlager wählen.'));
   }
 
   // Lasten
@@ -830,16 +855,22 @@ function checkInputs(model) {
     const name = (l.name || '').trim() || auto[i];
     // Trapez-/Dreieckslast: Wert am Ende (leer = gleichmässig); 0 am Anfang ist dann eine Dreieckslast
     const hasEnd = l.kind === 'q' && l.value2 !== null && l.value2 !== undefined;
-    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
+    // ungültig: statik.js rechnet gleichmässig mit dem Wert am Anfang – das sagt die Meldung (auch oben, mergeMessages)
+    const typedEnd = typedText('load', i, 'value2');
+    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende${typedEnd && typedEnd.trim() ? ` „${typedEnd.trim()}“` : ''} ist keine gültige Zahl – gerechnet wird gleichmässig mit dem Wert am Anfang. Zahl in ${l.kind === 'q' ? 'kN/m' : 'kN'} eingeben oder leer lassen.`);
     else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', tr`${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.`);
+    const loadUnit = l.kind === 'q' ? 'kN/m' : 'kN';
+    const biggest = Math.max(Math.abs(num(l.value) ? l.value : 0), Math.abs(hasEnd && num(l.value2) ? l.value2 : 0));
     if (!num(l.value)) add('error', 'load', i, 'value', tr`${name}: Wert ${missing(l.value)}.`);
+    else if (biggest > MAX_COMPUTABLE) add('error', 'load', i, 'value', tr`${name}: Wert ${plausibleNumber(biggest)} ${loadUnit} ist zu gross zum Rechnen. Stimmt die Einheit (${loadUnit})?`);
+    else if (biggest > MAX_PLAUSIBLE_LOAD) add('warn', 'load', i, 'value', tr`${name}: Wert ${plausibleNumber(biggest)} ${loadUnit} ist aussergewöhnlich gross (mehr als ${plausibleNumber(MAX_PLAUSIBLE_LOAD)} ${loadUnit}). Stimmt die Einheit (${loadUnit})?`);
     else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', tr`${name}: Der Wert ist 0, die Last wirkt nicht.`);
     if (l.kind === 'q') {
       if (!num(l.x1)) add('error', 'load', i, 'x1', tr`${name}: Anfang („von“) ${missing(l.x1)}.`);
       if (!num(l.x2)) add('error', 'load', i, 'x2', tr`${name}: Ende („bis“) ${missing(l.x2)}.`);
       if (num(l.x1) && num(l.x2)) {
         if (Math.abs(l.x1 - l.x2) < 1e-9) {
-          add('warn', 'load', i, 'x2', tr`${name}: Die Streckenlast hat keine Länge und wirkt nicht.`);
+          add('warn', 'load', i, 'x2', tr`${name}: Die Streckenlast hat keine Länge und wird nicht berücksichtigt.`);
         } else {
           if (!onBeam(l.x1)) add('error', 'load', i, 'x1', tr`${name} beginnt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
           if (!onBeam(l.x2)) add('error', 'load', i, 'x2', tr`${name} endet ausserhalb des Trägers (0 bis ${plain(L)} m).`);
@@ -851,11 +882,32 @@ function checkInputs(model) {
       add('error', 'load', i, 'x', tr`${name} liegt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
     }
   });
+  // Prüfrunde 12.12. (Abnahme): Die Meldung nennt den getippten Text und was zu tun ist (fieldMessage, solution.js)
+  for (const issue of issues) {
+    if (issue.text && issue.level === 'error') issue.text = fieldMessage(issue.text, typedText(issue.table, issue.index, issue.field), fieldUnit(issue.table, issue.field, issue.index));
+  }
   return issues;
+}
+
+// Text im Eingabefeld (null ausserhalb des Browsers oder ohne Feld)
+function typedText(table, index, field) {
+  if (typeof document === 'undefined') return null;
+  const row = document.querySelector(`#${ISSUE_TABLES[table]} tr[data-index="${index}"]`);
+  const input = row && row.querySelector(`input[data-field="${field}"]`);
+  return input ? input.value : null;
 }
 
 // Markiert die betroffenen Felder (rot/orange, Tooltip) und listet die Meldungen unter der Tabelle.
 // Wie StatiCulator: das Feld zeigt auf seine Meldung (aria-describedby), eine falsche Einheit steht in der Meldung.
+// Meldungen oben wie an den Feldern (Prüfrunde 12.12.): Eine Last mit ungültigem Wert „fehlt“ nicht – oben steht dann
+// die Meldung des Feldes statt „Wert oder Position fehlt“; Warnungen der Felder (zwei Lager fast aufeinander,
+// aussergewöhnliche Werte) stehen auch oben, weil sie die Ergebnisse betreffen
+function topMessages(result, issues) {
+  if (!result) return result;
+  const auto = autoLabels();
+  return mergeMessages(result, issues, state.model.loads.map((load, i) => (load && (load.name || '').trim()) || auto[i]));
+}
+
 function showInputIssues(issues) {
   document.querySelectorAll('.inputs [data-field].invalid, .inputs [data-field].warn, .inputs [data-field][aria-describedby]').forEach((field) => {
     field.classList.remove('invalid', 'warn');
@@ -866,17 +918,8 @@ function showInputIssues(issues) {
   // Meldung ohne eigenen Text (weiteres Feld zur selben Meldung): das Feld zeigt auf die Meldung davor in derselben
   // Tabelle
   const lastText = {};
-  // Steht im Feld eine Zahl mit falscher Einheit, sagt die Meldung das dazu: „Lager B: x ist keine gültige Zahl
-  // (Einheit passt nicht: erwartet m).“ (numberIssue, shared/format.js)
-  const shown = new Map();
-  for (const issue of issues) {
-    if (!issue.text || issue.level !== 'error') continue;
-    const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
-    const field = row && row.querySelector(`input[data-field="${issue.field}"]`);
-    const unit = fieldUnit(issue.table, issue.field, issue.index);
-    if (field && readNumber(field.value, unit).issue === 'unit') shown.set(issue, `${issue.text.replace(/\.$/, '')} (${numberIssue(field.value, unit)}).`);
-  }
-  const textOf = (issue) => shown.get(issue) || issue.text;
+  // Eine Zahl mit falscher Einheit sagt die Meldung schon selbst (fieldMessage in checkInputs)
+  const textOf = (issue) => issue.text;
   for (const issue of issues) {
     if (issue.text) lastText[issue.table] = issueId(issue);
     const describedBy = issue.text ? issueId(issue) : lastText[issue.table];
@@ -2508,7 +2551,10 @@ function rememberModel(model, exampleId, replaceKey = null) {
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key && (replaceKey === null || entry.key !== replaceKey));
-  list.unshift({ key, title: model.title || t('ohne Titel'), at: Date.now(), model: system, design });
+  // Unveränderter Titel eines Beispiels: den deutschen Schlüssel mitmerken, damit „Zuletzt“ ihn nach einem
+  // Sprachwechsel in der Sprache der Seite zeigt (wie init() den Titel des geladenen Beispiels)
+  const exampleTitle = exampleTitleKeyOf(model, exampleId) || undefined;
+  list.unshift({ key, title: model.title || t('ohne Titel'), exampleTitle, at: Date.now(), model: system, design });
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   } catch (error) {
@@ -2532,7 +2578,7 @@ function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
   $('recentSelect').innerHTML = `<option value="">${t('Verlauf …')}</option>`
-    + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title)} · ${agoText(entry.at)}</option>`).join('');
+    + list.map((entry, i) => `<option value="${i}">${escapeHtml(recentTitle(entry))} · ${agoText(entry.at)}</option>`).join('');
   $('recentSelect').value = '';
 }
 
@@ -2544,6 +2590,8 @@ function restoreRecent(index) {
     // mit der Bemessung von damals (Tab, Profil, Lager der Stütze); ältere Einträge ohne sie wie beim Beispielwechsel
     const design = entry.design && typeof entry.design === 'object' ? entry.design : fitDesign(state.model.design, entry.model, null);
     model = sanitizeModel({ ...entry.model, design });
+    // Beispieltitel in der Sprache der Seite (wie in der Liste)
+    if (entry.exampleTitle) model.title = recentTitle(entry);
   } catch (error) {
     toast(t('Dieser Eintrag unter „Zuletzt“ ist beschädigt.'));
     return;
@@ -2558,7 +2606,7 @@ function restoreRecent(index) {
   history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   update();
-  toast(tr`„${entry.title}“ wieder geladen.`);
+  toast(tr`„${recentTitle(entry)}“ wieder geladen.`);
 }
 
 async function copyShareLink() {
@@ -2690,6 +2738,7 @@ const NICE_STEPS = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200,
 const SCALE_FIELDS = { length: 'scaleLength', force: 'scaleForce', moment: 'scaleMoment' };
 // Einheit je Grösse (Massstab „1 cm ≙ … m“ und Umrechner): „2 m“ oder „5 kN“ im Feld gilt ebenfalls
 const CONVERTER_UNITS = { length: 'm', force: 'kN', moment: 'kNm' };
+const SCALE_NAMES = { length: t_('Länge'), force: t_('Kraft'), moment: t_('Moment') };
 
 function niceScale(value, maxCm) {
   if (!(value > 0)) return 1;
@@ -2829,8 +2878,13 @@ function initScaleCard() {
   for (const [key, id] of Object.entries(SCALE_FIELDS)) {
     $(id).addEventListener('input', () => {
       const value = parseNumber($(id).value, CONVERTER_UNITS[key]);
-      $(id).classList.toggle('invalid', !(value > 0));
-      if (!(value > 0)) return;
+      const bad = !(value > 0);
+      $(id).classList.toggle('invalid', bad);
+      // Meldung am Feld wie bei den übrigen Eingaben (Tooltip und Bildschirmleser)
+      if (bad) $(id).title = tr`${t(SCALE_NAMES[key])}: Bitte eine Zahl grösser als 0 eingeben (${CONVERTER_UNITS[key]} je cm).`;
+      else $(id).removeAttribute('title');
+      $(id).setAttribute('aria-invalid', bad ? 'true' : 'false');
+      if (bad) return;
       state.view.scale = { ...currentScales(), [key]: value, custom: true };
       storeModel();
       renderScaleCard();
@@ -2839,7 +2893,7 @@ function initScaleCard() {
   }
   $('scaleSuggest').addEventListener('click', () => {
     state.view.scale = { ...suggestScales(), custom: false };
-    Object.values(SCALE_FIELDS).forEach((id) => $(id).classList.remove('invalid'));
+    Object.values(SCALE_FIELDS).forEach((id) => { $(id).classList.remove('invalid'); $(id).removeAttribute('title'); $(id).setAttribute('aria-invalid', 'false'); });
     fillScaleInputs(state.view.scale, true);
     storeModel();
     renderScaleCard();
@@ -2858,9 +2912,14 @@ function termInfo(key) {
   if (!result || !result.ok || result.kind !== 'simple') return null;
   const { h, m, v } = result.steps;
   const f = (value) => fixed(value, state.decimals);
+  // gegebene Werte wie im Lösungsweg ohne Informationsverlust (length: 7.25 bleibt 7.25 bei einer Dezimale), „=“ nur,
+  // wenn die gezeigten Zahlen das gezeigte Ergebnis ergeben, sonst „≈“ (Prüfrunde 12.12., wie StatiCulator R-A3)
+  const d = state.decimals;
   const name = (text) => String(text).replace('_', '');
   const dirWord = { up: t('nach oben'), down: t('nach unten'), right: t('nach rechts'), left: t('nach links') };
-  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
+  // Hebelarm 0: die Kraft dreht nicht (wie StatiCulator R-A4)
+  const senseText = (moment) => (Math.abs(moment) < 1e-9 ? t('kein Moment (Wirkungslinie durch den Drehpunkt)')
+    : moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
   // Teil einer Trapezlast: „ (Dreieck)“ bzw. „ (Rechteck)“ hinter dem Namen
   const partText = (part) => (part ? ` (${part === 'tri' ? t('Dreieck') : t('Rechteck')})` : '');
   const pivot = { pivotX: m.pivotX, pivotZ: m.pivotZ, pivotName: m.pivot };
@@ -2876,11 +2935,13 @@ function termInfo(key) {
   if (group === 'm' && m.terms[index]) {
     const term = m.terms[index];
     // Trapezlast: Rechteck (Resultierende in der Mitte) und Dreieck (im Drittelspunkt) getrennt
+    const shown = f(term.force);
+    const sign = shownSign(shownForce(term, d), shown);
     const what = term.kind === 'q'
       ? (term.part === 'tri'
-        ? tr`${term.label} (Dreieck): ½ · ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende im Drittelspunkt (x = ${length(term.x, state.decimals)} m)`
-        : tr`${term.label}${partText(term.part)}: ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende in der Mitte (x = ${length(term.x, state.decimals)} m)`)
-      : `${name(term.label)} = ${f(term.force)} kN ${dirWord[term.dir] || ''}`;
+        ? tr`${term.label} (Dreieck): ½ · ${length(term.q, d)} kN/m · ${length(term.length, d)} m ${sign} ${shown} kN, Resultierende im Drittelspunkt (x = ${length(term.x, d)} m)`
+        : tr`${term.label}${partText(term.part)}: ${length(term.q, d)} kN/m · ${length(term.length, d)} m ${sign} ${shown} kN, Resultierende in der Mitte (x = ${length(term.x, d)} m)`)
+      : `${name(term.label)} = ${forceText(term, d)} kN ${dirWord[term.dir] || ''}`;
     return {
       ref: term.ref, ...pivot, x: term.x, z: term.z, vertical: term.kind === 'v' || term.kind === 'q', lever: term.lever, sense: Math.sign(term.moment), resultant: term.kind === 'q',
       text: tr`${what} · Hebelarm ${length(term.lever, state.decimals)} m bis ${m.pivot} · ${senseText(term.moment)}`,
@@ -2888,16 +2949,17 @@ function termInfo(key) {
   }
   if (group === 'v' && v.terms[index]) {
     const term = v.terms[index];
+    const shown = f(Math.abs(term.value));
     const what = term.q !== undefined
-      ? `${term.label}${partText(term.part)}: ${term.half ? '½ · ' : ''}${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(Math.abs(term.value))} kN`
-      : `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+      ? `${term.label}${partText(term.part)}: ${term.half ? '½ · ' : ''}${length(term.q, d)} kN/m · ${length(term.length, d)} m ${shownSign((term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, d))) * Number(length(term.length, d)), shown)} ${shown} kN`
+      : `${name(term.label)} = ${length(Math.abs(term.value), d)} kN`;
     return { ref: term.ref, text: term.value > 0 ? tr`${what} nach oben → positiv (nach oben positiv)` : tr`${what} nach unten → negativ (nach oben positiv)` };
   }
   if (key === 'vu') return { ref: v.unknownRef, text: tr`${name(v.unknown)} gesucht, nach oben angenommen` };
   if (key === 'vk') return { ref: v.knownRef, text: tr`${name(v.knownName)} = ${f(v.known)} kN aus ΣM` };
   if (group === 'h' && h.terms[index]) {
     const term = h.terms[index];
-    const what = `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+    const what = `${name(term.label)} = ${length(Math.abs(term.value), d)} kN`;
     return { ref: term.ref, text: term.value > 0 ? tr`${what} nach rechts → positiv (nach rechts positiv)` : tr`${what} nach links → negativ (nach rechts positiv)` };
   }
   if (key === 'hu' && h.supportName) {
@@ -2920,6 +2982,18 @@ function removeLever() {
 
 let leverMeasure = null;
 // Breite einer Plakette (Text fett 12.5 px plus Rand)
+// Am Handy zeigt der Browser Skizze und Flächen verkleinert (viewBox breiter als das Bild, Faktor bis 1.4): Plaketten,
+// Masse und Nummern am Zeiger und am Hebelarm wachsen um diesen Faktor, damit ihre Schrift auf dem Bildschirm so gross
+// bleibt wie am Desktop (mindestens 11 px, Prüfrunde 12.12.). Druck und Export: 1.
+function shrinkFactor(svg) {
+  if (printing || exportWidth || !svg) return 1;
+  const shown = svg.getBoundingClientRect().width;
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  return shown > 0 && vb && vb.width > shown + 0.5 ? Math.min(1.8, vb.width / shown) : 1;
+}
+// Schriftgrösse als Attribut nur, wenn das Bild verkleinert ist (sonst gilt die Grösse aus app.css)
+const fontAttr = (size, ks) => (ks > 1 ? ` style="font-size: ${Math.round(size * ks * 10) / 10}px"` : '');
+
 function pillWidth(content) {
   if (!leverMeasure) {
     leverMeasure = document.createElement('canvas').getContext('2d');
@@ -2965,12 +3039,15 @@ function drawLever(info) {
       + dimSlash(x1, y1, vertical, { k: 1.2, color: 'currentColor' }) + dimSlash(x2, y2, vertical, { k: 1.2, color: 'currentColor' });
   };
   // Plakette: farbiges, abgerundetes Feld mit weisser Schrift; im Bild gehalten
+  // am Handy um den Verkleinerungsfaktor grösser (shrinkFactor)
+  const ks = shrinkFactor(svg);
+  const pillH = 20 * ks;
   const pill = (cx, cy, content, anchor = 'middle') => {
-    const w = pillWidth(content);
+    const w = pillWidth(content) * ks;
     let left = anchor === 'start' ? cx : anchor === 'end' ? cx - w : cx - w / 2;
     left = Math.min(width - w - 3, Math.max(3, left));
-    return `<g class="lv-pill"><rect x="${r1(left)}" y="${r1(cy - 10)}" width="${r1(w)}" height="20" rx="10"/>`
-      + `<text x="${r1(left + w / 2)}" y="${r1(cy + 4.3)}" text-anchor="middle">${escapeHtml(content)}</text></g>`;
+    return `<g class="lv-pill"><rect x="${r1(left)}" y="${r1(cy - pillH / 2)}" width="${r1(w)}" height="${r1(pillH)}" rx="${r1(pillH / 2)}"/>`
+      + `<text x="${r1(left + w / 2)}" y="${r1(cy + 4.3 * ks)}" text-anchor="middle"${fontAttr(12.5, ks)}>${escapeHtml(content)}</text></g>`;
   };
   const px = X(info.pivotX);
   const py = Y(info.pivotZ);
@@ -2986,19 +3063,39 @@ function drawLever(info) {
   const senseArc = !info.showMoment && info.showArc && info.lever > 1e-9 && Math.abs(info.sense || 0) > 0;
   if (momentArc || senseArc) placed.push({ x: px - 32, y: py - 34, width: 64, height: 30 });
   const boxOf = (cx, cy, content, anchor = 'middle') => {
-    const w = pillWidth(content);
+    const w = pillWidth(content) * ks;
     let left = anchor === 'start' ? cx : anchor === 'end' ? cx - w : cx - w / 2;
     left = Math.min(width - w - 3, Math.max(3, left));
-    return { x: left, y: cy - 10, width: w, height: 20 };
+    return { x: left, y: cy - pillH / 2, width: w, height: pillH };
   };
   const vb = svg.viewBox.baseVal;
-  const placePill = (content, candidates) => {
+  // Beschriftungen, die nicht zurücktreten (die gewählte Last, Drehpunkt-Zeile, Masse), zählen wie belegt: Die
+  // Plakette soll sie nicht verdecken (Prüfrunde 12.12.: das Moment-Schild lag auf „F₁ = 20.00 kN“). Andere
+  // Beschriftungen unter einer Plakette treten zurück (lv-under, unten).
+  let labelCache = null;
+  const keeps = (t) => {
+    if (t.closest('.lever-layer')) return false;
+    const owner = t.closest('[data-ref]');
+    return !owner || owner.classList.contains('hl-sel') || owner.classList.contains('hl-hover');
+  };
+  const labelBoxes = () => labelCache || (labelCache = [...svg.querySelectorAll('text')].filter(keeps).map((t) => t.getBBox()));
+  // shortContent (optional): kürzere Fassung, wenn die volle Plakette nirgends frei steht (am Handy)
+  const placePill = (content, candidates, shortContent = '') => {
+    if (shortContent && ks > 1) {
+      const fits = (c) => {
+        const box = boxOf(c.x, c.y, content, c.anchor);
+        const outside = box.y < vb.y + 2 || box.y + box.height > vb.y + vb.height - 2;
+        return !outside && !placed.some((o) => overlapArea(box, o, 3) > 0) && !labelBoxes().some((o) => overlapArea(box, o, 2) > 0);
+      };
+      if (!candidates.some(fits)) content = shortContent;
+    }
     let best = null;
     const tryAt = (c) => {
       const box = boxOf(c.x, c.y, content, c.anchor);
       // oben oder unten aus dem Bild zählt wie eine Überdeckung
       const outside = Math.max(0, vb.y + 2 - box.y) + Math.max(0, box.y + box.height - (vb.y + vb.height - 2));
-      const hit = placed.reduce((sum, o) => sum + overlapArea(box, o, 3), 0) + outside * box.width;
+      const hit = placed.reduce((sum, o) => sum + overlapArea(box, o, 3), 0) + outside * box.width
+        + labelBoxes().reduce((sum, o) => sum + overlapArea(box, o, 2), 0);
       if (!best || hit < best.hit) best = { c, hit, box };
       return hit === 0;
     };
@@ -3008,7 +3105,7 @@ function drawLever(info) {
       search: for (let k = 1; k <= 3; k++) {
         for (const c of candidates) {
           for (const [dx, dy] of steps) {
-            if (tryAt({ ...c, x: c.x + dx * k, y: c.y + dy * k })) break search;
+            if (tryAt({ ...c, x: c.x + dx * k, y: c.y + dy * k * ks })) break search;
           }
         }
       }
@@ -3032,7 +3129,7 @@ function drawLever(info) {
       // Hilfslinie am Drehpunkt erst unter Lager und Reaktion, damit sie das Lagersymbol nicht kreuzt
       const helpFrom = Math.min(ly - 8, (lowP ?? py) + 4);
       // Plakette auf der Masslinie (wie eine Masszahl); bei kurzem Hebelarm darüber
-      const onLine = Math.abs(fx - px) > pillWidth(leverText) + 34;
+      const onLine = Math.abs(fx - px) > pillWidth(leverText) * ks + 34;
       const mid = (fx + px) / 2;
       parts.push(line(px, helpFrom, px, ly + DIM_STYLE.extOver, 'lv-help'), lever(fx, ly, px, ly), placePill(leverText, onLine ? [{ x: mid, y: ly }, { x: mid, y: ly - 15 }] : [{ x: mid, y: ly - 15 }, { x: mid, y: ly + 15 }]));
     }
@@ -3080,8 +3177,14 @@ function drawLever(info) {
       arc();
       const cw = info.sense > 0;
       const f = (value) => fixed(value, state.decimals);
-      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↻' : '↺'}`;
-      parts.push(placePill(content, momentAt));
+      // Kraft wie im Lösungsweg (gegebene Last ohne Informationsverlust), „≈“, wenn das Produkt der gezeigten Zahlen
+      // nicht das gezeigte Moment ergibt (wie StatiCulator R-A3)
+      const force = info.forceText ?? f(info.force);
+      const lever = length(info.lever, state.decimals);
+      const moment = f(Math.abs(info.moment));
+      const content = `M = ${force} · ${lever} ${shownSign(Number(force) * Number(lever), moment)} ${moment} kNm ${cw ? '↻' : '↺'}`;
+      // am Handy ohne Platz nur das Ergebnis: F und a stehen schon an Last und Hebelarm
+      parts.push(placePill(content, momentAt, `M = ${f(Math.abs(info.moment))} kNm ${cw ? '↻' : '↺'}`));
     }
   }
   const layer = document.createElementNS(SVG_NS, 'g');
@@ -3103,6 +3206,13 @@ function drawLever(info) {
 }
 
 let activeTerm = null;
+// letzte Lage des Zeigers über dem Glied und das Formelzeichen darunter: Geht das blaue Fenster auf oder zu, wird der
+// Hinweis ohne Ereignis neu gelegt (positionTip). tipWaitFor: Zeichen, auf dessen Fenster der Hinweis gerade wartet;
+// tipSettled: Zeichen, auf dessen Fenster er nicht mehr wartet (kam nicht oder ging zu)
+let tipPointer = null;
+let tipWait = 0;
+let tipWaitFor = null;
+let tipSettled = null;
 
 function showTerm(element, event) {
   const info = termInfo(element.dataset.term);
@@ -3116,8 +3226,9 @@ function showTerm(element, event) {
   const tip = $('termTip');
   tip.textContent = info.text;
   tip.hidden = false;
-  positionTip(event);
+  // zuerst die schwebende Skizze: Der Hinweis lässt sie frei, wenn er dem blauen Fenster ausweichen muss
   showFigurePeek(event);
+  positionTip(event);
 }
 
 // Ausschnitt für das schwebende Fenster: Hebelarm (Wirkungslinie, Mass, Drehpunkt, Drehpfeil) und die
@@ -3193,6 +3304,34 @@ function fadePeek(copy, info, focus) {
 // Ist die Skizze weggescrollt, zeigt ein schwebendes Fenster eine Kopie mit Markierung und Hebelarm
 let peekPointerY = 0;
 
+// Lage der schwebenden Skizze (Abnahme 2, O2-8). Sie steht gegenüber dem Zeiger: oben, wenn er in der unteren Hälfte
+// des Fensters steht, sonst unten, bis 42 % der Fensterhöhe gross. Stand die überfahrene Gleichung etwa in der
+// Fenstermitte, deckte sie so deren oberen Rand ab (Drehpfeile, ΣM). Jetzt nie auf der Zeile: Passt die Skizze auf
+// der gewohnten Seite nicht ganz neben die Zeile, kommt sie auf die andere, wenn sie dort ganz passt; sonst auf die
+// Seite mit mehr Platz, so weit verkleinert, dass die Zeile frei bleibt. Ist dort weniger als minHeight frei,
+// entfällt sie (null) – eine winzige Skizze hilft nicht. Ohne Zeile wie bisher.
+// Rein rechnend (geprüft in js/tests-ui-abnahme.js), alles in Bildschirm-Pixeln: view { h }; top: Oberkante der
+// Skizze, wenn sie oben steht; bottom: ihre Unterkante, wenn sie unten steht; line { top, bottom }: überfahrene
+// Zeile oder null; pointerY; height: Höhe der Skizze ohne Verkleinerung. Ergebnis { atTop, height } oder null.
+function figurePeekSpot({ view, top, bottom, line = null, pointerY, height, minHeight = 150, gap = 8 }) {
+  const usual = pointerY > view.h / 2;
+  if (!line) return { atTop: usual, height };
+  const room = (atTop) => (atTop ? line.top - gap - top : bottom - line.bottom - gap);
+  if (room(usual) >= height) return { atTop: usual, height };
+  if (room(!usual) >= height) return { atTop: !usual, height };
+  const atTop = room(true) >= room(false);
+  const space = room(atTop);
+  return space >= minHeight ? { atTop, height: space } : null;
+}
+
+// Zeile, die frei bleiben soll: die ganze Gleichung bzw. die Tabellenzeile des Glieds
+function peekLine() {
+  if (!activeTerm || !activeTerm.isConnected) return null;
+  const line = activeTerm.closest('.katex-display, .katex, tr') || activeTerm;
+  const r = line.getBoundingClientRect();
+  return r.bottom > r.top ? { top: r.top, bottom: r.bottom } : null;
+}
+
 function showFigurePeek(event) {
   if (event && Number.isFinite(event.clientY)) peekPointerY = event.clientY;
   const peek = $('figurePeek');
@@ -3217,22 +3356,46 @@ function showFigurePeek(event) {
   // nur den Ausschnitt um Last, Hebelarm und Drehpunkt zeigen: so wird er gross und lesbar
   const region = peekRegion(svg, focus);
   if (region) copy.setAttribute('viewBox', `${region.x} ${region.y} ${region.width} ${region.height}`);
-  // Gegenüber dem Mauszeiger, damit das Fenster die Formel nicht verdeckt
-  const atTop = peekPointerY > window.innerHeight / 2;
-  peek.classList.toggle('at-top', atTop);
   // mit Schrift-Zoom gleich gross wie bei 100 % (sonst verdeckt es Zeiger und Formel)
   const z = pageZoom();
-  peek.style.top = atTop ? `${(top + 10) / z}px` : '';
   peek.style.width = z === 1 ? '' : `${Math.min(760, window.innerWidth - 28) / z}px`;
   copy.style.maxHeight = z === 1 ? '' : `${(window.innerHeight * 0.42) / z}px`;
   peek.replaceChildren(copy);
   peek.hidden = false;
+  // Gegenüber dem Mauszeiger, damit das Fenster die Formel nicht verdeckt – und nie auf der überfahrenen Zeile
+  // (figurePeekSpot); dafür die Höhe ohne Verkleinerung messen
+  const height = peek.getBoundingClientRect().height;
+  const spot = figurePeekSpot({
+    view: { h: window.innerHeight },
+    top: top + 10,
+    bottom: window.innerHeight - 14 * z,
+    line: peekLine(),
+    pointerY: peekPointerY,
+    height,
+    minHeight: 150 * z,
+  });
+  if (!spot) {
+    peek.hidden = true;
+    peek.replaceChildren();
+    return;
+  }
+  peek.classList.toggle('at-top', spot.atTop);
+  peek.style.top = spot.atTop ? `${(top + 10) / z}px` : '';
+  if (spot.height < height - 0.5) {
+    const svgHeight = copy.getBoundingClientRect().height;
+    copy.style.maxHeight = `${Math.max(0, svgHeight - (height - spot.height)) / z}px`;
+  }
 }
 
 function hideTerm() {
   if (activeTerm) activeTerm.classList.remove('term-active');
   activeTerm = null;
+  tipPointer = null;
+  clearTimeout(tipWait);
+  tipWaitFor = null;
+  tipSettled = null;
   $('termTip').hidden = true;
+  $('termTip').style.visibility = '';
   $('figurePeek').hidden = true;
   $('figurePeek').replaceChildren();
   removeLever();
@@ -3261,30 +3424,96 @@ function drawSelectionLever() {
     drawLever({ ...info, x: load.xc, lever: Math.abs(load.xc - info.pivotX), showMoment: true, moment, force: Math.abs(load.resultant), sense: Math.sign(moment) || 1 });
     return;
   }
-  drawLever({ ...info, showMoment: true, moment: term.moment, force: term.force, sense: Math.sign(term.moment) || 1 });
+  drawLever({ ...info, showMoment: true, moment: term.moment, force: term.force, forceText: term.kind === 'q' ? undefined : forceText(term, state.decimals), sense: Math.sign(term.moment) || 1 });
 }
 
-// Tooltip neben dem Zeiger, immer mit 8 px Abstand im Bild (rechts und unten; sonst über dem Zeiger)
+// Lage des Glied-Hinweises in Bildschirm-Pixeln: neben dem Zeiger, immer mit 8 px Abstand im Bild (rechts und
+// unten; sonst über dem Zeiger). Abnahme 1, Fund 3: Ist das Glied zugleich ein Formelzeichen (A_x in ΣH = 0), öffnet
+// shared/term-tips.js das blaue Fenster zum Zeichen darunter (ohne Platz: darüber) – genau dort, wo der Hinweis
+// stand. Ist das blaue Fenster offen und der Platz am Zeiger belegt, weicht der Hinweis aus: auf die andere Seite des
+// Glieds, hinter das Fenster, neben das Fenster; dabei lässt er wenn möglich auch die schwebende Skizze (#figurePeek)
+// frei. Passt nichts (sehr kleines Fenster, grosse Schrift), gibt es null: Der Hinweis wartet unsichtbar, bis das
+// blaue Fenster zu ist. Beide Erklärungen bleiben so lesbar. Ohne blaues Fenster wie bisher.
+// Rein rechnend (geprüft in js/tests-ui-abnahme.js): size { w, h }, pointer { x, y }, view { w, h }; term (Glied),
+// pop (blaues Fenster), peek (schwebende Skizze): { left, top, right, bottom } oder null; topLimit: Unterkante der
+// Kopfzeile bzw. Sprungleiste, die oben klebt (darüber weicht der Hinweis nicht aus)
+function termTipSpot({ size, pointer, view, term = null, pop = null, peek = null, topLimit = 8 }) {
+  const { w, h } = size;
+  const left = Math.max(8, Math.min(view.w - w - 8, pointer.x + 14));
+  let top = pointer.y + 18;
+  if (top + h > view.h - 8) top = Math.max(8, pointer.y - h - 12);
+  // frei von einem Rechteck, mit 4 px Luft
+  const clear = (spot, r) => !r || spot.left + w <= r.left - 4 || spot.left >= r.right + 4 || spot.top + h <= r.top - 4 || spot.top >= r.bottom + 4;
+  if (clear({ left, top }, pop)) return { left, top };
+  const around = term || { top: pointer.y, bottom: pointer.y };
+  const popBelow = pop.top + pop.bottom > around.top + around.bottom;
+  const fitsY = (y) => y >= Math.max(8, topLimit) && y + h <= view.h - 8;
+  const fitsX = (x) => x >= 8 && x + w <= view.w - 8;
+  // über bzw. unter Glied und Fenster: senkrecht im Bild; neben dem Fenster: waagrecht im Bild
+  const spots = [
+    { left, top: popBelow ? around.top - h - 6 : around.bottom + 6 },
+    { left, top: popBelow ? pop.bottom + 6 : pop.top - h - 6 },
+    { left: pop.right + 6, top },
+    { left: pop.left - w - 6, top },
+  ].filter((spot, i) => (i < 2 ? fitsY(spot.top) : fitsX(spot.left)) && clear(spot, pop));
+  return spots.find((spot) => clear(spot, peek)) || spots[0] || null;
+}
+
 // Schrift-Zoom (CSS zoom auf <html>, shared/ui-prefs.js): Mauszeiger, getBoundingClientRect und Fenstergrösse
 // sind Bildschirm-Pixel, style.left/top und offsetWidth dagegen Pixel der gezoomten Seite – mit z umrechnen
 const pageZoom = () => document.documentElement.currentCSSZoom || 1;
 
+// Steht der Zeiger auf einem Formelzeichen, öffnet das blaue Fenster gleich (Maus nach 120 ms, Tippen sofort): Der
+// Hinweis erscheint erst mit ihm, schon an seinem Platz – sonst spränge er. Kommt das Fenster nicht (nach 400 ms)
+// oder geht es zu, während der Zeiger auf dem Zeichen bleibt (Esc, nochmals tippen), steht er wie bisher am Zeiger.
 function positionTip(event) {
   const tip = $('termTip');
   if (tip.hidden) return;
+  if (event && Number.isFinite(event.clientX)) {
+    tipPointer = { x: event.clientX, y: event.clientY, symbol: (event.target && event.target.closest && event.target.closest('.sym-tip')) || null };
+  }
+  if (!tipPointer) return;
+  const pop = document.querySelector('.sym-tip-pop');
+  const popOpen = !!pop && !pop.hidden;
+  if (popOpen) {
+    clearTimeout(tipWait);
+    tipWaitFor = null;
+  } else if (tipPointer.symbol && tipPointer.symbol !== tipSettled) {
+    tip.style.visibility = 'hidden';
+    if (tipWaitFor !== tipPointer.symbol) {
+      tipWaitFor = tipPointer.symbol;
+      clearTimeout(tipWait);
+      tipWait = setTimeout(() => {
+        tipSettled = tipWaitFor;
+        positionTip();
+      }, 400);
+    }
+    return;
+  }
   const z = pageZoom();
-  const viewW = document.documentElement.clientWidth;
-  const viewH = document.documentElement.clientHeight;
+  const box = (element) => {
+    const r = element.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  };
+  // Kopfzeile (Desktop) bzw. Sprungleiste (Handy, Tablet), solange sie oben im Bild steht
+  const bars = [...document.querySelectorAll('.topbar, .jump-bar')].map(box).filter((r) => r.bottom > r.top && r.top < 2 && r.bottom > 0);
+  const peek = $('figurePeek');
   // zuerst links ansetzen, damit die Breite nach dem Umbruch gemessen wird
   tip.style.left = '8px';
   tip.style.top = '0px';
-  const w = tip.offsetWidth * z;
-  const h = tip.offsetHeight * z;
-  const left = Math.max(8, Math.min(viewW - w - 8, event.clientX + 14));
-  let top = event.clientY + 18;
-  if (top + h > viewH - 8) top = Math.max(8, event.clientY - h - 12);
-  tip.style.left = `${left / z}px`;
-  tip.style.top = `${top / z}px`;
+  const spot = termTipSpot({
+    size: { w: tip.offsetWidth * z, h: tip.offsetHeight * z },
+    pointer: tipPointer,
+    view: { w: document.documentElement.clientWidth, h: document.documentElement.clientHeight },
+    term: activeTerm && activeTerm.isConnected ? box(activeTerm) : null,
+    pop: popOpen ? box(pop) : null,
+    peek: peek.hidden ? null : box(peek),
+    topLimit: bars.reduce((limit, r) => Math.max(limit, r.bottom + 4), 8),
+  });
+  tip.style.visibility = spot ? '' : 'hidden';
+  if (!spot) return;
+  tip.style.left = `${spot.left / z}px`;
+  tip.style.top = `${spot.top / z}px`;
 }
 
 // ---------- Mauszeiger in der V- und M-Fläche ----------
@@ -3378,7 +3607,9 @@ function diagramCursor(event) {
     for (const v of list) parts.push(`<circle class="dc-dot" cx="${r1(px)}" cy="${r1(Yv(v))}" r="4"/>`);
     // Wert als Plakette neben dem Punkt: erste Lage, die keine Beschriftung der Fläche und keinen Punkt überdeckt
     const content = `${name} = ${list.map(fmt).join(' → ')} ${unit}`;
-    const w = pillWidth(content);
+    const ks = shrinkFactor(s); // am Handy grösser, siehe shrinkFactor
+    const pillH = 20 * ks;
+    const w = pillWidth(content) * ks;
     const right = px < width / 2;
     const yMid = list.length ? Yv(list[list.length - 1]) : base;
     if (list.length) {
@@ -3392,8 +3623,8 @@ function diagramCursor(event) {
       let best = null;
       for (const [x, dy] of candidates) {
         const left = Math.min(width - w - 3, Math.max(3, x));
-        const top = Math.min(contentHeight - 22, Math.max(2, yMid + dy));
-        const box = { x: left, y: top, width: w, height: 20 };
+        const top = Math.min(contentHeight - pillH - 2, Math.max(2, yMid + dy * ks));
+        const box = { x: left, y: top, width: w, height: pillH };
         const hit = obstacles.reduce((sum, o) => sum + overlapArea(box, o, 2), 0);
         if (!best || hit < best.hit) best = { left, top, hit };
         if (hit === 0) break;
@@ -3401,17 +3632,17 @@ function diagramCursor(event) {
       // dicht beschriftete Fläche: freie Lage im Raster suchen, möglichst nah am Punkt und nicht über dem Zeiger
       if (best.hit > 0) {
         let near = null;
-        for (let top = 2; top <= contentHeight - 22; top += 6) {
+        for (let top = 2; top <= contentHeight - pillH - 2; top += 6) {
           for (let left = 3; left <= width - w - 3; left += 8) {
-            const box = { x: left, y: top, width: w, height: 20 };
+            const box = { x: left, y: top, width: w, height: pillH };
             if (obstacles.some((o) => overlapArea(box, o, 2) > 0)) continue;
-            const distance = Math.hypot(left + w / 2 - px, top + 10 - yMid) + (left < px && left + w > px ? 60 : 0);
+            const distance = Math.hypot(left + w / 2 - px, top + pillH / 2 - yMid) + (left < px && left + w > px ? 60 : 0);
             if (!near || distance < near.distance) near = { left, top, distance };
           }
         }
         if (near) best = { left: near.left, top: near.top, hit: 0 };
       }
-      parts.push(`<g class="dc-pill"><rect x="${r1(best.left)}" y="${r1(best.top)}" width="${r1(w)}" height="20" rx="10"/><text x="${r1(best.left + w / 2)}" y="${r1(best.top + 14.3)}" text-anchor="middle">${escapeHtml(content)}</text></g>`);
+      parts.push(`<g class="dc-pill"><rect x="${r1(best.left)}" y="${r1(best.top)}" width="${r1(w)}" height="${r1(pillH)}" rx="${r1(pillH / 2)}"/><text x="${r1(best.left + w / 2)}" y="${r1(best.top + 14.3 * ks)}" text-anchor="middle"${fontAttr(12.5, ks)}>${escapeHtml(content)}</text></g>`);
     }
     // Mass beidseitig in der unteren Fläche: Trägeranfang bis Zeiger und Zeiger bis Trägerende,
     // dazu der Abstand zum nächsten Lager auf der jeweiligen Seite (wenn es nicht am Trägerende steht)
@@ -3426,7 +3657,7 @@ function diagramCursor(event) {
       const inside = (s2) => s2.x > forces.xmin + 1e-9 && s2.x < forces.xmax - 1e-9;
       const leftSupport = reactions.filter((s2) => inside(s2) && s2.x < x - 1e-9).sort((a, b) => b.x - a.x)[0];
       const rightSupport = reactions.filter((s2) => inside(s2) && s2.x > x + 1e-9).sort((a, b) => a.x - b.x)[0];
-      const textWidth = (content) => dimTextWidth(content) + 4;
+      const textWidth = (content) => dimTextWidth(content) * ks + 4;
       const dist = (d) => `${length(d, state.decimals)} m`;
       // links: Trägeranfang bis Zeiger, rechts: Zeiger bis Trägerende; Text lang (mit Lagerabstand) und kurz
       const specs = [];
@@ -3445,7 +3676,7 @@ function diagramCursor(event) {
         if (anchor === 'end' && tx - tw < 2) { tx = spec.to + 6; anchor = 'start'; }
         if (anchor === 'start' && tx + tw > width - 2) { tx = spec.from - 6; anchor = 'end'; }
         const left = anchor === 'middle' ? tx - tw / 2 : anchor === 'end' ? tx - tw : tx;
-        return { content, tx, anchor, box: { x: left, y: y - 16, width: tw, height: 13 } };
+        return { content, tx, anchor, box: { x: left, y: y - 5 - 11 * ks, width: tw, height: 13 * ks } };
       };
       const clash = (labels) => labels.length === 2 && overlapArea(labels[0].box, labels[1].box, 4) > 0;
       // Zwei Masszahlen dürfen sich nie berühren: erst ohne Lagerabstand, dann die kürzere aussen, sonst nur eine
@@ -3464,7 +3695,7 @@ function diagramCursor(event) {
       }
       specs.forEach((spec, i) => {
         const lab = labels[i];
-        if (lab) parts.push(`<text class="dc-dim-text dim-text" x="${r1(lab.tx)}" y="${r1(y - DIM_STYLE.textGap)}" text-anchor="${lab.anchor}">${escapeHtml(lab.content)}</text>`);
+        if (lab) parts.push(`<text class="dc-dim-text dim-text" x="${r1(lab.tx)}" y="${r1(y - DIM_STYLE.textGap)}" text-anchor="${lab.anchor}"${fontAttr(12, ks)}>${escapeHtml(lab.content)}</text>`);
       });
       if (x - forces.xmin > 1e-9) parts.push(tick(x0));
       if (forces.xmax - x > 1e-9) parts.push(tick(x1));
@@ -3489,6 +3720,8 @@ function shearAreaMarks(forces, x, X, base, Yv, r1, svg) {
   const boxes = [];
   const taken = diagramTextBoxes(svg);
   const free = (box) => ![...taken, ...boxes].some((o) => overlapArea(box, o, 1) > 0);
+  // am Handy (verkleinertes Bild) Nummer mindestens 11 px auf dem Bildschirm, Kreis entsprechend grösser
+  const ks = shrinkFactor(svg);
   for (const p of shearAreas(forces, x, 0.5 / 10 ** state.decimals)) {
     const xa = X(p.a);
     const xb = X(p.b);
@@ -3506,13 +3739,13 @@ function shearAreaMarks(forces, x, X, base, Yv, r1, svg) {
     const out = far > base ? 1 : -1; // Richtung der Fläche von der Nulllinie aus
     const cx = (xa + xb) / 2;
     const big = width >= 18;
-    const radius = big ? 8.5 : 6.5;
+    const radius = ks > 1 ? (big ? 9 : 8) * ks : big ? 8.5 : 6.5;
     const spots = [];
     if (big && Math.abs(far - base) >= 20) spots.push((base + far) / 2);
     spots.push(base - out * (radius + 3), far + out * (radius + 3));
     const cy = spots.find((y) => free({ x: cx - radius - 1, y: y - radius - 1, width: 2 * radius + 2, height: 2 * radius + 2 }));
     if (cy === undefined) continue;
-    parts.push(`<g class="dc-area-num${big ? '' : ' small'}"><circle cx="${r1(cx)}" cy="${r1(cy)}" r="${radius}"/><text x="${r1(cx)}" y="${r1(cy + (big ? 3.6 : 3))}" text-anchor="middle">${p.n}</text></g>`);
+    parts.push(`<g class="dc-area-num${big ? '' : ' small'}"><circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(radius)}"/><text x="${r1(cx)}" y="${r1(cy + (ks > 1 ? 3.8 * ks : big ? 3.6 : 3))}" text-anchor="middle"${ks > 1 ? fontAttr(11, ks) : ''}>${p.n}</text></g>`);
     boxes.push({ x: cx - radius - 1, y: cy - radius - 1, width: 2 * radius + 2, height: 2 * radius + 2 });
   }
   return { svg: parts.join(''), boxes };
@@ -3814,11 +4047,26 @@ function initTermHover() {
     hideTerm();
   });
   solution.addEventListener('pointermove', (event) => { if (activeTerm) positionTip(event); });
+  // Das blaue Fenster zum Formelzeichen (shared/term-tips.js, legt initTermTips an) geht auf, zu oder wandert beim
+  // Blättern mit: den Glied-Hinweis gleich neu legen, damit er nie darauf liegt (termTipSpot). Geht es zu, während
+  // der Zeiger auf dem Zeichen bleibt (Esc, nochmals tippen), wartet der Hinweis nicht mehr darauf.
+  const symbolPop = document.querySelector('.sym-tip-pop');
+  if (symbolPop) {
+    new MutationObserver(() => {
+      if (!activeTerm) return;
+      if (symbolPop.hidden && tipPointer && tipPointer.symbol) tipSettled = tipPointer.symbol;
+      positionTip();
+    }).observe(symbolPop, { attributes: true, attributeFilter: ['hidden', 'style'] });
+  }
   document.addEventListener('pointerdown', (event) => {
     if (activeTerm && event.pointerType === 'touch' && !event.target.closest('[data-term]')) hideTerm();
   });
-  // Beim Scrollen das Fenster nachführen (Skizze kommt ins Bild oder verschwindet)
-  window.addEventListener('scroll', () => { if (activeTerm) showFigurePeek(); }, { passive: true });
+  // Beim Scrollen das Fenster nachführen (Skizze kommt ins Bild oder verschwindet) und den Hinweis neben ihm halten
+  window.addEventListener('scroll', () => {
+    if (!activeTerm) return;
+    showFigurePeek();
+    positionTip();
+  }, { passive: true });
 }
 
 // ---------- Cursor-Koordinaten (Haken „Koordinaten“) ----------
@@ -3945,7 +4193,10 @@ function init() {
   // Stufe „Erklärt“: Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js)
   initTermTips();
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
-  initZoom($('zoomControl'), () => scheduleUpdate());
+  // initZoom ruft den Rückruf schon beim Einrichten auf; das erste Zeichnen macht update() unten. Vorher plante das
+  // ein zweites volles update() im nächsten Bild (Prüfrunde 12.12.: bei 512 Lasten 1.4 s, am Handy 7–10 s doppelt).
+  let zoomReady = false;
+  initZoom($('zoomControl'), () => { if (zoomReady) scheduleUpdate(); });
   // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
   // ↶/↷: der Verlauf reist im Sitzungsspeicher mit (stashHistoryForReload)
   initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}`, beforeReload: stashHistoryForReload });
@@ -3960,6 +4211,7 @@ function init() {
     const right = column ? Math.min(column.getBoundingClientRect().right, document.documentElement.clientWidth) : document.documentElement.clientWidth;
     if (panel.getBoundingClientRect().right > right - 8) panel.classList.add('to-left');
   }));
+  zoomReady = true;
   update();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen.
   if (!window.katex) window.addEventListener('load', update, { once: true });

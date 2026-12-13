@@ -45,6 +45,12 @@ export function timberValueChecks(appTimber = null) {
   add(Math.abs(col.lambda - 4000 / (120 / Math.sqrt(12))) < 1e-9 && Math.abs(col.NRd - (col.kc * col.fc0d * 14400) / 1000) < 1e-9,
     `Stütze C24 120/120, l_K = 4 m: λ = ${col.lambda.toFixed(1)}, λ_rel = ${col.lambdaRel.toFixed(2)}, k_c = ${col.kc.toFixed(3)}, N_K,Rd = ${col.NRd.toFixed(1)} kN`);
 
+  // λ0 der Apps nie grösser als der genaue Wert (sonst k_c und N_K,Rd auf der unsicheren Seite): C16 und GL20h
+  const exact0 = (id) => Math.PI * Math.sqrt(TIMBER_CHARACTERISTIC[id].E005 / TIMBER_CHARACTERISTIC[id].fc0k);
+  add(ids.every((id) => timberAppValues(id).lambda0 <= exact0(id) + 1e-12) && timberAppValues('C16').lambda0 === 55.9 && timberAppValues('GL20h').lambda0 === 58.7
+    && timberAppValues('C24').lambda0 === 57 && timberAppValues('GL24h').lambda0 === 60 && timberAppValues('D30').lambda0 === 57 && timberLambdaRel(55.9, 'C16', 'Apps').lambdaRel === 1,
+    `λ0 der Apps höchstens π √(E_0,05 / f_c,0,k): C16 ${exact0('C16').toFixed(2)} → 55.9, GL20h ${exact0('GL20h').toFixed(2)} → 58.7 statt 57 bzw. 60; C24, GL24h, D30 bleiben 57 bzw. 60`);
+
   // Werte der Apps: f_k / γ_M auf 0.1 N/mm² wie im Skript 2.4
   const av = timberAppValues('C24');
   add(av.fmd === 14.1 && av.fc0d === 12.4 && av.ft0d === 8.5 && av.E === 11000 && av.lambda0 === 57 && timberAppValues('GL24h').lambda0 === 60 && timberAppValues('GL32c').fc0d === 16.3,

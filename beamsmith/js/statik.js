@@ -256,7 +256,7 @@ function twoSupportSolve(model, resolved) {
   if (supports.length !== 2) return fail(t('Es braucht genau zwei Lager.'));
   if (!supports.every((s) => isNum(s.x))) return fail(t('Beide Lager brauchen eine x-Position.'));
   if (Math.abs(supports[0].x - supports[1].x) <= EPS) {
-    return fail(t('Die beiden Lager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.'));
+    return fail(t('Die beiden Lager liegen senkrecht übereinander. Dann lassen sich die senkrechten Lagerkräfte nicht bestimmen.'));
   }
 
   const sumFx = points.reduce((s, p) => s + p.fx, 0);
@@ -269,9 +269,9 @@ function twoSupportSolve(model, resolved) {
   let hSupport = null;
   if (fixed.length === 0) {
     if (Math.abs(sumFx) > 1e-9) {
-      return fail(t('Beide Lager sind Loslager: Das System ist horizontal verschieblich und kann die Horizontalkräfte nicht aufnehmen. Ein Lager muss ein Festlager sein.'));
+      return fail(t('Beide Lager sind Loslager: Das System ist waagrecht verschieblich und kann waagrechte Lasten nicht aufnehmen. Ein Lager muss ein Festlager sein.'));
     }
-    notes.push(t('Beide Lager sind Loslager. Ohne Horizontalkräfte ist das System im Gleichgewicht, horizontal aber verschieblich.'));
+    notes.push(t('Nur Loslager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Ein Lager als Festlager wählen.'));
   } else if (fixed.length === 1) {
     hSupport = fixed[0];
   } else {
@@ -279,7 +279,7 @@ function twoSupportSolve(model, resolved) {
     if (Math.abs(sumFx) > 1e-9) {
       notes.push(tr`Beide Lager sind Festlager. Die Horizontalkraft ist damit statisch unbestimmt und wird hier vereinfachend ganz im Lager ${hSupport.name} angesetzt.`);
     } else {
-      notes.push(t('Beide Lager sind Festlager. Ohne Horizontalkräfte sind beide Horizontalreaktionen null.'));
+      notes.push(t('Beide Lager sind Festlager. Ohne waagrechte Lasten sind beide waagrechten Lagerkräfte null.'));
     }
   }
 
@@ -444,7 +444,12 @@ export function solve(model) {
   if (badZ >= 0) return fail(tr`Lager ${supports[badZ] ? supports[badZ].name : String.fromCharCode(65 + badZ)}: z ist keine gültige Zahl.`);
   if (points.some((p) => p.horizontal)) warnings.push(t('Horizontalkräfte werden in BeamSmith nicht berücksichtigt.'));
   const section = beamSection(model);
-  if (![section.E, section.I, section.A].every((v) => isNum(v) && v > 0)) return fail(t('E, I und A des Trägers müssen grösser als 0 sein.'));
+  const badSection = [['E', section.E], ['I', section.I], ['A', section.A]].filter(([, v]) => !(isNum(v) && v > 0)).map(([name]) => name);
+  if (badSection.length) {
+    return fail(badSection.length === 1
+      ? tr`Träger: ${badSection[0]} fehlt oder ist nicht grösser als 0 – Wert in der Karte „Träger“ eintragen.`
+      : tr`Träger: ${badSection.join(', ')} fehlen oder sind nicht grösser als 0 – Werte in der Karte „Träger“ eintragen.`);
+  }
 
   const beam = coreModel(model, resolved);
   const problems = modelProblems(beam);
@@ -632,10 +637,12 @@ export function internalForces(result) {
     }
   }
 
+  // wie bei V unten: links vom Trägeranfang und rechts vom Trägerende ist M = 0 nur künstlich – nicht als Kandidat
+  // (sonst M_max = 0.00 kNm bei x = 0.00 m beim Kragarm mit Einspannung links, wo dort −F · l wirkt; Abnahme 2)
   const candidates = [];
   for (const e of events) {
-    candidates.push({ x: e.x, m: e.mLeft });
-    candidates.push({ x: e.x, m: e.mRight });
+    if (e.x > xmin + 1e-9) candidates.push({ x: e.x, m: e.mLeft });
+    if (e.x < xmax - 1e-9) candidates.push({ x: e.x, m: e.mRight });
   }
   for (const z of zeroCrossings) candidates.push({ x: z.x, m: z.m });
   let mMax = candidates[0];
@@ -644,14 +651,21 @@ export function internalForces(result) {
     if (c.m > mMax.m + 1e-9) mMax = c;
     if (c.m < mMin.m - 1e-9) mMin = c;
   }
-  let vMax = { x: xmin, v: 0 };
-  let vMin = { x: xmin, v: 0 };
+  // Nur Werte auf dem Träger: links vom Trägeranfang und rechts vom Trägerende ist V = 0, das zählt nicht (sonst
+  // V_min = 0.00 kN beim Kragarm mit Einzellast am freien Ende, wo V nirgends 0 ist – Prüfrunde 12.12.)
+  let vMax = null;
+  let vMin = null;
   for (const e of events) {
-    for (const v of [e.vLeft, e.vRight]) {
-      if (v > vMax.v) vMax = { x: e.x, v };
-      if (v < vMin.v) vMin = { x: e.x, v };
+    const sides = [];
+    if (e.x > xmin + 1e-9) sides.push(e.vLeft);
+    if (e.x < xmax - 1e-9) sides.push(e.vRight);
+    for (const v of sides) {
+      if (!vMax || v > vMax.v) vMax = { x: e.x, v };
+      if (!vMin || v < vMin.v) vMin = { x: e.x, v };
     }
   }
+  if (!vMax) vMax = { x: xmin, v: 0 };
+  if (!vMin) vMin = { x: xmin, v: 0 };
   for (const c of vInner) {
     if (c.v > vMax.v) vMax = c;
     if (c.v < vMin.v) vMin = c;

@@ -4,7 +4,7 @@
 // expect: Lagerkräfte (nach oben positiv), Einspannmomente als inneres Moment am Trägerende (Zug unten positiv),
 // Momente und Durchbiegungen (mm, nach unten positiv) an einzelnen Stellen.
 
-import { t_ } from '../shared/i18n.js';
+import { t, t_ } from '../shared/i18n.js';
 
 const F = (dir, value, x, name = '') => ({ kind: 'F', dir, value, x, z: null, name });
 const Q = (dir, value, x1, x2, name = '') => ({ kind: 'q', dir, value, x1, x2, name });
@@ -144,6 +144,19 @@ export const EXAMPLE_GROUPS = [
 
 export function exampleById(id) {
   return EXAMPLES.find((e) => e.id === id) || null;
+}
+
+// Unveränderter Titel eines Beispiels (in der Sprache der Seite oder deutsch): sein deutscher Schlüssel, sonst null.
+// „Zuletzt“ (app.js rememberModel) merkt ihn sich, damit der Titel nach einem Sprachwechsel übersetzt erscheint.
+export function exampleTitleKeyOf(model, exampleId) {
+  const example = exampleId ? exampleById(exampleId) : null;
+  const title = String((model && model.title) || '').trim();
+  return example && title && (title === t(example.title) || title === example.title) ? example.title : null;
+}
+
+// Titel eines Eintrags unter „Zuletzt“ in der Sprache der Seite: Beispieltitel übersetzt, eigener Titel wie eingegeben
+export function recentTitle(entry) {
+  return entry && typeof entry.exampleTitle === 'string' && entry.exampleTitle ? t(entry.exampleTitle) : entry.title;
 }
 
 // Entf in der Skizze (app.js deleteSelection): welche Lager und Lasten aus der Auswahl ("S:1", "L:0" …) gelöscht

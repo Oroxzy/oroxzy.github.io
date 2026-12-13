@@ -16,7 +16,8 @@
 //   Knicken                  SIA 265 (265.30/31): k_c = 1 / (k + √(k² − λ_rel²)) ≤ 1 für λ_rel > 0.3,
 //                            k = 0.5 [1 + β_c (λ_rel − 0.3) + λ_rel²], β_c = 0.2 Vollholz, 0.1 Brettschichtholz.
 //                            λ_rel = λ / π · √(f_c,0,k / E_0,05) (genau) bzw. λ / λ0 mit einer Bezugsschlankheit
-//                            λ0 (18 π Vollholz, 20 π BSH; Unterricht und Apps: 57 bzw. 60).
+//                            λ0 (18 π Vollholz, 20 π BSH; Unterricht und Apps: 57 bzw. 60, aber nie mehr als der genaue
+//                            Wert: C16 55.9, GL20h 58.7 – sonst läge N_K,Rd bis 4 % auf der unsicheren Seite).
 
 // Charakteristische Werte: f (N/mm²), E und G (N/mm²), ρ (kg/m³)
 const C = (fmk, ft0k, ft90k, fc0k, fc90k, fvk, E0mean, E005, E90mean, Gmean, rhok, rhomean) => ({ fmk, ft0k, ft90k, fc0k, fc90k, fvk, E0mean, E005, E90mean, Gmean, rhok, rhomean });
@@ -50,6 +51,13 @@ export const TIMBER_FIXED = {
 };
 // Bezugsschlankheit λ0 wie im Unterricht: 57 Vollholz (auch Laubholz), 60 Brettschichtholz
 export const LAMBDA0_APPS = { solid: 57, hardwood: 57, glulam: 60 };
+// λ0 der Apps: der Wert aus dem Unterricht, höchstens der genaue π √(E_0,05 / f_c,0,k) auf 0.1 abgerundet. Bei C16
+// (55.99) und GL20h (58.77) ist der genaue kleiner; mit 57 bzw. 60 wäre k_c zu gross (unsichere Seite).
+export function lambda0App(id) {
+  const k = TIMBER_CHARACTERISTIC[id];
+  if (!k) return null;
+  return Math.min(LAMBDA0_APPS[k.kind], Math.floor(Math.PI * Math.sqrt(k.E005 / k.fc0k) * 10) / 10);
+}
 
 export function timberCharacteristic(id) {
   return TIMBER_CHARACTERISTIC[id] || null;
@@ -93,7 +101,7 @@ export function timberDesignValues(id, options = {}) {
 
 // Werte, mit denen beide Apps rechnen (wie im Unterricht, η_w = 1): f_m,d, f_c,0,d, f_t,0,d = f_k / γ_M auf
 // 0.1 N/mm² gerundet wie im Skript 2.4 (C24: 14.1, 12.4, 8.5), f_v,d und f_c,90,d als Festwerte SIA 265,
-// E = E_0,mean, λ0 = 57 bzw. 60, β_c = 0.2 bzw. 0.1.
+// E = E_0,mean, λ0 = 57 bzw. 60 (höchstens der genaue Wert, siehe lambda0App), β_c = 0.2 bzw. 0.1.
 const round1 = (v) => Math.round(v * 10) / 10;
 export function timberAppValues(id) {
   const d = timberDesignValues(id);
@@ -108,7 +116,7 @@ export function timberAppValues(id) {
     fvd: d.fvd,
     fc90d: d.fc90d,
     E: d.E0mean,
-    lambda0: LAMBDA0_APPS[d.kind],
+    lambda0: lambda0App(id),
     betaC: d.betaC,
   };
 }
@@ -121,7 +129,7 @@ export function timberLambdaRel(lambda, id, mode = 'exakt') {
   let lambda0;
   if (typeof mode === 'number') lambda0 = mode;
   else if (mode === 'HBT') lambda0 = (glulam ? 20 : 18) * Math.PI;
-  else if (mode === 'Apps') lambda0 = glulam ? 60 : 57;
+  else if (mode === 'Apps') lambda0 = k ? lambda0App(id) : glulam ? 60 : 57;
   else lambda0 = Math.PI * Math.sqrt(k.E005 / k.fc0k);
   return { lambdaRel: lambda / lambda0, lambda0 };
 }

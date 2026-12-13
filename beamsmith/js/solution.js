@@ -1,5 +1,5 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
-import { fixed, label, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
+import { fixed, label, measure, escapeHtml, texName, htmlName, length, readNumber, numberIssue } from '../shared/format.js';
 import {
   tex, unit, step, why, relation, listText, roundingNote, approxMark,
   sumTitle, checkTitle, AXIS_HINT, SENSE_HINT, NO_HORIZONTAL, senseHtml, senseTex, turn, momentTerm, signedSum,
@@ -43,20 +43,28 @@ export function qLabel(term) {
 
 // Betrag einer Einzelkraft im Lösungsweg: gegebene Lasten so, wie sie eingegeben sind (length(): 23.85 kN bleibt 23.85
 // auch bei einer Dezimale), eine Reaktion aus einem früheren Schritt (A_x) so gerundet, wie sie dort als Ergebnis steht
-function forceText(term, decimals) {
+export function forceText(term, decimals) {
   return term.kind === 'rx' ? n(term.force, decimals) : length(term.force, decimals);
+}
+
+// Betrag einer Kraft so, wie sie in der Zeile steht (Zahl bzw. Produkt q · l), für relation() und für „=“ oder „≈“
+// in der Erklärung beim Überfahren (gleich wie StatiCulator Web, Prüfrunde 12.12.)
+export function shownForce(term, decimals) {
+  if (term.kind === 'q') return (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)));
+  return Math.abs(Number(forceText(term, decimals)));
+}
+
+// „=“ oder „≈“ als Text (Erklärung beim Überfahren, Hebelarm-Plakette in app.js): ergibt der gerechnete Wert, auf die
+// Stellen der gezeigten Zahl gerundet, genau diese Zahl? Wie relation() in shared/steps.js, ohne dessen Zähler
+export function shownSign(calc, shown) {
+  const digits = (String(shown).split('.')[1] || '').length;
+  return Number.isFinite(calc) && fixed(calc, digits) === String(shown) ? '=' : '≈';
 }
 
 // Glied der Momentensumme mit Einheiten: „10.00 kN · 2.00 m“, Streckenlast „(10.00 kN/m · 4.00 m) · 2.00 m“
 export function momentBody(term, decimals) {
   if (term.kind === 'q') return momentTerm(`(${qProduct(term, decimals, true)})`, length(term.lever, decimals), '');
   return momentTerm(forceText(term, decimals), length(term.lever, decimals));
-}
-
-// Betrag einer Kraft so, wie sie in der Zeile steht (Zahl bzw. Produkt q · l), für relation()
-function shownForce(term, decimals) {
-  if (term.kind === 'q') return (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)));
-  return Math.abs(Number(forceText(term, decimals)));
 }
 
 // Summe der Momentenglieder Kraft · Hebelarm mit den gezeigten Zahlen (Vorzeichen: im Uhrzeigersinn positiv)
@@ -72,7 +80,7 @@ export function termRow(term, decimals, key = '') {
   const dirArrow = { up: '↑', down: '↓', right: '→', left: '←' }[term.dir] || '';
   const what = term.kind === 'q' ? `${qLabel(term)} = ${term.half ? '½ · ' : ''}${length(term.q, decimals)} kN/m · ${length(term.length, decimals)} m` : htmlName(term.label);
   const sense = term.lever < 1e-9 || Math.abs(term.moment) < 1e-12 ? '–' : senseHtml(term.moment);
-  return `<tr${key ? ` data-term="${key}"` : ''}><td>${what}</td><td class="num">${term.kind === 'q' ? fixed(term.force, decimals) : forceText(term, decimals)} kN ${dirArrow}</td><td class="num">${length(term.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${fixed(term.moment, decimals)}</td></tr>`;
+  return `<tr${key ? ` data-term="${key}"` : ''}><td>${what}</td><td class="num">${term.kind === 'q' ? fixed(term.force, decimals) : forceText(term, decimals)} kN ${dirArrow}</td><td class="num">${length(term.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${label(term.moment, decimals)}</td></tr>`;
 }
 
 // Aufklappbare Tabelle der Momentenglieder (auch solution-continuous.js): Zeilen und Summe der bekannten Glieder
@@ -138,7 +146,7 @@ function explainM(result, decimals) {
 function explainV(result, decimals) {
   const v = result.steps.v;
   return why(t('Warum jetzt ΣV?'), [
-    tr`Nach ΣM ist ${htmlName(v.knownName)} = ${fixed(v.known, decimals)} kN bekannt. In ΣV = 0 fehlt jetzt nur noch <b>${htmlName(v.unknown)}</b>.`,
+    tr`Nach ΣM ist ${htmlName(v.knownName)} = ${label(v.known, decimals)} kN bekannt. In ΣV = 0 fehlt jetzt nur noch <b>${htmlName(v.unknown)}</b>.`,
     v.downward >= 0
       ? tr`Nach oben positiv, Lasten nach unten also negativ. Die senkrechten Lasten ergeben zusammen ${fixed(Math.abs(v.downward), decimals)} kN nach unten.`
       : tr`Nach oben positiv, Lasten nach unten also negativ. Die senkrechten Lasten ergeben zusammen ${fixed(Math.abs(v.downward), decimals)} kN nach oben.`,
@@ -172,7 +180,7 @@ function explainForces(forces, zeros, decimals, supportsX = []) {
       + (Math.abs(forces.mMin.m) > 1e-9 ? `${tr`, M<sub>min</sub> = ${label(forces.mMin.m, decimals)} kNm bei x = ${measure(forces.mMin.x)} m`}${cantilever ? t(' (beim Kragarm meist das Stützmoment über dem Lager)') : ''}.` : '.'),
     // BeamSmith kennt keine Horizontallasten: Einzelmomente im Träger kommen nur von Einspannungen
     couples
-      ? t('An einem freien Trägerende und an einem Fest- oder Loslager am Trägerende ist M = 0. Eine Einspannung nimmt dagegen ein Moment auf: Dort ist M gleich dem Einspannmoment, meist negativ (Zug oben).')
+      ? t('An einem freien Trägerende und an einem Fest- oder Loslager am Trägerende ist M = 0. Eine Einspannung nimmt dagegen ein Moment auf: Dort ist M betragsmässig gleich dem Einspannmoment, meist negativ (Zug oben).')
       : t('An einem freien Trägerende und an einem Lager am Trägerende ist M = 0: Dort kann kein Moment aufgenommen werden.'),
     supportsX.length > 2
       ? t('Über den Innenlagern eines Durchlaufträgers ist M meist negativ (Stützmoment, Zug oben); dort springt V um die Lagerkraft. Im Feld dazwischen liegt das positive Feldmoment.')
@@ -294,7 +302,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     // Gliedertabelle (gegebene Werte wie eingegeben, Resultierende und Momente gerundet)
     const rows = m.terms.map((term, i) => termRow(term, decimals, `m:${i}`));
     const unknownRow = `<tr class="unknown" data-term="mu"><td>${tr`${htmlName(m.unknown)} (gesucht)`}</td><td class="num">?</td><td class="num">${length(m.unknownLever, decimals)} m</td><td class="c">${senseHtml(m.unknownSense)}</td><td class="num">${m.unknownSense > 0 ? '+' : '−'}${length(m.unknownLever, decimals)} · ${htmlName(m.unknown)}</td></tr>`;
-    body += termsTableHtml(`${unknownRow}${rows.join('')}`, fixed(m.known, decimals));
+    body += termsTableHtml(`${unknownRow}${rows.join('')}`, label(m.known, decimals));
     if (zeroLever.length) {
       body += `<p class="sol-note">${tr`Hebelarm 0 (Wirkungslinie durch den Drehpunkt): ${zeroLever.map((term) => qLabel(term)).join(', ')}.`}</p>`;
     }
@@ -364,8 +372,8 @@ export function tailBlocks(result, forces, decimals, explain, number, basis = nu
     const rows = forces.events.map((e) => {
       const jumpV = Math.abs(e.vLeft - e.vRight) > 1e-9;
       const jumpM = Math.abs(e.mLeft - e.mRight) > 1e-9;
-      const vText = jumpV ? `${fixed(e.vLeft, decimals)} / ${fixed(e.vRight, decimals)}` : fixed(e.vRight, decimals);
-      const mText = jumpM ? `${fixed(e.mLeft, decimals)} / ${fixed(e.mRight, decimals)}` : fixed(e.mLeft, decimals);
+      const vText = jumpV ? `${label(e.vLeft, decimals)} / ${label(e.vRight, decimals)}` : label(e.vRight, decimals);
+      const mText = jumpM ? `${label(e.mLeft, decimals)} / ${label(e.mRight, decimals)}` : label(e.mLeft, decimals);
       return `<tr><td class="num">${measure(e.x)}</td><td class="num">${vText}</td><td class="num">${mText}</td></tr>`;
     });
     const firstSupport = result.reactions.reduce((a, b) => (a.x <= b.x ? a : b));
@@ -395,7 +403,10 @@ export function tailBlocks(result, forces, decimals, explain, number, basis = nu
     body += `<div class="sol-res">${tex(`V_{\\max} = ${n(forces.vMax.v, decimals)}${unit('kN')},\\qquad V_{\\min} = ${n(forces.vMin.v, decimals)}${unit('kN')}`)}</div>`;
     const clamps = forces.couples.filter((c) => c.clamp);
     if (clamps.length) {
-      body += `<p class="sol-note">${tr`An der Einspannung springt M um das Einspannmoment: ${clamps.map((c) => tr`${htmlName(c.label)} = ${fixed(Math.abs(c.c), decimals)} kNm ${senseHtml(c.c)} bei x = ${measure(c.x)} m`).join('; ')}. Am eingespannten Trägerende ist M also nicht 0.`}</p>`;
+      const list = clamps.map((c) => tr`${htmlName(c.label)} = ${fixed(Math.abs(c.c), decimals)} kNm ${senseHtml(c.c)} bei x = ${measure(c.x)} m`).join('; ');
+      body += `<p class="sol-note">${clamps.length > 1
+        ? tr`An den Einspannungen springt M jeweils um das Einspannmoment: ${list}. An den eingespannten Trägerenden ist M also nicht 0.`
+        : tr`An der Einspannung springt M um das Einspannmoment: ${list}. Am eingespannten Trägerende ist M also nicht 0.`}</p>`;
     }
     body += `<details class="sol-details"><summary>${t('Werte an allen Stellen (links / rechts der Stelle)')}</summary><table class="sol-table"><thead><tr><th class="num">x [m]</th><th class="num">V [kN]</th><th class="num">M [kNm]</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
     if (explain) body += explainNote(t('Das grösste Moment liegt dort, wo die Querkraft V durch null geht oder ihr Vorzeichen wechselt. An Lagern und Einzellasten springt V um die Kraft.')) + explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
@@ -433,7 +444,10 @@ function deflectionBlock(result, decimals, explain, basis = null) {
   const x = basis && Number.isFinite(basis.x) ? basis.x : xmin + core.maxDeflectionPosition();
   const w = (basis && Number.isFinite(basis.w) ? basis.w : core.signedMaxDeflection) * 1000;
   const wd = Math.max(decimals, Math.abs(w) < 1 ? 3 : 2);
-  let body = `<div class="sol-eq">${tex(`E \\cdot I = ${sectionTex(E)}${unit('N/mm^2')} \\cdot ${sectionTex(I)}${unit('cm^4')} = ${sectionTex(EI)}${unit('kNm^2')}`)}</div>`;
+  // Einheitenfaktor sichtbar: 1 N/mm² · 1 cm⁴ = 10³ kN/m² · 10⁻⁸ m⁴ = 10⁻⁵ kNm² (Prüfrunde 12.12.)
+  const plainTex = (text) => Number(String(text).replace(/\\,/g, ''));
+  const eiCalc = plainTex(sectionTex(E)) * plainTex(sectionTex(I)) * 1e-5;
+  let body = `<div class="sol-eq">${tex(`E \\cdot I = ${sectionTex(E)}${unit('N/mm^2')} \\cdot ${sectionTex(I)}${unit('cm^4')} = ${sectionTex(E)} \\cdot ${sectionTex(I)} \\cdot 10^{-5}${unit('kNm^2')} ${relation(eiCalc, sectionTex(EI).replace(/\\,/g, ''))} ${sectionTex(EI)}${unit('kNm^2')}`)}</div>`;
   body += `<div class="sol-res">${tex(`w_{\\max} = ${n(w, wd)}${unit('mm')}\\ \\ {(x = ${measure(x)}\\,\\text{m})}`)}</div>`;
   // Welches I? Mit eingeschalteter Bemessung das gewählte Profil (wie die Biegelinie im Bild), sonst die Karte „Träger“
   const source = !profile
@@ -454,6 +468,52 @@ function deflectionBlock(result, decimals, explain, basis = null) {
 }
 
 // Warnungen und Hinweise kommen schon übersetzt aus statik.js
+// Meldung am Feld mit dem getippten Text und was zu tun ist (Prüfrunde 12.12., Abnahme): „Lager B: x ist keine gültige
+// Zahl: „abc“ – Zahl in m eingeben.“, „Trägerlänge L fehlt – Zahl in m eingeben.“; eine Zahl mit falscher Einheit:
+// „… ist keine gültige Zahl (Einheit passt nicht: erwartet cm⁴).“ raw: Text im Feld (null: kein Feld, z. B. in Node)
+export function fieldMessage(text, raw, unit) {
+  if (!text || raw === null || raw === undefined) return text;
+  const head = text.replace(/\.$/, '');
+  const typed = String(raw).trim();
+  if (typed && readNumber(typed, unit).issue === 'unit') return `${head} (${numberIssue(typed, unit)}).`;
+  if (typed && text.endsWith(`${t('ist keine gültige Zahl')}.`)) return tr`${head}: „${typed.length > 24 ? `${typed.slice(0, 23)}…` : typed}“ – Zahl in ${unit} eingeben.`;
+  if (!typed && text.endsWith(`${t('fehlt')}.`)) return tr`${head} – Zahl in ${unit} eingeben.`;
+  return text;
+}
+
+// Meldungen oben wie an den Feldern (Prüfrunde 12.12.). issues: Meldungen der Felder (app.js checkInputs), loadNames:
+// Name jeder Last wie in der Tabelle.
+// - Eine Last mit ungültiger Eingabe: statt „Wert oder Position fehlt“ die Meldung des Felds, mit der Folge „Die Last wird
+//   nicht berücksichtigt.“ (sonst bleibt unbemerkt, dass ohne sie gerechnet wird)
+// - Wert am Ende ungültig: Die Meldung des Felds steht auch oben (gerechnet wird gleichmässig)
+// - Warnungen der Felder (zwei Lager fast aufeinander, aussergewöhnliche Werte) stehen auch oben
+// - Träger E, I oder A ungültig: oben die genauere Meldung des Felds (z. B. falsche Einheit) statt „fehlt oder ist
+//   nicht grösser als 0“
+export function mergeMessages(result, issues, loadNames = []) {
+  if (!result) return result;
+  const replaced = new Map();
+  for (const issue of issues) {
+    if (issue.table !== 'load' || issue.level !== 'error' || !issue.text || issue.field === 'value2') continue;
+    const name = loadNames[issue.index];
+    // Wortlaut wie in statik.js (Einzellast bzw. Streckenlast)
+    for (const generic of [tr`${name}: Wert oder Position fehlt, die Last wird nicht berücksichtigt.`, tr`${name}: Bereich oder Wert fehlt, die Last wird nicht berücksichtigt.`]) {
+      if (!replaced.has(generic)) replaced.set(generic, tr`${issue.text} Die Last wird nicht berücksichtigt.`);
+    }
+  }
+  const warnings = (result.warnings || []).map((w) => replaced.get(w) || w);
+  for (const issue of issues) {
+    const shown = issue.level === 'warn' || (issue.table === 'load' && issue.field === 'value2' && issue.level === 'error');
+    if (shown && issue.text && !warnings.includes(issue.text)) warnings.push(issue.text);
+  }
+  let error = result.error;
+  if (!result.ok && error) {
+    const field = ['E', 'I', 'A'].find((name) => error === tr`Träger: ${name} fehlt oder ist nicht grösser als 0 – Wert in der Karte „Träger“ eintragen.`);
+    const issue = field && issues.find((i) => i.table === 'beam' && i.field === field && i.level === 'error' && i.text);
+    if (issue) error = issue.text;
+  }
+  return { ...result, warnings, error };
+}
+
 export function renderMessages(result) {
   if (!result) return '';
   const items = [];

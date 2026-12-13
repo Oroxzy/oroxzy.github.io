@@ -3,7 +3,7 @@
 // Ergebnis und im Erklärmodus „Warum?“-Boxen mit den Werten der Aufgabe.
 import { tex, step, why, unit, n, qProduct, momentBody, relation, shownMomentSum, termRow, termsTableHtml, explainNote } from './solution.js';
 import { sumTitle, AXIS_HINT, SENSE_HINT, senseHtml, senseTex, turn, signedSum, equationTex, reactionTex, underlined } from '../shared/steps.js';
-import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
+import { fixed, label, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
 import { t, t_, tr } from '../shared/i18n.js';
 
 // Gleichgewicht mit den gemeinsamen Bausteinen aus shared/steps.js wie solution.js und StatiCulator Web (Prüfrunde 2,
@@ -25,7 +25,7 @@ function supportMomentResult(name, value, decimals) {
 
 // Gliedertabelle wie beim Träger auf zwei Lagern (termRow aus solution.js)
 function termsTable(terms, decimals, unknownRow, sum) {
-  return termsTableHtml(`${unknownRow}${terms.map((term) => termRow(term, decimals)).join('')}`, fixed(sum, decimals));
+  return termsTableHtml(`${unknownRow}${terms.map((term) => termRow(term, decimals)).join('')}`, label(sum, decimals));
 }
 
 // ---------- Kragarm: Einspannung allein ----------
@@ -56,8 +56,8 @@ export function cantileverBlocks(result, decimals, explain) {
       body += why(t('Warum reicht hier das Gleichgewicht?'), [
         tr`Die Einspannung <b>${escapeHtml(A)}</b> hält den Träger senkrecht fest (${htmlName(`${A}_z`)}) und verhindert, dass er sich verdreht (Einspannmoment ${htmlName(`M_${A}`)}). Mehr Lager gibt es nicht: zwei Unbekannte, zwei Gleichungen (ΣV = 0 und ΣM = 0). Der Kragarm ist <b>statisch bestimmt</b>.`,
         steps.v.downward >= 0
-          ? tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Es muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach unten.`
-          : tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Es muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach oben.`,
+          ? tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Diese Lagerkraft muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach unten.`
+          : tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Diese Lagerkraft muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach oben.`,
         t('Ohne waagrechte Lasten ist ΣH = 0 sofort erfüllt, die waagrechte Lagerkraft ist 0.'),
       ]);
     }
@@ -142,7 +142,7 @@ export function continuousBlocks(result, decimals, explain) {
     const unknownList = unknownSupports.map((sp) => htmlName(`M_${sp.name}`)).join(', ');
     const knownList = known.map((sp) => (sp.moment.kind === 'zero'
       ? tr`${htmlName(`M_${sp.name}`)} = 0 (Endlager)`
-      : tr`${htmlName(`M_${sp.name}`)} = ${fixed(sp.moment.value, decimals)} kNm (Kragarm)`)).join(', ');
+      : tr`${htmlName(`M_${sp.name}`)} = ${label(sp.moment.value, decimals)} kNm (Kragarm)`)).join(', ');
     body += `<p class="sol-note">${known.length
       ? tr`Gleichgewicht liefert nur zwei Gleichungen (ΣV = 0, ΣM = 0; ohne waagrechte Lasten ist ΣH = 0 erfüllt). Das System ist <b>${r - 2}-fach statisch unbestimmt</b>. Zuerst werden deshalb die Momente über den Lagern bestimmt: unbekannt ${unknownList}; bekannt ${knownList}.`
       : tr`Gleichgewicht liefert nur zwei Gleichungen (ΣV = 0, ΣM = 0; ohne waagrechte Lasten ist ΣH = 0 erfüllt). Das System ist <b>${r - 2}-fach statisch unbestimmt</b>. Zuerst werden deshalb die Momente über den Lagern bestimmt: unbekannt ${unknownList}.`}</p>`;
@@ -304,7 +304,7 @@ export function continuousBlocks(result, decimals, explain) {
     if (s.equations.length > 1) body += `<p class="sol-note">${tr`Das Gleichungssystem mit ${s.equations.length} Unbekannten auflösen (z. B. eine Gleichung nach einem Moment umstellen und in die andere einsetzen):`}</p>`;
     for (const sp of unknownSupports) body += `<div class="sol-res">${tex(supportMomentResult(`M_${sp.name}`, sp.moment.value, decimals))}</div>`;
     const known = supports.filter((sp) => sp.moment.kind !== 'unknown');
-    if (known.length) body += `<p class="sol-note">${tr`Bekannt: ${known.map((sp) => `${htmlName(`M_${sp.name}`)} = ${fixed(sp.moment.value, decimals)} kNm`).join(', ')}.`}</p>`;
+    if (known.length) body += `<p class="sol-note">${tr`Bekannt: ${known.map((sp) => `${htmlName(`M_${sp.name}`)} = ${label(sp.moment.value, decimals)} kNm`).join(', ')}.`}</p>`;
     if (explain) {
       body += why(t('Was sagen die Stützmomente?'), [
         t('Ein negatives Stützmoment heisst Zug oben: Über dem Innenlager biegt sich der Träger nach oben (wie über einer Kante). Im Feld bleibt dafür weniger positives Moment als beim einfachen Balken – das ist der Vorteil des Durchlaufträgers.'),

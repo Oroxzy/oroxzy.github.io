@@ -15,7 +15,7 @@ const AMPLITUDE = 66;
 
 // Breite einer Beschriftung (fett gemessen, damit die Platzierung sicher ist; ohne Browser geschätzt)
 let measureCtx = null;
-function labelWidth(content, size) {
+export function labelWidth(content, size) {
   if (typeof document !== 'undefined') {
     if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
     measureCtx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
@@ -32,9 +32,11 @@ function r(v) {
 const SUB_MOBILE = 14;
 
 // Schriftfaktor (options.textScale der App, wie bei der Skizze): Am Handy wird das Bild verkleinert gezeigt, die
-// Schrift fiele dort auf 7 bis 8 px. Schrift, Abstände und Höhe wachsen um den Faktor (1 bis 1.4), das Bild wird
+// Schrift fiele dort auf 7 bis 8 px. Schrift, Abstände und Höhe wachsen um den Faktor (1 bis 1.7), das Bild wird
 // dafür höher; der x-Massstab (gleich wie die Skizze) bleibt. Ohne Angabe 1: Ausgabe wie bisher.
-const TEXT_SCALE_MAX = 1.4;
+// 1.7 statt früher 1.4: Mit Schrift-Zoom (A+) wird das Bild am Handy noch schmaler gezeigt, die Schrift wächst mit
+// (120 % bei 375 px Fensterbreite: Faktor 1.70); darüber fänden die Werte nebeneinander keinen Platz mehr.
+export const TEXT_SCALE_MAX = 1.7;
 function scaleOf(options) {
   const k = Number(options && options.textScale);
   return Number.isFinite(k) ? Math.min(TEXT_SCALE_MAX, Math.max(1, k)) : 1;
@@ -47,20 +49,48 @@ function scaleOf(options) {
 // mit Schriftfaktor; unter dem tiefsten Punkt bleibt Platz für eine Zeile Werte. Höhe des Bilds unverändert.
 // Mit Schriftfaktor (Handy) wächst der Kopf um 18 · k: Die Fläche beginnt so viel tiefer, Werte über ihr halten
 // eine Zeile Abstand zum Untertitel (SC2-23). Ohne Faktor bleibt alles wie bisher.
-function frameOf(k) {
-  const head = k > 1 ? 18 * k : 0;
+// subLines: Zeilen des Untertitels (Biegelinie, Abnahme AZ-3); jede weitere Zeile macht den Kopf um eine Zeile höher
+// (Zeilenabstand SUB_LINE: so hoch wie der Kasten einer Zeile mit Ober- und Unterlängen, die Zeilen berühren sich nicht).
+const SUB_LINE = 1.35;
+function frameOf(k, subLines = 1) {
+  const subSize = k > 1 ? Math.max(11 * k, SUB_MOBILE) : 11;
+  const subRoom = Math.max(subSize, SUB_MOBILE);
+  const subExtra = (subLines - 1) * subRoom * SUB_LINE;
+  const head = (k > 1 ? 18 * k : 0) + subExtra;
   const height = HEIGHT * k + head;
   const amp = AMPLITUDE * k;
-  const subSize = k > 1 ? Math.max(11 * k, SUB_MOBILE) : 11;
-  return { k, height, amp, base: (HEIGHT * k) / 2 + 10 * k + head, subSize, subRoom: Math.max(subSize, SUB_MOBILE) };
+  return { k, height, amp, base: (HEIGHT * k) / 2 + 10 * k + head, subSize, subRoom, subExtra };
+}
+
+// Untertitel in Zeilen, die ins Bild passen (Abnahme AZ-3: „+ unten, − oben · GL24h 160/2600, E·I = 2 694 987 kNm²“
+// lief am Handy mit Schrift-Zoom rechts aus dem Bild). Umbruch nur nach der Vorzeichenregel („ · “ fällt am Zeilenende
+// weg) und vor „E·I“ („, “: das Komma bleibt), nicht im Namen des Querschnitts; was in eine Zeile passt, bleibt eine
+// Zeile wie bisher.
+function subtitleLines(subtitle, size, room) {
+  if (labelWidth(subtitle, size) <= room) return [subtitle];
+  const first = subtitle.indexOf(' · ');
+  const last = subtitle.lastIndexOf(', ');
+  if (first < 0 || last <= first) return [subtitle];
+  const pieces = [subtitle.slice(0, first), ' · ', subtitle.slice(first + 3, last), ', ', subtitle.slice(last + 2)];
+  const lines = [];
+  let line = pieces[0];
+  for (let i = 1; i < pieces.length; i += 2) {
+    const next = line + pieces[i] + pieces[i + 1];
+    if (labelWidth(next, size) <= room) { line = next; continue; }
+    lines.push(pieces[i] === ', ' ? `${line},` : line);
+    line = pieces[i + 1];
+  }
+  lines.push(line);
+  return lines;
 }
 
 // Senkrechte Hilfslinie an einer Ereignisstelle; links unter dem Untertitel beginnt sie erst unter ihm
+// (subtitle: bei mehreren Zeilen die breiteste; frame.subExtra: Höhe der weiteren Zeilen)
 function helpLine(x, frame, subtitle) {
-  const { k, base, amp, subRoom } = frame;
+  const { k, base, amp, subRoom, subExtra = 0 } = frame;
   const top = base - amp - 14 * k;
   const underSub = x < 8 * k + labelWidth(subtitle, subRoom) + 8 * k;
-  const y1 = underSub ? Math.max(top, 32 * k + subRoom * 0.32 + 4 * k) : top;
+  const y1 = underSub ? Math.max(top, 32 * k + subExtra + subRoom * 0.32 + 4 * k) : top;
   return `<line x1="${r(x)}" y1="${r(y1)}" x2="${r(x)}" y2="${r(base + amp + 14 * k)}" stroke="#e7ebf0" stroke-width="1" shape-rendering="crispEdges"/>`;
 }
 
@@ -82,6 +112,40 @@ function paper(x, y, content, anchor, size) {
   const pad = size * 0.2;
   const left = (anchor === 'end' ? x - width : anchor === 'start' ? x : x - width / 2) - pad;
   return `<rect class="dg-paper" x="${r(left)}" y="${r(y - size * 0.86)}" width="${r(width + 2 * pad)}" height="${r(size * 1.18)}" rx="${r(pad)}" fill="#ffffff"/>`;
+}
+
+// Zähler der Linien, die einen Kasten schneiden (Platzsuche der Beschriftungen; G-L1: bei 200 Lasten lag rund zwei
+// Drittel der Zeit der Flächen im Test jedes Kastens gegen jedes Stück des Linienzugs). curve: Stücke [x1, y1, x2, y2]
+// des Linienzugs von links nach rechts (senkrechte Sprünge erlaubt); others: übrige Linien (Achse, Bezugsstriche), die
+// Liste darf danach noch wachsen. Vom Linienzug werden nur die Stücke geprüft, deren x-Bereich den Kasten erreicht
+// (binäre Suche); others immer. Gezählt wird genau wie mit allen Stücken. Läuft ein Zug nicht von links nach rechts,
+// werden alle seine Stücke geprüft.
+export function lineHitCounter(curve, others) {
+  const sorted = curve.every(([x1, , x2], i) => x1 <= x2 && (i === 0 || curve[i - 1][2] <= x1));
+  const count = (list, from, to, b) => {
+    let n = 0;
+    for (let i = from; i < to; i++) {
+      const [x1, y1, x2, y2] = list[i];
+      if (segmentHitsRect(x1, y1, x2, y2, b)) n++;
+    }
+    return n;
+  };
+  return (b) => {
+    const n = count(others, 0, others.length, b);
+    if (!sorted) return n + count(curve, 0, curve.length, b);
+    // erstes Stück, das bis an den Kasten reicht; ab dem ersten, das rechts davon beginnt, keines mehr
+    // (1e-6: ein Stück, das den Rand nur berührt, wird wie bisher geprüft)
+    let lo = 0;
+    let hi = curve.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (curve[mid][2] < b.left - 1e-6) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = lo;
+    while (end < curve.length && curve[end][0] <= b.right + 1e-6) end++;
+    return n + count(curve, lo, end, b);
+  };
 }
 
 // Liefert die Polylinie [x, Wert] eines Diagramms mit senkrechten Sprüngen.
@@ -127,16 +191,33 @@ function supportMark(X, x, name, base, k) {
   return { svg, box: { left: X(x) - 7 * k, right: X(x) + 7 * k, top: base, bottom: base + 10 * k } };
 }
 
+// Bereich des Lagernamens: von der Mitte zum linken bis zur Mitte zum rechten Nachbarlager (in Bildkoordinaten)
+// (nach Lage, nicht nach Reihenfolge der Liste: in StatiCulator darf B links von A stehen)
+function namesZone(X, supportsByX, i) {
+  const own = X(supportsByX[i][0]);
+  const others = supportsByX.filter((_, j) => j !== i).map(([x]) => X(x));
+  const left = others.filter((o) => o <= own);
+  const right = others.filter((o) => o >= own);
+  return [left.length ? (Math.max(...left) + own) / 2 : -Infinity, right.length ? (Math.min(...right) + own) / 2 : Infinity];
+}
+
 // Name der Lagermarke dort, wo keine Linie ihn kreuzt (BS2-8): rechts neben dem Dreieck, links daneben, mittig darunter,
 // über der Achse; sonst die Stelle mit den wenigsten Linien. tryPlace: wie im Diagramm (Text nie auf Text).
-function placeSupportName(X, x, name, base, k, tryPlace) {
+// lo, hi: Mitte zum Nachbarlager links bzw. rechts (BeamSmith G-A6): Seitlich steht der Name nur, wenn er ganz vor
+// dieser Mitte endet – bei eng stehenden Lagern stand „A“ sonst rechts neben A schon beim Dreieck von B und las sich
+// „B A“. Dann steht er mittig unter, über oder eine Zeile tiefer unter seiner eigenen Marke.
+function placeSupportName(X, x, name, base, k, tryPlace, lo = -Infinity, hi = Infinity) {
   const px = X(x);
   const y = base + 12 * k;
+  const width = labelWidth(name, 11 * k) + 4;
+  const fits = (c) => (c.anchor === 'start' ? c.x + width <= hi : c.anchor === 'end' ? c.x - width >= lo : true);
   const candidates = [
     { x: px + 8 * k, y, anchor: 'start' }, { x: px - 8 * k, y, anchor: 'end' }, { x: px, y: base + 21 * k },
     { x: px + 6 * k, y: base - 5 * k, anchor: 'start' }, { x: px - 6 * k, y: base - 5 * k, anchor: 'end' },
-  ];
-  return tryPlace(name, candidates, { size: 10.5 * k, weight: 700, color: '#52606d', fewest: true });
+  ].filter(fits);
+  if (candidates.length < 5) candidates.push({ x: px, y: base - 5 * k }, { x: px, y: base + 31 * k });
+  // (11 statt früher 10.5: am Handy sonst knapp unter 11 px)
+  return tryPlace(name, candidates, { size: 11 * k, weight: 700, color: '#52606d', fewest: true });
 }
 
 // Liang–Barsky: schneidet die Strecke das Rechteck {left, right, top, bottom}?
@@ -220,8 +301,11 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // berührt; sonst die erste ohne Textüberdeckung (eine Linie durch Text mit weissem Rand bleibt
   // lesbar); sonst bleibt sie weg. Text auf Text gibt es nie.
   const placed = [];
-  const lines = [];
-  for (let i = 1; i < pts.length; i++) lines.push([X(pts[i - 1][0]), Yv(pts[i - 1][1]), X(pts[i][0]), Yv(pts[i][1])]);
+  const curve = [];
+  const lines = []; // Achse und Bezugsstriche
+  let lastPlaced = null; // zuletzt gesetzte Beschriftung (Stelle und Fläche), für den Bezugsstrich
+  const eventX = forces.events.map((e) => X(e.x));
+  for (let i = 1; i < pts.length; i++) curve.push([X(pts[i - 1][0]), Yv(pts[i - 1][1]), X(pts[i][0]), Yv(pts[i][1])]);
   lines.push([X(forces.xmin), base, X(forces.xmax), base]);
   const boxOf = (x, y, content, anchor, size) => {
     const width = labelWidth(content, size) + 4;
@@ -230,26 +314,38 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   };
   const gap = 3 * k;
   const hitsText = (b) => placed.some((p) => b.left < p.right + gap && b.right > p.left - gap && b.top < p.bottom + gap && b.bottom > p.top - gap);
-  const lineHits = (b) => lines.filter(([x1, y1, x2, y2]) => segmentHitsRect(x1, y1, x2, y2, b)).length;
+  const lineHits = lineHitCounter(curve, lines);
   const inside = (b) => b.top >= 1 && b.bottom <= height - 1 && b.left >= 1 && b.right <= layout.width - 1;
+  // Waagrecht ins Bild schieben: Ein Wert am Trägerende (zwei Lager eng am Ende) ragte sonst über den Rand und verlor
+  // am Handy Minus oder Ziffern (Abnahme BT-1: «150.25» statt «−4150.25»); senkrecht entscheidet weiter inside()
+  const fitX = (c, content, size) => {
+    const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
+    const dx = b.left < 1 ? 1 - b.left : b.right > layout.width - 1 ? layout.width - 1 - b.right : 0;
+    return dx ? { ...c, x: c.x + dx } : c;
+  };
   // style.paper: Fläche in Papierfarbe dahinter, und ohne Stelle frei von Linien die mit den wenigsten Linien
+  // style.strict: nur eine Stelle ohne Text und ohne Linie, sonst false; style.fit: waagrecht ins Bild schieben (fitX)
   const tryPlace = (content, candidates, style) => {
     const size = style.size || 12;
     const take = (c, b) => {
       const anchor = c.anchor || 'middle';
+      lastPlaced = { c, b };
       placed.push({ ...b, x: c.x, text: content });
       if (style.paper) parts.push(paper(c.x, c.y, content, anchor, size));
       parts.push(text(c.x, c.y, content, { ...style, anchor, halo }));
       return true;
     };
-    for (const c of candidates) {
+    for (const c0 of candidates) {
+      const c = style.fit ? fitX(c0, content, size) : c0;
       const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
       if (inside(b) && !hitsText(b) && !lineHits(b)) return take(c, b);
     }
+    if (style.strict) return false;
     // ohne linienfreie Stelle: mit Papierfläche bzw. style.fewest die Stelle mit den wenigsten Linien (eine Zahl liegt
     // so nicht mit dem Minus auf der Linie, BS2-8), sonst die erste ohne Text
     let best = null;
-    for (const c of candidates) {
+    for (const c0 of candidates) {
+      const c = style.fit ? fitX(c0, content, size) : c0;
       const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
       if (!inside(b) || hitsText(b)) continue;
       if (!style.paper && !style.fewest) return take(c, b);
@@ -264,7 +360,7 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Lagermarken auf der Achse; der Name dort, wo kein Sprung der Linie ihn durchschneidet
   const supportMarks = supportsByX.map(([x, name]) => supportMark(X, x, name, base, k));
   for (const mark of supportMarks) parts.push(mark.svg);
-  for (const [x, name] of supportsByX) placeSupportName(X, x, name, base, k, tryPlace);
+  supportsByX.forEach(([x, name], i) => placeSupportName(X, x, name, base, k, tryPlace, ...namesZone(X, supportsByX, i)));
   for (const mark of supportMarks) placed.push(mark.box);
   // Punkte für V = 0 vorab als belegt markieren
   const crossings = kind === 'V' ? forces.zeroCrossings.filter((z) => z.inSegment) : [];
@@ -289,11 +385,45 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
       const side = anchor === 'end' ? -1 : 1;
       const rows = [0, 1, 2].map((n) => ({ x, y: y + n * away, anchor }));
       const sideways = [1, 2].map((n) => ({ x: x + side * n * 14 * k, y: y + away, anchor }));
-      const style = { size: 12 * k, color: colorOf(value), weight: 600, cls: signClass(value), fewest: true };
+      // seitlich nur, wenn die Zahl dabei höchstens rund 20 neben ihrem Punkt steht und über kein weiteres Ereignis
+      // (Lager, Sprung, Knick) reicht als an ihrer Stelle
+      const reach = (c) => {
+        const b = boxOf(c.x, c.y, content, anchor, 12 * k);
+        return eventX.filter((ex) => Math.abs(ex - x) > 5 * k && ex > Math.min(x, b.left) + 2 && ex < Math.max(x, b.right) - 2).length;
+      };
+      const near = (c) => Math.abs(c.x - x) + (anchor === 'middle' ? 0 : 4 * k) <= 20.5 && reach(c) <= reach(rows[0]);
+      const style = { size: 12 * k, color: colorOf(value), weight: 600, cls: signClass(value), fewest: true, fit: true };
       const must = extremes.some((v) => Math.abs(v - value) < 1e-9);
-      if (!tryPlace(content, [...rows, ...sideways], style) && must) {
-        placed.push({ ...boxOf(x, y, content, anchor, 12 * k), x, text: content });
-        parts.push(text(x, y, content, { ...style, anchor, halo }));
+      if (tryPlace(content, [...rows, ...sideways.filter(near)], style)) continue;
+      // Kein Wert fällt weg (am Handy fehlte bei engen Sprüngen der zweite Wert), und keiner steht seitlich weit weg
+      // oder jenseits des nächsten Lagers oder Sprungs – dort läse man ihn der falschen Stelle zu. Ohne Platz an der
+      // Linie steht er an seiner Stelle x eine oder mehrere Zeilen weiter weg (die nächste freie zuerst, auch in der
+      // Fläche oder gegenüber der Achse) und bekommt einen feinen Bezugsstrich zu seinem Punkt.
+      // zuerst wie bisher in der Fläche zwischen Linie und Achse (wenn sie dort hoch genug ist), sonst bei einem
+      // kleinen Wert gleich gegenüber an der Achse
+      const inArea = Math.abs(Yv(value) - base) > 24 * k;
+      const first = { x, y: inArea ? y - (y > base ? 21 : -21) * k : y > base ? base - 6 * k : base + 15 * k, anchor };
+      if (tryPlace(content, [first], { ...style, strict: true })) continue;
+      const step = 6.5 * k;
+      const stack = [];
+      for (let n = 1; n * step < frame.height; n++) stack.push({ x, y: y + n * step, anchor }, { x, y: y - n * step, anchor });
+      if (tryPlace(content, stack, style)) {
+        const { c, b } = lastPlaced;
+        const px = anchor === 'middle' ? x : x - side * 4 * k;
+        const py = Yv(value);
+        // vom Punkt zur nächsten Kante der Zahl (Ober- oder Unterkante, etwas eingerückt)
+        const ty = b.top > py ? b.top : b.bottom < py ? b.bottom : null;
+        if (ty !== null && Math.abs(ty - py) > 4 * k) {
+          const tx = anchor === 'middle' ? c.x : c.x + side * Math.min(9 * k, (b.right - b.left) / 2);
+          parts.push(`<line class="dg-lead ${value >= 0 ? 'dg-pos' : 'dg-neg'}" x1="${r(px)}" y1="${r(py)}" x2="${r(tx)}" y2="${r(ty)}" stroke="${colorOf(value)}" stroke-width="${r(0.9 * k)}" stroke-dasharray="${r(2 * k)} ${r(2.5 * k)}"/>`);
+          lines.push([px, py, tx, ty]);
+        }
+        continue;
+      }
+      if (must) {
+        const c = fitX({ x, y, anchor }, content, 12 * k);
+        placed.push({ ...boxOf(c.x, y, content, anchor, 12 * k), x: c.x, text: content });
+        parts.push(text(c.x, y, content, { ...style, anchor, halo }));
       }
     }
   };
@@ -403,7 +533,11 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
 export function renderDeflection(data, layout, supportsByX, eventXs = [], decimals = 1, options = {}) {
   const { X } = layout;
   const k = scaleOf(options);
-  const frame = frameOf(k);
+  // E·I mit schmalem Leerzeichen als Tausendertrennung wie überall (BS2-16: nicht „17'556“ neben „8 360“)
+  const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${grouped(data.EI)} kNm²`;
+  const subRoom = frameOf(k).subRoom;
+  const subLines = subtitleLines(subtitle, subRoom, layout.width - 16 * k);
+  const frame = frameOf(k, subLines.length);
   const { base, amp, height } = frame;
   const halo = 3 * k;
   const pts = data.line.points.map(([x, w]) => [x, w * 1000]); // mm
@@ -411,12 +545,12 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   const Yv = (w) => base + (w / maxAbs) * amp;
   const kind = 'W';
   const title = t('Biegelinie w [mm]');
-  // E·I mit schmalem Leerzeichen als Tausendertrennung wie überall (BS2-16: nicht „17'556“ neben „8 360“)
-  const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${grouped(data.EI)} kNm²`;
+  const subY = (i) => 32 * k + i * subRoom * SUB_LINE;
+  const widest = subLines.reduce((a, b) => (labelWidth(b, subRoom) > labelWidth(a, subRoom) ? b : a));
   const parts = [];
   parts.push(text(8 * k, 16 * k, title, { anchor: 'start', size: 13 * k, weight: 700, halo }));
-  parts.push(text(8 * k, 32 * k, subtitle, { anchor: 'start', size: frame.subSize, color: '#64748b', cls: 'dg-sub', halo }));
-  for (const x of eventXs) parts.push(helpLine(X(x), frame, subtitle));
+  subLines.forEach((line, i) => parts.push(text(8 * k, subY(i), line, { anchor: 'start', size: frame.subSize, color: '#64748b', cls: 'dg-sub', halo })));
+  for (const x of eventXs) parts.push(helpLine(X(x), frame, widest));
   parts.push(hatchDefs(kind, base, amp), fillPolygons(pts, X, Yv, kind));
   const linePath = pts.map(([x, w], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(w))}`).join(' ');
   parts.push(`<path d="${linePath}" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round"/>`);
@@ -428,15 +562,14 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const left = anchor === 'end' ? x - width : anchor === 'start' ? x : x - width / 2;
     return { left, right: left + width, top: y - size * 0.86, bottom: y + size * 0.32 }; // mit Unterlängen und weissem Rand
   };
-  placed.push(boxOf(8 * k, 16 * k, title, 'start', 13 * k), boxOf(8 * k, 32 * k, subtitle, 'start', frame.subRoom));
+  placed.push(boxOf(8 * k, 16 * k, title, 'start', 13 * k), ...subLines.map((line, i) => boxOf(8 * k, subY(i), line, 'start', subRoom)));
   const gap = 3 * k;
   const free = (b) => b.top >= 1 && b.bottom <= height - 1 && b.left >= 1 && b.right <= layout.width - 1
     && !placed.some((p) => b.left < p.right + gap && b.right > p.left - gap && b.top < p.bottom + gap && b.bottom > p.top - gap);
   // Linienzug und Achse: Beschriftungen kreuzen sie möglichst nicht (SC2-8: „w Kragarm“ lag auf der Kurve)
-  const lines = [];
-  for (let i = 1; i < pts.length; i++) lines.push([X(pts[i - 1][0]), Yv(pts[i - 1][1]), X(pts[i][0]), Yv(pts[i][1])]);
-  lines.push([X(pts[0][0]), base, X(pts[pts.length - 1][0]), base]);
-  const lineHits = (b) => lines.filter(([x1, y1, x2, y2]) => segmentHitsRect(x1, y1, x2, y2, b)).length;
+  const curve = [];
+  for (let i = 1; i < pts.length; i++) curve.push([X(pts[i - 1][0]), Yv(pts[i - 1][1]), X(pts[i][0]), Yv(pts[i][1])]);
+  const lineHits = lineHitCounter(curve, [[X(pts[0][0]), base, X(pts[pts.length - 1][0]), base]]);
   // erste Stelle ohne Text und ohne Linie, sonst die ohne Text mit den wenigsten Linien
   const tryPlace = (content, candidates, style) => {
     const size = style.size || 12;
@@ -455,10 +588,15 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   };
   const supportMarks = supportsByX.map(([x, name]) => supportMark(X, x, name, base, k));
   for (const mark of supportMarks) parts.push(mark.svg);
-  for (const [x, name] of supportsByX) placeSupportName(X, x, name, base, k, tryPlace);
+  supportsByX.forEach(([x, name], i) => placeSupportName(X, x, name, base, k, tryPlace, ...namesZone(X, supportsByX, i)));
   for (const mark of supportMarks) placed.push(mark.box);
   // Massgebende Werte wie Mmax: Marke auf der Linie, Wert mit Grenzwert, über bzw. unter der Linie
   const marks = data.checks.length ? data.checks : [{ what: 'Feld', w: data.line.max.w, x: data.line.max.x, up: false, allowed: null }];
+  // Zwei Kragarme (Abnahme AZ-4): Jeder Wert nennt seine Seite und steht auf ihrer Hälfte (Mitte des Texts auf der Seite
+  // der Mitte zwischen beiden Marken). Am Handy mit Schrift-Zoom ist der Text fast so breit wie das Bild: dort steht er
+  // bündig am eigenen Bildrand statt vom anderen Kragarm her über die Mitte.
+  const arms = marks.filter((c) => /^Kragarm/.test(c.what) && c.w > 1e-7);
+  const between = arms.length > 1 ? (X(arms[0].x) + X(arms[1].x)) / 2 : null;
   for (const c of marks) {
     if (!(c.w > 1e-7)) continue;
     const w = (c.up ? -c.w : c.w) * 1000;
@@ -468,9 +606,11 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const sign = w >= 0 ? 'pos' : 'neg';
     parts.push(`<circle cx="${r(x)}" cy="${r(y)}" r="${r(3.5 * k)}" class="dg-mark dg-${sign}" fill="${w >= 0 ? POS_LINE : NEG_LINE}" stroke="#ffffff" stroke-width="1.5"/>`);
     // „Feld“, „Feld A–B“ (Durchlaufträger) bzw. „Kragarm links/rechts“ (what bleibt deutsch, beam-check.js)
-    const name = /^Kragarm/.test(c.what) ? t('w Kragarm') : 'w';
+    const side = between === null ? null : c.what === 'Kragarm links' ? 'links' : c.what === 'Kragarm rechts' ? 'rechts' : null;
+    const name = side === 'links' ? t('w Kragarm links') : side === 'rechts' ? t('w Kragarm rechts') : /^Kragarm/.test(c.what) ? t('w Kragarm') : 'w';
     const limit = Number.isFinite(c.allowed) ? ` ${bad ? '>' : '≤'} ${label(c.allowed * 1000, decimals)}` : '';
-    const content = `${name} = ${label(w, decimals)}${limit} mm`;
+    // mit Grenzwert zählt der Betrag: nach oben „|w Kragarm| = 22.34 > 10.00 mm“ statt „−22.34 > 10.00“ (Prüfrunde 12.12.)
+    const content = limit && w < 0 ? `|${name}| = ${label(-w, decimals)}${limit} mm` : `${name} = ${label(w, decimals)}${limit} mm`;
     const ty = w >= 0 ? y + 17 * k : y - 8 * k;
     const away = (w >= 0 ? 13 : -13) * k;
     const size = 12 * k;
@@ -481,10 +621,22 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     // aussen an der Linie (nicht in der Fläche), auch weiter weg; seitlich weiter, wo der Untertitel steht
     const outside = [ty, ty + away, ty + 2 * away];
     const candidates = [];
-    for (const row of outside) candidates.push({ x, y: row }, { x: x + dx, y: row, anchor: 'start' }, { x: x - dx, y: row, anchor: 'end' });
+    // zwei Kragarme: dazu bündig am eigenen Bildrand, auf beiden Seiten der Linie
+    const edge = side === 'links' ? { x: 2, anchor: 'start' } : side === 'rechts' ? { x: layout.width - 2, anchor: 'end' } : null;
+    for (const row of outside) {
+      candidates.push({ x, y: row }, { x: x + dx, y: row, anchor: 'start' }, { x: x - dx, y: row, anchor: 'end' });
+      if (edge) candidates.push({ ...edge, y: row });
+    }
     for (const n of [1, 2, 3]) candidates.push({ x: x + dx + n * 30 * k, y: ty + away, anchor: 'start' }, { x: x - dx - n * 30 * k, y: ty + away, anchor: 'end' });
     candidates.push({ x: x + dx, y: other, anchor: 'start' }, { x, y: other }, { x: x - dx, y: other, anchor: 'end' });
-    tryPlace(content, candidates, style);
+    if (edge) for (const row of [other, other - away, other - 2 * away]) candidates.push({ ...edge, y: row });
+    // auf der eigenen Seite zuerst; die übrigen Stellen bleiben als Rückfall, damit kein Wert wegfällt
+    const mid = (cand) => { const b = boxOf(cand.x, cand.y, content, cand.anchor || 'middle', size); return (b.left + b.right) / 2; };
+    const own = (cand) => (side === 'links' ? mid(cand) <= between : mid(cand) >= between);
+    const done = tryPlace(content, side ? [...candidates.filter(own), ...candidates.filter((cand) => !own(cand))] : candidates, style);
+    // sonst weiter weg am eigenen Bildrand, auf der anderen Seite der Linie (die längeren Texte mit Seite fanden sonst
+    // neben dem Untertitel und dem Wert des anderen Kragarms keinen Platz mehr)
+    if (!done && edge) tryPlace(content, [3, 4, 5, 6, 7, 8].map((n) => ({ ...edge, y: other - n * away })), style);
   }
   return `<svg class="diagram dg-${kind}${k > 1 ? ' dg-scaled' : ''}" viewBox="0 0 ${layout.width} ${r(height + CURSOR_BAND)}" data-band="${CURSOR_BAND}" data-kind="${kind}" data-base="${r(base)}" data-max="${maxAbs}" data-amp="${r(amp)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(title)}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${parts.join('')}</svg>`;
 }

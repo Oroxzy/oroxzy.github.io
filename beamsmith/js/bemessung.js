@@ -606,9 +606,9 @@ export function columnYieldStrength(p, gradeFilter = '') {
 // Stützennachweis eines Profils der Bibliothek, gerechnet wie in StatiCulator Web (shared/column-check.js): Knicklänge
 // lcrMM in mm, eine Zahl für beide Achsen oder { y, z } (um die schwache Achse z anders gehalten), massgebend der
 // kleinere Widerstand (bei Gleichstand y). options: gradeFilter (f_y, wenn das Profil keine eigene Güte hat),
-// exposureFactor (η_w, Holz), table (k_c wie aus der HBT-Tabelle).
-//   Stahl: λ_K = L_K / i, λ̄_K = λ_K / λ_E · √(A_eff / A), χ_K auf drei Stellen, N_K,Rd = χ_K · A_eff · f_y / γ_M1 (cm, kN)
-//   Holz:  λ_rel = λ / λ_0, k_c auf drei Stellen, N_K,Rd = k_c · f_c,0,d · η_w · A
+// exposureFactor (η_w, Holz), table (Tabellenzeile HBT zur Erklärung; gerechnet wird mit dem genauen k_c).
+//   Stahl: λ_K = L_K / i, λ̄_K = λ_K / λ_E · √(A_eff / A), χ_K genau (gezeigt auf drei Stellen), N_K,Rd = χ_K · A_eff · f_y / γ_M1 (cm, kN)
+//   Holz:  λ_rel = λ / λ_0, k_c genau (gezeigt auf drei Stellen), N_K,Rd = k_c · f_c,0,d · η_w · A (Entscheid G-A2/G-R2)
 // Liefert null (Profil fällt aus der Liste) oder { profile, y, z, gov, axis, nrd, eta, ok, shared, … } mit den
 // Achswerten von column-check.js (dazu nrd = nRd, reduction = χ_K bzw. k_c, ncr = ideale Euler-Knicklast zur
 // Information); { dropped: 'unsupported', reason } bei Querschnitten, die die App nicht nachweist (Rundrohr der

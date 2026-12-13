@@ -318,9 +318,13 @@ const texInt = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '\\
 
 // Tabellenformel (Einfeldträger ohne Kragarm): Einzellast an beliebiger Stelle, Gleichlast über die ganze
 // Länge. x ab dem linken Lager, w nach unten positiv, Ergebnis in m. Sonst null (dann nur numerisch).
-export function tableDeflection(part, x, forces, supportsX, EI, decimals) {
+// Genau zwei Lager an den Trägerenden und keine Einspannung (clamped): Mit einem Lager (Kragarm) war s2 undefiniert,
+// der Vergleich NaN > 1e-6 falsch – beim Kragarm mit Gleichlast kam an einer Stelle die Einfeldträger-Formel
+// (Prüfrunde 12.12.).
+export function tableDeflection(part, x, forces, supportsX, EI, decimals, clamped = false) {
   const xmin = forces.xmin;
   const L = forces.xmax - xmin;
+  if (clamped || supportsX.length !== 2) return null;
   const [s1, s2] = [...supportsX].sort((a, b) => a - b);
   if (Math.abs(s1 - xmin) > 1e-6 || Math.abs(s2 - forces.xmax) > 1e-6 || !(L > 0)) return null;
   const xi = x - xmin;
@@ -401,7 +405,7 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
         ? tr`Horizontallast ${fixed(item.value, decimals)} kN bei x = ${len(item.x)} m`
         : tr`Einzellast ${fixed(item.value, decimals)} kN bei x = ${len(item.x)} m`;
     const share = Math.round((Math.abs(p.w) / biggest) * 100);
-    const formula = tableDeflection(p, x, forces, supportsX, EI, decimals);
+    const formula = tableDeflection(p, x, forces, supportsX, EI, decimals, last.result.reactions.some((r) => r.type === 'einspannung'));
     // Formel nur zeigen, wenn sie die numerische Rechnung bestätigt (Sicherheitsnetz)
     const fits = formula && Math.abs(formula.value * 1000 - p.w) <= Math.max(0.01, Math.abs(p.w) * 0.005);
     if (!fits) anyNumeric.value = true;

@@ -33,7 +33,7 @@ const f = (value, digits = 3) => (Number.isFinite(value) ? value.toFixed(digits)
 function ownBucklingTests() {
   const checks = [];
   // Klasse 4, I-Profil: IPE 600 S460, Steg c = h − 2 t_f − 2 r = 514 mm, c/t = 42.8 > 42 ε = 30.0 (EN 1993-1-5)
-  // (Rechnung wie in StatiCulator Web, shared/column-check.js: in cm, χ_K auf drei Stellen wie von Hand)
+  // (Rechnung wie in StatiCulator Web, shared/column-check.js: in cm, χ_K genau, gezeigt auf drei Stellen – G-A2/G-R2)
   const ipe = find('IPE 600', 'S460');
   const z = columnCheck(ipe, 1, 4000, { gradeFilter: 'S460' }).z;
   const eps = Math.sqrt(235 / 460);
@@ -43,9 +43,9 @@ function ownBucklingTests() {
   const Aeff = ipe.A - (1 - rho) * c * 12; // mm²
   const lam = (400 / (ipe.iz / 10)) / (Math.PI * Math.sqrt(210000 / 460)) * Math.sqrt(Aeff / ipe.A);
   const phi = 0.5 * (1 + 0.34 * (lam - 0.2) + lam * lam);
-  const chi = Math.round(1000 / (phi + Math.sqrt(phi * phi - lam * lam))) / 1000;
+  const chi = 1 / (phi + Math.sqrt(phi * phi - lam * lam));
   const nHand = (chi * Aeff * 460) / 1.05 / 1000;
-  checks.push({ ok: z.cls === 4 && near(z.Aeff, Aeff / 100) && near(z.lambdaRel, lam) && z.curve === 'b' && z.chi === chi && near(z.nrd, nHand), text: `IPE 600 S460 um z, L_K = 4 m (Klasse 4): λ̄_p = ${f(lp)}, ρ = ${f(rho)}, A_eff = ${f(Aeff / 100, 2)} cm², λ̄_K = λ_K/λ_E · √(A_eff/A) = ${f(lam)}, χ_K = ${chi}, N_K,Rd = χ · A_eff · f_y / γ_M1 = ${f(nHand, 1)} kN (von Hand gleich)` });
+  checks.push({ ok: z.cls === 4 && near(z.Aeff, Aeff / 100) && near(z.lambdaRel, lam) && z.curve === 'b' && near(z.chi, chi, 1e-12) && near(z.nrd, nHand), text: `IPE 600 S460 um z, L_K = 4 m (Klasse 4): λ̄_p = ${f(lp)}, ρ = ${f(rho)}, A_eff = ${f(Aeff / 100, 2)} cm², λ̄_K = λ_K/λ_E · √(A_eff/A) = ${f(lam)}, χ_K = ${f(chi, 4)}, N_K,Rd = χ · A_eff · f_y / γ_M1 = ${f(nHand, 1)} kN (von Hand gleich)` });
   // Klasse 4, Hohlprofil: RRK 200×5 S460, vier Wände c = 200 − 3 t = 185 mm
   const rrk = find('RRK 200x5');
   const k = columnCheck(rrk, 1, 3000, { gradeFilter: 'S460' }).y;
@@ -53,7 +53,7 @@ function ownBucklingTests() {
   const rhor = (lpr - 0.22) / (lpr * lpr);
   const AeffR = rrk.A - 4 * (1 - rhor) * 185 * 5;
   checks.push({ ok: k.cls === 4 && near(k.Aeff, AeffR / 100) && k.curve === 'c' && near(k.nrd, (k.chi * (AeffR / 100) * 46) / 1.05) && k.nrd < (k.chi * rrk.A * 460) / 1.05 / 1000, text: `RRK 200×5 S460 (Klasse 4): A_eff = A − 4 (1 − ρ) c t = ${f(AeffR / 100, 2)} cm² von ${f(rrk.A / 100, 2)} cm², Kurve c, N_K,Rd (3 m) = ${f(k.nrd, 1)} kN` });
-  // Klasse 1–3: volle Fläche; bis auf das Runden von χ_K gleich wie shared/steel-buckling.js ohne Profiltabelle
+  // Klasse 1–3: volle Fläche; gleich wie shared/steel-buckling.js ohne Profiltabelle (χ_K seit G-A2/G-R2 ungerundet)
   const heb = find('HEB 200', 'S235');
   const hz = columnCheck(heb, 1, 3000, { gradeFilter: 'S235' }).z;
   const ref = bucklingResistance('HEB 200', { grade: 'S235', axis: 'z', Lk: 3 });
@@ -97,8 +97,8 @@ function dataTests() {
   checks.push({ ok: own.length === 1158 && differ.length === 0, text: `${own.length} Profile IPE … RRK, ROR: alle Werte gleich wie die eigene Rechnung (profileRecord)${differ.length ? ` – abweichend: ${differ.slice(0, 3).map((p) => p.n).join(', ')}` : ''}` });
   const ipe300 = PROFILES.find((p) => p.n === 'IPE 300');
   const hem160 = PROFILES.find((p) => p.n === 'HEM 160');
-  checks.push({ ok: ipe300 && JSON.stringify(ipe300.s) === '["S235","S355","S460"]' && ipe300.A === 5381.2 && ipe300.Iy === 83561000 && hem160.tw === 14 && PROFILES.find((p) => p.n === 'HEA 800').r === 30 && PROFILES.find((p) => p.n === 'IPE 750x134').r === 17,
-    text: `IPE 300: Güten ${ipe300 && ipe300.s.join('/')}, A = ${ipe300 && ipe300.A} mm², I_y = ${ipe300 && ipe300.Iy} mm⁴ (selbst gerechnet); korrigierte Abmessungen: HEM 160 t_w = ${hem160.tw} mm, HE 800 r = 30 mm, IPE 750x134 r = 17 mm` });
+  checks.push({ ok: ipe300 && JSON.stringify(ipe300.s) === '["S235","S355","S460"]' && ipe300.A === 5381.201653 && ipe300.Iy === 83561091.86 && hem160.tw === 14 && PROFILES.find((p) => p.n === 'HEA 800').r === 30 && PROFILES.find((p) => p.n === 'IPE 750x134').r === 17,
+    text: `IPE 300: Güten ${ipe300 && ipe300.s.join('/')}, A = ${ipe300 && ipe300.A} mm², I_y = ${ipe300 && ipe300.Iy} mm⁴ (selbst gerechnet, 10 geltende Ziffern, gerundet wird erst in der Anzeige – G-A15); korrigierte Abmessungen: HEM 160 t_w = ${hem160.tw} mm, HE 800 r = 30 mm, IPE 750x134 r = 17 mm` });
   const timber = timberProfiles();
   const solid = timber.filter((p) => p.family === 'Vollholz Rechteck');
   const glulam = timber.filter((p) => p.family === 'Brettschichtholz Rechteck');
@@ -266,7 +266,8 @@ function beamTimberTests() {
   return { title: 'Trägernachweis Holz', source: 'wie im Unterricht und in StatiCulator Web: SIA 265 (ohne k_h)', checks };
 }
 
-// Eigengewicht: M_d mit g_k, E, I und A des Profils neu gerechnet (Einfeldträger: (q + g_k) · L² / 8)
+// Eigengewicht: M_d mit g_k, E, I und A des Profils neu gerechnet; bei γ_F = 1 zählt g_k mit γ_G = 1.35
+// (Einfeldträger: (q + 1.35 · g_k) · L² / 8, Prüfrunde 12.12.; vorher (q + g_k) · L² / 8)
 function selfWeightTests() {
   const checks = [];
   const tables = { library: lib() };
@@ -276,9 +277,9 @@ function selfWeightTests() {
   d.beam.profile = 'IPE 300|S235';
   const out = renderDesignHtml(d, last, { tables, model: span6 });
   const g = selfWeight(find('IPE 300', 'S235'));
-  const expected = ((10 + g) * 36) / 8;
+  const expected = ((10 + 1.35 * g) * 36) / 8;
   const source = [...out.steps.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]).join(' ');
-  checks.push({ ok: source.includes(`M_d = |M|_{\\max} = \\underline{\\underline{${expected.toFixed(2)}\\,\\text{kNm}}}`) && out.steps.includes('Eigengewicht IPE 300: g<sub>k</sub> = 0.414 kN/m'), text: `Einfeldträger 6 m, q = 10 kN/m, IPE 300 mit g_k = ${f(g, 4)} kN/m: M_d = (10 + g_k) · 6² / 8 = ${f(expected, 2)} kNm, Eigengewicht als Angabe in Schritt 1` });
+  checks.push({ ok: source.includes(`M_d = |M|_{\\max} = \\underline{\\underline{${expected.toFixed(2)}\\,\\text{kNm}}}`) && out.steps.includes('Eigengewicht IPE 300: g<sub>k</sub> = 0.414 kN/m'), text: `Einfeldträger 6 m, q = 10 kN/m, IPE 300 mit g_k = ${f(g, 4)} kN/m: M_d = (10 + 1.35 · g_k) · 6² / 8 = ${f(expected, 2)} kNm, Eigengewicht als Angabe in Schritt 1` });
   const withOld = solve({ ...span6, beam: { ...span6.beam, selfWeight: true, g: 1 } }).core.maxMoment;
   checks.push({ ok: near(withOld, (11 * 36) / 8) && near(solve({ ...span6, beam: { ...span6.beam, selfWeight: false, g: 1 } }).core.maxMoment, 45), text: `Eigengewicht eines früher übernommenen Profils (g = 1 kN/m): ohne Haken zählt M ohne g (${f(45)} statt ${f(withOld)} kNm)` });
   const old = { ...span6, beam: { ...span6.beam, selfWeight: true, g: 1 } };
@@ -425,17 +426,17 @@ function columnSteelTests() {
   const veryThick = { ...thick, tf: 110 };
   checks.push({ ok: sharedCurve(thick, 'y') === 'b' && sharedCurve(thick, 'z') === 'c' && sharedCurve(veryThick, 'y') === 'd' && sharedCurve(veryThick, 'z') === 'd', text: '(h − t_f)/b > 1.2 mit t_f > 40 mm: y b, z c; t_f > 100 mm: d' });
   // Handrechnung HEB 200 S235, L = 3 m, Fall 2 (β = 1), wie im Unterricht in cm: λ_K = L_K / i_z, λ̄_K = λ_K / λ_E,
-  // Kurve c, χ_K auf drei Stellen, N_K,Rd = χ_K · A · f_y / γ_M1
+  // Kurve c, χ_K genau (gezeigt auf drei Stellen, G-A2/G-R2), N_K,Rd = χ_K · A · f_y / γ_M1
   const p = find('HEB 200', 'S235');
   const L = 3000;
   const z = columnCheck(p, 1, L, { gradeFilter: 'S235' }).z;
   const iz = p.iz / 10;
   const lam = (300 / iz) / (Math.PI * Math.sqrt(210000 / 235));
   const phi = 0.5 * (1 + 0.49 * (lam - 0.2) + lam * lam);
-  const chi = Math.round(1000 / (phi + Math.sqrt(phi * phi - lam * lam))) / 1000;
+  const chi = 1 / (phi + Math.sqrt(phi * phi - lam * lam));
   const nb = (chi * (p.A / 100) * 23.5) / 1.05;
   const Ncr = (Math.PI ** 2 * 210000 * p.Iz) / L ** 2 / 1000;
-  checks.push({ ok: near(z.ncr, Ncr, 1e-4) && near(z.i, iz) && near(z.lambdaRel, lam) && z.curve === 'c' && z.chi === chi && near(z.nrd, nb), text: `HEB 200 S235 um z, L_K = 3 m: λ_K = 300 / ${f(iz, 2)} = ${f(300 / iz, 1)}, λ̄_K = ${f(lam)}, Kurve c, χ_K = ${chi}, N_K,Rd = ${chi} · ${f(p.A / 100, 2)} · 23.5 / 1.05 = ${f(nb, 1)} kN (N_cr = ${f(Ncr, 0)} kN)` });
+  checks.push({ ok: near(z.ncr, Ncr, 1e-4) && near(z.i, iz) && near(z.lambdaRel, lam) && z.curve === 'c' && near(z.chi, chi, 1e-12) && near(z.nrd, nb), text: `HEB 200 S235 um z, L_K = 3 m: λ_K = 300 / ${f(iz, 2)} = ${f(300 / iz, 1)}, λ̄_K = ${f(lam)}, Kurve c, χ_K = ${f(chi, 4)}, N_K,Rd = ${f(chi, 4)} · ${f(p.A / 100, 2)} · 23.5 / 1.05 = ${f(nb, 1)} kN (N_cr = ${f(Ncr, 0)} kN)` });
   const full = columnCheck(p, 500, L, { gradeFilter: 'S235' });
   checks.push({ ok: full.axis === 'z' && near(full.z.nrd, nb) && near(full.eta, 500 / full.nrd), text: `N_K,Rd,z = ${f(full.z.nrd, 1)} kN aus der Formel (keine Tabelle), massgebend ${full.axis}, η = ${f(full.eta * 100, 2)} %` });
   checks.push({ ok: steelReduction(0.15, CURVE_ALPHA.a) === 1 && steelReduction(0, 0.34) === 1, text: 'χ = 1 bei kleiner Schlankheit' });
@@ -451,26 +452,27 @@ function columnSteelTests() {
   const d = D - 10;
   const At = (Math.PI * (D * D - d * d)) / 4;
   const rt = columnCheck(tube, 300, 3000, { gradeFilter: 'S355' });
-  checks.push({ ok: tube && !find('ROR 168x5') && near(tube.A, Number(At.toPrecision(5))) && near(tube.h, 168.3) && rt.y.curve === 'c' && rt.y.alpha === 0.49 && near(rt.y.nrd, rt.z.nrd),
+  checks.push({ ok: tube && !find('ROR 168x5') && near(tube.A, At, 1e-9) && near(tube.h, 168.3) && rt.y.curve === 'c' && rt.y.alpha === 0.49 && near(rt.y.nrd, rt.z.nrd),
     text: `ROR 168.3x5 (Hirnböck „168x5“, D nach EN 10220): A = π (D² − d²)/4 = ${f(At, 1)} mm², Kurve c (α = 0.49), N_K,Rd (3 m, S355) = ${rt && f(rt.nrd, 1)} kN um y und z gleich` });
   return { title: 'Stützennachweis Stahl', source: 'gleich wie StatiCulator Web (shared/column-check.js), SIA 263 Figur 7 (shared/steel-buckling.js)', checks };
 }
 
 function columnTimberTests() {
   const checks = [];
-  // C24 120 x 120, L = 3 m, Fall 2: λ = 3000 / (120/√12), λ_rel = λ / 57, β_c = 0.2, f_c,0,d = 12.4; k_c auf drei Stellen
+  // C24 120 x 120, L = 3 m, Fall 2: λ = 3000 / (120/√12), λ_rel = λ / 57, β_c = 0.2, f_c,0,d = 12.4; k_c genau (G-A2/G-R2)
   const p = find('120 x 120', 'C24');
   const i = 120 / Math.sqrt(12);
   const lamRel = 3000 / i / 57;
-  const kcOf = (l, beta) => { const k = 0.5 * (1 + beta * (l - 0.3) + l * l); return Math.round(1000 / (k + Math.sqrt(k * k - l * l))) / 1000; };
+  const kcOf = (l, beta) => { const k = 0.5 * (1 + beta * (l - 0.3) + l * l); return 1 / (k + Math.sqrt(k * k - l * l)); };
   const kc = kcOf(lamRel, 0.2);
   const nrd = (kc * 12.4 * 120 * 120) / 1000;
   const r = columnCheck(p, 50, 3000, { exposureFactor: 1, table: false });
-  checks.push({ ok: near(r.nrd, nrd) && near(r.lambdaRel, lamRel) && r.gov.betaC === 0.2 && r.gov.lambda0 === 57 && r.gov.kc === kc, text: `C24 120 x 120, L_K = 3 m, k_c nach Formel: λ_rel = ${f(lamRel)}, k_c = ${kc}, N_K,Rd = ${f(nrd, 2)} kN (Rechnung ${f(r.nrd, 2)})` });
-  // wie aus der HBT-Tabelle (Standard, wie StatiCulator Web): λ_rel 1.316 → Zeile 1.32
+  checks.push({ ok: near(r.nrd, nrd) && near(r.lambdaRel, lamRel) && r.gov.betaC === 0.2 && r.gov.lambda0 === 57 && near(r.gov.kc, kc, 1e-12), text: `C24 120 x 120, L_K = 3 m, k_c nach Formel: λ_rel = ${f(lamRel)}, k_c = ${f(kc, 4)}, N_K,Rd = ${f(nrd, 2)} kN (Rechnung ${f(r.nrd, 2)})` });
+  // Tabellenzeile HBT (Standard, wie StatiCulator Web): λ_rel 1.316 → Zeile 1.32, nur zur Erklärung; gerechnet wird mit
+  // dem genauen k_c (Entscheid G-A2/G-R2)
   const row = Math.round(Math.ceil(Math.round(lamRel * 100) / 100 / 0.02 - 1e-9) * 2) / 100;
   const t = columnCheck(p, 50, 3000, {});
-  checks.push({ ok: t.table && near(t.gov.used, row) && t.gov.kc === kcOf(row, 0.2) && near(t.nrd, (kcOf(row, 0.2) * 12.4 * 14400) / 1000), text: `k_c wie aus der HBT-Tabelle: λ_rel = ${f(lamRel)} → Zeile ${f(row, 2)}, k_c = ${kcOf(row, 0.2)}, N_K,Rd = ${f(t.nrd, 2)} kN` });
+  checks.push({ ok: t.table && near(t.gov.used, row) && near(t.gov.kcRow, kcOf(row, 0.2), 1e-12) && near(t.gov.kc, kc, 1e-12) && near(t.nrd, nrd), text: `Tabellenzeile HBT: λ_rel = ${f(lamRel)} → Zeile ${f(row, 2)} mit k_c ${f(kcOf(row, 0.2))} zur Erklärung; gerechnet mit k_c = ${f(kc, 4)}, N_K,Rd = ${f(t.nrd, 2)} kN wie nach Formel` });
   const wet = columnCheck(p, 50, 3000, { exposureFactor: 0.8, table: false });
   checks.push({ ok: near(wet.nrd, nrd * 0.8), text: `η_w = 0.8: N_K,Rd = ${f(wet.nrd, 2)} kN` });
   // Brettschichtholz: λ_0 = 60, β_c = 0.1, f_c,0,d GL24h 16.0, GL24c 14.3
@@ -479,13 +481,18 @@ function columnTimberTests() {
   const lr = 4000 / iz / 60;
   const kcGl = kcOf(lr, 0.1);
   const g = columnCheck(gl, 100, 4000, { table: false });
-  checks.push({ ok: g.axis === 'z' && near(g.nrd, (kcGl * 16 * 160 * 200) / 1000) && g.gov.betaC === 0.1 && g.gov.lambda0 === 60, text: `GL24h 160 x 200, L_K = 4 m: um z, k_c = ${kcGl}, N_K,Rd = ${f(g.nrd, 2)} kN` });
+  checks.push({ ok: g.axis === 'z' && near(g.nrd, (kcGl * 16 * 160 * 200) / 1000) && g.gov.betaC === 0.1 && g.gov.lambda0 === 60, text: `GL24h 160 x 200, L_K = 4 m: um z, k_c = ${f(kcGl, 4)}, N_K,Rd = ${f(g.nrd, 2)} kN` });
   checks.push({ ok: near(columnCheck(find('160 x 200', 'GL24c'), 100, 4000, { table: false }).nrd, (kcGl * 14.3 * 160 * 200) / 1000), text: 'GL24c: f_c,0,d = 14.3 N/mm²' });
   checks.push({ ok: timberReduction(0.29, 0.2) === 1 && timberReduction(0.3, 0.1) <= 1, text: 'k_c = 1 für λ_rel < 0.3' });
-  // Musterlösung Knicken Holz: C24 120/220, L = 2.70 m, N_d = 135 kN: λ_rel 1.367 → 1.38, k_c = 0.437, N_K,Rd ≈ 144 kN
-  const school = columnCheck(find('120 x 220', 'C24'), 135, 2700, {});
-  checks.push({ ok: near(school.gov.used, 1.38) && school.gov.kc === 0.437 && near(school.nrd, 144, 0.01) && school.ok, text: `C24 120/220, L = 2.70 m: λ_rel → ${f(school.gov.used, 2)}, k_c = ${school.gov.kc}, N_K,Rd = ${f(school.nrd, 1)} kN (Musterlösung 1.38, 0.44, 144 kN)` });
-  return { title: 'Stützennachweis Holz', source: 'gleich wie StatiCulator Web (shared/column-check.js): SIA 265, k_c wie aus der HBT-Tabelle (S. 52) oder nach Formel', checks };
+  // Eigenes Beispiel (frei gewählt), Tabellenzeile (Schritt 0.02) zur Erklärung: C24 100/200, L_K = 2.95 m, N_d = 60 kN.
+  // Von Hand: i_z = 100/√12 = 28.87 mm, λ = 2950 / 28.87 = 102.19, λ_rel = λ/57 = 1.793 → 1.79 (ungerade Hundertstel)
+  // → Tabellenzeile 1.80; k = 0.5 · (1 + 0.2 · (1.80 − 0.3) + 1.80²) = 2.27, k_c = 1 / (2.27 + √(2.27² − 1.80²)) = 0.274.
+  // Gerechnet wird seit G-A2/G-R2 mit dem genauen λ_rel = 1.793: k = 2.2564, k_c = 0.2758;
+  // N_K,Rd = 0.2758 · 12.4 · 20 000 = 68.39 kN ≥ 60 kN (mit der Zeile wären es 67.95 kN)
+  const own = columnCheck(find('100 x 200', 'C24'), 60, 2950, {});
+  checks.push({ ok: own.axis === 'z' && near(own.gov.lambdaRel, 2950 / (100 / Math.sqrt(12)) / 57, 1e-9) && near(own.gov.used, 1.8) && Math.abs(own.gov.kcRow - 0.274) < 0.0005 && Math.abs(own.gov.kc - 0.2758) < 0.00005 && Math.abs(own.nrd - 68.39) < 0.005 && own.ok,
+    text: `C24 100/200, L_K = 2.95 m: λ_rel = ${f(own.gov.lambdaRel, 3)} → Zeile ${f(own.gov.used, 2)} mit k_c ${f(own.gov.kcRow)} zur Erklärung; gerechnet k_c = ${f(own.gov.kc, 4)}, N_K,Rd = ${f(own.nrd, 2)} kN (von Hand Zeile 1.80, 0.274; genau 0.2758, 68.39 kN)` });
+  return { title: 'Stützennachweis Holz', source: 'gleich wie StatiCulator Web (shared/column-check.js): SIA 265, k_c genau nach Formel, Tabellenzeile HBT (S. 52) zur Erklärung', checks };
 }
 
 // ---------- Sortierung und Filter ----------
@@ -508,7 +515,7 @@ function sortTests() {
   const own = columnCheck(find('HEB 200', 'S235'), 810, { y: 4000, z: 2500 }, { gradeFilter: 'S235' });
   const ncrY = (Math.PI ** 2 * 210000 * own.section.Iy * 1e4) / 4000 ** 2 / 1000;
   const ncrZ = (Math.PI ** 2 * 210000 * own.section.Iz * 1e4) / 2500 ** 2 / 1000;
-  checks.push({ ok: own.shared.y.Lk === 4 && own.shared.z.Lk === 2.5 && near(own.y.ncr, ncrY, 1e-9) && near(own.z.ncr, ncrZ, 1e-9) && own.axis === 'z' && Math.abs(own.nrd - 1448.7) < 0.05, text: `HEB 200 S235, L_K,y = 4.00 m, L_K,z = 2.50 m: N_K,Rd,y = ${own.y.nrd.toFixed(1)}, N_K,Rd,z = ${own.z.nrd.toFixed(1)} kN (soll 1448.7 um z), N_cr je Achse mit der eigenen Länge` });
+  checks.push({ ok: own.shared.y.Lk === 4 && own.shared.z.Lk === 2.5 && near(own.y.ncr, ncrY, 1e-9) && near(own.z.ncr, ncrZ, 1e-9) && own.axis === 'z' && Math.abs(own.nrd - 1448.0) < 0.05, text: `HEB 200 S235, L_K,y = 4.00 m, L_K,z = 2.50 m: N_K,Rd,y = ${own.y.nrd.toFixed(1)}, N_K,Rd,z = ${own.z.nrd.toFixed(1)} kN (soll 1448.0 um z mit genauem χ; mit χ auf drei Stellen waren es 1448.7), N_cr je Achse mit der eigenen Länge` });
   const ownList = columnCandidates({ library: lib(), filter: { family: 'HEB', grade: 'S235' }, NEd: 1500, lcrMM: { y: 4000, z: 2000 }, onlyFit: false });
   checks.push({ ok: ownList.rows.length === 24 && ownList.rows.every((r) => r.shared.y.Lk === 4 && r.shared.z.Lk === 2), text: `Liste mit L_K,y = 4 m und L_K,z = 2 m: alle ${ownList.rows.length} Profile mit den beiden Längen gerechnet (leichtestes passendes ${ownList.lightest ? ownList.lightest.profile.name : '–'})` });
   // Gleichstand wie StatiCulator Web: gleiches Gewicht → kleinere Fläche, sonst die Reihenfolge der Bibliothek
@@ -618,8 +625,8 @@ function sheetWallTests() {
   const so = beamFilterOptions(lib(), { preset: 'sheet', category: '', family: '' });
   checks.push({ ok: so.categories.join(',') === 'Kanaldiele,Larssen,Leichtprofil,Spundwand-Z-Profil', text: `Kategorien bei Spundwand: ${so.categories.join(', ')}` });
   // Kanaldielen (Hirnböck Stabau 2022, S. 18): Die Spalte „Widerstandsmoment cm³/m“ ist I in cm⁴/m (docs/profil-daten.md).
-  // Gespeichert je Diele: I = Spalte · L, W = I / (h/2). Je Meter trifft das die ältere Hirnböck-Tabelle (Bauschule,
-  // Grabenbau „Stahlwandprofile“ S. 2): KD 750-5 163, KD 600-8 237, CR 430 40 cm³/m.
+  // Gespeichert je Diele: I = Spalte · L, W = I / (h/2). Je Meter trifft das die ältere Hirnböck-Tabelle
+  // „Stahlwandprofile“: KD 750-5 163, KD 600-8 237, CR 430 40 cm³/m.
   const kds = lib().filter((p) => p.category === 'Kanaldiele');
   const wallW = (p) => p.W / 1000 / (p.b / 1000); // cm³/m
   const kd750 = find('KD 750-5');
@@ -659,30 +666,32 @@ function sheetWallTests() {
   const D = 159;
   const di = 159 - 20;
   const Aror = (Math.PI * (D * D - di * di)) / 4;
-  checks.push({ ok: col && !col.dropped && col.y.nrd > 0 && near(col.y.nrd, col.z.nrd) && near(ror.A, Number(Aror.toPrecision(5))) && near(ror.Iy, Number(((Math.PI * (D ** 4 - di ** 4)) / 64).toPrecision(5))) && near(ror.Wply, Number(((D ** 3 - di ** 3) / 6).toPrecision(5))),
+  checks.push({ ok: col && !col.dropped && col.y.nrd > 0 && near(col.y.nrd, col.z.nrd) && near(ror.A, Aror, 1e-9) && near(ror.Iy, (Math.PI * (D ** 4 - di ** 4)) / 64, 1e-9) && near(ror.Wply, (D ** 3 - di ** 3) / 6, 1e-9),
     text: `ROR 159x10: A = π (D² − d²)/4 = ${f(ror.A, 1)} mm², I = π (D⁴ − d⁴)/64, W_pl = (D³ − d³)/6 selbst gerechnet; S355, L_K = 3 m: N_K,Rd = ${f(col.y.nrd, 1)} kN, um y und z gleich` });
-  // Bauschule, Grabenbau Übung 4 („Lösung Aufgabe 4.pdf“, handschriftlich, Schnittgrössen aus Beamax): Wand 7 m, je
-  // 1 m Wand, Longarinen bei 1.5 m und 5.0 m ab OK, Erddruck nach Lehmann e_ah = (0.65 · 21 · 7 + 1.3 · 40) · 0.34
-  // = 50.2 kN/m² über die ganze Höhe. Lösung: Reaktion unten 200.8 kN/m, M_max = 100.4 kNm/m,
-  // W_erf = 100.4 · 10⁶ · 1.5 / 355 · 1.05 = 445.4 cm³, gewählt Larssen 600 S355 (W = 510 cm³/m, I = 3825 cm⁴/m, 94 kg/m²).
+  // Eigenes Beispiel (frei gewählt): Wand 6 m, je 1 m Wand, Steifen bei 1.0 m und 4.5 m ab OK, Gleichlast 40 kN/m²
+  // über die ganze Höhe. Von Hand: ΣM um A: B · 3.5 = 40 · 6 · (3 − 1) → B = 137.14 kN/m, A = 240 − B = 102.86 kN/m;
+  // Kragmomente q · a²/2 = 20 und q · c²/2 = 45 kNm/m, im Feld (V = 0 bei x = A/q = 2.571 m) A · 1.571 − q · x²/2 = 29.39
+  // → |M|max = 45 kNm/m an B. Larssen 600 S355 (Hirnböck Stabau 2022, S. 6: W = 510 cm³/m, I = 3825 cm⁴/m, 94 kg/m²):
+  // γ_F = 1.5 → M_d = 67.5 kNm/m, W_erf = M_d · γ_M1 / f_y = 67.5 · 10⁶ · 1.05 / 355 = 199.6 cm³/m,
+  // M_Rd = 510 · 355 / 1.05 = 172.4 kNm/m, η = 39.1 %.
   const wall = solve({
-    axis: [{ x: 0, z: 0 }, { x: 7, z: 0 }],
+    axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
     beam: { E: 210000, I: 3825, A: 119.7 },
-    supports: [{ name: 'A', type: 'fest', x: 1.5, z: null }, { name: 'B', type: 'rolle', x: 5, z: null }],
-    loads: [{ kind: 'q', dir: 'down', value: 50.2, x1: 0, x2: 7, name: 'e_ah' }],
+    supports: [{ name: 'A', type: 'fest', x: 1, z: null }, { name: 'B', type: 'rolle', x: 4.5, z: null }],
+    loads: [{ kind: 'q', dir: 'down', value: 40, x1: 0, x2: 6, name: 'e' }],
     pivot: 'B',
   });
   const RA = wall.ok ? wall.reactions.find((x) => x.name === 'A').Rz : NaN;
   const RB = wall.ok ? wall.reactions.find((x) => x.name === 'B').Rz : NaN;
   const Mmax = wall.ok && wall.core ? Math.abs(wall.core.maxMoment) : NaN;
   const l600 = find('Larssen 600');
-  const school = beamCheck({ profile: l600, actions: act(1.5 * Mmax), plastic: false, limit: 0, gradeFilter: 'S355' });
-  checks.push({ ok: wall.ok && near(RA, 150.6, 1e-6) && near(RB, 200.8, 1e-6) && near(Mmax, 100.4, 1e-6),
-    text: `Bauschule Grabenbau Übung 4: A = ${f(RA, 1)} kN/m, B = ${f(RB, 1)} kN/m (Lösung 200.8), M_max = ${f(Mmax, 2)} kNm/m (Lösung 100.4)` });
-  checks.push({ ok: l600 && l600.W === 510000 && l600.I === 38250000 && l600.g === 94 && near(school.r.wErf, 445.4, 1e-3) && near(school.mRd, (510 * 355) / 1.05 / 1000, 1e-9) && school.ok,
-    text: `Übung 4, Larssen 600 S355: W = 510 cm³/m, I = 3825 cm⁴/m, 94 kg/m² wie die Schultabelle; W_erf = M_d · γ_M1 / f_y = ${f(school.r.wErf, 1)} cm³/m (Lösung 445.4), M_Rd = ${f(school.mRd, 1)} kNm/m, η = ${f(school.r.etaM * 100, 1)} %` });
+  const wallCheck = beamCheck({ profile: l600, actions: act(1.5 * Mmax), plastic: false, limit: 0, gradeFilter: 'S355' });
+  checks.push({ ok: wall.ok && near(RA, 240 - 480 / 3.5, 1e-6) && near(RB, 480 / 3.5, 1e-6) && near(Mmax, 45, 1e-6),
+    text: `Wand 6 m, Steifen bei 1.0 und 4.5 m, 40 kN/m²: A = ${f(RA, 2)} kN/m, B = ${f(RB, 2)} kN/m (von Hand 102.86 / 137.14), |M|max = ${f(Mmax, 2)} kNm/m (von Hand 45.00)` });
+  checks.push({ ok: l600 && l600.W === 510000 && l600.I === 38250000 && l600.g === 94 && near(wallCheck.r.wErf, (67.5 * 1.05) / 355 * 1000, 1e-6) && near(wallCheck.mRd, (510 * 355) / 1.05 / 1000, 1e-9) && wallCheck.ok,
+    text: `Larssen 600 S355: W = 510 cm³/m, I = 3825 cm⁴/m, 94 kg/m² wie Hirnböck Stabau 2022 S. 6; W_erf = M_d · γ_M1 / f_y = ${f(wallCheck.r.wErf, 1)} cm³/m (von Hand 199.6), M_Rd = ${f(wallCheck.mRd, 1)} kNm/m, η = ${f(wallCheck.r.etaM * 100, 1)} %` });
   const l601 = find('Larssen 601');
-  checks.push({ ok: l601 && l601.W === 745000 && l601.I === 115200000 && l601.g === 78, text: 'Übung 3/3a: Larssen 601 mit W = 745 cm³/m, I = 11 520 cm⁴/m, 78 kg/m² wie die Schultabelle' });
+  checks.push({ ok: l601 && l601.W === 745000 && l601.I === 115200000 && l601.g === 78, text: 'Larssen 601 mit W = 745 cm³/m, I = 11 520 cm⁴/m, 78 kg/m² wie Hirnböck Stabau 2022 S. 6' });
   return { title: 'Spundwand, Larssen, Kanaldielen, Leichtprofile und Rundrohre (Hirnböck, Hoesch)', source: 'ProfileLibraryWindow (Spundwand, ProfileIsSheetWallProfile), SteelProfile.IsPerMetreWallBasis/EffectiveProfileCount', checks };
 }
 
@@ -860,10 +869,30 @@ function supportColumnTests() {
   const wood = column({ material: 'timber', category: 'Holz', family: '', grade: 'C24', profile: '140 x 160|C24' }, true);
   const woodWhy = wood.steps.split('Woher kommt N<sub>d</sub>?')[1] || '';
   checks.push({ ok: woodWhy.includes('f<sub>c,0,d</sub> = f<sub>c,0,k</sub> / γ<sub>M</sub>') && !woodWhy.slice(0, 600).includes('γ<sub>M1</sub> = 1.05'), text: 'Holzstütze auf Lager A: Erklärung zu N_d mit f_c,0,d = f_c,0,k / γ_M statt γ_M1 = 1.05' });
-  // leeres γ_F aus dem Auflager = 1.5 wie der Platzhalter (kein Fehler)
+  // leeres γ_F aus dem Auflager = 1.0 wie der Platzhalter und beim Träger (kein Fehler; G-R14, bis 13.12. 1.5)
   const empty = column({ gamma: null, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
+  const one = column({ gamma: 1, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
   const full = column({ gamma: 1.5, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
-  checks.push({ ok: !/ungültig|muss eine Zahl/.test(empty.top) && empty.steps === full.steps && empty.steps.includes('1.5'), text: 'Stütze aus dem Auflager mit leerem γ_F: gerechnet mit 1.5 (Platzhalter), wie mit 1.5 eingegeben' });
+  checks.push({ ok: !/ungültig|muss eine Zahl/.test(empty.top) && empty.steps === one.steps && empty.steps !== full.steps && !empty.steps.includes('\\gamma_F \\cdot'), text: 'Stütze aus dem Auflager mit leerem γ_F: gerechnet mit 1.0 (Platzhalter), wie mit 1.0 eingegeben' });
+  // G-R14 (Entscheid 13.12.): Vorgabe γ_F = 1 wie beim Träger und in StatiCulator Web – dieselben Lasten gelten bei
+  // Träger und Stütze als Bemessungswerte. Vorher 1.5: Träger M_d mit 1.0 · q, Stütze N_d = 1.5 · A_z. Ein
+  // eingetippter (oder gespeicherter) Wert bleibt.
+  const plain = defaultDesign();
+  const noGamma = sanitizeDesign({ tab: 'column', column: { category: '', family: 'HEB', grade: 'S235', support: 'A' } });
+  const typed = sanitizeDesign({ tab: 'column', column: { category: '', family: 'HEB', grade: 'S235', support: 'A', gamma: 1.5 } });
+  checks.push({ ok: plain.column.gamma === 1 && plain.column.gamma === plain.beam.gamma && noGamma.column.gamma === 1 && typed.column.gamma === 1.5, text: `G-R14: Vorgabe γ_F der Stütze aus dem Lager 1 wie beim Träger (${plain.column.gamma} / ${plain.beam.gamma}), Datei oder Link ohne γ_F 1 (${noGamma.column.gamma}), eingetippte 1.5 bleibt (${typed.column.gamma})` });
+  const fresh = (() => {
+    const d = defaultDesign();
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'support', support: 'A', L: 3, euler: 2, onlyFit: false, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
+    return renderDesignHtml(d, colLast, { tables, model: colModel, explain: true });
+  })();
+  const freshWhy = fresh.steps.split('Woher kommt N<sub>d</sub>?')[1] || '';
+  const fullWhy = (column({ gamma: 1.5, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' }, true).steps.split('Woher kommt N<sub>d</sub>?')[1] || '');
+  checks.push({ ok: !fresh.steps.includes('\\gamma_F \\cdot') && fresh.steps.includes('Die Lasten im System sind schon Bemessungswerte') && !fresh.steps.includes('charakteristisch (aus den eingegebenen Lasten)') && freshWhy.slice(0, 700).includes('schon Bemessungswerte'),
+    text: 'G-R14: neue Stütze auf Lager A ohne eigenes γ_F: N_d = A_z (ohne Faktor), Hinweis „Lasten im System sind schon Bemessungswerte“ wie beim Träger, auch in „Woher kommt N_d?“' });
+  checks.push({ ok: full.steps.includes('\\gamma_F \\cdot') && fullWhy.slice(0, 700).includes('γ<sub>F</sub> = 1.5 macht aus der charakteristischen Lagerkraft den Bemessungswert'),
+    text: 'G-R14: mit eingetipptem γ_F = 1.5: N_d = γ_F · A_z, Erklärung „macht aus der charakteristischen Lagerkraft den Bemessungswert“' });
   // Liste wie StatiCulator Web: N_K,Rd um y und z, der massgebende fett; beim quadratischen Hohlprofil keiner
   const square = column({ category: '', family: 'RRW', grade: 'S355', profile: 'RRW 140x8|S355' });
   const squareRow = (square.top.match(/<tr data-profile="RRW 140x8\|[^"]*"[\s\S]*?<\/tr>/) || [''])[0];
@@ -898,10 +927,35 @@ function supportColumnTests() {
   checks.push({ ok: derived.beam.material === 'timber' && derived.column.material === 'steel' && derived.column.gamma === 1.35, text: 'älterer Zustand ohne Werkstoff: Holz aus der Kategorie, Stahl sonst; γ_F bleibt' });
   const current = sanitizeDesign({ column: { material: 'timber', category: '', family: '', grade: 'C24', gamma: 1.35, support: 'B' } });
   const legacyState = sanitizeDesign({ column: { material: 'steel', gamma: 1, support: 'B' } });
-  checks.push({ ok: current.column.material === 'timber' && current.column.gamma === 1.35 && current.column.support === 'B' && legacyState.column.gamma === 1.5 && legacyState.column.support === '', text: 'heutiger Zustand mit Werkstoff bleibt (γ_F 1.35, Lager B); früheres Format ohne Filter: γ_F 1.5 wie bisher' });
+  checks.push({ ok: current.column.material === 'timber' && current.column.gamma === 1.35 && current.column.support === 'B' && legacyState.column.gamma === 1 && legacyState.column.support === '', text: 'heutiger Zustand mit Werkstoff bleibt (γ_F 1.35, Lager B); früheres Format ohne Filter: γ_F 1 wie die Vorgabe (G-R14)' });
   return { title: 'Stütze auf einem Lager, Trägerliste, Werkstoff', source: 'Prüfrunde 29.11.2026', checks };
 }
 
+// Entscheid des Nutzers (Prüfrunde 12.12., G-A2/G-R2), gemeinsamer Teil aus StatiCulator 0ac821a: Ob die Stütze hält und
+// welches η gezeigt wird, kommt aus dem genauen k_c bzw. χ_K; die Tabellenzeile HBT steht nur zur Erklärung. Vorher
+// gerundet weitergerechnet: C24 140/140, L = 3 m, N_d = 116.8 kN mit Zeile 1.30 → ✓ 0.997; HEB 200 S235, L = 6 m,
+// N_d = 709 kN mit χ = 0.406 → ✓ 0.999. Genau sind beide η = 1.0004, also nicht erfüllt – an BeamSmith wie in StatiCulator.
+function exactBucklingTests() {
+  const checks = [];
+  const plain = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ');
+  const model = { axis: { length: 6 }, beam: {}, supports: [], loads: [] };
+  const cases = [
+    ['Holz C24 140/140, L = 3 m, N_d = 116.8 kN', find('140 x 140', 'C24'), 116.8, 3, { material: 'timber', category: 'Holz', family: '', grade: 'C24', profile: '140 x 140|C24' }, (r) => Math.abs(r.gov.kc - 0.48037) < 2e-5 && near(r.gov.used, 1.3) && Math.abs(r.gov.kcRow - 0.48172) < 2e-5],
+    ['Stahl HEB 200 S235, L = 6 m, N_d = 709 kN', find('HEB 200', 'S235'), 709, 6, { material: 'steel', category: '', family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' }, (r) => r.axis === 'z' && Math.abs(r.gov.chi - 0.40556) < 2e-5],
+  ];
+  for (const [label, p, N, L, set, detail] of cases) {
+    const r = columnCheck(p, N, L * 1000, { gradeFilter: 'S235' });
+    const d = defaultDesign();
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'manual', N, gammaN: 1, L, euler: 2, onlyFit: false }, set);
+    const out = renderDesignHtml(d, null, { tables: { library: lib() }, model });
+    const top = plain(out.top);
+    checks.push({ ok: r.eta.toFixed(4) === '1.0004' && !r.ok && detail(r) && top.includes('100.04 %') && top.includes('Nachweis nicht erfüllt') && !top.includes('Nachweis erfüllt') && out.steps.includes('{1.0004}'),
+      text: `${label}: η = ${r.eta.toFixed(4)}, ${r.ok ? 'erfüllt' : 'nicht erfüllt'} (soll 1.0004, nicht erfüllt); Kopf „${(top.match(/\d+\.\d+ %/) || ['–'])[0]} … ${top.includes('Nachweis nicht erfüllt') ? 'Nachweis nicht erfüllt' : 'erfüllt'}“, Lösungsweg 1.0004` });
+  }
+  return { title: 'Knicken: Nachweis mit dem genauen k_c und χ, Tabellenzeile nur zur Erklärung (G-A2/G-R2)', source: 'shared/column-check.js (StatiCulator 0ac821a), js/bemessung.js columnCheck, js/design-ui.js', checks };
+}
+
 export function runDesignTests() {
-  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), flatTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), supportColumnTests()];
+  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), exactBucklingTests(), flatTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), supportColumnTests()];
 }
