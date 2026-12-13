@@ -57,6 +57,11 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* Lasten: Richtung, „drückt/zieht“ und bei schrägen Lasten eine zweite Zeile mit α */
 #loadTable td.dir { width: 64px; }
 #loadTable td.fw-pull { width: 58px; }
+/* Gemeinsamer Teil (13.12.): Eine Auswahl in table.grid ist nie schmaler als ihre längste Wahl. Richtung und Seite
+   zeigen meist kurze Werte („↓“, „unten“), die längste Wahl („↘ α“, „rechts (Wand)“) ist selten gewählt: Sie sind so
+   breit wie die gewählte (field-sizing; ohne field-sizing wie die längste). Sonst passt die Lasttabelle bei 768 px und
+   bei 1280 px mit 130 % Schrift nicht mehr in die Karte (× ausserhalb), und die Namen der Lager werden schmal. */
+#loadTable select[data-field="dir"], #supportTable select[data-field="side"] { field-sizing: content; min-width: min-content; }
 .fw-pull-button { width: 56px; padding: 3px 4px; border-radius: 7px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .fw-pull-button.is-pull { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 #loadTable tr.is-oblique td { border-bottom: none; }

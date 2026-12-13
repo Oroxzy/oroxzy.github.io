@@ -734,6 +734,8 @@ function roundTwoGroup() {
     text: 'FW2-7: Felder lesen „6.5 m“, „650 cm“, „12.5 kN“ und „–3“; fremde Einheit ist ungültig' });
   checks.push({ ok: parseAlpha('30°') === 30 && parseAlpha('30') === 30 && Math.abs(parseAlpha('3:2') - 33.690067525979785) < 1e-9 && Number.isNaN(parseAlpha('30 kN')), text: 'FW2-7: α mit „°“, als Zahl oder als Steigung 3:2; „30 kN“ ist ungültig' });
   checks.push({ ok: numberIssue('12 kN', FIELD_UNITS.x) === 'Einheit passt nicht: erwartet m' && numberIssue('abc', FIELD_UNITS.F) === 'keine gültige Zahl', text: 'FW2-7: Grund zur ungültigen Eingabe (Einheit bzw. keine Zahl)' });
+  // gemeinsamer Teil 13.12.: „1e400“ ist richtig geschrieben, aber zu gross – ungültig, mit eigenem Grund
+  checks.push({ ok: Number.isNaN(read('1e400', 'x')) && Number.isNaN(read('-1e400 kN', 'F')) && numberIssue('1e400', FIELD_UNITS.x) === 'Zahl zu gross' && numberIssue('1e400 m', FIELD_UNITS.z) === 'Zahl zu gross', text: 'Zu grosse Zahl („1e400“) ist ungültig, Grund „Zahl zu gross“' });
   return { title: 'Oberfläche: Prüfrunde 2', checks };
 }
 

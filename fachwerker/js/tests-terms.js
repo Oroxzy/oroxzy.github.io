@@ -12,7 +12,7 @@ import { renderSolution, renderRitter } from './solution.js';
 import { setLanguage, lang } from './i18n.js';
 import { FACHWERK_TERMS } from './terms.js';
 import { TERMS } from '../shared/design-terms.js';
-import { termTipChecks, appTermsBoxCheck } from '../shared/tests-term-tips.js';
+import { termTipChecks, appTermsBoxCheck, freeTopChecks } from '../shared/tests-term-tips.js';
 
 // Eine typische Formel der App: Knotengleichung ΣV mit Lagerkraft, Last, Stabkräften (eine mit Strich) und Winkel
 const SAMPLE = {
@@ -84,6 +84,8 @@ export async function testGroups() {
     checks.push({ ok: shared.join(' | ') === 'ΣH = 0 | ΣV = 0 | ΣM = 0', text: `aus TERMS übernommen: ${shared.join(' | ')}` });
     const noText = FACHWERK_TERMS.filter((term) => !TERMS.includes(term) && !(term.text && term.text.de && term.text.en && term.text.de !== term.text.en));
     checks.push({ ok: !noText.length, text: `jeder eigene Begriff mit Text auf Deutsch und Englisch${noText.length ? ` – fehlt: ${noText.map((term) => term.sym).join(', ')}` : ` (${FACHWERK_TERMS.length - shared.length})`}` });
+    // Zwei Erklärungen zugleich (Glied-Hinweis und Formelzeichen) liegen nie übereinander (gemeinsamer Test)
+    checks.push(...freeTopChecks());
     groups.push({ title: 'Erklärt: Begriffe und Erklärung beim Überfahren', checks });
   }
 

@@ -2506,13 +2506,14 @@ function showIssues() {
   }
 }
 
-// Steht in einem Feld der Zeile eine Zahl mit fremder Einheit, sagt die Meldung das dazu (wie StatiCulator):
-// „K3: Knoten ohne gültige Koordinaten (Einheit passt nicht: erwartet m)“
+// Steht in einem Feld der Zeile eine Zahl mit fremder Einheit oder eine zu grosse Zahl („1e400“), sagt die Meldung das
+// dazu (wie StatiCulator): „K3: Knoten ohne gültige Koordinaten (Einheit passt nicht: erwartet m)“, „… (Zahl zu gross)“
 function withUnitIssue(issue) {
   if (issue.level !== 'error') return issue.text;
   for (const input of document.querySelectorAll(`.inputs tr[data-ref="${issue.ref}"] input[data-field]`)) {
     const unit = FIELD_UNITS[input.dataset.field];
-    if (unit && readNumber(input.value, unit).issue === 'unit') return `${issue.text} (${numberIssue(input.value, unit)})`;
+    const why = unit ? readNumber(input.value, unit).issue : '';
+    if (why === 'unit' || why === 'big') return `${issue.text} (${numberIssue(input.value, unit)})`;
   }
   return issue.text;
 }

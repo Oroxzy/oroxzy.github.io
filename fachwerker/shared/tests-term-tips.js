@@ -1,7 +1,7 @@
 // Tests zur Erklärung beim Überfahren und Antippen (shared/term-tips.js), gleich in allen Web-Apps.
 // Ohne Browser nur die Zuordnung Zeichen → Begriff; im Browser (tests.html, mit KaTeX) auch das Markieren im DOM:
 // nur in der Stufe „Erklärt“, mit Tastatur erreichbar und Beschreibung, nichts Fokussierbares in aria-hidden.
-import { symbolKey, termKeys, keyMatches, termForKey, baseBeforeSub, refreshTermTips, initTermTips } from './term-tips.js';
+import { symbolKey, termKeys, keyMatches, termForKey, baseBeforeSub, refreshTermTips, initTermTips, freeTop } from './term-tips.js';
 import { TERMS, texTerms, termsBox } from './design-terms.js';
 
 // terms: Liste der App (sonst die gemeinsame); sample: TeX einer Formel mit erwarteten Zeichen (DOM-Test)
@@ -86,4 +86,22 @@ export function appTermsBoxCheck(terms, tex, expected) {
   const box = termsBox(annotated, new Set(), terms);
   const shown = [...box.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1]);
   return { ok: JSON.stringify(shown) === JSON.stringify(expected), text: `Box „Begriffe“ zu ${tex}: ${shown.join(' | ') || 'leer'}` };
+}
+
+// Zwei Erklärungen zugleich (Glied-Hinweis der App und Formelzeichen) liegen nie übereinander (Prüfrunde 12.12., AU-3):
+// Lagen aus der Messung bei 375 px (Glied-Hinweis 8–375 × 427–474, Erklärung 75 px hoch unter dem Zeichen 400–419)
+export function freeTopChecks() {
+  const checks = [];
+  const same = (text, got, want) => checks.push({ ok: got === want, text: `${text}: ${got}${got === want ? '' : ` statt ${want}`}` });
+  const view = { left: 10, w: 320, h: 75, vh: 800 };
+  same('Ohne andere Box: unter dem Zeichen', freeTop([425, 319], view), 425);
+  same('Ohne andere Box, unten kein Platz: darüber', freeTop([750, 319], view), 319);
+  same('Nirgends Platz: wie bisher unter dem Zeichen', freeTop([750, 2], view), 750);
+  const tip = { left: 8, right: 367, top: 427, bottom: 474 };
+  const top = freeTop([425, 319, tip.bottom + 6, tip.top - 75 - 6], { ...view, avoid: [tip] });
+  same('Glied-Hinweis unter dem Zeichen: Erklärung darüber', top, 319);
+  checks.push({ ok: top + 75 <= tip.top || top >= tip.bottom, text: `Erklärung ${top}–${top + 75} px, Glied-Hinweis 427–474 px: überdecken sich nicht` });
+  same('Oben kein Platz: unter den Glied-Hinweis', freeTop([425, -60, tip.bottom + 6, tip.top - 81], { ...view, avoid: [tip] }), 480);
+  same('Daneben (kein gemeinsamer Streifen): bleibt unter dem Zeichen', freeTop([425, 319], { ...view, avoid: [{ left: 340, right: 370, top: 427, bottom: 474 }] }), 425);
+  return checks;
 }
