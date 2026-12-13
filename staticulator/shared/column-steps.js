@@ -202,7 +202,7 @@ export function steelColumnSteps(input, step) {
         ? res(`\\bar{\\lambda}_{K,${a.axis}} = ${f(a.lambdaBar, 3)} \\le 0.2 \\;\\Rightarrow\\; \\chi_{K,${a.axis}} = ${underlined(f(1, 3))}`)
         : phiChiLines(a, shown(a)))).join('')
     + (ax.some((a) => a.lambdaBar <= 0.2 + 1e-12) ? note(t('λ̄<sub>K</sub> ≤ 0.2: Die Stütze knickt nicht, χ<sub>K</sub> = 1.0 (die Formel ergäbe mehr als 1).')) : '')
-    + note(tr`χ<sub>K</sub> auf drei Stellen gerundet wie von Hand${ax.some((a) => a.chiDigits > 3) ? t(' (unter 0.1 auf drei geltende Ziffern)') : ''}. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.`));
+    + note(tr`χ<sub>K</sub> auf drei Stellen gezeigt, gerechnet mit dem genauen Wert${ax.some((a) => a.chiDigits > 3) ? t(' (unter 0.1 auf drei geltende Ziffern)') : ''}. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.`));
   // Seite der SZS-C4-Tafeln nur zum Nachschlagen an der gerechneten Zeile (der Wert ist selbst gerechnet)
   const area = chosen.cls === 4 ? 'A_{eff}' : 'A';
   const fyText = f(fy / 10, 1);
@@ -254,7 +254,7 @@ function alongGrainHint(text) {
 
 // Schritte 3 … 6 der Holzstütze: Querschnittswerte, Schlankheit, Knickbeiwert k_c, Knickwiderstand.
 // input: start, r (timberColumn), material ({ text, glulam, fc0d, lambda0 }), grade ('C24' …), etaW, exposureText
-// (z. B. „Feuchteklasse 2“), table (k_c wie aus der HBT-Tabelle), zOwn, heightNote (Hinweis unter dem
+// (z. B. „Feuchteklasse 2“), table (Tabellenzeile HBT zur Erklärung zeigen), zOwn, heightNote (Hinweis unter dem
 // Knickwiderstand, z. B. h_erf bei gesuchter Höhe). Liefert { html, next }.
 export function timberColumnSteps(input, step) {
   const { r, material, grade, etaW = 1, exposureText = '', table = true, zOwn = false } = input;
@@ -293,11 +293,14 @@ export function timberColumnSteps(input, step) {
       : tr`λ<sub>rel</sub> = λ / ${material.lambda0} für Vollholz (vereinfacht, wie an der Bauschule üblich).`)
       + (slender.length ? '' : t(' Grenze λ ≤ 150 eingehalten.'))));
   const betaC = material.glulam ? 0.1 : 0.2;
+  // Tabellenzeile HBT nur zur Erklärung (Entscheid G-A2/G-R2): massgebend ist das genau gerechnete k_c darunter
   const kcLine = (a) => {
-    if (table) {
-      const row = `\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\;\\rightarrow\\; \\text{${t('Zeile ')}} ${f(a.used, 2)}`;
-      return resSrc(a.k === null ? `${row} \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}` : `${row}:\\quad k_{c${subComma(a)}} = ${underlined(f(a.kc, 3))}`, lookupRef(hbtPage('kc')));
-    }
+    const rowLine = table && a.k !== null
+      ? eqSrc(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\;\\rightarrow\\; \\text{${t('Zeile ')}} ${f(a.used, 2)}:\\quad k_{c${subComma(a)}}(${f(a.used, 2)}) = ${a.kRow === null ? '1.0' : f(a.kcRow, 3)}`, lookupRef(hbtPage('kc')))
+      : '';
+    return rowLine + kcFormula(a);
+  };
+  const kcFormula = (a) => {
     if (a.k === null) return res(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\le 0.3 \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}`);
     const [lr, k, kc] = [f(a.lambdaRel, 3), f(a.k, 3), f(a.kc, 3)];
     const kCalc = 0.5 * (1 + betaC * (num(lr) - 0.3) + num(lr) ** 2);
@@ -306,11 +309,11 @@ export function timberColumnSteps(input, step) {
       + res(`k_{c${subComma(a)}} = \\dfrac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\dfrac{1}{${k} + \\sqrt{${k}^2 - ${lr}^2}} ${rel(kcCalc, kc)} ${underlined(kc)}`);
   };
   const betaText = material.glulam ? t_('β<sub>c</sub> = 0.1 (Brettschichtholz)') : t_('β<sub>c</sub> = 0.2 (Vollholz)');
-  html += step(n++, t_('<span>Knickbeiwert k<sub>c</sub></span>'), table ? t_('wie aus der Tabelle, Wert selbst gerechnet') : betaText,
-    (table ? '' : given(t(betaText)))
+  html += step(n++, t_('<span>Knickbeiwert k<sub>c</sub></span>'), betaText,
+    given(t(betaText))
     + ax.map(kcLine).join('')
-    + note(table
-      ? tr`Wie an der Bauschule üblich: λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert zwischen zwei Tabellenzeilen (Schritt 0.02, also ungerade Hundertstel), die nächsthöhere Zeile nehmen und k<sub>c</sub> ablesen. Die Tabelle folgt k<sub>c</sub> = 1 / (k + √(k² − λ<sub>rel</sub>²)) mit k = 0.5·[1 + β<sub>c</sub>(λ<sub>rel</sub> − 0.3) + λ<sub>rel</sub>²], β<sub>c</sub> = ${material.glulam ? t('0.1 (BSH)') : t('0.2 (Vollholz)')}.`
+    + note(table && ax.some((a) => a.k !== null)
+      ? t('Tabelle zur Erklärung, wie an der Bauschule: λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert zwischen zwei Tabellenzeilen (Schritt 0.02, also ungerade Hundertstel), die nächsthöhere Zeile nehmen und k<sub>c</sub> ablesen. Massgebend ist das genau gerechnete k<sub>c</sub> (Formel nach SIA 265 mit dem ungerundeten λ<sub>rel</sub>); die Tabellenzeile weicht etwas davon ab.')
       : t('Formel nach SIA 265, exakt ohne Tabellenrundung.')));
   const fc0d = r.y.fc0d;
   let body = givenSrc(fc0dText(grade, material.fc0d, 1), lookupRef(hbtPlain()));

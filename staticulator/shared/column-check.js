@@ -2,13 +2,16 @@
 // Rechnung, gleiche Rundungen). Reine Rechnung ohne DOM; der Lösungsweg dazu steht in column-steps.js.
 //   Stahl (SIA 263):  λ_K = L_K / i (cm), λ_E = π √(E / f_y), λ̄_K = λ_K / λ_E · √(A_eff / A),
 //                     Knickspannungskurve nach SIA 263 Figur 7 (steel-buckling.js), Φ_K = 0.5 [1 + α_K (λ̄_K − 0.2) + λ̄_K²],
-//                     χ_K = 1 / (Φ_K + √(Φ_K² − λ̄_K²)) ≤ 1 – auf drei Stellen gerundet wie von Hand (so steht es im
-//                     Lösungsweg, und das gezeigte Produkt geht auf; unter 0.1 drei geltende Ziffern), N_K,Rd = χ_K · A_eff · f_y / γ_M1.
+//                     χ_K = 1 / (Φ_K + √(Φ_K² − λ̄_K²)) ≤ 1 – genau gerechnet; im Lösungsweg auf drei Stellen gezeigt
+//                     (unter 0.1 drei geltende Ziffern), N_K,Rd = χ_K · A_eff · f_y / γ_M1.
 //                     Querschnittsklasse 4 mit der wirksamen Fläche A_eff nach EN 1993-1-5 bei f_y (sichere Seite);
 //                     Rundrohre der Klasse 4 (Schalenbeulen, EN 1993-1-6) weisen die Apps nicht nach (unsupported).
 //   Holz (SIA 265):   λ = L_K / i (mm), λ_rel = λ / λ_0 (57 Vollholz, 60 Brettschichtholz, wie an der Bauschule),
-//                     k_c wie aus der Tabelle HBT S. 52 abgelesen (λ_rel auf die Tabellenzeile, Schritt 0.02) oder exakt
-//                     nach SIA 265, auf drei Stellen; N_K,Rd = k_c · f_c,0,d · η_w · A.
+//                     k_c genau nach SIA 265 aus dem ungerundeten λ_rel; die Tabellenzeile HBT S. 52 (Schritt 0.02) nur
+//                     zur Erklärung (table); N_K,Rd = k_c · f_c,0,d · η_w · A.
+// Entscheid des Nutzers (Prüfrunde 12.12., G-A2/G-R2): Nachweis und η aus den genau gerechneten Werten; gezeigt wird
+// gerundet, und wo die gezeigten Zahlen nicht aufgehen, steht „≈“ (vorher gerundet weitergerechnet: C24 140/140,
+// L = 3 m, N_d = 116.8 kN mit Zeile 1.30 → ✓ 0.997, genau η = 1.0004).
 // Einheiten: Stahlprofile wie beam-check.js (A cm², I cm⁴, i cm, Masse h, b, t_w, t_f, r, t mm), Holz in mm;
 // Knicklängen in m; Kräfte kN; Festigkeiten N/mm². BeamSmith Web (Profile in mm) rechnet seine Profile vorher um.
 import { profileGeometry, crossSectionClass } from './steel-sections.js';
@@ -124,10 +127,10 @@ export function steelColumnAxis(p, fy, Lk, axis, eff = steelEffective(p, fy)) {
   const curve = columnCurve(p, axis);
   const alpha = ALPHA[curve];
   const { phi, chi: chiExact } = steelChi(lambdaBar, alpha);
-  // wie von Hand: χ auf drei Stellen (so steht es im Lösungsweg), damit das gezeigte Produkt aufgeht. Sehr schlanke
-  // Stützen (χ < 0.1, λ̄_K über etwa 3) mit drei geltenden Ziffern (0.0118), sonst machte die Rundung einige Prozent aus
+  // gerechnet mit dem genauen χ (G-A2/G-R2); gezeigt auf drei Stellen, sehr schlanke Stützen (χ < 0.1, λ̄_K über
+  // etwa 3) mit drei geltenden Ziffern (0.0118)
   const chiDigits = chiExact > 0 && chiExact < 0.1 ? Math.min(6, 2 - Math.floor(Math.log10(chiExact))) : 3;
-  const chi = Math.round(chiExact * 10 ** chiDigits) / 10 ** chiDigits;
+  const chi = chiExact;
   const npl = (Aeff * 100 * fy) / 1000; // kN
   const nRd = (chi * npl) / GAMMA_M1;
   const ncr = (Math.PI ** 2 * E_STEEL * I * 1e4) / (Lk * 1000) ** 2 / 1000; // kN
@@ -170,7 +173,7 @@ export function kcTableRow(lambdaRel) {
   return Math.round(Math.ceil(rounded / 0.02 - 1e-9) * 2) / 100;
 }
 
-// Knickbeiwert k_c nach SIA 265 (exakt); table: mit der Tabellenzeile statt λ_rel (used)
+// Knickbeiwert k_c nach SIA 265 (exakt); table: mit der Tabellenzeile statt λ_rel (used), nur zur Erklärung
 export function kcValue(lambdaRel, betaC, table = false) {
   const used = table ? kcTableRow(lambdaRel) : lambdaRel;
   if (used <= 0.3) return { used, k: null, kc: 1 };
@@ -191,12 +194,13 @@ export function timberColumnAxis(material, section, Lk, axis, etaW = 1, table = 
   const lambda = (Lk * 1000) / i;
   const lambdaRel = lambda / material.lambda0;
   const betaC = material.glulam ? 0.1 : 0.2;
-  const { used, k, kc: kcExact } = kcValue(lambdaRel, betaC, table);
-  // wie aus der Tabelle bzw. von Hand: k_c auf drei Stellen, damit das gezeigte Produkt aufgeht
-  const kc = Math.round(kcExact * 1000) / 1000;
+  // gerechnet mit dem genauen k_c aus dem ungerundeten λ_rel (G-A2/G-R2); table: die Tabellenzeile (used) und ihr
+  // k_c (kcRow, kRow) nur zur Erklärung im Lösungsweg
+  const { k, kc } = kcValue(lambdaRel, betaC, false);
+  const row = table ? kcValue(lambdaRel, betaC, true) : null;
   const fc0d = material.fc0d * etaW;
   const nRd = (kc * fc0d * section.A) / 1000;
-  return { axis, Lk, A: section.A, i, lambda, lambdaRel, used, betaC, k, kc, fc0d, nRd };
+  return { axis, Lk, A: section.A, i, lambda, lambdaRel, used: row ? row.used : lambdaRel, kRow: row ? row.k : null, kcRow: row ? row.kc : null, betaC, k, kc, fc0d, nRd };
 }
 
 // ---------- Zugstab (gleich in beiden Apps) ----------

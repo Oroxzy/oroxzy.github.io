@@ -98,13 +98,13 @@ function deflectionTests() {
 
 function columnTests() {
   const checks = [];
-  // Handrechnung HEB 200 S235 um z, L_K = 4 m: λ_K = L_K / i_z, λ̄_K = λ_K / λ_E, Kurve c, χ auf drei Stellen
+  // Handrechnung HEB 200 S235 um z, L_K = 4 m: λ_K = L_K / i_z, λ̄_K = λ_K / λ_E, Kurve c, χ genau (G-A2/G-R2)
   const heb = profile('HEB 200');
   const a = steelAxis(heb, 235, 4, 'z');
   const lam = (400 / heb.iz) / (Math.PI * Math.sqrt(210000 / 235));
   const phi = 0.5 * (1 + 0.49 * (lam - 0.2) + lam * lam);
-  const chi = Math.round(1000 / (phi + Math.sqrt(phi * phi - lam * lam))) / 1000;
-  checks.push({ ok: a.curve === 'c' && a.cls === 1 && near(a.lambdaBar, lam, 1e-12) && a.chi === chi && near(a.nRd, (chi * heb.A * 23.5) / 1.05, 1e-12), text: `HEB 200 S235 um z, L_K = 4 m: λ̄_K = ${lam.toFixed(3)}, Kurve c, χ = ${chi}, N_K,Rd = χ · A · f_y / γ_M1 = ${a.nRd.toFixed(0)} kN` });
+  const chi = 1 / (phi + Math.sqrt(phi * phi - lam * lam));
+  checks.push({ ok: a.curve === 'c' && a.cls === 1 && near(a.lambdaBar, lam, 1e-12) && near(a.chi, chi, 1e-12) && near(a.nRd, (chi * heb.A * 23.5) / 1.05, 1e-12), text: `HEB 200 S235 um z, L_K = 4 m: λ̄_K = ${lam.toFixed(3)}, Kurve c, χ = ${chi.toFixed(4)}, N_K,Rd = χ · A · f_y / γ_M1 = ${a.nRd.toFixed(0)} kN` });
   const ay = steelAxis(heb, 235, 4, 'y');
   checks.push({ ok: ay.curve === 'b' && steelAxis(profile('IPE 300'), 235, 4, 'y').curve === 'a' && steelAxis(profile('HEM 340'), 235, 4, 'y').curve === 'b', text: 'Knicklinien nach SIA 263 Figur 7: HEB 200 um y b, IPE 300 um y a, HEM 340 um y b ((h − t_f)/b = 1.09 ≤ 1.2)' });
   // Massgebende Achse und Nachweis
@@ -218,7 +218,7 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), flatTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), formRebuildTests(), axialProofTests(), sharedHTests(), radioGroupTests(), requiredUpTests(), kcRowSourceTests(), beamSmithRound2Tests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), flatTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), formRebuildTests(), axialProofTests(), sharedHTests(), radioGroupTests(), requiredUpTests(), kcRowSourceTests(), beamSmithRound2Tests(), exactBucklingTests()];
 }
 
 // Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in
@@ -559,10 +559,10 @@ function kcRowSourceTests() {
   checks.push({ ok: bad === 0, text: `3700 Werte λ_rel: die Zeile ist nie kleiner als das gezeigte, auf zwei Stellen gerundete λ_rel (${bad} darunter)` });
   const tables = { profiles: PROFILES };
   const column = columnCaseRender({ design: { material: 'timber', timber: 'C24', b: 140, h: 240, N: 150, L: 3, euler: 2, exposure: 'dry', table: true } });
-  const kcRow = column.split('sol-with-src').find((x) => /k_\{c[^}]*\} = /.test(x) && /Zeile/.test(x)) || '';
+  const kcRow = column.split('sol-with-src').find((x) => /k_\{c[^}]*\}\([0-9.]+\) = /.test(x) && /Zeile/.test(x)) || '';
   const kcTitle = (kcRow.match(/class="sol-src" title="([^"]*)"/) || [])[1] || '';
   checks.push({ ok: kcTitle.startsWith('Zum Nachschlagen (Wert selbst gerechnet)'), text: `k_c an der Tabellenzeile: Hinweis „${kcTitle.slice(0, 50)}…“ (soll „Zum Nachschlagen (Wert selbst gerechnet) …“)` });
-  checks.push({ ok: column.includes('wie aus der Tabelle, Wert selbst gerechnet') && !column.includes('aus der Tabelle abgelesen'), text: 'Untertitel „wie aus der Tabelle, Wert selbst gerechnet“ statt „aus der Tabelle abgelesen“' });
+  checks.push({ ok: column.includes('Massgebend ist das genau gerechnete k<sub>c</sub>') && !column.includes('aus der Tabelle abgelesen') && !column.includes('wie aus der Tabelle, Wert selbst gerechnet'), text: 'Tabellenzeile nur zur Erklärung: Hinweis „Massgebend ist das genau gerechnete k_c“ (G-A2/G-R2), nicht „aus der Tabelle abgelesen“' });
   const d = defaultDesign();
   Object.assign(d.beam, { source: 'system', material: 'timber' });
   const result = solve({ ...beamModel(), pivot: 'B' });
@@ -720,7 +720,8 @@ function courseTests() {
   t = tcol('GL28h', 'rect', 220, 880, null, 9.5, 520);
   timber.push({ ok: near(t.nRd, 557, 0.01), text: `GL28h 220/880, L_K = 9.50 m: λ_rel → ${t.z.used.toFixed(2)}, k_c = ${t.z.kc.toFixed(3)}, N_K,Rd = ${t.nRd.toFixed(1)} kN (soll 2.50, 0.154, 557 kN)` });
   t = tcol('GL24h', 'rect', 280, 280, null, 5, 642, 0.8);
-  timber.push({ ok: near(t.eta, 0.87, 0.01) && near(t.z.kc, 0.735, 0.005), text: `GL24h 280/280, η_w = 0.8, L_K = 5.00 m: k_c = ${t.z.kc.toFixed(3)}, η = ${t.eta.toFixed(2)} (soll 0.735, 0.87)` });
+  // die Lösung rechnet mit der Tabellenzeile (k_c 0.735); die App seit G-A2/G-R2 mit dem genauen k_c (0.742, η 1 % kleiner)
+  timber.push({ ok: near(t.eta, 0.87, 0.015) && near(t.z.kcRow, 0.735, 0.005), text: `GL24h 280/280, η_w = 0.8, L_K = 5.00 m: k_c Tabellenzeile ${Number(t.z.kcRow).toFixed(3)}, genau ${t.z.kc.toFixed(3)}, η = ${t.eta.toFixed(2)} (soll 0.735, 0.87)` });
 
   const beams = [];
   // T1: Einfeldträger 4.80 m, q_d = 1.35·5 + 1.5·25 = 44.25 kN/m → HEB 200
@@ -829,4 +830,38 @@ function beamSmithRound2Tests() {
   const ipe = PROFILES.find((p) => p.n === 'IPE 240');
   add(ipe && fixed(ipe.Wply, 1) === '366.6', `G-A15: IPE 240 W_pl,y ${ipe ? fixed(ipe.Wply, 1) : '–'} cm³ (genau 366.645)`);
   return { title: 'BeamSmith-Abnahme 2: l_max, Gleichheitszeichen im Nachweis, Profilwerte', source: 'shared/beam-steps.js spanStep, shared/steps.js proofTex, shared/steel-sections.js profileRecord', checks };
+}
+
+// Entscheid des Nutzers (Prüfrunde 12.12., G-A2/G-R2): Ob der Nachweis erfüllt ist und welches η gezeigt wird, kommt aus
+// dem genau gerechneten λ_rel und k_c bzw. χ; die Tabellenzeile steht nur zur Erklärung im Lösungsweg, und wo die
+// gezeigten gerundeten Zahlen nicht aufgehen, steht „≈“. G-R14: Vorgabe γ_F = 1 überall, ein getippter Wert bleibt (AR-1).
+function exactBucklingTests() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const proofOf = (html) => (html.split('Nachweis').pop() || '');
+  // Holz C24 140/140, L = 3 m: λ_rel = 3000 / (140 / √12) / 57 = 1.3023 → Zeile 1.30 (k_c 0.482, N_K,Rd 117.1 → vorher
+  // ✓ 0.997); genau k = 1.4482, k_c = 0.48037, N_K,Rd = 0.48037 · 12.4 · 19 600 = 116.75 kN → η = 1.0004
+  const t = timberColumn({ material: TIMBER.C24, b: 140, h: 140, LkY: 3, LkZ: 3, Nd: 116.8, table: true });
+  add(t.eta.toFixed(4) === '1.0004' && !t.ok, `Holz C24 140/140, L = 3 m, N_d = 116.8 kN: η = ${t.eta.toFixed(4)}, ${t.ok ? 'erfüllt' : 'nicht erfüllt'} (soll 1.0004, nicht erfüllt)`);
+  add(near(t.z.kc, 0.48037, 2e-5) && Math.abs(t.z.used - 1.3) < 1e-9 && near(t.z.kcRow, 0.48172, 2e-5) && near(t.nRd, 116.749, 1e-5),
+    `… k_c genau ${t.z.kc.toFixed(5)}, N_K,Rd = ${t.nRd.toFixed(3)} kN; Tabellenzeile ${t.z.used.toFixed(2)} mit k_c ${Number(t.z.kcRow).toFixed(3)} nur zur Erklärung`);
+  const th = columnCaseRender({ design: { material: 'timber', timber: 'C24', b: 140, h: 140, N: 116.8, L: 3, euler: 2, exposure: 'dry', table: true } });
+  add(/k_\{c(?:,[yz])?\}\(1\.30\) = 0\.482/.test(th) && /k_\{c(?:,[yz])?\} = \\dfrac\{1\}[^<]*0\.480/.test(th), 'Lösungsweg: Zeile 1.30 mit k_c(1.30) = 0.482 zur Erklärung, darunter k_c = 0.480 aus der Formel');
+  add(/0\.480 \\cdot 12\.40 \\cdot 19600\\,\\text\{N\} (?:=|\\approx) 116\.7/.test(th), 'Knickwiderstand mit dem genauen k_c: 0.480 · 12.40 · 19600 N → 116.7 kN');
+  add(/1\.000[0-9]*/.test(proofOf(th)) && !proofOf(th).includes('0.997') && /\\gt|&gt;|>|✗/.test(proofOf(th)), `Nachweiszeile: η über 1, nicht erfüllt (vorher ✓ 0.997)`);
+  // Stahl HEB 200 S235, L = 6 m (Fall 2, Knicken um z, Kurve c): χ genau 0.40556; mit χ = 0.406 waren es 709.5 kN, für
+  // N_d = 709 kN also ✓ 0.999 – genau N_K,Rd = 708.73 kN → η = 1.0004
+  const heb = PROFILES.find((x) => x.n === 'HEB 200');
+  const st = steelColumn({ profile: heb, grade: 'S235', LkY: 6, LkZ: 6, Nd: 709 });
+  add(st.eta.toFixed(4) === '1.0004' && !st.ok && near(st.governing.chi, 0.40556, 2e-5), `Stahl HEB 200 S235, L = 6 m, N_d = 709 kN: χ = ${st.governing.chi.toFixed(5)}, η = ${st.eta.toFixed(4)}, ${st.ok ? 'erfüllt' : 'nicht erfüllt'} (soll 1.0004, nicht erfüllt)`);
+  const sh = columnCaseRender({ design: { material: 'steel', family: 'HEB', profile: 'HEB 200', grade: 'S235', N: 709, L: 6, euler: 2 } });
+  add(/0\.406 \\cdot 78\.08 \\cdot 23\.5\}\{1\.05\} \\approx 708\.7/.test(sh), 'Lösungsweg Stahl: 0.406 · 78.08 · 23.5 / 1.05 ≈ 708.7 kN (mit dem genauen χ, darum „≈“)');
+  add(!proofOf(sh).includes('0.999') && /1\.000[0-9]*/.test(proofOf(sh)), 'Nachweiszeile Stahl: η über 1 (vorher ✓ 0.999)');
+  // G-R14: Vorgabe γ_F = 1 bei Träger und Stütze; ein getippter Wert bleibt
+  const d = defaultDesign();
+  const kept = sanitizeDesign({ beam: { gamma: 1.5 }, column: { gamma: 1.35 } });
+  const empty = sanitizeDesign({ beam: {}, column: {} });
+  add(d.beam.gamma === 1 && d.column.gamma === 1 && empty.beam.gamma === 1 && empty.column.gamma === 1, `G-R14: Vorgabe γ_F Träger ${d.beam.gamma}, Stütze ${d.column.gamma} (auch ohne gespeicherten Wert: ${empty.beam.gamma}, ${empty.column.gamma})`);
+  add(kept.beam.gamma === 1.5 && kept.column.gamma === 1.35, `G-R14: getippter Wert bleibt (Träger ${kept.beam.gamma}, Stütze ${kept.column.gamma})`);
+  return { title: 'Knicken: Nachweis mit dem genauen k_c und χ, Tabellenzeile zur Erklärung; γ_F = 1 als Vorgabe', source: 'shared/column-check.js (timberColumnAxis, steelColumnAxis), shared/column-steps.js; js/design-ui.js (defaultDesign, sanitizeDesign)', checks };
 }

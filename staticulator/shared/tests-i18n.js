@@ -105,10 +105,10 @@ export const BEAM_EXPLAIN_HASH_EN = {
   steel: 'c018b9b5', 'steel-cantilever': 'ffa1af03', 'steel-elastic': 'e62f471a', 'steel-span': '0a58d428', 'steel-manual': '34ebde08', 'steel-class3': '4e3d1e46', timber: '6fa3e7c6', 'timber-bearing': '6fa3e7c6',
 };
 export const COLUMN_TEXT_HASH_EN = {
-  heb200: '4395eae9', hea260: '518bb936', ipe600: '8087761b', rrk200: '30288fee', 'c24-140': 'a000cc24', 'gl24h-wet': 'bd3bbb66', 'heb200-z': '5b0db7c1', 'c24-z': '79934001',
+  heb200: 'dc58b7a0', hea260: 'a5bd5a36', ipe600: '15e5e2bd', rrk200: 'e6e06f03', 'c24-140': 'faebaf7b', 'gl24h-wet': '25f56874', 'heb200-z': 'a0901822', 'c24-z': 'f93aa3f3',
 };
 export const COLUMN_EXPLAIN_HASH_EN = {
-  heb200: 'af440603', hea260: 'a9362e69', ipe600: '9adebbdf', rrk200: '5e66bd9c', 'c24-140': '1fdcc28a', 'gl24h-wet': '2a66d27d', 'heb200-z': '43fe529d', 'c24-z': '0844ce7e',
+  heb200: '9f09bb6c', hea260: 'f2e85f86', ipe600: '73c19510', rrk200: '7afcf061', 'c24-140': 'fb2a0505', 'gl24h-wet': 'd61ca9e8', 'heb200-z': 'b8c8b3d2', 'c24-z': '1d0f1b99',
 };
 export const TENSION_TEXT_HASH_EN = { steel: '8311fb86', timber: '322c4f36' };
 export const TENSION_EXPLAIN_HASH_EN = { steel: '9a36b2a0', timber: '747e6f01' };

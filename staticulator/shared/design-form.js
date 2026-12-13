@@ -186,7 +186,7 @@ export function lengthHead(k, c) {
     : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m (${caseText(k.beta, c.beta, c.euler)})`;
 }
 
-export const kcTableField = (c) => checkField('column.kcTable', t('k<sub>c</sub> wie aus der HBT-Tabelle'), c.kcTable, t('Wie an der Bauschule üblich: λrel auf zwei Stellen runden; liegt der Wert zwischen zwei Zeilen (Schritt 0.02), die nächsthöhere nehmen, dann kc ablesen'));
+export const kcTableField = (c) => checkField('column.kcTable', t('k<sub>c</sub>-Tabellenzeile (HBT) zeigen'), c.kcTable, t('Zur Erklärung wie an der Bauschule: λrel auf zwei Stellen runden; liegt der Wert zwischen zwei Zeilen (Schritt 0.02), die nächsthöhere nehmen, dann kc ablesen. Gerechnet wird mit dem genauen kc.'));
 
 // ---------- Profilliste ----------
 

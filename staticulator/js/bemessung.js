@@ -71,7 +71,7 @@ export const steelChi = sharedChi;
 export const steelEffective = sharedEffective;
 
 // Knickwiderstand um eine Achse (Lk in m, fy in N/mm², Profilwerte in cm): λ_K = L_K / i, λ̄_K = λ_K / λ_E · √(A_eff / A),
-// χ_K auf drei Stellen, N_K,Rd = χ_K · A_eff · f_y / γ_M1
+// χ_K genau (gezeigt auf drei Stellen), N_K,Rd = χ_K · A_eff · f_y / γ_M1
 export const steelAxis = (profile, fy, Lk, axis, eff = steelEffective(profile, fy)) => steelColumnAxis(profile, fy, Lk, axis, eff);
 
 // Stahlstütze: beide Achsen, massgebend ist der kleinere Widerstand. Alles aus eigener Rechnung (keine Tabelle).
@@ -113,7 +113,7 @@ export const TIMBER = Object.fromEntries(Object.entries(TIMBER_TEXT).map(([id, t
 export { TIMBER_EXPOSURE };
 
 // k_c wie im Unterricht aus der Tabelle HBT S. 52 abgelesen (λ_rel auf die Tabellenzeile, Schritt 0.02) oder exakt
-// nach SIA 265; Querschnitt Rechteck oder Rundholz; Knickwiderstand um eine Achse (k_c auf drei Stellen):
+// nach SIA 265; Querschnitt Rechteck oder Rundholz; Knickwiderstand um eine Achse (k_c genau, gezeigt auf drei Stellen):
 // shared/column-check.js, gleich in BeamSmith Web
 export const kcTableRow = sharedKcTableRow;
 export const timberKc = kcValue;

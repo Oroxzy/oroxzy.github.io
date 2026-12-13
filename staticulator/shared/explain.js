@@ -171,7 +171,7 @@ function shapeName(family) {
 }
 
 // x: { timber, r (column-check.js steelColumn bzw. timberColumn), name, family (Stahl), k (columnLengths), material
-// ({ lambda0, glulam }, Holz), table (k_c wie aus der Tabelle), gamma (Lastbeiwert von Hand), list (Absätze der App
+// ({ lambda0, glulam }, Holz), table (Tabellenzeile k_c zur Erklärung), gamma (Lastbeiwert von Hand), list (Absätze der App
 // zum Schritt „Nachweis“) }. Den Schritt „Stütze auf Lager …“ und die Last aus Flächenlasten erklärt die App selbst.
 // Ohne r (kein Profil reicht) gibt es nur die Boxen zu Last und Knicklänge.
 export function columnWhy(title, x) {
@@ -226,11 +226,11 @@ export function columnWhy(title, x) {
       return x.table
         ? why(t('Wie liest man k<sub>c</sub> ab?'), [
           t('Tabelle HBT S. 52: Zeilen λ<sub>rel</sub> in Schritten von 0.02, Spalten Vollholz und Brettschichtholz. λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert dann zwischen zwei Zeilen (ungerade Hundertstel), nimmt man die nächsthöhere.'),
-          t('Brettschichtholz ist gerader und gleichmässiger als Vollholz: β<sub>c</sub> = 0.1 statt 0.2, darum ein etwas höheres k<sub>c</sub>. Die App rechnet die Tabellenzeile selbst nach SIA 265; die Seitenangabe zeigt, wo man nachschlagen kann.'),
+          t('Brettschichtholz ist gerader und gleichmässiger als Vollholz: β<sub>c</sub> = 0.1 statt 0.2, darum ein etwas höheres k<sub>c</sub>. Die App rechnet k<sub>c</sub> genau nach SIA 265 und zeigt die Tabellenzeile nur zur Erklärung; die Seitenangabe zeigt, wo man nachschlagen kann.'),
         ])
         : why(t('Woher kommt k<sub>c</sub>?'), [
           t('Hier exakt nach SIA 265 gerechnet: k = 0.5·[1 + β<sub>c</sub>(λ<sub>rel</sub> − 0.3) + λ<sub>rel</sub>²], dann k<sub>c</sub> = 1 / (k + √(k² − λ<sub>rel</sub>²)). Bis λ<sub>rel</sub> = 0.3 ist k<sub>c</sub> = 1.'),
-          t('Die Tabelle HBT S. 52 gibt dieselben Werte in Schritten von 0.02 an; mit „k<sub>c</sub> wie aus der HBT-Tabelle“ rechnet die App mit der Tabellenzeile, wie an der Bauschule üblich.'),
+          t('Die Tabelle HBT S. 52 gibt dieselben Werte in Schritten von 0.02 an; mit „k<sub>c</sub>-Tabellenzeile (HBT) zeigen“ steht die Tabellenzeile zur Erklärung im Lösungsweg, gerechnet wird genau.'),
         ]);
     }
     if (key.startsWith('Knickwiderstand')) {
@@ -261,7 +261,7 @@ export function columnWhy(title, x) {
       return why(t('Warum diese Knickspannungskurve?'), [
         t('Echte Stützen sind nie ganz gerade und haben Eigenspannungen aus dem Walzen oder Schweissen. Die Kurven a bis d fassen das zusammen; ein grösseres α<sub>K</sub> bedeutet mehr Abminderung (a 0.21, b 0.34, c 0.49, d 0.76).'),
         t('Zuordnung nach SIA 263 Figur 7: hohe Walzprofile ((h − t<sub>f</sub>)/b &gt; 1.2, z. B. IPE, HEA/HEB/HEM ab 400) um y → a, um z → b; gedrungene H-Profile ((h − t<sub>f</sub>)/b ≤ 1.2, HEA/HEB/HEM bis 360) um y → b, um z → c; t<sub>f</sub> &gt; 100 mm → d. Warmgefertigte Hohlprofile RRW → a. Kaltgefertigte RRK, U-Profile und die Rundrohre ROR (im Katalog „nahtlos und geschweisst“, nicht sicher warmgefertigt) → c.'),
-        t('χ<sub>K</sub> ist der Anteil der plastischen Normalkraft, der wegen des Knickens noch übrig bleibt; im Lösungsweg auf drei Stellen gerundet wie von Hand. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.'),
+        t('χ<sub>K</sub> ist der Anteil der plastischen Normalkraft, der wegen des Knickens noch übrig bleibt; im Lösungsweg auf drei Stellen gezeigt, gerechnet mit dem genauen Wert. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.'),
       ]);
     }
     if (key.startsWith('Knickwiderstand')) {
