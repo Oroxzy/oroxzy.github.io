@@ -163,8 +163,10 @@ export const TIMBER_COLUMN = Object.fromEntries(Object.entries(TIMBER_TEXT).map(
 
 // Ablesen wie im Unterricht aus der Tabelle HBT S. 52 (Schritt 0.02): λ_rel auf zwei Stellen runden, ein Wert
 // zwischen zwei Zeilen (ungerade Hundertstel) gilt mit der nächsthöheren Zeile.
+// Erst wie im Lösungsweg auf drei Stellen, dann auf zwei (Abnahme BR-3: λ_rel 1.14489 steht dort als „1.145“; aus
+// 1.14489 direkt gerundet wurde Zeile 1.14 statt – nach der gezeigten Regel – 1.15 → Zeile 1.16)
 export function kcTableRow(lambdaRel) {
-  const rounded = Math.round(lambdaRel * 100) / 100;
+  const rounded = Math.round(Math.round(lambdaRel * 1000) / 10 + 1e-9) / 100;
   return Math.round(Math.ceil(rounded / 0.02 - 1e-9) * 2) / 100;
 }
 

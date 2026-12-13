@@ -34,7 +34,7 @@ export const TERMS = [
   { re: /(^|[^A-Za-z\\])N_d(?![A-Za-z{])/, sym: 'N<sub>d</sub>', text: t_('Bemessungs-Normalkraft: die Kraft längs des Stabs (Druck in der Stütze, Zug im Hänger), mit Lastbeiwerten.') },
   { re: /\\gamma_F/, sym: 'γ<sub>F</sub>', text: t_('Lastbeiwert: macht aus der charakteristischen Last den Bemessungswert (ständig 1.35, Nutzlast 1.5).') },
   { re: /R_k/, sym: 'R<sub>k</sub>', text: t_('Lagerkraft des gewählten Lagers aus der Berechnung oben (charakteristisch, nach oben positiv).') },
-  { re: /g_k|q_k/, sym: 'g<sub>k</sub>, q<sub>k</sub>', text: t_('Ständige Last (Eigengewicht, Aufbau) und Nutzlast, charakteristisch – also ohne Lastbeiwert – in kN/m².') },
+  { re: /g_k|q_k/, sym: 'g<sub>k</sub>, q<sub>k</sub>', text: t_('Ständige Last (Eigengewicht, Aufbau) und Nutzlast, charakteristisch – also ohne Lastbeiwert –: als Streckenlast in kN/m, als Flächenlast in kN/m².') },
   { re: /A_E/, sym: 'A<sub>E</sub>', text: t_('Einzugsfläche: der Teil der Decke, dessen Last die Stütze trägt.') },
   { re: /(^|[^A-Za-z\\])q_d/, sym: 'q<sub>d</sub>', text: t_('Bemessungslast pro Meter Träger (mit Lastbeiwerten), in kN/m.') },
   // Knicklänge
@@ -75,7 +75,7 @@ export const TERMS = [
   // Holz
   { re: /f_\{m,d\}/, sym: 'f<sub>m,d</sub>', text: t_('Biegefestigkeit des Holzes, Bemessungswert f<sub>m,k</sub> / γ<sub>M</sub> (EN 338 / EN 14080, Sicherheit schon drin); in den Holzbautabellen zum Vergleich nachschlagen.') },
   { re: /f_\{v,d\}/, sym: 'f<sub>v,d</sub>', text: t_('Schubfestigkeit des Holzes (Bemessungswert, Festwert SIA 265 wie im Skript).') },
-  { re: /\\eta_w|\\eta_t/, sym: 'η<sub>w</sub>', keys: ['η_w', 'η_t'], text: t_('Feuchtebeiwert: geschützt 1.0, teilweise geschützt oder bewittert 0.8, direkt bewittert oder feucht 0.6 – nasses Holz ist schwächer. η<sub>t</sub>: Einwirkungsdauer, allgemein 1.0.') },
+  { re: /\\eta_w|\\eta_t/, sym: 'η<sub>w</sub>, η<sub>t</sub>', keys: ['η_w', 'η_t'], text: t_('Feuchtebeiwert: geschützt 1.0, teilweise geschützt oder bewittert 0.8, direkt bewittert oder feucht 0.6 – nasses Holz ist schwächer. η<sub>t</sub>: Einwirkungsdauer, allgemein 1.0.') },
   { re: /h_M|h_V/, sym: 'h<sub>M</sub>, h<sub>V</sub>', text: t_('Nötige Höhe aus der Biegung (M) bzw. aus dem Schub (V). Die grössere zählt, dann aufrunden.') },
   { re: /W_[yz](?![A-Za-z])/, sym: 'W<sub>y</sub>', text: t_('Widerstandsmoment des Rechtecks = b · h² / 6: die Höhe zählt im Quadrat, darum stellt man Balken hochkant.') },
   { re: /\\sigma_\{m,d\}/, sym: 'σ<sub>m,d</sub>', text: t_('Biegespannung am oberen und unteren Rand = M<sub>d</sub> / W.') },
@@ -150,6 +150,12 @@ export function termsBox(html, seen, terms = TERMS) {
   const found = texTerms(source, terms).filter((term) => !seen.has(term.sym));
   if (!found.length) return '';
   for (const term of found) seen.add(term.sym);
+  return termsBoxOf(found);
+}
+
+// Kasten „Begriffe“ für eine feste Liste (z. B. η im Nachweis-Schritt, shared/explain.js)
+export function termsBoxOf(found) {
+  if (!found.length) return '';
   const items = found.map((term) => `<div><dt>${termSym(term)}</dt><dd>${termText(term)}</dd></div>`).join('');
   return `<div class="d-terms"><div class="d-terms-title"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5zM6.5 19H18v-2H6.5a.5.5 0 0 0 0 1z" fill="currentColor"/></svg>${t('Begriffe')}</div><dl>${items}</dl></div>`;
 }

@@ -13,9 +13,10 @@ export { textHash };
 // grade; Holz: timber, b, h, exposure ('dry' | 'partial' | 'wet'), table (k_c wie aus der HBT-Tabelle).
 // Von Hand: HEB 200 S235, L_K = 5 m: λ_K,z = 500 / 5.07 = 98.7, λ_E = π √(210 000 / 235) = 93.9, λ̄_K,z = 1.051, Kurve c:
 // Φ = 0.5 [1 + 0.49 · 0.851 + 1.105] = 1.261, χ = 1 / (1.261 + √(1.261² − 1.051²)) = 0.511,
-// N_K,Rd = 0.511 · 78.08 · 23.5 / 1.05 = 893 kN (die Musterlösung 2023 hat 894 kN mit ungerundetem χ).
-// C24 120/220, L_K = 2.7 m: λ_z = 2700 / 34.6 = 77.9, λ_rel = 77.9 / 57 = 1.367 → Zeile 1.38, k_c = 0.437,
-// N_K,Rd = 0.437 · 12.4 · 26 400 = 143.1 kN (Musterlösung 144 kN).
+// N_K,Rd = 0.511 · 78.08 · 23.5 / 1.05 = 893 kN.
+// C24 140/240, L_K = 3.0 m: i_z = 140 / √12 = 40.4 mm, λ_z = 3000 / 40.4 = 74.2, λ_rel = 74.2 / 57 = 1.302 → Zeile 1.30,
+// k = 0.5 [1 + 0.2 · (1.30 − 0.3) + 1.30²] = 1.445, k_c = 1 / (1.445 + √(1.445² − 1.30²)) = 0.482,
+// N_K,Rd = 0.482 · 12.4 · 33 600 = 200.8 kN, η = 150 / 200.8 = 0.75 (eigene Handrechnung nach SIA 265).
 export const COLUMN_OUTLINE_CASES = [
   {
     id: 'heb200', title: 'Stahl HEB 200 S235, N_d = 850 kN, L = 5 m, Fall 2 (Klasse 1)',
@@ -46,10 +47,10 @@ export const COLUMN_OUTLINE_CASES = [
     blocks: ['res', 'given res note', 'eq+src given note given eq eq res note note sketch', 'eq eq eq res res note', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
   },
   {
-    id: 'c24', title: 'Holz C24 120/220, N_d = 135 kN, L = 2.7 m, k_c aus der Tabelle (Musterlösung: 144 kN)',
-    design: { material: 'timber', timber: 'C24', b: 120, h: 220, exposure: 'dry', table: true, N: 135, L: 2.7, euler: 2 },
+    id: 'c24-140', title: 'Holz C24 140/240, N_d = 150 kN, L = 3 m, k_c aus der Tabelle (von Hand: 200.8 kN)',
+    design: { material: 'timber', timber: 'C24', b: 140, h: 240, exposure: 'dry', table: true, N: 150, L: 3, euler: 2 },
     steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte', 'Schlankheit', 'Knickbeiwert kc', 'Knickwiderstand', 'Nachweis'],
-    proofs: [['', '0.94']],
+    proofs: [['', '0.75']],
     blocks: ['res', 'given res note', 'res res note sketch', 'res res note', 'res+src res+src note', 'given+src eq eq res', 'proof'],
   },
   {
@@ -136,14 +137,14 @@ export function stepTexts(html) {
 
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
-  heb200: 'fc060104', hea260: '368180b1', ipe600: '3de826e5', rrk200: '9f51d891', c24: 'eb32cdb9', 'gl24h-wet': '1b21d90b',
-  'heb200-z': 'fd08ad1b', 'c24-z': 'e860f926',
+  heb200: '1cbbb20b', hea260: 'e2b107cb', ipe600: 'ab4def06', rrk200: '9f51d891', 'c24-140': '61de3201', 'gl24h-wet': 'a1afed3e',
+  'heb200-z': 'c14982ae', 'c24-z': 'ed351f66',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
 export const COLUMN_EXPLAIN_HASH = {
-  heb200: 'c093dd0b', hea260: '768c4dc5', ipe600: '180cbd3e', rrk200: '65ead015', c24: '96f8bb57', 'gl24h-wet': '1d3481ec',
-  'heb200-z': '3c01e6a6', 'c24-z': '50df0bc5',
+  heb200: '3b0a4c10', hea260: 'c74dfb42', ipe600: '782edc85', rrk200: '90f437f2', 'c24-140': '5fa55aa5', 'gl24h-wet': '12b6c9d2',
+  'heb200-z': '1703c6dd', 'c24-z': '00d25542',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
@@ -211,8 +212,8 @@ export const TENSION_CASES = [
 ];
 
 // Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
-export const TENSION_TEXT_HASH = { steel: '3c372566', timber: '6edd9609' };
-export const TENSION_EXPLAIN_HASH = { steel: '9c4919c8', timber: '1e023eab' };
+export const TENSION_TEXT_HASH = { steel: '43dd93e9', timber: 'b891a7f5' };
+export const TENSION_EXPLAIN_HASH = { steel: 'abf42e23', timber: 'f9702354' };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App
 export function tensionOutlineChecks(render) {

@@ -10,7 +10,7 @@ import { escapeHtml, fixed, plain } from './format.js';
 import { percentText } from './steps.js';
 import { EULER_TEXT, EULER_BETA } from './column-check.js';
 import { TIMBER_EXPOSURE, DEFLECTION_LIMITS } from './beam-check.js';
-import { deflectionCell, sigFixed } from './beam-steps.js';
+import { deflectionCell, sigFixed, downFixed } from './beam-steps.js';
 import { t, t_, tr } from './i18n.js';
 
 // Sprache: Die Bausteine übersetzen ihre eigenen Texte. Was die Apps hineingeben (labelText, options, title …), kommt
@@ -48,9 +48,32 @@ export function checkField(path, labelText, checked, title = '', disabled = fals
   return `<label class="d-check"${title ? ` title="${escapeHtml(title)}"` : ''}><input type="checkbox" data-d="${path}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}><span>${labelText}</span></label>`;
 }
 
+// Radiogruppen wie im Betriebssystem (WAI-ARIA, BeamSmith G-U12): ein Tab-Stopp je Gruppe (der gewählte Knopf, ohne
+// Wahl der erste), Pfeiltasten wählen den nächsten bzw. vorigen, Pos1/Ende den ersten bzw. letzten
+const stop = (selected, index, anySelected) => (selected || (!anySelected && index === 0) ? '0' : '-1');
+
+function onRadioKey(event) {
+  const radio = event.target && event.target.closest ? event.target.closest('[role="radiogroup"] > [role="radio"]') : null;
+  if (!radio || event.altKey || event.ctrlKey || event.metaKey) return;
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last' }[event.key];
+  if (step === undefined) return;
+  const radios = [...radio.parentElement.children].filter((b) => b.getAttribute('role') === 'radio' && !b.disabled);
+  const index = radios.indexOf(radio);
+  const next = radios[step === 'first' ? 0 : step === 'last' ? radios.length - 1 : (index + step + radios.length) % radios.length];
+  event.preventDefault();
+  if (!next || next === radio) return;
+  const { set, value } = next.dataset;
+  next.click();
+  // Die App baut das Formular beim Wählen neu auf: dann den neuen gewählten Knopf fokussieren
+  const again = next.isConnected ? next : document.querySelector(`[role="radio"][data-set="${set}"][data-value="${value}"]`);
+  if (again) again.focus();
+}
+if (typeof document !== 'undefined') document.addEventListener('keydown', onRadioKey);
+
 // Umschalter; options: [[wert, text, title?], …]
 export function segmented(path, options, value, label = '') {
-  return `<div class="d-seg" role="radiogroup"${label ? ` aria-label="${escapeHtml(label)}"` : ''}>${options.map(([v, text, title]) => `<button type="button" role="radio" aria-checked="${v === value}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</button>`).join('')}</div>`;
+  const anySelected = options.some(([v]) => v === value);
+  return `<div class="d-seg" role="radiogroup"${label ? ` aria-label="${escapeHtml(label)}"` : ''}>${options.map(([v, text, title], i) => `<button type="button" role="radio" aria-checked="${v === value}" tabindex="${stop(v === value, i, anySelected)}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</button>`).join('')}</div>`;
 }
 
 // Umschalter mit der Beschriftung darüber wie bei Zahl- und Auswahlfeldern: alle Beschriftungen einer Zeile auf
@@ -137,7 +160,8 @@ export function eulerIcon(id) {
 }
 
 export function eulerPicker(path, value) {
-  return `<div class="d-euler" role="radiogroup" aria-label="${t('Eulerfall')}">${EULER_CASES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === value}" class="${c.id === value ? 'on' : ''}" data-set="${path}" data-value="${c.id}" title="${escapeHtml(t(c.text))}">${eulerIcon(c.id)}<span>${tr`Fall ${c.id}`}<br><b>β = ${c.beta}</b></span></button>`).join('')}</div>`;
+  const anySelected = EULER_CASES.some((c) => c.id === value);
+  return `<div class="d-euler" role="radiogroup" aria-label="${t('Eulerfall')}">${EULER_CASES.map((c, i) => `<button type="button" role="radio" aria-checked="${c.id === value}" tabindex="${stop(c.id === value, i, anySelected)}" class="${c.id === value ? 'on' : ''}" data-set="${path}" data-value="${c.id}" title="${escapeHtml(t(c.text))}">${eulerIcon(c.id)}<span>${tr`Fall ${c.id}`}<br><b>β = ${c.beta}</b></span></button>`).join('')}</div>`;
 }
 
 // Stütze: Länge (opts.withL: false, wenn die Länge aus der Skizze kommt), Eulerfall und eigenes β; darunter
@@ -261,7 +285,7 @@ export function beamListParts(rows, opts = {}) {
     ...extraColumns(opts),
     weightColumn(opts.wall),
     { head: `W${opts.axis ? `<sub>${opts.axis}</sub>` : ''} [cm³${unit}]`, title: opts.wTitle || '', cls: 'num', cell: (r) => small(r.W, 1) },
-    { head: `M<sub>Rd</sub> [kNm${unit}]`, cls: 'num', cell: (r) => small(r.mRd, 1) },
+    { head: `M<sub>Rd</sub> [kNm${unit}]`, cls: 'num', cell: (r) => (Math.abs(r.mRd) < 1 ? downFixed(r.mRd, 1, 3) : downFixed(r.mRd, 1)) },
     { head: 'η<sub>M</sub>', cls: 'num', opt: true, cell: (r) => pct(r.etaM, show) },
     { head: 'η<sub>V</sub>', title: t('Querkraft (Holz: Schub)'), cls: 'num', opt: true, cell: (r) => (r.etaV === null || r.etaV === undefined ? '–' : pct(r.etaV, show)) },
     opts.deflection ? { head: 'w [mm]', title: t('massgebende Durchbiegung, K = am Kragarm'), cls: 'num', cell: (r) => deflectionCell(r.sls) } : null,
@@ -273,7 +297,7 @@ export function beamListParts(rows, opts = {}) {
 // rows: { key, label, chosen, good, eta, family, grade, g, A, nY, nZ, gov ('y' | 'z' | null bei gleichen), digits, eff }
 export function columnListParts(rows, opts = {}) {
   const nCell = (axis) => (r) => {
-    const value = `${fixed(axis === 'y' ? r.nY : r.nZ, r.digits || 0)}${r.eff ? '<sup>A<sub>eff</sub></sup>' : ''}`;
+    const value = `${downFixed(axis === 'y' ? r.nY : r.nZ, r.digits || 0)}${r.eff ? '<sup>A<sub>eff</sub></sup>' : ''}`;
     return r.gov === axis ? `<b>${value}</b>` : value;
   };
   const columns = [

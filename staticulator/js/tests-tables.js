@@ -14,6 +14,42 @@ import { solutionChecks } from '../shared/tests-solution.js';
 import { solve, internalForces } from './statik.js';
 import { renderSolution } from './solution.js';
 import { judgeValue } from './self-check.js';
+import { EXAMPLES } from './examples.js';
+import { evaluateEntries } from '../shared/self-check.js';
+
+// Negative Zahlen im Text (ausserhalb der Formeln) mit echtem Minus „−“, nicht mit Bindestrich: Lösungsweg aller
+// Beispiele in allen Stufen (Momententabelle, Werte-Tabelle, Erklärsätze) und „Eigene Lösung prüfen“ (richtig: …)
+function minusChecks() {
+  const bad = [];
+  let parts = 0;
+  for (const example of EXAMPLES) {
+    const result = solve(example.model);
+    if (!result.ok) continue;
+    const forces = internalForces(result);
+    for (const options of [{}, { explain: true }, { exam: true }]) {
+      parts++;
+      // Formeln (ohne Browser als <code>) und Attribute zählen nicht
+      const text = renderSolution(result, forces, 2, options).replace(/<code>[\s\S]*?<\/code>/g, '').replace(/<[^>]*>/g, ' ');
+      const hit = text.match(/(^|[\s(\/=:])-\d/);
+      if (hit) bad.push(`${example.id}: …${text.slice(Math.max(0, hit.index - 30), hit.index + 12).trim()}…`);
+    }
+  }
+  // Begriffe der Familie: „Lagerkraft/Lagerkräfte“ statt „Reaktion(en)“, „senkrecht/waagrecht“ statt „vertikal/horizontal“
+  const words = [];
+  for (const example of EXAMPLES) {
+    const result = solve(example.model);
+    if (!result.ok) continue;
+    const text = renderSolution(result, internalForces(result), 2, { explain: true }).replace(/<code>[\s\S]*?<\/code>/g, '').replace(/<[^>]*>/g, ' ');
+    for (const m of text.matchAll(/\b(Reaktion\w*|vertikal\w*|horizontal(?!kr|la)\w*)/g)) words.push(`${example.id}: ${m[0]}`);
+  }
+  const terms = { ok: !words.length, text: `Erklärt, alle Beispiele: „Lagerkraft“ und „senkrecht/waagrecht“${words.length ? ` – noch: ${[...new Set(words)].slice(0, 5).join(', ')}` : ''}` };
+  const verdict = evaluateEntries([{ key: 'm', value: -12.5, unit: 'kNm' }], { m: '12.5' }, { checked: true, shown: true }).verdicts.m;
+  return [
+    terms,
+    { ok: parts > 30 && !bad.length, text: `Lösungsweg von ${parts / 3} Beispielen in drei Stufen: negative Zahlen im Text mit „−“${bad.length ? ` – Bindestrich: ${bad.slice(0, 3).join('; ')}` : ''}` },
+    { ok: verdict && verdict.solution === '−12.50 kNm', text: `Eigene Lösung prüfen: Lösung „${verdict && verdict.solution}“ mit „−“ (soll „−12.50 kNm“)` },
+  ];
+}
 
 export function tableGroups() {
   const profiles = PROFILES.map((p) => ({
@@ -37,6 +73,7 @@ export function tableGroups() {
     { title: 'Eigene Rechnung: Knickwiderstand Stahl', source: 'shared/steel-buckling.js – SIA 263 Figur 7, EN 1993-1-1 6.3.1, EN 1993-1-5 4.4', checks: steelBucklingChecks() },
     { title: 'Eigene Rechnung: Holz', source: 'shared/timber-values.js – EN 338:2016, EN 14080:2013, SIA 265 (γ_M, Festwerte f_v,d und f_c,90,d, k_c)', checks: timberValueChecks(TIMBER) },
     { title: 'Aufleuchten: was hat sich geändert', source: 'shared/flash.js (gleich in beiden Apps)', checks: flashChecks() },
+    { title: 'Lösungsweg: echtes Minuszeichen und Begriffe der Familie', source: 'js/solution.js, shared/self-check.js (label aus shared/format.js)', checks: minusChecks() },
     { title: 'Lösungsweg: Umbruch der Formeln', source: 'shared/steps.js (gleich in beiden Apps)', checks: stepsChecks() },
     { title: 'Zahlen lesen: Einheit, Minus, Tausender', source: 'shared/format.js parseNumber, numberIssue, grouped (alle Apps)', checks: parserChecks() },
     { title: 'Namen mit Index in Skizze und Flächen', source: 'shared/format.js indexName, indexParts, svgIndexText (alle Apps)', checks: indexChecks() },

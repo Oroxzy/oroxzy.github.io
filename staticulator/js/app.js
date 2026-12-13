@@ -1,17 +1,17 @@
 // StatiCulator Web – Oberfläche
-import { solve, internalForces, resolveModel, axisZAt } from './statik.js';
+import { solve, internalForces, resolveModel, axisZAt, issueWithValue, MAX_LOAD } from './statik.js';
 import { parseFileText, looksLikeModel, beamSmithFile, isForeignFormat, droppedText } from './file-check.js';
-import { renderFigure, arrowHeadPath } from './figure.js';
+import { renderFigure, arrowHeadPath, TEXT_SCALE_MAX } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams } from '../shared/diagrams.js';
-import { renderSolution, renderMessages, hasLoads } from './solution.js';
+import { renderSolution, renderMessages, hasLoads, forceText, shownForce, shownSign } from './solution.js';
 import { EXAMPLES, EXAMPLE_GROUPS, exampleById, emptyModel, deletionPlan } from './examples.js';
-import { parseNumber, readNumber, numberIssue, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
+import { parseNumber, readNumber, numberIssue, plain, escapeHtml, label, fixed, htmlName, length, grouped } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, deflectionAt, deflectionBasis, deflectionMarks } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, storageWorks } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
-import { initTermTips } from '../shared/term-tips.js';
+import { freeTop, initTermTips } from '../shared/term-tips.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { initPhotoImport, resetImport } from '../shared/photo-import.js';
@@ -575,7 +575,8 @@ function refreshPositionTables() {
   if (state.last) showInputIssues(inputIssues(state.model));
 }
 
-function update() {
+// draw: false nur beim Wechsel der Stufe – Skizze und Flächen sind dann gleich (in allen Beispielen byte-gleich geprüft)
+function update({ draw = true } = {}) {
   const moved = keepOnBeam();
   state.spanMoved = moved;
   // Hinweis nur, wenn gerade niemand tippt oder zieht (sonst beim Loslassen bzw. Verlassen des Feldes)
@@ -591,10 +592,12 @@ function update() {
   state.last = { result, resolved, forces };
   // Cursor und Herleitung gehören zur alten Rechnung (Eingabe, Rückgängig, Pfeiltasten ohne Mausbewegung)
   hideDiagramCursor();
-  drawFigure();
+  if (draw) drawFigure();
 
   // Ohne Lasten keine Flächen (zwei leere Diagramme wären nur Nullen, SC2-21); der Lösungsweg sagt dann, wie es weitergeht
-  if (forces && forces.ok && hasLoads(result)) {
+  if (!draw) {
+    // Skizze und Flächen bleiben
+  } else if (forces && forces.ok && hasLoads(result)) {
     setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
     $('diagramCard').hidden = false;
   } else {
@@ -790,7 +793,7 @@ function checkInputs(model) {
   });
   const [a, b] = model.supports;
   if (a && b && num(a.x) && num(b.x) && Math.abs(a.x - b.x) < 1e-9) {
-    add('error', 'support', 0, 'x', t('A und B liegen senkrecht übereinander: Die vertikalen Reaktionen lassen sich so nicht bestimmen. Die Lager brauchen verschiedene x.'));
+    add('error', 'support', 0, 'x', t('A und B liegen senkrecht übereinander: Die senkrechten Lagerkräfte lassen sich so nicht bestimmen. Bitte den Lagern verschiedene x geben.'));
     add('error', 'support', 1, 'x', null);
   }
 
@@ -805,10 +808,10 @@ function checkInputs(model) {
     add('error', 'support', 1, 'type', null);
     horizontal.forEach(({ i }) => add('error', 'load', i, 'dir', null));
   } else if (fixed === 0) {
-    add('warn', 'support', 0, 'type', t('Zwei Loslager: Das System ist horizontal verschieblich (labil). Üblich ist ein Festlager und ein Loslager.'));
+    add('warn', 'support', 0, 'type', t('Zwei Loslager: Das System ist waagrecht verschieblich (labil). Üblich ist ein Festlager und ein Loslager.'));
     add('warn', 'support', 1, 'type', null);
   } else if (fixed === 2 && horizontal.length) {
-    add('warn', 'support', 0, 'type', t('Zwei Festlager mit Horizontalkraft: horizontal statisch unbestimmt. Die Horizontalkraft wird vereinfachend ganz einem Lager zugewiesen.'));
+    add('warn', 'support', 0, 'type', t('Zwei Festlager mit Horizontalkraft: waagrecht statisch unbestimmt. Die Horizontalkraft wird vereinfachend ganz einem Lager zugewiesen.'));
     add('warn', 'support', 1, 'type', null);
   }
 
@@ -818,10 +821,15 @@ function checkInputs(model) {
     const name = (l.name || '').trim() || auto[i];
     // Trapez-/Dreieckslast: Wert am Ende (leer = gleichmässig); 0 am Anfang ist dann eine Dreieckslast
     const hasEnd = l.kind === 'q' && l.value2 !== null && l.value2 !== undefined;
-    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
+    // gerechnet wird bis zur Korrektur gleichmässig mit dem Anfangswert: das sagt die Meldung (Prüfrunde 12.12., R-A9)
+    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', num(l.value)
+      ? tr`${name}: Wert am Ende ist keine Zahl. Bis zur Korrektur wird gleichmässig mit ${length(Math.abs(l.value), state.decimals)} kN/m gerechnet (Zahl eintragen oder Feld leeren = gleichmässig).`
+      : tr`${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
     else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', tr`${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.`);
     if (!num(l.value)) add('error', 'load', i, 'value', tr`${name}: Wert ${missing(l.value)}.`);
+    else if (Math.abs(l.value) > MAX_LOAD) add('error', 'load', i, 'value', tr`${name}: Wert über 1 000 000 – zu gross, die Last wird nicht berücksichtigt. Eingabe und Einheit prüfen.`);
     else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', tr`${name}: Der Wert ist 0, die Last wirkt nicht.`);
+    if (hasEnd && num(l.value2) && Math.abs(l.value2) > MAX_LOAD) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende über 1 000 000 – zu gross, die Last wird nicht berücksichtigt. Eingabe und Einheit prüfen.`);
     if (l.kind === 'q') {
       if (!num(l.x1)) add('error', 'load', i, 'x1', tr`${name}: Anfang („von“) ${missing(l.x1)}.`);
       if (!num(l.x2)) add('error', 'load', i, 'x2', tr`${name}: Ende („bis“) ${missing(l.x2)}.`);
@@ -854,15 +862,20 @@ function showInputIssues(issues) {
   // Meldung ohne eigenen Text (weiteres Feld zur selben Meldung, z. B. alle Achspunkte bei „keine Länge“): das Feld
   // zeigt auf die Meldung davor in derselben Tabelle
   const lastText = {};
-  // Steht im Feld eine Zahl mit falscher Einheit, sagt die Meldung das dazu: „Lager B: x ist keine gültige Zahl
-  // (Einheit passt nicht: erwartet m).“ (numberIssue, shared/format.js)
+  // Die Meldung nennt den eingegebenen Text und sagt, was zu tun ist: „Lager B: x ist keine gültige Zahl („8.5 kN“,
+  // Einheit passt nicht: erwartet m). Bitte eine Zahl in m eingeben.“ (numberIssue, shared/format.js)
   const shown = new Map();
   for (const issue of issues) {
     if (!issue.text || issue.level !== 'error') continue;
     const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
     const field = row && row.querySelector(`input[data-field="${issue.field}"]`);
     const unit = fieldUnit(issue.table, issue.field, issue.index);
-    if (field && readNumber(field.value, unit).issue === 'unit') shown.set(issue, `${issue.text.replace(/\.$/, '')} (${numberIssue(field.value, unit)}).`);
+    // ungültige Zahl oder leeres Pflichtfeld: eingegebener Text, Grund und Abhilfe (statik.js, issueWithValue); das Ende
+    // einer Trapezlast sagt es schon („leer lassen = gleichmässig“)
+    if (!field || issue.field === 'value2') continue;
+    const read = readNumber(field.value, unit);
+    if (read.issue) shown.set(issue, issueWithValue(issue.text, field.value, unit, read.issue === 'number' ? '' : numberIssue(field.value, unit)));
+    else if (!field.value.trim()) shown.set(issue, issueWithValue(issue.text, '', unit));
   }
   const textOf = (issue) => shown.get(issue) || issue.text;
   for (const issue of issues) {
@@ -945,7 +958,8 @@ function figureWidth() {
 }
 
 // Schriftfaktor der Flächen und der Biegelinie (shared/diagrams.js, textScale): Unter 440 px wird das Bild verkleinert
-// gezeigt, die Schrift fiele auf 7 bis 8 px; die Flächen setzen sie dann entsprechend grösser (höchstens 1.4-fach).
+// gezeigt, die Schrift fiele auf 7 bis 8 px; die Flächen setzen sie dann entsprechend grösser (höchstens 1.7-fach,
+// TEXT_SCALE_MAX: so wächst sie am Handy auch mit dem Schrift-Zoom mit).
 // Im Druck und im gespeicherten Bild 1. Die Skizze nimmt denselben Faktor (renderFigure, textScale; SC2-3).
 function drawingTextScale() {
   if (printing || exportWidth) return 1;
@@ -1027,6 +1041,7 @@ function holdFigure(column, px, before) {
 
 let pending = 0;
 let pendingFull = false;
+let pendingDraw = false; // Skizze und Flächen neu zeichnen (nicht beim blossen Wechsel der Stufe)
 // Ausstehende Neuberechnung sofort (vor dem Neuladen beim Sprachwechsel): Speicher und Verlauf haben dann den
 // letzten Stand
 function flushRender() {
@@ -1035,18 +1050,25 @@ function flushRender() {
   pendingFull = false;
   update();
 }
-function queueRender(full) {
+function queueRender(full, draw = true) {
   if (full) pendingFull = true;
+  if (draw) pendingDraw = true;
   cancelAnimationFrame(pending);
   pending = requestAnimationFrame(() => {
     const doFull = pendingFull || !state.last;
+    const doDraw = pendingDraw || !state.last;
     pendingFull = false;
-    if (doFull) update();
+    pendingDraw = false;
+    if (doFull) update({ draw: doDraw });
     else drawFigure();
   });
 }
 function scheduleUpdate() {
   queueRender(true);
+}
+// nur Lösungsweg, Meldungen und Bemessung (Stufe gewechselt): Skizze und Flächen bleiben
+function scheduleSolution() {
+  queueRender(true, false);
 }
 function scheduleFigure() {
   queueRender(false);
@@ -2570,9 +2592,14 @@ function termInfo(key) {
   if (!result || !result.ok) return null;
   const { h, m, v } = result.steps;
   const f = (value) => fixed(value, state.decimals);
+  // gegebene Werte wie im Lösungsweg ohne Informationsverlust (length: 12.25 bleibt 12.25 bei einer Dezimale), „=“ nur,
+  // wenn die gezeigten Zahlen das gezeigte Ergebnis ergeben, sonst „≈“ (Prüfrunde 12.12., R-A3)
+  const d = state.decimals;
   const name = (text) => String(text).replace('_', '');
   const dirWord = { up: t('nach oben'), down: t('nach unten'), right: t('nach rechts'), left: t('nach links') };
-  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
+  // Hebelarm 0: die Kraft dreht nicht (R-A4)
+  const senseText = (moment) => (Math.abs(moment) < 1e-9 ? t('kein Moment (Wirkungslinie durch den Drehpunkt)')
+    : moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
   // Teil einer Trapezlast: „ (Dreieck)“ bzw. „ (Rechteck)“ hinter dem Namen
   const partText = (part) => (part ? ` (${part === 'tri' ? t('Dreieck') : t('Rechteck')})` : '');
   const pivot = { pivotX: m.pivotX, pivotZ: m.pivotZ, pivotName: m.pivot };
@@ -2588,11 +2615,13 @@ function termInfo(key) {
   if (group === 'm' && m.terms[index]) {
     const term = m.terms[index];
     // Trapezlast: Rechteck (Resultierende in der Mitte) und Dreieck (im Drittelspunkt) getrennt
+    const shown = f(term.force);
+    const sign = shownSign(shownForce(term, d), shown);
     const what = term.kind === 'q'
       ? (term.part === 'tri'
-        ? tr`${term.label} (Dreieck): ½ · ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende im Drittelspunkt (x = ${length(term.x, state.decimals)} m)`
-        : tr`${term.label}${partText(term.part)}: ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende in der Mitte (x = ${length(term.x, state.decimals)} m)`)
-      : `${name(term.label)} = ${f(term.force)} kN ${dirWord[term.dir] || ''}`;
+        ? tr`${term.label} (Dreieck): ½ · ${length(term.q, d)} kN/m · ${length(term.length, d)} m ${sign} ${shown} kN, Resultierende im Drittelspunkt (x = ${length(term.x, d)} m)`
+        : tr`${term.label}${partText(term.part)}: ${length(term.q, d)} kN/m · ${length(term.length, d)} m ${sign} ${shown} kN, Resultierende in der Mitte (x = ${length(term.x, d)} m)`)
+      : `${name(term.label)} = ${forceText(term, d)} kN ${dirWord[term.dir] || ''}`;
     return {
       ref: term.ref, ...pivot, x: term.x, z: term.z, vertical: term.kind === 'v' || term.kind === 'q', lever: term.lever, sense: Math.sign(term.moment), resultant: term.kind === 'q',
       text: tr`${what} · Hebelarm ${length(term.lever, state.decimals)} m bis ${m.pivot} · ${senseText(term.moment)}`,
@@ -2600,16 +2629,17 @@ function termInfo(key) {
   }
   if (group === 'v' && v.terms[index]) {
     const term = v.terms[index];
+    const shown = f(Math.abs(term.value));
     const what = term.q !== undefined
-      ? `${term.label}${partText(term.part)}: ${term.half ? '½ · ' : ''}${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(Math.abs(term.value))} kN`
-      : `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+      ? `${term.label}${partText(term.part)}: ${term.half ? '½ · ' : ''}${length(term.q, d)} kN/m · ${length(term.length, d)} m ${shownSign((term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, d))) * Number(length(term.length, d)), shown)} ${shown} kN`
+      : `${name(term.label)} = ${length(Math.abs(term.value), d)} kN`;
     return { ref: term.ref, text: term.value > 0 ? tr`${what} nach oben → positiv (nach oben positiv)` : tr`${what} nach unten → negativ (nach oben positiv)` };
   }
   if (key === 'vu') return { ref: v.unknownRef, text: tr`${name(v.unknown)} gesucht, nach oben angenommen` };
   if (key === 'vk') return { ref: v.knownRef, text: tr`${name(v.knownName)} = ${f(v.known)} kN aus ΣM` };
   if (group === 'h' && h.terms[index]) {
     const term = h.terms[index];
-    const what = `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+    const what = `${name(term.label)} = ${length(Math.abs(term.value), d)} kN`;
     return { ref: term.ref, text: term.value > 0 ? tr`${what} nach rechts → positiv (nach rechts positiv)` : tr`${what} nach links → negativ (nach rechts positiv)` };
   }
   if (key === 'hu' && h.supportName) {
@@ -2662,6 +2692,29 @@ function drawLever(info) {
   const Y = (z) => state.top + (layout.zmax - z) * layout.scale;
   const r1 = (value) => Math.round(value * 10) / 10;
   const width = svg.viewBox.baseVal.width;
+  // Plaketten wachsen am Handy mit der übrigen Schrift der Skizze (gleicher Faktor wie renderFigure, höchstens
+  // TEXT_SCALE_MAX): fest 12.5 Einheiten waren bei 375 px nur 9.1 px gross, bei 320 px 7.6 px (Abnahme BU-4)
+  const ps = Math.min(TEXT_SCALE_MAX, drawingTextScale());
+  // Passt eine Plakette nicht ins Bild («Hebelarm 0: …» war am Handy breiter als die Skizze; BN-2), bricht sie in zwei
+  // Zeilen um, bevorzugt nach Doppelpunkt oder Komma oder vor «=»; erst wenn auch das nicht reicht, wird sie kleiner.
+  // Zweizeilig auch, wenn sie einzeilig nirgends frei liegt (BN-4: la3a2 bei 768 px und 150 % über der Drehpunkt-Zeile)
+  const room = width - 6;
+  const wrapped = new Set();
+  const linesOf = (content) => {
+    if (!wrapped.has(content) && pillWidth(content) * ps <= room) return [content];
+    const splits = [];
+    for (let i = content.indexOf(' '); i > 0; i = content.indexOf(' ', i + 1)) {
+      const two = [content.slice(0, i), content.slice(i + 1)];
+      splits.push({ two, w: Math.max(...two.map(pillWidth)), mark: /[:,]$/.test(two[0]) || /^=/.test(two[1]) });
+    }
+    const fit = splits.filter((x) => x.mark && x.w * ps <= room).sort((a, b) => a.w - b.w)[0];
+    const best = fit || splits.sort((a, b) => a.w - b.w)[0];
+    return best ? best.two : [content];
+  };
+  const rawWidth = (content) => Math.max(...linesOf(content).map(pillWidth));
+  const psOf = (content) => Math.min(ps, room / rawWidth(content));
+  const pw = (content) => rawWidth(content) * psOf(content);
+  const ph = (content) => (20 + 15 * (linesOf(content).length - 1)) * psOf(content);
   const line = (x1, y1, x2, y2, cls) => `<line class="${cls}" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}"/>`;
   // gleiche Pfeilspitze wie in der Skizze: schlankes, gefülltes Dreieck
   const head = (x, y, angle, size = 11) => `<path class="lv-fill" d="${arrowHeadPath(x, y, angle, size)}"/>`;
@@ -2678,11 +2731,14 @@ function drawLever(info) {
   };
   // Plakette: farbiges, abgerundetes Feld mit weisser Schrift; im Bild gehalten
   const pill = (cx, cy, content, anchor = 'middle') => {
-    const w = pillWidth(content);
+    const w = pw(content);
+    const s = psOf(content);
+    const h = ph(content);
     let left = anchor === 'start' ? cx : anchor === 'end' ? cx - w : cx - w / 2;
     left = Math.min(width - w - 3, Math.max(3, left));
-    return `<g class="lv-pill"><rect x="${r1(left)}" y="${r1(cy - 10)}" width="${r1(w)}" height="20" rx="10"/>`
-      + `<text x="${r1(left + w / 2)}" y="${r1(cy + 4.3)}" text-anchor="middle">${escapeHtml(content)}</text></g>`;
+    const size = s !== 1 ? ` style="font-size: ${r1(12.5 * s)}px"` : '';
+    const lines = linesOf(content).map((line, i) => `<text x="${r1(left + w / 2)}" y="${r1(cy - h / 2 + (14.3 + 15 * i) * s)}" text-anchor="middle"${size}>${escapeHtml(line)}</text>`);
+    return `<g class="lv-pill"><rect x="${r1(left)}" y="${r1(cy - h / 2)}" width="${r1(w)}" height="${r1(h)}" rx="${r1(10 * s)}"/>${lines.join('')}</g>`;
   };
   const px = X(info.pivotX);
   const py = Y(info.pivotZ);
@@ -2698,32 +2754,66 @@ function drawLever(info) {
   const senseArc = !info.showMoment && info.showArc && info.lever > 1e-9 && Math.abs(info.sense || 0) > 0;
   if (momentArc || senseArc) placed.push({ x: px - 32, y: py - 34, width: 64, height: 30 });
   const boxOf = (cx, cy, content, anchor = 'middle') => {
-    const w = pillWidth(content);
+    const w = pw(content);
     let left = anchor === 'start' ? cx : anchor === 'end' ? cx - w : cx - w / 2;
     left = Math.min(width - w - 3, Math.max(3, left));
-    return { x: left, y: cy - 10, width: w, height: 20 };
+    return { x: left, y: cy - ph(content) / 2, width: w, height: ph(content) };
   };
   const vb = svg.viewBox.baseVal;
+  // Keine Plakette deckt zu, was sichtbar bleibt (Abnahme AZ-2: am Handy stand „M = …“ auf dem blauen Mass der
+  // Auswahl, „Hebelarm 0: …“ auf der Beschriftung der gewählten Last): die Masskette samt Gesamtmass, alle Texte ohne
+  // eigenes Element (Masszahlen, Winkel, Drehpunkt) und die Beschriftungen der Auswahl samt Bezugsstrich.
+  // Beschriftungen anderer Elemente dürfen darunter liegen, wenn sie mit „Rest abblenden“ zurücktreten.
+  const faded = $('figure').dataset.dim === '1';
+  for (const text of svg.querySelectorAll('text, .lbl-lead')) {
+    const owner = text.closest('[data-ref]');
+    if (faded && owner && !owner.classList.contains('hl-sel') && !owner.classList.contains('hl-hover')) continue;
+    const b = text.getBBox();
+    if (!(b.width > 0 || b.height > 0)) continue;
+    // gedrehte Masszahl (Höhenmass rechts): Ecken mit der eigenen Drehung
+    const turn = text.transform.baseVal.consolidate();
+    const corners = [[b.x, b.y], [b.x + b.width, b.y + b.height], [b.x, b.y + b.height], [b.x + b.width, b.y]]
+      .map(([x, y]) => (turn ? new DOMPoint(x, y).matrixTransform(turn.matrix) : { x, y }));
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    // Text: Rand 3 (overlapArea) nur bei echter Überdeckung, eine Plakette knapp daneben bleibt, wo sie war
+    const inset = text.tagName === 'text' ? 3 : 0;
+    // Beschriftungen anderer Elemente treten unter einer Plakette zurück (lv-under) und wiegen darum leicht; was sichtbar
+    // bleibt (Masszahlen, Drehpunkt-Zeile, Auswahl), deckt eine Plakette nur, wenn es gar nicht anders geht (BN-4)
+    const soft = Boolean(owner) && !owner.classList.contains('hl-sel') && !owner.classList.contains('hl-hover');
+    placed.push({ x: Math.min(...xs) + inset, y: Math.min(...ys) + inset, width: Math.max(...xs) - Math.min(...xs) - 2 * inset, height: Math.max(...ys) - Math.min(...ys) - 2 * inset, soft });
+  }
+  const chainY = (state.figureDims || {}).dimY;
+  if (Number.isFinite(chainY)) placed.push({ x: vb.x, y: chainY - 4, width: vb.width, height: vb.y + vb.height - chainY + 4 });
   const placePill = (content, candidates) => {
     let best = null;
     const tryAt = (c) => {
       const box = boxOf(c.x, c.y, content, c.anchor);
       // oben oder unten aus dem Bild zählt wie eine Überdeckung
       const outside = Math.max(0, vb.y + 2 - box.y) + Math.max(0, box.y + box.height - (vb.y + vb.height - 2));
-      const hit = placed.reduce((sum, o) => sum + overlapArea(box, o, 3), 0) + outside * box.width;
+      const hit = placed.reduce((sum, o) => sum + overlapArea(box, o, 3) * (o.soft ? 1 : 400), 0) + outside * box.width * 400;
       if (!best || hit < best.hit) best = { c, hit, box };
       return hit === 0;
     };
     // erst die bevorzugten Lagen; ist keine frei (lange Zahlen, Rand), schrittweise darum herum suchen
-    if (!candidates.some(tryAt)) {
-      const steps = [[0, -22], [0, 22], [-40, 0], [40, 0], [-40, -22], [40, -22], [-40, 22], [40, 22]];
-      search: for (let k = 1; k <= 3; k++) {
+    const search = () => {
+      if (candidates.some(tryAt)) return;
+      const steps = [[0, -22], [0, 22], [-40, 0], [40, 0], [-40, -22], [40, -22], [-40, 22], [40, 22]].map(([dx, dy]) => [dx, dy * ps]);
+      for (let k = 1; k <= 6; k++) {
         for (const c of candidates) {
           for (const [dx, dy] of steps) {
-            if (tryAt({ ...c, x: c.x + dx * k, y: c.y + dy * k })) break search;
+            if (tryAt({ ...c, x: c.x + dx * k, y: c.y + dy * k })) return;
           }
         }
       }
+    };
+    search();
+    if (best.hit > 0 && linesOf(content).length === 1 && content.includes(' ')) {
+      const single = best;
+      wrapped.add(content);
+      best = null;
+      search();
+      if (best.hit >= single.hit) { wrapped.delete(content); best = single; }
     }
     placed.push(best.box);
     return pill(best.c.x, best.c.y, content, best.c.anchor);
@@ -2744,16 +2834,16 @@ function drawLever(info) {
       // Hilfslinie am Drehpunkt erst unter Lager und Reaktion, damit sie das Lagersymbol nicht kreuzt
       const helpFrom = Math.min(ly - 8, (lowP ?? py) + 4);
       // Plakette auf der Masslinie (wie eine Masszahl); bei kurzem Hebelarm darüber
-      const onLine = Math.abs(fx - px) > pillWidth(leverText) + 34;
+      const onLine = Math.abs(fx - px) > pw(leverText) + 34;
       const mid = (fx + px) / 2;
-      parts.push(line(px, helpFrom, px, ly + DIM_STYLE.extOver, 'lv-help'), lever(fx, ly, px, ly), placePill(leverText, onLine ? [{ x: mid, y: ly }, { x: mid, y: ly - 15 }] : [{ x: mid, y: ly - 15 }, { x: mid, y: ly + 15 }]));
+      parts.push(line(px, helpFrom, px, ly + DIM_STYLE.extOver, 'lv-help'), lever(fx, ly, px, ly), placePill(leverText, onLine ? [{ x: mid, y: ly }, { x: mid, y: ly - 15 * ps }] : [{ x: mid, y: ly - 15 * ps }, { x: mid, y: ly + 15 * ps }]));
     }
     // Moment neben dem Drehpfeil über dem Drehpunkt, zur Bildmitte hin
     const inward = px > width / 2 ? [{ x: px - 36, y: py - 34, anchor: 'end' }, { x: px + 36, y: py - 34, anchor: 'start' }] : [{ x: px + 36, y: py - 34, anchor: 'start' }, { x: px - 36, y: py - 34, anchor: 'end' }];
-    momentAt = [...inward, { x: px, y: py - 60 }, { x: (fx + px) / 2, y: ly + 24 }];
+    momentAt = [...inward, { x: px, y: py - 60 }, { x: (fx + px) / 2, y: ly + 24 * ps }];
     if (info.resultant) {
       placed.push({ x: fx - 6, y: fy - 6, width: 12, height: 12 });
-      parts.push(`<circle class="lv-fill" cx="${r1(fx)}" cy="${r1(fy)}" r="4.5"/>`, placePill('R', [{ x: fx, y: fy - 17 }, { x: fx, y: fy - 36 }, { x: fx + 12, y: fy - 17, anchor: 'start' }, { x: fx - 12, y: fy - 17, anchor: 'end' }]));
+      parts.push(`<circle class="lv-fill" cx="${r1(fx)}" cy="${r1(fy)}" r="4.5"/>`, placePill('R', [{ x: fx, y: fy - 17 * ps }, { x: fx, y: fy - 36 * ps }, { x: fx + 12, y: fy - 17 * ps, anchor: 'start' }, { x: fx - 12, y: fy - 17 * ps, anchor: 'end' }]));
     }
   } else {
     const lx = px + 28;
@@ -2762,7 +2852,7 @@ function drawLever(info) {
       parts.push(line(px, py, lx + DIM_STYLE.extOver, py, 'lv-help'), lever(lx, fy, lx, py), placePill(leverText, [{ x: lx + 9, y: (fy + py) / 2, anchor: 'start' }, { x: lx - 9, y: (fy + py) / 2, anchor: 'end' }]));
     }
     const mid = (fy + py) / 2;
-    momentAt = [{ x: lx + 9, y: mid + 24, anchor: 'start' }, { x: lx + 9, y: mid - 24, anchor: 'start' }, { x: px - 36, y: py - 34, anchor: 'end' }, { x: px + 36, y: py - 34, anchor: 'start' }, { x: px, y: py - 60 }, { x: px, y: py + 40 }];
+    momentAt = [{ x: lx + 9, y: mid + 24 * ps, anchor: 'start' }, { x: lx + 9, y: mid - 24 * ps, anchor: 'start' }, { x: px - 36, y: py - 34, anchor: 'end' }, { x: px + 36, y: py - 34, anchor: 'start' }, { x: px, y: py - 60 }, { x: px, y: py + 40 }];
   }
   // Drehpunkt: Hof, Ring und Mittelpunkt
   parts.push(`<circle class="lv-halo" cx="${r1(px)}" cy="${r1(py)}" r="13"/>`, `<circle class="lv-ring" cx="${r1(px)}" cy="${r1(py)}" r="7.5"/>`, `<circle class="lv-fill" cx="${r1(px)}" cy="${r1(py)}" r="2.6"/>`);
@@ -2787,12 +2877,16 @@ function drawLever(info) {
   // bei gewählter Last zusätzlich das Moment daneben
   if (info.showMoment) {
     if (!(info.lever > 1e-9) || !Number.isFinite(info.moment) || Math.abs(info.moment) < 1e-9) {
-      parts.push(placePill(t('Hebelarm 0: geht durch den Drehpunkt, kein Moment'), [{ x: px, y: py - 24 }, { x: px, y: py - 46 }, { x: px, y: py + 40 }]));
+      parts.push(placePill(t('Hebelarm 0: geht durch den Drehpunkt, kein Moment'), [{ x: px, y: py - 24 * ps }, { x: px, y: py - 46 * ps }, { x: px, y: py + 40 * ps }]));
     } else {
       arc();
       const cw = info.sense > 0;
-      const f = (value) => fixed(value, state.decimals);
-      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↻' : '↺'}`;
+      // Kraft wie im Lösungsweg (gegebene Last ohne Informationsverlust), „≈“, wenn das Produkt der gezeigten Zahlen
+      // nicht das gezeigte Moment ergibt (R-A3)
+      const force = info.forceText ?? fixed(info.force, state.decimals);
+      const lever = length(info.lever, state.decimals);
+      const moment = fixed(Math.abs(info.moment), state.decimals);
+      const content = `M = ${force} · ${lever} ${shownSign(Number(force) * Number(lever), moment)} ${moment} kNm ${cw ? '↻' : '↺'}`;
       parts.push(placePill(content, momentAt));
     }
   }
@@ -2828,8 +2922,9 @@ function showTerm(element, event) {
   const tip = $('termTip');
   tip.textContent = info.text;
   tip.hidden = false;
-  positionTip(event);
+  // erst das schwebende Fenster (weicht dem Glied aus), dann der Hinweis (weicht dem Fenster aus; Abnahme BU-1)
   showFigurePeek(event);
+  positionTip(event);
 }
 
 // Ausschnitt für das schwebende Fenster: Hebelarm (Wirkungslinie, Mass, Drehpunkt, Drehpfeil) und die
@@ -2929,16 +3024,58 @@ function showFigurePeek(event) {
   // nur den Ausschnitt um Last, Hebelarm und Drehpunkt zeigen: so wird er gross und lesbar
   const region = peekRegion(svg, focus);
   if (region) copy.setAttribute('viewBox', `${region.x} ${region.y} ${region.width} ${region.height}`);
-  // Gegenüber dem Mauszeiger, damit das Fenster die Formel nicht verdeckt
-  const atTop = peekPointerY > window.innerHeight / 2;
-  peek.classList.toggle('at-top', atTop);
-  // mit Schrift-Zoom gleich gross wie bei 100 % (sonst verdeckt es Zeiger und Formel)
+  // Masse in Bildschirm-px; mit Schrift-Zoom gleich gross wie bei 100 % (sonst verdeckt es Zeiger und Formel)
   const z = pageZoom();
+  const viewH = window.innerHeight;
+  // Breite: Ausschnitt im Massstab der Skizze, mindestens wie bisher (760 px), höchstens das Fenster – auf breiten
+  // Fenstern ohne Breitbild wurde ein breiter Ausschnitt in 760 px gepresst, Schrift 6.5 px (Abnahme BU-2)
+  const natural = svg.getBoundingClientRect().width / (svg.viewBox.baseVal.width || 1);
+  const regionWidth = region ? region.width : svg.viewBox.baseVal.width;
+  const width = Math.min(window.innerWidth - 28, Math.max(Math.min(760, window.innerWidth - 28), regionWidth * natural + 18 * z));
+  // Lage: über oder unter dem Glied (samt seinem Hinweis), wo mehr Platz ist, und höchstens so hoch wie dieser Platz –
+  // das Fenster deckt das Glied, auf das man zeigt, nie zu (Abnahme BU-1; früher nach der Fenstermitte gewählt, das
+  // Fenster reichte aber über die Mitte). Der Hinweis zum Glied weicht dann dem Fenster aus (positionTip).
+  const band = activeTerm ? activeTerm.getBoundingClientRect() : { top: peekPointerY, bottom: peekPointerY };
+  const above = band.top - 8 - (top + 10);
+  const below = viewH - 14 * z - (band.bottom + 8);
+  const atTop = above > below;
+  const frame = 32 * z; // Rand oben (Titel „Skizze“) und unten samt Linie
+  // Nur zeigen, wenn die Schrift darin lesbar bleibt (≥ 11 px auf dem Schirm): auf niedrigen Fenstern presste der
+  // knappe Platz über oder unter einem Glied die Skizze auf 8–10 px (Abnahme BN-1). Massgebend ist die kleinste Schrift
+  // im gezeigten Ausschnitt ohne die abgeblendeten Teile. Das Fenster ist höchstens 42 % des Fensters hoch, es sei denn,
+  // erst etwas mehr macht die Schrift lesbar und der Platz neben dem Glied reicht dafür.
+  const shownW = region ? region.width : svg.viewBox.baseVal.width;
+  const shownH = region ? region.height : svg.viewBox.baseVal.height;
+  const minFont = peekMinFont(svg, region, focus);
+  const free = Math.max(above, below) - frame;
+  const room = Math.max(Math.min(free, viewH * 0.42), Math.min(free, (shownH || 1) * 11 / minFont));
+  const scale = Math.min((width - 18 * z) / (shownW || 1), room / (shownH || 1));
+  if (room < 60 || minFont * scale < 10.95) {
+    peek.hidden = true;
+    return;
+  }
+  peek.classList.toggle('at-top', atTop);
   peek.style.top = atTop ? `${(top + 10) / z}px` : '';
-  peek.style.width = z === 1 ? '' : `${Math.min(760, window.innerWidth - 28) / z}px`;
-  copy.style.maxHeight = z === 1 ? '' : `${(window.innerHeight * 0.42) / z}px`;
+  peek.style.width = `${width / z}px`;
+  copy.style.maxHeight = `${room / z}px`;
   peek.replaceChildren(copy);
   peek.hidden = false;
+}
+
+// kleinste Schrift (in Einheiten der Skizze) der Texte, die im Ausschnitt liegen und im Fenster nicht abgeblendet sind
+function peekMinFont(svg, region, focus) {
+  const box = region || svg.viewBox.baseVal;
+  let min = Infinity;
+  for (const text of svg.querySelectorAll('text')) {
+    if (text.closest('.lever-layer, .pivot-toggle')) continue;
+    const owner = text.closest('[data-ref]');
+    if (owner && focus.size && !focus.has(owner.dataset.ref)) continue;
+    const b = text.getBBox();
+    if (!(b.width > 0) || b.x > box.x + box.width || b.x + b.width < box.x || b.y > box.y + box.height || b.y + b.height < box.y) continue;
+    const size = parseFloat(getComputedStyle(text).fontSize);
+    if (size > 0) min = Math.min(min, size);
+  }
+  return Number.isFinite(min) ? min : 12;
 }
 
 function hideTerm() {
@@ -2973,7 +3110,7 @@ function drawSelectionLever() {
     drawLever({ ...info, x: load.xc, lever: Math.abs(load.xc - info.pivotX), showMoment: true, moment, force: Math.abs(load.resultant), sense: Math.sign(moment) || 1 });
     return;
   }
-  drawLever({ ...info, showMoment: true, moment: term.moment, force: term.force, sense: Math.sign(term.moment) || 1 });
+  drawLever({ ...info, showMoment: true, moment: term.moment, force: term.force, forceText: term.kind === 'q' ? null : forceText(term, state.decimals), sense: Math.sign(term.moment) || 1 });
 }
 
 // Tooltip neben dem Zeiger, immer mit 8 px Abstand im Bild (rechts und unten; sonst über dem Zeiger)
@@ -2995,6 +3132,12 @@ function positionTip(event) {
   const left = Math.max(8, Math.min(viewW - w - 8, event.clientX + 14));
   let top = event.clientY + 18;
   if (top + h > viewH - 8) top = Math.max(8, event.clientY - h - 12);
+  // nicht über die Erklärung eines Formelzeichens legen (shared/term-tips.js; Prüfrunde 12.12., AU-3) und nicht über
+  // die schwebende Skizze (Abnahme BU-1: sonst deckte der Hinweis die gewählte Last im Fenster zu)
+  const avoid = ['.sym-tip-pop:not([hidden])', '#figurePeek:not([hidden])'].map((sel) => document.querySelector(sel)).filter(Boolean).map((el) => el.getBoundingClientRect());
+  if (avoid.length) {
+    top = freeTop([top, event.clientY + 18, event.clientY - h - 12, ...avoid.flatMap((o) => [o.bottom + 6, o.top - h - 6])], { left, w, h, vh: viewH, avoid });
+  }
   tip.style.left = `${left / z}px`;
   tip.style.top = `${top / z}px`;
 }
@@ -3298,8 +3441,9 @@ function showDerivePanel(kind, x, snap, values, event) {
         + `<div class="dp-body">${shearDerivation(result, forces, x, side, state.decimals)}</div>`;
       if (sketch) panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
     } else if (kind === 'W') {
-      const ei = Math.round(basis.EI).toLocaleString(locale());
-      panel.innerHTML = `<div class="dp-head">${tr`<b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, EI = ${ei} kNm²`}</div>`
+      // gleiche Schreibweise wie die Biegelinie („E·I = 17 548 kNm²“, shared/diagrams.js), nicht 17'548 / 17,548
+      const ei = grouped(basis.EI);
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, E·I = ${ei} kNm²`}</div>`
         + `<div class="dp-body">${deflectionDerivation(state.model, state.last, x, basis.EI, state.decimals)}</div>`;
     } else {
       const slopes = values.V.length === 2 ? values.V : [values.V[0]];
@@ -3320,6 +3464,8 @@ function showDerivePanel(kind, x, snap, values, event) {
 
 // Kleine Skizze in der Herleitung von V erst ab dieser Fensterbreite (darunter wäre ihre Schrift zu klein)
 const DERIVE_SKETCH_MIN = 600;
+// Breite der kleinen Skizze im Bild (das Fenster ist höchstens 720 px breit): Schrift so gross wie in der grossen
+const DERIVE_SKETCH_WIDTH = 696;
 
 // Kopie der Skizze, rechts vom Schnitt abgedeckt; die Kopie wird nur bei einer neuen Skizze neu gemacht
 function deriveSketchAt(x, side) {
@@ -3327,7 +3473,19 @@ function deriveSketchAt(x, side) {
   const layout = state.layout;
   if (!source || !layout) return document.createElement('div');
   if (!deriveSketch || deriveSketch.source !== source) {
-    const copy = source.cloneNode(true);
+    // Eigene Skizze in der Breite des Fensters (höchstens DERIVE_SKETCH_WIDTH) statt einer Kopie der grossen: Die
+    // Kopie wurde auf die Fensterbreite verkleinert, bei 1920 px Bildschirmbreite auf 5 bis 6 px Schrift (D13).
+    const width = Math.max(440, Math.min(DERIVE_SKETCH_WIDTH, document.documentElement.clientWidth - 42));
+    const drawn = renderFigure(state.last.result, state.last.resolved, { width, decimals: state.decimals, showAngles: state.view.angles });
+    // zum Ausmessen (getBBox) kurz unsichtbar in der Seite
+    const holder = document.createElement('div');
+    holder.className = 'figure-box';
+    holder.style.cssText = `position:absolute;left:-9999px;top:0;width:${width}px;visibility:hidden`;
+    holder.innerHTML = drawn.svg;
+    document.body.appendChild(holder);
+    const copy = holder.querySelector('svg');
+    const measured = copy.cloneNode(true);
+    holder.appendChild(measured);
     copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
     copy.removeAttribute('id');
     copy.setAttribute('aria-hidden', 'true');
@@ -3343,7 +3501,7 @@ function deriveSketchAt(x, side) {
     // nur der Träger mit Lasten, Lagern und Lagerkräften (ohne Vermassung und Kopfzeile): so wird er grösser
     let y1 = Infinity;
     let y2 = -Infinity;
-    for (const element of source.querySelectorAll('[data-ref]')) {
+    for (const element of measured.querySelectorAll('[data-ref]')) {
       if (element.closest('.hit-layer, .hl-layer, .lever-layer')) continue;
       let box;
       try { box = element.getBBox(); } catch (error) { continue; }
@@ -3351,7 +3509,7 @@ function deriveSketchAt(x, side) {
       y1 = Math.min(y1, box.y);
       y2 = Math.max(y2, box.y + box.height);
     }
-    const full = source.viewBox.baseVal;
+    const full = measured.viewBox.baseVal;
     if (Number.isFinite(y1) && y2 - y1 < full.height - 30) copy.setAttribute('viewBox', `${full.x} ${Math.round(y1 - 16)} ${full.width} ${Math.round(y2 - y1 + 26)}`);
     const cut = document.createElementNS(SVG_NS, 'g');
     cut.setAttribute('class', 'dp-cut');
@@ -3364,12 +3522,14 @@ function deriveSketchAt(x, side) {
       labelLayer.appendChild(element);
       return { element, ref: element.getAttribute('data-ref') };
     });
-    deriveSketch = { source, copy, labels };
+    holder.remove();
+    deriveSketch = { source, copy, labels, layout: drawn.layout, top: drawn.top };
   }
   const { copy, labels } = deriveSketch;
+  const own = deriveSketch.layout;
   const vb = copy.viewBox.baseVal;
-  const cx = layout.X(x) + (side === 'right' ? 3 : -3);
-  const beamY = state.top + (layout.zmax - state.last.forces.z0) * layout.scale;
+  const cx = own.X(x) + (side === 'right' ? 3 : -3);
+  const beamY = deriveSketch.top + (own.zmax - state.last.forces.z0) * own.scale;
   const rect = copy.querySelector('.dp-fade');
   rect.setAttribute('x', cx);
   rect.setAttribute('y', vb.y);
@@ -3626,13 +3786,18 @@ function init() {
   const solMode = initModeSwitch($('solMode'), (mode) => {
     state.view.explain = mode === 'explain';
     storeModel();
-    scheduleUpdate();
+    // Skizze und Flächen hängen nicht von der Stufe ab: nur Lösungsweg und Bemessung neu (L-A3)
+    scheduleSolution();
   }, state.view.explain ? 'explain' : 'overview');
   state.view.explain = solMode === 'explain';
   // Stufe „Erklärt“: Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js)
   initTermTips();
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
-  initZoom($('zoomControl'), () => scheduleUpdate());
+  // Beim Start wendet initZoom den gespeicherten Zoom nur noch einmal an (das Kopfskript hat ihn gesetzt): kein zweites
+  // update() vor dem ersten Bild (Prüfrunde 12.12., L-A4: 200 Lasten am Handy 2–6 s später)
+  let zoomReady = false;
+  initZoom($('zoomControl'), () => { if (zoomReady) scheduleUpdate(); });
+  zoomReady = true;
   // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
   // ↶/↷: der Verlauf reist im Sitzungsspeicher mit (stashHistoryForReload)
   initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}`, beforeReload: stashHistoryForReload });

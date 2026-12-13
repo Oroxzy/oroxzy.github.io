@@ -14,14 +14,23 @@ function xml(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// Stil eines Elements als style-Attribut für das gespeicherte Bild (berechnete Werte).
+// Untertitel der Flächen (text.dg-sub): Die Handy-Regel in app.css (14 px unter 480 px Fensterbreite) gilt dem
+// verkleinert gezeigten Bild, nicht dem gespeicherten – dort zählt die Grösse aus dem Bild selbst (Attribut), sonst
+// wäre der Untertitel grösser als der Titel und das Bild hinge von der Fensterbreite ab.
+export function inlineStyle(element, style) {
+  const own = element.classList && element.classList.contains('dg-sub') && element.getAttribute('font-size');
+  return PROPS.map((p) => `${p}:${p === 'font-size' && own ? `${own}px` : style.getPropertyValue(p)}`).join(';')
+    // Verweise wie url("http://…#id") auf url(#id) kürzen, sonst findet das Bild die Muster nicht
+    .replace(/url\("?[^#")]*#([^")]+)"?\)/g, 'url(#$1)');
+}
+
 function inlineClone(live) {
   const copy = live.cloneNode(true);
   const from = [live, ...live.querySelectorAll('*')];
   const to = [copy, ...copy.querySelectorAll('*')];
   from.forEach((element, i) => {
-    const style = getComputedStyle(element);
-    // Verweise wie url("http://…#id") auf url(#id) kürzen, sonst findet das Bild die Muster nicht
-    to[i].setAttribute('style', PROPS.map((p) => `${p}:${style.getPropertyValue(p)}`).join(';').replace(/url\("?[^#")]*#([^")]+)"?\)/g, 'url(#$1)'));
+    to[i].setAttribute('style', inlineStyle(element, getComputedStyle(element)));
   });
   copy.querySelectorAll(REMOVE).forEach((element) => element.remove());
   // Grösse in Einheiten der Zeichnung (viewBox), nicht wie gross sie gerade am Bildschirm steht

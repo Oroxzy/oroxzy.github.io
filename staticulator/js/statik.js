@@ -21,6 +21,11 @@ const DIRECTIONS = {
   left: { fx: -1, fz: 0, opposite: 'right' },
 };
 
+// Grösster Betrag einer Last (kN, kN/m), wie die Bemessung (höchstens 1 000 000): darüber ist es ein Tippfehler oder die
+// falsche Einheit, und die Ergebnisse wären unlesbar (Prüfrunde 12.12., R-A8)
+export const MAX_LOAD = 1e6;
+const tooBig = (value) => isNum(value) && Math.abs(value) > MAX_LOAD;
+
 export function isNum(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -123,7 +128,11 @@ export function resolveModel(model) {
       qCount += 1;
       const label = (load.name || '').trim() || `q${qCount}`;
       if (!isNum(load.x1) || !isNum(load.x2) || !isNum(load.value)) {
-        warnings.push(tr`${label}: Bereich oder Wert fehlt, die Last wird nicht berücksichtigt.`);
+        warnings.push(tr`${label}: Bereich oder Wert fehlt oder ist ungültig, die Last wird nicht berücksichtigt.`);
+        return;
+      }
+      if (tooBig(load.value) || tooBig(load.value2)) {
+        warnings.push(tr`${label}: Wert über 1 000 000 – die Last wird nicht berücksichtigt (Eingabe und Einheit prüfen).`);
         return;
       }
       const x1 = Math.min(load.x1, load.x2);
@@ -180,7 +189,11 @@ export function resolveModel(model) {
       if (!label) label = `F${verticalCount}`;
     }
     if (!isNum(load.x) || !isNum(load.value)) {
-      warnings.push(tr`${label}: Wert oder Position fehlt, die Last wird nicht berücksichtigt.`);
+      warnings.push(tr`${label}: Wert oder Position fehlt oder ist ungültig, die Last wird nicht berücksichtigt.`);
+      return;
+    }
+    if (tooBig(load.value)) {
+      warnings.push(tr`${label}: Wert über 1 000 000 – die Last wird nicht berücksichtigt (Eingabe und Einheit prüfen).`);
       return;
     }
     const { direction, magnitude } = normalizeDirection(load.dir, load.value);
@@ -351,6 +364,9 @@ export function solve(model) {
     reactions,
     pivotName: pivot.name,
     otherName: other.name,
+    // zwei Festlager mit waagrechter Last: H ist statisch unbestimmt und hier ganz diesem Lager zugewiesen; die
+    // Bemessung der Stütze am anderen Festlager meldet, dass ihr H-Anteil fehlt (Prüfrunde 12.12., Abnahme AR-2)
+    hAssumedIn: fixed.length > 1 && hSupport && Math.abs(sumFx) > 1e-9 ? hSupport.name : null,
     sums: { fx: sumFx, fz: sumFz, downward: -sumFz },
     steps: {
       h: {
@@ -571,4 +587,17 @@ export function internalForces(result) {
     couples,
     valueAt,
   };
+}
+
+// Eingabemeldung an einem Feld mit dem eingegebenen Text und der Abhilfe ergänzen (app.js, showInputIssues):
+// „F2: Wert ist keine gültige Zahl.“ → „F2: Wert ist keine gültige Zahl („abc“). Bitte eine Zahl in kN eingeben.“;
+// mit fremder Einheit dazu der Grund („12.5 m“, Einheit passt nicht: erwartet kN); leeres Feld („… fehlt.“) nur die
+// Abhilfe. reason: Grund aus numberIssue (shared/format.js) oder ''. raw: Text im Feld.
+export function issueWithValue(text, raw, unit, reason = '') {
+  const entered = String(raw ?? '').trim();
+  const fix = tr`Bitte eine Zahl in ${unit} eingeben.`;
+  if (!entered) return `${text} ${fix}`;
+  const shown = entered.length > 24 ? `${entered.slice(0, 23)}…` : entered;
+  const detail = reason ? tr`(„${shown}“, ${reason})` : tr`(„${shown}“)`;
+  return `${text.replace(/\.$/, '')} ${detail}. ${fix}`;
 }

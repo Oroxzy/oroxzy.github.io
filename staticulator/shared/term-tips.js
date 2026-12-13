@@ -16,6 +16,7 @@
 // auch. Bildschirmleser: aria-describedby auf einen versteckten Text je Begriff; die KaTeX-Grafik bleibt für sie
 // verborgen bis auf die markierten Zeichen (keine fokussierbaren Elemente in aria-hidden). Im Druck: nichts davon.
 import { TERMS, termText, termSym, texTerms } from './design-terms.js';
+import { escapeHtml } from './format.js';
 
 const BAR = /[ˉ\u0304\u00af]/g;
 const HAS_BAR = /[ˉ\u0304\u00af]/;
@@ -107,9 +108,18 @@ function textId(term) {
   return id;
 }
 
-function markTarget(el, term, label) {
+// Kopf der Erklärung: bei einer Familie (A_x, B_z … über einen regulären Ausdruck) das Zeichen, über dem man ist –
+// sonst stünde bei B_x „A_x, A_z“ (Prüfrunde 12.12.); sonst das Zeichen des Begriffs
+export function tipHead(term, key = '') {
+  if (!key || !termKeys(term).some((k) => k instanceof RegExp)) return termSym(term);
+  const [base, ...sub] = String(key).split('_');
+  return sub.length ? `${escapeHtml(base)}<sub>${escapeHtml(sub.join('_'))}</sub>` : escapeHtml(base);
+}
+
+function markTarget(el, term, label, key = '') {
   el.classList.add('sym-tip');
   el.dataset.symTip = String(termList.indexOf(term));
+  if (key) el.dataset.symKey = key;
   el.tabIndex = 0;
   el.setAttribute('role', 'button');
   el.setAttribute('aria-label', label);
@@ -172,7 +182,7 @@ function markFormula(katex) {
     if (!key) continue;
     const term = termForKey(key, found);
     if (!term) continue;
-    markTarget(el, term, key.replace('_', ' '));
+    markTarget(el, term, key.replace('_', ' '), key);
     any = true;
   }
   if (any) {
@@ -198,7 +208,7 @@ function markText(root) {
     span.dataset.symTipWrap = '';
     sub.before(span);
     span.append(baseNode, sub);
-    markTarget(span, term, key.replace('_', ' '));
+    markTarget(span, term, key.replace('_', ' '), key);
   }
 }
 
@@ -249,20 +259,39 @@ function observe() {
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-sol-mode'] });
 }
 
-// Lage der Erklärung: unter dem Zeichen, sonst darüber; im Fenster. Schrift-Zoom (zoom auf <html>) herausrechnen.
+// Höhe einer schwebenden Box (links und Breite fest, Rechtecke in Fenster-px): die erste der Höhen tops, die im
+// Fenster liegt und keine der Boxen avoid überdeckt; sonst die erste, die im Fenster liegt; sonst die erste.
+// Zwei Erklärungen zugleich (Glied-Hinweis der App und Formelzeichen) liegen so nie übereinander (Prüfrunde 12.12., AU-3).
+export function freeTop(tops, { left, w, h, vh, avoid = [] }) {
+  const fits = (t) => t >= 8 && t + h <= vh - 8;
+  const clear = (t) => avoid.every((o) => !(t < o.bottom && t + h > o.top && left < o.right && left + w > o.left));
+  const free = tops.find((t) => fits(t) && clear(t));
+  if (free !== undefined) return free;
+  const inside = tops.find(fits);
+  return inside !== undefined ? inside : tops[0];
+}
+
+// Lage der Erklärung: unter dem Zeichen, sonst darüber; im Fenster und nicht über einer anderen schwebenden
+// Erklärung (.term-tip, z. B. Glied-Hinweis der Gleichung). Schrift-Zoom (zoom auf <html>) herausrechnen: Die
+// Rechtecke (getBoundingClientRect) sind schon gezoomt, left/top nicht. Breite und Höhe der Erklärung und die
+// Fensterbreite darum aus Rechtecken (gleiches Mass wie das Zeichen), nicht clientWidth · zoom – das rechnete den
+// Zoom doppelt ein, am Handy mit 120–150 % Schrift reichte die Erklärung bis an den rechten Rand (BeamSmith-Fund).
 function place(target) {
   const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
   const r = target.getBoundingClientRect();
   pop.style.left = '0px';
   pop.style.top = '0px';
   pop.hidden = false;
-  const w = pop.offsetWidth * zoom;
-  const h = pop.offsetHeight * zoom;
-  const vw = document.documentElement.clientWidth * zoom;
+  const box = pop.getBoundingClientRect();
+  const w = box.width;
+  const h = box.height;
+  const vw = document.documentElement.getBoundingClientRect().width;
   const vh = window.innerHeight;
   const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, vw - w - 8));
-  let top = r.bottom + 6;
-  if (top + h > vh - 8 && r.top - h - 6 >= 8) top = r.top - h - 6;
+  const avoid = [...document.querySelectorAll('.term-tip')]
+    .filter((element) => !element.hidden && element.getClientRects().length)
+    .map((element) => element.getBoundingClientRect());
+  const top = freeTop([r.bottom + 6, r.top - h - 6, ...avoid.flatMap((o) => [o.bottom + 6, o.top - h - 6])], { left, w, h, vh, avoid });
   pop.style.left = `${left / zoom}px`;
   pop.style.top = `${top / zoom}px`;
 }
@@ -276,7 +305,7 @@ function show(target, pin = false) {
   current = target;
   pinned = pin;
   target.classList.add('is-tip-open');
-  pop.innerHTML = `<b>${termSym(term)}</b> ${termText(term)}`;
+  pop.innerHTML = `<b>${tipHead(term, target.dataset.symKey)}</b> ${termText(term)}`;
   place(target);
 }
 

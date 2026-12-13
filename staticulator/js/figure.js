@@ -107,7 +107,7 @@ const INDEX_RATIO = 0.84;
 
 // ---------- Kollisionsfreie Beschriftung ----------
 
-function segmentHitsRect(s, rect) {
+export function segmentHitsRect(s, rect) {
   // Liang–Barsky: schneidet die Strecke das Rechteck?
   const dx = s.x2 - s.x1;
   const dy = s.y2 - s.y1;
@@ -181,16 +181,101 @@ function textWidth(content, size, weight) {
   }
   const parts = indexParts(content);
   const length = parts ? parts[0].length + parts[2].length + parts[1].length * INDEX_RATIO : String(content).length;
-  return length * size * (weight ? 0.6 : 0.56);
+  // Schätzung ohne Browser (Tests): etwas breiter als Segoe UI (rund 0.50 je Zeichen), etwa wie Roboto
+  return length * size * (weight ? 0.55 : 0.53);
 }
 
 // Schriftfaktor der Beschriftungen (renderFigure, options.textScale, wie BeamSmith): Am Handy wird die Skizze
-// verkleinert gezeigt; damit Werte dort nicht auf 7 bis 9 px fallen, stehen sie im Bild grösser (1 bis 1.4, SC2-3)
+// verkleinert gezeigt; damit Werte dort nicht auf 7 bis 9 px fallen, stehen sie im Bild grösser (SC2-3). Obergrenze
+// 1.7 statt früher 1.4: Mit Schrift-Zoom (A+) wird das Bild am Handy noch schmaler gezeigt, die Schrift soll trotzdem
+// mitwachsen (120 % bei 375 px Fensterbreite: Faktor 1.70). Darüber bleibt sie gleich gross: Eine Beschriftung wäre
+// sonst fast halb so breit wie das Bild und fände bei mehreren Lasten keinen Platz mehr bei ihrem Pfeil.
+export const TEXT_SCALE_MAX = 1.7;
 let fontScale = 1;
 
-function createPlacer(width, height, minY = 0) {
+// Schneiden sich zwei Strecken?
+function segmentsCross(a, b) {
+  const d = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const a1 = { x: a.x1, y: a.y1 };
+  const a2 = { x: a.x2, y: a.y2 };
+  const b1 = { x: b.x1, y: b.y1 };
+  const b2 = { x: b.x2, y: b.y2 };
+  return d(a1, a2, b1) * d(a1, a2, b2) < 0 && d(b1, b2, a1) * d(b1, b2, a2) < 0;
+}
+
+// Arbeitsgrenze einer Skizze (Prüfungen einer Stelle, über alle Durchgänge von renderFigure): Mit vielen Lasten fänden
+// die Beschriftungen sonst erst nach Sekunden Platz (80 Lasten: 5 bis 10 s). Die 19 Beispiele brauchen höchstens
+// rund 100 000 (ss23a2 mit Massstab am Handy) und bleiben unberührt; ist die Grenze erreicht, gilt das beste Bild bis
+// dahin, weitere Beschriftungen stehen an ihrer üblichen Stelle (Prüfrunde 12.12., Leistung).
+const WORK_LIMIT = 160000;
+let work = { used: 0 };
+const spent = () => work.used >= WORK_LIMIT;
+
+function createPlacer(width, height, minY = 0, anywhereOn = false) {
   const boxes = [];
   const segments = [];
+  // Beschriftungen mit Anker (ihr Pfeil oder Block), für die Tests; wants: so viele fanden keine freie Stelle und
+  // brauchen über bzw. unter dem Bild mehr Platz (renderFigure zeichnet dann höher)
+  const infos = [];
+  const wants = { above: 0, below: 0 };
+  // Raster-Index der Formen und Linien: Er wählt nur vor, welche überhaupt in der Nähe liegen. Die Prüfungen selbst
+  // und ihre Reihenfolge (die der Listen) bleiben gleich, die Skizze also auch. Ohne ihn prüfte jede gesuchte Stelle
+  // alle Formen des Bildes: mit 80 Lasten 5 bis 10 s je Skizze (Prüfrunde 12.12., Leistung).
+  const CELL = 40;
+  const SPAN = 30;
+  const grids = { box: new Map(), seg: new Map() };
+  const wide = { box: [], seg: [] };
+  let seq = 0;
+  let stamp = 0;
+  const cells = (x1, y1, x2, y2) => {
+    const c = [Math.floor(x1 / CELL), Math.floor(y1 / CELL), Math.floor(x2 / CELL), Math.floor(y2 / CELL)];
+    return c[2] - c[0] < SPAN && c[3] - c[1] < SPAN ? c : null; // (auch bei NaN: null)
+  };
+  const insert = (kind, item) => {
+    const m = kind === 'seg' ? (item.pad || 0) + 2 : 0;
+    const c = kind === 'seg'
+      ? cells(Math.min(item.x1, item.x2) - m, Math.min(item.y1, item.y2) - m, Math.max(item.x1, item.x2) + m, Math.max(item.y1, item.y2) + m)
+      : cells(item.x1, item.y1, item.x2, item.y2);
+    if (!c) { wide[kind].push(item); return; }
+    const grid = grids[kind];
+    for (let cx = c[0]; cx <= c[2]; cx++) {
+      for (let cy = c[1]; cy <= c[3]; cy++) {
+        const key = cx * 100003 + cy;
+        const cell = grid.get(key);
+        if (cell) cell.push(item); else grid.set(key, [item]);
+      }
+    }
+  };
+  const addBox = (b) => { b.seq = seq++; boxes.push(b); insert('box', b); };
+  const addSegment = (g) => { g.seq = seq++; segments.push(g); insert('seg', g); };
+  // Ruft visit für jede Form bzw. Linie auf, die das Rechteck berühren könnte (jede einmal, Reihenfolge beliebig);
+  // gibt visit true zurück, endet die Suche mit true
+  const each = (kind, x1, y1, x2, y2, visit) => {
+    const c = cells(x1, y1, x2, y2);
+    if (!c) {
+      for (const item of kind === 'box' ? boxes : segments) if (visit(item)) return true;
+      return false;
+    }
+    stamp += 1;
+    for (const item of wide[kind]) {
+      if (item.stamp === stamp || item.gone) continue;
+      item.stamp = stamp;
+      if (visit(item)) return true;
+    }
+    const grid = grids[kind];
+    for (let cx = c[0]; cx <= c[2]; cx++) {
+      for (let cy = c[1]; cy <= c[3]; cy++) {
+        const cell = grid.get(cx * 100003 + cy);
+        if (!cell) continue;
+        for (const item of cell) {
+          if (item.stamp === stamp || item.gone) continue;
+          item.stamp = stamp;
+          if (visit(item)) return true;
+        }
+      }
+    }
+    return false;
+  };
   const overlap = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
 
   const textRect = (c, w, size) => {
@@ -198,22 +283,167 @@ function createPlacer(width, height, minY = 0) {
     return { x1, y1: c.y - size * 0.92, x2: x1 + w, y2: c.y + size * 0.3 }; // voller Schriftkasten (Ober- und Unterlängen)
   };
   const cost = (rect) => {
+    work.used += 1;
     let total = 0;
     if (rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2) total += 100000;
-    for (const b of boxes) total += overlap(rect, b) * b.weight;
-    for (const s of segments) {
-      const padded = { x1: rect.x1 - s.pad, y1: rect.y1 - s.pad, x2: rect.x2 + s.pad, y2: rect.y2 + s.pad };
-      if (segmentHitsRect(s, padded)) total += 600 * s.weight;
-    }
+    const parts = [];
+    each('box', rect.x1, rect.y1, rect.x2, rect.y2, (b) => {
+      const v = overlap(rect, b) * b.weight;
+      if (v !== 0) parts.push([b.seq, v]);
+    });
+    for (const part of parts.length > 1 ? parts.sort((a, b) => a[0] - b[0]) : parts) total += part[1];
+    const hits = [];
+    each('seg', rect.x1, rect.y1, rect.x2, rect.y2, (g) => {
+      if (segmentHitsRect(g, { x1: rect.x1 - g.pad, y1: rect.y1 - g.pad, x2: rect.x2 + g.pad, y2: rect.y2 + g.pad })) hits.push([g.seq, 600 * g.weight]);
+    });
+    for (const part of hits.length > 1 ? hits.sort((a, b) => a[0] - b[0]) : hits) total += part[1];
     return total;
   };
 
+  const outside = (rect) => rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2;
+  // Harte Überdeckung: Bildrand, eine Form (Lager, Lastblock, Legende, Masskette), andere Schrift oder die Linie
+  // eines Bauteils, Pfeils oder Masses. Masshilfslinien (Gewicht unter 1) zählen nicht, sie setzen an der Schrift aus.
+  // Gemessen wird an der Form selbst (ohne den Abstand, den cost() für die Wahl der schönsten Stelle dazurechnet);
+  // grow: Abstand, den die Stelle zusätzlich hält.
+  // forLead: Weg eines Bezugsstrichs – er darf eine Masshilfslinie des Höhenmasses kreuzen (sie setzt dort nicht aus)
+  const hard = (rect, grow = 0, forLead = false) => {
+    work.used += 1;
+    if (outside(rect)) return true;
+    const g = { x1: rect.x1 - grow, y1: rect.y1 - grow, x2: rect.x2 + grow, y2: rect.y2 + grow };
+    if (each('box', g.x1, g.y1, g.x2, g.y2, (b) => {
+      const px = b.px || 0;
+      const py = b.py || 0;
+      return overlap(g, { x1: b.x1 + px, y1: b.y1 + py, x2: b.x2 - px, y2: b.y2 - py }) > 0.5;
+    })) return true;
+    const h = { x1: g.x1 - 1, y1: g.y1 - 1, x2: g.x2 + 1, y2: g.y2 + 1 };
+    return each('seg', h.x1, h.y1, h.x2, h.y2, (s) => !(s.weight < 1 || (forLead && s.reserve)) && segmentHitsRect(s, h));
+  };
+  // Leiter: Findet eine Beschriftung an ihren üblichen Stellen keinen freien Platz (enge Lasten am Handy), sucht sie
+  // Zeile um Zeile vom eigenen Pfeil bzw. Block weg (anchor.dirs: −1 nach oben, 1 nach unten) – immer so, dass sie
+  // über ihrem Anker steht, nie seitlich bei einem fremden Pfeil. Steht sie mehr als eine halbe Zeile weg, führt ein
+  // feiner Bezugsstrich zum Anker; der Weg des Strichs muss frei sein.
+  const ladder = (anchor, w, size) => {
+    const rowH = size * 1.22 + 4;
+    const ax1 = anchor.x1 ?? anchor.x;
+    const ax2 = anchor.x2 ?? anchor.x;
+    const mid = (ax1 + ax2) / 2;
+    const reach = Math.max(0, (ax2 - ax1) / 2 + w / 2 - 8);
+    const p = anchor.prefer || 0;
+    // Anker mit Breite (Lastblock, waagrechter Pfeil): Mitten in feinen Schritten von der Mitte nach aussen
+    const fine = [0];
+    for (let d = 12; ax2 - ax1 > 24 && d <= reach; d += 12) fine.push(d / reach, -d / reach);
+    const centers = (p ? [p, 0.75 * p, 0.5 * p, 0.25 * p, 0, -0.25 * p, -0.5 * p, -0.75 * p, -p] : ax2 - ax1 > 24 ? fine : [0, 0.5, -0.5, 1, -1, 0.25, -0.25, 0.75, -0.75]).map((f) => Math.min(Math.max(mid + f * reach, 3 + w / 2), width - 3 - w / 2));
+    const open = new Set(anchor.dirs);
+    for (let n = 0; n < 60 && open.size && !spent(); n++) {
+      for (const dir of anchor.dirs) {
+        if (!open.has(dir)) continue;
+        const ay = dir < 0 ? anchor.y1 ?? anchor.y : anchor.y2 ?? anchor.y;
+        const y = dir < 0 ? ay - 3 - size * 0.3 - n * rowH : ay + 3 + size * 0.92 + n * rowH;
+        if (y - size * 0.92 < minY + 2 || y + size * 0.3 > height - 2) { open.delete(dir); continue; }
+        for (const x of centers) {
+          const c = { x, y, anchor: 'middle' };
+          const rect = textRect(c, w, size);
+          // Bezugsstrich möglichst in der Mitte des Ankers, sonst so nah daran, wie die Beschriftung reicht
+          const lx = Math.min(Math.max(mid, rect.x1 + 3), rect.x2 - 3);
+          if (lx < ax1 || lx > ax2 || hard(rect, 1.5)) continue;
+          const edge = dir < 0 ? rect.y2 : rect.y1;
+          // Der Bezugsstrich beginnt am eigenen Pfeil (anchor.from), auch wenn die Zeilen erst weiter aussen beginnen
+          const from = anchor.from ?? ay;
+          const far = Math.abs(edge - from) > size * 0.6;
+          if (far && !anchor.plain && hard({ x1: lx - 1.5, x2: lx + 1.5, y1: Math.min(edge, from + dir * 5), y2: Math.max(edge, from + dir * 5) }, 0, true)) continue;
+          return { c, rect, cost: cost(rect), lead: far && !anchor.plain ? [[lx, from + dir * 2], [lx, edge - dir]] : null };
+        }
+      }
+    }
+    return null;
+  };
+  // Letzter Ausweg (nur im letzten Durchgang, wenn auch ein höheres Bild keinen Platz über dem Anker brachte): die
+  // nächste freie Stelle im Bild, mit einem Bezugsstrich zum Anker, der keine Schrift und keine Form kreuzt und
+  // möglichst keine Linie
+  const anywhere = (anchor, w, size) => {
+    const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    const ax1 = anchor.x1 ?? anchor.x;
+    const ax2 = anchor.x2 ?? anchor.x;
+    const ay1 = anchor.ya ?? anchor.y1 ?? anchor.y;
+    const ay2 = anchor.yb ?? anchor.y2 ?? anchor.y;
+    let found = null;
+    for (let y = minY + 4 + size * 0.92; y < height - 4 - size * 0.3 && !spent(); y += size * 0.61 + 2) {
+      for (let x = 3 + w / 2; x <= width - 3 - w / 2; x += 10) {
+        const c = { x, y, anchor: 'middle' };
+        const rect = textRect(c, w, size);
+        if (hard(rect, 1.5)) continue;
+        // Anfang am Anker, so nah an der Beschriftung wie möglich
+        const cy = (rect.y1 + rect.y2) / 2;
+        const sx = clamp(x, ax1, ax2);
+        const sy = clamp(cy, ay1, ay2);
+        // gerader Strich zur nächsten Kante, sonst mit einem Knick (erst senkrecht, dann waagrecht oder umgekehrt)
+        const ways = [[[sx, sy], [clamp(sx, rect.x1 + 3, rect.x2 - 3), clamp(sy, rect.y1, rect.y2)]]];
+        if (sx < rect.x1 || sx > rect.x2) ways.push([[sx, sy], [sx, cy], [sx < rect.x1 ? rect.x1 : rect.x2, cy]]);
+        if (sy < rect.y1 || sy > rect.y2) {
+          const bx = clamp(sx, rect.x1 + 6, rect.x2 - 6);
+          if (Math.abs(bx - sx) > 1) ways.push([[sx, sy], [bx, sy], [bx, sy < rect.y1 ? rect.y1 : rect.y2]]);
+        }
+        for (const [index, way] of ways.entries()) {
+          const pts = way.map((p) => [...p]);
+          const first = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+          if (first < 1 && pts.length === 2) break;
+          // 4 px vom Anker weg beginnen: der eigene Pfeil bzw. Block zählt nicht als Hindernis
+          const t = first > 0 ? Math.min(0.5, 4 / first) : 0;
+          pts[0] = [pts[0][0] + (pts[1][0] - pts[0][0]) * t, pts[0][1] + (pts[1][1] - pts[0][1]) * t];
+          let price = index ? 40 : 0;
+          for (let i = 1; i < pts.length && price < Infinity; i++) {
+            const line = { x1: pts[i - 1][0], y1: pts[i - 1][1], x2: pts[i][0], y2: pts[i][1] };
+            price += Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+            const lx1 = Math.min(line.x1, line.x2);
+            const ly1 = Math.min(line.y1, line.y2);
+            const lx2 = Math.max(line.x1, line.x2);
+            const ly2 = Math.max(line.y1, line.y2);
+            if (each('box', lx1, ly1, lx2, ly2, (b) => {
+              const px0 = b.px || 0;
+              const py0 = b.py || 0;
+              return segmentHitsRect(line, { x1: b.x1 + px0, y1: b.y1 + py0, x2: b.x2 - px0, y2: b.y2 - py0 });
+            })) price = Infinity;
+            if (price < Infinity) each('seg', lx1, ly1, lx2, ly2, (g) => { if (g.weight >= 1 && !g.reserve && segmentsCross(line, g)) price += 120; });
+          }
+          if (price < Infinity && (!found || price < found.price)) found = { c, rect, cost: cost(rect), price, lead: price > size * 0.6 ? pts : null };
+        }
+      }
+    }
+    return found;
+  };
+
   return {
+    infos,
+    wants,
     box(x1, y1, x2, y2, weight = 1, pad = 0, text = false) {
-      boxes.push({ x1: Math.min(x1, x2) - pad, y1: Math.min(y1, y2) - pad, x2: Math.max(x1, x2) + pad, y2: Math.max(y1, y2) + pad, weight, text });
+      addBox({ x1: Math.min(x1, x2) - pad, y1: Math.min(y1, y2) - pad, x2: Math.max(x1, x2) + pad, y2: Math.max(y1, y2) + pad, weight, text, px: pad, py: pad });
     },
     segment(x1, y1, x2, y2, weight = 1, pad = 3) {
-      segments.push({ x1, y1, x2, y2, weight, pad });
+      addSegment({ x1, y1, x2, y2, weight, pad });
+    },
+    // Streifen vorläufig sperren (Höhenmass) und wieder freigeben
+    reserve(rect) {
+      addBox({ ...rect, weight: 1, reserve: true });
+    },
+    lane(id, x, y1, y2) {
+      addSegment({ x1: x, y1, x2: x, y2, weight: 1, pad: 2, lane: id });
+    },
+    unlane(id) {
+      for (let i = segments.length - 1; i >= 0; i--) if (segments[i].lane === id) { segments[i].gone = true; segments.splice(i, 1); }
+    },
+    reserveLine(x1, y1, x2, y2) {
+      addSegment({ x1, y1, x2, y2, weight: 1, pad: 2, reserve: true });
+    },
+    release() {
+      for (let i = boxes.length - 1; i >= 0; i--) if (boxes[i].reserve) { boxes[i].gone = true; boxes.splice(i, 1); }
+      for (let i = segments.length - 1; i >= 0; i--) if (segments[i].reserve) { segments[i].gone = true; segments.splice(i, 1); }
+    },
+    // Formen (ohne ihren Abstand), Schriftkästen und Linien von Bauteilen, Pfeilen und Massen
+    obstacles() {
+      return {
+        boxes: boxes.filter((b) => !b.reserve).map((b) => ({ x1: b.x1 + (b.px || 0), y1: b.y1 + (b.py || 0), x2: b.x2 - (b.px || 0), y2: b.y2 - (b.py || 0), text: !!b.text })),
+        segments: segments.filter((g) => g.weight >= 1).map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 })),
+      };
     },
     // Ist das Rechteck frei (nichts überdeckt, keine Linie geschnitten)?
     free(x1, y1, x2, y2) {
@@ -232,23 +462,58 @@ function createPlacer(width, height, minY = 0) {
       }
       return right;
     },
-    // Wählt die erste freie Kandidatenposition, sonst die mit der kleinsten Überdeckung.
+    // Wählt die erste freie Kandidatenposition. Mit Anker (options.anchor: der eigene Pfeil oder Block) sonst eine
+    // Stelle, die auf keiner Form liegt, sonst die Leiter (Zeilen vom Anker weg, mit Bezugsstrich); ohne Anker die
+    // Stelle mit der kleinsten Überdeckung.
     // Sicherheitsnetz: Text liegt nie auf Text. Überdeckt die beste Stelle noch eine andere Beschriftung,
     // wird rund um die Kandidaten nach einer Stelle ohne Textüberdeckung gesucht.
+    // options.strict: nur setzen, wenn die Stelle frei ist, sonst null (gestaffelte Durchgänge)
     place(content, candidates, options = {}) {
       const size = (options.size || 13) * fontScale;
       const w = textWidth(content, size, options.weight) + 6;
-      const textHit = (rect) => boxes.reduce((sum, b) => sum + (b.text ? overlap(rect, b) : 0), 0);
-      const outside = (rect) => rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2;
+      const textHit = (rect) => { work.used += 1; return each('box', rect.x1, rect.y1, rect.x2, rect.y2, (b) => b.text && overlap(rect, b) > 0) ? 1 : 0; };
+      const anchor = options.anchor;
       let best = null;
+      // beste Stelle, die auf keiner Form liegt (sie kreuzt höchstens eine Masshilfslinie oder hält wenig Abstand)
+      let clear = null;
       for (const c of candidates) {
         const rect = textRect(c, w, size);
         const c0 = cost(rect);
         if (!best || c0 < best.cost - 1e-9) best = { c, rect, cost: c0 };
         if (c0 === 0) break;
+        if ((anchor || options.clear) && (!clear || c0 < clear.cost - 1e-9) && !hard(rect)) clear = { c, rect, cost: c0 };
       }
       if (!best) return '';
-      if (best.cost > 0 && textHit(best.rect) > 0) {
+      let lead = null;
+      let fits = true;
+      // ohne Anker, aber mit options.clear (Neigungswinkel): lieber eine Stelle, die auf keiner Form liegt
+      if (!anchor && options.clear && clear && best.cost > 0 && hard(best.rect)) best = clear;
+      const staged = anchor && anchor.first ? ladder(anchor, w, size) : null;
+      if (options.strict) {
+        // nur setzen, wenn die Stelle frei ist (sonst null: die Beschriftung wartet)
+        const pick = staged || (anchor.first ? null : best.cost === 0 || !hard(best.rect) ? best : clear || ladder(anchor, w, size));
+        if (!pick) return null;
+        best = pick;
+        lead = pick.lead || null;
+      } else if (staged) {
+        best = staged;
+        lead = staged.lead;
+      } else {
+        // gestaffelt ohne Platz in den Zeilen: Das Bild soll höher werden, auch wenn eine übliche Stelle frei ist
+        if (anchor && anchor.first) wants[anchor.dirs[0] < 0 ? 'above' : 'below'] += 1;
+        if (anchor && best.cost > 0 && hard(best.rect)) {
+          const found = clear || ladder(anchor, w, size) || (anywhereOn ? anywhere(anchor, w, size) : null);
+          if (found) {
+            best = found;
+            lead = found.lead;
+          } else {
+            fits = false;
+            if (!anchor.plain && !anchor.first) wants[anchor.dirs[0] < 0 ? 'above' : 'below'] += 1;
+          }
+        }
+      }
+      // Sicherheitsnetz wie bisher (ohne Anker bzw. ohne freie Stelle): wenigstens nie Text auf Text
+      if ((!fits || !anchor) && best.cost > 0 && textHit(best.rect) > 0) {
         let found = null;
         for (const base of [best.c, ...candidates]) {
           for (const dy of [0, -14, 14, -28, 28, -42, 42, -56, 56, -70, 70]) {
@@ -264,8 +529,14 @@ function createPlacer(width, height, minY = 0) {
         }
         if (found) best = found;
       }
-      boxes.push({ ...best.rect, x1: best.rect.x1 - 3, x2: best.rect.x2 + 3, y1: best.rect.y1 - 2, y2: best.rect.y2 + 2, weight: 1, text: true });
-      const text = textSvg(best.c.x, best.c.y, content, { ...options, size, anchor: best.c.anchor || 'middle' });
+      addBox({ ...best.rect, x1: best.rect.x1 - 3, x2: best.rect.x2 + 3, y1: best.rect.y1 - 2, y2: best.rect.y2 + 2, weight: 1, text: true, px: 3, py: 2 });
+      let text = textSvg(best.c.x, best.c.y, content, { ...options, size, anchor: best.c.anchor || 'middle' });
+      if (lead) {
+        // Bezugsstrich in der Farbe der Beschriftung, fein gestrichelt (kein Pfeilschaft)
+        text = `<polyline class="lbl-lead" points="${lead.map(([x, y]) => `${r(x)},${r(y)}`).join(' ')}" fill="none" stroke="${options.color || COLORS.text}" stroke-width="0.9" stroke-dasharray="2 2.5"/>${text}`;
+        for (let i = 1; i < lead.length; i++) addSegment({ x1: lead[i - 1][0], y1: lead[i - 1][1], x2: lead[i][0], y2: lead[i][1], weight: 1, pad: 2 });
+      }
+      if (anchor && !anchor.plain) infos.push({ ref: options.ref || '', text: String(content), rect: best.rect, anchor, lead: !!lead, fits });
       return options.ref ? `<g class="lbl" data-ref="${options.ref}">${text}</g>` : text;
     },
   };
@@ -305,10 +576,50 @@ function axisExtremeZ(axis, x1, x2, wantMax) {
 
 // ---------- Zeichnung ----------
 
+// Zeichnet die Skizze. Findet eine Beschriftung keinen freien Platz bei ihrem Pfeil (enge Lasten am Handy, grosse
+// Schrift), wird das Bild über bzw. unter dem Träger zeilenweise höher gezeichnet, bis alle Platz haben – statt sie
+// auf ein Lager, einen Lastblock oder weit weg zu einem fremden Pfeil zu stellen.
 export function renderFigure(result, resolved, options = {}) {
+  const draw = (room) => {
+    const drawn = drawFigure(result, resolved, options, room);
+    drawn.room = room;
+    return drawn;
+  };
+  // wants: Beschriftungen, die mehr Platz über bzw. unter dem Träger brauchen; unfit: die gar keinen freien Platz fanden
+  const wanting = (o) => o.wants.above + o.wants.below;
+  const unfit = (o) => o.labels.filter((l) => !l.fits).length;
+  work = { used: 0 };
+  let out = draw({ above: 0, below: 0 });
+  if (!wanting(out)) return out;
+  // Gestaffelt und Zeile um Zeile höher, bis alle Platz haben
+  const tried = [out];
+  for (let pass = 0; pass < 12 && wanting(out) > 0 && !spent(); pass++) {
+    out = draw({ above: out.room.above + (out.wants.above ? out.rowHeight : 0), below: out.room.below + (out.wants.below ? out.rowHeight : 0), stagger: true });
+    tried.push(out);
+  }
+  if (!wanting(out)) return out;
+  const fewest = Math.min(...tried.map(unfit));
+  const best = tried.find((o) => unfit(o) === fewest);
+  if (!fewest) return best;
+  // Fand auch im höheren Bild nicht jede Beschriftung Platz über bzw. unter ihrem Anker: letzter Durchgang, in dem
+  // sie die nächste freie Stelle im Bild nimmt (mit Bezugsstrich) – gestaffelt und in der üblichen Anordnung
+  // (zuerst mit wenig zusätzlicher Höhe, dann mit bis zu vier Zeilen mehr: jede Zeile ist freier Platz)
+  let last = best;
+  const staggered = tried.filter((o) => o.room.stagger);
+  const fewestStaggered = Math.min(...staggered.map(unfit));
+  for (const base of [...staggered.filter((o) => unfit(o) === fewestStaggered).slice(0, 5), tried[0]]) {
+    if (spent()) break;
+    const drawn = draw({ ...base.room, last: true });
+    if (unfit(drawn) < unfit(last)) last = drawn;
+    if (!unfit(last)) break;
+  }
+  return last;
+}
+
+function drawFigure(result, resolved, options, room) {
   // Beim Ziehen bleibt der Massstab fest (options.layout), sonst folgt ein Achspunkt nicht dem Zeiger
   const layout = options.layout || computeLayout(resolved, options.width);
-  fontScale = Number.isFinite(options.textScale) ? Math.min(1.4, Math.max(1, options.textScale)) : 1;
+  fontScale = Number.isFinite(options.textScale) ? Math.min(TEXT_SCALE_MAX, Math.max(1, options.textScale)) : 1;
   const { X } = layout;
   const decimals = options.decimals ?? 2;
   // Halbe Breite eines Lagersymbols in Metern: so nah gilt etwas als „am Lager“.
@@ -411,46 +722,72 @@ export function renderFigure(result, resolved, options = {}) {
   }
   // Ohne Lasten klebte der Träger direkt unter der Legende „Drehpunkt (DP)“: oben mindestens 40 px Luft (SC2-21)
   if (!resolved.points.length && !resolved.qloads.length) needAbove = Math.max(needAbove, 40);
-  const naturalTop = 44 + needAbove;
+  needAbove += room.above;
+  needBelow += room.below;
+  // Kopfzeile (Achsenkreuz, Legende des Drehpunkts, Massstab): Schrift mit dem Schriftfaktor, aber nur so gross, dass
+  // die Legende des Drehpunkts in die Bildbreite passt
+  const pivotName = result && result.ok ? result.pivotName : null;
+  const pivotText = pivotName ? tr`Drehpunkt (DP): Lager ${pivotName}` : '';
+  const headScale = Math.max(1, Math.min(fontScale, (layout.width - 110) / (7 * (pivotText.length || 23) + 24)));
+  const legendEnd = 84 + 216 * headScale;
+  // Legende des Massstabs: neben dem Drehpunkt, wenn sie dort ganz Platz hat, sonst in einer eigenen Zeile darunter
+  // (am Handy war sie abgeschnitten); passt sie auch dort nicht, wird nur sie kleiner gesetzt
+  let scaleLegend = null;
+  if (paper) {
+    const ratio = Math.round(paper.length * 100 * 1000) / 1000;
+    const content = tr`Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
+    let size = 12 * headScale;
+    let x = pivotName ? legendEnd : 84;
+    let y = 34;
+    const widthAt = (sz) => textWidth(content, sz, 600) + 4;
+    const own = x + widthAt(size) > layout.width - 6;
+    if (own) {
+      x = 18;
+      y = 34 + size * 1.5;
+      if (x + widthAt(size) > layout.width - 6) size = Math.max(10, (size * (layout.width - 26)) / widthAt(size));
+    }
+    scaleLegend = { content, size, x, y, own, right: own ? x + widthAt(size) : x + 260 };
+  }
+  const head = scaleLegend && scaleLegend.own ? scaleLegend.y + 10 : 44;
+  const naturalTop = head + needAbove;
   const top = Number.isFinite(options.top) ? options.top : naturalTop;
   // Beim Ziehen bleibt die Lage fest (options.top). Braucht der Inhalt oben mehr Platz, wächst die
   // Fläche über y = 0 hinaus nach oben (viewTop < 0); app.js gleicht das mit der Bildlaufposition aus.
   const viewTop = Math.min(0, top - naturalTop);
   const Y = (z) => top + (layout.zmax - z) * layout.scale;
-  const height = Y(layout.zmin) + needBelow + 66;
+  // Bei grosser Schrift (Schrift-Zoom am Handy) rückt das Gesamtmass etwas tiefer: Seine Zahl stünde sonst auf der
+  // Masslinie der Kette darüber
+  const chainExtra = Math.max(0, 12 * fontScale * 0.92 + 3.6 * (fontScale - 1) + 9 - DIM_STYLE.chainGap);
+  const height = Y(layout.zmin) + needBelow + 66 + chainExtra;
 
   const shapes = [];
   const handles = [];
   const labels = [];
-  const placer = createPlacer(layout.width, height, viewTop);
+  const placer = createPlacer(layout.width, height, viewTop, !!room.last);
   const reactions = result && result.ok ? result.reactions : null;
-  const pivotName = result && result.ok ? result.pivotName : null;
 
   // Koordinatenrichtung und Legende
-  shapes.push(arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7), textSvg(56, 38, 'x', { anchor: 'start', size: 12, color: COLORS.muted }));
-  shapes.push(arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7), textSvg(26, 14, 'z', { anchor: 'start', size: 12, color: COLORS.muted }));
+  // Achsen x und z mit dem Schriftfaktor der Kopfzeile (am Handy sonst 8.75 px)
+  shapes.push(arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7), textSvg(56, 38, 'x', { anchor: 'start', size: 12 * headScale, color: COLORS.muted }));
+  shapes.push(arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7), textSvg(26, Math.max(14, 12 * headScale * 1.1 - 0.5), 'z', { anchor: 'start', size: 12 * headScale, color: COLORS.muted }));
   placer.box(8, 0, 70, 44);
   // Legende des Drehpunkts (anklickbar) mit dem Schriftfaktor wie die übrigen Beschriftungen: am Handy sonst unter
-  // 9 px (SC2-3). Die Kopfzeile ist 44 hoch; 12 · 1.4 passt mit der Grundlinie 34 hinein.
-  const legendEnd = 84 + 216 * fontScale;
+  // 9 px (SC2-3). Die Kopfzeile ist 44 hoch; die Schrift passt mit der Grundlinie 34 hinein.
   if (pivotName) {
     // Klick auf die Legende wechselt den Drehpunkt (siehe app.js)
-    const pivotText = tr`Drehpunkt (DP): Lager ${pivotName}`;
-    const size = 12 * fontScale;
+    const size = 12 * headScale;
     shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>${t('Klicken: Drehpunkt wechseln')}</title>`
-      + `<rect x="82" y="18" width="${r(250 * fontScale)}" height="24" rx="6" fill="transparent"/>`
+      + `<rect x="82" y="18" width="${r(250 * headScale)}" height="24" rx="6" fill="transparent"/>`
       + `<circle cx="92" cy="30" r="5" fill="#ffffff" stroke="${COLORS.pivot}" stroke-width="2"/>`
       + textSvg(102, 34, pivotText, { anchor: 'start', size, color: COLORS.pivot, weight: 600 })
-      + textSvg(102 + (7 * pivotText.length + 6) * fontScale, 34, '⇄', { anchor: 'start', size, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
+      + textSvg(102 + (7 * pivotText.length + 6) * headScale, 34, '⇄', { anchor: 'start', size, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
       + '</g>');
     placer.box(84, 18, legendEnd, 42, 1, 0, true);
   }
-  if (paper) {
-    const ratio = Math.round(paper.length * 100 * 1000) / 1000;
-    const legend = tr`Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
-    const legendX = pivotName ? legendEnd : 84;
-    shapes.push(textSvg(legendX, 34, legend, { anchor: 'start', size: 12, color: COLORS.text, weight: 600 }));
-    placer.box(legendX - 4, 18, legendX + 260, 42, 1, 0, true);
+  if (scaleLegend) {
+    const { content, size, x, y } = scaleLegend;
+    shapes.push(textSvg(x, y, content, { anchor: 'start', size, color: COLORS.text, weight: 600, attrs: ' class="scale-legend"' }));
+    placer.box(x - 4, y - 16, scaleLegend.right, y + 8, 1, 0, true);
   }
 
   // Feines Raster im Hintergrund (Häkchen „Raster anzeigen“)
@@ -734,7 +1071,11 @@ export function renderFigure(result, resolved, options = {}) {
     for (const q of resolved.qloads) { addX(q.x1); addX(q.x2); }
   }
   dimXs.sort((a, b) => a - b);
-  const dimY = height - 50;
+  const dimY = height - 50 - chainExtra;
+  // Grundlinie der Masszahlen über der Masslinie: mit Schriftfaktor etwas höher, damit grössere Ziffern gleich viel
+  // Abstand zur Linie halten
+  const dimLift = 3.6 * (fontScale - 1);
+  const dimBase = dimY - 5 - dimLift;
   // Im Massstab-Modus Längen in cm auf dem Blatt
   const dimText = (d) => (paper ? `${measure(d / paper.length)} cm` : measure(d));
   const dimTexts = [];
@@ -770,7 +1111,7 @@ export function renderFigure(result, resolved, options = {}) {
     const b = X(dimXs[dimXs.length - 1]);
     // Gesamtmass nur, wenn die Kette aus mehreren Stücken besteht (sonst stünde dasselbe Mass zweimal da)
     const withTotal = dimXs.length > 2;
-    const totalY = dimY + DIM_STYLE.chainGap;
+    const totalY = dimY + DIM_STYLE.chainGap + chainExtra;
     shapes.push(dimLine(a - DIM_OVER, dimY, b + DIM_OVER, dimY));
     placer.segment(a, dimY, b, dimY, 1, 2);
     dimXs.forEach((xm, i) => {
@@ -787,36 +1128,106 @@ export function renderFigure(result, resolved, options = {}) {
       const xb = X(dimXs[i]);
       const first = i === 1;
       const last = i === dimXs.length - 1;
-      // Zu kurzes Stück: Zahl wie im Bauplan ausserhalb neben die Masslinie (am Kettenende) oder
-      // eine Zeile höher. Ohne Auswahl nur an den Kettenenden, damit die Kette ruhig bleibt.
-      const narrow = xb - xa < 26;
-      if (narrow && !focused && !first && !last) continue;
+      // Zu kurzes Stück (kürzer als die Zahl breit ist, z. B. mit grosser Schrift am Handy oder „cm“ im Massstab):
+      // Zahl wie im Bauplan ausserhalb neben die Masslinie (am Kettenende) oder eine Zeile höher über ihrem Feld.
+      const text = dimText(dimXs[i] - dimXs[i - 1]);
+      const textSize = xb - xa < 42 * fontScale ? 11 : DIM_STYLE.size;
+      const narrow = xb - xa < Math.max(26, textWidth(text, textSize * fontScale) + 2);
+      const rowUp = dimBase - (textSize * fontScale * 1.22 + 3);
       const candidates = narrow
         ? [
-          first ? { x: xa - 8, y: dimY - 5, anchor: 'end' } : null,
-          last ? { x: xb + 8, y: dimY - 5, anchor: 'start' } : null,
-          { x: (xa + xb) / 2, y: dimY - 18 },
-          { x: xb + 8, y: dimY - 5, anchor: 'start' },
-          { x: xa - 8, y: dimY - 5, anchor: 'end' },
+          first ? { x: xa - 8, y: dimBase, anchor: 'end' } : null,
+          last ? { x: xb + 8, y: dimBase, anchor: 'start' } : null,
+          { x: (xa + xb) / 2, y: fontScale > 1 ? rowUp : dimY - 18 },
+          first || last || focused ? { x: xb + 8, y: dimBase, anchor: 'start' } : null,
+          first || last || focused ? { x: xa - 8, y: dimBase, anchor: 'end' } : null,
         ].filter(Boolean)
-        : [{ x: (xa + xb) / 2, y: dimY - 5 }];
+        : [{ x: (xa + xb) / 2, y: dimBase }];
       // Blaue Masse (Auswahl) sind anklickbar: Enden und Werte stehen als data-Attribute dabei
       const attrs = focused && !paper
         ? ` data-dim="x" data-a="${ownerAt(xOwners, dimXs[i - 1])}" data-b="${ownerAt(xOwners, dimXs[i])}" data-va="${dimXs[i - 1]}" data-vb="${dimXs[i]}"`
         : '';
-      dimTexts.push({ candidates, text: dimText(dimXs[i] - dimXs[i - 1]), size: xb - xa < 42 ? 11 : DIM_STYLE.size, color: focused ? dimColor : null, attrs });
+      // Anker für die Leiter: Feld der Masskette, Zeilen nach oben (ohne Bezugsstrich, das Bild wächst dafür nicht)
+      const anchor = narrow ? { x1: xa, x2: xb, y: rowUp + 3 + textSize * fontScale * 0.3, dirs: [-1], plain: true } : null;
+      dimTexts.push({ candidates, text, size: textSize, color: focused ? dimColor : null, attrs, anchor });
     }
     if (withTotal) {
       shapes.push(dimLine(a - DIM_OVER, totalY, b + DIM_OVER, totalY));
       for (const x of [a, b]) shapes.push(tick(x, totalY));
-      dimTexts.push({ x: (a + b) / 2, y: totalY - DIM_STYLE.textGap, text: dimText(dimXs[dimXs.length - 1] - dimXs[0]), size: DIM_STYLE.size });
+      dimTexts.push({ x: (a + b) / 2, y: totalY - DIM_STYLE.textGap - dimLift, text: dimText(dimXs[dimXs.length - 1] - dimXs[0]), size: DIM_STYLE.size });
     }
   }
 
   for (const t of dimTexts) {
     // Masse der Auswahl blau und fett
     const candidates = t.candidates || [{ x: t.x, y: t.y, anchor: t.anchor || 'middle' }];
-    labels.push(placer.place(t.text, candidates, { size: t.color ? t.size + 0.5 : t.size, color: t.color || DIM_STYLE.text, weight: t.color ? 700 : undefined, attrs: `${t.attrs || ''}${t.color ? '' : ' class="dim-text"'}` }));
+    labels.push(placer.place(t.text, candidates, { size: t.color ? t.size + 0.5 : t.size, color: t.color || DIM_STYLE.text, weight: t.color ? 700 : undefined, attrs: `${t.attrs || ''}${t.color ? '' : ' class="dim-text"'}`, anchor: t.anchor || undefined }));
+  }
+  // Der Streifen der Massketten (Masszahlen, Masslinie, Gesamtmass) ist für alle übrigen Beschriftungen gesperrt:
+  // Eine Lagerkraft stand am Handy sonst zwischen Kette und Gesamtmass
+  if (dimXs.length >= 2) {
+    const a = X(dimXs[0]);
+    const b = X(dimXs[dimXs.length - 1]);
+    placer.box(a - 14, dimBase - 11 * fontScale, b + 14, height - 2, 1, 0);
+  }
+
+  // Höhenmass rechts: welche Höhen es zeigt, steht schon jetzt fest, gezeichnet wird es zuletzt (hinter allen
+  // Pfeilen und Beschriftungen). Ganz rechts bleibt dafür ein Streifen frei – sonst reichte eine lange Beschriftung
+  // bis auf die Masslinie, wenn die Skizze schmal ist.
+  const dimZs = [];
+  const zOwners = [];
+  const addZ = (z, owner) => {
+    if (!isNum(z)) return;
+    if (!dimZs.some((v) => Math.abs(v - z) < 1e-7)) dimZs.push(z);
+    if (owner) zOwners.push({ value: z, owner });
+  };
+  if (focused) {
+    // Lager: Lagerpunkt und Achse (Stützen- bzw. Hängerlänge); Last: Angriffspunkt und Achse (Hebel);
+    // Achspunkt: seine Höhe und die der Nachbarpunkte (Stufe, Neigung).
+    // Änderbar sind nur Höhen neben der Achse (Lager an Stütze/Hänger, Last an Stiel) und Achspunkte.
+    const offAxis = (item) => Math.abs(item.z - item.axisZ) > 1e-9;
+    resolved.supports.forEach((s, i) => { if (focus.has(`S:${i}`)) { addZ(s.z, offAxis(s) ? `S:${i}` : ''); addZ(s.axisZ); } });
+    resolved.points.forEach((p, i) => { if (isFocused('L', p, i)) { addZ(p.z, offAxis(p) ? `L:${p.source ?? i}` : ''); addZ(p.axisZ); } });
+    resolved.axis.forEach((p, i) => {
+      if (!isFocused('P', p, i)) return;
+      addZ(p.z, `P:${p.source ?? i}`);
+      if (!direct.has(`P:${p.source ?? i}`)) return;
+      if (resolved.axis[i - 1]) addZ(resolved.axis[i - 1].z);
+      if (resolved.axis[i + 1]) addZ(resolved.axis[i + 1].z);
+    });
+  } else {
+    for (const p of resolved.axis) addZ(p.z);
+    for (const s of resolved.supports) addZ(s.z);
+    for (const p of resolved.points) if (p.horizontal) addZ(p.z);
+  }
+  dimZs.sort((a, b) => b - a);
+  const dimZMax = layout.width - 20;
+  const zReserve = dimZs.length >= 2 && !focused
+    ? { x1: dimZMax - 12 * fontScale - 8, y1: Y(dimZs[0]) - 6, x2: layout.width, y2: Y(dimZs[dimZs.length - 1]) + 6 }
+    : null;
+  if (zReserve) placer.reserve(zReserve);
+  // Rechte Kante dessen, was auf der Höhe z gezeichnet ist: dort beginnt die Masshilfslinie
+  const rightmostAt = (zm) => {
+    let x = null;
+    const take = (v) => { if (Number.isFinite(v) && (x === null || v > x)) x = v; };
+    const same = (v) => Math.abs(v - zm) < 1e-7;
+    for (const p of resolved.axis) if (same(p.z)) take(X(p.x));
+    for (const g of supportGeometry) {
+      if (same(g.s.z)) take(g.x + 20);
+      if (same(g.s.axisZ)) take(g.x);
+    }
+    for (const a of pointArrows) {
+      if (same(a.p.z)) take(Math.max(a.tail.x, a.tip.x));
+      if (same(a.p.axisZ)) take(a.tip.x);
+    }
+    return x;
+  };
+  // … und seine Masshilfslinien (von der Form bis zum Mass): Beschriftungen stehen nicht auf ihnen
+  if (zReserve) {
+    for (const z of dimZs) {
+      const right = rightmostAt(z);
+      if (right !== null && right + DIM_GAP < zReserve.x1) placer.reserveLine(right + DIM_GAP, Y(z), zReserve.x1, Y(z));
+    }
   }
 
   // ---------- Beschriftungen ----------
@@ -835,13 +1246,18 @@ export function renderFigure(result, resolved, options = {}) {
 
   // Neigungswinkel
   for (const m of angleMarks) {
-    const candidates = [44, 56, 70].map((radius) => ({ x: m.px + radius * Math.cos(m.mid), y: m.py + radius * Math.sin(m.mid) + 4 }));
-    labels.push(placer.place(m.text, candidates, { size: 11.5, color: COLORS.pivot, weight: 600 }));
+    const candidates = [44, 56, 70, 84].map((radius) => ({ x: m.px + radius * Math.cos(m.mid), y: m.py + radius * Math.sin(m.mid) + 4 }));
+    labels.push(placer.place(m.text, candidates, { size: 11.5, color: COLORS.pivot, weight: 600, clear: true }));
   }
 
   // Reaktionen: Horizontalkomponente zuerst (neben ihrem Pfeil), dann die Vertikalkomponente
   // auf der Innenseite des senkrechten Pfeils, so bleibt der Stapel am Lager kompakt.
   const reactionSize = { size: 12, color: COLORS.reaction, weight: 600 };
+  // Die Beschriftungen von Lagerkräften und Lasten werden erst gesammelt (items) und dann gesetzt: üblich in dieser
+  // Reihenfolge, gestaffelt (room.stagger) nach order und mit Gassen, siehe unten.
+  const items = [];
+  const item = (order, content, candidates, options) => items.push({ order, content, candidates, options });
+  {
   for (const a of reactionArrows.filter((item) => item.kind === 'x')) {
     const content = `${a.rx.name}_x = ${label(Math.abs(a.rx.Rx), decimals)} kN${cmText(a.rx.Rx)}`;
     const midX = (a.x1 + a.x2) / 2;
@@ -851,7 +1267,7 @@ export function renderFigure(result, resolved, options = {}) {
     const below = a.y + a.dirSign * 16 + (a.dirSign < 0 ? 9 : 0);
     const above = a.y - a.dirSign * 7 + (a.dirSign < 0 ? 9 : 0);
     const further = a.y + a.dirSign * 32 + (a.dirSign < 0 ? 9 : 0);
-    labels.push(placer.place(content, [
+    item(2, content, [
       { x: midX, y: below },
       { ...besideShaft, y: below },
       { x: outerEnd + a.outerSide * 6, y: a.y + 4, anchor: a.outerSide > 0 ? 'start' : 'end' },
@@ -859,22 +1275,27 @@ export function renderFigure(result, resolved, options = {}) {
       { ...besideShaft, y: above },
       { x: midX, y: further },
       { ...besideShaft, y: further },
-    ], { ...reactionSize, ref: a.ref }));
+    ], { ...reactionSize, ref: a.ref, anchor: { x1: a.x1, x2: a.x2, y: a.y, dirs: [a.dirSign, -a.dirSign] } });
   }
-  for (const a of reactionArrows.filter((item) => item.kind === 'z')) {
+  }
+  {
+  // gestaffelt zuerst das Lager, das näher am Bildrand liegt (es hat am wenigsten Auswahl)
+  const edge = (a) => Math.min(a.x, layout.width - a.x);
+  for (const a of reactionArrows.filter((entry) => entry.kind === 'z')) {
     const content = `${a.rx.name}_z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
     const mid = (a.y1 + a.y2) / 2 + 4;
     const end = a.y2 + a.dirSign * 16 + (a.dirSign < 0 ? 8 : 0);
     const inner = -a.outerSide;
-    labels.push(placer.place(content, [
+    item(1 + edge(a) / 1e5, content, [
       { x: a.x + inner * 8, y: mid, anchor: inner > 0 ? 'start' : 'end' },
       { x: a.x - inner * 8, y: mid + 12, anchor: inner > 0 ? 'end' : 'start' },
       { x: a.x, y: end, anchor: 'middle' },
       { x: a.x + inner * 8, y: a.y2, anchor: inner > 0 ? 'start' : 'end' },
-    ], { ...reactionSize, ref: a.ref }));
+    ], { ...reactionSize, ref: a.ref, anchor: { x: a.x, y: a.y2, ya: Math.min(a.y1, a.y2), yb: Math.max(a.y1, a.y2), dirs: [a.dirSign] } });
+  }
   }
 
-  // Streckenlasten
+  // Streckenlasten (gestaffelt die schmalsten Blöcke zuerst: sie haben am wenigsten Auswahl)
   for (const b of qBlocks) {
     // Trapezlast: Wert am Anfang … Wert am Ende
     const content = b.q.trapez
@@ -893,15 +1314,23 @@ export function renderFigure(result, resolved, options = {}) {
       { x: b.x2, y: rowY, anchor: 'end' },
       ...along.slice(0, 3).map((x) => ({ x, y: b.down ? above - 16 : belowY + 16 })),
     ];
-    labels.push(placer.place(content, [
+    item(4 + (b.x2 - b.x1) / 1e5, content, [
       ...outer,
       { x: b.x1 - 6, y: inside, anchor: 'end' },
       { x: b.x2 + 6, y: inside, anchor: 'start' },
       { x: b.x1 + 6, y: inside, anchor: 'start' },
-    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}` }));
+    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}`, anchor: { x1: b.x1 + 2, x2: b.x2 - 2, y1: b.yTop, y2: b.yTop + b.h, ya: b.yTop, yb: b.yTop + b.h, dirs: [b.down ? -1 : 1] } });
   }
 
-  // Einzellasten
+  // Einzellasten. Gestaffelt (room.stagger, wenn im ersten Durchgang nicht alle Platz fanden): senkrechte Lasten
+  // von aussen nach innen, jede Beschriftung als Fähnchen über dem eigenen Pfeil, links der Mitte nach links, rechts
+  // nach rechts – so steht keine vor dem Bezugsstrich einer anderen.
+  {
+  const vertical = pointArrows.filter(({ p }) => p.dir === 'down' || p.dir === 'up');
+  const centerX = vertical.length ? (Math.min(...vertical.map((a) => a.tail.x)) + Math.max(...vertical.map((a) => a.tail.x))) / 2 : 0;
+  // gestaffelt beginnen die Zeilen über dem längsten Pfeil (unter dem längsten bei Lasten nach oben)
+  const tailsOf = (dir) => vertical.filter(({ p }) => p.dir === dir).map((a) => a.tail.y);
+  const rowStart = { down: Math.min(...tailsOf('down')), up: Math.max(...tailsOf('up')) };
   for (const { p, tail, tip } of pointArrows) {
     const content = `${indexName(p.label)} = ${label(p.value, decimals)} kN${cmText(p.value)}`;
     let candidates;
@@ -948,37 +1377,49 @@ export function renderFigure(result, resolved, options = {}) {
         { x: midX, y: tail.y + 34 },
       ];
     }
-    labels.push(placer.place(content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}` }));
+    const anchor = p.dir === 'down' || p.dir === 'up'
+      ? { x: tail.x, y: room.stagger ? rowStart[p.dir] : tail.y, from: tail.y, ya: Math.min(tail.y, tip.y), yb: Math.max(tail.y, tip.y), dirs: [p.dir === 'down' ? -1 : 1], prefer: tail.x < centerX ? -1 : 1, first: !!room.stagger }
+      : { x1: Math.min(tail.x, tip.x), x2: Math.max(tail.x, tip.x), y: tail.y, dirs: [-1, 1] };
+    item(p.dir === 'down' || p.dir === 'up' ? 0.5 - Math.abs(tail.x - centerX) / 1e5 : 3, content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}`, anchor });
+  }
+  }
+  if (!room.stagger) {
+    for (const it of items) labels.push(placer.place(it.content, it.candidates, it.options));
+  } else {
+    // Gestaffelt: Über bzw. unter jedem Anker, dessen Beschriftung noch fehlt, bleibt eine Gasse frei (placer.lane) –
+    // sonst stellte sich eine früher gesetzte Beschriftung vor seinen Bezugsstrich. Wer so keinen Platz findet,
+    // wartet, bis die anderen stehen (ihre Gassen sind dann weg), und kommt in eine Zeile weiter aussen.
+    const lane = (it, index) => {
+      const a = it.options.anchor;
+      const dir = a.dirs[0];
+      const x = a.x ?? (a.x1 + a.x2) / 2;
+      const y = a.from ?? (dir < 0 ? a.y1 ?? a.y : a.y2 ?? a.y);
+      placer.lane(index, x, y + dir * 5, dir < 0 ? viewTop : height);
+    };
+    const queue = items.map((it, index) => ({ it, index })).sort((m, n) => m.it.order - n.it.order);
+    for (const entry of queue) lane(entry.it, entry.index);
+    for (let progress = true; queue.length && progress;) {
+      progress = false;
+      for (const entry of [...queue]) {
+        placer.unlane(entry.index);
+        const svg = placer.place(entry.it.content, entry.it.candidates, { ...entry.it.options, strict: true });
+        if (svg === null) {
+          lane(entry.it, entry.index);
+          continue;
+        }
+        labels.push(svg);
+        queue.splice(queue.indexOf(entry), 1);
+        progress = true;
+      }
+    }
+    for (const entry of queue) {
+      placer.unlane(entry.index);
+      labels.push(placer.place(entry.it.content, entry.it.candidates, entry.it.options));
+    }
   }
 
   // Höhenmass rechts hinter allen Pfeilen, Lasten und Beschriftungen (deshalb zuletzt)
-  const dimZs = [];
-  const zOwners = [];
-  const addZ = (z, owner) => {
-    if (!isNum(z)) return;
-    if (!dimZs.some((v) => Math.abs(v - z) < 1e-7)) dimZs.push(z);
-    if (owner) zOwners.push({ value: z, owner });
-  };
-  if (focused) {
-    // Lager: Lagerpunkt und Achse (Stützen- bzw. Hängerlänge); Last: Angriffspunkt und Achse (Hebel);
-    // Achspunkt: seine Höhe und die der Nachbarpunkte (Stufe, Neigung).
-    // Änderbar sind nur Höhen neben der Achse (Lager an Stütze/Hänger, Last an Stiel) und Achspunkte.
-    const offAxis = (item) => Math.abs(item.z - item.axisZ) > 1e-9;
-    resolved.supports.forEach((s, i) => { if (focus.has(`S:${i}`)) { addZ(s.z, offAxis(s) ? `S:${i}` : ''); addZ(s.axisZ); } });
-    resolved.points.forEach((p, i) => { if (isFocused('L', p, i)) { addZ(p.z, offAxis(p) ? `L:${p.source ?? i}` : ''); addZ(p.axisZ); } });
-    resolved.axis.forEach((p, i) => {
-      if (!isFocused('P', p, i)) return;
-      addZ(p.z, `P:${p.source ?? i}`);
-      if (!direct.has(`P:${p.source ?? i}`)) return;
-      if (resolved.axis[i - 1]) addZ(resolved.axis[i - 1].z);
-      if (resolved.axis[i + 1]) addZ(resolved.axis[i + 1].z);
-    });
-  } else {
-    for (const p of resolved.axis) addZ(p.z);
-    for (const s of resolved.supports) addZ(s.z);
-    for (const p of resolved.points) if (p.horizontal) addZ(p.z);
-  }
-  dimZs.sort((a, b) => b - a);
+  placer.release();
   if (dimZs.length >= 2) {
     const zTop = Y(dimZs[0]);
     const zBottom = Y(dimZs[dimZs.length - 1]);
@@ -998,24 +1439,8 @@ export function renderFigure(result, resolved, options = {}) {
     }
     if (dx === undefined) {
       const rightExtent = Math.max(X(layout.xmax) + 20, placer.extentRight(zTop - 12, zBottom + 12));
-      dx = Math.min(layout.width - 20, rightExtent + 26);
+      dx = Math.min(dimZMax, rightExtent + 26);
     }
-    // Rechte Kante dessen, was auf der Höhe z gezeichnet ist: dort beginnt die Masshilfslinie
-    const rightmostAt = (zm) => {
-      let x = null;
-      const take = (v) => { if (Number.isFinite(v) && (x === null || v > x)) x = v; };
-      const same = (v) => Math.abs(v - zm) < 1e-7;
-      for (const p of resolved.axis) if (same(p.z)) take(X(p.x));
-      for (const g of supportGeometry) {
-        if (same(g.s.z)) take(g.x + 20);
-        if (same(g.s.axisZ)) take(g.x);
-      }
-      for (const a of pointArrows) {
-        if (same(a.p.z)) take(Math.max(a.tail.x, a.tip.x));
-        if (same(a.p.axisZ)) take(a.tip.x);
-      }
-      return x;
-    };
     shapes.push(dimLine(dx, zTop - DIM_OVER, dx, zBottom + DIM_OVER));
     placer.segment(dx, zTop, dx, zBottom, 1, 2);
     for (const z of dimZs) {
@@ -1038,21 +1463,23 @@ export function renderFigure(result, resolved, options = {}) {
       const content = dimText(dimZs[i - 1] - dimZs[i]);
       const size = focused ? DIM_STYLE.size + 0.5 : DIM_STYLE.size;
       const weight = focused ? 700 : undefined;
-      if (yb - ya < 26) {
+      // gedrehte Zahl mit dem Schriftfaktor (am Handy sonst 8.75 px neben 12 px der waagrechten Masse)
+      const turned = size * fontScale;
+      if (yb - ya < Math.max(26, textWidth(content, turned, weight) + 4)) {
         shortDims.push({ ya, yb, ty, content, size, weight, editAttrs });
         continue;
       }
       // gedrehte Zahl belegt einen schmalen, hohen Streifen links der Masslinie; ist dort schon eine
       // Beschriftung, rechts der Linie; ist beides belegt, waagrecht mit Ausweichen (wie kurze Masse)
-      const half = textWidth(content, size, weight) / 2 + 2;
-      const sides = [tx, dx + DIM_STYLE.textGap + size].map((x) => ({ x, box: [x - size, ty - half, x + 2, ty + half] }));
+      const half = textWidth(content, turned, weight) / 2 + 2;
+      const sides = [tx, dx + DIM_STYLE.textGap + turned].map((x) => ({ x, box: [x - turned, ty - half, x + 2, ty + half] }));
       const side = sides.find((sd) => placer.free(...sd.box));
       if (!side) {
         shortDims.push({ ya, yb, ty, content, size, weight, editAttrs });
         continue;
       }
       const attrs = `${editAttrs} transform="rotate(-90 ${r(side.x)} ${r(ty)})"`;
-      labels.push(textSvg(side.x, ty, content, { anchor: 'middle', size, color: dimColor, weight, attrs }));
+      labels.push(textSvg(side.x, ty, content, { anchor: 'middle', size: turned, color: dimColor, weight, attrs }));
       placer.box(...side.box, 1, 0, true);
     }
     // Zu kurz für die gedrehte Zahl zwischen den Masshilfslinien: wie im Bauplan waagrecht daneben,
@@ -1103,6 +1530,13 @@ export function renderFigure(result, resolved, options = {}) {
     // für den Hebelarm (app.js): Höhe der Masskette und Unterkante des Gezeichneten an einer Stelle x [m]
     dimY,
     lowestAt,
+    // für renderFigure (noch ein Durchgang mit mehr Platz?) und für die Tests: Beschriftungen mit ihrem Anker,
+    // Formen und Linien, die keine Beschriftung überdecken darf
+    wants: placer.wants,
+    rowHeight: 12 * fontScale * 1.22 + 4,
+    fontScale,
+    labels: placer.infos,
+    obstacles: placer.obstacles(),
     svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Lagerkräften')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.map(drawShape).join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
   };
 }

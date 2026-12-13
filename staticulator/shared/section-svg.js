@@ -25,8 +25,12 @@ function dimV(x, y1, y2, label, fromX = null) {
 
 function dimH(y, x1, x2, label, fromY = null) {
   const ext = fromY === null ? '' : [x1, x2].map((x) => extLine(x, fromY - DIM_STYLE.gap, x, y - DIM_STYLE.extOver)).join('');
+  // Schmaler Querschnitt (z. B. Holz 160/600): Die Masszahl ist breiter als das Mass und stünde auf den Enden der
+  // Hilfslinien und auf den Schrägstrichen – dann steht sie darüber.
+  const narrow = x2 - x1 < String(label).length * DIM_STYLE.size * 0.56 + 2 * DIM_STYLE.slash;
+  const ty = narrow ? y - DIM_STYLE.extOver - 3 : y - DIM_STYLE.textGap;
   return ext + dimLine(x1 - DIM_STYLE.lineOver, y, x2 + DIM_STYLE.lineOver, y) + dimSlash(x1, y) + dimSlash(x2, y)
-    + `<text class="sec-text dim-text" x="${r1((x1 + x2) / 2)}" y="${r1(y - DIM_STYLE.textGap)}" text-anchor="middle">${label}</text>`;
+    + `<text class="sec-text dim-text" x="${r1((x1 + x2) / 2)}" y="${r1(ty)}" text-anchor="middle">${label}</text>`;
 }
 
 // Achsen durch den Schwerpunkt (sx, sy); die massgebende Knickachse rot und kräftig

@@ -190,6 +190,7 @@ export function versionChecks() {
   same('Version als zweiter Parameter', versionFrom('/shared/sw-update.js?x=1&v=abc'), 'abc');
   same('Lokal ohne ?v=: keine', versionFrom('http://localhost:8851/shared/sw-update.js'), '');
   same('Andere Version: melden', isNewVersion('202612051658', '202612061200'), true);
+  same('Seite neuer als der Worker (gleich nach dem Update): still', isNewVersion('202612061200', '202612051658'), false);
   same('Gleiche Version: still', isNewVersion('202612051658', '202612051658'), false);
   same('Seite ohne Version (lokal): still', isNewVersion('', '202612061200'), false);
   same('Keine Antwort: still', isNewVersion('202612051658', undefined), false);

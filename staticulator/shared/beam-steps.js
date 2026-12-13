@@ -9,13 +9,13 @@
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, ratioText, percentText, relation, subReq, subLim } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, compareRef, ratioText, percentText, relation, subReq, subLim } from './steps.js';
 import { fixed, escapeHtml, length } from './format.js';
 import { c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
 import { timberCharacteristic, GAMMA_M_TIMBER } from './timber-values.js';
 import { GAMMA_M1, E_STEEL, maxSpan, governingDeflection, sectionKind } from './beam-check.js';
-import { t, t_, tr } from './i18n.js';
+import { t, t_, tr, isEnglish } from './i18n.js';
 
 const f = (value, digits) => fixed(value, digits);
 // „=“ nur, wenn die gezeigten Zahlen (calc: mit ihnen gerechnet) gerundet das gezeigte Ergebnis (Text) ergeben, sonst
@@ -30,6 +30,24 @@ export function sigFixed(value, digits, sig = 3) {
   if (!Number.isFinite(value) || Math.abs(value) < 1e-12) return f(value, digits);
   const need = sig - 1 - Math.floor(Math.log10(Math.abs(value)));
   return f(value, Math.min(6, Math.max(digits, need)));
+}
+// Erforderliche Werte (W_erf, A_v,erf, A_erf, h_M, h_V) aufgerundet zeigen: ein Mindestwert darf in der Anzeige nicht
+// kleiner werden (2.9022 → 2.91, nicht 2.90; BeamSmith G-R3/G-A1). sig: wie sigFixed mindestens drei geltende Ziffern
+export function upFixed(value, digits, sig = 0) {
+  if (!Number.isFinite(value)) return f(value, digits);
+  const need = sig && Math.abs(value) > 1e-12 ? sig - 1 - Math.floor(Math.log10(Math.abs(value))) : digits;
+  const d = Math.min(6, Math.max(digits, need));
+  const scale = 10 ** d;
+  return f(Math.ceil(value * scale * (1 - 1e-12) - 1e-9) / scale, d);
+}
+// Widerstände und zulässige Werte (M_Rd, V_Rd, N_Rd, w_zul) abgerundet zeigen: in der Anzeige nie grösser als gerechnet
+// (98.75 kN → 98.7, nicht 98.8; Abnahme BR-1). Gegenstück zu upFixed.
+export function downFixed(value, digits, sig = 0) {
+  if (!Number.isFinite(value)) return f(value, digits);
+  const need = sig && Math.abs(value) > 1e-12 ? sig - 1 - Math.floor(Math.log10(Math.abs(value))) : digits;
+  const d = Math.min(6, Math.max(digits, need));
+  const scale = 10 ** d;
+  return f(Math.floor(value * scale * (1 + 1e-12) + 1e-9) / scale, d);
 }
 // Schnittgrössen in der Bemessung mit mindestens zwei Dezimalen (mit einer gehen die Zeilen danach selten auf)
 export const designDigits = (decimals) => Math.max(2, Number.isFinite(decimals) ? decimals : 2);
@@ -86,15 +104,26 @@ export function withSketch(svg, caption, body) {
 
 // ---------- Ergebniskopf: kleine Bausteine ----------
 
+// Was der Trägernachweis nicht abdeckt, als ganzer Satz (schon übersetzt): im Nachweis-Schritt als Angabe (sichtbar in
+// jeder Stufe, auch „Prüfung“) und im Ergebniskopf. timber: Holz (dazu Kriechen, wenn die Durchbiegung gerechnet ist)
+export function notCheckedText(timber = false, deflection = false) {
+  if (!timber) return t('Nicht nachgewiesen: Kippen (Druckgurt seitlich gehalten angenommen).');
+  return deflection
+    ? t('Nicht nachgewiesen: Kippen (Träger seitlich gehalten angenommen) und Kriechen (Durchbiegung ohne Kriechen).')
+    : t('Nicht nachgewiesen: Kippen (Träger seitlich gehalten angenommen).');
+}
+
 // fails: Texte der nicht erfüllten Nachweise, schon übersetzt (die Apps bauen sie mit ihren Werten)
+// Im Englischen klein nach dem Doppelpunkt („Not satisfied: bending, shear force“), deutsche Nomen bleiben gross
 export function failText(fails) {
-  return fails.length ? `<br><b class="d-warn">${tr`Nicht erfüllt: ${fails.join(', ')}`}</b>` : '';
+  const list = isEnglish() ? fails.map((x) => x.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase())) : fails;
+  return fails.length ? `<br><b class="d-warn">${tr`Nicht erfüllt: ${list.join(', ')}`}</b>` : '';
 }
 
 // Nur die Durchbiegung fehlt (Biegung, Querkraft usw. erfüllt): Kopf orange statt rot, damit ein automatisch
 // gewähltes Profil nicht wie ein Fehler aussieht. sls: serviceabilityChecks (eta der massgebenden Durchbiegung)
 export function deflectionOnlyText(sls) {
-  return tr`Tragsicherheit erfüllt, Durchbiegung ${percentText(sls.eta)} %`;
+  return tr`Tragsicherheit erfüllt, Durchbiegung nicht erfüllt (${percentText(sls.eta)} %)`;
 }
 
 // Knopf darunter: „mit Durchbiegung wählen → IPE 300“ (die Apps setzen damit „auch nach Durchbiegung wählen“)
@@ -191,11 +220,13 @@ export function actionsStep(actions, decimals, step) {
 export function deflectionStep(number, sls, EItext, limit, material, gamma, step) {
   let body = eq(EItext);
   for (const c of sls.checks) {
-    const direction = c.cantilever || c.up ? `\\ \\text{${c.up ? t('nach oben') : t('nach unten')}}` : '';
+    // Richtung und Ort dürfen unter den Wert rutschen (\allowbreak, steps.js): am Handy und bei grosser Schrift war die
+    // Zeile sonst rechts abgeschnitten (Prüfrunde 12.12., U5)
+    const direction = c.cantilever || c.up ? `\\allowbreak\\ \\text{${c.up ? t('nach oben') : t('nach unten')}}` : '';
     const span = f(c.length * 1000, 0);
     const allowed = length(c.allowed * 1000, 1);
     const allowedCalc = ((c.cantilever ? 2 : 1) * num(span)) / num(limit);
-    body += res(`w_{\\text{${placeText(c.what)}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\ {(x = ${f(c.x, 2)}\\,\\text{m})},\\qquad w_{${subLim()}} = \\dfrac{${c.cantilever ? `2 \\cdot ${span}` : span}}{${limit}} ${rel(allowedCalc, allowed)} ${allowed}${unit('mm')}`);
+    body += res(`w_{\\text{${placeText(c.what)}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\allowbreak\\ {(x = ${f(c.x, 2)}\\,\\text{m})},\\qquad w_{${subLim()}} = \\dfrac{${c.cantilever ? `2 \\cdot ${span}` : span}}{${limit}} ${rel(allowedCalc, allowed)} ${allowed}${unit('mm')}`);
   }
   const loads = Math.abs((gamma || 1) - 1) > 1e-9
     ? t('mit den Lasten des Systems ohne Lastbeiwert (charakteristisch)')
@@ -226,11 +257,12 @@ export function spanStep(number, qd, mRd, vRd, step) {
   const vText = small(vRd);
   const mText = small(mRd);
   const qText = f(qd, 2);
-  const lV = f(s.lV, 2);
-  const lM = f(s.lM, 2);
+  // zulässige Längen abgerundet (G-A13: l_max = 6.6155 m stand als 6.62, damit wäre η = 1.001)
+  const lV = downFixed(s.lV, 2);
+  const lM = downFixed(s.lM, 2);
   if (vRd) body += eq(`l_V = \\dfrac{2 \\cdot V_{Rd}}{q_d} = \\dfrac{2 \\cdot ${vText}}{${qText}} ${rel((2 * num(vText)) / num(qText), lV)} ${lV}${unit('m')}`);
   body += eq(`l_M = \\sqrt{\\dfrac{8 \\cdot M_{Rd}}{q_d}} = \\sqrt{\\dfrac{8 \\cdot ${mText}}{${qText}}} ${rel(Math.sqrt((8 * num(mText)) / num(qText)), lM)} ${lM}${unit('m')}`);
-  body += res(`l_{\\max} = ${uu(f(s.l, 2), 'm')}\\quad (\\text{${s.governs === 'V' ? t('Schub massgebend') : t('Biegung massgebend')}})`);
+  body += res(`l_{\\max} = ${uu(downFixed(s.l, 2), 'm')}\\quad (\\text{${s.governs === 'V' ? t('Schub massgebend') : t('Biegung massgebend')}})`);
   body += note(t('Aus V<sub>d</sub> = q<sub>d</sub>·l/2 ≤ V<sub>Rd</sub> und M<sub>d</sub> = q<sub>d</sub>·l²/8 ≤ M<sub>Rd</sub>. Die Durchbiegung ist dabei nicht berücksichtigt.'));
   return step(number, t_('Grösste Spannweite'), t_`Einfeldträger, q<sub>d</sub> = ${f(qd, 2)} kN/m`, body);
 }
@@ -297,7 +329,7 @@ export function steelBeamSteps(input, hooks) {
   const ref = lookupRef(c5Page(p.f, 'section', p.n, grade));
   // C5-Seite der Querschnittswiderstände zum Nachschlagen (M_Rd, V_Rd): C5 listet sie für ein Profil um y mit W_pl
   // (IPE, HEA, HEB, HEM je Güte, ohne die Klasse-3-Ausnahmen in sources.js)
-  const rdRef = axis === 'y' && chosen.plastic && count === 1 && !input.perMetre ? lookupRef(c5Page(p.f, 'resistance', p.n, grade)) : null;
+  const rdRef = axis === 'y' && chosen.plastic && count === 1 && !input.perMetre ? compareRef(c5Page(p.f, 'resistance', p.n, grade)) : null;
   const sketch = input.sketch || steelSectionSvg(p);
   let html = '';
   let n = 1;
@@ -306,7 +338,7 @@ export function steelBeamSteps(input, hooks) {
   // M_d in kNcm aus dem Wert, der in Schritt 1 steht (6.60 kNm → 660.0 kNcm, nicht 659.6)
   const mdKncm = f(num(f(actions.Md, designDigits(decimals))) * 100, 1);
   const fyText = f(fy / 10, 1);
-  const wErfText = fv(wErf, 1);
+  const wErfText = upFixed(wErf, 1, flat ? 3 : 0);
   html += step(n++, t_('Erforderliches Widerstandsmoment'), '',
     given(`f<sub>y</sub> = ${fy} N/mm² = ${fyText} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
     + (chosen.fyReduced ? note(tr`Dicke t = ${f(chosen.thickness, 0)} mm &gt; 40 mm: f<sub>y</sub> von ${grade} abgemindert von ${chosen.fyNominal} auf ${fy} N/mm² (EN 1993-1-1 Tab. 3.1, SIA 263 Tab. 1).`) : '')
@@ -347,7 +379,7 @@ export function steelBeamSteps(input, hooks) {
   }
   const dims = `${sectionKind(p) === 'CHS' ? `D = ${mm(p.h)} mm, t = ${mm(p.t)} mm` : `h = ${f(p.h, 0)} mm, b = ${f(p.b, 0)} mm`}${bar ? `, t<sub>f</sub> = ${mm(p.tf)} mm` : ''}, ${values}, ${f(p.g, 1)} ${perM ? 'kg/m²' : 'kg/m'}`;
   const mRdKncm = fv((num(wText) * num(fyText)) / GAMMA_M1, 0);
-  const mRdText = fv(chosen.mRd, 1);
+  const mRdText = downFixed(chosen.mRd, 1, flat ? 3 : 0);
   html += step(n++, t_`Gewählt: ${escapeHtml(name)}`, hint,
     withSketch(sketch, flat
       ? tr`${escapeHtml(p.n)} · Vollquerschnitt b × h, h in Lastrichtung. Masse in mm.`
@@ -370,8 +402,8 @@ export function steelBeamSteps(input, hooks) {
     const eiText = fv(EI, 0);
     const eiCalc = (num(eText) * count * num(iText)) / 1e4;
     const EItext = count > 1
-      ? `E \\cdot I_{${axis},tot} = ${eText}\\,\\text{kN/cm}^2 \\cdot ${count} \\cdot ${iText}\\,\\text{cm}^4 ${rel(eiCalc, eiText)} ${eiText}${unit('kNm^2')}`
-      : `E \\cdot I_${axis} = ${eText}\\,\\text{kN/cm}^2 \\cdot ${iText}${unit(`cm^4${m}`)} ${rel(eiCalc, eiText)} ${eiText}${unit(`kNm^2${m}`)}`;
+      ? `E \\cdot I_{${axis},tot} = ${eText}\\,\\text{kN/cm}^2 \\cdot ${count} \\cdot ${iText}\\,\\text{cm}^4 \\cdot 10^{-4} ${rel(eiCalc, eiText)} ${eiText}${unit('kNm^2')}`
+      : `E \\cdot I_${axis} = ${eText}\\,\\text{kN/cm}^2 \\cdot ${iText}${unit(`cm^4${m}`)} \\cdot 10^{-4} ${rel(eiCalc, eiText)} ${eiText}${unit(`kNm^2${m}`)}`;
     html += deflectionStep(n++, chosen.sls, EItext, limit, 'steel', actions.gamma, step);
   }
   if (qSpan > 0) html += spanStep(n++, qSpan, chosen.mRd, chosen.vRd, step);
@@ -382,7 +414,7 @@ export function steelBeamSteps(input, hooks) {
     chosen.vRd ? proofItem(t_('Querkraft'), 'V_d', 'V_{Rd}', actions.Vd, chosen.vRd, chosen.etaV) : null,
     ...deflectionProof(chosen.sls),
     chosen.class4 && part ? proofItem(t_('Querschnittsklasse'), part.tube ? '(d/t)' : '(c/t)', `(${part.tube ? 'd' : 'c'}/t)_{3}`, part.ratio, part.limit, chosen.classEta) : null,
-  ], (limit && !chosen.sls ? deflectionMissing() : '') + noShear);
+  ], (limit && !chosen.sls ? deflectionMissing() : '') + noShear + given(notCheckedText()));
   return html;
 }
 
@@ -435,8 +467,8 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
   if (count > 1) area += eq(`${avName} = ${count} \\cdot ${avOneText} ${rel(count * num(avOneText), avText)} ${avText}${unit('cm^2')}`);
   const vdText = f(actions.Vd, designDigits(decimals));
   const fyText = f(fy / 10, 1);
-  const avErfText = f(avErf, 2);
-  const vRdText = f(chosen.vRd, 1);
+  const avErfText = upFixed(avErf, 2);
+  const vRdText = downFixed(chosen.vRd, 1);
   const rolled = kind === 'I' || kind === 'U';
   const caption = kind === 'RECT'
     ? t('<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> = A – der ganze Querschnitt trägt die Querkraft.')
@@ -495,7 +527,7 @@ export function timberBeamSteps(input, hooks) {
   html += step(n++, t_('Festigkeiten'), escapeHtml(material.text), body);
   const mdText = f(actions.Md, d);
   const vdText = f(actions.Vd, d);
-  const [hMText, hVText] = [f(hM, 1), f(hV, 1)];
+  const [hMText, hVText] = [upFixed(hM, 1), upFixed(hV, 1)];
   html += step(n++, t_('Erforderliche Höhe'), t_`b = ${bText} mm angenommen`,
     eq(`h_M = \\sqrt{\\dfrac{6 \\cdot M_d}{f_{m,d} \\cdot b}} = \\sqrt{\\dfrac{6 \\cdot ${mdText} \\cdot 10^6}{${fmd2} \\cdot ${bText}}} ${rel(Math.sqrt((6 * num(mdText) * 1e6) / (num(fmd2) * num(bText))), hMText)} ${hMText}${unit('mm')}`)
     + eq(`h_V = \\dfrac{1.5 \\cdot V_d}{f_{v,d} \\cdot b} = \\dfrac{1.5 \\cdot ${vdText} \\cdot 10^3}{${fvd2} \\cdot ${bText}} ${rel((1.5 * num(vdText) * 1e3) / (num(fvd2) * num(bText)), hVText)} ${hVText}${unit('mm')}`)
@@ -504,8 +536,8 @@ export function timberBeamSteps(input, hooks) {
   const W = `W_${axis}`;
   const wText = f(r.W / 1e6, 3);
   const fmdR = f(r.fmd, 2);
-  const mRdText = f(r.mRd, 1);
-  const vRdText = f(r.vRd, 1);
+  const mRdText = downFixed(r.mRd, 1);
+  const vRdText = downFixed(r.vRd, 1);
   // W in 10⁶ mm³ mal f_m,d in N/mm² gibt 10⁶ Nmm = kNm; b · h · f_v,d / 1.5 in N, durch 1000 in kN
   html += step(n++, t_('Biegung'), '', withSketch(timberSectionSvg({ shape: 'rect', b, h }), tr`b/h = ${bText}/${hText} mm · Biegung um ${axis}: die Höhe h zählt im Quadrat.`,
     eq(`${W} = \\dfrac{b \\cdot h^2}{6} = \\dfrac{${bText} \\cdot ${hText}^2}{6} ${rel((num(bText) * num(hText) ** 2) / 6 / 1e6, wText)} ${wText} \\cdot 10^6${unit('mm^3')}`)
@@ -520,7 +552,7 @@ export function timberBeamSteps(input, hooks) {
     const lAGiven = bearing.lAGiven;
     let body2 = givenSrc(etaW < 1
       ? tr`f<sub>c,90,d</sub> = ${f(fc90d, 2)} N/mm² (Festwert SIA 265, „generell“, mit η<sub>w</sub> = ${etaW})`
-      : tr`f<sub>c,90,d</sub> = ${f(fc90d, 2)} N/mm² (Festwert SIA 265, „generell“)`, lookupRef(hbtPlain()));
+      : tr`f<sub>c,90,d</sub> = ${f(fc90d, 2)} N/mm² (Festwert SIA 265, „generell“)`, hbtPlain());
     const fcText = f(fc90d, 2);
     if (lAGiven) {
       const lAText = f(input.lA, 0);
@@ -548,7 +580,7 @@ export function timberBeamSteps(input, hooks) {
     const eText = f(material.E, 0);
     const eiText = f(EI, 0);
     const eiCalc = (num(eText) * num(bText) * num(hText) ** 3) / 12 / 1e9;
-    const EItext = `E_{0,mean} \\cdot I_${axis} = ${eText}\\,\\text{N/mm}^2 \\cdot \\dfrac{${bText} \\cdot ${hText}^3}{12} ${rel(eiCalc, eiText)} ${eiText}${unit('kNm^2')}`;
+    const EItext = `E_{0,mean} \\cdot I_${axis} = ${eText}\\,\\text{N/mm}^2 \\cdot \\dfrac{${bText} \\cdot ${hText}^3}{12} \\cdot 10^{-9} ${rel(eiCalc, eiText)} ${eiText}${unit('kNm^2')}`;
     html += deflectionStep(n++, r.sls, EItext, limit, 'timber', actions.gamma, step);
   }
   if (qSpan > 0) html += spanStep(n++, qSpan, r.mRd, r.vRd, step);
@@ -557,6 +589,6 @@ export function timberBeamSteps(input, hooks) {
     proofItem(t_('Schub'), 'V_d', 'V_{Rd}', actions.Vd, r.vRd, r.etaV),
     ...bearingProofs,
     ...deflectionProof(r.sls),
-  ], limit && !r.sls ? deflectionMissing() : '');
+  ], (limit && !r.sls ? deflectionMissing() : '') + given(notCheckedText(true, !!r.sls)));
   return html;
 }

@@ -17,8 +17,8 @@ import { c4Page, c5Page, hbtPage } from '../shared/sources.js';
 // Trägernachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { DEFLECTION_LIMITS, serviceabilityChecks, governingDeflection, timberHeights, timberBearings } from '../shared/beam-check.js';
 import {
-  hbtStrength, withSketch, failText, deflectionOnlyText, deflectionChoice, governingText as governing, deflectionText, deflectionCell,
-  actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps, ceilMm, designDigits,
+  hbtStrength, withSketch, failText, deflectionOnlyText, notCheckedText, deflectionChoice, governingText as governing, deflectionText, deflectionCell,
+  actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps, ceilMm, designDigits, downFixed,
 } from '../shared/beam-steps.js';
 // Stützennachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { columnLengths as sharedLengths, tooSlender, slenderLast } from '../shared/column-check.js';
@@ -274,7 +274,7 @@ export function renderDesignForm() {
     button.setAttribute('aria-selected', String(on));
   });
   const form = $('designForm');
-  columnSignature = systemColumns(ctx.getLast()).map((x) => `${x.name}${x.below ? 'u' : 'o'}`).join(',');
+  columnSignature = columnsSignature(ctx.getLast());
   const focused = document.activeElement && form.contains(document.activeElement) ? document.activeElement.getAttribute('data-d') || document.activeElement.getAttribute('data-set') : null;
   form.innerHTML = d.tab === 'beam' ? beamForm(d) : columnForm(d);
   if (focused) {
@@ -316,10 +316,10 @@ function beamContext(x) {
     b: x.b,
     pick: timber
       ? [t('Ohne eingegebene Höhe sucht die App die kleinste passende Höhe in diesen Schritten.')]
-      : [t('Die Tabelle „Profilreihe“ oben im Bereich Bemessung zeigt alle Profile der Reihe; ein Klick auf eine Zeile wählt ein anderes.')],
+      : [t('Die Tabelle „Profilliste“ oben im Bereich Bemessung zeigt alle Profile der Reihe; ein Klick auf eine Zeile wählt ein anderes.')],
     list: [timber
       ? t('Die Liste „Höhen bei b = …“ oben zeigt dieselben Nachweise je Höhe; ein Klick auf eine Zeile wählt eine andere.')
-      : t('Die Profilreihe oben zeigt dieselbe Ausnutzung η je Profil; automatisch gewählt wird das leichteste, das reicht.')],
+      : t('Die Profilliste oben zeigt dieselbe Ausnutzung η je Profil; automatisch gewählt wird das leichteste, das reicht.')],
   };
 }
 
@@ -337,7 +337,7 @@ function columnContext(x) {
     gamma: x.input.gamma,
     list: [timber
       ? t('Ohne eingegebene Masse sucht die App den kleinsten passenden Querschnitt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen); die Liste oben zeigt die Querschnitte daneben.')
-      : t('Automatisch nimmt die App das leichteste Profil der Reihe, das den Nachweis erfüllt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen). In der Profilreihe oben wählt ein Klick auf eine Zeile ein anderes.')],
+      : t('Automatisch nimmt die App das leichteste Profil der Reihe, das den Nachweis erfüllt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen). In der Profilliste oben wählt ein Klick auf eine Zeile ein anderes.')],
   };
 }
 
@@ -371,7 +371,7 @@ function explanation(title) {
       timber: x.kind === 'timberTension',
       list: [x.kind === 'timberTension'
         ? t('Ohne eingegebene Masse sucht die App den kleinsten passenden Querschnitt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen); die Liste oben zeigt die Querschnitte daneben.')
-        : t('Automatisch nimmt die App das leichteste Profil der Reihe, das reicht (mit einer Horizontalkraft aus dem System auch für die Biegung allein). In der Profilreihe oben wählt ein Klick auf eine Zeile ein anderes.')],
+        : t('Automatisch nimmt die App das leichteste Profil der Reihe, das reicht (mit einer Horizontalkraft aus dem System auch für die Biegung allein). In der Profilliste oben wählt ein Klick auf eine Zeile ein anderes.')],
     });
   }
   if (key === 'Bemessungslast' && x.c && x.c.source === 'area') {
@@ -458,8 +458,11 @@ const axialProof = axialProofItems;
 function beamActions(b, last) {
   if (b.source === 'manual') {
     if (!Number.isFinite(b.M)) return { error: t('Bitte das Bemessungsmoment M<sub>d</sub> eingeben.') };
+    // leeres V_d nicht still als 0 nehmen (sonst „Querkraft ✓“ ohne Querkraft, Prüfrunde 12.12., R-B6)
+    if (!Number.isFinite(b.V)) return { error: t('Bitte die Querkraft V<sub>d</sub> eingeben (0, wenn es keine gibt).') };
     if (Math.abs(b.M) < 1e-9 && !(Math.abs(b.V || 0) > 1e-9)) return { error: t('M<sub>d</sub> und V<sub>d</sub> sind 0 – es gibt nichts zu bemessen.') };
-    return { Md: Math.abs(b.M), Vd: Math.abs(b.V || 0), manual: true };
+    const [Md, Vd] = [Math.abs(b.M), Math.abs(b.V || 0)];
+    return { Md, Vd, manual: true, N: 0, pairs: [{ x: null, M: Md, V: Vd, manual: true }] };
   }
   const forces = last && last.forces;
   if (!last || !last.result || !last.result.ok) return { error: t('Das System oben ist noch nicht lösbar. Schnittgrössen von Hand eingeben oder das System vervollständigen.') };
@@ -481,7 +484,66 @@ function beamActions(b, last) {
   const supportsX = last.result.reactions.map((r) => r.x);
   // Querdruck nur, wo das Lager nach oben drückt (abhebende Kräfte drücken nicht auf das Holz)
   const reactions = last.result.reactions.filter((r) => r.Rz > 1e-9).map((r) => ({ name: r.name, Rk: r.Rz, Rd: gamma * r.Rz }));
-  return { Md: gamma * Math.abs(mGov.m), Vd: gamma * Math.abs(vGov.v), M: mGov.m, xM: mGov.x, V: vGov.v, xV: vGov.x, gamma, forces, supportsX, reactions };
+  return {
+    Md: gamma * Math.abs(mGov.m), Vd: gamma * Math.abs(vGov.v), M: mGov.m, xM: mGov.x, V: vGov.v, xV: vGov.x, gamma, forces, supportsX, reactions,
+    N: beamAxial(last.result, gamma), pairs: momentShearPairs(forces, gamma),
+  };
+}
+
+// Normalkraft im Träger aus dem System: Horizontalkräfte und waagrechte Lagerkräfte, von links aufsummiert; grösster
+// Betrag mit Lastbeiwert, Zug positiv, 0 ohne. Der Trägernachweis rechnet nur M und V – mit Normalkraft steht der Kopf
+// deshalb nicht auf grün (Prüfrunde 12.12.: IPE 180 mit 400 kN Druck zeigte „81 % ✓“)
+export function beamAxial(result, gamma = 1) {
+  const list = [];
+  for (const p of (result.resolved && result.resolved.points) || []) if (Math.abs(p.fx) > 1e-9) list.push({ x: p.x, fx: p.fx });
+  for (const r of result.reactions || []) if (Math.abs(r.Rx) > 1e-9) list.push({ x: r.x, fx: r.Rx });
+  list.sort((a, b) => a.x - b.x);
+  let sum = 0;
+  let worst = 0;
+  for (let i = 0; i < list.length - 1; i++) {
+    sum += list[i].fx;
+    if (list[i + 1].x - list[i].x > 1e-9 && Math.abs(sum) > Math.abs(worst) + 1e-9) worst = sum;
+  }
+  // links vom Schnitt wirkt Σ F_x = worst, am linken Teil also N = −worst (Zug positiv)
+  return Math.abs(worst) > 1e-6 ? -gamma * worst : 0;
+}
+
+// Querkraft am Ort des grössten und des kleinsten Moments (an einem Sprung die grössere Seite), mit Lastbeiwert: für
+// den Hinweis auf die Interaktion von Biegung und Querkraft (V_d > 0.5 · V_Rd an derselben Stelle)
+export function momentShearPairs(forces, gamma = 1) {
+  return [forces.mMax, forces.mMin].filter((m) => m && Math.abs(m.m) > 1e-9).map((m) => {
+    const e = (forces.events || []).find((ev) => Math.abs(ev.x - m.x) < 1e-7);
+    const v = e ? Math.max(Math.abs(e.vLeft), Math.abs(e.vRight)) : Math.abs(forces.valueAt ? forces.valueAt(m.x).v : 0);
+    return { x: m.x, M: gamma * Math.abs(m.m), V: gamma * v };
+  });
+}
+
+// Was der Trägernachweis nicht abdeckt, hier aber vorkommt: Normalkraft aus dem System und (Stahl) V_d > 0.5 · V_Rd am
+// Ort des Moments. texts: ganze Sätze für den Kopf, short: kurz für „⚠ …“; beide schon übersetzt
+export function beamGaps(actions, vRd, steel) {
+  const texts = [];
+  const short = [];
+  if (actions.N) {
+    texts.push(actions.N < 0
+      ? tr`N<sub>d</sub> = ${kn(-actions.N)} kN Druck im Träger (aus den Horizontalkräften): Knicken mit Biegung ist hier nicht nachgewiesen.`
+      : tr`N<sub>d</sub> = ${kn(actions.N)} kN Zug im Träger (aus den Horizontalkräften): Zug mit Biegung ist hier nicht nachgewiesen.`);
+    short.push(t('Normalkraft nicht nachgewiesen'));
+  }
+  const pair = steel && vRd > 0 ? (actions.pairs || []).find((x) => x.M > 1e-9 && x.V > 0.5 * vRd + 1e-9) : null;
+  if (pair) {
+    texts.push(pair.manual
+      ? tr`V<sub>d</sub> = ${kn(pair.V)} kN &gt; 0.5 · V<sub>Rd</sub> = ${kn(0.5 * vRd)} kN: Wirken M<sub>d</sub> und V<sub>d</sub> an derselben Stelle, ist die Interaktion von Biegung und Querkraft hier nicht nachgewiesen.`
+      : tr`Am Ort von M<sub>d</sub> (x = ${f(pair.x, 2)} m) ist V<sub>d</sub> = ${kn(pair.V)} kN &gt; 0.5 · V<sub>Rd</sub> = ${kn(0.5 * vRd)} kN: Die Interaktion von Biegung und Querkraft ist hier nicht nachgewiesen.`);
+    short.push(t('Interaktion M/V nicht nachgewiesen'));
+  }
+  return { texts, short };
+}
+
+// Text hinter „⚠“ im Kopf: Lücken (beamGaps) und, wenn nur die Durchbiegung fehlt, diese; ohne Lücke wie bisher
+// „Tragsicherheit erfüllt, Durchbiegung nicht erfüllt (… %)“
+function beamWarn(gaps, slsOnly, sls) {
+  if (!gaps.short.length) return slsOnly ? deflectionOnlyText(sls) : '';
+  return [...gaps.short, ...(slsOnly ? [tr`Durchbiegung nicht erfüllt (${percentText(sls.eta)} %)`] : [])].join(' · ');
 }
 
 // Biegelinie für die Grafik merken (auch wenn die Durchbiegung nicht nachgewiesen wird)
@@ -571,11 +633,15 @@ function steelBeamResult(d, last, decimals) {
   if (chosen.tooThick) fails.push(t('Dicke über 80 mm (f<sub>y</sub> nicht geregelt)'));
   // Flachstahl hochkant (h > b): seitliches Ausweichen (Kippen) ist hier nicht untersucht
   const cautions = flat && p.h > p.b + 1e-9 ? `<br><span class="d-caution">${tr`hochkant (h/b = ${f(p.h / p.b, 1)}): Kippen ist hier nicht untersucht – seitlich halten oder Breite erhöhen`}</span>` : '';
-  const mRdText = chosen.mRd < 1 ? f(chosen.mRd, 3) : f(chosen.mRd, 1);
+  const mRdText = chosen.mRd < 1 ? downFixed(chosen.mRd, 3) : downFixed(chosen.mRd, 1);
+  // Lücken des Nachweises (Normalkraft, Interaktion M/V) gelb im Kopf, nie grün (Prüfrunde 12.12., R-B1/R-B2)
+  const gaps = beamGaps(actions, chosen.vRd, true);
+  const gapHtml = gaps.texts.map((text) => `<br><span class="d-caution">${text}</span>`).join('');
+  // Zahl, Balken und „… massgebend“ wie die Spalte η der Profilliste, auch wenn nur die Durchbiegung fehlt (U4)
   const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ` <span class="d-auto">${flat ? t('Höhe automatisch') : t('automatisch gewählt')}</span>` : ''}`,
-    slsOnly ? Math.max(chosen.etaM, chosen.etaV || 0, chosen.classEta || 0) : eta, chosen.all || slsOnly,
-    `M<sub>Rd</sub> = ${mRdText} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions}${slsOnly ? deflectionChoice(better ? better.profile.n : '') : failText(fails)}`,
-    { warn: slsOnly ? deflectionOnlyText(chosen.sls) : '', govern: governing(slsOnly ? strength : [...strength.slice(0, 2), [t_('Durchbiegung'), chosen.sls ? chosen.sls.eta : null], strength[2]]) });
+    eta, chosen.all || slsOnly,
+    `M<sub>Rd</sub> = ${mRdText} kNm · V<sub>Rd</sub> = ${chosen.vRd ? downFixed(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions}${gapHtml}${cautions ? '' : `<br>${notCheckedText()}`}${slsOnly ? deflectionChoice(better ? better.profile.n : '') : failText(fails)}`,
+    { warn: beamWarn(gaps, slsOnly, chosen.sls), govern: governing([...strength.slice(0, 2), [t_('Durchbiegung'), chosen.sls ? chosen.sls.eta : null], strength[2]]) });
   // Untertitel „Gewählt“ (übersetzt erst steps.step())
   const autoHint = flat
     ? (b.sls ? t_('kleinste Höhe, die auch die Durchbiegung einhält') : t_('kleinste Höhe, die reicht'))
@@ -769,17 +835,22 @@ function timberBeamResult(d, last, decimals) {
   // Namen deutsch (governingText übersetzt), nur markiert
   const slsOnly = !good && fails.length === 1 && !!r.sls && !r.sls.good;
   const strength = [[t_('Biegung'), r.etaM], [t_('Schub'), r.etaV], [t_('Querdruck'), bearingEta]];
+  // Normalkraft aus dem System gelb im Kopf, nie grün (R-B1); Zahl und Balken wie die Spalte η der Höhenliste (U4)
+  const gaps = beamGaps(actions, r.vRd, false);
+  // was nicht nachgewiesen ist (Kippen nennt bei h/b > 6 schon der Hinweis „sehr schlank“), in jeder Stufe sichtbar (R-A6)
+  const scope = slender > 6 ? (r.sls ? t('Nicht nachgewiesen: Kriechen (Durchbiegung ohne Kriechen).') : '') : notCheckedText(true, !!r.sls);
+  const gapHtml = gaps.texts.map((text) => `<br><span class="d-caution">${text}</span>`).join('');
   const top = head(`${material.text.split(' ')[0]} · b/h = ${f(b.b, 0)}/${f(h, 0)} mm${auto ? ` <span class="d-auto">${t('Höhe automatisch')}</span>` : ''}`,
-    slsOnly ? Math.max(r.etaM, r.etaV, bearingEta || 0) : eta, good || slsOnly,
-    `M<sub>Rd</sub> = ${f(r.mRd, 1)} kNm · V<sub>Rd</sub> = ${f(r.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${slsOnly && auto ? deflectionChoice() : failText(fails)}`,
-    { warn: slsOnly ? deflectionOnlyText(r.sls) : '', govern: governing(slsOnly ? strength : [...strength.slice(0, 2), [t_('Durchbiegung'), r.sls ? r.sls.eta : null], strength[2]]) });
+    eta, good || slsOnly,
+    `M<sub>Rd</sub> = ${downFixed(r.mRd, 1)} kNm · V<sub>Rd</sub> = ${downFixed(r.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${gapHtml}${scope ? `<br>${scope}` : ''}${slsOnly && auto ? deflectionChoice() : failText(fails)}`,
+    { warn: beamWarn(gaps, slsOnly, r.sls), govern: governing([...strength.slice(0, 2), [t_('Durchbiegung'), r.sls ? r.sls.eta : null], strength[2]]) });
   // Hinweis unter der Höhe: je Teil ein ganzer Satz (Brettschichtholz, wegen der Durchbiegung erhöht)
   const noDemand = Math.max(hM, hV) < 1e-9;
   let rounded;
-  if (material.glulam) rounded = bySls ? tr`Aufgerundet auf ${stepMm} mm (Brettschichtholz: Lamellen zu 40 mm); wegen der Durchbiegung erhöht.` : tr`Aufgerundet auf ${stepMm} mm (Brettschichtholz: Lamellen zu 40 mm).`;
-  else rounded = bySls ? tr`Aufgerundet auf ${stepMm} mm; wegen der Durchbiegung erhöht.` : tr`Aufgerundet auf ${stepMm} mm.`;
+  if (material.glulam) rounded = bySls ? tr`Aufgerundet auf ein Vielfaches von ${stepMm} mm (Brettschichtholz: Lamellen zu 40 mm); wegen der Durchbiegung erhöht.` : tr`Aufgerundet auf ein Vielfaches von ${stepMm} mm (Brettschichtholz: Lamellen zu 40 mm).`;
+  else rounded = bySls ? tr`Aufgerundet auf ein Vielfaches von ${stepMm} mm; wegen der Durchbiegung erhöht.` : tr`Aufgerundet auf ein Vielfaches von ${stepMm} mm.`;
   const heightNote = auto
-    ? `${rounded} ${noDemand ? '' : hV > hM ? t('Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).') : t('Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).')}${noDemand ? '' : ` ${t('Nach dem Aufrunden kann ein anderer Nachweis knapper sein – massgebend ist, was oben im Ergebnis steht.')}`}`
+    ? `${rounded} ${noDemand || bySls ? '' : hV > hM ? t('Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).') : t('Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).')}${noDemand ? '' : ` ${t('Nach dem Aufrunden kann ein anderer Nachweis knapper sein – massgebend ist, was oben im Ergebnis steht.')}`}`
     : tr`Die Höhe h = ${f(h, 0)} mm ist von Hand eingegeben.`;
   const html = timberBeamSteps({
     actions, decimals, material, grade: b.timber, etaW,
@@ -800,7 +871,7 @@ function timberBeamResult(d, last, decimals) {
       label: `${f(b.b, 0)}/${f(hh, 0)}`,
       good: fit,
       sls,
-      cells: `<td class="num">${pctText(Math.max(x.etaM, x.etaV, sls ? sls.eta : 0))} %</td><td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num col-opt">${pctText(x.etaM)} %</td><td class="num col-opt">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
+      cells: `<td class="num">${pctText(Math.max(x.etaM, x.etaV, sls ? sls.eta : 0))} %</td><td class="num">${downFixed(x.mRd, 1)}</td><td class="num">${downFixed(x.vRd, 1)}</td><td class="num col-opt">${pctText(x.etaM)} %</td><td class="num col-opt">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
     };
   });
   const list = sizeTable(tr`Höhen bei b = ${f(b.b, 0)} mm`,
@@ -819,8 +890,25 @@ export function systemColumns(last) {
     .filter((r) => Number.isFinite(r.axisZ) && Number.isFinite(r.z) && Math.abs(r.axisZ - r.z) > 1e-6)
     .map((r) => {
       const below = r.z < r.axisZ;
-      return { name: r.name, L: Math.abs(r.axisZ - r.z), below, top: r.axisZ, foot: r.z, Rz: r.Rz, Rx: r.Rx, compression: below ? r.Rz : -r.Rz };
+      // hMissing: Festlager, dem die Rechnung bei zwei Festlagern keine waagrechte Kraft gibt (Name des Lagers mit H)
+      const hIn = last.result.hAssumedIn;
+      const hMissing = r.type === 'fest' && hIn && hIn !== r.name ? hIn : null;
+      return { name: r.name, L: Math.abs(r.axisZ - r.z), below, top: r.axisZ, foot: r.z, Rz: r.Rz, Rx: r.Rx, compression: below ? r.Rz : -r.Rz, hMissing };
     });
+}
+
+// Welche Stäbe das System hat und ob sie gedrückt oder gezogen sind: Ändert sich das, baut updateDesign das Formular
+// neu auf (andere Felder für Zug und Druck). renderDesignForm merkt sich denselben Schlüssel – früher fehlte dort
+// Zug/Druck, dann wurde das Formular bei jedem Tastendruck neu aufgebaut und getippte Werte gingen verloren
+// (Prüfrunde 12.12., Abnahme AR-1: „1.5“ als γF endete als leeres Feld, gerechnet mit γF = 1).
+export function columnsSignature(last) {
+  return systemColumns(last).map((x) => `${x.name}${x.below ? 'u' : 'o'}${x.compression < -1e-9 ? 'z' : 'd'}`).join(',');
+}
+
+// Zwei Festlager mit waagrechter Last: die Stütze am Lager ohne H ist nur unter dieser Annahme nachgewiesen (gelber
+// Kopf statt grün; Abnahme AR-2 – im biegesteifen Rahmen bekäme auch sie Horizontalkraft und Biegung)
+export function hMissingText(col) {
+  return col && col.hMissing ? tr`H-Anteil nicht erfasst (Annahme: H ganz in Lager ${escapeHtml(col.hMissing)})` : '';
 }
 
 // Bezeichnung der Stütze im Lösungsweg. Deutsch (Schritt-Titel, die Erklärungen erkennen den Stab daran), angezeigt
@@ -948,8 +1036,10 @@ function steelBendingOf(input, grade) {
     const W = r.plastic ? 'W_{pl,y}' : r.wBar ? '\\bar{W}_y' : 'W_{el,y}';
     const wText = r.plastic ? 'W<sub>pl,y</sub>' : r.wBar ? 'W̄<sub>y</sub>' : 'W<sub>el,y</sub>';
     const how = `${escapeHtml(profile.n)}, ${wText} · f<sub>y</sub> / γ<sub>M1</sub>`;
+    // kNcm aus dem gezeigten W und f_y (eine Stelle), damit die Zeile mit den gezeigten Zahlen aufgeht (wie beam-steps.js)
+    const [wShown, fyShown] = [f(r.W, 1), f(fy / 10, 1)];
     const bending = columnBending(input, r.mRd, r.cls ? tr`${how}, Querschnittsklasse ${r.cls}` : how,
-      `\\dfrac{${W} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(r.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(r.mRd * 100, 0)}\\,\\text{kNcm}`);
+      `\\dfrac{${W} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${wShown} \\cdot ${fyShown}}{${GAMMA_M1}} = ${f((Number(wShown) * Number(fyShown)) / GAMMA_M1, 0)}\\,\\text{kNcm}`);
     if (bending && r.class4) {
       bending.enough = false;
       bending.text += ` ${t('Querschnittsklasse 4 bei Biegung: W<sub>eff</sub> rechnet die App nicht.')}`;
@@ -985,7 +1075,7 @@ function steelTensionResult(c, input, decimals) {
   const bendEta = bending ? bending.M / bending.mRd : 0;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
     `N<sub>t,Rd</sub> = ${kn(chosen.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
-    { warn: bending ? t('Nur Zug geprüft') : '', govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
+    { warn: [bending ? t('Nur Zug geprüft') : '', hMissingText(col)].filter(Boolean).join(' · '), govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
   // Hat die Biegung aus der Horizontalkraft das Profil bestimmt (leichtere reichen nur auf Zug)?
   const byBending = auto && results.find((r) => r.ok) !== chosen;
   // Untertitel „Gewählt“ (übersetzt erst steps.step())
@@ -1024,7 +1114,7 @@ function timberTensionResult(c, input, decimals) {
   const list = timberMemberList(c, stepMm, { bw, hw, dw }, fits, (bb, hh, dd) => {
     const x = calc(bb, hh, dd);
     const bend = bendingAt(bb, hh, dd);
-    return `<td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td><td class="num">${f(x.section.A / 100, 1)}</td><td class="num">${f(x.nRd, 0)}</td>`;
+    return `<td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td><td class="num">${f(x.section.A / 100, 1)}</td><td class="num">${downFixed(x.nRd, 0)}</td>`;
   }, `<tr><th>{label}</th><th class="num" title="${t('massgebende Ausnutzung')}">η</th><th class="num">A [cm²]</th><th class="num">N<sub>t,Rd</sub> [kN]</th><th class="c"></th></tr>`);
   // Überschrift „Bemessung: …“ (nur angezeigt)
   const part = col.below ? t('Zugstab in Holz (Zug)') : t('Hänger in Holz (Zug)');
@@ -1032,7 +1122,7 @@ function timberTensionResult(c, input, decimals) {
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${t(auto)}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
     `N<sub>t,Rd</sub> = ${kn(r.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
     + (auto && !r.ok ? failText([t('auch der grösste gesuchte Querschnitt reicht nicht – Last oder Holzklasse prüfen')]) : ''),
-    { warn: bending ? t('Nur Zug geprüft') : '', govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
+    { warn: [bending ? t('Nur Zug geprüft') : '', hMissingText(col)].filter(Boolean).join(' · '), govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
   // „Feuchteklasse 1“: Teil vor dem ersten Doppelpunkt (auch englisch so gebaut)
   const exposureText = escapeHtml(t(TIMBER_EXPOSURE.find((e) => e.id === c.exposure).text).split(':')[0]);
   let n = 1;
@@ -1084,9 +1174,10 @@ function steelColumnResult(d, last, decimals) {
   // wahr, sobald slenderLast ein zu schlankes nach hinten schob – bei „von Hand“ ohne Stütze aus der Skizze stürzte
   // dann input.column.name ab (z. B. HEM, 131.4 kN, 5.21 m, Eulerfall 1)
   const byBending = auto && !!bending && slenderLast(results.filter((r) => r.ok), (r) => r)[0] !== chosen;
+  const slender = slenderNote(chosen, true);
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` ${tr`(Knicken um ${gov.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
-    { warn: bending ? t('Nur Knicken geprüft') : '', govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? t('beide Achsen gleich') : tr`Knicken um ${gov.axis} massgebend` });
+    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` ${tr`(Knicken um ${gov.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`,
+    { warn: [slender ? slender.short : '', bending ? t('Nur Knicken geprüft') : '', hMissingText(input.column)].filter(Boolean).join(' · '), govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? t('beide Achsen gleich') : tr`Knicken um ${gov.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
   // 3 Querschnittswerte · 4 Schlankheit · 5 Knickspannungskurve und Abminderung · 6 Knickwiderstand (gleich in BeamSmith Web)
@@ -1100,6 +1191,17 @@ function steelColumnResult(d, last, decimals) {
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof(t_('Knicken'), 'N_d', 'N_{K,Rd}', Nd, chosen.nRd, chosen.eta, bending));
   return { top: resultTop(top, candidateTable(results, chosen, 'column', withBending(bendingOf)), steelSectionSvg(p, { buckling: sameSteelAxes ? null : gov.axis }), sameSteelAxes ? `${escapeHtml(p.n)} · ${t('beide Achsen gleich')}` : `${escapeHtml(p.n)} · ${tr`<b class="d-sec-red">rot</b>: knickt um ${gov.axis}`}`), steps: html };
+}
+
+// Stütze über der Schlankheitsgrenze (shared/column-check.js: Stahl λ_K ≤ 200, Holz λ ≤ 150): Kopf gelb statt grün,
+// mit demselben Satz wie im Schritt „Schlankheit“ (Prüfrunde 12.12., R-B5: λ 277 zeigte „✓ Nachweis erfüllt“)
+function slenderNote(result, steel) {
+  if (!tooSlender(result)) return null;
+  const value = f(steel ? Math.max(result.y.lambdaK, result.z.lambdaK) : Math.max(result.y.lambda, result.z.lambda), 0);
+  const text = steel
+    ? tr`λ<sub>K</sub> = ${value} &gt; 200: zu schlank für ein Haupttragelement (Grenzen: 200 Haupttragelemente, 250 Verbände) – grösseres Profil oder kürzere Knicklänge wählen.`
+    : tr`λ = ${value} &gt; 150: zu schlank (Grenze 150, Windverbände 200) – grösseren Querschnitt oder kürzere Knicklänge wählen.`;
+  return { short: steel ? tr`zu schlank (λ<sub>K</sub> = ${value} &gt; 200)` : tr`zu schlank (λ = ${value} &gt; 150)`, html: `<br><span class="d-caution">${text}</span>` };
 }
 
 // Biegung aus der Horizontalkraft am Stabende (Moment Rx · L) gegen W · f_m,d, nur zum Vergleich
@@ -1201,16 +1303,17 @@ function timberColumnResult(d, last, decimals) {
     const x = calc(bb, hh, dd);
     const bend = bendingAt(bb, hh, dd);
     const same = Math.abs(x.y.nRd - x.z.nRd) < 1e-9;
-    const n = (a) => (!same && x.governing.axis === a.axis ? `<b>${f(a.nRd, 0)}</b>` : f(a.nRd, 0));
+    const n = (a) => (!same && x.governing.axis === a.axis ? `<b>${downFixed(a.nRd, 0)}</b>` : downFixed(a.nRd, 0));
     return `<td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td><td class="num col-opt">${f(x.section.A / 100, 1)}</td><td class="num">${n(x.y)}</td><td class="num">${n(x.z)}</td>`;
   }, `<tr><th>{label}</th><th class="num" title="${t('massgebende Ausnutzung')}">η</th><th class="num col-opt">A [cm²]</th><th class="num" title="${t('Knickwiderstand um y (fett: massgebend)')}">N<sub>K,Rd,y</sub> [kN]</th><th class="num" title="${t('Knickwiderstand um z (fett: massgebend)')}">N<sub>K,Rd,z</sub> [kN]</th><th class="c"></th></tr>`);
   // gleiche Widerstände (auch Rundholz nur mit gleicher Knicklänge): sonst die massgebende Richtung nennen
   const sameAxes = Math.abs(r.y.nRd - r.z.nRd) < 1e-9;
+  const slender = slenderNote(r, false);
   // auto deutsch (searchTimberSection, Vergleich unten), angezeigt mit t()
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${t(auto)}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` ${tr`(Knicken um ${r.governing.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
+    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` ${tr`(Knicken um ${r.governing.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`
     + (auto && !r.ok ? failText([t('auch der grösste gesuchte Querschnitt reicht nicht – Last, Knicklänge oder Holzklasse prüfen')]) : ''),
-    { warn: bending ? t('Nur Knicken geprüft') : '', govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameAxes ? (round ? '' : t('beide Achsen gleich')) : tr`Knicken um ${r.governing.axis} massgebend` });
+    { warn: [slender ? slender.short : '', bending ? t('Nur Knicken geprüft') : '', hMissingText(input.column)].filter(Boolean).join(' · '), govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameAxes ? (round ? '' : t('beide Achsen gleich')) : tr`Knicken um ${r.governing.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
   // 3 Querschnittswerte · 4 Schlankheit · 5 Knickbeiwert k_c · 6 Knickwiderstand (gleich in BeamSmith Web)
@@ -1257,6 +1360,15 @@ function designOutput(d, last, decimals) {
 
 // ---------- Aktualisieren ----------
 
+// Meldung zu einem ungültigen Feld der Bemessung: Feld, eingegebener Wert, Grund und was zu tun ist (der Grund steht
+// klein nach dem Gedankenstrich; bei verletzten Grenzen sagt er schon „Bitte …“). issue: 'number' oder 'range'
+export function invalidFieldMessage(label, value, reason, issue = 'number') {
+  const entered = String(value || '').trim();
+  const shown = entered.length > 24 ? `${entered.slice(0, 23)}…` : entered;
+  if (issue === 'range') return tr`<b class="d-warn">„${escapeHtml(label)}“: „${escapeHtml(shown)}“ ist ungültig</b> (rot markiert). ${escapeHtml(reason)}.`;
+  return `${tr`<b class="d-warn">„${escapeHtml(label)}“: „${escapeHtml(shown)}“ ist ungültig</b> (rot markiert) – ${escapeHtml(reason || t('keine gültige Zahl'))}.`} ${t('Bitte eine Zahl eintragen, z. B. 2.5 (Komma oder Punkt).')}`;
+}
+
 export function updateDesign() {
   if (!ctx) return;
   const d = ctx.getDesign();
@@ -1275,9 +1387,7 @@ export function updateDesign() {
   }
   // Stützen im System (Lager unter der Achse): Formular neu aufbauen, wenn eine dazukommt oder wegfällt
   const columns = systemColumns(last);
-  // mit Vorzeichen: Wechselt ein Stab zwischen Druck und Zug, zeigt das Formular andere Felder
-  const signature = columns.map((x) => `${x.name}${x.below ? 'u' : 'o'}${x.compression < -1e-9 ? 'z' : 'd'}`).join(',');
-  if (d.tab === 'column' && signature !== columnSignature) renderDesignForm();
+  if (d.tab === 'column' && columnsSignature(last) !== columnSignature) renderDesignForm();
   const info = $('designColumnInfo');
   if (info) {
     const col = pickColumn(d.column, columns);
@@ -1312,7 +1422,7 @@ export function updateDesign() {
   if (invalid) {
     // Feldname (Label) schon übersetzt, title aus readValue ebenso
     const label = invalid.closest('label') ? invalid.closest('label').querySelector('span').textContent : t('Ein Feld');
-    setResult(`<p class="d-empty">${tr`<b class="d-warn">„${escapeHtml(label)}“ ist ungültig</b> (rot markiert). ${escapeHtml(invalid.title || t('Bitte eine gültige Zahl eingeben'))}.`}</p>`);
+    setResult(`<p class="d-empty">${invalidFieldMessage(label, invalid.value, invalid.title, invalid.dataset.issue)}</p>`);
     setSteps('');
     renderBeamLine(d, last);
     return;
@@ -1425,6 +1535,8 @@ function readValue(element) {
   let tip = Number.isNaN(value) ? numberIssue(element.value, unit) : '';
   if (bad && !tip) tip = range[0] < 1e-6 && range[0] > 0 ? tr`Bitte eine Zahl grösser als 0 und höchstens ${range[1]} eingeben` : tr`Bitte eine Zahl ab ${range[0]} und höchstens ${range[1]} eingeben`;
   element.title = tip;
+  if (bad) element.dataset.issue = Number.isNaN(value) ? 'number' : 'range';
+  else delete element.dataset.issue;
   return !bad && Number.isFinite(value) ? value : null;
 }
 

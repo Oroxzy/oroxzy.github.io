@@ -4,11 +4,15 @@
 import { solve, internalForces } from './statik.js';
 import { deflection, steelColumn, steelAxis, timberColumn, steelBeam, timberBeam, maxSpan, kcTableRow, steelTension, timberTension, STEEL_GRADES, TIMBER, flatProfiles } from './bemessung.js';
 import { PROFILES } from '../data/profiles.js';
-import { profileRecord } from '../shared/steel-sections.js';
+import { profileRecord, sectionValues } from '../shared/steel-sections.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from '../shared/design-terms.js';
-import { renderDesignHtml, defaultDesign, sanitizeDesign } from './design-ui.js';
-import { stepOutline, outlineErrors } from '../shared/steps.js';
+import { renderDesignHtml, defaultDesign, sanitizeDesign, invalidFieldMessage, columnsSignature } from './design-ui.js';
+import { numberIssue, fixed } from '../shared/format.js';
+import { stepOutline, outlineErrors, texPieces, ratioText, proofTex } from '../shared/steps.js';
+import { axialProofItems } from '../shared/column-steps.js';
+import { segmented, eulerPicker } from '../shared/design-form.js';
+import { upFixed, downFixed, spanStep } from '../shared/beam-steps.js';
 import { beamOutlineChecks, timberBeamTableChecks } from '../shared/tests-beam.js';
 import { columnOutlineChecks, tensionOutlineChecks } from '../shared/tests-column.js';
 import { EXAMPLES } from './examples.js';
@@ -214,7 +218,7 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), flatTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), flatTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), formRebuildTests(), axialProofTests(), sharedHTests(), radioGroupTests(), requiredUpTests(), kcRowSourceTests(), beamSmithRound2Tests()];
 }
 
 // Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in
@@ -383,11 +387,305 @@ function solutionFormTests() {
   // Keine Vergleiche „≤ … ✓“ mit Balken mehr in den Zwischenschritten, keine alten Seitentexte im Untertitel
   const all = cases.map(([, model, edit]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, lastOf(model), { tables }).steps; }).join('');
   checks.push({ ok: !all.includes('d-check-line') && !all.includes('d-bar') && !all.includes('HBT S. 52</span></h3>') && !/sol-hint">[^<]*HBT 2021/.test(all), text: 'Zwischenschritte ohne Vergleichszeile und Balken, Seitenangaben als Marke statt im Untertitel' });
+  // Was der Trägernachweis nicht abdeckt (Prüfrunde 12.12.): Normalkraft aus dem System (R-B1) und V_d > 0.5 · V_Rd am
+  // Ort des Moments (R-B2) – Kopf gelb mit Satz, nie „✓ Nachweis erfüllt“; ohne beides grün wie bisher
+  {
+    const beam6 = (loads) => ({ axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 6, z: null }], loads });
+    const F = (value, x, dir = 'down') => ({ kind: 'F', dir, value, x, z: null, name: '' });
+    const run = (model, edit = () => {}) => {
+      const x = defaultDesign();
+      x.beam.limit = 0;
+      edit(x);
+      const out = renderDesignHtml(x, lastOf(model), { tables });
+      return { state: (out.top.match(/class="d-head (good|warn|bad)"/) || [])[1], top: out.top.replace(/<[^>]*>/g, ' ') };
+    };
+    const press = run(beam6([F(20, 3), F(400, 6, 'left')]));
+    const pull = run(beam6([F(20, 3), F(400, 6, 'right')]));
+    const wood = run(beam6([F(20, 3), F(400, 6, 'left')]), (x) => { x.beam.material = 'timber'; });
+    const plain = run(beam6([F(20, 3)]));
+    checks.push({ ok: press.state === 'warn' && /400\.0 kN Druck im Träger/.test(press.top) && !press.top.includes('✓ Nachweis erfüllt')
+      && pull.state === 'warn' && /400\.0 kN Zug im Träger/.test(pull.top) && wood.state === 'warn' && /Druck im Träger/.test(wood.top) && plain.state === 'good',
+      text: `Träger mit Normalkraft aus dem System: Druck „${press.state}“, Zug „${pull.state}“, Holz „${wood.state}“ (gelb mit „Normalkraft nicht nachgewiesen“), ohne Normalkraft „${plain.state}“` });
+    const cantilever = { axis: [{ x: 0, z: 0 }, { x: 3.38, z: 0 }], supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 3, z: null }], loads: [F(260, 3.38)] };
+    const mv = run(cantilever, (x) => { x.beam.profile = 'IPE 270'; });
+    const mvBig = run(cantilever, (x) => { x.beam.profile = 'IPE 400'; });
+    const manual = run(beam6([F(20, 3)]), (x) => { Object.assign(x.beam, { source: 'manual', M: 90, V: 200, profile: 'IPE 270' }); });
+    checks.push({ ok: mv.state === 'warn' && mv.top.includes('Interaktion von Biegung und Querkraft ist hier nicht nachgewiesen') && /x = 3\.00 m/.test(mv.top)
+      && mvBig.state === 'good' && manual.state === 'warn' && manual.top.includes('an derselben Stelle'),
+      text: `IPE 270, F = 260 kN am Kragarm (V_d = 260 kN > 0.5 · V_Rd = 143 kN bei M_d): „${mv.state}“; IPE 400 (V_d < 0.5 · V_Rd): „${mvBig.state}“; von Hand V_d = 200 kN: „${manual.state}“` });
+  }
+  // Was nicht nachgewiesen ist (R-A6), in jeder Stufe sichtbar: im Kopf und als Angabe (sol-given, bleibt in „Prüfung“)
+  // im Nachweis-Schritt – Stahl Kippen, Holz mit Durchbiegung dazu Kriechen
+  {
+    const scope = (edit) => {
+      const x = defaultDesign();
+      edit(x.beam);
+      const out = renderDesignHtml(x, lastOf(field), { tables }, { exam: true });
+      const last = out.steps.split('<section').pop();
+      return { top: out.top, proof: last };
+    };
+    const steel = scope(() => {});
+    const wood = scope((b) => { b.material = 'timber'; b.sls = true; });
+    const given = (html, text) => new RegExp(`<p class="sol-note sol-given">${text}`).test(html);
+    checks.push({ ok: steel.top.includes('Nicht nachgewiesen: Kippen (Druckgurt seitlich gehalten angenommen).') && given(steel.proof, 'Nicht nachgewiesen: Kippen')
+      && wood.top.includes('und Kriechen (Durchbiegung ohne Kriechen)') && given(wood.proof, 'Nicht nachgewiesen: Kippen \\(Träger seitlich gehalten angenommen\\) und Kriechen'),
+      text: 'Träger: „Nicht nachgewiesen: Kippen …“ (Holz mit Durchbiegung: „… und Kriechen“) im Kopf und als Angabe im Nachweis' });
+  }
+  // Stütze über der Schlankheitsgrenze (R-B5): Kopf gelb mit „zu schlank“, nicht „✓ Nachweis erfüllt“ – Stahl λ_K > 200,
+  // Holz λ > 150; schlanke, aber zulässige Stütze bleibt grün
+  {
+    const col = (edit) => {
+      const x = defaultDesign();
+      x.tab = 'column';
+      Object.assign(x.column, { source: 'direct', gamma: 1 });
+      edit(x.column);
+      const top = renderDesignHtml(x, lastOf(columns), { tables }).top;
+      return { state: (top.match(/class="d-head (good|warn|bad)"/) || [])[1], text: top.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ') };
+    };
+    const steel = col((c) => Object.assign(c, { N: 20, L: 8, profile: 'HEB 100' }));
+    const steelOk = col((c) => Object.assign(c, { N: 20, L: 3, profile: 'HEB 100' }));
+    const wood = col((c) => Object.assign(c, { material: 'timber', N: 5, L: 8, b: 100, h: 100 }));
+    const woodOk = col((c) => Object.assign(c, { material: 'timber', N: 5, L: 3, b: 100, h: 100 }));
+    checks.push({ ok: steel.state === 'warn' && /zu schlank \(λ K = 316 &gt; 200\)/.test(steel.text) && !steel.text.includes('Nachweis erfüllt')
+      && wood.state === 'warn' && /λ = 277 &gt; 150: zu schlank/.test(wood.text) && steelOk.state === 'good' && woodOk.state === 'good',
+      text: `Stütze zu schlank: HEB 100, 8 m „${steel.state}“, Holz 100/100, 8 m „${wood.state}“; HEB 100, 3 m „${steelOk.state}“, Holz 100/100, 3 m „${woodOk.state}“` });
+  }
+  // Träger von Hand, V_d leer (R-B6): Meldung statt still 0 mit „Querkraft ✓“
+  {
+    const x = defaultDesign();
+    Object.assign(x.beam, { source: 'manual', M: 80, V: null });
+    const out = renderDesignHtml(x, lastOf(field), { tables });
+    const html = typeof out === 'string' ? out : `${out.top || ''}${out.steps || ''}`;
+    checks.push({ ok: html.includes('Bitte die Querkraft V<sub>d</sub> eingeben') && !html.includes('Nachweis erfüllt'),
+      text: 'Träger von Hand, V_d leer: Meldung „Bitte die Querkraft V_d eingeben (0, wenn es keine gibt)“' });
+  }
+  // E · I mit Einheitenfaktor (R-B8): die Zeile geht mit den gezeigten Zahlen auf (kNcm² · 10⁻⁴, Nmm² · 10⁻⁹)
+  {
+    const lines = (edit) => {
+      const x = defaultDesign();
+      x.beam.sls = true;
+      edit(x.beam);
+      const steps = renderDesignHtml(x, lastOf(field), { tables }).steps;
+      return [...steps.matchAll(/<code>([^<]*E(?:_\{0,mean\})? \\cdot I[^<]*)<\/code>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+    };
+    const steel = lines(() => {});
+    const wood = lines((b) => { b.material = 'timber'; });
+    const sOk = steel.length === 1 && steel[0].includes('10^{-4}');
+    const wOk = wood.length === 1 && wood[0].includes('10^{-9}');
+    checks.push({ ok: sOk && wOk, text: `E · I mit Einheitenfaktor: Stahl „${steel[0] || '–'}“, Holz „${wood[0] || '–'}“` });
+  }
+  // Durchbiegung: Richtung und Ort dürfen unter den Wert rutschen (U5), sonst am Handy rechts abgeschnitten
+  {
+    const x = defaultDesign();
+    x.beam.sls = true;
+    // Übung 1 hat einen Kragarm (w nach oben), Übung 5 nur Feld
+    const steps = renderDesignHtml(x, lastOf(example('Übung 1')), { tables }).steps + renderDesignHtml(x, lastOf(field), { tables }).steps;
+    const rows = [...steps.matchAll(/<code>(w_\{\\text\{[^<]*)<\/code>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+    const parts = rows.map((src) => texPieces(src));
+    const cant = parts.find((ps) => ps.some((piece) => /nach (oben|unten)/.test(piece.tex)));
+    const ok = rows.length >= 1 && parts.every((ps) => ps.some((piece) => piece.glue && /^\{?\(x =/.test(piece.tex)))
+      && !!cant && cant.some((piece) => piece.glue && /^\\text\{nach (oben|unten)\}$/.test(piece.tex));
+    checks.push({ ok, text: `Durchbiegung: Zeile bricht vor Richtung und Ort um (${parts.map((ps) => ps.length).join(', ')} Teile)` });
+  }
+  // Nur die Durchbiegung fehlt (U4): grosse Zahl und „… massgebend“ wie die Spalte η der Profilliste, Text „nicht erfüllt“
+  {
+    const x = defaultDesign();
+    x.beam.sls = false;
+    const out = renderDesignHtml(x, lastOf(field), { tables }).top;
+    const big = (out.match(/class="d-eta [a-z]+">([\d.]+) %/) || [])[1];
+    const said = (out.match(/Durchbiegung nicht erfüllt \(([\d.]+) %\)/) || [])[1];
+    checks.push({ ok: !!big && big === said && out.includes('Durchbiegung massgebend') && out.includes('class="d-head warn"'),
+      text: `Stahlträger, nur die Durchbiegung fehlt: Kopf „${big} %“, „Durchbiegung nicht erfüllt (${said} %)“, Durchbiegung massgebend` });
+  }
+  // Ungültiges Feld: Meldung nennt Feld und Wert, sagt den Grund und was zu tun ist (früher „(rot markiert). keine
+  // gültige Zahl.“ ohne Wert und Abhilfe)
+  {
+    const word = invalidFieldMessage('Höhe h', 'abc', numberIssue('abc', 'mm'), 'number');
+    const unit = invalidFieldMessage('Höhe h', '16 kN', numberIssue('16 kN', 'mm'), 'number');
+    const range = invalidFieldMessage('Länge L', '0', 'Bitte eine Zahl grösser als 0 und höchstens 1000000 eingeben', 'range');
+    const plainText = (html) => html.replace(/<[^>]*>/g, '');
+    const ok = plainText(word) === '„Höhe h“: „abc“ ist ungültig (rot markiert) – keine gültige Zahl. Bitte eine Zahl eintragen, z. B. 2.5 (Komma oder Punkt).'
+      && plainText(unit).includes('„16 kN“ ist ungültig (rot markiert) – Einheit passt nicht: erwartet mm. Bitte')
+      && plainText(range) === '„Länge L“: „0“ ist ungültig (rot markiert). Bitte eine Zahl grösser als 0 und höchstens 1000000 eingeben.';
+    checks.push({ ok, text: `Ungültiges Feld der Bemessung: ${plainText(word)} | ${plainText(unit)} | ${plainText(range)}` });
+  }
+  // Erklärtexte verweisen auf die Tabelle „Profilliste“ (so heisst sie über der Tabelle), nicht auf „Profilreihe“ (das
+  // ist die Auswahl IPE, HEB …)
+  {
+    const texts = [[field, (x) => {}], [columns, (x) => { x.tab = 'column'; }], [sway, (x) => { x.tab = 'column'; x.column.support = 'A'; }]]
+      .map(([model, edit]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, lastOf(model), { tables, explain: true }).steps; }).join('');
+    const wrong = texts.match(/Profilreihe oben|„Profilreihe“|In der Profilreihe/g) || [];
+    checks.push({ ok: !wrong.length && (texts.match(/Profilliste/g) || []).length >= 2, text: `Erklärmodus Träger und Stütze: Verweise auf die Tabelle heissen „Profilliste“${wrong.length ? ` – noch ${wrong.length}× „Profilreihe“` : ''}` });
+  }
+  // Stütze mit Horizontalkraft: «M_Rd = W · f_y / γ_M1 = … kNcm» geht mit den gezeigten Zahlen auf (früher aus dem
+  // ungerundeten W, z. B. 827.1 · 23.5 / 1.05 = 18510 statt 18511)
+  {
+    let lines = 0;
+    const wrong = [];
+    for (const H of [5, 30, 80]) for (const family of ['HEA', 'HEB', 'HEM', 'IPE']) for (const grade of ['S235', 'S355']) {
+      const x = defaultDesign();
+      x.tab = 'column';
+      Object.assign(x.column, { support: 'A', family, grade });
+      const model = { ...sway, loads: [...columns.loads, { kind: 'F', dir: 'right', value: H, x: 0, z: null, name: 'H' }] };
+      const steps = renderDesignHtml(x, lastOf(model), { tables }).steps;
+      for (const m of steps.matchAll(/= \\dfrac\{([\d.]+) \\cdot ([\d.]+)\}\{([\d.]+)\} = ([\d.]+)\\,\\text\{kNcm\}/g)) {
+        lines++;
+        if (Math.round((Number(m[1]) * Number(m[2])) / Number(m[3])) !== Number(m[4])) wrong.push(`${family} ${grade} H = ${H}: ${m[1]} · ${m[2]} / ${m[3]} ≠ ${m[4]}`);
+      }
+    }
+    checks.push({ ok: lines >= 20 && !wrong.length, text: `Stütze mit Horizontalkraft: ${lines} Zeilen «M_Rd = W · f_y / γ_M1 = … kNcm» gehen mit den gezeigten Zahlen auf${wrong.length ? ` – falsch: ${wrong.slice(0, 3).join('; ')}` : ''}` });
+  }
   return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
 }
 
 // Musterlösungen aus dem Unterricht (Baustatik, Bauschule): Knicken Stahl und Holz, Lernaufgaben LA-3/LA-4 und
 // Skript 2.4. Toleranz 1 %: Die Lösungen runden Zwischenwerte und lesen Tabellen ab.
+// Stützenformular (Abnahme AR-1): derselbe Schlüssel beim Aufbauen und beim Vergleichen, sonst baut jede Eingabe das
+// Formular neu auf und getippte Werte gehen verloren. Neu aufgebaut wird nur, wenn ein Stab dazukommt, wegfällt oder
+// zwischen Druck und Zug wechselt.
+// Abnahme BR-3, BR-4: Die k_c-Zeile folgt dem gezeigten λ_rel (drei Stellen → zwei Stellen → Zeile, Schritt 0.02), und
+// die Quellenmarken sagen, was gilt: k_c ist an der Tabellenzeile selbst gerechnet, f_c,90,d ein Festwert.
+function kcRowSourceTests() {
+  const checks = [];
+  const same = (text, got, want) => checks.push({ ok: got === want, text: `${text}: ${got}${got === want ? '' : ` statt ${want}`}` });
+  same('λ_rel 1.14489 (gezeigt 1.145 → 1.15) → Zeile', kcTableRow(1.14489), 1.16);
+  same('λ_rel 1.1444 (gezeigt 1.144 → 1.14) → Zeile', kcTableRow(1.1444), 1.14);
+  same('λ_rel 1.13 → Zeile', kcTableRow(1.13), 1.14);
+  let bad = 0;
+  for (let l = 0.3; l < 3; l += 0.000731) {
+    const shown2 = Math.round(Number(fixed(l, 3)) * 100 + 1e-7) / 100;
+    if (kcTableRow(l) + 1e-9 < shown2) bad++;
+  }
+  checks.push({ ok: bad === 0, text: `3700 Werte λ_rel: die Zeile ist nie kleiner als das gezeigte, auf zwei Stellen gerundete λ_rel (${bad} darunter)` });
+  const tables = { profiles: PROFILES };
+  const column = columnCaseRender({ design: { material: 'timber', timber: 'C24', b: 140, h: 240, N: 150, L: 3, euler: 2, exposure: 'dry', table: true } });
+  const kcRow = column.split('sol-with-src').find((x) => /k_\{c[^}]*\} = /.test(x) && /Zeile/.test(x)) || '';
+  const kcTitle = (kcRow.match(/class="sol-src" title="([^"]*)"/) || [])[1] || '';
+  checks.push({ ok: kcTitle.startsWith('Zum Nachschlagen (Wert selbst gerechnet)'), text: `k_c an der Tabellenzeile: Hinweis „${kcTitle.slice(0, 50)}…“ (soll „Zum Nachschlagen (Wert selbst gerechnet) …“)` });
+  checks.push({ ok: column.includes('wie aus der Tabelle, Wert selbst gerechnet') && !column.includes('aus der Tabelle abgelesen'), text: 'Untertitel „wie aus der Tabelle, Wert selbst gerechnet“ statt „aus der Tabelle abgelesen“' });
+  const d = defaultDesign();
+  Object.assign(d.beam, { source: 'system', material: 'timber' });
+  const result = solve({ ...beamModel(), pivot: 'B' });
+  const beam = renderDesignHtml(d, { result, forces: internalForces(result) }, { tables }).steps;
+  const fc90 = (beam.match(/f<sub>c,90,d<\/sub> = [^<]*N\/mm² \(Festwert[^]*?class="sol-src" title="([^"]*)"/) || [])[1];
+  checks.push({ ok: !!fc90 && !fc90.includes('selbst gerechnet'), text: `f_c,90,d (Festwert SIA 265): Hinweis ohne „selbst gerechnet“ („${(fc90 || 'Zeile fehlt').slice(0, 50)}“)` });
+  return { title: 'Bemessung: k_c-Zeile nach dem gezeigten λ_rel, Quellenmarken beim Holz (Abnahme BR-3, BR-4)', source: 'shared/column-check.js (kcTableRow), shared/column-steps.js, shared/beam-steps.js', checks };
+}
+
+// Erforderliche Werte aufgerundet (BeamSmith G-R3/G-A1): ein Mindestwert wird in der Anzeige nie kleiner
+function requiredUpTests() {
+  const checks = [];
+  const same = (text, got, want) => checks.push({ ok: got === want, text: `${text}: ${got}${got === want ? '' : ` statt ${want}`}` });
+  same('A_v,erf 2.9022 cm²', upFixed(2.9022, 2), '2.91');
+  same('A_erf 0.2516 cm²', upFixed(0.2516, 2), '0.26');
+  same('h_M 503.115 mm', upFixed(503.115, 1), '503.2');
+  same('Genau 2.90 bleibt 2.90 (keine Rundung nach oben aus Rechenrauschen)', upFixed(2.9000000000001, 2), '2.90');
+  same('Flachstahl: drei geltende Ziffern, 0.04321 cm³', upFixed(0.04321, 1, 3), '0.0433');
+  // Abnahme BR-1: Widerstände abgerundet (V_Rd 98.75 kN → 98.7, im Kopf 98; M_Rd 19.77 → 19.7; N_K,Rd 501.54 → 501)
+  same('V_Rd 98.75 kN, eine Stelle', downFixed(98.75, 1), '98.7');
+  same('V_Rd 98.75 kN im Kopf (ganze kN)', downFixed(98.75, 0), '98');
+  same('M_Rd 19.77 kNm', downFixed(19.77, 1), '19.7');
+  same('N_K,Rd 501.54 kN in der Profilliste', downFixed(501.54, 0), '501');
+  same('Genau 98.70 bleibt 98.7 (kein Abrunden aus Rechenrauschen)', downFixed(98.69999999999, 1), '98.7');
+  let wrong = 0;
+  for (let v = 0.013; v < 2000; v *= 1.0137) for (const d of [0, 1, 2]) if (Number(downFixed(v, d)) > v + 1e-9 || Number(upFixed(v, d)) < v - 1e-9) wrong++;
+  checks.push({ ok: wrong === 0, text: `Rund 1700 Werte je 0, 1, 2 Stellen: abgerundet nie grösser, aufgerundet nie kleiner als gerechnet (${wrong} falsch)` });
+  const d = defaultDesign();
+  Object.assign(d.beam, { source: 'manual', material: 'steel', family: 'IPE', grade: 'S235', M: 10, V: 38.9 });
+  const html = renderDesignHtml(d, null, { tables: { profiles: PROFILES } }).steps;
+  const line = (html.match(/A_\{v,(?:erf|req)\} = [^<]*/) || [''])[0];
+  checks.push({ ok: /\\approx 3\.02\b/.test(line), text: `IPE, V_d = 38.90 kN: A_v,erf = 38.9 · 1.05 · √3 / 23.5 = 3.0105 → „≈ 3.02“ (${line.slice(-40) || 'Zeile fehlt'})` });
+  // G-A4: neben M_Rd und V_Rd (nach SIA 263 gerechnet, die C5-Tabelle rundet ab) steht „vgl.“ vor der Seite
+  const rows = html.split('sol-with-src');
+  const srcOf = (name) => {
+    const row = rows.find((x) => x.includes(`${name}_{Rd} = \\dfrac`));
+    return row ? (row.match(/class="sol-src"[^>]*>([^<]*)</) || [])[1] : null;
+  };
+  for (const name of ['M', 'V']) {
+    const got = srcOf(name);
+    checks.push({ ok: !!got && got.startsWith('vgl. C5'), text: `${name}_Rd: Quellenangabe „${got}“ (soll „vgl. C5 …“)` });
+  }
+  const section = (html.match(/Profilwerte[^]*?class="sol-src"[^>]*>([^<]*)</) || [])[1] || '';
+  checks.push({ ok: !!section && !section.startsWith('vgl.'), text: `Profilwerte: Seite ohne „vgl.“ („${section}“)` });
+  return { title: 'Bemessung: erforderliche Werte aufgerundet (BeamSmith G-A1)', source: 'shared/beam-steps.js (upFixed), shared/column-steps.js', checks };
+}
+
+// Radiogruppen (BeamSmith G-U12): ein Tab-Stopp je Gruppe, der gewählte Knopf; ohne Wahl der erste. Die Pfeiltasten
+// (onRadioKey in shared/design-form.js) sind im Browser nachgeprüft: → wählt den nächsten Werkstoff, der Fokus bleibt
+function radioGroupTests() {
+  const checks = [];
+  const order = (html) => [...html.matchAll(/<button[^>]*>/g)].map((m) => `${(m[0].match(/data-value="([^"]*)"/) || [])[1]}:${(m[0].match(/tabindex="(-?\d)"/) || [])[1]}`).join(' ');
+  const same = (text, got, want) => checks.push({ ok: got === want, text: `${text}: ${got}${got === want ? '' : ` statt ${want}`}` });
+  same('Werkstoff Stahl gewählt', order(segmented('column.material', [['steel', 'Stahl'], ['timber', 'Holz']], 'steel')), 'steel:0 timber:-1');
+  same('Holz gewählt', order(segmented('column.material', [['steel', 'Stahl'], ['timber', 'Holz']], 'timber')), 'steel:-1 timber:0');
+  same('Nichts gewählt: der erste ist Tab-Stopp', order(segmented('x', [['a', 'A'], ['b', 'B']], null)), 'a:0 b:-1');
+  same('Eulerfälle, Fall 2 gewählt', order(eulerPicker('column.euler', 2)), '1:-1 2:0 3:-1 4:-1');
+  // G-R11: g_k, q_k sind am Träger Streckenlasten (kN/m), bei der Stütze aus Einzugsfläche Flächenlasten (kN/m²)
+  const box = termsBox('<annotation encoding="application/x-tex">N_d = (1.35 \\cdot g_k + 1.5 \\cdot q_k) \\cdot A_E</annotation>', new Set());
+  checks.push({ ok: /Streckenlast in kN\/m,/.test(box) && /Flächenlast in kN\/m²/.test(box), text: 'Begriffe zu g_k, q_k: „als Streckenlast in kN/m, als Flächenlast in kN/m²“ (BeamSmith G-R11)' });
+  return { title: 'Bemessung: Radiogruppen mit einem Tab-Stopp und Pfeiltasten (BeamSmith G-U12)', source: 'shared/design-form.js (segmented, eulerPicker, onRadioKey)', checks };
+}
+
+// Zwei Festlager mit waagrechter Last (Abnahme AR-2): H steht ganz in einem Lager; die Stütze am anderen Festlager
+// ist nur unter dieser Annahme nachgewiesen und bekommt einen gelben Kopf mit Hinweis statt „✓ Nachweis erfüllt“
+function sharedHTests() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const tables = { profiles: PROFILES };
+  const base = JSON.parse(JSON.stringify(EXAMPLES.find((e) => e.id === 'la4a2').model));
+  const top = (model, support) => {
+    const d = defaultDesign();
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'system', support, gamma: 1, material: 'steel', family: 'HEB', grade: 'S235' });
+    const result = solve(model);
+    return { html: renderDesignHtml(d, { result, forces: internalForces(result) }, { tables }).top, result };
+  };
+  const withH = JSON.parse(JSON.stringify(base));
+  withH.loads.push({ kind: 'F', dir: 'right', value: 20, x: 7, name: 'H' });
+  const b = top(withH, 'B');
+  const a = top(withH, 'A');
+  const hIn = b.result.hAssumedIn;
+  const hMissing = (html) => /H-Anteil nicht erfasst/.test(html);
+  const yellow = (html) => /d-head[^"]*\bwarn\b|class="[^"]*warn/.test(html);
+  add(hIn && hMissing(hIn === 'A' ? b.html : a.html), `H ganz in Lager ${hIn}: die Stütze am anderen Festlager meldet „H-Anteil nicht erfasst“`);
+  add(yellow(hIn === 'A' ? b.html : a.html), 'Ihr Kopf ist gelb (erfüllt nur unter Annahme), nicht grün');
+  add(!hMissing(hIn === 'A' ? a.html : b.html), `Die Stütze an Lager ${hIn} (mit H) ohne diesen Hinweis`);
+  add(!hMissing(top(base, 'B').html) && !hMissing(top(base, 'A').html), 'Ohne waagrechte Last (Lernaufgabe 4, Aufgabe 2): kein Hinweis');
+  return { title: 'Stütze: zwei Festlager mit waagrechter Last (Abnahme AR-2)', source: 'js/statik.js (hAssumedIn), js/design-ui.js (systemColumns, hMissingText)', checks };
+}
+
+// Nachweiszeilen von Stütze und Zugstab (Abnahme AR-3): die gezeigte Division ergibt das gezeigte Verhältnis
+function axialProofTests() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const [, bend] = axialProofItems('Knicken', 'N_d', 'N_{K,Rd}', 653.3, 658.6, 653.3 / 658.6, { M: 90, mRd: 481.45 * 23.5 / 1.05 / 100 });
+  add(`${bend.num} / ${bend.den} = ${ratioText(bend.eta)}` === '90.00 / 107.75 = 0.84', `HEB 180, Kopfmoment 90 kNm: ${bend.num} / ${bend.den} = ${ratioText(bend.eta)} (vorher 90.00 / 107.8 = 0.84, gibt 0.83)`);
+  let bad = 0;
+  let first = '';
+  for (let i = 0; i < 4000; i++) {
+    const a = 10 ** (Math.sin(i * 12.9898) * 2 + 1.5);
+    const b = a / (0.3 + ((i * 0.618) % 1) * 1.2);
+    const [row] = axialProofItems('', 'N_d', 'N_{Rd}', a, b, a / b);
+    if (ratioText(Number(row.num) / Number(row.den)) !== ratioText(row.eta)) { bad++; if (!first) first = `${row.num} / ${row.den} ≠ ${ratioText(row.eta)}`; }
+  }
+  add(bad === 0, bad ? `${bad} von 4000 Zeilen gehen nicht auf, z. B. ${first}` : '4000 Zeilen mit Werten von 0.3 bis 3000: jede gezeigte Division ergibt das gezeigte Verhältnis');
+  return { title: 'Stütze / Zugstab: Nachweiszeile geht mit den gezeigten Zahlen auf (Abnahme AR-3)', source: 'shared/column-steps.js (axialProofItems)', checks };
+}
+
+function formRebuildTests() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const model = JSON.parse(JSON.stringify(EXAMPLES.find((e) => e.id === 'la4a2').model));
+  const key = (m) => columnsSignature({ result: solve(m) });
+  const pressed = key(model);
+  add(pressed === key(JSON.parse(JSON.stringify(model))), `Gleiches System, gleicher Schlüssel (${pressed}): kein Neuaufbau beim Tippen`);
+  const pulled = JSON.parse(JSON.stringify(model));
+  pulled.loads[0].dir = 'up';
+  add(key(pulled) !== pressed && /z/.test(key(pulled)), `Lasten nach oben: Stäbe gezogen, neuer Schlüssel (${key(pulled)}) – Formular mit den Feldern für Zug`);
+  add(columnsSignature(null) === '' && columnsSignature({ result: { ok: false } }) === '', 'Ohne Lösung: leerer Schlüssel');
+  return { title: 'Stütze / Hänger: Formular bleibt beim Tippen stehen (Abnahme AR-1)', source: 'js/design-ui.js (columnsSignature, renderDesignForm, updateDesign)', checks };
+}
+
 function courseTests() {
   const steel = [];
   const col = (name, grade, LkY, LkZ, Nd) => steelColumn({ profile: profile(name), grade, LkY, LkZ, Nd });
@@ -474,6 +772,16 @@ function sketchTests() {
   checks.push({ ok: bad.length === 0, text: `Skizzen aller ${PROFILES.length} Stahlprofile (normal, A_v, Knicken y/z)${bad.length ? `: Fehler bei ${bad.slice(0, 5).join(', ')}` : ' ohne NaN'}` });
   const wood = [timberSectionSvg({ shape: 'rect', b: 160, h: 400 }), timberSectionSvg({ shape: 'rect', b: 240, h: 120 }, { buckling: 'z' }), timberSectionSvg({ shape: 'round', d: 220 }, { buckling: 'y' })];
   checks.push({ ok: wood.every((s) => s.startsWith('<svg') && !/NaN|undefined/.test(s)), text: 'Holzskizzen Rechteck (hoch, flach) und Rundholz ohne NaN' });
+  // D9: Holz 160/600 – „b = 160“ ist breiter als das Mass und steht darum über den Enden der Hilfslinien (y − 7) und
+  // der Schrägstriche; bei breitem Querschnitt bleibt die Zahl an der Masslinie (Grundlinie 5 darüber)
+  const dimOf = (svg) => {
+    const text = svg.match(/<text class="sec-text dim-text" x="([\d.]+)" y="([\d.]+)" text-anchor="middle">b = /);
+    const lines = [...svg.matchAll(/<line class="dim-ext" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)].map((m) => m.slice(1).map(Number)).filter(([x1, , x2]) => x1 === x2);
+    return { y: text ? Number(text[2]) : NaN, top: Math.min(...lines.map(([, y1, , y2]) => Math.min(y1, y2))) };
+  };
+  const slim = dimOf(timberSectionSvg({ shape: 'rect', b: 160, h: 600 }));
+  const broad = dimOf(timberSectionSvg({ shape: 'rect', b: 240, h: 240 }));
+  checks.push({ ok: slim.y <= slim.top - 2 && Math.abs(broad.y - (broad.top + 2)) < 0.11, text: `Holz 160/600: „b = 160“ über den Masshilfslinien (Grundlinie ${slim.y}, Hilfslinien ab ${slim.top}); 240/240 wie bisher an der Masslinie (D9)` });
   // KaTeX-Annotation nachgebildet (so legt KaTeX den TeX-Quelltext ab)
   const annotated = (source) => `<annotation encoding="application/x-tex">${source.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</annotation>`;
   const seen = new Set();
@@ -488,4 +796,37 @@ function sketchTests() {
   const pnames = [...pull.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   checks.push({ ok: pnames.join(' ') === 'erf Nd γM1 fy Nt,Rd A', text: `Zug: ${pnames.join(', ')} (soll erf, Nd, γM1, fy, Nt,Rd, A; Lager A in z_A ist keine Fläche)` });
   return { title: 'Skizzen und Begriffe', source: 'section-svg.js, design-terms.js', checks };
+}
+
+// BeamSmith-Abnahme 2 (gemeinsamer Teil): G-A13 l_max als zulässige Länge abgerundet, G-A14 „≈“ in der Nachweiszeile,
+// wenn die gezeigten Zahlen das gezeigte Verhältnis nicht ergeben, G-A15 Profilwerte ohne doppelte Rundung
+function beamSmithRound2Tests() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  // l_M = √(8 · M_Rd / q_d) = 6.6155 m (q_d = 10 kN/m): gezeigt 6.61, nicht 6.62 (mit 6.62 m wäre η = 1.001)
+  const mRd = (10 * 6.6155 ** 2) / 8;
+  const span = spanStep(1, 10, mRd, 1000, (n, title, sub, body) => body);
+  const lMax = (span.match(/l_\{\\max\} = (?:\\underline\{)*([0-9.]+)/) || [])[1];
+  add(lMax === '6.61', `G-A13: l_max bei genau 6.6155 m als ${lMax} m (abgerundet 6.61)`);
+  add(/l_M = [\s\S]*?6\.61\\,/.test(span) && !span.includes('6.62'), 'G-A13: l_M ebenfalls 6.61, nirgends 6.62');
+  // „117.1 / 117.1 = 0.9996“ ging mit den gezeigten Zahlen nicht auf
+  const off = proofTex({ label: '', numName: 'N_d', denName: 'N_{Rd}', num: '117.1', den: '117.1', eta: 0.9996 });
+  add(/\\dfrac\{117\.1\}\{117\.1\} \\approx /.test(off), `G-A14: 117.1 / 117.1 ≈ ${ratioText(0.9996)} (mit „≈“)`);
+  const fit = proofTex({ label: '', numName: 'M_d', denName: 'M_{Rd}', num: '90.00', den: '107.8', eta: 90 / 107.8 });
+  add(/\\dfrac\{90\.00\}\{107\.8\} = /.test(fit), `G-A14: 90.00 / 107.8 = ${ratioText(90 / 107.8)} bleibt mit „=“`);
+  // Profilwerte: mit 0 bis 2 Dezimalen gezeigt wie der genaue Wert aus der Geometrie (vorher 1 384 Abweichungen)
+  const k = { A: 1e-2, Iy: 1e-4, Iz: 1e-4, Wy: 1e-3, Wz: 1e-3, Wply: 1e-3, Wplz: 1e-3, iy: 1e-1, iz: 1e-1, Avz: 1e-2 };
+  const bad = [];
+  for (const p of PROFILES) {
+    const v = sectionValues(p.n);
+    if (!v) continue;
+    for (const [field, factor] of Object.entries(k)) {
+      if (!Number.isFinite(p[field])) continue;
+      for (const d of [0, 1, 2]) if (fixed(p[field], d) !== fixed(v[field] * factor, d)) bad.push(`${p.n} ${field} ${fixed(p[field], d)} statt ${fixed(v[field] * factor, d)}`);
+    }
+  }
+  add(!bad.length, `G-A15: ${PROFILES.length} Profile, Querschnittswerte mit 0–2 Dezimalen wie genau gerechnet${bad.length ? ` – ${bad.length} abweichend, z. B. ${bad.slice(0, 3).join('; ')}` : ''}`);
+  const ipe = PROFILES.find((p) => p.n === 'IPE 240');
+  add(ipe && fixed(ipe.Wply, 1) === '366.6', `G-A15: IPE 240 W_pl,y ${ipe ? fixed(ipe.Wply, 1) : '–'} cm³ (genau 366.645)`);
+  return { title: 'BeamSmith-Abnahme 2: l_max, Gleichheitszeichen im Nachweis, Profilwerte', source: 'shared/beam-steps.js spanStep, shared/steps.js proofTex, shared/steel-sections.js profileRecord', checks };
 }

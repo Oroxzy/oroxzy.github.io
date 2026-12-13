@@ -596,14 +596,16 @@ function computeSectionValues(geom, options) {
 // ---------- Datensatz für die Profiltabellen der Apps ----------
 
 // Abmessungen und Querschnittswerte eines Profils für web/data/profiles.js (tools/profiles-to-web.mjs beider Apps),
-// damit beide Apps dieselben Zahlen haben: Werte auf 5 gültige Stellen, g auf 4. unit 'mm' (BeamSmith Web: A mm²,
+// damit beide Apps dieselben Zahlen haben: Werte auf 10 gültige Stellen, g auf 4. (Mit 5 Stellen und der Anzeige mit
+// einer Dezimale wurde doppelt gerundet: IPE 240 W_pl,y 366.65 → «366.7» statt 366.6 cm³, bei 456 Werten; mit 6 oder
+// 8 Stellen blieben 98 bzw. 8, mit 10 keiner – G-A15) unit 'mm' (BeamSmith Web: A mm²,
 // I mm⁴, W mm³, i mm) oder 'cm' (StatiCulator Web: A cm², I cm⁴, W cm³, i cm); Abmessungen immer in mm.
 // r ist die Ausrundung am Steg (UPN: r₁ = t_f), r2 die Abrundung der Flanschkante (nur UPN). null, wenn unbekannt.
 export function profileRecord(name, unit = 'mm') {
   const v = sectionValues(name);
   if (!v) return null;
   const g = v.geom;
-  const sig = (x, n = 5) => Number(x.toPrecision(n));
+  const sig = (x, n = 10) => Number(x.toPrecision(n));
   const k = unit === 'cm' ? { A: 1e-2, I: 1e-4, W: 1e-3, i: 1e-1 } : { A: 1, I: 1, W: 1, i: 1 };
   const dims = g.kind === 'RHS' || g.kind === 'CHS' ? { h: g.h, b: g.b, t: g.t } : { h: g.h, b: g.b, tw: g.tw, tf: g.tf, r: g.r };
   if (g.family === 'UPN') dims.r2 = g.r2;

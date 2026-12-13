@@ -1,7 +1,7 @@
 {
-  "name": "StatiCulator – Träger auf zwei Auflagern",
+  "name": "StatiCulator – Träger auf zwei Lagern",
   "short_name": "StatiCulator",
-  "description": "Auflagerreaktionen, Querkraft- und Momentenfläche mit Lösungsweg, Bemessung in Stahl und Holz.",
+  "description": "Lagerkräfte, Querkraft- und Momentenfläche mit Lösungsweg, Bemessung in Stahl und Holz.",
   "lang": "de-CH",
   "start_url": "./",
   "scope": "./",

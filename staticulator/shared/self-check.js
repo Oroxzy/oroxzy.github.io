@@ -9,7 +9,7 @@
 // Gruppentitel und flipText gehen durch t() aus shared/i18n.js: Ein Text ohne Eintrag im gemeinsamen Wörterbuch bleibt,
 // wie er ist. Apps mit eigener Übersetzung (Fachwerker „Stabkräfte (Zug +, Druck −)“, TrigoBro „Seiten“) geben ihre
 // Titel darum schon übersetzt hinein.
-import { readNumber, numberIssue, fixed, escapeHtml } from './format.js';
+import { readNumber, numberIssue, fixed, label, escapeHtml } from './format.js';
 import { t, t_, tr } from './i18n.js';
 
 export const SELF_CHECK_GROUPS = [
@@ -51,7 +51,7 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
   let right = 0;
   let invalid = 0;
   for (const item of targets) {
-    const solution = `${withUnit(fixed(item.value, d), item.unit)}${item.hintText ? ` ${item.hintText}` : ''}`;
+    const solution = `${withUnit(label(item.value, d), item.unit)}${item.hintText ? ` ${item.hintText}` : ''}`;
     const raw = values[item.key] ?? '';
     const entered = String(raw).trim() === '' ? null : readValue(raw, item);
     let text = '';
@@ -129,7 +129,7 @@ export function showVerdicts(box, targets, verdicts) {
     const v = verdicts[item.key];
     if (!cell || !input || !v) continue;
     let html = escapeHtml(v.text);
-    if (v.solution) html += `${html ? ' ' : ''}<span class="sc-solution">${escapeHtml(v.text ? tr`richtig: ${v.solution}` : v.solution)}</span>`;
+    if (v.solution) html += `${html ? ' ' : ''}<span class="sc-solution">${escapeHtml(v.text ? tr`(Lösung: ${v.solution})` : v.solution)}</span>`;
     if (cell.__html !== html) {
       cell.__html = html;
       cell.innerHTML = html;

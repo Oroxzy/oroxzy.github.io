@@ -41,7 +41,7 @@ function qLabel(term) {
 
 // Betrag einer Einzelkraft im Lösungsweg: gegebene Lasten so, wie sie eingegeben sind (length(): 23.85 kN bleibt 23.85
 // auch bei einer Dezimale), eine Reaktion aus einem früheren Schritt (A_x) so gerundet, wie sie dort als Ergebnis steht
-function forceText(term, decimals) {
+export function forceText(term, decimals) {
   return term.kind === 'rx' ? n(term.force, decimals) : length(term.force, decimals);
 }
 
@@ -52,9 +52,16 @@ function momentBody(term, decimals) {
 }
 
 // Betrag einer Kraft so, wie sie in der Zeile steht (Zahl bzw. Produkt q · l), für relation()
-function shownForce(term, decimals) {
+export function shownForce(term, decimals) {
   if (term.kind === 'q') return (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)));
   return Math.abs(Number(forceText(term, decimals)));
+}
+
+// „=“ oder „≈“ als Text (Erklärung beim Überfahren, Hebelarm-Plakette in app.js): ergibt der gerechnete Wert, auf die
+// Stellen der gezeigten Zahl gerundet, genau diese Zahl? Wie relation() in shared/steps.js, ohne dessen Zähler
+export function shownSign(calc, shown) {
+  const digits = (String(shown).split('.')[1] || '').length;
+  return Number.isFinite(calc) && fixed(calc, digits) === String(shown) ? '=' : '≈';
 }
 
 // Summe der Momentenglieder Kraft · Hebelarm mit den gezeigten Zahlen (Vorzeichen: im Uhrzeigersinn positiv)
@@ -81,8 +88,8 @@ function explainH(result, decimals) {
     paragraphs.push(t('Darum steht in ΣH = 0 nur <b>eine</b> Unbekannte – diese Gleichung löst man zuerst. ')
       + (h.terms.length
         ? h.result >= 0
-          ? tr`Die Horizontallasten ergeben zusammen ${fixed(sumH, decimals)} kN (nach rechts positiv), also muss ${htmlName(h.unknown)} = ${fixed(Math.abs(h.result), decimals)} kN nach rechts wirken.`
-          : tr`Die Horizontallasten ergeben zusammen ${fixed(sumH, decimals)} kN (nach rechts positiv), also muss ${htmlName(h.unknown)} = ${fixed(Math.abs(h.result), decimals)} kN nach links wirken.`
+          ? tr`Die Horizontallasten ergeben zusammen ${label(sumH, decimals)} kN (nach rechts positiv), also muss ${htmlName(h.unknown)} = ${label(Math.abs(h.result), decimals)} kN nach rechts wirken.`
+          : tr`Die Horizontallasten ergeben zusammen ${label(sumH, decimals)} kN (nach rechts positiv), also muss ${htmlName(h.unknown)} = ${label(Math.abs(h.result), decimals)} kN nach links wirken.`
         : t('Ohne Horizontallasten ist sie sofort 0.')));
   } else if (h.terms.length) {
     paragraphs.push(tr`Kein Lager nimmt waagrechte Kräfte auf (${rollers.length} Loslager). Das geht nur, weil sich die Horizontallasten gegenseitig aufheben.`);
@@ -91,7 +98,7 @@ function explainH(result, decimals) {
       ? tr`Es wirken keine waagrechten Lasten, das Festlager ${escapeHtml(fixedSupports[0].name)} muss also waagrecht nichts aufnehmen.`
       : t('Es wirken keine waagrechten Lasten.'));
   }
-  paragraphs.push(t('<i>Warum nicht mit ΣV anfangen?</i> In ΣV stehen beide senkrechten Reaktionen – zwei Unbekannte in einer Gleichung lassen sich nicht lösen.'));
+  paragraphs.push(t('<i>Warum nicht mit ΣV anfangen?</i> In ΣV stehen beide senkrechten Lagerkräfte – zwei Unbekannte in einer Gleichung lassen sich nicht lösen.'));
   return why(t('Warum zuerst ΣH?'), paragraphs);
 }
 
@@ -107,7 +114,7 @@ function explainM(result, decimals) {
       : tr`${qLabel(term)}: ${term.half ? '½ · ' : ''}${length(term.q, decimals)} kN/m · ${length(term.length, decimals)} m ≈ ${force} kN bei x = ${measure(term.x)} m`;
   }).join('; ');
   return why(tr`Warum um Lager ${escapeHtml(m.pivot)}?`, [
-    tr`Um den Drehpunkt <b>${escapeHtml(m.pivot)}</b> dreht die Reaktion in ${escapeHtml(m.pivot)} nicht – ihr Hebelarm ist 0. So bleibt in ΣM = 0 nur <b>${htmlName(m.unknown)}</b> als Unbekannte.`,
+    tr`Um den Drehpunkt <b>${escapeHtml(m.pivot)}</b> erzeugt die Lagerkraft in ${escapeHtml(m.pivot)} kein Moment – ihr Hebelarm ist 0. So bleibt in ΣM = 0 nur <b>${htmlName(m.unknown)}</b> als Unbekannte.`,
     tr`Hebelarm = senkrechter Abstand der Wirkungslinie zum Drehpunkt: bei senkrechten Kräften der waagrechte Abstand, bei waagrechten Kräften der Höhenunterschied. ${htmlName(m.unknown)} hat hier den Hebelarm ${length(m.unknownLever, decimals)} m.`,
     qTerms.length
       ? qTerms.some((term) => term.part)
@@ -123,11 +130,14 @@ function explainM(result, decimals) {
 function explainV(result, decimals) {
   const v = result.steps.v;
   return why(t('Warum jetzt ΣV?'), [
-    tr`Nach ΣM ist ${htmlName(v.knownName)} = ${fixed(v.known, decimals)} kN bekannt. In ΣV = 0 fehlt jetzt nur noch <b>${htmlName(v.unknown)}</b>.`,
-    v.downward >= 0
+    tr`Nach ΣM ist ${htmlName(v.knownName)} = ${label(v.known, decimals)} kN bekannt. In ΣV = 0 fehlt jetzt nur noch <b>${htmlName(v.unknown)}</b>.`,
+    // zusammen 0 (keine senkrechte Last oder sie heben sich auf): ohne Richtung (Prüfrunde 12.12.)
+    Number(fixed(Math.abs(v.downward), decimals)) === 0
+      ? t('Nach oben positiv, Lasten nach unten also negativ. Die senkrechten Lasten ergeben zusammen 0 kN.')
+      : v.downward >= 0
       ? tr`Nach oben positiv, Lasten nach unten also negativ. Die senkrechten Lasten ergeben zusammen ${fixed(Math.abs(v.downward), decimals)} kN nach unten.`
       : tr`Nach oben positiv, Lasten nach unten also negativ. Die senkrechten Lasten ergeben zusammen ${fixed(Math.abs(v.downward), decimals)} kN nach oben.`,
-    t('Kommt eine Reaktion negativ heraus, zeigt sie nach unten: Das Lager hält den Träger fest, zum Beispiel bei einem langen Kragarm.'),
+    t('Kommt eine Lagerkraft negativ heraus, zeigt sie nach unten: Das Lager hält den Träger fest, zum Beispiel bei einem langen Kragarm.'),
   ]);
 }
 
@@ -135,9 +145,9 @@ function explainCheck(result, decimals) {
   const c = result.steps.check;
   const ok = Math.abs(c.residual) < 1e-6;
   return why(t('Wozu die Kontrolle?'), [
-    tr`Zur Kontrolle bildet man ΣM um den <b>anderen</b> Punkt ${escapeHtml(c.pivot)} – jetzt mit allen Lasten und beiden Reaktionen. Diese Gleichung wurde zum Rechnen nicht benutzt, sie prüft also wirklich.`,
+    tr`Zur Kontrolle bildet man ΣM um den <b>anderen</b> Punkt ${escapeHtml(c.pivot)} – jetzt mit allen Lasten und beiden Lagerkräften. Diese Gleichung wurde zum Rechnen nicht benutzt, sie prüft also wirklich.`,
     ok
-      ? tr`Hier kommt ${label(c.residual, Math.max(decimals, 2))} kNm heraus: Die Reaktionen stimmen.`
+      ? tr`Hier kommt ${label(c.residual, Math.max(decimals, 2))} kNm heraus: Die Lagerkräfte stimmen.`
       : t('Hier kommt nicht 0 heraus – dann steckt ein Fehler in einem Vorzeichen oder Hebelarm.'),
   ]);
 }
@@ -243,10 +253,14 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       const dirArrow = { up: '↑', down: '↓', right: '→', left: '←' }[term.dir] || '';
       const what = term.kind === 'q' ? `${qLabel(term)} = ${term.half ? '½ · ' : ''}${length(term.q, decimals)} kN/m · ${length(term.length, decimals)} m` : htmlName(term.label);
       const sense = term.lever < 1e-9 || Math.abs(term.moment) < 1e-12 ? '–' : senseHtml(term.moment);
-      return `<tr data-term="m:${i}"><td>${what}</td><td class="num">${term.kind === 'q' ? fixed(term.force, decimals) : forceText(term, decimals)} kN ${dirArrow}</td><td class="num">${length(term.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${fixed(term.moment, decimals)}</td></tr>`;
+      return `<tr data-term="m:${i}"><td>${what}</td><td class="num">${term.kind === 'q' ? label(term.force, decimals) : forceText(term, decimals)} kN ${dirArrow}</td><td class="num">${length(term.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${label(term.moment, decimals)}</td></tr>`;
     });
+    // Summe: „≈“ davor, wenn die gezeigten (gerundeten) Zeilen zusammen nicht die gezeigte Summe ergeben (Prüfrunde 12.12.,
+    // R-B9: Übung 5 bei einer Dezimale −350.1 gegen −350.0)
+    const rowSum = m.terms.reduce((sum, term) => sum + Number(fixed(term.moment, decimals)), 0);
+    const sumSign = fixed(rowSum, decimals) === fixed(m.known, decimals) ? '' : '≈ ';
     const unknownRow = `<tr class="unknown" data-term="mu"><td>${tr`${htmlName(m.unknown)} (gesucht)`}</td><td class="num">?</td><td class="num">${length(m.unknownLever, decimals)} m</td><td class="c">${senseHtml(m.unknownSense)}</td><td class="num">${m.unknownSense > 0 ? '+' : '−'}${length(m.unknownLever, decimals)} · ${htmlName(m.unknown)}</td></tr>`;
-    body += `<details class="sol-details"><summary>${t('Glieder der Momentensumme (Kraft · Hebelarm)')}</summary><table class="sol-table"><thead><tr><th>${t('Kraft')}</th><th class="num">${t('Betrag')}</th><th class="num">${t('Hebelarm')}</th><th class="c">${t('Drehsinn')}</th><th class="num">${t('Moment [kNm]')}</th></tr></thead><tbody>${unknownRow}${rows.join('')}<tr class="sum"><td colspan="4">${t('Summe der bekannten Glieder')}</td><td class="num">${fixed(m.known, decimals)}</td></tr></tbody></table></details>`;
+    body += `<details class="sol-details"><summary>${t('Glieder der Momentensumme (Kraft · Hebelarm)')}</summary><table class="sol-table"><thead><tr><th>${t('Kraft')}</th><th class="num">${t('Betrag')}</th><th class="num">${t('Hebelarm')}</th><th class="c">${t('Drehsinn')}</th><th class="num">${t('Moment [kNm]')}</th></tr></thead><tbody>${unknownRow}${rows.join('')}<tr class="sum"><td colspan="4">${t('Summe der bekannten Glieder')}</td><td class="num">${sumSign}${label(m.known, decimals)}</td></tr></tbody></table></details>`;
     if (zeroLever.length) {
       body += `<p class="sol-note">${tr`Hebelarm 0 (Wirkungslinie durch den Drehpunkt): ${zeroLever.map((term) => qLabel(term)).join(', ')}.`}</p>`;
     }
@@ -286,7 +300,8 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const c = steps.check;
     const ok = Math.abs(c.residual) < 1e-6;
     let body = `<div class="sol-eq">${tex(`\\Sigma M_{(${c.pivot})} = ${n(c.residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">${t('Momentensumme aller Kräfte und Lagerkräfte um das andere Lager.')}</p>`;
-    if (explain) body += terms(body) + explainCheck(result, decimals);
+    // Begriffe auch hier (ΣM wie in Schritt 2): jeder Schritt in „Erklärt“ hat Satz und Begriffe (Prüfrunde 12.12., X8)
+    if (explain) body += termsBox(body, new Set()) + explainCheck(result, decimals);
     blocks.push(step(4, checkTitle(escapeHtml(c.pivot)), '', body));
   }
 
@@ -295,8 +310,8 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const rows = forces.events.map((e) => {
       const jumpV = Math.abs(e.vLeft - e.vRight) > 1e-9;
       const jumpM = Math.abs(e.mLeft - e.mRight) > 1e-9;
-      const vText = jumpV ? `${fixed(e.vLeft, decimals)} / ${fixed(e.vRight, decimals)}` : fixed(e.vRight, decimals);
-      const mText = jumpM ? `${fixed(e.mLeft, decimals)} / ${fixed(e.mRight, decimals)}` : fixed(e.mLeft, decimals);
+      const vText = jumpV ? `${label(e.vLeft, decimals)} / ${label(e.vRight, decimals)}` : label(e.vRight, decimals);
+      const mText = jumpM ? `${label(e.mLeft, decimals)} / ${label(e.mRight, decimals)}` : label(e.mLeft, decimals);
       return `<tr><td class="num">${measure(e.x)}</td><td class="num">${vText}</td><td class="num">${mText}</td></tr>`;
     });
     const firstSupport = result.reactions.reduce((a, b) => (a.x <= b.x ? a : b));
@@ -325,7 +340,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     body += `<div class="sol-res">${tex(`M_{\\min} = ${n(forces.mMin.m, decimals)}${unit('kNm')}\\allowbreak\\ \\ (x = ${measure(forces.mMin.x)}\\,\\text{m})`)}</div>`;
     body += `<div class="sol-res">${tex(`V_{\\max} = ${n(forces.vMax.v, decimals)}${unit('kN')},\\qquad V_{\\min} = ${n(forces.vMin.v, decimals)}${unit('kN')}`)}</div>`;
     if (forces.couples.length) {
-      body += `<p class="sol-note">${tr`Kräfte neben der Trägerachse (Stiel, Konsole, Stütze) wirken auf den Träger als Einzelmoment Kraft · Abstand: ${forces.couples.map((c) => tr`${htmlName(c.label)}: ${label(c.c, decimals)} kNm bei x = ${measure(c.x)} m`).join('; ')}.`}</p>`;
+      body += `<p class="sol-note">${tr`Kräfte neben der Trägerachse (Stiel, Konsole, Stütze) wirken auf den Träger als Einzelmoment (Kraft · Abstand): ${forces.couples.map((c) => tr`${htmlName(c.label)}: ${label(c.c, decimals)} kNm bei x = ${measure(c.x)} m`).join('; ')}.`}</p>`;
     }
     body += `<details class="sol-details"><summary>${t('Werte an allen Stellen (links / rechts der Stelle)')}</summary><table class="sol-table"><thead><tr><th class="num">x [m]</th><th class="num">V [kN]</th><th class="num">M [kNm]</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
     if (explain) body += note(t('Das grösste Moment liegt dort, wo die Querkraft V durch null geht oder ihr Vorzeichen wechselt. An Lagern und Einzellasten springt V um die Kraft.')) + terms(body) + explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));

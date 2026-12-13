@@ -6,10 +6,10 @@ import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection, shearDerivation, momentDerivation } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
-import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks, peekStyleChecks, figureLabelChecks, figureSpeedChecks, leverBadgeChecks, deflectionHeadChecks, deflectionHeadBoxChecks, cantileverSideChecks, cantileverSideBoxChecks, highlightContrastChecks, diagramSpeedChecks, texCacheChecks, supportNameChecks, tableFitChecks, beaconChecks, tipZoomChecks, peekPlaceChecks } from './tests-ui.js';
 import { renderSolution } from './solution.js';
 import { segmentOutside } from './figure.js';
-import { termTipChecks } from '../shared/tests-term-tips.js';
+import { termTipChecks, freeTopChecks } from '../shared/tests-term-tips.js';
 
 const TOLERANCE = 0.02; // kN bzw. kNm, Musterlösungen runden auf 2 Stellen
 
@@ -61,7 +61,15 @@ export function runTests() {
   results.push({ example: { title: 'Breitbild: Grenze zwischen Skizze und Lösungsweg', source: 'js/wide.js' }, checks: wideChecks() });
   results.push({ example: { title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)' }, checks: deleteChecks() });
   results.push({ example: { title: 'Erklärt: Erklärung beim Überfahren und Antippen der Formelzeichen', source: 'shared/term-tips.js, shared/design-terms.js' }, checks: termTipChecks({ sample: { tex: String.raw`\Sigma M_{(B)} = 0{:}\quad A_{z} \cdot 6.50\,\text{m} - F_{1} \cdot 2.00\,\text{m} = 0`, html: 'mit f<sub>c,0,d</sub> = 1.2', expect: ['ΣM', 'A z', 'F 1', 'f c,0,d'] } }) });
+  results.push({ example: { title: 'Erklärt: Glied-Hinweis und Erklärung eines Formelzeichens überdecken sich nicht', source: 'shared/term-tips.js (freeTop), js/app.js (positionTip)' }, checks: freeTopChecks() });
   results.push({ example: { title: 'V- und M-Fläche: Schrift am Handy, „V = 0 bei x“', source: 'shared/diagrams.js (textScale, Papierfläche)' }, checks: diagramChecks() });
+  results.push({ example: { title: 'Biegelinie am Handy: Untertitel bricht um statt aus dem Bild zu laufen', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-3)' }, checks: deflectionHeadChecks() });
+  results.push({ example: { title: 'Biegelinie mit zwei Kragarmen: jeder Wert nennt seine Seite und steht auf ihr', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-4)' }, checks: cantileverSideChecks() });
+  results.push({ example: { title: 'Flächen mit vielen Lasten: Linientest der Beschriftungen nur in Reichweite, gleich gezählt', source: 'shared/diagrams.js lineHitCounter (G-L1)' }, checks: diagramSpeedChecks() });
+  results.push({ example: { title: 'Skizze am Handy: Beschriftungen frei und beim eigenen Pfeil, Schrift mindestens 11 px', source: 'js/figure.js (createPlacer, renderFigure)' }, checks: figureLabelChecks() });
+  results.push({ example: { title: 'V- und M-Fläche: Lagernamen bei ihrer Marke, kein Wert auf einem anderen', source: 'shared/diagrams.js (placeSupportName, namesZone)' }, checks: supportNameChecks() });
+  results.push({ example: { title: 'Formeln: KaTeX-Ausgabe wird je Quelltext gemerkt (Leistung)', source: 'shared/steps.js (tex)' }, checks: texCacheChecks() });
+  results.push({ example: { title: 'Skizze mit vielen Lasten: Platzsuche begrenzt (Leistung)', source: 'js/figure.js (createPlacer, renderFigure)' }, checks: figureSpeedChecks() });
   // Ungültiges z (Text statt Zahl): Fehler statt still auf der Achse rechnen; leer heisst weiter „auf der Achse“
   const base = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], loads: [{ kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }], pivot: 'B' };
   const twoSupports = (zA) => [{ name: 'A', type: 'fest', x: 0, z: zA }, { name: 'B', type: 'rolle', x: 6 }];
@@ -84,6 +92,17 @@ export function runTests() {
     { ok: !word.ok && /P3 braucht ein gültiges x/.test(word.error) && !word.warnings.length, text: `P3 x „abc“: ${word.ok ? 'gerechnet' : word.error}` },
     { ok: !zero.ok && !zero.warnings.length, text: `Länge 0: ${zero.ok ? 'gerechnet' : zero.error} – ${zero.warnings.length} Warnungen` },
   ] });
+  // Riesige Lasten (Prüfrunde 12.12., R-A8): über 1 000 000 nicht rechnen und es sagen, statt 6.9e+29 kN auszugeben
+  {
+    const big = solve({ ...base, supports: twoSupports(null), loads: [...base.loads, { kind: 'F', dir: 'down', value: 1e30, x: 4, z: null, name: '' }] });
+    const bigQ = solve({ ...base, supports: twoSupports(null), loads: [...base.loads, { kind: 'q', dir: 'down', value: 5, value2: 3e6, x1: 0, x2: 6, name: '' }] });
+    const edge = solve({ ...base, supports: twoSupports(null), loads: [{ kind: 'F', dir: 'down', value: 1e6, x: 3, z: null, name: '' }] });
+    results.push({ example: { title: 'Bedienung: riesige Lasten', source: 'js/statik.js (MAX_LOAD)' }, checks: [
+      { ok: big.ok && Math.abs(big.reactions[0].Rz - 5) < 1e-9 && big.warnings.some((w) => /F2: Wert über 1 000 000/.test(w)), text: `F2 = 1e30 kN: nicht gerechnet, Meldung „${big.warnings.join(' ')}“, A_z = ${big.ok ? big.reactions[0].Rz : '–'} kN` },
+      { ok: bigQ.ok && Math.abs(bigQ.reactions[0].Rz - 5) < 1e-9 && bigQ.warnings.some((w) => /q1: Wert über 1 000 000/.test(w)), text: 'q1 mit Endwert 3 000 000 kN/m: nicht gerechnet, mit Meldung' },
+      { ok: edge.ok && Math.abs(edge.reactions[0].Rz - 5e5) < 1e-6 && !edge.warnings.length, text: 'F = 1 000 000 kN (Grenze): wird gerechnet, ohne Meldung' },
+    ] });
+  }
   results.push({ example: { title: 'Lösungsweg: „=“ nur, wenn die gezeigten Zahlen aufgehen', source: 'js/solution.js, shared/steps.js relation()' }, checks: relationChecks() });
   results.push({ example: { title: 'Herleitung am Zeiger: „=“ nur, wenn die gezeigten Zahlen aufgehen', source: 'js/cursor-derive.js, shared/steps.js relation()' }, checks: deriveRelationChecks() });
   results.push({ example: { title: 'Skizze: Masshilfslinien setzen an Beschriftungen aus', source: 'js/figure.js' }, checks: [
@@ -125,7 +144,31 @@ function relationChecks() {
       }
     }
   }
-  return [{ ok: lines > 0 && !bad.length, text: `${lines} Zeilen geprüft, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` }];
+  // Tabelle „Glieder der Momentensumme“: „≈“ vor der Summe genau dann, wenn die gezeigten Zeilen sie nicht ergeben (R-B9)
+  let tables = 0;
+  let tableApprox = 0;
+  const badTables = [];
+  for (const example of EXAMPLES) {
+    const result = solve(example.model);
+    if (!result.ok) continue;
+    for (const decimals of [1, 2, 3]) {
+      const html = renderSolution(result, internalForces(result), decimals, { explain: true });
+      const table = html.match(/<summary>Glieder der Momentensumme[\s\S]*?<\/table>/);
+      if (!table) continue;
+      const num = (text) => Number(text.replace('−', '-').replace(/[\s\u202f]/g, ''));
+      const rows = [...table[0].matchAll(/<tr data-term="m:\d+">.*?<td class="num">([^<]*)<\/td><\/tr>/g)].map((m) => num(m[1]));
+      const sum = table[0].match(/<tr class="sum">.*?<td class="num">(≈ )?([^<]*)<\/td>/);
+      if (!sum) continue;
+      tables++;
+      if (sum[1]) tableApprox++;
+      const fits = roundsTo(rows.reduce((a, b) => a + b, 0), num(sum[2]).toFixed(decimals));
+      if (fits === !!sum[1]) badTables.push(`${example.id}, ${decimals} Dez.: Zeilen ${rows.join(' + ')}, Summe ${sum[1] || ''}${sum[2]}`);
+    }
+  }
+  return [
+    { ok: lines > 0 && !bad.length, text: `${lines} Zeilen geprüft, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` },
+    { ok: tables > 0 && tableApprox > 0 && !badTables.length, text: `Gliedertabelle: ${tables} Summen geprüft, davon ${tableApprox} mit „≈“${badTables.length ? ` – falsch: ${badTables.slice(0, 3).join(' | ')}` : ''}` },
+  ];
 }
 
 // Herleitung am Zeiger (V, M aus den Flächen, Kontrolle mit der Momentensumme): „=“ nur, wenn die gezeigten Zahlen
@@ -298,6 +341,15 @@ export async function renderTests(target) {
   for (const group of tableGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   for (const group of englishGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   // nur hier im Browser, nicht in tools/run-web-tests.mjs: berechnete Stile von index.html
+  results.push({ example: { title: 'Schwebende Skizze, „Eigene Lösung prüfen“, Formelzeichen im Nenner, Fokus unter der Sprungleiste (nur im Browser)', source: 'shared/app.css (.figure-peek, .self-check-verdict, .katex .vlist)' }, checks: await peekStyleChecks() });
+  results.push({ example: { title: 'Eingabetabellen und „Eigene Lösung prüfen“: kein Wert abgeschnitten, Tabelle bleibt in der Karte (nur im Browser)', source: 'shared/app.css (label.cell input, .cell.q-values input, table.grid, .self-check-row)' }, checks: await tableFitChecks() });
+  results.push({ example: { title: 'Erklärt: Erklärung eines Formelzeichens mit Schrift-Zoom ganz im Fenster (nur im Browser)', source: 'shared/term-tips.js (place), shared/app.css (.sym-tip-pop)' }, checks: await tipZoomChecks() });
+  results.push({ example: { title: 'Schwebende Skizze: deckt das Glied nicht zu, auf breiten Fenstern lesbar (nur im Browser)', source: 'js/app.js (showFigurePeek, positionTip)' }, checks: await peekPlaceChecks() });
+  results.push({ example: { title: 'Besucherstatistik nur auf der Website und nur mit Netz', source: 'index.html (nur im Browser)' }, checks: await beaconChecks() });
+  results.push({ example: { title: 'Biegelinie am Handy: Untertitel ganz im Bild, gemessen (nur im Browser)', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-3)' }, checks: deflectionHeadBoxChecks() });
+  results.push({ example: { title: 'Biegelinie mit zwei Kragarmen am Handy: Wert auf seiner Seite, gemessen (nur im Browser)', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-4)' }, checks: cantileverSideBoxChecks() });
+  results.push({ example: { title: 'Markierung „Leuchten“ und „Farbe“: Schrift der Auswahl mindestens 4.5 : 1, hell und dunkel (nur im Browser)', source: 'shared/app.css (Abnahme AZ-5)' }, checks: await highlightContrastChecks() });
+  results.push({ example: { title: 'Hebelarm der gewählten Last am Handy: Plaketten frei von Massen und Beschriftungen (nur im Browser)', source: 'js/app.js drawLever (Abnahme AZ-2)' }, checks: await leverBadgeChecks() });
   results.push({ example: { title: 'Breitbild: Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (nur im Browser)', source: 'css/staticulator.css .wide-figures, shared/app.css .inputs' }, checks: await wideHeightChecks() });
   let passed = 0;
   let failed = 0;
