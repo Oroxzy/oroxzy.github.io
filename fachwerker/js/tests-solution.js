@@ -239,7 +239,8 @@ export function testGroups() {
     checks.push({ ok: html.includes('U_{1} = 25.61\\cdot \\sin \\alpha') === false && html.includes('U_{1} = {25.61\\cdot \\cos \\alpha} = \\underline{\\underline{16.00\\,\\text{kN}}}\\ \\ \\text{(Zug)}'), text: 'Trapez, Knoten 1: U1 = 25.61 · cos α = 16.00 kN (Zug)' });
     // −10/sin 51.34° + 25.61 = 12.8034 → 12.80, genau 12.8062 → 12.81: „≈“
     checks.push({ ok: html.includes('D_{2} = \\dfrac{-10.00}{\\sin \\alpha} + 25.61 \\approx \\underline{\\underline{12.81\\,\\text{kN}}}'), text: 'Trapez, Knoten 2: D2 = −10.00/sin α + 25.61 ≈ 12.81 (gerechnet 12.80, genau 12.806)' });
-    checks.push({ ok: html.includes('\\Sigma M_{(B)} = ') && /\\Sigma M_\{\(B\)\} = [^<]*\\;\{=\}\\;0\.00\\,\\text\{kNm\}\\ \\ \{\\color\{#15803d\}\\checkmark\}/.test(html), text: 'Trapez: Kontrolle ΣM um B = 0 ✓' });
+    // „=“ vor 0.00 kNm ohne Klammern: nur so darf die Zeile am Handy davor umbrechen (Prüfrunde 19.12., 320 px)
+    checks.push({ ok: html.includes('\\Sigma M_{(B)} = ') && /\\Sigma M_\{\(B\)\} = [^<]* = 0\.00\\,\\text\{kNm\}\\ \\ \{\\color\{#15803d\}\\checkmark\}/.test(html) && !html.includes('{=}\\;0.00'), text: 'Trapez: Kontrolle ΣM um B = 0 ✓ (das „=“ darf am Handy umbrechen)' });
     checks.push({ ok: !html.includes('\\begin{') && !/det\s*=/.test(html), text: 'Trapez: keine Matrix, keine Determinante' });
     ({ html } = render('sichel-kurs', 2));
     checks.push({ ok: html.includes('B_{z} = \\dfrac{219.00}{12.00} = 18.25\\,\\text{kN}') && html.includes('\\underline{\\underline{B_{z} = 18.25\\,\\text{kN}\\ \\uparrow}}'), text: 'Sichel: B_z = (6·20 + 3.5·4 + 8.5·10)/12 = 219.00/12.00 = 18.25 kN' });

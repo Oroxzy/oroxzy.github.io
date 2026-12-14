@@ -26,6 +26,10 @@
 :is(.sol-res, .sol-eq).fw-sol-text { font-size: 14.5px; line-height: 1.35; }
 .fw-sol-word { font-size: 14px; }
 .fw-sol-lead { font-size: 14px; margin-right: 2px; }
+/* Mehrere Werte in einer Zeile („F4,x = …,  F4,z = …“): shared/app.css hält jeden Wert ohne Umbruch zusammen. Passt ein
+   Wert allein nicht in die Zeile (am 320-px-Handy „F4,x = 45.00·cos 36.87° = 36.00 kN ←“), bricht er vor seinem „=“
+   um, statt aus dem Bild zu laufen; nach einem „=“ verhindert \nobreak (shared/steps.js) den Umbruch weiterhin */
+.sol-eq .tex-part { white-space: normal; }
 
 /* ---------- „Glieder der Momentensumme“: zugeklappt kein Mini-Scrollbalken (shared: overflow-x auto und unter
    980 px eine Tippfläche des summary mit negativem Rand) ---------- */

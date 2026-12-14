@@ -335,13 +335,14 @@ export function slopeText(alpha) {
 export const FIELD_UNITS = { x: 'm', z: 'm', F: 'kN', alpha: '°', loadF: 'kN' };
 
 // Eingabe α: Grad (26.55, auch „26.55°“) oder Steigung Δx:Δz wie im Raster der Prüfungsskizzen (3:2 → 33.69°).
-// Leer → null, ungültig → NaN.
+// Leer → null, ungültig → NaN. Ein Minus in der Steigung („-3:2“) ist ungültig wie −30° (die Richtung wählt der Pfeil,
+// sonst würde es still als 3:2 genommen).
 export function parseAlpha(text) {
   const t = String(text ?? '').trim();
   if (!t) return null;
   if (t.includes(':')) {
     const [dx, dz] = t.split(':').map((part) => parseNumber(part));
-    if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return NaN;
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || dx < 0 || dz < 0 || (dx === 0 && dz === 0)) return NaN;
     return (Math.atan2(Math.abs(dz), Math.abs(dx)) * 180) / Math.PI;
   }
   const value = parseNumber(t, FIELD_UNITS.alpha);
@@ -1300,7 +1301,8 @@ function renderLoadTable() {
 }
 
 // Lasttabelle neu aufbauen, erst nach dem Fokuswechsel (Tab, Enter): Der Fokus bleibt auf demselben Feld derselben
-// Zeile, auch wenn die Zeile dabei neu entsteht. focus: { ref, field } setzt ihn stattdessen dorthin.
+// Zeile, auch wenn die Zeile dabei neu entsteht. focus: { ref, field } setzt ihn stattdessen dorthin; mit select: true
+// ist der Inhalt markiert (α nach Wahl einer schrägen Richtung: „30“ ersetzt die vorgeschlagenen 45 statt „3045“).
 function rerenderLoadsKeepingFocus(focus = null) {
   setTimeout(() => {
     const active = document.activeElement;
@@ -1311,7 +1313,9 @@ function rerenderLoadsKeepingFocus(focus = null) {
     applyHighlight();
     if (!keep) return;
     const again = document.querySelector(`#loadTable tr[data-ref="${keep.ref}"] ${keep.field ? `[data-field="${keep.field}"]` : `[data-action="${keep.action}"]`}`);
-    if (again) again.focus();
+    if (!again) return;
+    again.focus();
+    if (keep.select && typeof again.select === 'function') again.select();
   }, 0);
 }
 
@@ -3879,7 +3883,7 @@ function init() {
       const need = setField(target);
       markChanged(`${row ? row.dataset.ref : ''}:${target.dataset.field}`);
       // Richtung „schräg“: Winkelfeld erscheint und bekommt den Fokus
-      if (need === 'row') rerenderLoadsKeepingFocus(isOblique(target.value) ? { ref: row.dataset.ref, field: 'alpha' } : null);
+      if (need === 'row') rerenderLoadsKeepingFocus(isOblique(target.value) ? { ref: row.dataset.ref, field: 'alpha', select: true } : null);
       if (target.dataset.field === 'node' && row && row.dataset.ref.startsWith('S:')) refreshDerived();
       scheduleUpdate();
     } else if (target.matches('input[data-field="F"]')) {

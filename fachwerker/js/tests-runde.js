@@ -69,6 +69,9 @@ function inputGroup() {
   checks.push({ ok: [-30, 120, 90.5, -0.1, 400].every((a) => Number.isNaN(alphaInput(String(a)))) && Number.isNaN(alphaInput('abc')) && Number.isNaN(alphaInput(''))
     && alphaInput('0') === 0 && alphaInput('90') === 90 && alphaInput('30°') === 30 && Math.abs(alphaInput('3:2') - 33.690067525979785) < 1e-12,
   text: 'RE-2: α nur von 0 bis 90° oder als Steigung; −30, 120, 90.5 und Text sind ungültig statt umgedeutet' });
+  // Nachtrag: Steigung mit Minus („-3:2“, „3:−2“) war still 3:2, während −30 rot abgewiesen wird
+  checks.push({ ok: ['-3:2', '3:-2', '−3:2', '3:−2', '-3:-2'].every((x) => Number.isNaN(alphaInput(x))) && Math.abs(alphaInput('3:2') - 33.690067525979785) < 1e-12 && alphaInput('0:1') === 90 && alphaInput('1:0') === 0,
+    text: 'Nachtrag: Steigung mit Minus (-3:2, 3:−2) ist ungültig wie −30°, 3:2, 0:1 und 1:0 bleiben gültig' });
   return { title: 'Prüfrunde 19.12: Eingabe und Meldungen', checks };
 }
 

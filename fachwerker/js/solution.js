@@ -584,7 +584,9 @@ function checkStep(ctx, reactions, number) {
   const ok = Math.abs(reactions.check.residual) <= 1e-6 * Math.max(1, Math.abs(ctx.result.scale || 1));
   const Ql = letterOf(ctx, Q.support);
   const zero = fixed(0, ctx.mid);
-  let body = eq(`\\Sigma M_{(${Ql})} = ${signedSum(items)}\\;{${relation(sum, zero)}}\\;${zero}${unit('kNm')}\\ ${checkMark(ok)}`);
+  // „=“ ohne Klammern: davor darf die Zeile umbrechen (shared/steps.js), sonst hing „= 0.00 kNm ✓“ am letzten Glied
+  // und lief am 320-px-Handy aus dem Bild
+  let body = eq(`\\Sigma M_{(${Ql})} = ${signedSum(items)} ${relation(sum, zero)} ${zero}${unit('kNm')}\\ ${checkMark(ok)}`);
   body += termData(active.map((t) => termInfo(ctx, `c:${terms.indexOf(t)}`, { node: Q.node, support: Q.support, name: escapeHtml(Ql) }, t)));
   body += note(L(`Momentensumme aller Lasten und Lagerkräfte um das andere Lager ${escapeHtml(Ql)} (gerechnet mit den gerundeten Werten).`, `Moment sum of all loads and support reactions about the other support ${escapeHtml(Ql)} (with the rounded values).`));
   if (ctx.explain) body += whyCheck({ point: escapeHtml(Ql) });
@@ -1047,7 +1049,7 @@ function nodeStepOnce(ctx, plan, s, number) {
       } else {
         const sum = it.reduce((acc, x) => acc + contribution(x), 0);
         lines.push(eqLead(lead, `${head(eqn)} ${symLine(it)}${EQ0}`));
-        lines.push(eq(`\\hookrightarrow\\ ${subLine(it)}\\;{${relation(sum, fixed(0, mid))}}\\;0\\ ${checkMark(ok)}`));
+        lines.push(eq(`\\hookrightarrow\\ ${subLine(it)} ${relation(sum, fixed(0, mid))} 0\\ ${checkMark(ok)}`));
       }
     } else if (o.method === 'express') {
       // ΣH nach S1 auflösen: S1 = p + q·S2 (Beiwerte aus den gezeigten Winkeln)
