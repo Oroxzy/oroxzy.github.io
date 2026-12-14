@@ -241,9 +241,10 @@ export function testGroups() {
   // ---------------------------------------------------------------- Farben und Werte
   {
     const checks = [];
-    checks.push({ ok: barState(12.3) === 'tension' && barState(-0.2) === 'compression' && barState(0.004) === 'zero' && barState(-0.0049) === 'zero' && barState(0.006) === 'tension' && barState(NaN) === 'plain', text: 'barState: Zug, Druck, Anzeige-Null (|N| < 0.5·10^−2), ohne Ergebnis' });
-    checks.push({ ok: barState(0.04, 1) === 'zero' && barState(0.06, 1) === 'tension' && barState(0.0004, 3) === 'zero', text: 'Anzeige-Null folgt den Dezimalen' });
-    checks.push({ ok: forceText(12.5) === '+12.50' && forceText(-6.4031) === '−6.40' && forceText(0.001) === '0' && forceText(-0.001) === '0', text: 'Stabwert mit Vorzeichen (+ Zug, − Druck), Nullstab „0“' });
+    // Nullstab nur bei echter 0 (RE-1, Entscheid 14.12.2026): eine Kraft, die nur gerundet 0 ergibt, bleibt Zug bzw. Druck
+    checks.push({ ok: barState(12.3) === 'tension' && barState(-0.2) === 'compression' && barState(0) === 'zero' && barState(0.004) === 'tension' && barState(-0.0049) === 'compression' && barState(NaN) === 'plain', text: 'barState: Zug, Druck, Nullstab nur bei echter 0, ohne Ergebnis' });
+    checks.push({ ok: barState(0.04, 1) === 'tension' && barState(-0.0004, 3) === 'compression' && barState(0, 0) === 'zero', text: 'RE-1: gerundet 0 ist kein Nullstab (unabhängig von den Dezimalen)' });
+    checks.push({ ok: forceText(12.5) === '+12.50' && forceText(-6.4031) === '−6.40' && forceText(0) === '0' && forceText(0.001) === '+0.00' && forceText(-0.001) === '−0.00' && forceText(0.4, 0) === '+0', text: 'Stabwert mit Vorzeichen (+ Zug, − Druck), Nullstab „0“, gerundet 0 mit Vorzeichen' });
     for (const ex of solvable) {
       const result = solveTruss(ex.model);
       const { svg } = drawFigure(ex.model, result, { width: 800 });

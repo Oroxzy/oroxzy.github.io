@@ -138,14 +138,15 @@ html:root svg.fw-sketch:is(.fw-style-book, .fw-style-accent) text.dim-text { fil
 #figure[data-hl="color"] svg.fw-style-sepia :is(.hl-sel, .hl-sel *, .hl-hover, .hl-hover *)[fill="#f6eedb"]:not(.vertex):not(.grip) { fill: #f6eedb; }
 
 @media screen {
-  /* Papierstile im dunklen Schema: Farbattribute behalten ihren Wert (shared/app.css bildet sie sonst dunkel ab) */
-  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#ffffff"] { fill: #ffffff; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#ffffff"] { stroke: #ffffff; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#15803d"] { fill: #15803d; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#15803d"] { stroke: #15803d; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [fill="#d0312d"] { fill: #d0312d; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#d0312d"] { stroke: #d0312d; }
-  html[data-theme="dark"] .figure-box svg.fw-paper [stroke="#334155"] { stroke: #334155; }
+  /* Papierstile im dunklen Schema: Farbattribute behalten ihren Wert (shared/app.css bildet sie sonst dunkel ab) – auch
+     im Skizzenfenster (.figure-peek, ZE-12) */
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [fill="#ffffff"] { fill: #ffffff; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [stroke="#ffffff"] { stroke: #ffffff; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [fill="#15803d"] { fill: #15803d; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [stroke="#15803d"] { stroke: #15803d; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [fill="#d0312d"] { fill: #d0312d; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [stroke="#d0312d"] { stroke: #d0312d; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) svg.fw-paper [stroke="#334155"] { stroke: #334155; }
   /* Griffe, Trefferkreise und Rahmen der Auswahl wie im hellen Schema */
   html[data-theme="dark"] svg.figure.fw-paper .vertex:is(.hl-hover, .hl-sel) { fill: #ffffff; stroke: #2563eb; }
   html[data-theme="dark"] svg.figure.fw-paper .vertex.hl-sel { fill: #dbe7ff; }

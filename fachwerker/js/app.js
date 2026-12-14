@@ -22,7 +22,7 @@ import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
-import { messageText } from './messages.js';
+import { messageText, limitText } from './messages.js';
 import { parseNumber, readNumber, numberIssue, plain, escapeHtml, fixed, grouped } from '../shared/format.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
@@ -55,7 +55,7 @@ export const UI_TEXTS = {
   pageTitle: ['Fachwerker – Fachwerke mit Lösungsweg', 'Fachwerker – trusses with worked solutions'],
   homeLink: ['← Alle Tools', '← All tools'],
   homeLinkTip: ['Zur Übersicht aller Tools', 'To the overview of all tools'],
-  subtitle: ['Fachwerke · Lager- und Stabkräfte, Krafteck und Ritterschnitt mit Lösungsweg', 'Trusses · support reactions and bar forces, force polygon and method of sections with worked solution'],
+  subtitle: ['Fachwerke · Lager- und Stabkräfte, Krafteck und Ritterschnitt mit Lösungsweg', 'Trusses · reactions, bar forces, force polygon and sections – worked solution'],
   example: ['Beispiel', 'Example'],
   recent: ['Zuletzt', 'Recent'],
   recentTip: ['Zuletzt bearbeitete Fachwerke (im Browser gespeichert)', 'Recently edited trusses (stored in the browser)'],
@@ -148,7 +148,7 @@ export const UI_TEXTS = {
   skipResult: ['Zum Ergebnis', 'Skip to result'],
   toolsLabel: ['Werkzeuge', 'Tools'],
   toolGroupLabel: ['Werkzeug', 'Tool'],
-  toolSelect: ['Auswählen', 'Select'],
+  toolSelect: ['Aus\u00adwählen', 'Select'], // UI-13: weiches Trennzeichen – am Handy mit 150 % „Aus-wählen“ statt „Auswähle|n“
   toolSelectTip: ['Auswählen und verschieben (1)', 'Select and move (1)'],
   toolNode: ['Knoten', 'Node'],
   toolNodeTip: ['Knoten setzen: Klick ins Raster (2)', 'Place nodes: click on the grid (2)'],
@@ -185,7 +185,7 @@ export const UI_TEXTS = {
   readOffTip: ['Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙', 'Values as read off the drawing: whole kN with ≙'],
   colorBy: ['Farben', 'Colours'],
   colorByForce: ['Zug/Druck', 'Tension/compression'],
-  colorByBar: ['je Stab (wie Kräfteplan)', 'per bar (like the force diagram)'],
+  colorByBar: ['je Stab (wie Cremonaplan)', 'per bar (as in the Cremona diagram)'],
   tableLayout: ['Darstellung der Tabelle', 'Table layout'],
   tableColumns: ['Spalten', 'Columns'],
   tableColumnsTip: ['Tabelle mit den Spalten Stab | Druck | Zug, je Stab eine Zeile', 'Table with the columns bar | compression | tension, one row per bar'],
@@ -199,7 +199,7 @@ export const UI_TEXTS = {
   dimRest: ['Rest abblenden', 'Fade the rest'],
   dimRestTip: ['Nicht gewählte Elemente treten zurück, solange etwas ausgewählt ist', 'Unselected elements fade while something is selected'],
   style: ['Stil', 'Style'],
-  styleTip: ['Zeichenstil der Skizzen: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für Kräfteplan, Druck und Bild)', 'Drawing style of the sketches: simple, hatched, textbook, sepia or ink (also applies to the force diagram, print and image)'],
+  styleTip: ['Zeichenstil der Skizzen: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für Krafteck, Cremonaplan, Ausdruck und Bild)', 'Drawing style of the sketches: simple, hatched, textbook, sepia or ink (also applies to the force polygon, Cremona diagram, printout and image)'],
   styleGroup: ['Stil der Skizze', 'Sketch style'],
   styleSimple: ['Einfach', 'Simple'],
   styleSimpleHint: ['farbige Stäbe, Wertschilder', 'coloured bars, value tags'],
@@ -234,12 +234,12 @@ export const UI_TEXTS = {
   polygonModeCremona: ['Cremonaplan', 'Cremona diagram'],
   polygonNode: ['Knoten', 'Node'],
   polygonNodeHighlight: ['Hervorheben: Knoten', 'Highlight: node'],
-  polygonSense: ['Umlaufsinn', 'Direction'],
+  polygonSense: ['Umlaufsinn', 'Sense of rotation'],
   senseCw: ['im Uhrzeigersinn ↻', 'clockwise ↻'],
   senseCcw: ['gegen den Uhrzeigersinn ↺', 'anticlockwise ↺'],
   variantOpen: ['Andere Reihenfolge …', 'Other order …'],
   variantOpenTip: ['Die Kräfte in anderer Reihenfolge aneinanderreihen: Figuren ohne Überschneidung, die offensten zuerst', 'Chain the forces in another order: figures without overlaps, the most open first'],
-  variantHelp: ['Die Kräfte am Knoten heben sich auf, darum schliesst das Krafteck in jeder Reihenfolge. Hier stehen Reihenfolgen, bei denen sich nichts überschneidet, die offensten zuerst. Ein Klick übernimmt die Figur.', 'The forces at the node cancel out, so the force polygon closes in any order. Here are orders in which nothing overlaps, the most open first. A click takes over the figure.'],
+  variantHelp: ['Die Kräfte am Knoten heben sich auf, darum schliesst das Krafteck in jeder Reihenfolge. Hier stehen Reihenfolgen, bei denen sich nichts überschneidet, die offensten zuerst. Ein Klick übernimmt die Figur.', 'The forces at the node cancel out, so the force polygon closes in any order. Here are orders in which nothing overlaps, the most open first. Click a figure to use it.'],
   variantClose: ['Schliessen', 'Close'],
   ritterTitle: ['Ritterschnitt', 'Method of sections (Ritter)'],
   ritterHelp: ['Werkzeug „Schnitt“ wählen, dann 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.', 'Choose the “Section” tool, then click 2 or 3 bars or drag a line across the truss. The section splits the truss into two parts; for each part ΣH = 0, ΣV = 0 and ΣM = 0 hold.'],
@@ -259,7 +259,7 @@ export const UI_TEXTS = {
   selfCheckClear: ['Leeren', 'Clear'],
   footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Lernhilfe ohne Gewähr.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
-  footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
+  footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: recalculates the core, the examples and the interface'],
   footerKatex: ['Formeln mit', 'Formulas with'],
   footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
   footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
@@ -346,6 +346,13 @@ export function parseAlpha(text) {
   }
   const value = parseNumber(t, FIELD_UNITS.alpha);
   return value === null ? null : value;
+}
+
+// α-Feld der Lastentabelle: Grad von 0 bis 90 oder Steigung; leer, ungültig oder ausserhalb → NaN. Werte wie −30 oder
+// 120 werden nicht still in einen anderen Quadranten umgedeutet (RE-2), die Richtung wählt der Pfeil.
+export function alphaInput(text) {
+  const alpha = parseAlpha(text);
+  return Number.isFinite(alpha) && alpha >= 0 && alpha <= 90 ? alpha : NaN;
 }
 
 // Ein negativer Betrag dreht den Pfeil: als Betrag mit umgekehrter Richtung speichern (wie StatiCulator Web)
@@ -442,7 +449,7 @@ export function parseModelFile(text) {
 
 export function fileBaseName(title) {
   const base = String(title || '').trim().replace(/[^\wäöüÄÖÜéèàç.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
-  return base || 'fachwerk';
+  return base || L('fachwerk', 'truss');
 }
 
 // ---------------------------------------------------------------- Rückgängig / Wiederholen
@@ -598,10 +605,13 @@ export function sortedBars(model) {
   return list.sort((p, q) => rank(p) - rank(q) || (p.g && q.g ? p.g.index - q.g.index || p.g.prime - q.g.prime : 0) || p.i - q.i);
 }
 
-// Ein Wert, der auf die eingestellten Dezimalen 0 ergibt, heisst ebenfalls Nullstab (Desktop-Fix L5)
+// Ein Wert, der auf die eingestellten Dezimalen 0 ergibt (Anzeige „0.00“ ohne Pfeil bei Lagerkräften)
 export function isZeroShown(value, decimals) {
   return Number.isFinite(value) && Math.abs(value) < 0.5 * Math.pow(10, -decimals);
 }
+// Nullstab nur bei echter 0 (RE-1, Entscheid 14.12.2026; ersetzt Desktop-Fix L5): Der Rechenkern setzt Werte unter
+// 1e−12 · Kraftmassstab genau auf 0. Eine Kraft, die nur gerundet 0 ergibt, steht als 0 in der Zug- bzw. Druckspalte.
+export const isZeroBar = (value) => value === 0;
 
 // Tabelle „Stab | Druck [kN] | Zug [kN] | Länge [m]“ wie im Kursskript, dazu die Lagerkräfte
 // Kräfte mit Tausendertrennung (grouped: schmales Leerzeichen ab 1 000, echtes Minus; FW2-20 wie BS2-16)
@@ -620,8 +630,8 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
       const names = g.items.map((e) => `<th scope="col" data-ref="A:${e.bar.id}">${swatch(e.i)}${htmlBarName(barLabel(model, e.bar.id))}</th>`).join('');
       const values = g.items.map((e) => {
         const N = ok ? result.N[e.i] : NaN;
-        const cls = !ok || !Number.isFinite(N) ? 'fw-none' : isZeroShown(N, decimals) ? 'fw-zero' : N < 0 ? 'fw-c' : 'fw-t';
-        const text = !ok || !Number.isFinite(N) ? '–' : isZeroShown(N, decimals) ? '0' : grouped(N, decimals);
+        const cls = !ok || !Number.isFinite(N) ? 'fw-none' : isZeroBar(N) ? 'fw-zero' : N < 0 ? 'fw-c' : 'fw-t';
+        const text = !ok || !Number.isFinite(N) ? '–' : isZeroBar(N) ? '0' : isZeroShown(N, decimals) ? `${N < 0 ? '−' : ''}${fixed(0, decimals)}` : grouped(N, decimals);
         return `<td class="num ${cls}" data-ref="A:${e.bar.id}">${text}</td>`;
       }).join('');
       return `<div class="fw-table-wrap"><table class="fw-forces-table fw-rows"><caption>${escapeHtml(groupName[g.key])}</caption><tbody>`
@@ -635,10 +645,10 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
       let cells;
       // ohne Lösung: Platzhalter gedämpft, nicht in der Farbe von Druck bzw. Zug (sähe nach einem Wert aus)
       if (!ok || !Number.isFinite(N)) cells = '<td class="num fw-none">–</td><td class="num fw-none">–</td>';
-      else if (isZeroShown(N, decimals)) cells = `<td class="num fw-zero" colspan="2">0 <span class="fw-zero-note">(${escapeHtml(L('Nullstab', 'zero-force bar'))})</span></td>`;
+      else if (isZeroBar(N)) cells = `<td class="num fw-zero" colspan="2">0 <span class="fw-zero-note">(${escapeHtml(L('Nullstab', 'zero-force bar'))})</span></td>`;
       else if (N < 0) cells = `<td class="num fw-c">${grouped(-N, decimals)}</td><td class="num fw-t"></td>`;
       else cells = `<td class="num fw-c"></td><td class="num fw-t">${grouped(N, decimals)}</td>`;
-      return `<tr data-ref="A:${bar.id}"><th scope="row">${swatch(i)}<span class="fw-bar-name">${htmlBarName(barLabel(model, bar.id))}</span> <span class="fw-ends">${escapeHtml(ends)}</span></th>${cells}<td class="num fw-len">${g && Number.isFinite(g.L) ? fixed(g.L, Math.max(2, Math.min(3, decimals))) : '–'}</td></tr>`;
+      return `<tr data-ref="A:${bar.id}"><th scope="row">${swatch(i)}<span class="fw-bar-name">${htmlBarName(barLabel(model, bar.id))}</span> <span class="fw-ends">${escapeHtml(ends)}</span></th>${cells}<td class="num fw-len">${g && Number.isFinite(g.L) ? grouped(g.L, Math.max(2, Math.min(3, decimals))) : '–'}</td></tr>`;
     });
     const head = `<thead><tr><th scope="col">${escapeHtml(L('Stab', 'Bar'))}</th><th scope="col" class="num fw-c">${escapeHtml(L('Druck', 'Compression'))} [kN]</th><th scope="col" class="num fw-t">${escapeHtml(L('Zug', 'Tension'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('Länge', 'Length'))} [m]</th></tr></thead>`;
     html = `<div class="fw-table-wrap"><table class="fw-forces-table">${head}<tbody>${rows.join('')}</tbody></table></div>`;
@@ -654,10 +664,10 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
     const kindName = (s) => (s.kind === 'fest' ? L('Festlager', 'pinned') : L('Loslager', 'roller'));
     const supportRows = model.supports.map((s, i) => {
       const r = ok ? result.reactions[i] : null;
-      return `<tr data-ref="S:${i}"><th scope="row"><span class="fw-bar-name">${escapeHtml(letters[i])}</span> <span class="fw-ends">${escapeHtml(L('Knoten', 'node'))} ${escapeHtml(nodeName(model, s.node, roman))} · ${escapeHtml(kindName(s))}</span></th>`
+      return `<tr data-ref="S:${i}"><th scope="row"><span class="fw-bar-name">${escapeHtml(letters[i])}</span> <span class="fw-ends">${escapeHtml(L('Knoten', 'node'))}\u00a0${escapeHtml(nodeName(model, s.node, roman))}\u00a0· ${escapeHtml(kindName(s))}</span></th>`
         + `${cell(r && r.rx, reactsX(s), '→', '←')}${cell(r && r.rz, reactsZ(s), '↑', '↓')}</tr>`;
     });
-    html += `<div class="fw-table-wrap"><table class="fw-forces-table fw-reactions"><thead><tr><th scope="col">${escapeHtml(L('Lager', 'Support'))}</th><th scope="col" class="num">${escapeHtml(L('horizontal', 'horizontal'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('vertikal', 'vertical'))} [kN]</th></tr></thead><tbody>${supportRows.join('')}</tbody></table></div>`;
+    html += `<div class="fw-table-wrap"><table class="fw-forces-table fw-reactions"><thead><tr><th scope="col">${escapeHtml(L('Lager', 'Support'))}</th><th scope="col" class="num">${escapeHtml(L('Waagrecht', 'Horizontal'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('Senkrecht', 'Vertical'))} [kN]</th></tr></thead><tbody>${supportRows.join('')}</tbody></table></div>`;
     html += `<p class="fw-note">${escapeHtml(L('Lagerkräfte als Betrag mit Pfeil in Wirkrichtung auf das Fachwerk. Stabkräfte: Druck drückt auf den Knoten, Zug zieht am Knoten.', 'Support reactions as magnitude with an arrow in the direction acting on the truss. Bar forces: compression pushes on the node, tension pulls on the node.'))}</p>`;
   }
   return html;
@@ -705,7 +715,7 @@ export function ritterHtml(model, result, cut, { decimals = 2, roman = false } =
       parts.push(`${sgn(c, !parts.length)} ${Math.abs(Math.abs(c) - 1) < 1e-12 ? '' : `${fixed(Math.abs(c), 4)}\\cdot `}${S}`);
       body = `\\Sigma ${axis} = 0:\\quad ${parts.join(' ')} = 0`;
     }
-    const kind = isZeroShown(value, d) ? L('Nullstab', 'zero-force bar') : value > 0 ? L('Zug', 'tension') : L('Druck', 'compression');
+    const kind = isZeroBar(value) ? L('Nullstab', 'zero-force bar') : value > 0 ? L('Zug', 'tension') : L('Druck', 'compression');
     const shown = isZeroShown(value, d) ? fixed(0, d) : fixed(value, d);
     // Zahlen ab 1 000 mit Tausendertrennung „\,“ wie im Lösungsweg (model.js groupTex)
     out.push(step(k + 1, escapeHtml(head), '', eq(groupTex(body)) + res(groupTex(`${S} = ${underlined(`${shown}${unit('kN')}`)}\\quad\\text{(${kind})}`))));
@@ -759,17 +769,18 @@ export function resultTexts(model, result, { roman = true, decimals = 2 } = {}) 
   if (result.ok && maxLoad > 0 && maxLoad < Math.pow(10, -d)) {
     const step = fixed(Math.pow(10, -d), d);
     hints.push(d < 4
-      ? L(`Alle Lasten sind kleiner als ${step} kN: Mit ${d} Dezimalstellen runden die Kräfte auf 0, Stäbe erscheinen als Nullstab. Unter „Darstellung und Rechnung“ mehr Dezimalstellen wählen.`,
-        `All loads are smaller than ${step} kN: with ${d} decimals the forces round to 0 and bars show as zero-force bars. Choose more decimals under “Display and calculation”.`)
-      : L(`Alle Lasten sind kleiner als ${step} kN: Auch mit ${d} Dezimalstellen runden die Kräfte auf 0, Stäbe erscheinen als Nullstab.`,
-        `All loads are smaller than ${step} kN: even with ${d} decimals the forces round to 0 and bars show as zero-force bars.`));
+      ? L(`Alle Lasten sind kleiner als ${step} kN: Mit ${d} Dezimalstellen runden die Kräfte auf 0 (Zug und Druck stehen trotzdem in ihrer Spalte). Unter „Darstellung und Rechnung“ mehr Dezimalstellen wählen.`,
+        `All loads are smaller than ${step} kN: with ${d} decimals the forces round to 0 (tension and compression still appear in their columns). Choose more decimals under “Display and calculation”.`)
+      : L(`Alle Lasten sind kleiner als ${step} kN: Auch mit ${d} Dezimalstellen runden die Kräfte auf 0 (Zug und Druck stehen trotzdem in ihrer Spalte).`,
+        `All loads are smaller than ${step} kN: even with ${d} decimals the forces round to 0 (tension and compression still appear in their columns).`));
   }
   if (result.status === 'unstable' && result.mechanism && result.mechanism.nodes.length) {
     const moving = names(result.mechanism.nodes, (id) => nodeName(model, id, roman)).join(', ');
     // bewegt sich das ganze Fachwerk als starrer Körper (Drehung um einen Punkt oder Verschiebung), ist es in sich
     // starr und nur die Lagerung verschieblich
     if (r >= 3 && result.mechanism.modes.length === 1 && rigidMode(model, result.mechanism.modes[0])) {
-      warnings.unshift(L('Das Fachwerk ist in sich starr, aber die Lagerung hält es nicht: Die Wirkungslinien der Lagerkräfte schneiden sich in einem Punkt oder sind parallel – das Fachwerk kann sich als Ganzes drehen oder verschieben. Ein Lager versetzen oder anders ausrichten.',
+      // steht schon als Fehler „Die Lager halten das Fachwerk nicht …“ oben (mit Abhilfe): kein zweiter Kasten (TX-19)
+      if (!(result.errors || []).some((e) => e && e.code === 'supportsMechanism')) warnings.unshift(L('Das Fachwerk ist in sich starr, aber die Lagerung hält es nicht: Die Wirkungslinien der Lagerkräfte schneiden sich in einem Punkt oder sind parallel – das Fachwerk kann sich als Ganzes drehen oder verschieben. Ein Lager versetzen oder anders ausrichten.',
         'The truss itself is rigid, but the supports do not hold it: the lines of action of the support reactions meet in one point or are parallel – the truss can rotate or shift as a whole. Move a support or turn it.'));
     } else {
       warnings.unshift(L(`Bewegliche Knoten: ${moving} – in der Skizze markiert. Ein Stab oder eine Lagerkomponente fehlt dort, oder Stäbe liegen auf einer Geraden.`,
@@ -777,14 +788,19 @@ export function resultTexts(model, result, { roman = true, decimals = 2 } = {}) 
     }
   }
   if (result.status === 'indeterminate' && result.redundant && result.redundant.bars.length) {
-    warnings.unshift(L(`Überzählig sind Stäbe aus diesem Teil: ${names(result.redundant.bars, (id) => barLabel(model, id)).join(', ')}. Einen davon entfernen (oder ein Lager lösen), dann ist das Fachwerk statisch bestimmt.`,
-      `The redundant bars are among: ${names(result.redundant.bars, (id) => barLabel(model, id)).join(', ')}. Remove one of them (or release a support), then the truss is statically determinate.`));
+    const redundantBars = names(result.redundant.bars, (id) => barLabel(model, id)).join(', ');
+    // TX-6: ein einziger Kandidat in der Einzahl
+    warnings.unshift(result.redundant.bars.length === 1
+      ? L(`Überzählig ist der Stab ${redundantBars}. Ihn entfernen (oder ein Lager lösen), dann ist das Fachwerk statisch bestimmt.`,
+        `Bar ${redundantBars} is redundant. Remove it (or release a support), then the truss is statically determinate.`)
+      : L(`Überzählig sind Stäbe aus diesem Teil: ${redundantBars}. Einen davon entfernen (oder ein Lager lösen), dann ist das Fachwerk statisch bestimmt.`,
+        `The redundant bars are among: ${redundantBars}. Remove one of them (or release a support), then the truss is statically determinate.`));
   }
   const count = `s + r = ${s} + ${r} = ${s + r}, 2·k = ${2 * k}`;
   let status;
   if (result.ok && result.mechanism) {
     // unbelasteter Mechanismus (Kurs Kap. 4: Lager B mit nur einem senkrechten Stab, Bx = 0): lösbar, aber beweglich
-    status = { ok: false, warn: true, text: L(`Im Gleichgewicht, aber beweglich: ${count}`, `In equilibrium, but movable: ${count}`) };
+    status = { ok: false, warn: true, text: L(`Beweglich, aber im Gleichgewicht: ${count}`, `Movable, but in equilibrium: ${count}`) };
   } else if (result.ok) {
     status = { ok: true, text: L(`Statisch bestimmt und stabil: s + r = ${s} + ${r} = ${s + r} = 2·k = ${2 * k}`, `Statically determinate and stable: s + r = ${s} + ${r} = ${s + r} = 2·k = ${2 * k}`) };
   } else if (result.status === 'empty' || result.status === 'noSupport') {
@@ -834,10 +850,10 @@ export function issueEntries(model, { roman = true } = {}) {
     if (issue.code === 'nodeSame') params.otherName = nodeName(model, params.other, roman);
     if (issue.code === 'barDouble' || issue.code === 'nodeOnBar') params.otherName = barLabel(model, params.other);
     const text = messageText({ code: issue.code, params });
-    if (issue.kind === 'node') out.push(entry('node', `P:${issue.id}`, issue.code === 'nodeRange' ? params.field || 'x' : 'x', nodeName(model, issue.id, roman), text));
+    if (issue.kind === 'node') out.push(entry('node', `P:${issue.id}`, issue.code === 'nodeRange' || issue.code === 'nodeCoord' ? params.field || 'x' : 'x', nodeName(model, issue.id, roman), text));
     else if (issue.kind === 'bar') out.push(entry('bar', `A:${issue.id}`, issue.code === 'barSelf' ? 'b' : 'a', barLabel(model, issue.id), text));
     else if (issue.kind === 'support') out.push(entry('support', `S:${issue.id}`, 'node', letters[issue.id] || '?', text));
-    else if (issue.kind === 'load') out.push(entry('load', `L:${issue.id}`, issue.code === 'loadValue' || issue.code === 'loadRange' ? 'F' : 'node', loadLabel(model, issue.id), text));
+    else if (issue.kind === 'load') out.push(entry('load', `L:${issue.id}`, issue.code === 'loadAngle' ? 'alpha' : issue.code === 'loadValue' || issue.code === 'loadRange' ? 'F' : 'node', loadLabel(model, issue.id), text));
   }
   // Hinweise (orange): Knoten ohne Stab, Last 0
   const used = new Set();
@@ -920,9 +936,11 @@ const undoStack = new HistoryStack();
 let historyKey = null;
 let editor = null;
 let printing = false;
-const PRINT_WIDTH = 700;
+export const PRINT_WIDTH = 700;
 const PRINT_POLYGON_H = 300;
-const PRINT_CREMONA_H = 380;
+export const PRINT_CREMONA_H = 380;
+// ganze Zeichnung (Lageplan + Cremonaplan) im Druck: A4 hoch mit 14 mm Rand sind 1017 px, abzüglich Kartentitel
+export const PRINT_CREMONA_TOTAL = 930;
 
 function setHtml(element, html) {
   if (!element || element.__html === html) return;
@@ -1127,10 +1145,25 @@ function initialModel() {
 
 const num = (value) => `<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${escapeHtml(Number.isFinite(value) ? plain(value) : '')}"`;
 
-function nodeOptions(selected) {
-  const options = state.model.nodes.map((n) => `<option value="${n.id}"${n.id === selected ? ' selected' : ''}>${escapeHtml(nodeName(state.model, n.id, state.view.roman))}</option>`);
-  if (!state.model.nodes.some((n) => n.id === selected)) options.unshift(`<option value="" selected>?</option>`);
+// Grosse Fachwerke (LE-1): Jede Knotenauswahl mit allen Knoten machte 71 % der Seite aus (200 Knoten: rund 180 000
+// <option>, Öffnen 9 s, am Handy 54 s). Ab LAZY_NODES Knoten steht darum zuerst nur die gewählte Option drin; die
+// übrigen kommen beim ersten Antippen, Klicken oder Fokus dazu (fillNodeOptions), bevor sich die Liste öffnet.
+export const LAZY_NODES = 30;
+const NODE_SELECTS = 'select[data-field="node"], select[data-field="a"], select[data-field="b"]';
+export function nodeOptions(selected, all, model = state.model) {
+  const nodes = (all ?? model.nodes.length <= LAZY_NODES) ? model.nodes : model.nodes.filter((n) => n.id === selected);
+  const roman = !!(state.view && state.view.roman);
+  const options = nodes.map((n) => `<option value="${n.id}"${n.id === selected ? ' selected' : ''}>${escapeHtml(nodeName(model, n.id, roman))}</option>`);
+  if (!model.nodes.some((n) => n.id === selected)) options.unshift(`<option value="" selected>?</option>`);
   return options.join('');
+}
+
+export function fillNodeOptions(select) {
+  if (!select || !select.matches || !select.matches(NODE_SELECTS) || select.dataset.full) return;
+  select.dataset.full = '1';
+  if (state.model.nodes.length <= LAZY_NODES) return;
+  const value = select.value === '' ? null : Number(select.value);
+  select.innerHTML = nodeOptions(value, true);
 }
 
 function emptyRow(text) {
@@ -1161,7 +1194,7 @@ function renderNodeTable() {
 
 function barLengthText(bar) {
   const g = barGeometry(state.model, bar);
-  return g && Number.isFinite(g.L) ? `${fixed(g.L, 2)} m` : '–';
+  return g && Number.isFinite(g.L) ? `${grouped(g.L, 2)} m` : '–';
 }
 
 function renderBarTable() {
@@ -1409,12 +1442,12 @@ function setField(target) {
     // Quadrant aus der Auswahlliste der Hauptzeile (beim Tippen von 0 oder 90 bleibt er so erhalten)
     const main = document.querySelector(`#loadTable tr[data-index][data-ref="${row.dataset.ref}"] select[data-field="dir"]`);
     const dir = main && isOblique(main.value) ? main.value : directionOf(item.angle);
-    const alpha = parseAlpha(target.value);
+    const alpha = alphaInput(target.value);
     const valid = Number.isFinite(alpha);
     target.classList.toggle('invalid', !valid);
     item.angle = valid ? angleFrom(dir, alpha) : NaN;
     // eingegebene Steigung merken, damit sie als Steigung stehen bleibt
-    if (valid && target.value.includes(':')) state.slopes.set(item.id, target.value.replace(/s+/g, ''));
+    if (valid && target.value.includes(':')) state.slopes.set(item.id, target.value.replace(/\s+/g, ''));
     else state.slopes.delete(item.id);
     return null;
   }
@@ -1482,7 +1515,11 @@ function figureWidth() {
   const box = $('figure');
   const style = getComputedStyle(box);
   const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-  return Math.round(Math.min(1600, Math.max(320, inner || 900)));
+  // Breite des Kastens, am Handy mit Schrift-Zoom in sichtbaren px bis 320 (375 px bei 150 %: Kasten 197 CSS-px, gezeichnet
+  // 295). Früher galten mindestens 320: bei 320 px Fensterbreite oder mit Zoom wurde die Skizze verkleinert und die
+  // Schrift kleiner statt grösser (ZE-3).
+  const shown = inner || 900;
+  return Math.round(Math.min(1600, Math.max(240, shown, Math.min(320, shown * pageZoom()))));
 }
 
 // Breite der Skizzenkarte geändert: alles neu (Skizze und Krafteck richten sich nach der Breite). Nicht beim Zeichnen
@@ -1571,7 +1608,9 @@ function drawingLock() {
   const v = f.visible;
   const inside = v && state.model.nodes.every((n) => !Number.isFinite(n.x) || !Number.isFinite(n.z)
     || (n.x >= v.x0 && n.x <= v.x1 && n.z >= v.z0 && n.z <= v.z1));
-  if (!inside || f.width !== figureWidth()) {
+  // (figure.js zeichnet unter 320 px notfalls mit 320 und verkleinert, siehe drawFigure)
+  const w = figureWidth();
+  if (!inside || (f.width !== w && !(w < 320 && f.width === 320))) {
     state.drawFrame = null;
     return null;
   }
@@ -1676,10 +1715,22 @@ let viewStoreTimer = 0;
 
 let pending = 0;
 let pendingFull = false;
+// LE-3: Vor dem ersten Durchlauf (init wartet auf die Module) rechnet und zeichnet niemand – sonst lief update() beim
+// Start dreimal, zweimal mit Platzhaltern (Zoom-Zuhörer aus initZoom, init, loadModules)
+let started = false;
+// erster Durchlauf: was bis dahin angefordert wurde, ist damit erledigt (sonst bliebe pendingFull stehen und der
+// Lösungsweg wartete endlos darauf – Link-Modell geöffnet, bevor die Module da waren)
+function startRendering() {
+  started = true;
+  cancelAnimationFrame(pending);
+  pendingFull = false;
+  update();
+}
 function queueRender(full) {
   if (full) pendingFull = true;
   cancelAnimationFrame(pending);
   pending = requestAnimationFrame(() => {
+    if (!started) return;
     const doFull = pendingFull || !state.last;
     pendingFull = false;
     if (doFull) update();
@@ -1705,7 +1756,7 @@ function update() {
   refreshDerived();
   renderResultHead();
   renderForces();
-  renderPolygon();
+  schedulePolygon();
   renderRitter();
   scheduleSolution();
   showIssues();
@@ -1768,6 +1819,13 @@ function solutionPlan() {
   return last.plan;
 }
 
+// Zustandssatz für den Kopf: die Zählformel nach dem Doppelpunkt bleibt beim Umbruch am Handy beisammen (UI-1)
+export function statusHtml(text) {
+  const colon = text.indexOf(': ');
+  if (colon < 0 || !/=/.test(text.slice(colon))) return escapeHtml(text);
+  return `${escapeHtml(text.slice(0, colon + 1))} <span class="fw-formula">${escapeHtml(text.slice(colon + 2))}</span>`;
+}
+
 function renderResultHead() {
   const model = state.model;
   const result = state.last.result;
@@ -1786,7 +1844,7 @@ function renderResultHead() {
   const errorText = headErrorText(issues);
   const status = errorText
     ? `<span class="fw-status is-bad sol-error fw-head-error"><button type="button" data-goto="${escapeHtml(`${issues[0].ref}|${issues[0].field}`)}" title="${escapeHtml(errorText)}">${escapeHtml(errorText)}</button></span>`
-    : `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${escapeHtml(st.text)}</span>`;
+    : `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${statusHtml(st.text)}</span>`;
   setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Your truss'))}</strong><span>${escapeHtml(sub)}</span>${status}`);
   // ausführliche Meldungen unter der Skizze; Aufbau-Hinweise neutral, nicht als Fehler. Eingabefehler stehen schon
   // im Kasten oben und bei den Feldern
@@ -1852,8 +1910,58 @@ const errorText = (error, fallback) => (error && error.code ? messageText(error)
 
 // force-figure.js liefert { svg, scale, pxPerKN }; ältere Fassungen einen Text
 const svgOf = (out) => (typeof out === 'string' ? out : (out && out.svg) || '');
+// Höhe einer gezeichneten Figur (Attribut height des äusseren svg)
+export const svgHeight = (out) => {
+  const match = /^\s*<svg\b[^>]*?\sheight="([\d.]+)"/.exec(svgOf(out));
+  return match ? Number(match[1]) : 0;
+};
+
+// Druck: Lageplan, Plan, Legende und Massstab zusammen höchstens eine A4-Seite (ZE-6) – sonst den Plan kleiner zeichnen
+// (grösserer Massstab), statt ihn über zwei Seiten zu schneiden. draw(opts) zeichnet; opts.maxHeight wird verkleinert.
+export function fitHeight(draw, opts, limit, floor = 140) {
+  let out = draw(opts);
+  for (let i = 0; i < 4 && svgHeight(out) > limit && opts.maxHeight > floor; i++) {
+    opts.maxHeight = Math.max(floor, opts.maxHeight - (svgHeight(out) - limit) - 10);
+    out = draw(opts);
+  }
+  return out;
+}
+
+// Krafteck/Cremonaplan bei jeder Eingabe (Entscheid 13.12., LE-5): Ist das Zeichnen teuer (grosse Fachwerke im
+// Cremonaplan, über SOLUTION_QUICK_MS), entsteht es wie der Lösungsweg erst SOLUTION_DELAY ms nach der letzten
+// Eingabe und ist bis dahin blass; jeder andere Anlass (Knotenwahl, Ansicht, Druck) zeichnet sofort.
+let polygonTimer = 0;
+let polygonCost = 0;
+function schedulePolygon() {
+  clearTimeout(polygonTimer);
+  const delay = solutionDelay(polygonCost, printing);
+  if (!delay) {
+    renderPolygon();
+    return;
+  }
+  const box = $('polygonBody');
+  box.classList.add('fw-stale');
+  box.setAttribute('aria-busy', 'true');
+  polygonTimer = setTimeout(() => {
+    if ((editor && editor.busy()) || pendingFull) schedulePolygon();
+    else if (state.last) renderPolygon();
+  }, delay);
+}
 
 function renderPolygon() {
+  clearTimeout(polygonTimer);
+  const started = performance.now();
+  try {
+    renderPolygonNow();
+  } finally {
+    polygonCost = performance.now() - started;
+    const box = $('polygonBody');
+    box.classList.remove('fw-stale');
+    box.removeAttribute('aria-busy');
+  }
+}
+
+function renderPolygonNow() {
   const model = state.model;
   const result = state.last.result;
   const p = state.polygon;
@@ -1927,7 +2035,7 @@ function renderPolygon() {
       // Hinweis unter dem Krafteck (nicht im Druck): andere Reihenfolge gewählt, oder die Figur überschneidet sich
       let hint = '';
       if (choose && !printing && data.variant) {
-        hint = `<p class="fw-variant-hint">${escapeHtml(L('Andere Reihenfolge als im Cremonaplan.', 'Different order from the Cremona diagram.'))} <button type="button" class="small" data-variant-reset>${escapeHtml(L('Zurück zum Umlaufsinn', 'Back to the direction order'))}</button></p>`;
+        hint = `<p class="fw-variant-hint">${escapeHtml(L('Andere Reihenfolge als im Cremonaplan.', 'Different order from the Cremona diagram.'))} <button type="button" class="small" data-variant-reset>${escapeHtml(L('Zurück zur Reihenfolge des Cremonaplans', 'Back to the Cremona order'))}</button></p>`;
       } else if (choose && !printing && data.crossing) {
         hint = `<p class="fw-variant-hint">${escapeHtml(L('Dieses Krafteck überschneidet sich.', 'This force polygon overlaps itself.'))} <button type="button" class="small" data-variant-open>${escapeHtml(L('Andere Reihenfolge …', 'Other order …'))}</button></p>`;
       }
@@ -1938,7 +2046,8 @@ function renderPolygon() {
         setHtml($('polygonBody'), note(errorText(data && data.error, L('Der Cremonaplan liess sich nicht zeichnen.', 'The Cremona diagram could not be drawn.'))));
         return;
       }
-      setHtml($('polygonBody'), svgOf(mods.forceFigure.drawCremona(data, { ...opts, node: nodeId })));
+      const draw = (o) => mods.forceFigure.drawCremona(data, { ...o, node: nodeId });
+      setHtml($('polygonBody'), svgOf(printing ? fitHeight(draw, opts, PRINT_CREMONA_TOTAL) : draw(opts)));
     }
   } catch (error) {
     console.error('Fachwerker: Krafteck/Cremonaplan fehlgeschlagen', error);
@@ -2003,7 +2112,7 @@ function openVariants() {
   if (pressed && pressed.dataset.variant !== '0') pressed.scrollIntoView({ block: 'nearest' });
 }
 
-// index: Bild im Fenster (0 = Umlaufsinn); ohne Fenster (Hinweis „Zurück zum Umlaufsinn“) gilt 0
+// index: Bild im Fenster (0 = Umlaufsinn); ohne Fenster (Hinweis „Zurück zur Reihenfolge des Cremonaplans“) gilt 0
 function chooseVariant(index) {
   if (!polygonShown) return;
   const keys = index > 0 && index < variantChoices.length ? variantChoices[index] : null;
@@ -2482,7 +2591,8 @@ function showIssues() {
   document.querySelectorAll('.inputs [data-field].warn, .inputs [data-field].invalid').forEach((field) => {
     field.classList.remove('warn', 'fw-issue');
     // rot bleibt nur ein Zahlenfeld, das sich nicht lesen lässt (leer oder keine Zahl)
-    const value = field.tagName === 'INPUT' && field.dataset.field !== 'name' ? parseNumber(field.value, FIELD_UNITS[field.dataset.field]) : 0;
+    const value = field.tagName !== 'INPUT' || field.dataset.field === 'name' ? 0
+      : field.dataset.field === 'alpha' ? alphaInput(field.value) : parseNumber(field.value, FIELD_UNITS[field.dataset.field]);
     if (Number.isFinite(value)) field.classList.remove('invalid');
   });
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
@@ -2490,7 +2600,8 @@ function showIssues() {
     const row = document.querySelector(`.inputs tr[data-ref="${issue.ref}"]`);
     if (!row) continue;
     row.classList.add(issue.level === 'error' ? 'has-error' : 'has-warn');
-    const field = row.querySelector(`[data-field="${issue.field}"]`);
+    // das Feld kann in der Unterzeile derselben Last stehen (α)
+    const field = document.querySelector(`.inputs tr[data-ref="${issue.ref}"] [data-field="${issue.field}"]`);
     if (field) field.classList.add(issue.level === 'error' ? 'invalid' : 'warn', 'fw-issue');
   }
   document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
@@ -2774,7 +2885,7 @@ function handleAction(action, button) {
   const before = clone(model);
   switch (action) {
     case 'add-node': {
-      if (model.nodes.length >= LIMITS.nodes) return toast(L('Höchstens 200 Knoten.', 'At most 200 nodes.'));
+      if (model.nodes.length >= LIMITS.nodes) return toast(limitText('nodes'));
       const last = model.nodes[model.nodes.length - 1];
       const [x, z] = freePosition(last && Number.isFinite(last.x) ? roundMm(last.x + Math.max(1, state.view.gridStep * 2)) : 0, last && Number.isFinite(last.z) ? last.z : 0);
       const id = nextId(model.nodes);
@@ -2786,7 +2897,7 @@ function handleAction(action, button) {
     }
     case 'add-bar': {
       if (model.nodes.length < 2) return toast(L('Zuerst zwei Knoten setzen.', 'Place two nodes first.'));
-      if (model.bars.length >= LIMITS.bars) return toast(L('Höchstens 500 Stäbe.', 'At most 500 bars.'));
+      if (model.bars.length >= LIMITS.bars) return toast(limitText('bars'));
       // erstes noch nicht verbundenes Knotenpaar, vom letzten Knoten aus
       const linked = new Set(model.bars.map((b) => `${Math.min(b.a, b.b)}-${Math.max(b.a, b.b)}`));
       let pair = null;
@@ -2821,7 +2932,7 @@ function handleAction(action, button) {
     }
     case 'add-load': {
       if (!model.nodes.length) return toast(L('Zuerst Knoten setzen.', 'Place nodes first.'));
-      if (model.loads.length >= LIMITS.loads) return toast(L('Höchstens 400 Lasten.', 'At most 400 loads.'));
+      if (model.loads.length >= LIMITS.loads) return toast(limitText('loads'));
       const selectedNode = state.selection.find((r) => r.startsWith('P:'));
       const loaded = new Set(model.loads.map((l) => l.node));
       const byTop = [...model.nodes].sort((p, q) => q.z - p.z || p.x - q.x);
@@ -2845,11 +2956,23 @@ function handleAction(action, button) {
     }
     case 'remove': {
       if (!ref) return;
+      // UI-15: Mit der Tastatur gelöscht, verlor der Fokus sich auf <body>. Er geht aufs Kreuz der Zeile, die jetzt an
+      // dieser Stelle steht (sonst der vorigen), in einer leeren Tabelle auf deren „+“-Knopf.
+      const table = row && row.closest('table[id]');
+      const hadFocus = document.activeElement === button;
+      const removable = (t) => [...t.querySelectorAll('button[data-action="remove"]')];
+      const at = table ? removable(table).indexOf(button) : -1;
       const removed = deleteRefs(model, [ref]);
       clearSelection();
       cutBarsValid();
       markChanged(null);
       renderInputs();
+      if (hadFocus && table) {
+        const fresh = document.getElementById(table.id);
+        const crosses = fresh ? removable(fresh) : [];
+        const target = crosses.length ? crosses[Math.min(at, crosses.length - 1)] : document.querySelector(`[data-action="add-${{ nodeTable: 'node', barTable: 'bar', supportTable: 'support', loadTable: 'load' }[table.id]}"]`);
+        if (target) target.focus();
+      }
       if (ref.startsWith('P:') && removed.bars + removed.supports + removed.loads > 0) {
         toast(L(`Knoten gelöscht, mit ${plural(removed.bars, 'Stab', 'Stäben')}, ${plural(removed.supports, 'Lager', 'Lagern')} und ${plural(removed.loads, 'Last', 'Lasten')} – ↶ holt alles zurück.`, `Node deleted, with ${plural(removed.bars, 'bar', 'bars')}, ${plural(removed.supports, 'support', 'supports')} and ${plural(removed.loads, 'load', 'loads')} – ↶ brings everything back.`), 4000);
       }
@@ -3085,7 +3208,7 @@ function rememberCurrent() {
 function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
-  $('recentSelect').innerHTML = `<option value="">${escapeHtml(L('Verlauf …', 'History …'))}</option>`
+  $('recentSelect').innerHTML = `<option value="">${escapeHtml(L('Zuletzt …', 'Recent …'))}</option>`
     + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title || `${L('ohne Titel', 'untitled')} · ${countsText(sanitizeModel(entry.model) || emptyModel())}`)} · ${escapeHtml(agoText(entry.at))}</option>`).join('');
   $('recentSelect').value = '';
 }
@@ -3641,7 +3764,11 @@ function init() {
   initHeader();
   initModeSwitch($('solMode'), () => {
     storeModel();
-    scheduleUpdate();
+    // LE-2: Die Stufe betrifft nur Lösungsweg und Ritterschnitt – Skizze, Kräfteplan und Rechnung bleiben
+    if (state.last) {
+      renderRitter();
+      scheduleSolution();
+    } else scheduleUpdate();
   });
   // Stufe „Erklärt“: Formelzeichen im Lösungsweg und in den „Warum?“-Texten erklären sich beim Überfahren und Antippen
   initTermTips({ terms: FACHWERK_TERMS });
@@ -3705,7 +3832,9 @@ function init() {
   renderToolOptions();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen
   memoizeKatex();
-  update();
+  // LE-3: erst rechnen, wenn die Module da sind (per modulepreload meist sofort). Dauert das länger als 300 ms,
+  // erscheint vorher das Ergebnis mit Platzhaltern
+  const early = setTimeout(startRendering, 300);
   if (!window.katex) {
     window.addEventListener('load', () => {
       memoizeKatex();
@@ -3714,8 +3843,9 @@ function init() {
   }
   // Module der anderen Beteiligten nachladen und neu zeichnen
   loadModules().then(() => {
+    clearTimeout(early);
     $('figure').__html = null;
-    update();
+    startRendering();
   });
 
   const inputs = $('inputs');
@@ -3739,6 +3869,9 @@ function init() {
       scheduleUpdate();
     }
   });
+  // LE-1: Knotenauswahl erst beim ersten Gebrauch mit allen Knoten füllen (vor dem Öffnen der Liste)
+  const fillOnUse = (event) => fillNodeOptions(event.target && event.target.closest ? event.target.closest('select') : null);
+  for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focusin', 'keydown']) inputs.addEventListener(type, fillOnUse, { capture: true, passive: true });
   inputs.addEventListener('change', (event) => {
     const target = event.target;
     const row = target.closest && target.closest('tr[data-ref]');

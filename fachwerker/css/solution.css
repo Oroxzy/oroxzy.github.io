@@ -31,6 +31,16 @@
    980 px eine Tippfläche des summary mit negativem Rand) ---------- */
 :is(#solution, #ritterBody) .sol-details { overflow-y: hidden; }
 :is(#solution, #ritterBody) .sol-details:not([open]) { overflow: visible; }
+/* Rollschatten (Abnahme Runde 2, mit OK): rollt die Gliedertabelle am Handy seitlich, zeigt ein Verlauf am rechten Rand,
+   dass es weitergeht; am Ende der Tabelle deckt ihn der mitlaufende Kartengrund ab (local). Ohne Überlauf liegt die
+   Abdeckung schon am Rand. */
+@media screen {
+  :is(#solution, #ritterBody) .sol-details[open] {
+    background:
+      linear-gradient(to left, var(--card) 50%, transparent) right / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--fw-roll-shadow), transparent) right / 12px 100% no-repeat scroll;
+  }
+}
 
 /* ---------- Zusammenfassung „Stab | Druck | Zug“: Kopf oben bündig neben der hohen Tabelle ---------- */
 .sol-step.fw-sol-top { align-items: start; }
@@ -59,3 +69,6 @@
   html[data-theme="dark"] .fw-sol-summary .fw-sol-c { color: #ff6a61; }
   html[data-theme="dark"] .fw-sol-summary .fw-sol-t { color: #6bbcc8; }
 }
+
+/* UI-17: Zählregel bei labil/unbestimmt nicht grün (grün heisst sonst „stimmt“); das ✕ bzw. ! behält seine Farbe */
+.sol-res.fw-res-open { color: var(--text); }

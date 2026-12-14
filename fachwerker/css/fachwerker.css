@@ -13,6 +13,7 @@
   --fw-sel: #2563eb;
   --fw-sel-soft: #e6efff;
   --fw-sel-hover: #f3f7ff;
+  --fw-roll-shadow: rgb(15 23 42 / 0.16); /* Rollschatten rollender Tabellen am Handy */
 }
 
 /* ---------- Kopfzeile ---------- */
@@ -103,9 +104,11 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .task-title .fw-status.fw-head-error { padding: 2px 8px; border-radius: 6px; border-color: #f3b4b4; font-weight: 600; }
 .fw-head-error button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .fw-head-error button:hover { text-decoration: underline; }
-/* am Handy stehen die Eingaben über dem Kopf: der Satz darf umbrechen, die Felder springen dabei nicht */
+/* am Handy stehen die Eingaben über dem Kopf: Titel, Anzahl, Urteil und Fehlersatz dürfen umbrechen (sonst endete das
+   Urteil am Handy immer mit „…“, UI-1), die Felder springen dabei nicht */
 @container app (max-width: 640px) {
-  .result-head .task-title > .fw-head-error, .fw-head-error button { white-space: normal; }
+  .result-head .task-title > *, .fw-head-error button { white-space: normal; }
+  .fw-status .fw-formula { display: inline-block; }
 }
 .task-title .fw-status.is-ok { color: var(--green, #15803d); }
 .task-title .fw-status.is-warn { color: #b45309; }
@@ -115,7 +118,8 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-fig-note { margin: 4px 2px 0; font-size: 12px; color: var(--muted); }
 #figureCard .drag-help { margin: 8px 0 0; }
 /* Bedienhinweise (X-21): drei kurze Listen nebeneinander, schmal untereinander */
-.fw-help { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 18px; }
+/* Spalten höchstens so breit wie die Karte (sonst lief der Text am Handy mit grosser Schrift über den Rand, UI-7) */
+.fw-help { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 4px 18px; }
 .fw-help h4 { margin: 4px 0 2px; font-size: 12.5px; color: var(--text); }
 .fw-help ul { margin: 0; padding-left: 18px; }
 .fw-help li { margin: 1px 0; }
@@ -294,7 +298,26 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* Tippflächen ab 40 px: Löschkreuze, ↶ ↷, Zoom der Skizze, „Eigene Lösung prüfen“, Schritte des Lösungswegs */
 @container app (max-width: 980px) {
   table.grid button.icon { min-width: var(--ctl-h-touch); }
+  /* Häkchen in „Darstellung und Rechnung“ so hoch wie die übrigen Tippflächen (UI-2) */
+  .fw-options label.check { display: inline-flex; align-items: center; min-height: var(--ctl-h-touch); }
   table.grid td.tools { width: var(--ctl-h-touch); }
+  /* Abnahme: Rollt eine Eingabetabelle seitlich (320 px, grosse Schrift), bleibt das Löschkreuz am rechten Rand
+     sichtbar; der Rest der Zeile rollt darunter durch. Hintergrund deckend, markierte Zeilen behalten ihre Farbe. */
+  .inputs table.grid td.tools { position: sticky; right: 0; z-index: 1; background: var(--card); }
+  .inputs table.grid tr.row-hover td.tools { background: var(--fw-sel-hover); }
+  .inputs table.grid tr.row-sel td.tools { background: var(--fw-sel-soft); }
+  /* Rollschatten (Abnahme Runde 2, mit OK): Verlauf links vom festen Kreuz, solange die Zeile nach rechts weiterrollt.
+     Zellen zusammengelegter Tabellen zeichnen keinen box-shadow, darum ein Pseudo-Element; die Deckkraft folgt dem
+     Rollen (ohne Überlauf ist die Zeitleiste inaktiv und der Verlauf bleibt unsichtbar). */
+  .inputs table.grid td.tools::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: -10px; width: 10px; pointer-events: none;
+    background: linear-gradient(to left, var(--fw-roll-shadow), transparent); opacity: 0;
+    animation: fw-roll-edge linear both; animation-duration: auto; animation-timeline: scroll(nearest inline);
+  }
+  /* Abnahme: Hinweis „Steigung Δx:Δz ≙ α …“ bricht in der sichtbaren Breite um statt am Rand abgeschnitten zu
+     werden (100cqi = sichtbare Tabellenbreite, abzüglich der Namensspalte) */
+  .inputs table.grid { container-type: inline-size; }
+  #loadTable .fw-alpha-row { max-width: calc(100cqi - 80px); }
   .history-buttons button, .fw-zoom button, .fw-zoom button:first-child, .fw-zoom button:last-child { min-width: var(--ctl-h-touch); }
   .self-check > summary { display: list-item; padding-top: 11px; padding-bottom: 11px; }
   .sol-step.sol-acc:not(.sol-flat) > h3 { min-height: var(--ctl-h-touch); }
@@ -339,6 +362,10 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   #supportTable td.fw-node select { min-width: 42px; }
   .fw-seg .fw-ico { display: none; }
   .fw-forces-table th, .fw-forces-table td { padding: 5px 6px; }
+  /* Köpfe und Lagernamen dürfen umbrechen: mit grosser Schrift oder bei 320 px lagen die Lagerkräfte sonst ganz
+     ausserhalb der Karte (UI-8); „Knoten 1 · Festlager“ steht dann unter dem Buchstaben */
+  .fw-forces-table thead th, .fw-forces-table.fw-reactions tbody th { white-space: normal; }
+  .fw-forces-table.fw-reactions .fw-ends { display: block; }
 }
 
 /* ---------- Druck (A4) ---------- */
@@ -377,6 +404,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
     --fw-sel: #60a5fa;
     --fw-sel-soft: #1e2a44;
     --fw-sel-hover: #1b2433;
+    --fw-roll-shadow: rgb(0 0 0 / 0.5);
   }
   /* gewählter Knopf wie .d-seg im dunklen Thema (shared/app.css): kräftiges Blau, weisse Schrift */
   html[data-theme="dark"] .fw-seg button.on { background: #2563eb; border-color: #2563eb; color: #ffffff; }
@@ -441,8 +469,8 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   .fw-method-print { display: block; margin: 0 0 6px; color: #334155; font-size: 11px; }
 }
 /* Grosse Fachwerke: Der Lösungsweg entsteht kurz nach der letzten Eingabe neu (app.js scheduleSolution), bis dahin blass */
-#solution.fw-stale { opacity: 0.5; transition: opacity 0.12s 0.05s; }
-@media print { #solution.fw-stale { opacity: 1; } }
+:is(#solution, #polygonBody).fw-stale { opacity: 0.5; transition: opacity 0.12s 0.05s; }
+@media print { :is(#solution, #polygonBody).fw-stale { opacity: 1; } }
 /* … und Schritte ausserhalb des Bildschirms setzt der Browser erst beim Hinscrollen (Hunderttausende Elemente) */
 @media screen { #solution section.sol-step { content-visibility: auto; contain-intrinsic-size: auto 90px; overflow-clip-margin: 8px; } }
 
@@ -515,8 +543,11 @@ html.fw-split-dragging, html.fw-split-dragging * { cursor: col-resize !important
    die Ecke wählt app.js (choosePeekCorner) so, dass der ganze Schritt frei bleibt */
 .figure-peek { width: min(440px, calc(100vw - 28px)); }
 .figure-peek svg { max-height: 35vh; }
-/* FW-19: Löschkreuze der Eingabetabellen mindestens 24 × 24 px (WCAG 2.2, 2.5.8) */
-table.grid button.icon { min-width: 24px; min-height: 24px; }
+/* FW-19: Löschkreuze der Eingabetabellen mindestens 24 × 24 px (WCAG 2.2, 2.5.8) – nur im breiten Fenster; am Handy und
+   Tablet gelten 44 × 44 px (shared/app.css, Regel oben), die diese Regel vorher wieder auf 24 px setzte (UI-2) */
+@container app (min-width: 981px) {
+  table.grid button.icon { min-width: 24px; min-height: 24px; }
+}
 /* FW2-4: Kontrastmodus (forced-colors) – gewählte Umschalter in Highlight/HighlightText: shared/app.css („Erzwungene
    Farben“) über aria-checked/aria-pressed, das alle Umschalter von Fachwerker tragen */
 /* FW2-24: Menü „Ansicht“ – die Auswahllisten „Farben“ und „Markierung“ beginnen an derselben Stelle */
@@ -538,3 +569,9 @@ table.grid button.icon { min-width: 24px; min-height: 24px; }
 @container app (max-width: 640px) { .fw-style-menu .view-menu-panel { min-width: 0; } }
 /* Kräfteplan in den Papierstilen: Blatt mit runden Ecken auf der dunklen Karte */
 @media screen { html[data-theme="dark"] .figure-box svg.ff-paper { border-radius: 6px; } }
+
+/* Rollschatten: sichtbar, bis ans Ende gerollt ist (Eingabetabellen, siehe oben) */
+@keyframes fw-roll-edge {
+  0%, 97% { opacity: 1; }
+  100% { opacity: 0; }
+}

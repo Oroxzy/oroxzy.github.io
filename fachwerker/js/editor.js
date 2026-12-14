@@ -14,6 +14,7 @@
 // frame.toModel(px, py) zurück. Bildschirm → SVG über Rechteck und viewBox des <svg> (gilt auch mit Schrift-Zoom).
 import { nodeMap, nextId, normAngle, LIMITS, SIDES, SAME_POINT, nodeLabel, barLabel, loadLabel, supportLetters, loadComponents } from './model.js';
 import { L } from './i18n.js';
+import { limitText } from './messages.js';
 import { grouped } from '../shared/format.js';
 
 export const TOOLS = ['select', 'node', 'bar', 'support', 'load', 'cut'];
@@ -947,7 +948,7 @@ export function createEditor(ctx) {
         const F = state.toolOptions.loadF > 0 ? state.toolOptions.loadF : 10;
         const result = addLoadAt(state.model, done.node, F, angle);
         if (result.id === null) {
-          ctx.toast(L('Zu viele Lasten.', 'Too many loads.'));
+          ctx.toast(limitText('loads'));
           ctx.redraw();
           return;
         }
@@ -1000,7 +1001,7 @@ export function createEditor(ctx) {
   function placeNode(point) {
     const result = addNode(state.model, point.x, point.z);
     if (result.id === null) {
-      ctx.toast(L('Zu viele Knoten.', 'Too many nodes.'));
+      ctx.toast(limitText('nodes'));
       return;
     }
     if (!result.created) {
@@ -1019,7 +1020,7 @@ export function createEditor(ctx) {
     const a = from.node ?? addNode(model, from.x, from.z).id;
     const b = to.node ?? addNode(model, to.x, to.z).id;
     if (a === null || b === null) {
-      ctx.toast(L('Zu viele Knoten.', 'Too many nodes.'));
+      ctx.toast(limitText('nodes'));
       return undefined;
     }
     const result = addBar(model, a, b);
@@ -1034,7 +1035,7 @@ export function createEditor(ctx) {
       return b;
     }
     if (result.error) {
-      ctx.toast(L('Zu viele Stäbe.', 'Too many bars.'));
+      ctx.toast(limitText('bars'));
       return undefined;
     }
     ctx.commit({ structural: true, key: null, select: [`A:${result.id}`] });

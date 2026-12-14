@@ -109,7 +109,6 @@ const group = (kind, inner, attrs = '', extra = '') => {
   return `<g class="${extra ? `${extra} ` : ''}${cls}" color="${color}"${attrs}>${inner}</g>`;
 };
 
-const stateOf = (state, F, decimals) => (state === 'zero' || fmt(F, decimals) === fmt(0, decimals) ? 'zero' : state);
 
 // Farbgebung einer Zeichnung: paint(Kraft, Inhalt) setzt die Gruppe in der Farbe nach opts.colorBy.
 // Kraft: Vektor aus forcePolygon, Stab oder Kraft aus cremonaPlan (kind 'bar' | 'load' | 'reaction').
@@ -121,7 +120,8 @@ function painter(opts) {
   const readOff = !!opts.readOff;
   const decimals = readOff ? 0 : (opts.decimals ?? 2);
   const byBar = opts.colorBy === 'bar';
-  const kindOf = (it) => (it.kind === 'bar' ? stateOf(it.state, it.F, decimals) : it.kind);
+  // Nullstab nur bei echter 0 (cremona.js: state aus N === 0; RE-1), nicht schon, wenn die Kraft gerundet 0 ergibt
+  const kindOf = (it) => (it.kind === 'bar' ? it.state : it.kind);
   const paint = (it, inner, attrs = '', extra = '') => {
     if (byBar && !bw && it.kind === 'bar' && Number.isInteger(it.index)) {
       const light = barColor(it.index);
@@ -365,18 +365,72 @@ function clipLine(x1, y1, x2, y2, b) {
 // Beschriftung mit optional = true entfällt, wenn sie nirgends frei Platz findet; crowded zählt die übrigen, die
 // trotzdem überdecken mussten.
 const OVERLAP = 100;
+// Raster für die Suche (LE-5): Jeder Kandidat prüfte alle Kästen und Linien – bei 200 Knoten quadratisch (Klick auf
+// „Cremonaplan“ 2 s, am Handy 11 s). Kästen stehen in allen Zellen, die sie berühren; Linien in den Zellen ihrer
+// Stützpunkte im Abstand SEG_STEP. Die Abfrage nimmt die Zellen um den Kasten plus SEG_STEP (jeder Punkt einer Linie
+// liegt höchstens SEG_STEP/2 neben einem Stützpunkt) und prüft die Treffer in der ursprünglichen Reihenfolge – das
+// Ergebnis ist dasselbe wie mit der vollen Schleife.
+const CELL = 32;
+const SEG_STEP = 16;
 function makePlacer(bounds) {
   const boxes = [];
   const segs = [];
+  const boxCells = new Map();
+  const segCells = new Map();
+  const key = (i, j) => i * 100003 + j;
+  const addTo = (map, i, j, index) => {
+    const k = key(i, j);
+    const list = map.get(k);
+    if (list) {
+      if (list[list.length - 1] !== index) list.push(index);
+    } else map.set(k, [index]);
+  };
+  const addBox = (box) => {
+    const index = boxes.length;
+    boxes.push(box);
+    for (let i = Math.floor(box.x1 / CELL); i <= Math.floor(box.x2 / CELL); i++) {
+      for (let j = Math.floor(box.y1 / CELL); j <= Math.floor(box.y2 / CELL); j++) addTo(boxCells, i, j, index);
+    }
+  };
+  const addSeg = (sg) => {
+    const index = segs.length;
+    segs.push(sg);
+    const len = Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1);
+    const n = Number.isFinite(len) ? Math.max(1, Math.ceil(len / SEG_STEP)) : 0;
+    for (let k = 0; k <= n; k++) {
+      const x = sg.x1 + ((sg.x2 - sg.x1) * k) / n;
+      const y = sg.y1 + ((sg.y2 - sg.y1) * k) / n;
+      if (Number.isFinite(x) && Number.isFinite(y)) addTo(segCells, Math.floor(x / CELL), Math.floor(y / CELL), index);
+    }
+  };
+  // Treffer (hit(index) wahr) in den Zellen um b, jeder einmal (Marke je Abfrage), aufsteigend wie in der vollen Schleife
+  const seen = { box: [], seg: [] };
+  let query = 0;
+  const hits = (map, marks, b, pad, hit) => {
+    query++;
+    const out = [];
+    for (let i = Math.floor((b.x1 - pad) / CELL); i <= Math.floor((b.x2 + pad) / CELL); i++) {
+      for (let j = Math.floor((b.y1 - pad) / CELL); j <= Math.floor((b.y2 + pad) / CELL); j++) {
+        const list = map.get(key(i, j));
+        if (!list) continue;
+        for (const index of list) {
+          if (marks[index] === query) continue;
+          marks[index] = query;
+          if (hit(index)) out.push(index);
+        }
+      }
+    }
+    return out.length > 1 ? out.sort((p, q) => p - q) : out;
+  };
   const placer = {
     boxes,
     segs,
     crowded: 0,
     seg(x1, y1, x2, y2, weight = 1) {
-      segs.push({ x1, y1, x2, y2, weight });
+      addSeg({ x1, y1, x2, y2, weight });
     },
     block(box) {
-      boxes.push({ ...box, weight: 1 });
+      addBox({ ...box, weight: 1 });
     },
     place(content, size, candidates, { optional = false } = {}) {
       const w = textWidth(content, size) + 2;
@@ -389,12 +443,14 @@ function makePlacer(bounds) {
         const c = fits ? { x: Math.min(Math.max(c0.x, bounds.x1 + w / 2), bounds.x2 - w / 2), y: c0.y } : c0;
         const b = { x1: c.x - w / 2, x2: c.x + w / 2, y1: c.y - h / 2, y2: c.y + h / 2 };
         let cost = order * 0.02;
-        for (const o of boxes) {
+        const overlaps = (k) => Math.min(b.x2, boxes[k].x2) > Math.max(b.x1, boxes[k].x1) && Math.min(b.y2, boxes[k].y2) > Math.max(b.y1, boxes[k].y1);
+        for (const index of hits(boxCells, seen.box, b, 0, overlaps)) {
+          const o = boxes[index];
           const ox = Math.min(b.x2, o.x2) - Math.max(b.x1, o.x1);
           const oy = Math.min(b.y2, o.y2) - Math.max(b.y1, o.y1);
-          if (ox > 0 && oy > 0) cost += OVERLAP * o.weight + ox * oy * 0.2;
+          cost += OVERLAP * o.weight + ox * oy * 0.2;
         }
-        for (const s of segs) if (segmentHitsRect(s, b)) cost += 6 * s.weight;
+        for (const index of hits(segCells, seen.seg, b, SEG_STEP, (k) => segmentHitsRect(segs[k], b))) cost += 6 * segs[index].weight;
         if (bounds && (b.x1 < bounds.x1 || b.x2 > bounds.x2 || b.y1 < bounds.y1 || b.y2 > bounds.y2)) cost += 80;
         if (!best || cost < best.cost) best = { x: c.x, y: c.y, b, cost };
       });
@@ -403,9 +459,9 @@ function makePlacer(bounds) {
         if (optional) return null;
         placer.crowded++;
       }
-      boxes.push({ x1: best.b.x1 - 2, x2: best.b.x2 + 2, y1: best.b.y1 - 1, y2: best.b.y2 + 1, weight: 1, label: true });
+      addBox({ x1: best.b.x1 - 2, x2: best.b.x2 + 2, y1: best.b.y1 - 1, y2: best.b.y2 + 1, weight: 1, label: true });
       // liegt der Text auf einer Linie? Dann bekommt er einen Grund (textEl bg)
-      const onLine = segs.some((sg) => segmentHitsRect(sg, best.b));
+      const onLine = hits(segCells, seen.seg, best.b, SEG_STEP, (k) => segmentHitsRect(segs[k], best.b)).length > 0;
       return { x: best.x, y: best.y + size * 0.36, box: best.b, bg: onLine ? best.b : null };
     },
   };
@@ -710,11 +766,17 @@ export function drawForcePolygon(data, opts = {}) {
 // Massstab: Jedes Bild füllt seinen Rahmen. Liefert { svg, crowded }.
 export function drawPolygonThumb(data, opts = {}) {
   if (!data || !data.ok) return { svg: '', crowded: 0 };
+  // Ragt eine Beschriftung aus dem Bild (am Handy oben abgeschnitten, ZE-15), mit entsprechend grösserem Rand neu zeichnen
+  let out = thumbOnce(data, opts, 24);
+  for (let i = 0; i < 3 && out.over > 0.5; i++) out = thumbOnce(data, opts, out.margin + out.over + 2);
+  return { svg: out.svg, crowded: out.crowded };
+}
+
+function thumbOnce(data, opts, M) {
   const P = painter(opts);
   GROW = 1;
   const W = Math.round(opts.width || 220);
   const H = Math.round(opts.height || 160);
-  const M = 24;
   const tiny = Math.max(data.scale, 1e-12) * 1e-9;
   const xs = data.points.map((p) => p[0]);
   const zs = data.points.map((p) => p[1]);
@@ -722,7 +784,7 @@ export function drawPolygonThumb(data, opts = {}) {
   const maxX = Math.max(...xs);
   const minZ = Math.min(...zs);
   const maxZ = Math.max(...zs);
-  const k = Math.min((W - 2 * M) / Math.max(maxX - minX, tiny), (H - 2 * M) / Math.max(maxZ - minZ, tiny));
+  const k = Math.max(1e-9, Math.min((W - 2 * M) / Math.max(maxX - minX, tiny), (H - 2 * M) / Math.max(maxZ - minZ, tiny)));
   const x0 = (W - (maxX - minX) * k) / 2;
   const y0 = (H - (maxZ - minZ) * k) / 2;
   const X = (x) => x0 + (x - minX) * k;
@@ -743,13 +805,15 @@ export function drawPolygonThumb(data, opts = {}) {
   placer.block({ x1: sx - 6, x2: sx + 6, y1: sy - 6, y2: sy + 6 });
   const cx = X(data.points.reduce((s, p) => s + p[0], 0) / data.points.length);
   const cy = Y(data.points.reduce((s, p) => s + p[1], 0) / data.points.length);
+  let over = 0;
   for (const v of drawn) {
     const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
     const [nx, ny] = outward(x1, y1, x2, y2, cx, cy);
     const at = placer.place(v.label, 11, segCandidates(x1, y1, x2, y2, nx, ny, v.label, 11, 3));
+    over = Math.max(over, -at.box.x1, at.box.x2 - W, -at.box.y1, at.box.y2 - H);
     labels.push(P.paint(v, textEl(at.x, at.y, v.label, { size: 11, weight: LBL.weight, bg: at.bg })));
   }
-  return { svg: wrapSvg(W, 0, H, parts.join('') + labels.join(''), 'ff-thumb'), crowded: placer.crowded };
+  return { svg: wrapSvg(W, 0, H, parts.join('') + labels.join(''), 'ff-thumb'), crowded: placer.crowded, over, margin: M };
 }
 
 // Text zum Knotenschritt: was bekannt ist, was gesucht ist und wie man das Krafteck schliesst
@@ -762,7 +826,7 @@ function stepText(data) {
   const unknown = data.step.unknown.map(name);
   const head = L(`Bekannt: ${known} · gesucht: ${unknown.join(', ') || '–'}.`, `Known: ${known} · unknown: ${unknown.join(', ') || '–'}.`);
   const c = data.step.construct;
-  if (!c) return `${head} ${L('Alle Kräfte bekannt: Das Krafteck ist die Probe.', 'All forces known: the polygon is the check.')}`;
+  if (!c) return `${head} ${L('Alle Kräfte bekannt: Das Krafteck ist die Kontrolle.', 'All forces known: the polygon is the check.')}`;
   if (!c.possible && c.reason === 'tooMany') return `${head} ${L('Mehr als zwei Unbekannte – an diesem Knoten allein nicht lösbar.', 'More than two unknowns – not solvable at this node alone.')}`;
   if (!c.possible) return `${head} ${L('Die Richtungen der gesuchten Kräfte sind parallel – so schliesst sich das Krafteck nicht.', 'The unknown forces are parallel – the polygon cannot be closed this way.')}`;
   if (unknown.length === 1) {
@@ -890,7 +954,7 @@ export function drawCremona(data, opts = {}) {
   const drawnBars = data.bars.filter((b) => b.F > tiny).length;
   const dense = !compact && drawnBars * 1400 > 0.25 * (polyW + 2 * M) * (polyH + 2 * M);
   const short = compact || dense;
-  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: gegen den Uhrzeigersinn', 'direction: anticlockwise');
+  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'clockwise') : L('Umlaufsinn: gegen den Uhrzeigersinn', 'anticlockwise');
   const titleParts = [L('Cremonaplan (Gesamtkrafteck)', 'Cremona diagram (combined force polygon)'), sense];
   if (short) titleParts.push(L('Werte in der Tabelle der Stabkräfte', 'values in the bar forces table'));
   const head = titleLines(titleParts, TITLE, width0 - 16);
@@ -918,13 +982,34 @@ export function drawCremona(data, opts = {}) {
     }
 
     // Stäbe als Strecken zwischen ihren Feldern (ohne Pfeil: jeder Stab gehört zu zwei Kraftecken)
+    // Liegen Stäbe deckungsgleich auf derselben Geraden (z. B. Ober- und Untergurt eines Trapezfachwerks), verdeckte der
+    // spätere den früheren ganz (ZE-7): dann wird er um etwas mehr als die halben Strichbreiten seitlich versetzt, wie
+    // die Pfeile der Lastlinie; die Feldpunkte bleiben auf der Linie.
     const segs = [];
     for (const b of data.bars) {
       if (b.F <= tiny) continue;
-      const s = { item: b, ref: b.ref, label: b.label, x1: X(b.p[0]), y1: Y(b.p[1]), x2: X(b.q[0]), y2: Y(b.q[1]) };
+      const s = { item: b, ref: b.ref, label: b.label, x1: X(b.p[0]), y1: Y(b.p[1]), x2: X(b.q[0]), y2: Y(b.q[1]), w: P.barWidth(b, 2.4) };
+      const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+      const under = len > 0.5 ? segs.filter((o) => overlapsOnLine(o, s)) : [];
+      if (under.length) {
+        let nx = -(s.y2 - s.y1) / len;
+        let ny = (s.x2 - s.x1) / len;
+        if (nx < -1e-9 || (Math.abs(nx) <= 1e-9 && ny < 0)) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const step = Math.max(...under.map((o) => o.w)) / 2 + s.w / 2 + 1;
+        for (const off of [step, -step, 2 * step, -2 * step, 3 * step, -3 * step]) {
+          const c = { x1: s.x1 + nx * off, y1: s.y1 + ny * off, x2: s.x2 + nx * off, y2: s.y2 + ny * off };
+          if (!segs.some((o) => overlapsOnLine(o, c))) {
+            Object.assign(s, c);
+            break;
+          }
+        }
+      }
       segs.push(s);
       placer.seg(s.x1, s.y1, s.x2, s.y2, 1);
-      parts.push(P.paint(b, line(s.x1, s.y1, s.x2, s.y2, P.barWidth(b, 2.4)), ` data-ref="${b.ref}"`));
+      parts.push(P.paint(b, line(s.x1, s.y1, s.x2, s.y2, s.w), ` data-ref="${b.ref}"`));
     }
     // Lastlinie mit Pfeilen in Umlaufrichtung. Liegen Pfeile aufeinander (z. B. Lasten nach unten, Reaktionen nach
     // oben auf derselben Geraden), wird der spätere um 7 px seitlich versetzt; die Feldpunkte bleiben auf der Linie.

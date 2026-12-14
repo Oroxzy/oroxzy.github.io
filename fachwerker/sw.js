@@ -13,50 +13,50 @@
 // eine kurze Offline-Seite statt der App (FW2-23).
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612131008';
+const VERSION = '202612140804';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612131008",
-  "./css/fachwerker.css?v=202612131008",
-  "./css/figure.css?v=202612131008",
-  "./css/solution.css?v=202612131008",
-  "./js/app.js?v=202612131008",
-  "./js/colors.js?v=202612131008",
-  "./js/cremona.js?v=202612131008",
-  "./js/editor.js?v=202612131008",
-  "./js/examples.js?v=202612131008",
-  "./js/explain.js?v=202612131008",
-  "./js/figure.js?v=202612131008",
-  "./js/force-figure.js?v=202612131008",
-  "./js/i18n.js?v=202612131008",
-  "./js/lever.js?v=202612131008",
-  "./js/messages.js?v=202612131008",
-  "./js/model.js?v=202612131008",
-  "./js/photo-task.js?v=202612131008",
-  "./js/ritter.js?v=202612131008",
-  "./js/self-check.js?v=202612131008",
-  "./js/shared-lang.js?v=202612131008",
-  "./js/sketch-style.js?v=202612131008",
-  "./js/solution.js?v=202612131008",
-  "./js/terms.js?v=202612131008",
-  "./js/truss-core.js?v=202612131008",
-  "./js/truss-plan.js?v=202612131008",
-  "./shared/design-terms.js?v=202612131008",
-  "./shared/dimension.js?v=202612131008",
-  "./shared/export-image.js?v=202612131008",
-  "./shared/flash.js?v=202612131008",
-  "./shared/format.js?v=202612131008",
-  "./shared/header.js?v=202612131008",
-  "./shared/i18n-en.js?v=202612131008",
-  "./shared/i18n.js?v=202612131008",
-  "./shared/photo-import.js?v=202612131008",
-  "./shared/self-check.js?v=202612131008",
-  "./shared/sources.js?v=202612131008",
-  "./shared/step-list.js?v=202612131008",
-  "./shared/steps.js?v=202612131008",
-  "./shared/sw-update.js?v=202612131008",
-  "./shared/term-tips.js?v=202612131008",
-  "./shared/ui-prefs.js?v=202612131008",
+  "./shared/app.css?v=202612140804",
+  "./css/fachwerker.css?v=202612140804",
+  "./css/figure.css?v=202612140804",
+  "./css/solution.css?v=202612140804",
+  "./js/app.js?v=202612140804",
+  "./js/colors.js?v=202612140804",
+  "./js/cremona.js?v=202612140804",
+  "./js/editor.js?v=202612140804",
+  "./js/examples.js?v=202612140804",
+  "./js/explain.js?v=202612140804",
+  "./js/figure.js?v=202612140804",
+  "./js/force-figure.js?v=202612140804",
+  "./js/i18n.js?v=202612140804",
+  "./js/lever.js?v=202612140804",
+  "./js/messages.js?v=202612140804",
+  "./js/model.js?v=202612140804",
+  "./js/photo-task.js?v=202612140804",
+  "./js/ritter.js?v=202612140804",
+  "./js/self-check.js?v=202612140804",
+  "./js/shared-lang.js?v=202612140804",
+  "./js/sketch-style.js?v=202612140804",
+  "./js/solution.js?v=202612140804",
+  "./js/terms.js?v=202612140804",
+  "./js/truss-core.js?v=202612140804",
+  "./js/truss-plan.js?v=202612140804",
+  "./shared/design-terms.js?v=202612140804",
+  "./shared/dimension.js?v=202612140804",
+  "./shared/export-image.js?v=202612140804",
+  "./shared/flash.js?v=202612140804",
+  "./shared/format.js?v=202612140804",
+  "./shared/header.js?v=202612140804",
+  "./shared/i18n-en.js?v=202612140804",
+  "./shared/i18n.js?v=202612140804",
+  "./shared/photo-import.js?v=202612140804",
+  "./shared/self-check.js?v=202612140804",
+  "./shared/sources.js?v=202612140804",
+  "./shared/step-list.js?v=202612140804",
+  "./shared/steps.js?v=202612140804",
+  "./shared/sw-update.js?v=202612140804",
+  "./shared/term-tips.js?v=202612140804",
+  "./shared/ui-prefs.js?v=202612140804",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -109,6 +109,9 @@ self.addEventListener('message', (event) => {
     : caches.keys().then((keys) => Promise.all(olderCaches(keys).map((key) => caches.delete(key)))))));
 });
 
+// Wartezeit auf das Netz für die Seite der App, danach die gespeicherte (im Normalfall antwortet das Netz vorher)
+const NAV_TIMEOUT = 3000;
+
 // zuerst im Speicher dieser Version, dann in einem älteren (alte Tabs mit ihren alten Adressen)
 const fromCache = (request, options) => caches.open(CACHE)
   .then((cache) => cache.match(request, options))
@@ -141,16 +144,27 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
     const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
-    event.respondWith(fetch(request)
-      .then((response) => {
-        if (isApp && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
-        }
-        return response;
-      })
-      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
-        .then((hit) => hit || offlinePage(url))));
+    const network = fetch(request).then((response) => {
+      if (isApp && response.ok) {
+        const copy = response.clone();
+        return caches.open(CACHE).then((cache) => cache.put('./', copy)).then(() => response, () => response);
+      }
+      return response;
+    });
+    const stored = () => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null));
+    // Hängt das Netz (Funkloch, Captive Portal: Verbindung ohne Antwort), kommt die App nach NAV_TIMEOUT ms aus dem
+    // Speicher statt nach rund 30 s (LE-9). Eine spätere Antwort aus dem Netz wird trotzdem gespeichert (waitUntil).
+    event.respondWith(new Promise((resolve) => {
+      let done = false;
+      const finish = (response) => {
+        if (done || !response) return;
+        done = true;
+        resolve(response);
+      };
+      network.then(finish, () => stored().then((hit) => finish(hit || offlinePage(url))));
+      if (isApp) setTimeout(() => { if (!done) stored().then(finish); }, NAV_TIMEOUT);
+    }));
+    event.waitUntil(network.catch(() => null));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)

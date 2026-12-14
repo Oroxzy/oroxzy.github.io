@@ -141,7 +141,12 @@ export function nodeLabel(model, nodeId, { roman: useRoman = false } = {}) {
 export function barLabel(model, barId) {
   const i = model.bars.findIndex((bar) => bar.id === barId);
   if (i < 0) return '?';
-  return model.bars[i].name || `S${i + 1}`;
+  if (model.bars[i].name) return model.bars[i].name;
+  const auto = `S${i + 1}`;
+  // Heisst ein anderer Stab „S1“, „S_1“ oder „1“ (im Lösungsweg ebenfalls S₁), nicht doppelt vergeben: dann „St1“
+  const number = String(i + 1);
+  const taken = model.bars.some((bar) => bar.name && (bar.name === auto || bar.name === number || bar.name === `S_${number}`));
+  return taken ? `St${number}` : auto;
 }
 
 export function loadLabel(model, loadId) {
@@ -258,11 +263,11 @@ export function inputIssues(model) {
   const issues = [];
   const nodes = nodeMap(model);
   const seenPair = new Map();
-  // Werte über den Grenzen (LIMITS) liessen sich nicht speichern: sanitizeModel verwirft sie beim Neuladen
+  // Werte über den Grenzen (LIMITS): rot melden (sanitizeModel behält sie bis 1e15 als Wert, darüber als NaN)
   const tooBig = (value, limit) => typeof value === 'number' && Math.abs(value) > limit;
   for (let i = 0; i < model.nodes.length; i++) {
     const n = model.nodes[i];
-    if (!Number.isFinite(n.x) || !Number.isFinite(n.z)) issues.push({ code: 'nodeCoord', kind: 'node', id: n.id });
+    if (!Number.isFinite(n.x) || !Number.isFinite(n.z)) issues.push({ code: 'nodeCoord', kind: 'node', id: n.id, params: { field: Number.isFinite(n.x) ? 'z' : 'x' } });
     if (tooBig(n.x, LIMITS.coord) || tooBig(n.z, LIMITS.coord)) issues.push({ code: 'nodeRange', kind: 'node', id: n.id, params: { field: tooBig(n.x, LIMITS.coord) ? 'x' : 'z' } });
     for (let j = 0; j < i; j++) {
       const m = model.nodes[j];
@@ -316,7 +321,9 @@ export function inputIssues(model) {
   });
   for (const load of model.loads) {
     if (!nodes.has(load.node)) issues.push({ code: 'loadNode', kind: 'load', id: load.id });
-    if (!Number.isFinite(load.F) || !Number.isFinite(load.angle)) issues.push({ code: 'loadValue', kind: 'load', id: load.id });
+    // Betrag und Winkel getrennt: die Meldung nennt das Feld, und nur dieses wird rot (TX-1)
+    if (!Number.isFinite(load.F)) issues.push({ code: 'loadValue', kind: 'load', id: load.id });
+    if (!Number.isFinite(load.angle)) issues.push({ code: 'loadAngle', kind: 'load', id: load.id });
     if (tooBig(load.F, LIMITS.force)) issues.push({ code: 'loadRange', kind: 'load', id: load.id });
   }
   return issues;
@@ -324,7 +331,16 @@ export function inputIssues(model) {
 
 // ---------------------------------------------------------------- Bereinigen (Link, Speicher, Datei)
 
-const num = (value, limit) => (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit ? value : null);
+// Zahl eines Eingabefelds (x, z, F, Winkel): gültig → Wert. null (so speichert JSON eine ungültige Eingabe, NaN) und
+// Werte über der Grenze → NaN bzw. der Wert selbst bis 1e15: Das Element bleibt erhalten und inputIssues meldet das Feld
+// rot, statt dass es nach dem Neuladen oder im Link still fehlt (RE-3). Text und andere Typen gelten als fremde
+// Daten (undefined): das Element fällt weg wie bisher.
+const entry = (value, limit) => {
+  if (value === null) return NaN;
+  if (typeof value !== 'number' || Number.isNaN(value)) return undefined;
+  if (Math.abs(value) <= limit) return value;
+  return Math.abs(value) <= 1e15 ? value : NaN;
+};
 const int = (value) => (Number.isInteger(value) && value >= 0 && value < 1e7 ? value : null);
 // Texte gekürzt und ohne Leerzeichen am Rand (die Desktop-App lehnt Namen mit Rand-Leerzeichen ab)
 const str = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max).trim() : '');
@@ -338,9 +354,9 @@ export function sanitizeModel(raw) {
   const ids = new Set();
   for (const n of raw.nodes.slice(0, LIMITS.nodes)) {
     const id = int(n && n.id);
-    const x = num(n && n.x, LIMITS.coord);
-    const z = num(n && n.z, LIMITS.coord);
-    if (id === null || x === null || z === null || ids.has(id)) continue;
+    const x = entry(n && n.x, LIMITS.coord);
+    const z = entry(n && n.z, LIMITS.coord);
+    if (id === null || x === undefined || z === undefined || ids.has(id)) continue;
     ids.add(id);
     model.nodes.push({ id, x, z, name: str(n.name, LIMITS.name) });
   }
@@ -364,11 +380,13 @@ export function sanitizeModel(raw) {
   for (const l of (Array.isArray(raw.loads) ? raw.loads : []).slice(0, LIMITS.loads)) {
     const id = int(l && l.id);
     const node = int(l && l.node);
-    const F = num(l && l.F, LIMITS.force);
-    const angle = num(l && l.angle, 1e6);
-    if (id === null || node === null || F === null || angle === null || loadIds.has(id) || !ids.has(node)) continue;
+    const F = entry(l && l.F, LIMITS.force);
+    const rawAngle = entry(l && l.angle, 1e6);
+    // Winkel über 1e6° sind keine Eingabe, sondern fremde Daten: ungültig
+    const angle = Number.isFinite(rawAngle) && Math.abs(rawAngle) > 1e6 ? NaN : rawAngle;
+    if (id === null || node === null || F === undefined || angle === undefined || loadIds.has(id) || !ids.has(node)) continue;
     loadIds.add(id);
-    const load = { id, node, F, angle: normAngle(angle), name: str(l.name, LIMITS.name) };
+    const load = { id, node, F, angle: Number.isFinite(angle) ? normAngle(angle) : NaN, name: str(l.name, LIMITS.name) };
     if (l.pull === true) load.pull = true;
     model.loads.push(load);
   }

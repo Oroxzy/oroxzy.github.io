@@ -266,7 +266,8 @@ export function peekRegion(svg, focus) {
 export function fadePeek(copy, focus, pivotRef) {
   copy.querySelectorAll(':scope > .hl-layer, :scope > .fw-load-end, :scope > circle.vertex').forEach((element) => element.remove());
   for (const child of copy.children) {
-    if (child.tagName === 'defs' || child.classList.contains('lever-layer')) continue;
+    // das Blatt der Papierstile bleibt Blatt (sonst scheint im dunklen Schema die Karte durch, ZE-12)
+    if (child.tagName === 'defs' || child.classList.contains('lever-layer') || child.classList.contains('fw-paper-bg')) continue;
     const ref = child.getAttribute('data-ref');
     if (ref && focus.has(ref)) continue;
     const pivotPart = ref && ref === pivotRef && (child.classList.contains('fw-support') || child.classList.contains('fw-support-letter'));

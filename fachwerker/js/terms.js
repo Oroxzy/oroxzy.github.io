@@ -46,10 +46,10 @@ export const FACHWERK_TERMS = [
   bar('U', 'Stabkraft in einem Stab des Untergurts (unterer Rand des Fachwerks).', 'Bar force in a bar of the bottom chord (lower edge of the truss).'),
   bar('D', 'Stabkraft in einer Diagonale (schräger Stab zwischen den Gurten).', 'Bar force in a diagonal (inclined bar between the chords).'),
   bar('V', 'Stabkraft in einer Vertikalen (senkrechter Stab zwischen den Gurten, auch Pfosten).', 'Bar force in a vertical (upright bar between the chords, also called a post).'),
-  bar('S', 'Stabkraft in einem Stab ohne eigenen Namen, nummeriert wie in der Skizze.', 'Bar force in a bar without its own name, numbered as in the sketch.'),
+  bar('S', 'Stabkraft in einem Stab ohne Buchstaben im Namen: S mit der Nummer aus der Skizze (heisst der Stab nur „100“, steht hier S<sub>100</sub>).', 'Bar force in a bar without a letter in its name: S with the number from the sketch (a bar named just “100” appears here as S<sub>100</sub>).'),
   // Winkel der schrägen Stäbe: je verschiedenem Winkel an einem Knoten ein Buchstabe (solution.js GREEK)
   { re: /\\(alpha|beta|gamma|delta|varepsilon|varphi|psi|omega)(?![A-Za-z])/, sym: 'α, β, γ', keys: ['α', 'β', 'γ', 'δ', 'ε', 'φ', 'ψ', 'ω'],
-    text: { de: 'Winkel eines schrägen Stabs gegen die Waagrechte, aus dem Steigungsdreieck: α = arctan(Δz / Δx). Waagrechter Anteil der Stabkraft S · cos α, senkrechter S · sin α. Haben die Stäbe am Knoten verschiedene Winkel, heissen sie α, β, γ …',
+    text: { de: 'Winkel eines schrägen Stabs zur Horizontalen, aus dem Steigungsdreieck: α = arctan(Δz / Δx). Waagrechter Anteil der Stabkraft S · cos α, senkrechter S · sin α. Haben die Stäbe am Knoten verschiedene Winkel, heissen sie α, β, γ …',
       en: 'Angle of an inclined bar to the horizontal, from the slope triangle: α = arctan(Δz / Δx). Horizontal part of the bar force S · cos α, vertical part S · sin α. If the bars at a node have different angles, they are called α, β, γ …' } },
   // Verfahren Cramer
   { re: /\\Delta(?![A-Za-z])/, sym: 'Δ, Δ<sub>1</sub>, Δ<sub>2</sub>',

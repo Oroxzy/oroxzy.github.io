@@ -80,17 +80,20 @@ export function isDisplayZero(value, decimals = 2) {
   return Math.abs(value) < 0.5 * Math.pow(10, -decimals);
 }
 
-// Zustand eines Stabs für Farbe und Klasse: 'tension' | 'compression' | 'zero' | 'plain' (ohne Ergebnis)
+// Zustand eines Stabs für Farbe und Klasse: 'tension' | 'compression' | 'zero' | 'plain' (ohne Ergebnis). Nullstab nur
+// bei echter 0 (RE-1); eine Kraft, die nur gerundet 0 ergibt, bleibt Zug bzw. Druck (Text „+0.00“ bzw. „−0.00“).
 export function barState(N, decimals = 2) {
   if (!fin(N)) return 'plain';
-  if (isDisplayZero(N, decimals)) return 'zero';
+  if (N === 0) return 'zero';
   return N > 0 ? 'tension' : 'compression';
 }
 
 // Stabkraft mit Vorzeichen: „+12.50“, „−6.40“, „0“; ab 1 000 mit Tausendertrennung wie in den Tabellen: „−1 250.00“
 export function forceText(N, decimals = 2) {
   if (!fin(N)) return '–';
-  if (isDisplayZero(N, decimals)) return '0';
+  if (N === 0) return '0';
+  // gerundet 0, aber kein Nullstab: Vorzeichen bleibt sichtbar
+  if (isDisplayZero(N, decimals)) return `${N > 0 ? '+' : '−'}${fixed(0, decimals)}`;
   return `${N > 0 ? '+' : ''}${grouped(N, decimals)}`;
 }
 
@@ -98,6 +101,27 @@ export function forceText(N, decimals = 2) {
 export function dimText(value) {
   if (!fin(value)) return '–';
   return fixed(value, 2);
+}
+
+// Längen ab 1000 m mit schmalem Leerzeichen getrennt wie die Kräfte („1 250.00“); Text aus fixed/lengthText
+export const groupLength = (text) => text.replace(/^(-?)(\d{4,})/, (m, sign, int) => `${sign ? '−' : ''}${int.replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f')}`);
+
+// Masskette (ZE-13): Teilmasse mit so vielen Stellen wie die Koordinaten (0.625 statt 0.63, höchstens 3); was dann
+// noch gerundet werden muss (Drittel), wird nach dem grössten Rest verteilt, damit die Teilmasse das Gesamtmass ergeben
+// (3.33 + 3.33 + 3.34 = 10.00 statt 3 × 3.33).
+export function chainTexts(parts) {
+  const exactAt = (v, d) => Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) < 1e-6;
+  const fine = parts.every((v) => exactAt(v, 2)) ? 2 : parts.every((v) => exactAt(v, 3)) || parts.some((v) => !exactAt(v, 2) && exactAt(v, 3)) ? 3 : 2;
+  const f = 10 ** fine;
+  const total = parts.reduce((a, v) => a + v, 0);
+  const units = Math.round(total * f + 1e-9);
+  const scaled = parts.map((v) => Math.max(0, v) * f);
+  const ints = scaled.map((v) => Math.floor(v + 1e-6));
+  let missing = units - ints.reduce((a, v) => a + v, 0);
+  const order = scaled.map((v, i) => [v - ints[i], i]).sort((p, q) => q[0] - p[0] || p[1] - q[1]);
+  for (let k = 0; missing > 0 && k < order.length; k++, missing--) ints[order[k][1]] += 1;
+  const show = (u) => groupLength(lengthText(u / f, 2));
+  return { parts: ints.map(show), total: show(units) };
 }
 
 // ---------------------------------------------------------------- Text
@@ -444,7 +468,8 @@ const angDist = (a, b) => {
 function sizesFor(width, f = 1) {
   const grow = textGrow(f);
   const base = width / f < 520
-    ? { compact: true, load: 40, react: 34, reactSide: 46, label: 10.5, value: 10, node: 11, letter: 12.5, dim: 11 }
+    // am Handy mindestens 11 px (ZE-2; vorher Beschriftungen 10.5, Stabschilder 10 px)
+    ? { compact: true, load: 40, react: 34, reactSide: 46, label: 11, value: 11, node: 11, letter: 12.5, dim: 11 }
     : { compact: false, load: 56, react: 44, reactSide: 60, label: 12, value: 11.5, node: 12.5, letter: 14, dim: DIM_STYLE.size };
   const out = { compact: base.compact, scale: grow };
   for (const [key, value] of Object.entries(base)) if (key !== 'compact') out[key] = Math.round(value * grow * 10) / 10;
@@ -482,7 +507,8 @@ function normalizeView(view, result) {
   const mech = marked !== undefined ? idList(marked) : (result && result.mechanism ? result.mechanism.nodes : []);
   const redundant = v.redundantBars !== undefined ? idList(v.redundantBars) : (result && result.redundant ? result.redundant.bars : []);
   const pan = Array.isArray(v.pan) && fin(v.pan[0]) && fin(v.pan[1]) ? [v.pan[0], v.pan[1]] : [0, 0];
-  const width = Math.round(clamp(num(v.width, 800), 320, 2400));
+  // ab 240 (Handy 320 px oder 375 px mit grosser Schrift: echte Kastenbreite statt verkleinerter 320, ZE-3)
+  const width = Math.round(clamp(num(v.width, 800), 240, 2400));
   return {
     width,
     k: sizesFor(width, fontScaleOf(v)),
@@ -902,6 +928,14 @@ export function drawFigure(model, result, view = {}) {
     height = v.lock.height;
   } else {
     base = computeBase(nodesList, plans, v);
+    // Abnahme: Unter 320 px (Handy, grosse Schrift) belegen Lager, Lagerkräfte und Masse aussen manchmal fast die ganze
+    // Breite, und das Fachwerk schrumpfte zu einem Punkt (Zweistab zwischen zwei Wänden bei 320 px). Dann wie vor ZE-3
+    // mit 320 px zeichnen (das Bild wird verkleinert), reicht das nicht, zusätzlich mit normaler Schrift.
+    const extent = Math.max(base.fit.x1 - base.fit.x0, base.fit.z1 - base.fit.z0);
+    if (nodesList.length >= 2 && extent > 1e-9 && !v.print && extent * base.scale < 0.25 * base.width) {
+      if (base.width < 320) return drawFigure(model, result, { ...view, width: 320 });
+      if (fontScaleOf(view) !== 1) return drawFigure(model, result, { ...view, fontScale: 1 });
+    }
     const s0 = base.scale;
     const yAt = (z) => base.cy - (z - base.zm) * s0;
     let bottom = yAt(base.fit.z0) + Math.max(14, base.down);
@@ -980,25 +1014,29 @@ export function drawFigure(model, result, view = {}) {
     placer.rect(8, 0, 70, 44, 8);
   }
   if (solved && v.showLegend && model.bars.length) {
-    // ausführlich, sonst knapp (schmal); passt auch das nicht, entfällt die Legende
-    const legend = (short) => {
+    // ausführlich, sonst knapp (schmal), sonst am schmalen Handy ohne „[kN]“ und Vorzeichen (tiny, ZE-2/ZE-3: die Legende
+    // fiel bei 320 px oder grosser Schrift sonst weg); passt auch das nicht, entfällt sie
+    const legend = (short, tiny = false) => {
       let x = short ? 78 : 84;
-      const fs = short ? 10.5 : 11.5;
+      // wächst mit dem Schrift-Zoom wie die übrigen Beschriftungen (ZE-3), am Handy 11 px (ZE-2)
+      const fs = (short ? 11 : 11.5) * v.k.scale;
       const sw = short ? 14 : 18;
       const parts = [];
       const muted = { anchor: 'start', size: fs, color: PAL.muted };
-      const head = short ? '[kN]' : L('Stabkräfte [kN]:', 'Bar forces [kN]:');
-      parts.push(textSvg(x, 30, head, '', muted));
-      x += textWidth(head, fs) + (short ? 7 : 10);
+      const head = tiny ? '' : short ? '[kN]' : L('Stabkräfte [kN]:', 'Bar forces [kN]:');
+      if (head) {
+        parts.push(textSvg(x, 30, head, '', muted));
+        x += textWidth(head, fs) + (short ? 7 : 10);
+      }
       if (v.colorBy === 'bar' && !TH.tech) {
         const text = short ? L('+ Zug, − Druck', '+ tension, − compression')
-          : L('+ Zug, − Druck; Farbe je Stab wie im Kräfteplan', '+ tension, − compression; one colour per bar as in the force diagram');
+          : L('+ Zug, − Druck; Farbe je Stab wie im Cremonaplan', '+ tension, − compression; one colour per bar as in the Cremona diagram');
         parts.push(textSvg(x, 30, text, '', muted));
         x += textWidth(text, fs) + 6;
       } else {
         const items = [
-          ['tension', PAL.tension, L('Zug +', 'tension +')],
-          ['compression', PAL.compression, short ? L('Druck −', 'compr. −') : L('Druck −', 'compression −')],
+          ['tension', PAL.tension, tiny ? L('Zug', 'tension') : L('Zug +', 'tension +')],
+          ['compression', PAL.compression, tiny ? L('Druck', 'compr.') : short ? L('Druck −', 'compr. −') : L('Druck −', 'compression −')],
           ['zero', PAL.zero, short ? L('Null', 'zero') : L('Nullstab', 'zero-force')],
         ];
         for (const [key, own, text] of items) {
@@ -1027,6 +1065,7 @@ export function drawFigure(model, result, view = {}) {
     };
     let lg = legend(v.k.compact);
     if (lg.x >= W - 8 && !v.k.compact) lg = legend(true);
+    if (lg.x >= W - 4) lg = legend(true, true);
     if (lg.x < W - 4) {
       const bg = v.lock
         ? `<rect class="fw-legend-bg fw-panel-bg" x="${lg.left - 4}" y="12" width="${r1(lg.x - lg.left + 4)}" height="28" rx="6" fill="${PAL.paper}" fill-opacity="0.9" stroke="#dde3ea"/>`
@@ -1287,6 +1326,15 @@ export function drawFigure(model, result, view = {}) {
     const e = plans.get(n.id).ext;
     contentRight = Math.max(contentRight, p[0] + e.r);
   }
+  // Am Handy steht das Höhenmass rechts oft am Rand (W − 22), weil Beschriftungen bis dorthin reichen; es wird zuletzt
+  // gesetzt und lief dann mitten durch sie (ZE-14: „B_z = 37.00“). Darum den Streifen dort für Beschriftungen sperren.
+  if (v.k.compact && v.showDims && nodesList.length >= 2) {
+    const levels = groupBy('z');
+    if (levels.length >= 2) {
+      const ys = levels.map((g) => S(0, g.value)[1]);
+      placer.rect(W - 26, Math.min(...ys) - 12, W, Math.max(...ys) + 12, 8);
+    }
+  }
   // ---------- Beschriftungen
   const placeText = (name, tail, candidates, { size = 12, color = PAL.ink, weight, cls = '', ref, attrs = '', reach, optional } = {}) => {
     const w = richWidth(name, tail, size, weight) + 9; // etwas Luft zu Stäben und Pfeilen
@@ -1376,6 +1424,7 @@ export function drawFigure(model, result, view = {}) {
         placer.segment(px, from, px, dimY, 0.5, 0.5);
         dimParts.push(dimSlash(px, dimY));
       });
+      const xChain = chainTexts(xs.slice(1).map((g, i) => g.value - xs[i].value));
       for (let i = 1; i < xs.length; i++) {
         const xa = S(xs[i - 1].value, 0)[0];
         const xb = S(xs[i].value, 0)[0];
@@ -1395,9 +1444,10 @@ export function drawFigure(model, result, view = {}) {
           : [{ x: (xa + xb) / 2, y: dimY - 5 }];
         dimTexts.push({
           candidates,
-          text: dimText(xs[i].value - xs[i - 1].value),
-          size: xb - xa < 42 ? Math.min(11, v.k.dim) : v.k.dim,
+          text: xChain.parts[i - 1],
+          size: xb - xa < 42 ? Math.min(11 * v.k.scale, v.k.dim) : v.k.dim,
           focus,
+          chain: true,
           attrs: ` data-dim="x" data-a="${owners(xs[i - 1])}" data-b="${owners(xs[i])}" data-va="${xs[i - 1].value}" data-vb="${xs[i].value}"`,
         });
       }
@@ -1406,7 +1456,7 @@ export function drawFigure(model, result, view = {}) {
         for (const x of [ax, bx]) dimParts.push(dimSlash(x, totalY));
         dimTexts.push({
           candidates: [{ x: (ax + bx) / 2, y: totalY - DIM_STYLE.textGap }],
-          text: dimText(xs[xs.length - 1].value - xs[0].value),
+          text: xChain.total,
           size: v.k.dim,
           focus: false,
           attrs: ` data-dim="x" data-a="${owners(xs[0])}" data-b="${owners(xs[xs.length - 1])}" data-va="${xs[0].value}" data-vb="${xs[xs.length - 1].value}"`,
@@ -1420,7 +1470,9 @@ export function drawFigure(model, result, view = {}) {
     const size = t.focus ? t.size + 0.5 : t.size;
     const weight = t.focus ? 700 : undefined;
     const w = textWidth(t.text, size, weight) + 6;
-    const c = placer.place(t.candidates.map((k) => anchorToCenter(k, w, size)), w, size * 1.2);
+    // am Handy nur an den vorgesehenen Stellen: passt eine Teilmasszahl dort nicht, entfällt sie wie bei schmalen Feldern,
+    // statt irgendwo neben der Kette zu stehen (ZE-3: mit grösserer Schrift bei 320 px oder 150 %)
+    const c = placer.place(t.candidates.map((k) => anchorToCenter(k, w, size)), w, size * 1.2, v.k.compact && t.chain ? { search: false, optional: true } : undefined);
     if (!c) continue;
     labels.push(textSvg(c.cx, c.cy + size * 0.34, t.text, '', {
       size, color: t.focus ? PAL.preview : DIM_STYLE.text, weight, attrs: `${t.attrs}${t.focus ? '' : ' class="dim-text"'}`,
@@ -1482,7 +1534,7 @@ export function drawFigure(model, result, view = {}) {
       const { bar, lengthM, N } = info;
       const name = v.labels.bars ? barLabel(model, bar.id) : '';
       const force = !namesOnly && solved && v.showForces ? forceText(N, dec) : '';
-      const len = !namesOnly && v.showLengths ? `L = ${lengthText(lengthM, dec)} m` : '';
+      const len = !namesOnly && v.showLengths ? `L = ${groupLength(lengthText(lengthM, dec))} m` : '';
       if (!name && !force && !len) continue;
       // gezoomt: Stäbe mit der Mitte ausserhalb des Ausschnitts bekommen kein Schild (es wäre nicht zu sehen)
       if (v.lock) {
@@ -1504,10 +1556,13 @@ export function drawFigure(model, result, view = {}) {
       else variants = [{ name, tail, more, size }];
       if (!namesOnly && more && (name || force)) variants.push({ name, tail: variants[0].tail, more: '', size });
       const last = variants[variants.length - 1];
-      variants.push({ name: last.name, tail: last.tail, more: last.more, size: Math.min(size, 9.5 * v.k.scale) });
+      // Ausweichgrösse für enge Stellen: am Handy nicht unter 11 px (ZE-2), am Desktop 9.5 px (sonst überdecken sich in
+      // sehr dichten Fachwerken Schilder)
+      const tightSize = (v.k.compact ? 11 : 9.5) * v.k.scale;
+      variants.push({ name: last.name, tail: last.tail, more: last.more, size: Math.min(size, tightSize) });
       // zuletzt ohne „ = “ wie am Handy („O₁ −2 561.25“): grosse Kräfte mit Tausendertrennung sind länger und fänden
       // sonst in dichten Fachwerken öfter nur einen Platz auf einer anderen Beschriftung
-      if (name && force && last.tail === ` = ${force}`) variants.push({ name, tail: ` ${force}`, more: '', size: Math.min(size, 9.5 * v.k.scale) });
+      if (name && force && last.tail === ` = ${force}`) variants.push({ name, tail: ` ${force}`, more: '', size: Math.min(size, tightSize) });
       for (const vr of variants) {
         vr.w = richWidth(vr.name, vr.tail + vr.more, vr.size, 600) + (vr.size < 11 ? 7 : 10);
         vr.h = vr.size + (vr.size < 11 ? 4 : 6);
@@ -1546,6 +1601,8 @@ export function drawFigure(model, result, view = {}) {
       const vx = b[0] - a[0];
       const vy = b[1] - a[1];
       const leaderOf = (c, vr) => {
+        // Stab der Länge 0 (Knoten aufeinander, Eingabefehler): keine Bezugslinie, sonst NaN im SVG (RE-7)
+        if (!(lenPx > 0)) return null;
         const tFoot = clamp(((c.cx - a[0]) * vx + (c.cy - a[1]) * vy) / (lenPx * lenPx), (NODE_R + 4) / lenPx, 1 - (NODE_R + 4) / lenPx);
         const foot = [a[0] + vx * tFoot, a[1] + vy * tFoot];
         const rot = c.ang || 0;
@@ -1656,13 +1713,14 @@ export function drawFigure(model, result, view = {}) {
         dimParts.push(dimSlash(dx, py, true));
         placer.segment(from, py, dx + EXT_OVER, py, 0.5, 0.5);
       }
+      const zChain = chainTexts(zs.slice(1).map((g, i) => zs[i].value - g.value));
       for (let i = 1; i < zs.length; i++) {
         const ya = S(0, zs[i - 1].value)[1];
         const yb = S(0, zs[i].value)[1];
         const focus = focusOf('z', zs[i - 1], zs[i]);
         const size = focus ? v.k.dim + 0.5 : v.k.dim;
         const weight = focus ? 700 : undefined;
-        const content = dimText(zs[i - 1].value - zs[i].value);
+        const content = zChain.parts[i - 1];
         const attrs = ` data-dim="z" data-a="${owners(zs[i])}" data-b="${owners(zs[i - 1])}" data-va="${zs[i].value}" data-vb="${zs[i - 1].value}"${focus ? '' : ' class="dim-text"'}`;
         const color = focus ? PAL.preview : DIM_STYLE.text;
         const tw = textWidth(content, size, weight) + 4;
@@ -1715,7 +1773,7 @@ export function drawFigure(model, result, view = {}) {
       previews.push(seg(a, b, ` stroke="${color}" stroke-width="${BAR_W}" stroke-dasharray="6 4" stroke-linecap="round"`));
       previews.push(`<circle cx="${r1(b[0])}" cy="${r1(b[1])}" r="${NODE_R}" fill="${PAL.paper}" stroke="${color}" stroke-width="1.6"/>`);
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 30) {
-        const text = `${lengthText(len, dec)} m`;
+        const text = `${groupLength(lengthText(len, dec))} m`;
         const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         const nrm = unit(-(b[1] - a[1]), b[0] - a[0]);
         const w = textWidth(text, 11.5, 600) + 6;

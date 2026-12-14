@@ -397,7 +397,7 @@ function resultGroup() {
   const bigText = grouped(Math.abs(most), 2);
   checks.push({ ok: bigText.includes('\u202f') && bigColumns.includes(`>${bigText}</td>`) && bigRows.includes(`>${grouped(most, 2)}</td>`) && !/\d{4}\.\d\d/.test(bigColumns + bigRows),
     text: `Stabkräfte ab 1 000 mit Tausendertrennung: „${bigText}“, in der Zeilenform „${grouped(most, 2)}“` });
-  checks.push({ ok: isZeroShown(0.004, 2) && !isZeroShown(0.006, 2) && isZeroShown(0, 0), text: 'auf 0 gerundete Werte heissen Nullstab' });
+  checks.push({ ok: isZeroShown(0.004, 2) && !isZeroShown(0.006, 2) && isZeroShown(0, 0), text: 'auf 0 gerundete Werte erkannt (Lagerkräfte ohne Pfeil; Nullstab nur bei echter 0, tests-runde.js)' });
   // Nullstab im Beispiel „Fachwerk mit Last nach oben“ oder Turm suchen
   const withZero = EXAMPLES.map((e) => [e, solveTruss(clone(e.model))]).find(([, r]) => r.ok && r.N.some((n) => n === 0));
   if (withZero) {
@@ -436,7 +436,9 @@ function resultGroup() {
   checks.push({ ok: !ns.errors.length && ns.hints.length === 1 && /Lager setzen/.test(ns.status.text), text: 'ohne Lager: Hinweis statt Fehler' });
   const tri = { v: 1, title: '', nodes: [{ id: 0, x: 0, z: 0, name: '' }, { id: 1, x: 4, z: 0, name: '' }, { id: 2, x: 2, z: 2, name: '' }], bars: [{ id: 0, a: 0, b: 1, name: '' }, { id: 1, a: 1, b: 2, name: '' }, { id: 2, a: 2, b: 0, name: '' }], supports: [{ node: 0, kind: 'fest', side: 'unten' }, { node: 1, kind: 'los', side: 'rechts' }], loads: [{ id: 0, node: 2, F: 10, angle: 270, name: '' }] };
   const wall = resultTexts(tri, solveTruss(tri));
-  checks.push({ ok: wall.warnings.some((w) => /Lagerung hält es nicht/.test(w)), text: 'labil nur durch die Lagerung (Loslager-Linie durchs Festlager): eigene Erklärung' });
+  // TX-19: Ursache und Abhilfe in einem Kasten, kein zweiter Hinweis mit fast demselben Text
+  const wallBoxes = [...wall.errors, ...wall.warnings].map((w) => (typeof w === 'string' ? w : w.text || '')).filter((w) => /halten das Fachwerk nicht|Lagerung hält es nicht/.test(w));
+  checks.push({ ok: wallBoxes.length === 1 && /Wirkungslinien der Lagerkräfte/.test(wallBoxes[0]) && /Lager versetzen/.test(wallBoxes[0]), text: `labil nur durch die Lagerung (Loslager-Linie durchs Festlager): ein Kasten mit Ursache und Abhilfe – ${wallBoxes.length}` });
   checks.push({ ok: countsText(tri) === '3 Knoten · 3 Stäbe · 2 Lager · 1 Last' && plural(1, 'Stab', 'Stäbe') === '1 Stab' && countsText(emptyModel()) === '', text: 'Einzahl und Mehrzahl („1 Last“, „3 Stäbe“)' });
   // Schnitt durch 2 Stäbe (Kurs „Schnitt 1–1“ am Trapez: D1 und U1)
   const idOf = (name) => model.bars.find((b) => b.name === name).id;

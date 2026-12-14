@@ -204,7 +204,8 @@ export function solveTruss(model) {
       if (unloaded) {
         const solved = solveSystem(sys, rows, n, base);
         if (solved) {
-          base.warnings.unshift({ code: 'mechanismUnloaded', params: { count: moving.size } });
+          const compressed = compressedHolders(model, local, base.N, sys.scale);
+          base.warnings.unshift({ code: 'mechanismUnloaded', params: { count: moving.size, ...(compressed.length ? { compressed } : {}) } });
           return base;
         }
       }
@@ -279,6 +280,28 @@ function isRigidMotion(model, u) {
 
 // Knoten, deren Stäbe und Lagerkomponenten alle parallel sind (mindestens eine Bindung): Sie können sich quer dazu
 // frei bewegen. Liefert je Knoten den Index und die freie Richtung (px, pz).
+// Knoten (IDs) eines unbelasteten Mechanismus, deren haltende Stäbe gedrückt sind (RE-4, Entscheid 14.12.2026): Weicht
+// der Knoten quer aus, drehen sich die Stäbe mit; ihre Kräfte geben dann eine Querkraft Σ N/L · w (Zug +). Ist Σ N/L < 0,
+// treibt die Stabkraft den Knoten weiter weg – das Gleichgewicht ist labil. Bei Zug holt sie ihn zurück (stabil).
+// Lagerkräfte und Lasten behalten ihre Richtung und tragen dazu nichts bei.
+export function compressedHolders(model, local, N, scale) {
+  const nodes = nodeMap(model);
+  const out = [];
+  for (const { i } of local) {
+    const node = model.nodes[i];
+    let k = 0;
+    model.bars.forEach((bar, j) => {
+      if (bar.a !== node.id && bar.b !== node.id) return;
+      const A = nodes.get(bar.a);
+      const B = nodes.get(bar.b);
+      const L = A && B ? Math.hypot(B.x - A.x, B.z - A.z) : 0;
+      if (L > 0 && Number.isFinite(N[j])) k += N[j] / L;
+    });
+    if (k < -1e-9 * Math.max(scale, 1e-300)) out.push(node.id);
+  }
+  return out;
+}
+
 function collinearNodes(model, sys) {
   const dirs = model.nodes.map(() => []);
   sys.cols.forEach((col, j) => {

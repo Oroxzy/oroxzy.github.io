@@ -14,8 +14,8 @@ const list = (items) => items.filter(Boolean).join(', ');
 // x: { k, s, r, form ('course' | 'general'), verdict, free (Knotennamen), redundant (Stabnamen), missing, extra }
 export function whyDeterminacy(x) {
   const paragraphs = [
-    L(`Jeder Knoten liefert zwei Gleichgewichtsbedingungen (ΣH = 0 und ΣV = 0), zusammen 2·k = ${2 * x.k} Gleichungen. Unbekannt sind die s = ${x.s} Stabkräfte und die r = ${x.r} Lagerkomponenten. Statisch bestimmt heisst: gleich viele Unbekannte wie Gleichungen, s + r = 2·k.`,
-      `Every node gives two equilibrium conditions (ΣH = 0 and ΣV = 0), in total 2·k = ${2 * x.k} equations. Unknown are the s = ${x.s} bar forces and the r = ${x.r} support components. Statically determinate means: as many unknowns as equations, s + r = 2·k.`),
+    L(`Jeder Knoten liefert zwei Gleichgewichtsbedingungen (ΣH = 0 und ΣV = 0), zusammen 2·k = ${2 * x.k} Gleichungen. Unbekannt sind die s = ${x.s} Stabkräfte und ${x.r === 1 ? 'die r = 1 Lagerkomponente' : `die r = ${x.r} Lagerkomponenten`}. Statisch bestimmt heisst: gleich viele Unbekannte wie Gleichungen, s + r = 2·k.`,
+      `Every node gives two equilibrium conditions (ΣH = 0 and ΣV = 0), in total 2·k = ${2 * x.k} equations. Unknown are the s = ${x.s} bar forces and ${x.r === 1 ? 'the r = 1 support component' : `the r = ${x.r} support components`}. Statically determinate means: as many unknowns as equations, s + r = 2·k.`),
     x.form === 'course'
       ? L('Ein Festlager hält in zwei Richtungen (2 Komponenten), ein Loslager in einer (1 Komponente): r = 3. Daraus wird die bekannte Form s = 2·k − 3 für ein Fachwerk mit einem Fest- und einem Loslager.',
         'A pinned support holds in two directions (2 components), a roller support in one (1 component): r = 3. This gives the familiar form s = 2·k − 3 for a truss with one pinned and one roller support.')
@@ -35,8 +35,8 @@ export function whyDeterminacy(x) {
     paragraphs.push(L(`Hier fehlen Bindungen: Mit weniger Stäben oder Lagerkomponenten als Gleichungen ist das Fachwerk labil – es kann sich bewegen${x.free ? ` (bewegliche Knoten ${x.free})` : ''}.`,
       `Here constraints are missing: with fewer bars or support components than equations, the truss is unstable – it can move${x.free ? ` (movable nodes ${x.free})` : ''}.`));
   } else if (x.verdict === 'over') {
-    paragraphs.push(L(`Hier gibt es mehr Unbekannte als Gleichungen: Das Fachwerk ist statisch unbestimmt${x.redundant ? `, überzählig ist ein Stab aus ${x.redundant}` : ''}. Solche Systeme rechnet man zusätzlich mit den Verformungen (z. B. Kraftgrössenverfahren); mit dem Gleichgewicht allein geht es nicht.`,
-      `Here there are more unknowns than equations: the truss is statically indeterminate${x.redundant ? `, one of ${x.redundant} is redundant` : ''}. Such systems are calculated with the deformations as well (e.g. the force method); equilibrium alone is not enough.`));
+    paragraphs.push(L(`Hier gibt es mehr Unbekannte als Gleichungen: Das Fachwerk ist statisch unbestimmt${x.redundant ? `, überzählig ist ${x.redundantOne ? `der Stab ${x.redundant}` : `ein Stab aus ${x.redundant}`}` : ''}. Solche Systeme rechnet man zusätzlich mit den Verformungen (z. B. Kraftgrössenverfahren); mit dem Gleichgewicht allein geht es nicht.`,
+      `Here there are more unknowns than equations: the truss is statically indeterminate${x.redundant ? (x.redundantOne ? `, bar ${x.redundant} is redundant` : `, one of ${x.redundant} is redundant`) : ''}. Such systems are calculated with the deformations as well (e.g. the force method); equilibrium alone is not enough.`));
   } else {
     paragraphs.push(L('Die Zählregel ist nur eine notwendige Bedingung: Ein Feld ohne Diagonale (ein Viereck aus vier Stäben) macht ein Fachwerk trotz richtiger Zahl beweglich. Die App prüft das zusätzlich – hier ist kein Knoten beweglich.',
       'The counting rule is only a necessary condition: a panel without a diagonal (a quadrilateral of four bars) makes a truss movable despite the right count. The app checks this as well – here no node can move.'));
@@ -136,7 +136,7 @@ export function whyNode(x) {
     ]);
   }
   const paragraphs = [
-    L(`An Knoten ${x.node} ${x.kind === 'two' ? 'sind nur noch zwei Stabkräfte' : 'ist nur noch eine Stabkraft'} unbekannt (${x.unknowns}). Mit ΣH = 0 und ΣV = 0 hat man zwei Gleichungen – man geht immer zu einem Knoten mit höchstens 2 Unbekannten.`,
+    L(`Am Knoten ${x.node} ${x.kind === 'two' ? 'sind nur noch zwei Stabkräfte' : 'ist nur noch eine Stabkraft'} unbekannt (${x.unknowns}). Mit ΣH = 0 und ΣV = 0 hat man zwei Gleichungen – man geht immer zu einem Knoten mit höchstens 2 Unbekannten.`,
       `At node ${x.node} only ${x.kind === 'two' ? 'two bar forces are' : 'one bar force is'} unknown (${x.unknowns}). ΣH = 0 and ΣV = 0 give two equations – always go to a node with at most 2 unknowns.`),
     L('Unbekannte Stabkräfte setzt man als <b>Zug</b> an: Der Pfeil zeigt vom Knoten weg. Ein negatives Ergebnis heisst Druck. Bekannte Stabkräfte setzt man mit ihrem Vorzeichen ein – so stimmt die Richtung an jedem Knoten von selbst.',
       'Unknown bar forces are assumed as <b>tension</b>: the arrow points away from the node. A negative result means compression. Known bar forces are inserted with their sign – then the direction is right at every node automatically.'),
@@ -202,7 +202,7 @@ export function whyRitterCut(x) {
       `Three equilibrium conditions hold for the cut-off part (ΣH, ΣV, ΣM). More than three unknown bar forces cannot be found with them – that is why the section cuts exactly three bars (${x.bars}).`),
     x.support
       ? L(`Gerechnet wird am Teil mit Lager ${x.support}, dessen Lagerkräfte schon bekannt sind. Der andere Teil gibt dasselbe Ergebnis, braucht aber andere Kräfte.`,
-        `The part with support ${x.support} is used, whose support reactions are already known. The other part gives the same result but needs other forces.`)
+        `The part with ${x.support.includes(',') ? 'supports' : 'support'} ${x.support} is used, whose support reactions are already known. The other part gives the same result but needs other forces.`)
       : L('Gerechnet wird am Teil, an dem weniger Kräfte angreifen; der andere Teil gibt dasselbe Ergebnis.', 'The part with fewer forces is used; the other part gives the same result.'),
     L('Die geschnittenen Stäbe werden als Zug angesetzt: Der Pfeil zeigt vom Teil weg. Ein negatives Ergebnis heisst Druck.', 'The cut bars are assumed in tension: the arrow points away from the part. A negative result means compression.'),
   ]);

@@ -12,6 +12,7 @@ const MODULES = [
   './tests-terms.js', // Stufe „Erklärt“: Begriffe, Erklärung beim Überfahren, Erklärsätze
   './tests-messages.js', // Meldungen zweisprachig
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
+  './tests-runde.js', // Prüfrunde 19.12: je bestätigtem Fund ein Test
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

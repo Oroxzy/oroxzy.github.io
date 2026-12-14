@@ -33,17 +33,19 @@ export function barColorDark(index) {
 // Im Modus „je Stab“ zeichnen Skizze und Kräfteplan Lasten und Lagerkräfte einheitlich orange (Kurs), sonst wie gewohnt
 export const BAR_MODE_LOAD = COLORS.planLoad;
 
-// Farbe einer Stabkraft nach Vorzeichen (Anzeige-Null: |N| < 0.5·10^−decimals)
+// Farbe einer Stabkraft nach Vorzeichen. Nullstab nur bei echter 0 (RE-1, Entscheid 14.12.2026): Der Rechenkern setzt
+// Werte unter 1e−12 · Kraftmassstab genau auf 0; eine Kraft, die nur gerundet 0 ergibt, bleibt Zug bzw. Druck.
+// decimals bleibt als Parameter (frühere Regel nach der Anzeige), wirkt aber nicht mehr.
 export function signColor(N, decimals = 2) {
   if (!Number.isFinite(N)) return COLORS.unsolved;
-  if (Math.abs(N) < 0.5 * Math.pow(10, -decimals)) return COLORS.zero;
+  if (N === 0) return COLORS.zero;
   return N > 0 ? COLORS.tension : COLORS.compression;
 }
 
 // 'tension' | 'compression' | 'zero' | 'unsolved' nach derselben Regel
 export function forceKind(N, decimals = 2) {
   if (!Number.isFinite(N)) return 'unsolved';
-  if (Math.abs(N) < 0.5 * Math.pow(10, -decimals)) return 'zero';
+  if (N === 0) return 'zero';
   return N > 0 ? 'tension' : 'compression';
 }
 
