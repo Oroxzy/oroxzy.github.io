@@ -17,6 +17,11 @@
 //                  Knicken nach SIA 263 (web/shared/steel-buckling.js) mit l_K (leer: lichte Grabenbreite / cos α).
 //                  Negative Lagerkraft (Spriess auf Zug, hebt ab): Warnung „strutLift“. Geneigt: senkrechte
 //                  Komponente V = R · tan α nur ausgewiesen; beide Wände mit denselben Lagen gerechnet.
+//                  Kanalstrebe (Reihe KS, trench-struts.js): Last aus der Typprüfung statt Profilwerten, Länge von
+//                  Anlagefläche zu Anlagefläche L = (b − 2 · h_Longarine) / cos α muss im Bereich der Grösse liegen,
+//                  Nachweis N ≤ F_zul (Gebrauchslast, DIN 4124:1981, 9.4.4), η = N / F_zul. Deckenstütze (Reihe PROP,
+//                  EN 1065): vom Hersteller nur lotrecht zugelassen – nicht gerechnet, η = ∞ mit Fundstelle.
+//                  Baugrube: nur Rohre und Walzprofile (Kanalstreben sind Grabenspriesse bis 3 m).
 //   Einseitige Baugrube (layout 'pit'): nur eine Wand, gleiche Rechnung 1.–4. Statt der Spriesse Schrägsteifen von
 //                  jeder Lage hinunter zu einem eigenen Betonfundament (Widerlager) in der Sohle, je Steifenachse
 //                  (Abstand a) ein Fundament je Lage (Variante B nach dem Realitätsabgleich vom 13.12.2026: in echt hat
@@ -45,13 +50,23 @@ import { profileRecord, rolledNames, STEEL_GRADES } from '../shared/steel-sectio
 import { bucklingResistance } from '../shared/steel-buckling.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { BOXES, boxLength, boxBase, boxRk, boxStrutsFor, boxStrutRanges } from './trench-boxes.js';
+import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, channelStrut, channelFits, channelsFor, channelRangeText, slabProp } from './trench-struts.js';
 
 export const LEHMANN = { soil: 0.65, load: 1.3 };
 // Spundwandstahl (EN 10248-1): Streckgrenze = Zahl im Namen; dazu die Baustahlsorten
 export const WALL_GRADES = { S235: 235, S240GP: 240, S270GP: 270, S275: 275, S320GP: 320, S355: 355, S355GP: 355, S390GP: 390, S430GP: 430 };
 export const POST_FAMILIES = ['HEB', 'HEA', 'HEM', 'IPE'];
 export const WALER_FAMILIES = ['HEB', 'HEA', 'HEM', 'IPE', 'UPN', 'UPE'];
-export const STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM'];
+export const STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM', 'KS', 'PROP'];
+// Rohre und Walzprofile: Knicknachweis aus Profilwerten; nur diese auch als Schrägsteife der Baugrube
+export const ROLLED_STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM'];
+export const STRUT_FAMILY_NAMES = {
+  ROR: ['ROR Rundrohr', 'ROR circular tube'],
+  KS: ['Kanalstrebe (Schake Perfekt)', 'Trench strut (Schake Perfekt)'],
+  PROP: ['Deckenstütze (EN 1065) – nicht zugelassen', 'Slab prop (EN 1065) – not permitted'],
+};
+// Art des Spriesses: 'rolled' (Profilwerte), 'channel' (Kanalstrebe, Last aus der Prüfung), 'prop' (Deckenstütze)
+export const strutKind = (family) => (family === 'KS' ? 'channel' : family === 'PROP' ? 'prop' : 'rolled');
 export const WALL_FAMILY_NAMES = {
   KD: ['Kanaldielen KD', 'Trench sheets KD'],
   CR: ['Kanaldielen CR', 'Trench sheets CR'],
@@ -105,6 +120,8 @@ export const wallFamilies = () => [...new Set(WALL_PROFILES.map((p) => p.f))];
 export function familyNames(kind, family) {
   if (kind === 'sheet') return WALL_PROFILES.filter((p) => p.f === family).map((p) => p.n);
   if (family === 'ROR') return ROR_NAMES;
+  if (family === 'KS') return CHANNEL_STRUTS.map((x) => x.name);
+  if (family === 'PROP') return SLAB_PROPS.map((x) => x.name);
   return rolledNames(family);
 }
 
@@ -151,7 +168,15 @@ export function normalizeTrench(t) {
   fix(t.sheet, wallFamilies(), 'sheet', d.sheet);
   fix(t.post, POST_FAMILIES, 'rolled', d.post);
   fix(t.waler, WALER_FAMILIES, 'rolled', d.waler);
+  // Baugrube: Schrägsteifen nur aus Rohr oder Walzprofil (wie die Verbaubox nur im Graben)
+  if (t.layout === 'pit' && !ROLLED_STRUT_FAMILIES.includes(t.strut.family)) Object.assign(t.strut, { family: d.strut.family, profile: d.strut.profile });
+  const strutBefore = t.strut.profile;
   fix(t.strut, STRUT_FAMILIES, 'rolled', d.strut);
+  // Kanalstrebe neu gewählt: die Grösse, die zur Länge passt (die stärkste; der Lösungsweg nennt die leichteste)
+  if (t.strut.family === 'KS' && t.strut.profile !== strutBefore) {
+    const fit = channelsFor(strutLength(t));
+    if (fit.length) t.strut.profile = fit[0].name;
+  }
   if (!WALL_GRADES[t.sheet.grade]) t.sheet.grade = 'S355';
   if (!STEEL_GRADES[t.grade]) t.grade = 'S355';
   if (!['skempton', 'input'].includes(t.heave.ncMode)) t.heave.ncMode = 'skempton';
@@ -215,7 +240,10 @@ export function validateTrench(t, need) {
   }
   need(!!profileRecord(w.profile), 'trench.waler.profile', 'Profil der Longarine wählen', 'Choose a waler section');
   need(Number.isInteger(w.count) && w.count >= 1 && w.count <= 4, 'trench.waler.count', 'Anzahl Profile 1 bis 4 eingeben', 'Enter 1 to 4 sections');
-  need(!!profileRecord(t.strut.profile), 'trench.strut.profile', 'Profil des Spriesses wählen', 'Choose a strut section');
+  const sKind = strutKind(t.strut.family);
+  if (sKind === 'rolled') need(!!profileRecord(t.strut.profile), 'trench.strut.profile', 'Profil des Spriesses wählen', 'Choose a strut section');
+  else if (sKind === 'channel') need(!!channelStrut(t.strut.profile), 'trench.strut.profile', 'Grösse der Kanalstrebe wählen', 'Choose a trench strut size');
+  else need(!!slabProp(t.strut.profile), 'trench.strut.profile', 'Deckenstütze wählen', 'Choose a slab prop');
   if (t.layout === 'pit') validatePit(t, need);
   const alphaOk = t.layout !== 'pit' && Number.isFinite(t.strut.alpha) && t.strut.alpha >= 0 && t.strut.alpha < 60;
   if (t.layout !== 'pit') need(alphaOk, 'trench.strut.alpha', 'Neigung des Spriesses 0° bis 60° eingeben', 'Enter a strut inclination from 0° to 60°');
@@ -229,8 +257,21 @@ export function validateTrench(t, need) {
     const low = (zLow + drop).toFixed(2);
     need(zLow + drop <= t.h + 1e-9, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + b · tan α = ${low} m > h = ${t.h} m). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + b · tan α = ${low} m > h = ${t.h} m). Reduce the inclination or move the level up`);
   }
+  // Kanalstrebe: Die Länge von Longarine zu Longarine muss im Bereich der gewählten Grösse liegen
+  const cs = sKind === 'channel' ? channelStrut(t.strut.profile) : null;
+  if (cs && alphaOk && pos(t.width) && profileRecord(t.waler.profile)) {
+    const Ls = strutLength(t);
+    const fx = (v) => v.toFixed(2);
+    const fit = channelsFor(Ls);
+    const list = fit.map((x) => `${x.name} (${channelRangeText(x)})`).join(', ');
+    const how = t.strut.alpha > 0 ? '(b − 2 · h_Longarine) / cos α' : 'b − 2 · h_Longarine';
+    const howEn = t.strut.alpha > 0 ? '(b − 2 · h_waler) / cos α' : 'b − 2 · h_waler';
+    if (!(Ls > 0)) need(false, 'trench.width', `Kein Platz für den Spriess: Die Longarinen füllen die Grabenbreite (b − 2 · h_Longarine = ${fx(Ls)} m). Breite grösser oder Longarine kleiner wählen`, `No room for the strut: the walers fill the trench width (b − 2 · h_waler = ${fx(Ls)} m). Choose a larger width or a smaller waler`);
+    else if (fit.length) need(channelFits(cs, Ls), 'trench.strut.profile', `Kanalstrebe ${cs.name} passt nicht: L = ${how} = ${fx(Ls)} m liegt ausserhalb ${channelRangeText(cs)}. Passend: ${list}`, `Trench strut ${cs.name} does not fit: L = ${howEn} = ${fx(Ls)} m lies outside ${channelRangeText(cs)}. Fits: ${list}`);
+    else need(false, 'trench.strut.profile', `Keine Kanalstrebe passt: L = ${how} = ${fx(Ls)} m, Schake Perfekt gibt es von ${fx(CHANNEL_RANGE[0])} bis ${fx(CHANNEL_RANGE[1])} m. Rohr oder Walzprofil wählen`, `No trench strut fits: L = ${howEn} = ${fx(Ls)} m, Schake Perfekt comes from ${fx(CHANNEL_RANGE[0])} to ${fx(CHANNEL_RANGE[1])} m. Choose a tube or a rolled section`);
+  }
   // nur mit Knicknachweis: sonst ist das Feld verborgen und l_K wird nicht gebraucht
-  if (t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
+  if (sKind === 'rolled' && t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
   need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
   need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
   validateHeave(t, need);
@@ -294,6 +335,27 @@ function validatePit(t, need) {
   }
   if (Number.isFinite(t.width) && t.width >= 0.3) need(g.cMax + a.l <= t.width + 1e-9, 'trench.width', `Das Fundament passt nicht in die Baugrube: c + l_F = ${fx(g.cMax)} + ${fx(a.l)} = ${fx(g.cMax + a.l)} m > B = ${fx(t.width)} m`, `The footing does not fit into the pit: c + l_F = ${fx(g.cMax)} + ${fx(a.l)} = ${fx(g.cMax + a.l)} m > B = ${fx(t.width)} m`);
   if (ok(a.b, 0, 10) && Number.isFinite(t.waler.a) && t.waler.a >= 0.3) need(a.b <= t.waler.a + 1e-9, 'trench.abut.b', `Fundament breiter als der Steifenabstand (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): Die Fundamente überlappen. Schmaler wählen oder die Steifen weiter auseinander setzen`, `Footing wider than the raker spacing (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): the footings overlap. Choose a narrower one or space the rakers further apart`);
+}
+
+// Länge des Spriesses im Graben von Anlagefläche zu Anlagefläche: Die Longarinen (Profilhöhe h) liegen vor beiden
+// Wänden, L = (b − 2 · h_Longarine) / cos α. Massgebend für die Grösse der Kanalstrebe.
+export function strutLength(t) {
+  const w = profileRecord(t.waler.profile);
+  const hw = w && Number.isFinite(w.h) ? w.h / 1000 : 0;
+  const a = Number.isFinite(t.strut.alpha) ? t.strut.alpha : 0;
+  return (t.width - 2 * hw) / Math.cos(a * RAD);
+}
+
+// Kanalstrebe bei der Länge L: zulässige Kraft (Gebrauchslast, kleinerer Tabellenwert) und Grenzen
+export function channelResistance(name, L) {
+  const s = channelStrut(name);
+  if (!s) return null;
+  return { kind: 'channel', name, s, L, F: s.F, Fzul: s.Fzul, g: s.g, fits: channelFits(s, L), NRd: NaN, unsupported: '' };
+}
+// Deckenstütze: nicht zugelassen, keine Tragfähigkeit
+export function propResistance(name) {
+  const p = slabProp(name);
+  return p && { kind: 'prop', name, p, NRd: NaN, notApproved: true, unsupported: '' };
 }
 
 // Profilhöhe [m] (Walzprofil h, Rohr D) und Länge der Lagerfläche L_s = Profilhöhe + 2 · Rand
@@ -633,8 +695,12 @@ export function computeTrench(t) {
   const cosA = Math.cos(t.strut.alpha * RAD);
   const tanA = Math.tan(t.strut.alpha * RAD);
   // ohne Knicknachweis zählt eine (verborgene) eingegebene Knicklänge nicht
+  const sKind = strutKind(t.strut.family);
   const Lk = t.strut.buckling && t.strut.lk !== null ? t.strut.lk : t.width / cosA;
-  const strutRes = strutResistance(t.strut.profile, { grade: t.grade, Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
+  const Lstrut = strutLength(t);
+  const strutRes = sKind === 'channel' ? channelResistance(t.strut.profile, Lstrut)
+    : sKind === 'prop' ? propResistance(t.strut.profile)
+    : strutResistance(t.strut.profile, { grade: t.grade, Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
   // Baugrube: je Lage eine eigene Schrägsteife (Neigung, Länge, Knicklänge)
   const pit = t.layout === 'pit';
   const geo = pit ? rakerGeometry(t, levels.map((x) => x.z)) : null;
@@ -659,7 +725,11 @@ export function computeTrench(t) {
     const N = Rmax.R / cA;
     const Nd = t.gammaF * N;
     // V: senkrechte Komponente beim geneigten Spriess (geht in Anschluss und Konsole, nicht nachgewiesen)
-    lv.strut = { N, Nd, V: Rmax.R * tA, NRd: res.NRd, eta: Nd > 0 ? (Number.isFinite(res.NRd) && res.NRd > 0 ? Nd / res.NRd : Infinity) : 0 };
+    // Kanalstrebe: Gebrauchslast gegen die Kraft ohne γ_F; Deckenstütze: nicht zugelassen (η = ∞)
+    const eta = res.kind === 'channel' ? (N > 0 ? N / res.Fzul : 0)
+      : res.kind === 'prop' ? Infinity
+      : Nd > 0 ? (Number.isFinite(res.NRd) && res.NRd > 0 ? Nd / res.NRd : Infinity) : 0;
+    lv.strut = { N, Nd, V: Rmax.R * tA, NRd: res.NRd, eta };
     // Zug in einem Spriess (Lagerkraft der Longarine < 0), nur wenn die Lage selbst Druck bekommt (sonst Warnung „tension“);
     // Rühlwand: kleinste Lagerkraft über alle Versätze der Träger
     let lift = null;
@@ -691,9 +761,13 @@ export function computeTrench(t) {
     }),
   };
   const strut = {
+    kind: sKind, L: pit ? govStrut.rake.L : Lstrut,
     name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: t.strut.buckling,
     // leichtestes Profil: alle Lagen (Baugrube: jede mit ihrer Knicklänge)
-    best: govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', t.strut.family), (n) => {
+    best: sKind === 'prop' ? null : sKind === 'channel' ? (govStrut.strut.N > 0 ? lightest(familyNames('rolled', 'KS'), (n) => {
+      const x = channelStrut(n);
+      return { ok: channelFits(x, Lstrut) && x.Fzul >= govStrut.strut.N - 1e-6, g: x.g, Fzul: x.Fzul, s: x };
+    }) : null) : govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', t.strut.family), (n) => {
       const cases = pit ? levels.map((lv) => ({ Lk: lv.rake.Lk, Nd: lv.strut.Nd })) : [{ Lk, Nd: govStrut.strut.Nd }];
       let r = null;
       let ok = true;

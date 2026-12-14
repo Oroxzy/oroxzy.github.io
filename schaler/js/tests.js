@@ -20,7 +20,8 @@ import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure
 import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
-import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain, rakerGeometry, RAKE_LIMITS } from './trench.js';
+import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain, rakerGeometry, RAKE_LIMITS, strutLength, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES } from './trench.js';
+import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, STRUT_DOCS, channelStrut, channelsFor } from './trench-struts.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
@@ -3027,6 +3028,109 @@ function trenchGroups() {
     // Graben bleibt wie vorher
     const rt = computeTrench(T());
     check(!rt.pit && rt.abut === undefined, 'Graben: ohne Widerlager');
+  }));
+
+  // ---------- Spriess mit Herstellerlast (trench-struts.js, 14.12.2026): Kanalstrebe und Deckenstütze ----------
+  groups.push(group('Graben: Kanalstrebe (Gebrauchslast) und Deckenstütze (nicht zugelassen)', (check, eqv) => {
+    // Katalog: Schake „Perfekt“, Anleitung S. 2, 12 Grössen
+    const cs = (n) => channelStrut(`Perfekt ${n}`);
+    check(CHANNEL_STRUTS.length === 12 && CHANNEL_STRUTS.every((x) => x.L[0] < x.L[1] && x.F.every((v) => v > 0) && x.Fzul === Math.min(...x.F) && x.g > 0 && x.doc === 'schake' && x.page === 2), 'Kanalstreben: 12 Grössen mit Bereich, zwei Lasten, F_zul = kleinere, Gewicht, Quelle S. 2');
+    check(new Set(CHANNEL_STRUTS.map((x) => x.name)).size === 12 && CHANNEL_STRUTS.every((x) => /^Perfekt Ø(32|48|60) Gr\. \d+a?$/.test(x.name)), 'Kanalstreben: eindeutige Namen „Perfekt Ø… Gr. …“');
+    const p32 = cs('Ø32 Gr. 1');
+    const p48 = cs('Ø48 Gr. 3');
+    const p60 = cs('Ø60 Gr. 4');
+    check(p32 && p32.L[0] === 0.5 && p32.L[1] === 0.8 && p32.F[0] === 39.9 && p32.F[1] === 37.2 && p32.g === 5.2, 'Ø32 Gr. 1: 0.50–0.80 m, 39.9 → 37.2 kN, 5.2 kg');
+    check(p48 && p48.L[0] === 1.2 && p48.L[1] === 2.1 && p48.F[0] === 60.1 && p48.F[1] === 51.7 && p48.g === 13, 'Ø48 Gr. 3: 1.20–2.10 m, 60.1 → 51.7 kN, 13 kg');
+    check(p60 && p60.L[0] === 2.4 && p60.L[1] === 3.0 && p60.F[0] === 80.8 && p60.F[1] === 75.3 && p60.g === 26, 'Ø60 Gr. 4: 2.40–3.00 m, 80.8 → 75.3 kN, 26 kg');
+    check(cs('Ø60 Gr. 1').Fzul === 100 && CHANNEL_RANGE[0] === 0.5 && CHANNEL_RANGE[1] === 3.0, 'Ø60 Gr. 1 konstant 100 kN; Bereich aller Grössen 0.50–3.00 m');
+    check(Object.values(STRUT_DOCS).every((d) => /^https:\/\/[^ ]+$/.test(d.url) && d.name.length > 10 && d.stand), 'Quellen der Spriesse mit https-Adresse, Name und Stand');
+    check(SLAB_PROPS.length >= 4 && SLAB_PROPS.every((p) => STRUT_DOCS[p.doc] && p.page > 0 && p.quote.text.length > 10 && (p.quote.lang === 'de' ? p.quote.en : p.quote.de)), 'Deckenstützen: je Fundstelle mit Seite und Zitat samt Übersetzung');
+    check(STRUT_FAMILIES.includes('KS') && STRUT_FAMILIES.includes('PROP') && !ROLLED_STRUT_FAMILIES.includes('KS'), 'Reihen KS und PROP, nicht unter den Walzprofilen');
+    // Länge von Longarine zu Longarine
+    const G = (strut = {}, extra = {}) => T({ h: 2.5, levels: [0.5, 1.8], waler: { profile: 'HEB 120', a: 1.2, n: 3 }, strut: { family: 'KS', profile: 'Perfekt Ø48 Gr. 3', ...strut }, ...extra });
+    eqv(strutLength(G()), 1.8 - 2 * 0.12, 'L = b − 2 · h_Longarine (HEB 120)');
+    eqv(strutLength(G({ alpha: 10 })), 1.56 / Math.cos((10 * Math.PI) / 180), 'geneigt: L = (b − 2 · h_L) / cos α');
+    const fits156 = channelsFor(1.56).map((x) => x.name).join(', ');
+    check(fits156 === 'Perfekt Ø60 Gr. 2, Perfekt Ø48 Gr. 3, Perfekt Ø32 Gr. 4', `bei 1.56 m passen drei Grössen, die stärkste zuerst (${fits156})`);
+    // Rechnung: N wie beim Rohr, η = N / F_zul ohne γ_F, keine Knicklänge
+    const t = G();
+    const r = computeTrench(t);
+    const rRor = computeTrench(G({ family: 'ROR', profile: 'ROR 159x4' }));
+    eqv(r.strut.gov.strut.N, rRor.strut.gov.strut.N, 'Spriesskraft N wie beim Rohr');
+    check(r.strut.kind === 'channel' && near(r.strut.L, 1.56) && r.strut.res.Fzul === 51.7, `Kanalstrebe Ø48 Gr. 3 bei L = 1.56 m: F_zul = 51.7 kN (${r.strut.res.Fzul})`);
+    eqv(r.strut.eta, r.strut.gov.strut.N / 51.7, 'η = N / F_zul');
+    eqv(computeTrench(G({}, { gammaF: 1.35 })).strut.eta, r.strut.eta, 'η hängt nicht von γ_F ab (Gebrauchslast)');
+    check(r.strut.best && r.strut.best.name === 'Perfekt Ø48 Gr. 3', `leichteste passende: Ø48 Gr. 3 (13 kg) vor Ø60 Gr. 2 (${r.strut.best && r.strut.best.name})`);
+    check(issuesOf(t).length === 0, `Ø48 Gr. 3 passt bei 1.56 m: keine Eingabefehler (${issuesOf(t).join(', ')})`);
+    // zu grosse Kraft: keine Grösse reicht
+    const big = computeTrench(G({}, { h: 4.2, levels: [0.8, 2.8], waler: { profile: 'HEB 120', a: 2, n: 3 } }));
+    check(big.strut.eta > 1 && big.strut.best === null, `grosse Kraft (N = ${fixed(big.strut.gov.strut.N, 1)} kN): η > 1, keine Grösse reicht`);
+    // Eingabefehler: Grösse passt nicht zur Länge, keine passt
+    const msgs = (tt) => { const out = []; validateTrench(tt, (ok, path, de) => { if (!ok) out.push(`${path}: ${de}`); }); return out.join(' | '); };
+    const wrong = msgs(G({ profile: 'Perfekt Ø32 Gr. 1' }));
+    check(/trench\.strut\.profile: Kanalstrebe Perfekt Ø32 Gr\. 1 passt nicht: L = b − 2 · h_Longarine = 1\.56 m/.test(wrong) && /Passend: Perfekt Ø60 Gr\. 2/.test(wrong), `falsche Grösse: Meldung mit Länge und passenden Grössen (${wrong})`);
+    const none = msgs(G({}, { width: 4 }));
+    check(/Keine Kanalstrebe passt: L = b − 2 · h_Longarine = 3\.76 m/.test(none), `zu breit: keine Kanalstrebe passt (${none})`);
+    const tilted = msgs(G({ alpha: 8, profile: 'Perfekt Ø60 Gr. 3' }));
+    check(/\(b − 2 · h_Longarine\) \/ cos α = 1\.58 m/.test(tilted), `geneigt: Länge / cos α in der Meldung (${tilted})`);
+    // Auswahl: Wechsel auf die Reihe KS nimmt die stärkste passende Grösse, Baugrube nur Rohr und Walzprofil
+    const sw = T({ h: 2.5, levels: [0.5, 1.8], waler: { profile: 'HEB 120' }, strut: { family: 'KS', profile: 'ROR 159x4' } });
+    check(sw.strut.profile === 'Perfekt Ø60 Gr. 2', `Wechsel auf Kanalstrebe: passende Grösse gewählt (${sw.strut.profile})`);
+    const pit = T({ layout: 'pit', strut: { family: 'KS', profile: 'Perfekt Ø48 Gr. 3' } });
+    check(pit.strut.family === 'ROR' && pit.strut.profile === 'ROR 159x4', `Baugrube: Kanalstrebe wird Rohr (${pit.strut.family} ${pit.strut.profile})`);
+    check(T({ layout: 'pit', strut: { family: 'PROP', profile: 'PERI PEP Ergo' } }).strut.family === 'ROR', 'Baugrube: Deckenstütze wird Rohr');
+    // Texte: Lösungsweg, Kurzergebnis, Hinweise, Quellen (DE und EN)
+    const m = { mode: 'trench', trench: t };
+    const sol = trenchSolution(m, r);
+    check(/Kanalstrebe: Gebrauchslast aus der Typprüfung/.test(sol) && /F_\{zul\} = \\min\(60\.1;\\ 51\.7\)/.test(sol) && /DIN 4124:1981, 9\.4\.4/.test(sol) && /bobbie\.de/.test(sol) === false && /S\. 2/.test(sol), 'Lösungsweg: Gebrauchslast, F_zul = min(60.1; 51.7), DIN 4124 9.4.4, Fundstelle mit Seite');
+    check(!/N_\{K,Rd\}|\\lambda_K/.test(sol.slice(sol.indexOf('Kanalstrebe: Gebrauchslast'))), 'Lösungsweg Kanalstrebe: kein Knicknachweis aus Profilwerten');
+    // schwerere Grösse gewählt: Vorschlag der leichtesten mit ihrem Bereich (14.12.: las die Länge statt des Bereichs)
+    const t60 = G({ profile: 'Perfekt Ø60 Gr. 2' });
+    const sol60 = trenchSolution({ mode: 'trench', trench: t60 }, computeTrench(t60));
+    check(/Leichteste passende Kanalstrebe: Perfekt Ø48 Gr\. 3 \(1\.20–2\.10 m, F<sub>zul<\/sub> = 51\.7 kN, 13\.0 kg\)/.test(sol60), 'Ø60 Gr. 2 gewählt: Vorschlag Ø48 Gr. 3 mit Bereich, F_zul und Gewicht');
+    check(/1\.20 \\le L = 1\.56 \\le 2\.10/.test(sol), 'Lösungsweg: Länge im Bereich der Grösse');
+    const sum = trenchSummaryHtml(m, r);
+    check(/Kanalstrebe \(Gebrauchslast\)/.test(sum) && /F<sub>zul<\/sub> = 51\.7 kN/.test(sum) && /Spriesskraft \(ohne γ_F\)/.test(sum), 'Kurzergebnis: Nachweis Gebrauchslast, F_zul, Kraft ohne γ_F');
+    check(trenchMessages(m, r).some((x) => x.kind === 'note' && /Spindeln abwechselnd rechts und links/.test(x.text)), 'Hinweis: Einbau nach der Anleitung (Spindeln abwechselnd)');
+    const srcs = trenchSourceItems().join(' ');
+    check(/bobbie\.de\/media\/uattachments\/260\/SCHA20211/.test(srcs) && /Z-8\.311-905/.test(srcs) && /Z-8\.311-1007/.test(srcs) && /peri\.pt/.test(srcs), 'Quellen: Schake-Anleitung, Zulassungen Doka und Hünnebeck, PERI');
+    setLanguage('en', { store: false });
+    const solEn = trenchSolution(m, r);
+    const sumEn = trenchSummaryHtml(m, r);
+    setLanguage('de', { store: false });
+    check(/trench strut: working load from the type test/.test(solEn) && /working load already contains the safety/.test(solEn) && /Trench strut \(working load\)/.test(sumEn) && !/Gebrauchslast|Kanalstrebe:/.test(solEn.replace(/Kanalstreben „Perfekt“[^)]*\)/g, '')), 'Englisch: Lösungsweg und Kurzergebnis übersetzt');
+    // Deckenstütze: gerechnet wird alles ausser dem Spriess, der Spriess ist „nicht zugelassen“
+    const tp = G({ family: 'PROP', profile: 'Doka Eurex 20 top' });
+    const rp = computeTrench(tp);
+    check(rp.ok && rp.strut.kind === 'prop' && rp.strut.eta === Infinity && rp.strut.best === null && issuesOf(tp).length === 0, 'Deckenstütze: keine Eingabefehler, η = ∞, kein Vorschlag');
+    eqv(rp.waler.gov.waler.M, r.waler.gov.waler.M, 'Deckenstütze: Wand und Longarine wie sonst gerechnet');
+    const mp = { mode: 'trench', trench: tp };
+    const solP = trenchSolution(mp, rp);
+    check(/Deckenstütze: als Spriess nicht zugelassen/.test(solP) && /„lotrecht stehend unter lotrechten Lasten“/.test(solP) && /„Nur lotrechter Einsatz gestattet“/.test(solP) && /S\. 14/.test(solP), 'Lösungsweg Deckenstütze: Zitat aus Zulassung und Anwenderinformation mit Seite');
+    const sumP = trenchSummaryHtml(mp, rp);
+    check(/waagrecht nicht zugelassen/.test(sumP) && /Deckenstütze/.test(sumP), 'Kurzergebnis: Spriess „waagrecht nicht zugelassen“');
+    check(trenchMessages(mp, rp).some((x) => x.kind === 'warn' && /nur lotrecht zugelassen/.test(x.text)), 'Warnung: Deckenstützen nur lotrecht zugelassen');
+    const tq = G({ family: 'PROP', profile: 'PERI PEP Ergo' });
+    const solQ = trenchSolution({ mode: 'trench', trench: tq }, computeTrench(tq));
+    check(/„not suitable for a planned transfer of horizontal loads“ \(für eine planmässige Übertragung waagrechter Lasten nicht geeignet\)/.test(solQ), 'PERI: englisches Zitat mit deutscher Übersetzung');
+    // Skizzen: Kanalstrebe mit Gelenken und Gewinde, Deckenstütze rot schraffiert; keine NaN
+    const fig = trenchSectionFigure(m, r);
+    const figP = trenchSectionFigure(mp, rp);
+    const figT = (() => { const tt = G({ alpha: 8, profile: 'Perfekt Ø60 Gr. 2' }); return trenchSectionFigure({ mode: 'trench', trench: tt }, computeTrench(tt)); })();
+    check(!/NaN|undefined/.test(fig + figP + figT + trenchFrontFigure(m, r) + trenchFrontFigure(mp, rp)), 'Skizzen Kanalstrebe, Deckenstütze, geneigt und Ansicht: ohne NaN');
+    check((fig.match(/class="sk-pin"/g) || []).length >= 4 && /Perfekt Ø48 Gr\. 3/.test(fig) && !/sk-not-approved/.test(fig), 'Skizze Kanalstrebe: gelenkige Köpfe je Lage, Name');
+    check(/sk-not-approved/.test(figP) && /nicht zugelassen/.test(figP), 'Skizze Deckenstütze: rot schraffiert, „nicht zugelassen“');
+    check(/rotate\(/.test(figT), 'Skizze geneigte Kanalstrebe: gedreht');
+    // Eingabe: Grösse statt Profil, kein Knick-Haken; Baugrube: KS und PROP ausgegraut
+    const cards = cardsHtml(m);
+    check(/id="f-trench-channelSize"/.test(cards) && !/id="f-trench-strut-buckling"/.test(cards) && !/id="f-trench-strut-profile"/.test(cards), 'Eingabe Kanalstrebe: Auswahl der Grösse, kein Knicknachweis');
+    check(/id="f-trench-propType"/.test(cardsHtml(mp)), 'Eingabe Deckenstütze: Auswahl der Stütze');
+    const pitCards = cardsHtml({ ...defaultModel(), mode: 'trench', trench: T({ layout: 'pit' }) });
+    check(/<option value="KS"[^>]*disabled/.test(pitCards) && /<option value="PROP"[^>]*disabled/.test(pitCards) && /<option value="ROR"(?![^>]*disabled)/.test(pitCards), 'Baugrube: Kanalstrebe und Deckenstütze ausgegraut');
+    // Datei und Link: Reihe und Grösse bleiben erhalten
+    const dm = { ...defaultModel(), mode: 'trench', trench: G() };
+    const back = fromLink(toLink(dm));
+    check(back && back.trench.strut.family === 'KS' && back.trench.strut.profile === 'Perfekt Ø48 Gr. 3', 'Link: Kanalstrebe Ø48 Gr. 3 bleibt erhalten');
   }));
   return groups;
 }

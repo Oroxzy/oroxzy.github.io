@@ -12,6 +12,7 @@ import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
 import { profileGeometry } from '../shared/steel-sections.js';
 import { sketchKit } from './sketch-style.js';
 import { wallValues } from './trench.js';
+import { channelStrut, channelTubeD, slabProp, PROP_TUBE_D } from './trench-struts.js';
 import { L } from './i18n.js';
 
 export const r1 = (v) => Math.round(v * 10) / 10;
@@ -40,7 +41,12 @@ export function soilKindOf(t) {
 // Abmessungen der Bauteile in mm (mit Ersatzwerten, falls ein Profil fehlt)
 export function memberGeo(t) {
   const w = profileGeometry(t.waler.profile) || { kind: 'I', h: 160, b: 160, tw: 8, tf: 13 };
-  const s = profileGeometry(t.strut.profile) || { kind: 'CHS', h: 160, b: 160, D: 160, t: 5 };
+  // Kanalstrebe: Stellrohr und Spindel; Deckenstütze: Aussenrohr (Durchmesser für die Skizze, trench-struts.js)
+  const cs = channelStrut(t.strut.profile);
+  const sp = !cs && slabProp(t.strut.profile);
+  const s = cs ? { kind: 'CHS', special: 'channel', h: channelTubeD(cs), b: channelTubeD(cs), D: channelTubeD(cs), t: 4, spindle: cs.d }
+    : sp ? { kind: 'CHS', special: 'prop', h: PROP_TUBE_D, b: PROP_TUBE_D, D: PROP_TUBE_D, t: 3 }
+    : profileGeometry(t.strut.profile) || { kind: 'CHS', h: 160, b: 160, D: 160, t: 5 };
   const p = profileGeometry(t.post.profile) || { kind: 'I', h: 200, b: 200, tw: 9, tf: 15 };
   const v = wallValues(t.sheet.profile) || { h: 80, b: 600, t: 6, family: 'KD' };
   // Kanaldielen und Leichtprofile: Tröge gleich gerichtet; Spundbohlen (U, Z): Wellen abwechselnd

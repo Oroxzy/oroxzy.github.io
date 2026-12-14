@@ -154,7 +154,48 @@ export function trenchSectionFigure(model, r) {
     return w;
   };
 
-  // Spriess in Ansicht: Kopfplatten, Spindel mit Mutter, Rohr bzw. Profil, Achse; geneigt um den Winkel der Enden
+  // Gewinde als schräge Striche über [xa, xb], Höhe d um cy; dir −1: Linksgewinde
+  const thread = (xa, xb, d, cy, dir = 1) => {
+    let th = '';
+    for (let x = xa + 2; x < xb - 1.5; x += 2.6) th += `M${r1(x)},${r1(cy - d / 2)} l${dir * 1.2},${r1(d)}`;
+    return th ? `<path class="sk-brace-out" d="${th}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.hatch}"/>` : '';
+  };
+  // Kanalstrebe: gelenkige Köpfe, Spindeln mit Rechts- und Linksgewinde, Stellrohr mit Knebel in der Mitte
+  const channelView = (x1, x2, cy, pw) => {
+    const dsp = Math.max(3, (ds * G.strut.spindle) / G.strut.D);
+    const jr = clamp(ds * 0.3, 2.2, 4);
+    const xs1 = x1 + pw + 1.6 * jr;
+    const xs2 = x2 - pw - 1.6 * jr;
+    const tl = (xs2 - xs1) * 0.5;
+    const cx = (x1 + x2) / 2;
+    const xt1 = cx - tl / 2;
+    const xt2 = cx + tl / 2;
+    let g = '';
+    g += K.part('steelView', { x: xs1, y: cy - dsp / 2, w: xt1 - xs1, h: dsp }, { width: lw.thin + 0.2 }) + thread(xs1, xt1, dsp, cy, 1);
+    g += K.part('steelView', { x: xt2, y: cy - dsp / 2, w: xs2 - xt2, h: dsp }, { width: lw.thin + 0.2 }) + thread(xt2, xs2, dsp, cy, -1);
+    g += K.part('strut', { x: xt1, y: cy - ds / 2, w: tl, h: ds });
+    g += `<path class="sk-brace-out" d="M${r1(cx)},${r1(cy - ds * 0.95)} V${r1(cy + ds * 0.95)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.edge + 0.8)}" stroke-linecap="round"/>`;
+    for (const x of [x1 + pw + jr, x2 - pw - jr]) g += `<circle class="sk-pin" cx="${r1(x)}" cy="${r1(cy)}" r="${r1(jr)}" fill="${pal.paper}" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}"/>`;
+    return g;
+  };
+  // Deckenstütze: Aussenrohr mit Gewinde, Stellmutter, Steckbolzen, Innenrohr mit Lochreihe; rot schraffiert, weil
+  // als Spriess nicht zugelassen
+  const propView = (x1, x2, cy, pw) => {
+    const di = Math.max(3, ds * 0.68);
+    const xo2 = x1 + pw + (x2 - x1 - 2 * pw) * 0.55;
+    const th = clamp(ds * 1.6, 8, 22);
+    let g = K.part('strut', { x: x1 + pw, y: cy - ds / 2, w: xo2 - x1 - pw, h: ds }) + thread(xo2 - th, xo2, ds, cy, 1);
+    g += K.part('steelView', { x: xo2, y: cy - di / 2, w: x2 - pw - xo2, h: di }, { width: lw.thin + 0.2 });
+    for (let x = xo2 + 8; x < x2 - pw - 5; x += 10) g += `<circle cx="${r1(x)}" cy="${r1(cy)}" r="0.9" fill="${pal.steelLine}"/>`;
+    g += K.part('steelView', { x: xo2 - th * 0.6, y: cy - ds * 0.72, w: 5.5, h: ds * 1.44 }, { width: lw.edge });
+    g += `<path class="sk-brace-out" d="M${r1(xo2 + 2.5)},${r1(cy - ds * 0.82)} V${r1(cy + ds * 0.82)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.edge + 0.6)}" stroke-linecap="round"/>`;
+    let x = '';
+    for (let u = x1; u < x2; u += 7) x += `M${r1(u)},${r1(cy + ds / 2 + 3)} l6,${r1(-ds - 6)}`;
+    g += `<path class="sk-not-approved" d="${x}" fill="none" stroke="${pal.react}" stroke-width="${r1(lw.thin + 0.4)}" stroke-opacity="0.85"/>`;
+    return g;
+  };
+  // Spriess in Ansicht: Kopfplatten, Spindel mit Mutter, Rohr bzw. Profil, Achse; geneigt um den Winkel der Enden.
+  // Kanalstrebe und Deckenstütze mit eigener Darstellung (channelView, propView)
   const strutView = (xa, ya, xb, yB) => {
     const Ls = Math.hypot(xb - xa, yB - ya);
     const cx = (xa + xb) / 2;
@@ -164,6 +205,13 @@ export function trenchSectionFigure(model, r) {
     const pw = 3;
     const sl = clamp(Ls * 0.17, 12, 26);
     let g = K.line(x1 - 6, cy, x2 + 6, cy, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
+    const special = G.strut.special === 'channel' ? channelView(x1, x2, cy, pw) : G.strut.special === 'prop' ? propView(x1, x2, cy, pw) : '';
+    if (special) {
+      g += special;
+      for (const x of [x1, x2 - pw]) g += K.part('steel', { x, y: cy - ds / 2 - 3.5, w: pw, h: ds + 7 }, { width: lw.thin, hatch: false });
+      const angS = (Math.atan2(yB - ya, xb - xa) * 180) / Math.PI;
+      return Math.abs(angS) > 0.05 ? `<g transform="rotate(${r1(angS)} ${r1(cx)} ${r1(cy)})">${g}</g>` : g;
+    }
     // Spindel mit Gewinde und Mutter
     g += K.part('steelView', { x: x1 + pw, y: cy - ds * 0.2, w: sl, h: ds * 0.4 }, { width: lw.thin + 0.2 });
     let th = '';
@@ -238,14 +286,19 @@ export function trenchSectionFigure(model, r) {
     const tx = (xa + xb) / 2;
     const first = lvs[0];
     const last = lvs[lvs.length - 1];
-    const sTxt = fit(L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`), t.strut.profile);
+    const sk = r.strut.kind;
+    const sLong = sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
+      : sk === 'prop' ? L(`${t.strut.profile}: nicht zugelassen`, `${t.strut.profile}: not permitted`)
+      : L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`);
+    const sTxt = fit(sLong, sk === 'prop' ? L('nicht zugelassen', 'not permitted') : t.strut.profile);
+    const sStyle = sk === 'prop' ? { ...T.react, anchor: 'middle', size: 10 } : { ...T.muted, anchor: 'middle', size: 10 };
     const wTxt = fit(L(`Longarine ${walerName}`, `Waler ${walerName}`), walerName);
     if (tanA === 0) {
-      over += K.labelFree(placed, tx, yUnder(first), sTxt, { ...T.muted, anchor: 'middle', size: 10 });
+      over += K.labelFree(placed, tx, yUnder(first), sTxt, sStyle);
       const yw = lvs.length > 1 ? yUnder(last) : yUnder(first) + 13;
       if (yw < yS - 4) over += K.labelFree(placed, tx, yw, wTxt, { ...T.muted, anchor: 'middle', size: 10 });
     } else {
-      over += K.labelFree(placed, tx, Y(0) - 6 > 30 && t.top * k > 16 ? Y(0) + 12 : yS - 20, sTxt, { ...T.muted, anchor: 'middle', size: 10 });
+      over += K.labelFree(placed, tx, Y(0) - 6 > 30 && t.top * k > 16 ? Y(0) + 12 : yS - 20, sTxt, sStyle);
       over += K.labelFree(placed, tx, yS - 7, wTxt, { ...T.muted, anchor: 'middle', size: 10 });
     }
   }

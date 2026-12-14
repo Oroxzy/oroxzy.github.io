@@ -7,6 +7,7 @@ import './shared-lang.js';
 import { LEHMANN, WALL_FAMILY_NAMES } from './trench.js';
 import { resultHtml, panel } from './result-kit.js';
 import { BOX_DOCS, BOX_STRUTS } from './trench-boxes.js';
+import { STRUT_DOCS, channelRangeText } from './trench-struts.js';
 
 const f = (v, d = 2) => fixed(v, d);
 const subs = (html) => String(html).replace(/([A-Za-zσγτληΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)?)/g, '$1<sub>$2</sub>');
@@ -166,31 +167,72 @@ export function trenchSolution(model, r, { explain = false } = {}) {
       body += eq(`V = R \\cdot \\tan\\alpha = ${f(g.waler.Rmax)} \\cdot \\tan ${f(t.strut.alpha, 1)}^\\circ = ${f(g.strut.V)}${u('kN')}`);
       body += note(L(`V: senkrechte Komponente je Spriess. Anschluss des Spriesses und Auflager der Longarine (Konsole) müssen sie aufnehmen – nicht nachgewiesen. Beide Wände sind mit denselben Lagen gerechnet (vereinfacht): An der Gegenwand liegt das untere Ende um b · tan α = ${f(t.width)} · tan ${f(t.strut.alpha, 1)}° = ${f(t.width * r.strut.tanA)} m tiefer.`, `V: vertical component per strut. The strut connection and the waler bearing (bracket) must carry it – not checked. Both walls are calculated with the same levels (simplified): on the opposite wall the lower end lies b · tan α = ${f(t.width)} · tan ${f(t.strut.alpha, 1)}° = ${f(t.width * r.strut.tanA)} m deeper.`));
     } else body += eq(`N = R = ${f(g.strut.N)}${u('kN')}`);
-    body += res(`N_d = \\gamma_F \\cdot N = ${f(t.gammaF)} \\cdot ${f(g.strut.N)} = ${underlined(`${f(g.strut.Nd)}${u('kN')}`)}`);
-    body += given(L(`Gewählt ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`, `Chosen ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`));
-    const c4 = res0.cls === 4 && Number.isFinite(res0.Aeff);
-    if (c4) body += given(L(`Querschnittsklasse 4: Die dünnen Bleche beulen örtlich, es zählt die wirksame Fläche A_eff = ${f(res0.Aeff / 100, 2)} cm² (EN 1993-1-5).`, `Cross-section class 4: the thin plates buckle locally, the effective area A_eff = ${f(res0.Aeff / 100, 2)} cm² counts (EN 1993-1-5).`));
-    if (res0.unsupported) {
-      body += note(L(`${escapeHtml(res0.unsupported)}. Ein dickeres oder kleineres Rohr wählen.`, `${escapeHtml(res0.unsupported)}. Choose a thicker or smaller tube.`));
-    } else if (s.buckling) {
-      body += eq(`l_K = ${t.strut.lk !== null ? f(s.Lk) : t.strut.alpha > 0 ? `\\dfrac{${f(t.width)}}{\\cos ${f(t.strut.alpha, 1)}^\\circ} = ${f(s.Lk)}` : f(s.Lk)}${u('m')}${t.strut.lk === null ? `\\quad \\text{(${t.strut.alpha > 0 ? L('Länge des geneigten Spriesses', 'length of the inclined strut') : L('lichte Grabenbreite', 'clear trench width')})}` : ''}`);
-      body += eq(`\\lambda_K = \\dfrac{l_K}{i} = \\dfrac{${f(s.Lk * 1000, 0)}}{${f(res0.i, 1)}} = ${f(res0.lambdaK, 1)},\\qquad \\bar\\lambda_K = \\dfrac{\\lambda_K}{\\lambda_E}${c4 ? ' \\cdot \\sqrt{\\dfrac{A_{eff}}{A}}' : ''} = \\dfrac{${f(res0.lambdaK, 1)}}{${f(res0.lambdaE, 1)}}${c4 ? ` \\cdot \\sqrt{\\dfrac{${f(res0.Aeff, 0)}}{${f(res0.A, 0)}}}` : ''} = ${f(res0.lambdaBar, 3)}`);
-      body += eq(`\\text{${L('Kurve', 'curve')} ${res0.curve}},\\ \\alpha = ${res0.alpha}:\\quad \\chi_K = ${f(res0.chi, 3)}`);
-      body += res(`N_{K,Rd} = \\dfrac{\\chi_K \\cdot ${c4 ? 'A_{eff}' : 'A'} \\cdot f_y}{\\gamma_M} = \\dfrac{${f(res0.chi, 3)} \\cdot ${f(c4 ? res0.Aeff : res0.A, 0)} \\cdot ${f(res0.fy, 0)}}{${f(t.gammaM)} \\cdot 1000} = ${underlined(`${f(res0.NRd, 1)}${u('kN')}`)}`);
-      body += proofLine({ label: L('Knicken', 'Buckling'), num: g.strut.Nd, den: res0.NRd, numName: 'N_d', denName: 'N_{K,Rd}', digits: 1 });
-    } else {
-      body += res(`N_{Rd} = \\dfrac{${c4 ? 'A_{eff}' : 'A'} \\cdot f_y}{\\gamma_M} = \\dfrac{${f(c4 ? res0.Aeff : res0.A, 0)} \\cdot ${f(res0.fy, 0)}}{${f(t.gammaM)} \\cdot 1000} = ${underlined(`${f(res0.NRd, 1)}${u('kN')}`)}`);
-      body += proofLine({ label: L('Druck', 'Compression'), num: g.strut.Nd, den: res0.NRd, numName: 'N_d', denName: 'N_{Rd}', digits: 1 });
-      body += note(L('Ohne Knicknachweis gerechnet (abgeschaltet).', 'Calculated without a buckling check (switched off).'));
+    if (s.kind === 'channel') add(L('Spriess', 'Strut'), L('Kanalstrebe: Gebrauchslast aus der Typprüfung', 'trench strut: working load from the type test'), body + channelBody(t, r));
+    else if (s.kind === 'prop') add(L('Spriess', 'Strut'), L('Deckenstütze: als Spriess nicht zugelassen', 'slab prop: not permitted as a strut'), body + propBody(t, r));
+    else {
+      body += res(`N_d = \\gamma_F \\cdot N = ${f(t.gammaF)} \\cdot ${f(g.strut.N)} = ${underlined(`${f(g.strut.Nd)}${u('kN')}`)}`);
+      body += given(L(`Gewählt ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`, `Chosen ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`));
+      const c4 = res0.cls === 4 && Number.isFinite(res0.Aeff);
+      if (c4) body += given(L(`Querschnittsklasse 4: Die dünnen Bleche beulen örtlich, es zählt die wirksame Fläche A_eff = ${f(res0.Aeff / 100, 2)} cm² (EN 1993-1-5).`, `Cross-section class 4: the thin plates buckle locally, the effective area A_eff = ${f(res0.Aeff / 100, 2)} cm² counts (EN 1993-1-5).`));
+      if (res0.unsupported) {
+        body += note(L(`${escapeHtml(res0.unsupported)}. Ein dickeres oder kleineres Rohr wählen.`, `${escapeHtml(res0.unsupported)}. Choose a thicker or smaller tube.`));
+      } else if (s.buckling) {
+        body += eq(`l_K = ${t.strut.lk !== null ? f(s.Lk) : t.strut.alpha > 0 ? `\\dfrac{${f(t.width)}}{\\cos ${f(t.strut.alpha, 1)}^\\circ} = ${f(s.Lk)}` : f(s.Lk)}${u('m')}${t.strut.lk === null ? `\\quad \\text{(${t.strut.alpha > 0 ? L('Länge des geneigten Spriesses', 'length of the inclined strut') : L('lichte Grabenbreite', 'clear trench width')})}` : ''}`);
+        body += eq(`\\lambda_K = \\dfrac{l_K}{i} = \\dfrac{${f(s.Lk * 1000, 0)}}{${f(res0.i, 1)}} = ${f(res0.lambdaK, 1)},\\qquad \\bar\\lambda_K = \\dfrac{\\lambda_K}{\\lambda_E}${c4 ? ' \\cdot \\sqrt{\\dfrac{A_{eff}}{A}}' : ''} = \\dfrac{${f(res0.lambdaK, 1)}}{${f(res0.lambdaE, 1)}}${c4 ? ` \\cdot \\sqrt{\\dfrac{${f(res0.Aeff, 0)}}{${f(res0.A, 0)}}}` : ''} = ${f(res0.lambdaBar, 3)}`);
+        body += eq(`\\text{${L('Kurve', 'curve')} ${res0.curve}},\\ \\alpha = ${res0.alpha}:\\quad \\chi_K = ${f(res0.chi, 3)}`);
+        body += res(`N_{K,Rd} = \\dfrac{\\chi_K \\cdot ${c4 ? 'A_{eff}' : 'A'} \\cdot f_y}{\\gamma_M} = \\dfrac{${f(res0.chi, 3)} \\cdot ${f(c4 ? res0.Aeff : res0.A, 0)} \\cdot ${f(res0.fy, 0)}}{${f(t.gammaM)} \\cdot 1000} = ${underlined(`${f(res0.NRd, 1)}${u('kN')}`)}`);
+        body += proofLine({ label: L('Knicken', 'Buckling'), num: g.strut.Nd, den: res0.NRd, numName: 'N_d', denName: 'N_{K,Rd}', digits: 1 });
+      } else {
+        body += res(`N_{Rd} = \\dfrac{${c4 ? 'A_{eff}' : 'A'} \\cdot f_y}{\\gamma_M} = \\dfrac{${f(c4 ? res0.Aeff : res0.A, 0)} \\cdot ${f(res0.fy, 0)}}{${f(t.gammaM)} \\cdot 1000} = ${underlined(`${f(res0.NRd, 1)}${u('kN')}`)}`);
+        body += proofLine({ label: L('Druck', 'Compression'), num: g.strut.Nd, den: res0.NRd, numName: 'N_d', denName: 'N_{Rd}', digits: 1 });
+        body += note(L('Ohne Knicknachweis gerechnet (abgeschaltet).', 'Calculated without a buckling check (switched off).'));
+      }
+      if (s.best && s.best.name !== s.name) body += note(L(`Leichtestes passendes Profil dieser Reihe: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`, `Lightest suitable section of this series: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`));
+      else if (!s.best && g.strut.Nd > 0) body += note(L('Kein Profil dieser Reihe reicht – eine andere Reihe wählen oder die Spriesse enger setzen.', 'No section of this series is sufficient – choose another series or place the struts closer together.'));
+      add(L('Spriess', 'Strut'), s.buckling ? L('Druck mit Knicken nach SIA 263', 'compression with buckling to SIA 263') : L('Druck', 'compression'), body);
     }
-    if (s.best && s.best.name !== s.name) body += note(L(`Leichtestes passendes Profil dieser Reihe: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`, `Lightest suitable section of this series: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`));
-    else if (!s.best && g.strut.Nd > 0) body += note(L('Kein Profil dieser Reihe reicht – eine andere Reihe wählen oder die Spriesse enger setzen.', 'No section of this series is sufficient – choose another series or place the struts closer together.'));
-    add(L('Spriess', 'Strut'), s.buckling ? L('Druck mit Knicken nach SIA 263', 'compression with buckling to SIA 263') : L('Druck', 'compression'), body);
   }
 
   // 7. Grundbruch
   if (r.heave) add(...heaveStep(t, r));
   return parts.join('');
+}
+
+// ---------- Spriess mit Last aus der Herstellerprüfung (trench-struts.js) ----------
+
+// Zitat in der Sprache des Dokuments, in der anderen Sprache mit Übersetzung
+const quoteText = (q) => (q.lang === 'de' ? L(`„${q.text}“`, `“${q.text}” (${q.en})`) : L(`„${q.text}“ (${q.de})`, `“${q.text}”`));
+const strutDocRef = (key, page) => docRef(STRUT_DOCS[key], page);
+
+// Kanalstrebe: Länge von Longarine zu Longarine, Grösse im Bereich, kleinere Gebrauchslast, Nachweis N ≤ F_zul
+function channelBody(t, r) {
+  const s = r.strut;
+  const g = s.gov;
+  const c = s.res;
+  const hw = r.waler.rec && Number.isFinite(r.waler.rec.h) ? r.waler.rec.h / 1000 : 0;
+  const al = f(t.strut.alpha, 1);
+  let body = given(L(`Länge der Strebe von Anlagefläche zu Anlagefläche: Vor jeder Wand liegt die Longarine ${escapeHtml(t.waler.profile)} mit der Profilhöhe h_L = ${f(hw, 3)} m`, `Length of the strut from bearing face to bearing face: in front of each wall lies the waler ${escapeHtml(t.waler.profile)} with the section depth h_L = ${f(hw, 3)} m`));
+  body += eq(`L = ${t.strut.alpha > 0 ? `\\dfrac{b - 2 \\cdot h_L}{\\cos\\alpha} = \\dfrac{${f(t.width)} - 2 \\cdot ${f(hw, 3)}}{\\cos ${al}^\\circ}` : `b - 2 \\cdot h_L = ${f(t.width)} - 2 \\cdot ${f(hw, 3)}`} = ${f(s.L)}${u('m')}`);
+  body += given(L(`Gewählt Kanalstrebe Schake ${escapeHtml(c.name)} (Spindel Ø${c.s.d} mm, ${f(c.s.g, 1)} kg): Länge ${channelRangeText(c.s)}, Gebrauchslast ${f(c.F[0], 1)} kN am kurzen und ${f(c.F[1], 1)} kN am langen Ende (${strutDocRef(c.s.doc, c.s.page)})`, `Chosen trench strut Schake ${escapeHtml(c.name)} (spindle Ø${c.s.d} mm, ${f(c.s.g, 1)} kg): length ${channelRangeText(c.s)}, working load ${f(c.F[0], 1)} kN at the short and ${f(c.F[1], 1)} kN at the long end (${strutDocRef(c.s.doc, c.s.page)})`));
+  body += eq(`${f(c.s.L[0])} \\le L = ${f(s.L)} \\le ${f(c.s.L[1])}${u('m')}\\quad \\text{(${L('Grösse passt', 'size fits')})}`);
+  body += res(`F_{zul} = \\min(${f(c.F[0], 1)};\\ ${f(c.F[1], 1)}) = ${underlined(`${f(c.Fzul, 1)}${u('kN')}`)}`);
+  body += note(L('Zwischenwerte nennt die Anleitung nicht. Die Tragfähigkeit fällt mit der Länge eher gekrümmt ab, eine Gerade zwischen den beiden Enden läge darüber – darum gilt auf der sicheren Seite der kleinere Wert für den ganzen Bereich.', 'The instructions give no intermediate values. The capacity tends to fall with length along a curve, so a straight line between the two ends would lie above it – on the safe side the smaller value therefore applies to the whole range.'));
+  body += proofLine({ label: L('Gebrauchslast', 'Working load'), num: g.strut.N, den: c.Fzul, numName: 'N', denName: 'F_{zul}', digits: 1 });
+  body += note(L('N ohne γ_F: In der Gebrauchslast steckt die Sicherheit schon. DIN 4124:1981, 9.4.4: Bei stählernen Kanalstreben gelten die bei der Prüfung festgestellten Nutzlasten. Kein Knicknachweis aus Profilwerten – das Knicken ist in der Typprüfung enthalten.', 'N without γ_F: the working load already contains the safety. DIN 4124:1981, 9.4.4: for steel trench struts the working loads found in the test apply. No buckling check from section values – buckling is covered by the type test.'));
+  if (s.best && s.best.name !== s.name) body += note(L(`Leichteste passende Kanalstrebe: ${escapeHtml(s.best.name)} (${channelRangeText(s.best.s)}, F_zul = ${f(s.best.Fzul, 1)} kN, ${f(s.best.g, 1)} kg).`, `Lightest suitable trench strut: ${escapeHtml(s.best.name)} (${channelRangeText(s.best.s)}, F_zul = ${f(s.best.Fzul, 1)} kN, ${f(s.best.g, 1)} kg).`));
+  else if (!s.best && g.strut.N > 0) body += note(L('Keine Kanalstrebe passt bei dieser Länge und Kraft – die Spriesse enger setzen oder ein Rohr bzw. Walzprofil wählen.', 'No trench strut fits this length and force – place the struts closer together or choose a tube or rolled section.'));
+  return body;
+}
+
+// Deckenstütze: Fundstelle, warum sie kein Spriess ist; kein Nachweis
+function propBody(t, r) {
+  const s = r.strut;
+  const p = s.res.p;
+  let body = given(L(`Gewählt ${escapeHtml(p.name)}: Deckenstütze nach EN 1065, als Bauteil von Traggerüsten zugelassen`, `Chosen ${escapeHtml(p.name)}: slab prop to EN 1065, approved as a component of falsework`));
+  body += note(L(`Der Hersteller lässt sie nur lotrecht zu: ${quoteText(p.quote)} (${strutDocRef(p.doc, p.page)})${p.also ? `, dazu ${quoteText(p.also.quote)} (${strutDocRef(p.also.doc, p.also.page)})` : ''}. Als waagrechter Spriess ist sie darum nicht zugelassen, und ihre Tragfähigkeit gilt dafür nicht.`, `The manufacturer approves it for vertical use only: ${quoteText(p.quote)} (${strutDocRef(p.doc, p.page)})${p.also ? `, also ${quoteText(p.also.quote)} (${strutDocRef(p.also.doc, p.also.page)})` : ''}. It is therefore not permitted as a horizontal strut, and its load capacity does not apply to that use.`));
+  body += res(`\\text{${L('Kein Nachweis: als Spriess nicht zugelassen', 'No check: not permitted as a strut')}}`);
+  body += note(L(`Kanalstrebe, Rohr oder Walzprofil wählen. Zu tragen sind N = ${f(s.gov.strut.N)} kN je Spriess (N_d = ${f(s.gov.strut.Nd)} kN).`, `Choose a trench strut, tube or rolled section. To be carried: N = ${f(s.gov.strut.N)} kN per strut (N_d = ${f(s.gov.strut.Nd)} kN).`));
+  return body;
 }
 
 // ---------- Einseitige Baugrube: Schrägsteifen und Widerlager ----------
@@ -369,18 +411,28 @@ export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
 
   if (r.pit) return pitSummaryHtml(t, r, warnings);
   const forceRows = [{ cap: `${L('Lagerkräfte der Wand', 'Wall reactions')} · ${U.per}` }, ...w.levels.map((lv) => ({ name: `${L('Lage', 'Level')} ${lv.name}`, value: `${f(lv.R)} ${U.R}` }))];
-  const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'N<sub>d</sub>', label: L('Spriesskraft', 'Strut force'), value: f(r.strut.Nd), unit: 'kN', sub: `${L('Lage', 'level')} ${r.strut.gov.name}` }, rows: forceRows });
+  const sk = r.strut.kind;
+  // Kanalstrebe: Nachweis mit der Kraft ohne γ_F (Gebrauchslast)
+  const forcePanel = panel(L('Kräfte', 'Forces'), { main: sk === 'channel'
+    ? { sym: 'N', label: L('Spriesskraft (ohne γ_F)', 'Strut force (without γ_F)'), value: f(r.strut.gov.strut.N), unit: 'kN', sub: `${L('Lage', 'level')} ${r.strut.gov.name}` }
+    : { sym: 'N<sub>d</sub>', label: L('Spriesskraft', 'Strut force'), value: f(r.strut.Nd), unit: 'kN', sub: `${L('Lage', 'level')} ${r.strut.gov.name}` }, rows: forceRows });
+  const strutSub = sk === 'channel'
+    ? `N = ${f(r.strut.gov.strut.N)} kN · F<sub>${L('zul', 'perm')}</sub> = ${f(r.strut.res.Fzul, 1)} kN · L = ${f(r.strut.L)} m`
+    : sk === 'prop' ? L('als Spriess nicht zugelassen', 'not permitted as a strut')
+    : `N<sub>d</sub> = ${f(r.strut.Nd)} kN · ${L('Lage', 'level')} ${r.strut.gov.name}`;
 
   const partPanel = panel(L('Bauteile', 'Members'), { rows: [
     { name: r.soldier ? L('Träger', 'Soldier pile') : L('Wand', 'Wall'), value: escapeHtml(w.name), sub: `M<sub>max</sub> = ${f(w.M)} ${U.M} · W<sub>${req}</sub> = ${f(cm3(w.Wreq), 1)} ${U.Wtxt}` },
     { name: L('Longarine', 'Waler'), value: `${r.waler.count > 1 ? `${r.waler.count} × ` : ''}${escapeHtml(t.waler.profile)}`, sub: `M<sub>max</sub> = ${f(g.waler.M)} kNm · ${L('Lage', 'level')} ${g.name}` },
-    { name: L('Spriess', 'Strut'), value: escapeHtml(r.strut.name), sub: `N<sub>d</sub> = ${f(r.strut.Nd)} kN · ${L('Lage', 'level')} ${r.strut.gov.name}` },
+    { name: sk === 'channel' ? L('Kanalstrebe', 'Trench strut') : sk === 'prop' ? L('Deckenstütze', 'Slab prop') : L('Spriess', 'Strut'), value: escapeHtml(r.strut.name), sub: strutSub },
   ] });
 
   const checks = [
     { title: r.soldier ? L('Rühlwandträger (Biegung)', 'Soldier pile (bending)') : L('Dielen (Biegung)', 'Sheets (bending)'), eta: w.eta, state: state(w.eta) },
     { title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) },
-    { title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) },
+    sk === 'channel' ? { title: L('Kanalstrebe (Gebrauchslast)', 'Trench strut (working load)'), eta: r.strut.eta, state: state(r.strut.eta), govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) }
+    : sk === 'prop' ? { title: L('Spriess (Deckenstütze)', 'Strut (slab prop)'), eta: NaN, state: 'bad', verdict: L('✕ waagrecht nicht zugelassen', '✕ not permitted horizontally') }
+    : { title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) },
   ];
   if (r.heave) checks.push(heaveCheck(r));
   return resultHtml({ checks, head: { warnings }, panels: [soilPanel, forcePanel, partPanel] });
@@ -477,6 +529,8 @@ export function trenchMessages(model, r) {
     out.push({ kind: 'note', text: L(`Nicht nachgewiesen: Querkraft, Durchbiegung, Kippen der Longarine, Anschlüsse von Longarine und Steife, Eigengewicht der Steifen, die senkrechte Kraft V = R · tan α an der Wand (hebt Longarine und Wand an: Konsole, Reibung), Beton und Bewehrung des Fundaments, ${r.abut.Ep > 0 ? 'Verschiebung des Fundaments bis zum vollen Erdwiderstand' : 'Erdwiderstand vor dem Fundament (Reserve)'}, Grundbruch unter dem Fundament (σ_R,d aus dem Gutachten), Böschung oder Gegenwand der Baugrube, Einbindung der Wand unter die Sohle, Bauzustände (Aushub mit Berme, Steifen nacheinander einbauen): gerechnet ist der Endzustand. Grundwasser ist nicht berücksichtigt.`, `Not checked: shear, deflection, lateral-torsional buckling of the waler, connections of waler and raker, self-weight of the rakers, the vertical force V = R · tan α at the wall (lifts waler and wall: bracket, friction), concrete and reinforcement of the footing, ${r.abut.Ep > 0 ? 'displacement of the footing until the full passive resistance develops' : 'passive resistance in front of the footing (reserve)'}, bearing failure below the footing (σ_R,d from the report), slope or opposite side of the pit, embedment of the wall below the base, construction stages (excavation with a berm, installing the rakers one after the other): the final state is calculated. Groundwater is not considered.`) });
     return out;
   }
+  if (r.strut.kind === 'prop') out.push({ kind: 'warn', text: L(`${r.strut.name}: Deckenstützen sind vom Hersteller nur lotrecht zugelassen, als Spriess nicht. Kanalstrebe, Rohr oder Walzprofil wählen.`, `${r.strut.name}: slab props are approved by the manufacturer for vertical use only, not as a strut. Choose a trench strut, tube or rolled section.`) });
+  if (r.strut.kind === 'channel') out.push({ kind: 'note', text: L('Kanalstrebe nach der Anleitung des Herstellers einbauen: Spindeln abwechselnd rechts und links, Auflageplatten satt am Verbau (Abweichungen mit Hartholzkeilen ausgleichen), nur Druck – keine angehängten oder aufgelegten Lasten.', 'Install the trench strut to the manufacturer’s instructions: spindles alternately right and left, bearing plates flush against the lining (compensate deviations with hardwood wedges), compression only – no suspended or superimposed loads.') });
   const vText = t.strut.alpha > 0 ? L(`, senkrechte Komponente der geneigten Spriesse V = R · tan α = ${f(r.strut.V)} kN (Anschluss, Konsole der Longarine)`, `, vertical component of the inclined struts V = R · tan α = ${f(r.strut.V)} kN (connection, waler bracket)`) : '';
   out.push({ kind: 'note', text: L(`Nicht nachgewiesen: Querkraft, Durchbiegung, Kippen der Longarine (über den Spriessen ist ihr freier Flansch gedrückt), Anschlüsse von Longarine und Spriess, Eigengewicht des Spriesses${vText}. Grundwasser ist nicht berücksichtigt.`, `Not checked: shear, deflection, lateral-torsional buckling of the waler (over the struts its free flange is in compression), connections of waler and strut, self-weight of the strut${vText}. Groundwater is not considered.`) });
   return out;
@@ -512,9 +566,12 @@ export function trenchSourceItems() {
       'Buckling resistance of the struts N_K,Rd = χ_K · A · f_y / γ_M with the buckling curves to SIA 263 (EN 1993-1-1, 6.3.1), γ_M = 1.05: shared module of StatiCulator and BeamSmith (steel-buckling.js). Circular tubes ROR after Hirnböck Stabau 2022 (D to EN 10220), section properties computed from the geometry.'),
     L('Einseitige Baugrube mit Schrägsteifen: Gleiten des Fundaments nach EN 1997-1, 6.5.3, R_d = V_d · tan δ_d, bei Ortbeton δ_d = φ_d: Autodesk, <em>Robot Structural Analysis – Sliding</em> (CC BY-NC-SA 3.0): <a href="https://help.autodesk.com/cloudhelp/2015/ENU/Robot/files/GUID-8B3FDEFA-81E1-4615-A96F-DE1749472898.htm" rel="noopener">help.autodesk.com</a>. Erdwiderstand seitlich des Fundaments zu null gesetzt, weil nicht sicher vorhanden: SCIA Engineer, <em>Sliding check</em>: <a href="https://help.scia.net/21.0/en/foundations/foundation_pad_incl_checks/ec7_sliding_check.htm" rel="noopener">help.scia.net</a>. Teilbeiwerte γ_R,h und γ_R,e: Eingabe, Vorgaben 1.1 und 1.4 wie Satz R2 in EN 1997-1, Anhang A – den nationalen Anhang prüfen. Erdwiderstand vor dem eingebundenen Teil wahlweise mit K_p = tan²(45° + φ/2) nach Rankine (NPTEL, Modul 2, wie oben). Sohldruck mit Ausmitte (Trapez, klaffende Fuge): Gleichgewicht am starren Block; σ_R,d aus dem Baugrundgutachten.',
       'One-sided pit with rakers: sliding of the footing to EN 1997-1, 6.5.3, R_d = V_d · tan δ_d, for cast in situ concrete δ_d = φ_d: Autodesk, <em>Robot Structural Analysis – Sliding</em> (CC BY-NC-SA 3.0): <a href="https://help.autodesk.com/cloudhelp/2015/ENU/Robot/files/GUID-8B3FDEFA-81E1-4615-A96F-DE1749472898.htm" rel="noopener">help.autodesk.com</a>. Passive resistance beside the footing set to zero because it is not reliably present: SCIA Engineer, <em>Sliding check</em>: <a href="https://help.scia.net/21.0/en/foundations/foundation_pad_incl_checks/ec7_sliding_check.htm" rel="noopener">help.scia.net</a>. Partial factors γ_R,h and γ_R,e: input, defaults 1.1 and 1.4 as set R2 in EN 1997-1, Annex A – check the national annex. Optional passive resistance in front of the embedded part with K_p = tan²(45° + φ/2) after Rankine (NPTEL, module 2, as above). Base pressure with eccentricity (trapezoid, opening joint): equilibrium of the rigid block; σ_R,d from the geotechnical report.'),
+    L(`Kanalstreben: ${strutDocLink('schake')}, Tabelle „Technische Daten“, S. 2 (Längenbereich, Gebrauchslast am kurzen und am langen Ende, Gewicht). Nachweis mit der Gebrauchslast: ${strutDocLink('din4124')}. Deckenstützen nur lotrecht zugelassen: ${['dokaZ', 'dokaAI', 'peri', 'huennebeckZ'].map(strutDocLink).join('; ')}`,
+      `Trench struts: ${strutDocLink('schake')}, table “Technische Daten”, p. 2 (length range, working load at the short and the long end, weight). Check with the working load: ${strutDocLink('din4124')}. Slab props approved for vertical use only: ${['dokaZ', 'dokaAI', 'peri', 'huennebeckZ'].map(strutDocLink).join('; ')}`),
     L(`Verbauboxen und Alu-Leichtverbau (Plattenmasse, R_k je Platte, Streben mit zulässiger Kraft, Einbautiefe), über die Schweizer Händler Robert Aebi AG und Bau Power Group AG: ${boxDocList()}`,
       `Trench boxes and aluminium light shoring (plate sizes, R_k per plate, struts with permissible force, installation depth), via the Swiss dealers Robert Aebi AG and Bau Power Group AG: ${boxDocList()}`),
   ];
 }
 
+const strutDocLink = (key) => { const d = STRUT_DOCS[key]; return `<a href="${d.url}" rel="noopener">${escapeHtml(d.name)}</a> (${d.stand})`; };
 const boxDocList = () => Object.values(BOX_DOCS).map((d) => `<a href="${d.url}" rel="noopener">${escapeHtml(d.name)}</a> (${d.stand})`).join('; ');
