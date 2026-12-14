@@ -496,8 +496,8 @@ export function anchorCapacity(baseId, tie = null) {
 // 2 Anker je Bock unter 45°. Neigung nach den Unterlagen (Prüfung 14.12.2026): Doka „Anker im Winkel 45° einbauen!“
 // (Variabel S. 46, AL S. 36: 10° steiler erhöht die Ankerlast um über 20 %), PERI V-Ankerhalter für 45°, andere
 // Verankerungen „require separate static proof“ (SB V2.0, A3), MEVA Arretierungshilfen 45° (STB-18), Hünnebeck
-// SB-Ankerlager für 35° bis 55° (S. 21) → angles. Senkrecht zeigt keine Unterlage: die App lässt das nur beim
-// eigenen Bock zu. ref: eine Zeile der Belastungstabelle (Druck p, Höhe H, Einflussbreite e → Ankerkraft
+// SB-Ankerlager für 35° bis 55° (S. 21) → angles. Senkrecht zeigt keine Unterlage: die App verankert immer
+// schräg. ref: eine Zeile der Belastungstabelle (Druck p, Höhe H, Einflussbreite e → Ankerkraft
 // Z_k und Abstützkraft V_k je Bock). Aus der Zeile rechnet die App den Hebelarm b = M/V_k zurück (Druckbild
 // hydrostatisch bis p, darüber konstant, γ = 25 kN/m³); h_d (Strebenanschluss) steht nur in den Zeichnungen.
 // geo: Systemmasse aus der Zeichnung des Herstellers [m], gemessen ab der Betonfläche: X = Austritt des Ankers aus

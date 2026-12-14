@@ -35,7 +35,7 @@ export function defaultModel() {
       tie: { type: 'dw15', F: 90, spacingMode: 'calc', spacing: 1.0 },
       back: { base: 'ig15' }, // einhäuptig rückverankert: Dübel im Fels oder Bestand (Katalog)
       // Stützbock: frame = Katalog oder 'custom' (h_d, b eingeben); anchor = Katalog (count Stück je Bock) oder 'custom' (anchorF)
-      brace: { frame: 'custom', hd: 2.4, b: 1.6, anchor: 'cast15', count: 2, anchorF: 180, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc', spacing: 1.0 },
+      brace: { frame: 'custom', hd: 2.4, b: 1.6, anchor: 'cast15', count: 2, anchorF: 180, anchorAngle: 45, spacingMode: 'calc', spacing: 1.0 },
     },
     // Schalungsteile unter der Skizze: immer nachgewiesen. sheet.type = Katalog (Werte daraus) oder 'custom'
     members: {
@@ -122,7 +122,8 @@ export function normalizeModel(src) {
   normalizeTrench(m.trench);
   if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
   if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
-  if (!['inclined', 'vertical'].includes(m.system.brace.anchorMode)) m.system.brace.anchorMode = 'inclined';
+  // senkrechte Verankerung gibt es nicht mehr (14.12.2026): alte Dateien und Links laden schräg
+  delete m.system.brace.anchorMode;
   if (!['double', 'single', 'back'].includes(m.system.kind)) m.system.kind = 'double';
   if (!['girder', 'panel'].includes(m.system.form)) m.system.form = 'girder';
   return m;
@@ -174,10 +175,9 @@ export function syncCatalog(m, changed = '') {
   if (!BRACE_FRAMES[br.frame] && br.frame !== 'custom') br.frame = 'custom';
   // Bock aus dem Katalog gewählt: Anker wie beim Hersteller (2 Stück unter 45°), Hebelarm b aus der Tabelle
   const frame = BRACE_FRAMES[br.frame];
-  // Verankerung immer wie in der Unterlage: schräg, Neigung fest (Doka, PERI, MEVA 45°) oder im Bereich angles
-  // (Hünnebeck 35° bis 55°); senkrecht gibt es nur beim eigenen Bock (Prüfung 14.12.2026, catalog.js)
+  // Verankerung wie in der Unterlage: Neigung fest (Doka, PERI, MEVA 45°) oder im Bereich angles (Hünnebeck 35° bis
+  // 55°), Prüfung 14.12.2026, catalog.js
   if (frame) {
-    br.anchorMode = 'inclined';
     if (!frame.angles || changed === 'system.brace.frame' || !Number.isFinite(br.anchorAngle)) br.anchorAngle = frame.angle;
   }
   if (frame && changed === 'system.brace.frame') {
@@ -388,7 +388,7 @@ export function validate(model) {
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');
     const fa = BRACE_FRAMES[s.brace.frame] && BRACE_FRAMES[s.brace.frame].angles;
     if (fa) need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= fa[0] - 1e-9 && s.brace.anchorAngle <= fa[1] + 1e-9, 'system.brace.anchorAngle', `Ankerneigung beim Hünnebeck-Stützbock ${fa[0]}° bis ${fa[1]}° (SB-Ankerlager)`, `Anchor inclination for the Hünnebeck brace frame ${fa[0]}° to ${fa[1]}° (SB anchor bearing)`);
-    else if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
+    else need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
     if (s.brace.spacingMode === 'given') need(Number.isFinite(s.brace.spacing) && s.brace.spacing >= MIN_GIVEN - 1e-9, 'system.brace.spacing', 'Abstand mindestens 0.05 m eingeben', 'Enter a spacing of at least 0.05 m');
   }
   // Schalungsteile (unter der Skizze): immer nachgewiesen

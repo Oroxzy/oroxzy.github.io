@@ -444,18 +444,16 @@ export function braceDesign(reactions, brace) {
   const S = (Sh * len) / b;
   const Z = M / b;
   const D = Z;
-  // Verankerung am Fuss je m Wand: senkrecht nur der Zug Z; schräg (Ankerhülse in der Bodenplatte, Winkel φ) nimmt
-  // der Anker H und Z gemeinsam auf (MEVA STB, Vorbemerkungen „Umlenkkräfte“):
+  // Verankerung am Fuss je m Wand, immer schräg (Ankerhülse in der Bodenplatte, Winkel φ): Der Anker nimmt H und Z
+  // gemeinsam auf (MEVA STB, Vorbemerkungen „Umlenkkräfte“). Senkrecht gibt es nicht mehr (Nutzer 14.12.2026): Ein
+  // senkrechter Anker nimmt nur Z, H bliebe ohne Nachweis, und keine Unterlage der Hersteller zeigt ihn.
   //   Kraftwinkel α = arctan(Z/H); α ≤ φ: F_A = H/cos φ (Rest von Z drückt den Fuss auf die Platte)
   //   α > φ: F_A = √(H² + Z²), der Stab knickt an der Plattenoberkante um β = α − φ → Umlenkkraft U = 2·F_A·sin(β/2)
-  const inclined = brace.anchorMode === 'inclined';
-  const phi = inclined ? brace.anchorAngle : 90;
+  const phi = Number.isFinite(brace.anchorAngle) ? brace.anchorAngle : 45;
   const rad = (x) => (x * Math.PI) / 180;
   const alphaF = (Math.atan2(Z, H) * 180) / Math.PI; // Kraftwinkel der Fussresultierenden
-  const anchor = { inclined, phi, alphaF };
-  if (!inclined) {
-    anchor.FA = Z;
-  } else if (alphaF <= phi + 1e-9) {
+  const anchor = { inclined: true, phi, alphaF }; // inclined: die Skizze fragt es noch ab
+  if (alphaF <= phi + 1e-9) {
     anchor.FA = H / Math.cos(rad(phi));
     anchor.flat = true;
     anchor.press = H * Math.tan(rad(phi)) - Z; // zusätzlicher Druck des Fusses auf die Platte

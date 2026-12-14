@@ -213,12 +213,12 @@ export function coreGroups() {
     eqv(b.S, (56 * Math.hypot(2, 2.5)) / 2, 'S = S_h·L/b');
     eqv(b.Z, 70, 'Z = M/b');
     eqv(b.H, 100, 'H = ΣR');
-    eqv(b.e, 0.7, 'e = 50/70 = 0.714 → 0.70 m');
+    eqv(b.e, 0.35, 'e = 50/141.4 = 0.354 → 0.35 m (Anker unter 45°: F_A = H/cos 45°)');
     // Gleichgewicht am Pfosten: ΣM um den Fuss mit S_h
     eqv(b.Sh * b.hd, b.M, 'Pfosten: S_h·h_d = M');
-    check(!b.anchor.inclined && Math.abs(b.anchor.FA - b.Z) < 1e-9, 'ohne Angabe: senkrechter Anker, F_A = Z');
+    check(b.anchor.inclined && b.anchor.phi === 45 && Math.abs(b.anchor.FA - 100 / Math.cos(Math.PI / 4)) < 1e-9, 'ohne Angabe: Anker schräg unter 45° (senkrecht gibt es nicht mehr)');
     // Schräger Anker 45° (MEVA STB): Resultierende flacher → F_A = H/cos φ, Rest drückt auf die Platte
-    const bi = braceDesign(reactions, { hd: 2.5, b: 2.0, anchorF: 170, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' });
+    const bi = braceDesign(reactions, { hd: 2.5, b: 2.0, anchorF: 170, anchorAngle: 45, spacingMode: 'calc' });
     eqv(bi.anchor.alphaF, (Math.atan(70 / 100) * 180) / Math.PI, 'α = arctan(Z/H) = 35.0°');
     eqv(bi.anchor.FA, 100 / Math.cos(Math.PI / 4), 'α ≤ 45°: F_A = H/cos 45° = 141.4');
     eqv(bi.anchor.press, 30, 'Druck auf die Platte H·tan 45° − Z = 30');
@@ -226,7 +226,7 @@ export function coreGroups() {
     eqv(bi.e, 1.2, 'e = 170/141.4 = 1.202 → 1.20 m');
     eqv(bi.per.FA, 141.421 * 1.2, 'je Bock F_A·e', 0.01);
     // Resultierende steiler → F_A = √(H²+Z²), Umlenkkraft U = 2·F_A·sin(β/2) mit Richtung γ
-    const bs = braceDesign(reactions, { hd: 2.5, b: 1.0, anchorF: 180, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' });
+    const bs = braceDesign(reactions, { hd: 2.5, b: 1.0, anchorF: 180, anchorAngle: 45, spacingMode: 'calc' });
     eqv(bs.Z, 140, 'Z = M/b = 140');
     eqv(bs.anchor.FA, Math.hypot(100, 140), 'α > 45°: F_A = √(100² + 140²)');
     eqv(bs.anchor.U, 2 * Math.hypot(100, 140) * Math.sin(((Math.atan(1.4) * 180) / Math.PI - 45) * Math.PI / 360), 'U = 2·F_A·sin(β/2)');
@@ -1675,13 +1675,14 @@ export function coreGroups() {
   groups.push(group('Prüfrunde 11.12. (2): Bock, Abstände, Eingabe, Auftrieb, Masse', (check, eqv) => {
     const ex = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
     const msg = (m) => messages(m, computeAll(m)).map((x) => x.text).join(' | ');
-    // senkrechter Anker: waagrechte Kraft am Fuss nicht nachgewiesen → Warnung
+    // eigener Bock (alte Datei mit senkrechtem Anker): lädt schräg, Warnung zu Strebe und Pfosten bleibt
     const v = ex('single-brace');
     v.pressure.method = 'hydro';
     v.pressure.H = 2;
     v.system.gurts = [0.3, 1.0, 1.7];
     Object.assign(v.system.brace, { frame: 'custom', hd: 1.8, b: 2.5, anchor: 'cast15', count: 2, anchorMode: 'vertical' });
-    check(validate(v).length === 0 && /Anker senkrecht/.test(msg(v)) && /Eigener Bock/.test(msg(v)), 'Anker senkrecht: Warnung zur waagrechten Kraft H, eigener Bock: Strebe und Pfosten nicht nachgewiesen');
+    const vn = normalizeModel(v);
+    check(vn.system.brace.anchorMode === undefined && validate(vn).length === 0 && !/Anker senkrecht/.test(msg(vn)) && /Eigener Bock/.test(msg(vn)), 'alte Datei mit senkrechtem Anker: lädt schräg, eigener Bock: Strebe und Pfosten nicht nachgewiesen');
     // Bock ohne Belastungstabelle: „prüfen“ statt „Tabelle“
     const u = ex('single-brace');
     u.pressure.H = 4.5;
@@ -2165,8 +2166,7 @@ export function coreGroups() {
     check(plain(headOf(sumEn)[2]).includes(`${nBad} of 5 checks not satisfied`) && /All 5 checks satisfied/.test(okEn) && /Governing: Beam/.test(plain(okEn)) && /highest utilisation/.test(okEn) && /Pressure<\/h3>/.test(okEn), 'Kopf und Gruppen auf Englisch');
     // Warnungen stehen im Kopf, so viele wie in der Liste
     const wm = exModel('single-brace');
-    wm.system.brace.frame = 'custom'; // senkrecht nur beim eigenen Bock
-    wm.system.brace.anchorMode = 'vertical';
+    wm.system.brace.frame = 'custom'; // eigener Bock: Warnung „Strebe und Pfosten nicht nachgewiesen“
     const wAll = computeAll(wm);
     const nWarn = messages(wm, wAll).filter((x) => x.kind === 'warn').length;
     check(wAll.issues.length === 0 && nWarn >= 1 && summaryHtml(wm, wAll).includes(`<span class="schr-pill">${nWarn === 1 ? '1 Warnung' : `${nWarn} Warnungen`}</span>`), `Kopf nennt die Warnungen (${nWarn})`);
@@ -3259,8 +3259,9 @@ function trenchGroups() {
   }));
 
   // ---------- Stützbock: Verankerung wie in den Unterlagen der Hersteller (Prüfung 14.12.2026) ----------
-  // Doka, PERI, MEVA: Anker unter 45°; Hünnebeck: SB-Ankerlager 35° bis 55°; senkrecht zeigt keine Unterlage
-  groups.push(group('Stützbock: Verankerung wie beim Hersteller (45°, Hünnebeck 35° bis 55°, senkrecht nur eigener Bock)', (check) => {
+  // Doka, PERI, MEVA: Anker unter 45°; Hünnebeck: SB-Ankerlager 35° bis 55°; senkrecht zeigt keine Unterlage und
+  // ist ganz entfernt (Nutzer 14.12.2026: Schaler wies H dafür nicht nach)
+  groups.push(group('Stützbock: Verankerung immer schräg (Hersteller 45°, Hünnebeck 35° bis 55°, kein senkrechter Anker)', (check) => {
     const base = () => normalizeModel(exampleModel(EXAMPLES.find((e) => e.id === 'single-brace')));
     const withFrame = (fr, extra = {}) => {
       const x = base();
@@ -3276,39 +3277,40 @@ function trenchGroups() {
     for (const id of ['peri-sb-bc', 'doka-variabel-b', 'meva-stb300plus', 'doka-al']) {
       if (!BRACE_FRAMES[id]) continue;
       const x = withFrame(id, { anchorMode: 'vertical', anchorAngle: 60 });
-      check(x.system.brace.anchorMode === 'inclined' && x.system.brace.anchorAngle === 45, `${id}: senkrecht bzw. 60° wird schräg unter 45°`);
+      check(x.system.brace.anchorMode === undefined && x.system.brace.anchorAngle === 45, `${id}: senkrecht bzw. 60° wird schräg unter 45°`);
       const back = fromLink(toLink(x));
-      check(back.system.brace.anchorMode === 'inclined' && back.system.brace.anchorAngle === 45, `${id}: Link bleibt bei 45°`);
+      check(back.system.brace.anchorMode === undefined && back.system.brace.anchorAngle === 45 && computeAll(back).fw?.brace?.anchor.phi !== 90, `${id}: Link bleibt bei 45°`);
     }
     const pv = base();
     pv.system.brace.frame = 'peri-sb-bc';
     syncCatalog(pv, 'system.brace.frame');
     pv.system.brace.anchorMode = 'vertical';
     const pvLink = fromLink(toLink(pv));
-    check(pvLink.system.brace.anchorMode === 'inclined', 'PERI SB-B + SB-C senkrecht im Link: beim Laden schräg');
+    check(pvLink.system.brace.anchorMode === undefined && computeAll(pvLink).fw.brace.anchor.phi === 45, 'PERI SB-B + SB-C senkrecht im Link: beim Laden schräg unter 45°');
     // Hünnebeck: 35° bis 55° wählbar, ausserhalb Fehler, senkrecht nicht
     const h40 = withFrame('hb-sb500', { anchorAngle: 40 });
     const a40 = computeAll(h40);
-    check(h40.system.brace.anchorMode === 'inclined' && h40.system.brace.anchorAngle === 40 && validate(h40).length === 0 && a40.fw && a40.fw.brace.anchor.phi === 40, 'Hünnebeck 500: 40° zulässig und gerechnet');
+    check(h40.system.brace.anchorAngle === 40 && validate(h40).length === 0 && a40.fw && a40.fw.brace.anchor.phi === 40, 'Hünnebeck 500: 40° zulässig und gerechnet');
     check(validate(withFrame('hb-sb325', { anchorAngle: 60 })).some((x) => x.path === 'system.brace.anchorAngle'), 'Hünnebeck 325: 60° ausserhalb 35° bis 55° → Fehler');
     check(validate(withFrame('hb-sb500', { anchorAngle: 30 })).some((x) => x.path === 'system.brace.anchorAngle'), 'Hünnebeck 500: 30° → Fehler');
-    check(withFrame('hb-sb500u', { anchorMode: 'vertical' }).system.brace.anchorMode === 'inclined', 'Hünnebeck: senkrecht wird schräg');
+    check(withFrame('hb-sb500u', { anchorMode: 'vertical' }).system.brace.anchorMode === undefined, 'Hünnebeck: senkrecht wird schräg');
     check(withFrame('hb-sb325', { anchorAngle: 50 }).system.brace.anchorAngle === 50 && withFrame('hb-sb325').system.brace.anchorAngle === 45, 'Hünnebeck: Neigung bleibt, beim Wechsel des Bocks 45°');
-    // eigener Bock: senkrecht bleibt möglich, mit Warnung zur waagrechten Kraft
-    const own = withFrame('custom', { anchorMode: 'vertical' });
+    // eigener Bock: auch schräg (alter Link mit senkrecht lädt mit der eingegebenen Neigung)
+    const own = withFrame('custom', { anchorMode: 'vertical', anchorAngle: 50 });
     const ownAll = computeAll(own);
-    check(own.system.brace.anchorMode === 'vertical' && ownAll.issues.length === 0 && messages(own, ownAll).some((x) => x.kind === 'warn' && x.path === 'system.brace.anchorMode'), 'eigener Bock: senkrecht möglich, Warnung zu H');
-    // Eingabe: Wahl senkrecht/schräg nur beim eigenen Bock, Neigung beim eigenen Bock und bei Hünnebeck
+    check(own.system.brace.anchorMode === undefined && ownAll.issues.length === 0 && ownAll.fw.brace.anchor.inclined && ownAll.fw.brace.anchor.phi === 50 && !messages(own, ownAll).some((x) => /senkrecht/.test(x.text)), 'eigener Bock: senkrecht gibt es nicht mehr, Anker schräg mit eingegebener Neigung');
+    // Eingabe: keine Wahl senkrecht/schräg mehr, Neigung beim eigenen Bock und bei Hünnebeck
     const has = (m, key) => partsHtml(m).includes(`id="p-system-brace-${key}"`);
     const dk = withFrame('doka-variabel-b');
     check(!has(dk, 'anchorMode') && !has(dk, 'anchorAngle'), 'Doka: keine Wahl der Verankerung (45° fest)');
     check(!has(h40, 'anchorMode') && has(h40, 'anchorAngle'), 'Hünnebeck: Neigung wählbar, senkrecht nicht');
-    check(has(own, 'anchorMode') && !has(own, 'anchorAngle') && has(withFrame('custom'), 'anchorAngle'), 'eigener Bock: Wahl senkrecht/schräg, Neigung bei schräg');
+    check(!has(own, 'anchorMode') && has(own, 'anchorAngle') && !/senkrecht \(nur Zug\)/.test(partsHtml(own)), 'eigener Bock: keine Wahl senkrecht, Neigung wählbar');
     // Lösungsweg nennt die Neigung des Herstellers
     const solOf = (m) => pressureSolution(m, computeAll(m).fw);
     check(/Neigung nach der Unterlage des Herstellers: Die Anker werden unter 45° eingebaut/.test(solOf(dk)) && /über 20 %/.test(solOf(dk)), 'Lösungsweg Doka: 45° nach Unterlage, steiler über 20 % mehr');
     check(/35° bis 55° zulässig/.test(solOf(h40)), 'Lösungsweg Hünnebeck: 35° bis 55°');
-    check(!/Neigung nach der Unterlage/.test(solOf(withFrame('custom'))), 'Lösungsweg eigener Bock: ohne Herstellerhinweis');
+    check(!/Neigung nach der Unterlage/.test(solOf(withFrame('custom'))) && /Warum schräg: Ein senkrechter Anker nähme nur den Zug Z auf/.test(solOf(withFrame('custom'))), 'Lösungsweg eigener Bock: ohne Herstellerhinweis, mit „Warum schräg“');
+    check(EXAMPLES.every((ex) => { const em = normalizeModel(exampleModel(ex)); return em.system.brace.anchorMode === undefined; }) && defaultModel().system.brace.anchorMode === undefined, 'Beispiele und Vorgabe ohne Feld anchorMode');
     setLanguage('en', { store: false });
     const solEn = solOf(dk);
     setLanguage('de', { store: false });
