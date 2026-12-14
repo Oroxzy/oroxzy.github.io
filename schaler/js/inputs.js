@@ -321,8 +321,9 @@ export function partSpecs(model) {
         num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
       ],
       more: [
-        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { wide: true }),
-        num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (x) => x.system.brace.anchorMode === 'inclined' }),
+        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { wide: true, show: own }),
+        // Bock aus dem Katalog: schräg wie beim Hersteller, Neigung nur bei Hünnebeck wählbar (35° bis 55°)
+        num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (x) => (own(x) && x.system.brace.anchorMode === 'inclined') || !!(frameOf(x) && frameOf(x).angles) }),
       ],
     });
   }

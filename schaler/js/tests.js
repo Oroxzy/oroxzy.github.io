@@ -2088,6 +2088,7 @@ export function coreGroups() {
     check(plain(headOf(sumEn)[2]).includes(`${nBad} of 5 checks not satisfied`) && /All 5 checks satisfied/.test(okEn) && /Governing: Beam/.test(plain(okEn)) && /highest utilisation/.test(okEn) && /Pressure<\/h3>/.test(okEn), 'Kopf und Gruppen auf Englisch');
     // Warnungen stehen im Kopf, so viele wie in der Liste
     const wm = exModel('single-brace');
+    wm.system.brace.frame = 'custom'; // senkrecht nur beim eigenen Bock
     wm.system.brace.anchorMode = 'vertical';
     const wAll = computeAll(wm);
     const nWarn = messages(wm, wAll).filter((x) => x.kind === 'warn').length;
@@ -3178,6 +3179,67 @@ function trenchGroups() {
     const dm = { ...defaultModel(), mode: 'trench', trench: G() };
     const back = fromLink(toLink(dm));
     check(back && back.trench.strut.family === 'KS' && back.trench.strut.profile === 'Perfekt Ø48 Gr. 3', 'Link: Kanalstrebe Ø48 Gr. 3 bleibt erhalten');
+  }));
+
+  // ---------- Stützbock: Verankerung wie in den Unterlagen der Hersteller (Prüfung 14.12.2026) ----------
+  // Doka, PERI, MEVA: Anker unter 45°; Hünnebeck: SB-Ankerlager 35° bis 55°; senkrecht zeigt keine Unterlage
+  groups.push(group('Stützbock: Verankerung wie beim Hersteller (45°, Hünnebeck 35° bis 55°, senkrecht nur eigener Bock)', (check) => {
+    const base = () => normalizeModel(exampleModel(EXAMPLES.find((e) => e.id === 'single-brace')));
+    const withFrame = (fr, extra = {}) => {
+      const x = base();
+      x.system.brace.frame = fr;
+      syncCatalog(x, 'system.brace.frame');
+      Object.assign(x.system.brace, extra);
+      return normalizeModel(x);
+    };
+    const ids = Object.keys(BRACE_FRAMES);
+    check(ids.every((id) => BRACE_FRAMES[id].angle === 45), 'alle Böcke im Katalog: Anker unter 45°');
+    check(ids.every((id) => (id.startsWith('hb-') ? JSON.stringify(BRACE_FRAMES[id].angles) === '[35,55]' : !BRACE_FRAMES[id].angles)), 'Neigungsbereich nur bei Hünnebeck (35° bis 55°, SB-Ankerlager)');
+    // Katalogbock mit „senkrecht“ (alter Link, alte Datei): wird schräg unter 45°
+    for (const id of ['peri-sb-bc', 'doka-variabel-b', 'meva-stb300plus', 'doka-al']) {
+      if (!BRACE_FRAMES[id]) continue;
+      const x = withFrame(id, { anchorMode: 'vertical', anchorAngle: 60 });
+      check(x.system.brace.anchorMode === 'inclined' && x.system.brace.anchorAngle === 45, `${id}: senkrecht bzw. 60° wird schräg unter 45°`);
+      const back = fromLink(toLink(x));
+      check(back.system.brace.anchorMode === 'inclined' && back.system.brace.anchorAngle === 45, `${id}: Link bleibt bei 45°`);
+    }
+    const pv = base();
+    pv.system.brace.frame = 'peri-sb-bc';
+    syncCatalog(pv, 'system.brace.frame');
+    pv.system.brace.anchorMode = 'vertical';
+    const pvLink = fromLink(toLink(pv));
+    check(pvLink.system.brace.anchorMode === 'inclined', 'PERI SB-B + SB-C senkrecht im Link: beim Laden schräg');
+    // Hünnebeck: 35° bis 55° wählbar, ausserhalb Fehler, senkrecht nicht
+    const h40 = withFrame('hb-sb500', { anchorAngle: 40 });
+    const a40 = computeAll(h40);
+    check(h40.system.brace.anchorMode === 'inclined' && h40.system.brace.anchorAngle === 40 && validate(h40).length === 0 && a40.fw && a40.fw.brace.anchor.phi === 40, 'Hünnebeck 500: 40° zulässig und gerechnet');
+    check(validate(withFrame('hb-sb325', { anchorAngle: 60 })).some((x) => x.path === 'system.brace.anchorAngle'), 'Hünnebeck 325: 60° ausserhalb 35° bis 55° → Fehler');
+    check(validate(withFrame('hb-sb500', { anchorAngle: 30 })).some((x) => x.path === 'system.brace.anchorAngle'), 'Hünnebeck 500: 30° → Fehler');
+    check(withFrame('hb-sb500u', { anchorMode: 'vertical' }).system.brace.anchorMode === 'inclined', 'Hünnebeck: senkrecht wird schräg');
+    check(withFrame('hb-sb325', { anchorAngle: 50 }).system.brace.anchorAngle === 50 && withFrame('hb-sb325').system.brace.anchorAngle === 45, 'Hünnebeck: Neigung bleibt, beim Wechsel des Bocks 45°');
+    // eigener Bock: senkrecht bleibt möglich, mit Warnung zur waagrechten Kraft
+    const own = withFrame('custom', { anchorMode: 'vertical' });
+    const ownAll = computeAll(own);
+    check(own.system.brace.anchorMode === 'vertical' && ownAll.issues.length === 0 && messages(own, ownAll).some((x) => x.kind === 'warn' && x.path === 'system.brace.anchorMode'), 'eigener Bock: senkrecht möglich, Warnung zu H');
+    // Eingabe: Wahl senkrecht/schräg nur beim eigenen Bock, Neigung beim eigenen Bock und bei Hünnebeck
+    const has = (m, key) => partsHtml(m).includes(`id="p-system-brace-${key}"`);
+    const dk = withFrame('doka-variabel-b');
+    check(!has(dk, 'anchorMode') && !has(dk, 'anchorAngle'), 'Doka: keine Wahl der Verankerung (45° fest)');
+    check(!has(h40, 'anchorMode') && has(h40, 'anchorAngle'), 'Hünnebeck: Neigung wählbar, senkrecht nicht');
+    check(has(own, 'anchorMode') && !has(own, 'anchorAngle') && has(withFrame('custom'), 'anchorAngle'), 'eigener Bock: Wahl senkrecht/schräg, Neigung bei schräg');
+    // Lösungsweg nennt die Neigung des Herstellers
+    const solOf = (m) => pressureSolution(m, computeAll(m).fw);
+    check(/Neigung nach der Unterlage des Herstellers: Die Anker werden unter 45° eingebaut/.test(solOf(dk)) && /über 20 %/.test(solOf(dk)), 'Lösungsweg Doka: 45° nach Unterlage, steiler über 20 % mehr');
+    check(/35° bis 55° zulässig/.test(solOf(h40)), 'Lösungsweg Hünnebeck: 35° bis 55°');
+    check(!/Neigung nach der Unterlage/.test(solOf(withFrame('custom'))), 'Lösungsweg eigener Bock: ohne Herstellerhinweis');
+    setLanguage('en', { store: false });
+    const solEn = solOf(dk);
+    setLanguage('de', { store: false });
+    check(/installed at 45°/.test(solEn), 'Lösungsweg Englisch');
+    check(/Anker im Winkel 45° einbauen/.test(sourcesHtml(dk)) && /35° bis 55°/.test(sourcesHtml(dk)), 'Quellen: Neigung der Anker je Hersteller');
+    // Skizze: Katalogbock zeichnet den Anker schräg
+    const fig = pressureFigure(dk, computeAll(dk).fw);
+    check(/sk-anchor-set/.test(fig) && !/NaN/.test(fig), 'Skizze Doka: Anker gezeichnet, ohne NaN');
   }));
 
   // ---------- Holzspriess (Phase 2, 14.12.2026): Rundholz und Kantholz C24, Knicken nach EN 1995-1-1, 6.3.2 ----------

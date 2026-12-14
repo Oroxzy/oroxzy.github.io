@@ -496,6 +496,10 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     const an = b.anchor;
     if (an.inclined) {
       body += given(L(`Verankerung schräg: Ankerstab mit Ankerhülse in der Bodenplatte, Neigung φ = ${f(an.phi, 0)}°. Der Anker nimmt die Fussresultierende aus H und Z auf.`, `Inclined anchorage: anchor rod with anchor sleeve in the base slab, inclination φ = ${f(an.phi, 0)}°. The anchor takes the resultant of H and Z at the foot.`));
+      // Bock aus dem Katalog: Neigung nach der Unterlage des Herstellers (Prüfung 14.12.2026, catalog.js)
+      if (b.frame) body += note(b.frame.angles
+        ? L(`Neigung nach der Unterlage des Herstellers: Mit dem SB-Ankerlager sind ${b.frame.angles[0]}° bis ${b.frame.angles[1]}° zulässig (Hünnebeck, Stützböcke, S. 21). Ein senkrechter Anker ist nicht vorgesehen.`, `Inclination per the manufacturer’s document: with the SB anchor bearing ${b.frame.angles[0]}° to ${b.frame.angles[1]}° are permitted (Hünnebeck, brace frames, p. 21). A vertical anchor is not provided for.`)
+        : L('Neigung nach der Unterlage des Herstellers: Die Anker werden unter 45° eingebaut, ein senkrechter Anker ist nicht vorgesehen. Ein steilerer Anker nimmt mehr Last auf: Bei 55° statt 45° steigt die Ankerkraft um über 20 % (Doka, Abstützbock Variabel, „Einbau von Schrägankern“).', 'Inclination per the manufacturer’s document: the anchors are installed at 45°, a vertical anchor is not provided for. A steeper anchor carries more load: at 55° instead of 45° the anchor force rises by more than 20 % (Doka, brace frame Variabel, “installing inclined anchors”).'));
       body += eq(`\\alpha = \\arctan\\dfrac{Z}{H} = \\arctan\\dfrac{${f(b.Z)}}{${f(b.H)}} = ${f(an.alphaF, 1)}^\\circ`);
       if (an.flat) {
         body += eq(`\\alpha \\le \\varphi:\\quad F_A = \\dfrac{H}{\\cos\\varphi} = \\dfrac{${f(b.H)}}{\\cos ${f(an.phi, 0)}^\\circ} = ${f(an.FA)}${u('kN/m')}`);

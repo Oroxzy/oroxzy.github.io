@@ -174,9 +174,13 @@ export function syncCatalog(m, changed = '') {
   if (!BRACE_FRAMES[br.frame] && br.frame !== 'custom') br.frame = 'custom';
   // Bock aus dem Katalog gewählt: Anker wie beim Hersteller (2 Stück unter 45°), Hebelarm b aus der Tabelle
   const frame = BRACE_FRAMES[br.frame];
-  if (frame && changed === 'system.brace.frame') {
+  // Verankerung immer wie in der Unterlage: schräg, Neigung fest (Doka, PERI, MEVA 45°) oder im Bereich angles
+  // (Hünnebeck 35° bis 55°); senkrecht gibt es nur beim eigenen Bock (Prüfung 14.12.2026, catalog.js)
+  if (frame) {
     br.anchorMode = 'inclined';
-    br.anchorAngle = frame.angle;
+    if (!frame.angles || changed === 'system.brace.frame' || !Number.isFinite(br.anchorAngle)) br.anchorAngle = frame.angle;
+  }
+  if (frame && changed === 'system.brace.frame') {
     br.count = frame.count;
     const lever = refLever(frame.ref);
     if (lever) br.b = Math.round(lever * 100) / 100;
@@ -382,7 +386,9 @@ export function validate(model) {
     need(pos(s.brace.b), 'system.brace.b', 'Hebelarm b bis zur Abstützung hinten > 0 eingeben', 'Enter a lever arm b to the rear support > 0');
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');
-    if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
+    const fa = BRACE_FRAMES[s.brace.frame] && BRACE_FRAMES[s.brace.frame].angles;
+    if (fa) need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= fa[0] - 1e-9 && s.brace.anchorAngle <= fa[1] + 1e-9, 'system.brace.anchorAngle', `Ankerneigung beim Hünnebeck-Stützbock ${fa[0]}° bis ${fa[1]}° (SB-Ankerlager)`, `Anchor inclination for the Hünnebeck brace frame ${fa[0]}° to ${fa[1]}° (SB anchor bearing)`);
+    else if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
     if (s.brace.spacingMode === 'given') need(Number.isFinite(s.brace.spacing) && s.brace.spacing >= MIN_GIVEN - 1e-9, 'system.brace.spacing', 'Abstand mindestens 0.05 m eingeben', 'Enter a spacing of at least 0.05 m');
   }
   // Schalungsteile (unter der Skizze): immer nachgewiesen
