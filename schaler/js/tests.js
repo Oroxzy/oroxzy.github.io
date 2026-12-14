@@ -18,6 +18,7 @@ import { percentText } from '../shared/steps.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
+import { panelSystem } from './figure-panel.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
 import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain, rakerGeometry, RAKE_LIMITS, strutLength, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES } from './trench.js';
@@ -2132,7 +2133,7 @@ export function coreGroups() {
   // Rahmenschalungen weiterer Hersteller (12.12.): Werte aus den Unterlagen, Anker im Stoss oder im Element
   groups.push(group('Rahmenschalung weiterer Hersteller', (check, eqv) => {
     const exm = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
-    const NEW = ['doka-framax-plus', 'peri-maximo', 'doka-xlight', 'paschal-logo3', 'noe-top', 'noe-top88', 'meva-mammut-xt', 'hb-manto'];
+    const NEW = ['doka-framax-plus', 'peri-maximo', 'peri-maximo80', 'peri-trio', 'peri-trio83', 'doka-xlight', 'paschal-logo3', 'noe-top', 'noe-top88', 'meva-mammut-xt', 'hb-manto'];
     for (const id of NEW) {
       const p = PANELS[id];
       const hs = p.heights.map((e) => e.h);
@@ -2186,6 +2187,52 @@ export function coreGroups() {
     // Skizze: Ankerkette ab dem Wandende, Anker an den Stellen im Element
     const fr = frontFigure(m, r);
     check(!/NaN|undefined/.test(fr) && /0\.54/.test(fr), 'Ansicht: Ankerstellen im Element bemasst');
+  }));
+
+  // PERI TRIO 330 und MAXIMO mit DW 20 (14.12.): Werte aus den PERI-Anleitungen (UK), Druck passend zu Anker und Ebenheit
+  groups.push(group('Rahmenschalung PERI TRIO 330 und MAXIMO DW 20', (check, eqv) => {
+    const st = (id) => panelStacks(PANELS[id]).map((x) => `${x.id}:${x.z.join('/')}`).join(' ');
+    // Druck je Eintrag: TRIO DW 15 bis 60 (ab 61 kN/m² DW 20, S. 23), DW 20 mit 83 bei Zeile 6 (S. 4); MAXIMO DW 20: 80 (S. 7)
+    const want = { 'peri-trio': [60, 'peri15', /Zeile 7/], 'peri-trio83': [83, 'peri20', /Zeile 6/], 'peri-maximo80': [80, 'peri20', /Zeile 7/] };
+    for (const [id, [pz, tie, line]] of Object.entries(want)) {
+      const p = PANELS[id];
+      check(p.pzul === pz && p.tie === tie && line.test(p.cond[0]) && p.look === 'domino' && panelSystem(id).key === 'domino', `${nm(p.name)}: p_zul = ${pz} kN/m², Anker ${tie}, ${line.source}, gezeichnet als PERI-Stahlrahmen`);
+    }
+    check(DOCS.periTrio && /peri\.ltd\.uk/.test(DOCS.periTrio.url) && PANELS['peri-trio'].doc === 'periTrio' && PANELS['peri-maximo80'].doc === 'periMaximo', 'Quellen: TRIO-Anleitung PERI UK 01/2017, MAXIMO DW 20 aus der MX-15-Anleitung');
+    // TRIO 330: Reihen 1 + 3 bei 3.30 m (S. 72), Element 1.20 mit 200/1000 (S. 83); Aufstockung nur nach Poster 330
+    check(st('peri-trio') === '1.20:0.2/1 3.30:0.575/2.125' && st('peri-trio83') === st('peri-trio'), `TRIO 330: nur einzelne Elemente 1.20 und 3.30 (${st('peri-trio')})`);
+    check(st('peri-maximo80') === st('peri-maximo') && PANELS['peri-maximo80'].xa.join() === PANELS['peri-maximo'].xa.join(), 'MAXIMO DW 20: gleiche Elemente, Ankerstellen und Aufbauten wie MX 15');
+    check(panelStack(PANELS['peri-trio'], 'auto', 1.0).id === '1.20' && panelStack(PANELS['peri-trio'], 'auto', 2.7).id === '3.30' && panelStack(PANELS['peri-trio'], 'auto', 3.4) === null, 'TRIO: H = 1.00 → 1.20, H = 2.70 → 3.30, H = 3.40 → kein Aufbau');
+    // Wand mit TRIO 330: Anker im Element bei 0.54 / 1.86 m, Kraft je Anker mit a = 1.20 m
+    const m = exampleModel(EXAMPLES.find((e) => e.id === 'wall-din'));
+    m.system.form = 'panel';
+    syncCatalog(m, 'system.form');
+    m.system.panel.type = 'peri-trio';
+    syncCatalog(m, 'system.panel.type');
+    m.pressure.H = 3.3;
+    const r = computeAll(m).fw;
+    check(m.system.tie.type === 'peri15' && r.ties.F === 90 && r.ties.a === 1.2 && r.tieRow.inner && r.tieRow.xs.slice(0, 2).join() === '0.54,1.86', `TRIO 330: Anker DW 15 (90 kN), a = ${r.ties.a} m, Anker im Element`);
+    check(r.gurts.join('/') === '0.575/2.125' && r.panel.stack.id === '3.30', `TRIO 330: Ankerlagen ${r.gurts.join(' / ')} m`);
+    eqv(r.ties.rows[0].Z, r.reactions[0].R * 1.2, 'TRIO: Ankerkraft Z = R · w/2');
+    eqv(r.panel.eta, r.pressure.sigma / 60, 'TRIO DW 15: Ausnutzung σ_max / 60');
+    const m83 = cloneModel(m);
+    m83.system.panel.type = 'peri-trio83';
+    syncCatalog(m83, 'system.panel.type');
+    const r83 = computeAll(m83).fw;
+    check(m83.system.tie.type === 'peri20' && r83.ties.F === 150, 'TRIO DW 20: Anker DW 20 mit 150 kN');
+    eqv(r83.panel.eta, r83.pressure.sigma / 83, 'TRIO DW 20: Ausnutzung σ_max / 83');
+    const low = cloneModel(m);
+    low.pressure.H = 3.4;
+    check(validate(low).some((e) => e.path === 'system.panel.stack'), 'TRIO höher als 3.30: Hinweis, Elemente zu niedrig');
+    check(sourcesHtml(m, computeAll(m)).includes('downloads/80531'), 'Quellen: TRIO-Anleitung verlinkt');
+    const mx = cloneModel(m);
+    mx.system.panel.type = 'peri-maximo80';
+    syncCatalog(mx, 'system.panel.type');
+    mx.pressure.H = 2.7;
+    const rx = computeAll(mx).fw;
+    check(mx.system.tie.type === 'peri20' && rx.ties.F === 150 && rx.gurts.join('/') === '0.6/2.1' && /maximo-mx-15\.pdf/.test(sourcesHtml(mx, computeAll(mx))), 'MAXIMO DW 20: Anker DW 20 (150 kN), Ankerlagen 0.6 / 2.1, Quelle MX-15-Anleitung');
+    const svg = pressureFigure(m, r) + frontFigure(m, r);
+    check(!/NaN|undefined|Infinity/.test(svg) && /0\.54/.test(svg), 'Skizze TRIO: ohne leere Werte, Ankerstellen im Element bemasst');
   }));
 
   return groups;

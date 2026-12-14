@@ -44,6 +44,7 @@ export const DOCS = {
   dokaFramaxPlus: { name: 'Doka User Information Framax Xlife plus (999811202)', stand: '05/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999811202_2026_05_online.pdf' },
   dokaXlight: { name: 'Doka User Information DokaXlight (999816102)', stand: '11/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816102_2025_11_online.pdf' },
   periMaximo: { name: 'PERI MAXIMO MX 15, Instructions for Assembly and Use (PERI UK)', stand: '04/2018', url: 'https://www.peri.ltd.uk/dam/jcr:7307ab61-cbce-437c-8237-13c528d2ca91/maximo-mx-15.pdf' },
+  periTrio: { name: 'PERI TRIO Panel Formwork, Instructions for Assembly and Use – Standard Configuration (PERI UK)', stand: '01/2017', url: 'https://www.peri.ltd.uk/.rest/downloads/80531' },
   paschalLogo: { name: 'Paschal LOGO.3 + alu, Technical Information (N953.002.0049)', stand: '06/2021', url: 'https://www.paschal.de/dokumente/english/TechnischeInfos/Technical_information_LOGO.pdf' },
   paschalLogoHb: { name: 'Paschal Handbuch LOGO.3 Wandschalung', stand: '2020', url: 'https://www.paschal.de/dokumente/deutsch/Handbuch/048-079-LOGO-2020-de.pdf' },
   noeTop: { name: 'NOE NOEtop, Aufbau- und Verwendungsanleitung', stand: '05/2026', url: 'https://www.noe.eu/wp-content/uploads/2026/08/AuV-NOEtop-DE.pdf' },
@@ -118,7 +119,7 @@ export const SHEETS = {
 // im Raster der Unterlage, w = Breite des Standardelements [m] für die Ansicht, tie = Ankerstab nach Unterlage.
 // Ankerlagen aus den bemassten Zeichnungen der Elementhöhen; Anker im Rahmenprofil am Elementstoss (Doka: „immer
 // im grösseren Element ankern“), darum waagrecht a = Breite des Standardelements. Bewusst nicht aufgenommen (Prüfung
-// 12.12.): PERI TRIO (Element 2.70 ohne bemasste Ankerlagen), Hünnebeck RASTO/TAKKO (Ankerhöhen nicht bemasst),
+// 12.12., 14.12.): PERI TRIO 2.70 (ohne bemasste Ankerlagen; TRIO 330 siehe unten), Hünnebeck RASTO/TAKKO (Ankerhöhen nicht bemasst),
 // ULMA ORMA/COMAIN und Alsina Alisply (nur Kataloge), RMD Kwikform (Unterlagen nur nach Formular), PERI DUO (p_zul
 // fehlt), MEVA StarTec (gleiche Höhen wie StarTec XT, 60 kN/m² wie Framax).
 // combos = stehende Aufstockungen [unten, oben], wenn die Unterlage nur diese zeigt (sonst jede Höhe aus stack auf
@@ -137,6 +138,16 @@ const FRAMAX_GEO = {
     sets: [{ b: [0.3], z: [] }, { b: [0.45], z: [0.45] }, { b: [0.6], z: [0.6] }, { b: [0.9], z: [0.9] }],
     quote: 'Schalungshöhe: 300 cm (30 / 270); Schalungshöhe: 315, 330 und 360 cm (45 – 90 / 270)',
   },
+};
+// MAXIMO: Elemente 2.40 breit, Anker im Element (S. 188, 195), stehend aufgestockt 2.70 + 2.70 und 3.30 + 3.30
+const MAXIMO_GEO = {
+  a: 1.2, w: 2.4, xa: [0.54, 1.86], look: 'domino', doc: 'periMaximo', page: '7, 137, 182, 188, 195',
+  heights: [{ h: 3.3, z: [0.45, 1.65, 2.85] }, { h: 2.7, z: [0.6, 2.1] }], combos: [[2.7, 2.7], [3.3, 3.3]],
+};
+// TRIO 330 (UK): Elemente 2.40 breit, Anker im Element bei 54/186 cm ab Rand, Höhen 3.30 (Reihen 1 + 3) und 1.20
+const TRIO_GEO = {
+  a: 1.2, w: 2.4, xa: [0.54, 1.86], look: 'domino', doc: 'periTrio', page: '4, 23, 72, 74, 78, 83',
+  heights: [{ h: 3.3, z: [0.575, 2.125] }, { h: 1.2, z: [0.2, 1.0] }], combos: [],
 };
 export const PANELS = {
   'doka-framax': { ...FRAMAX_GEO, name: 'Doka Framax Xlife', pzul: 60, tie: 'doka15', page: '16, 18, 25, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7', 'with flatness to DIN 18202 table 3 line 7'], quote: '60 kN/m² vollflächiger Frischbetondruck … DIN 18202 Tabelle 3 Zeile 7; Elementhöhe 270: 57,5 / 155,0 / 57,5 cm' },
@@ -161,12 +172,37 @@ export const PANELS = {
   },
   // MAXIMO MX 15: Anker im Element (S. 188, 195: 2.40 breit bei 54/186 cm ab Rand). 60 kN/m² gilt für gleichmässige
   // Last (bei Dreieckslast 67.5 bzw. 80) – hier der kleinere Wert. Stehend aufgestockt: 2.70 + 2.70 (S. 137),
-  // 3.30 + 3.30 (S. 182). DW 20 (80 kN/m²) verweist auf die MX-18-Anleitung: nicht aufgenommen.
+  // 3.30 + 3.30 (S. 182). Mit Ankersystem DW 20 nach derselben Tabelle (S. 7) 80 kN/m² für 2.70 und 3.30, Ebenheit
+  // Zeile 7, alle Wanddicken: der Stab DW 20 geht durch dieselben Ankerstellen im Element (S. 37, Bild A5.18, 150 kN);
+  // nur der Einbau steht in der Anleitung MAXIMO MX 18, die Werte stehen hier. Der Anker MX 18 (140 kN) fehlt in der
+  // Drucktabelle der MX-15-Elemente: nicht aufgenommen.
   'peri-maximo': {
-    name: 'PERI MAXIMO MX 15', pzul: 60, tie: 'periMX15', a: 1.2, w: 2.4, xa: [0.54, 1.86], look: 'domino',
-    heights: [{ h: 3.3, z: [0.45, 1.65, 2.85] }, { h: 2.7, z: [0.6, 2.1] }], combos: [[2.7, 2.7], [3.3, 3.3]], doc: 'periMaximo', page: '7, 137, 182, 188, 195',
+    ...MAXIMO_GEO, name: 'PERI MAXIMO MX 15', pzul: 60, tie: 'periMX15',
     cond: ['gleichmässig verteilter Druck, Ebenheit nach DIN 18202 Tabelle 3 Zeile 7; MX 15 nur Wanddicke bis 40 cm', 'uniformly distributed pressure, flatness to DIN 18202 table 3 line 7; MX 15 wall thickness up to 40 cm only'],
     quote: 'MX 15 / DW 15: 60 kN/m² (constant load), DIN 18202 Table 3 line 7; MX 270×240: 600/1500/600, MX 330×240: 450/1200/1200/450; ties 540/1320/540',
+  },
+  'peri-maximo80': {
+    ...MAXIMO_GEO, name: ['PERI MAXIMO, Ankersystem DW 20', 'PERI MAXIMO, tie system DW 20'], pzul: 80, tie: 'peri20', page: '7, 37, 137, 182, 188, 195',
+    cond: ['gleichmässig verteilter Druck, Ebenheit nach DIN 18202 Tabelle 3 Zeile 7; Ankerstab DW 20 durch die Ankerstellen im Element (Einbau nach Anleitung MAXIMO MX 18)', 'uniformly distributed pressure, flatness to DIN 18202 table 3 line 7; tie rod DW 20 through the tie points in the panel (fitted per the MAXIMO MX 18 instructions)'],
+    quote: 'Tie System DW 20: constant uniformly distributed load 2.70 m 80.0 kN/m², 3.30 m 80.0 kN/m²; DW20, permissible tie load = 150; Tie System DW 20 must be mounted as described in the MAXIMO MX 18 Instructions',
+  },
+  // TRIO 330 nach der UK-Anleitung 01/2017: Elemente 3.30 × 2.40 und 1.20 × 2.40 mit bemassten Ankerstellen im Element
+  // (S. 78: 540/1320/540 breit, Reihen 575/1075/475/600/575 hoch; S. 83: 25/175/800/175/25). Bei 3.30 m Betonierhöhe
+  // „only anchor rows 1 + 3“ (S. 72): z = 0.575 und 2.125. Druck nach S. 4 für TRIO 330: 82.5 hydrostatisch (Zeile 7),
+  // konstant 75.0 (Zeile 7) und 83.0 kN/m² (Zeile 6); ab 61 kN/m² DW 20 (S. 23). Darum zwei Einträge wie bei Framax:
+  // DW 15 bis 60 kN/m² (Zeile 7) und DW 20 mit 83 kN/m² (Zeile 6). Das Element 1.20 allein erreicht höchstens
+  // 30 kN/m². DW 15 hat nach S. 23 100 kN, hier 90 kN nach der PERI-Ankerbroschüre (auf der sicheren Seite).
+  // Aufstockungen nur nach dem „TRIO Poster 330“ (S. 74), das nicht vorliegt: nur einzelne Elemente. TRIO 2.70 ist in
+  // dieser Ausgabe nicht bemasst (Druck 56/81 kN/m² nach S. 4): nicht aufgenommen.
+  'peri-trio': {
+    ...TRIO_GEO, name: ['PERI TRIO 330, Ankerstab DW 15', 'PERI TRIO 330, tie rod DW 15'], pzul: 60, tie: 'peri15',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7; Ankerstab DW 15, ab 61 kN/m² DW 20; nur einzelne Elemente (Aufstockung nach TRIO Poster 330)', 'with flatness to DIN 18202 table 3 line 7; tie rod DW 15, DW 20 from 61 kN/m²; single panels only (extensions per the TRIO poster 330)'],
+    quote: 'For higher concrete pressures of 61 kN/m² and more, the DW 20 is used; TRIO 330 Constant pressure 75.0 kN/m² line 7; For concreting height 3.30 m, only anchor rows 1 + 3 are to be used',
+  },
+  'peri-trio83': {
+    ...TRIO_GEO, name: ['PERI TRIO 330, Ankerstab DW 20', 'PERI TRIO 330, tie rod DW 20'], pzul: 83, tie: 'peri20',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6 (Zeile 7: 75 kN/m²), Ankerstab DW 20; nur einzelne Elemente (Aufstockung nach TRIO Poster 330)', 'with flatness to DIN 18202 table 3 line 6 (line 7: 75 kN/m²), tie rod DW 20; single panels only (extensions per the TRIO poster 330)'],
+    quote: 'TRIO 330 Constant pressure 83.0 kN/m² line 6; Tie System DW 20 Permissible load 150 kN according to DIN 18216; Panel TR 330 x 240: 575/1075/475/600/575, 540/1320/540',
   },
   // Paschal LOGO.3: Anker im Element (S. 10: 2.40 breit bei 50/190 cm ab Rand, 2.70 hoch bei 56.5/213.5 cm).
   // Aufgestockt 2.70 + 2.70 (S. 100, 108); Elemente 1.35 hoch nicht aufgenommen (Anker „links oder rechts vom
