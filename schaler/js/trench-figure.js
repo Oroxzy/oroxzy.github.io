@@ -194,15 +194,29 @@ export function trenchSectionFigure(model, r) {
     g += `<path class="sk-not-approved" d="${x}" fill="none" stroke="${pal.react}" stroke-width="${r1(lw.thin + 0.4)}" stroke-opacity="0.85"/>`;
     return g;
   };
-  // Holzspriess: Rund- bzw. Kantholz mit Faserlinien, am rechten Ende ein Keil (Normverbau: Steifen verkeilt)
+  // Holzspriess: Rund- bzw. Kantholz mit Faserlinien. Am rechten Ende ein Keilpaar aus Hartholz zwischen Spriess und
+  // Longarine (Nutzer 14.12.2026: der einzelne Keil sah aus wie ein Ausschnitt im Holz): zwei Keile mit gemeinsamer
+  // schräger Fläche, der linke von oben, der rechte von unten eingetrieben – je das dicke Ende steht über den Spriess vor
   const timberView = (x1, x2, cy) => {
     const wl = clamp(ds * 0.9, 6, 14);
     const xe = x2 - wl;
-    let g = K.part('timberLong', { x: x1, y: cy - ds / 2, w: xe - x1, h: ds }, { width: lw.edge + 0.2 });
+    const top = cy - ds / 2;
+    const bot = cy + ds / 2;
+    const ext = clamp(ds * 0.2, 1.5, 3.5);
+    let g = K.part('timberLong', { x: x1, y: top, w: xe - x1, h: ds }, { width: lw.edge + 0.2 });
     let fib = '';
     for (const v of [-0.22, 0.08, 0.3]) fib += `M${r1(x1 + 4)},${r1(cy + v * ds)} C${r1(x1 + (xe - x1) * 0.35)},${r1(cy + v * ds - 1.2)} ${r1(x1 + (xe - x1) * 0.65)},${r1(cy + v * ds + 1.2)} ${r1(xe - 4)},${r1(cy + v * ds)}`;
     g += `<path class="sk-wood-line" d="${fib}" fill="none" stroke="${pal.woodLine}" stroke-width="${lw.hatch}" stroke-opacity="0.7"/>`;
-    g += K.part('timberLong', { points: [[xe, cy - ds / 2], [x2, cy - ds / 2], [x2, cy + ds / 2], [xe + wl * 0.35, cy + ds / 2]] }, { width: lw.edge });
+    // gemeinsame schräge Fläche von (xe + 0.8 · wl, top − ext) nach (xe + 0.2 · wl, bot + ext)
+    const xAt = (y) => xe + wl * 0.8 - (wl * 0.6 * (y - (top - ext))) / (ds + 2 * ext);
+    const wedges = [
+      [[xe, top - ext], [xAt(top - ext), top - ext], [xAt(bot), bot], [xe, bot]],
+      [[xAt(top), top], [x2, top], [x2, bot + ext], [xAt(bot + ext), bot + ext]],
+    ];
+    for (const P of wedges) {
+      g += K.part('timberLong', { points: P }, { width: lw.edge });
+      g += `<polygon class="sk-wedge" points="${P.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}" fill="${pal.woodLine}" fill-opacity="0.35" stroke="none"/>`;
+    }
     return g;
   };
   // Spriess in Ansicht: Kopfplatten, Spindel mit Mutter, Rohr bzw. Profil, Achse; geneigt um den Winkel der Enden.

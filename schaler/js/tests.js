@@ -3198,6 +3198,8 @@ function trenchGroups() {
     check(/id="f-trench-timberSize"/.test(cards) && /id="f-trench-strut-lk"/.test(cards) && !/id="f-trench-strut-buckling"/.test(cards), 'Eingabe Holz: Querschnitt und Knicklänge, kein Haken „Knicken“');
     const pitCards = cardsHtml({ ...defaultModel(), mode: 'trench', trench: T({ layout: 'pit' }) });
     check(/<option value="HOLZ"[^>]*disabled/.test(pitCards), 'Baugrube: Holz ausgegraut');
+    const wedges = (figs[0].match(/class="sk-wedge"/g) || []).length;
+    check(wedges === 2 * t.levels.length, `Skizze: je Lage ein Keilpaar am Spriessende (${wedges} Keile)`);
     const back = fromLink(toLink({ ...defaultModel(), mode: 'trench', trench: G({ profile: 'Kantholz 14/14' }) }));
     check(back && back.trench.strut.family === 'HOLZ' && back.trench.strut.profile === 'Kantholz 14/14', 'Link: Kantholz 14/14 bleibt erhalten');
   }));
