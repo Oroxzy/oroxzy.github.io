@@ -90,6 +90,38 @@ export function tieSleeve(K, xa, xb, y) {
   return K.rect(a + 4.5, y - 2.4, b - a - 9, 4.8, { fill: pal.paper, stroke: pal.concreteLine, width: w.thin + 0.15, cls: 'sk-mortar' }) + cone(a, 1) + cone(b, -1);
 }
 
+// Spritzbetonschale an der senkrechten Baugrubenwand, das Erdreich links davon (einhäuptig): glatte Vorderseite bei
+// xF (dagegen wird betoniert), Rückseite rau, weil der Spritzbeton dem Aushub folgt, dahinter der Erdkamm. Darin die
+// Körnung (Material „shotcrete“) und eine Baustahlmatte (Längsstab, Querstäbe im Schnitt als Punkte). Oben
+// abgebrochen (die Baugrubenwand geht weiter), unten bis yBot (Unterkante Bodenplatte). Dicke t in px – nur
+// Darstellung, geht nicht in die Rechnung ein. back(y): x der Rückseite, für den Erdkamm unter der Platte.
+export function shotcreteV(K, xF, yTop, yBot, t) {
+  const { S, pal, w, lw } = K;
+  const back = (y) => xF - t + 1.2 * Math.sin(y * 0.21) + 0.8 * Math.sin(y * 0.57 + 1.1);
+  const ys = [];
+  for (let y = yBot; y > yTop + 1.5; y -= 3) ys.push(y);
+  ys.push(yTop);
+  const rough = ys.map((y) => [back(y), y]);
+  // Bruchkante oben: kleiner Zickzack von der Rückseite zur Vorderseite
+  const xb = back(yTop);
+  const zig = [[xb + (xF - xb) * 0.35, yTop - 2.6], [xb + (xF - xb) * 0.66, yTop + 2.6]];
+  let s = S.area('shotcrete', { points: [[xF, yBot], ...rough, ...zig, [xF, yTop]] }, { cls: 'sk-shot', width: 0 });
+  // Baustahlmatte etwas vor der Mitte: Längsstab, Querstäbe alle 8 px
+  const xm = xF - t * 0.42;
+  s += K.line(xm, yTop + 4, xm, yBot - 3, pal.steelLine, w.thin + 0.1, { cls: 'sk-shot-mesh' });
+  let dots = '';
+  for (let y = yTop + 7; y <= yBot - 4; y += 8) dots += `M${r1(xm)},${r1(y)}h0`;
+  s += K.path(dots, { stroke: pal.steelLine, width: 2, cap: 'round', cls: 'sk-shot-mesh' });
+  // Kanten: Vorderseite und Unterkante als Schnittkante, Rückseite als Erdlinie mit Erdkamm, oben Bruchlinie
+  s += K.path(`M${r1(xF)},${r1(yTop)} V${r1(yBot)} H${r1(back(yBot))}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-shot-edge', join: 'miter' });
+  s += K.path(`M${rough.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' L')}`, { stroke: pal.ground, width: w.edge + 0.25, cls: 'sk-ground' });
+  let comb = '';
+  for (let y = yTop + 6; y <= yBot - 3; y += 9) comb += `M${r1(back(y) - 1)},${r1(y)} l-5.5,5.5`;
+  s += K.path(comb, { stroke: pal.ground, width: lw.hatch + 0.3, cls: 'sk-comb' });
+  s += K.path(`M${r1(xb)},${r1(yTop)} L${zig.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' L')} L${r1(xF)},${r1(yTop)}`, { stroke: pal.muted, width: w.thin + 0.4, cls: 'sk-break sk-shot-break', join: 'miter' });
+  return { s, back };
+}
+
 // Ankerplatte mit Flügelmutter an der Fläche x (dir: nach aussen), Plattenhöhe plateH; der Stab steht darüber hinaus
 export function tieHead(K, x, y, dir, plateH = 18) {
   const { S, pal, w } = K;

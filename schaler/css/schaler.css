@@ -471,6 +471,7 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e9dfcc"] { fill: #3a3326; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#6b5a3e"] { stroke: #b8a47e; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#5c4708"] { stroke: #b3a17a; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#dcd7cb"] { fill: #3d3a33; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#1d6fb8"] { fill: #60a5fa; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#1d6fb8"] { stroke: #60a5fa; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#2563eb"] { fill: #60a5fa; }

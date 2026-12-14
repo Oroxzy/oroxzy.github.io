@@ -1491,7 +1491,7 @@ export function coreGroups() {
           check(/class="dim-text"/.test(front), `${ex.id} (${lang}): Ansicht vermasst`);
           {
             const sec = pressureFigure(m, all.fw);
-            check(!/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schnitt ohne Querkraft (steht daneben), Platte mit Bruchlinien (rückverankert: links Fels)`);
+            check(!/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'double' ? 2 : 1), `${ex.id} (${lang}): Schnitt ohne Querkraft (steht daneben), Platte mit Bruchlinien (einhäuptig: links bündig an Spritzbeton bzw. Fels)`);
             const bf = beamFigure(m, all.fw);
             // daneben im gleichen Höhenmassstab: gleiche Bildhöhe, Lagerlinien auf denselben Höhen
             const vbH = (svg) => Number((/viewBox="0 0 [\d.]+ ([\d.]+)"/.exec(svg) || [])[1]);
@@ -1533,6 +1533,83 @@ export function coreGroups() {
     check(EXAMPLES.length >= 6, 'mindestens sechs Beispiele');
     const src = sourcesHtml();
     check(/Kapitel_2-4\.pdf/.test(src) && /Aufgabe_4-1\.pdf/.test(src) && /dywidag/i.test(src) && /digibib/.test(src), 'Quellen: Leseprobe, Musterlösung, DYWIDAG, Ertingshausen');
+  }));
+
+  // Einhäuptig (Stützbock): die Bodenplatte endet bündig an der Baugrubenwand, an der eine Spritzbetonschale gezeichnet
+  // ist (Körnung, Baustahlmatte, raue Rückseite mit Erdkamm) – nur Darstellung, geht nicht in die Rechnung ein
+  groups.push(group('Einhäuptig: Bodenplatte bündig, Spritzbeton an der Baugrubenwand', (check, eqv) => {
+    const before = fwStyleNow();
+    const exm = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    const pts = (svg, cls) => { const q = new RegExp(`<polygon class="${cls}" points="([^"]+)"`).exec(svg); return q ? q[1].split(' ').map((p) => p.split(',').map(Number)) : []; };
+    const attr = (svg, tag, cls, name) => { const q = new RegExp(`<${tag} class="${cls}" [^>]*?${name}="([-\\d.]+)"`).exec(svg); return q ? Number(q[1]) : NaN; };
+    // PERI SB-B + SB-C mit Schalung 0.75 m über dem Beton (wie auf dem Bild des Nutzers), eigener Bock, Rahmenschalung
+    const peri = exm('single-brace');
+    peri.system.brace.frame = 'peri-sb-bc';
+    syncCatalog(peri, 'system.brace.frame');
+    peri.pressure.H = 3.0;
+    peri.pressure.top = 3.75;
+    peri.system.gurts = [0.3, 1.2, 2.1, 3.0];
+    const own = exm('single-brace');
+    own.system.brace.frame = 'custom';
+    syncCatalog(own, 'system.brace.frame');
+    const cases = [['single-brace', exm('single-brace')], ['PERI SB-B + SB-C', peri], ['eigener Bock', own], ['single-panel', exm('single-panel')]];
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      setFwStyle('hatch', { store: false });
+      for (const [name, m] of cases) {
+        const all = computeAll(m);
+        check(all.issues.length === 0, `${name} (${lang}): ohne Eingabefehler`);
+        if (all.issues.length) continue;
+        const sec = pressureFigure(m, all.fw);
+        const shot = pts(sec, 'sk-shot');
+        const face = Math.max(...shot.map((p) => p[0]));
+        const backX = shot.filter((p) => p[0] < face - 1).map((p) => p[0]);
+        const yTop = Math.min(...shot.map((p) => p[1]));
+        const yBot = Math.max(...shot.map((p) => p[1]));
+        const slabX = attr(sec, 'rect', 'sk-slab', 'x');
+        const slabY = attr(sec, 'rect', 'sk-slab', 'y');
+        const slabH = attr(sec, 'rect', 'sk-slab', 'height');
+        const concX = attr(sec, 'rect', 'sk-conc', 'x');
+        const concY = attr(sec, 'rect', 'sk-conc', 'y');
+        check(shot.length > 10 && Math.abs(slabX - face) < 0.06 && Math.abs(concX - face) < 0.06, `${name} (${lang}): Bodenplatte endet bündig an der Baugrubenwand, nicht darüber hinaus (Platte x = ${slabX}, Wand ${face})`);
+        check(new RegExp(`class="sk-slab-line" d="M${slabX},`).test(sec) && (sec.match(/class="sk-break"/g) || []).length === 1, `${name} (${lang}): Plattenkanten ab der Wand, Bruchlinie nur rechts`);
+        check(Math.abs(yBot - (slabY + slabH)) < 0.06 && yTop < concY && yTop < slabY - 100, `${name} (${lang}): Spritzbeton von über der Schalung bis Unterkante Platte`);
+        const t = face - Math.min(...backX);
+        check(t > 12 && t < 20 && new Set(backX.map((x) => x.toFixed(1))).size > 4, `${name} (${lang}): Schale ${fixed(t, 1)} px dick, Rückseite rau (dem Aushub nach)`);
+        check(/-spritz"/.test(sec) && (sec.match(/class="sk-shot-mesh"/g) || []).length === 2 && /class="sk-shot-edge"/.test(sec) && /class="sk-break sk-shot-break"/.test(sec), `${name} (${lang}): Körnung als Muster, Baustahlmatte, Schnittkante, oben abgebrochen`);
+        check((sec.match(/class="sk-comb"/g) || []).length === 1 && /class="sk-ground"/.test(sec) && (sec.match(/<path d="M[\d.]+,[\d.]+ l-5\.5,5\.5/g) || []).length === 1, `${name} (${lang}): Erdkamm hinter der Schale und unter der Platte`);
+        check(sec.includes(lang === 'de' ? '>Spritzbeton<' : '>Shotcrete<'), `${name} (${lang}): Schale angeschrieben`);
+        check(!/NaN|undefined|Infinity/.test(sec), `${name} (${lang}): Skizze ohne leere Werte`);
+        check(!/Spritzbeton|Shotcrete/.test(pressureSolution(m, all.fw)), `${name} (${lang}): Spritzbeton nicht im Lösungsweg (nur Darstellung)`);
+      }
+    }
+    setLanguage('de', { store: false });
+    // Rechnung unabhängig von der Zeichnung: gleiche Kräfte wie ohne Skizze, kein Wert der Schale im Modell
+    {
+      const m = exm('single-brace');
+      const a = JSON.stringify(computeAll(m).fw.brace);
+      pressureFigure(m, computeAll(m).fw);
+      check(a === JSON.stringify(computeAll(m).fw.brace) && !/shot|spritz/i.test(JSON.stringify(m)), 'Spritzbeton ändert die Rechnung nicht und hat keine Eingabe');
+    }
+    // alle Stile: Schale mit Grundfarbe; Schraffur-Stile mit Körnung, „Einfach“ ohne Muster
+    for (const style of FW_STYLES) {
+      setFwStyle(style, { store: false });
+      const m = exm('single-brace');
+      const sec = pressureFigure(m, computeAll(m).fw);
+      check(/class="sk-shot"/.test(sec) && /-spritz"/.test(sec) === (style !== 'simple') && !/NaN|undefined/.test(sec), `Stil ${style}: Spritzbeton ${style === 'simple' ? 'als Farbfläche' : 'mit Körnung'}`);
+    }
+    setFwStyle(before, { store: false });
+    // zweihäuptig und rückverankert: keine Schale; rückverankert endet die Platte am Fels
+    for (const id of ['wall-din', 'back-rock', 'column-bucket']) {
+      const m = exm(id);
+      const sec = pressureFigure(m, computeAll(m).fw);
+      check(!/sk-shot/.test(sec) && !/Spritzbeton/.test(sec), `${id}: ohne Spritzbeton`);
+    }
+    {
+      const m = exm('back-rock');
+      const sec = pressureFigure(m, computeAll(m).fw);
+      check(Math.abs(attr(sec, 'rect', 'sk-slab', 'x') - attr(sec, 'rect', 'sk-conc', 'x')) < 0.06, 'rückverankert: Platte endet am Fels (wie bisher)');
+    }
   }));
 
   groups.push(group('Prüfrunde 11.12.: Eingabe, Gurt-Kragarm, Lösungsweg', (check, eqv) => {

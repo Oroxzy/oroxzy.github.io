@@ -18,7 +18,7 @@ import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
 import { drawKit, lengthAxis, textWidth, r1, f, fm, clamp, DIM_STYLE } from './figure-kit.js';
 import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
-import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, beamCross, steelCross } from './figure-parts.js';
+import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, beamCross, steelCross, shotcreteV } from './figure-parts.js';
 import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
 import { anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, anchorSeat } from './figure-brace.js';
 
@@ -132,9 +132,11 @@ export function pressureFigure(model, r) {
   }
   const pInset = pSys && !single ? panelInsetPx(pSys, pDepth) : 0;
   const outL = single || back ? 0 : (pSys ? pDepth - pInset : DEPTH) + (column ? 6 : HEAD);
-  const xc0 = single ? 74 : back ? 110 : 60 + outL; // linke Betonseite
+  // einhäuptig: links die Baugrubenwand mit Spritzbetonschale (Dicke nur Darstellung, nicht in der Rechnung)
+  const SHOT = single ? 16 : 0;
+  const xc0 = single ? 74 + SHOT : back ? 110 : 60 + outL; // linke Betonseite
   const xc1 = xc0 + wc; // rechte Betonseite
-  const xSecL = single ? xc0 - 12 : back ? xc0 - 45 : xc0 - outL - 5;
+  const xSecL = single ? xc0 - SHOT - 12 : back ? xc0 - 45 : xc0 - outL - 5;
   // Schalung je Seite: Schalhaut, Träger längs geschnitten, Gurte (zwei U), Ankerplatte und Flügelmutter;
   // Rahmenschalung: Element mit Hohlprofilen. dir = +1 rechts, −1 links
   const side = (face, dir, ties, depth) => {
@@ -182,9 +184,13 @@ export function pressureFigure(model, r) {
   if (!liquid) s += K.path(`M${r1(xc0)},${r1(yS)} V${r1(y0)} M${r1(xc1)},${r1(yS)} V${r1(y0)}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-conc-edge', join: 'miter' });
   s += K.levelMark((xc0 + xc1) / 2, yS, liquid ? pal.water : pal.muted);
 
+  let shot = null;
   if (single) {
-    // einhäuptig: Beton gegen Bestand (Erdkamm senkrecht)
-    s += K.groundV(xc0, yT, y0);
+    // einhäuptig: Beton gegen die Baugrubenwand – Spritzbetonschale, dahinter das Erdreich; sie reicht bis unter die
+    // Bodenplatte, die bündig an ihr endet
+    shot = shotcreteV(K, xc0, yT - 4, y0 + SLAB, SHOT);
+    s += shot.s;
+    over += K.vLabel(xc0 - SHOT / 2 + 3.2, (yT + y0) / 2, L('Spritzbeton', 'Shotcrete'), { size: 9.5, cls: 'sk-muted sk-shot-label' });
   } else if (back) {
     // Fels oder Bestand hinter dem Beton (oben abgebrochen), Anker durch die Wand bis in den Dübel
     const rock = back.base.kind === 'rock';
@@ -327,14 +333,15 @@ export function pressureFigure(model, r) {
   // H links am Schnitt
   s += K.vDim(26, yS, y0, liquid ? `h_F = ${f(surface)} m` : `H = ${f(r.H)} m`, xSecL);
   if (r.top > surface + 1e-6) s += K.vDim(26, yT, yS, `${f(r.top - surface)} m`, xSecL);
-  // Bodenplatte unter dem Schnitt (Bestand: engere Kreuzschraffur), an den Enden abgebrochen, darunter Erdkamm –
-  // zuunterst gezeichnet; die Oberkante ist die Arbeitsfuge
-  const gx0 = back ? xc0 : xSecL - 16;
+  // Bodenplatte unter dem Schnitt (Bestand: engere Kreuzschraffur), rechts abgebrochen, darunter Erdkamm – zuunterst
+  // gezeichnet; die Oberkante ist die Arbeitsfuge. Links endet sie bündig an der Baugrubenwand (einhäuptig: an der
+  // Spritzbetonschale, deren Erdkamm unter der Platte weiterläuft) bzw. am Fels; zweihäuptig ist sie abgebrochen
+  const gx0 = back || single ? xc0 : xSecL - 16;
   const gx1 = xSecR - 8;
   let slab = S.area('concreteOld', { x: gx0, y: y0, w: gx1 - gx0, h: SLAB }, { cls: 'sk-slab', width: 0 });
   slab += K.path(`M${r1(gx0)},${r1(y0)} H${r1(gx1)} M${r1(gx0)},${r1(y0 + SLAB)} H${r1(gx1)}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-slab-line', join: 'miter' });
-  slab += (back ? '' : K.brk(gx0, y0 - 5, y0 + SLAB + 5)) + K.brk(gx1, y0 - 5, y0 + SLAB + 5);
-  slab += S.comb(gx0 + 4, gx1 - 4, y0 + SLAB);
+  slab += (back || single ? '' : K.brk(gx0, y0 - 5, y0 + SLAB + 5)) + K.brk(gx1, y0 - 5, y0 + SLAB + 5);
+  slab += S.comb((shot ? shot.back(y0 + SLAB) - 2 : gx0) + 4, gx1 - 4, y0 + SLAB);
   s = slab + s;
   over += K.title(xSecL, L('Schnitt', 'Section'));
 

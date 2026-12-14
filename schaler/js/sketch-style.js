@@ -26,6 +26,7 @@
 //   steelView    Stahl in Ansicht: helle Tönung
 //   soil         Boden, Sand (Punkte) · gravel Kies (Kreise) · clay Ton/Lehm (waagrechte Striche) · fill Auffüllung
 //   rock         Fels: kurze Striche in wechselnder Richtung
+//   shotcrete    Spritzbeton (Baugrubenwand): Körnung aus Punkten verschiedener Grösse und kleinen Kieskörnern
 //   water        Wasser: kurze waagrechte Striche
 //   load, earth, shear, moment, react, brace, up: Druck- und Kraftflächen, Schraffur in der Farbe der Grösse
 //
@@ -67,6 +68,7 @@ const BASE = {
   soilLine: '#5c4708',
   rock: '#e9dfcc',
   rockLine: '#6b5a3e',
+  shotcrete: '#dcd7cb', // Spritzbeton, etwas wärmer als Beton
   water: '#1d6fb8',
   ground: '#5c4708', // Gelände, Erdkamm
   load: '#2563eb', // Frischbetondruck
@@ -99,19 +101,19 @@ const DEFS = {
     label: ['Lehrbuch', 'Textbook'], hint: ['schwarzweiss, Serifenschrift', 'black and white, serif'],
     hatched: true, paper: true, bg: true, font: SERIF, italic: true, sig: '#1f2933', sigOp: 0.72, tint: 0, steelSolid: true,
     lw: { ...LW, cut: 2.0, edge: 1.1 },
-    colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#f1f1f1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', ground: '#1f2933', load: '#2f4f86', earth: '#9a3a34', react: '#9a3a34', brace: '#1f2933', up: '#2f6f4a', shear: '#285e63', moment: '#8a4a22', defl: '#5d4b8c', water: '#2f5f8f' },
+    colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#f1f1f1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', shotcrete: '#ffffff', ground: '#1f2933', load: '#2f4f86', earth: '#9a3a34', react: '#9a3a34', brace: '#1f2933', up: '#2f6f4a', shear: '#285e63', moment: '#8a4a22', defl: '#5d4b8c', water: '#2f5f8f' },
   },
   sepia: {
     label: ['Sepia', 'Sepia'], hint: ['getöntes Papier, braune Tinte', 'tinted paper, brown ink'],
     hatched: true, paper: true, bg: true, font: SERIF, italic: true, sig: '#3b2a1a', sigOp: 0.72, tint: 0, steelSolid: true,
     lw: { ...LW, cut: 2.0, edge: 1.1 },
-    colors: { ink: '#3b2a1a', muted: '#7a6650', paper: '#f6eedb', guide: '#cdbf9f', concrete: '#f6eedb', concreteLine: '#3b2a1a', concreteOld: '#ece0c4', wood: '#f6eedb', woodFace: '#f6eedb', woodLine: '#3b2a1a', plywood: '#f6eedb', steel: '#3b2a1a', steelView: '#f6eedb', steelLine: '#3b2a1a', soil: '#f6eedb', soilLine: '#3b2a1a', rock: '#f6eedb', rockLine: '#3b2a1a', ground: '#3b2a1a', load: '#3f5f84', earth: '#8f3b2e', react: '#8f3b2e', brace: '#3b2a1a', up: '#4d6b3a', shear: '#2f5d58', moment: '#8a4f24', defl: '#6b4f7a', water: '#3f6f94' },
+    colors: { ink: '#3b2a1a', muted: '#7a6650', paper: '#f6eedb', guide: '#cdbf9f', concrete: '#f6eedb', concreteLine: '#3b2a1a', concreteOld: '#ece0c4', wood: '#f6eedb', woodFace: '#f6eedb', woodLine: '#3b2a1a', plywood: '#f6eedb', steel: '#3b2a1a', steelView: '#f6eedb', steelLine: '#3b2a1a', soil: '#f6eedb', soilLine: '#3b2a1a', rock: '#f6eedb', rockLine: '#3b2a1a', shotcrete: '#f6eedb', ground: '#3b2a1a', load: '#3f5f84', earth: '#8f3b2e', react: '#8f3b2e', brace: '#3b2a1a', up: '#4d6b3a', shear: '#2f5d58', moment: '#8a4f24', defl: '#6b4f7a', water: '#3f6f94' },
   },
   accent: {
     label: ['Tusche', 'Ink'], hint: ['Schnitt schwarzweiss, Kräfte farbig', 'section in ink, forces in colour'],
     hatched: true, paper: true, bg: true, font: SANS, italic: true, sig: '#1f2933', sigOp: 0.85, tint: 0.13, steelSolid: true,
     lw: { ...LW, cut: 2.4, edge: 1.3, thin: 0.7, hatch: 0.7 },
-    colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#eceef1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', ground: '#1f2933', brace: '#1f2933' },
+    colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#eceef1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', shotcrete: '#ffffff', ground: '#1f2933', brace: '#1f2933' },
   },
 };
 export const SKETCH_STYLE_DEFS = DEFS;
@@ -162,7 +164,7 @@ export function sketchKit(id, style = current) {
   const flat = {
     concrete: pal.concrete, concreteOld: pal.concreteOld, concreteView: pal.concrete, timber: pal.wood, timberLong: pal.woodFace,
     plywood: pal.plywood, steel: def.steelSolid ? pal.steel : pal.steel, steelView: pal.steelView, soil: pal.soil, gravel: pal.soil,
-    clay: pal.soil, fill: pal.soil, rock: pal.rock, water: pal.water,
+    clay: pal.soil, fill: pal.soil, rock: pal.rock, shotcrete: pal.shotcrete, water: pal.water,
   };
   const hatchOf = {
     // SIA 400: Beton im Schnitt weite Kreuzschraffur ±45°
@@ -182,6 +184,15 @@ export function sketchKit(id, style = current) {
     clay: () => { const w = 28; const h = 13; return pattern('ton', w, h, dash(2, h * 0.25, 13, h * 0.25) + dash(16, h * 0.75, w - 2, h * 0.75)); },
     fill: () => { const t = 26; return pattern('auff', t, t, dash(3, 5, 9, 3) + dash(15, 14, 21, 17) + ring(t, 0.3, 0.75, 1.8) + dot(t, 0.75, 0.35) + dot(t, 0.55, 0.85)); },
     rock: () => pattern('fels', 30, 24, `<path d="M3,6l7,-3M15,10l5,5M24,3l2,7M5,17l8,2M19,20l7,-3M11,1l-2,4" fill="none" stroke="${pal.rockLine}" stroke-width="${lw.hatch + 0.2}" stroke-linecap="round"/>`),
+    // Spritzbeton: gespritzte Körnung – Punkte in drei Grössen, dazwischen kleine Kieskörner (Dreiecke). Punkte als
+    // Striche der Länge 0 mit runder Kappe, damit sie im dunklen Farbschema mit der Linienfarbe umschlagen
+    shotcrete: () => {
+      const dots = (pts, d) => `<path d="${pts.map(([x, y]) => `M${x},${y}h0`).join('')}" stroke="${pal.concreteLine}" stroke-width="${d}" stroke-linecap="round" stroke-opacity="0.8"/>`;
+      return pattern('spritz', 26, 22, dots([[2.5, 3], [15.5, 4.6], [12.4, 11.2], [2.8, 15.6], [22.4, 19.2], [24.4, 12.6]], 2)
+        + dots([[22.5, 2.4], [5.2, 9.4], [9.2, 18.6], [19.6, 9.8], [16.4, 16.4]], 1.3)
+        + dots([[9.5, 1.8], [13.6, 20.9], [7.3, 13.6], [20.4, 14.6], [0.9, 20.7], [18.2, 1.2], [5.6, 19.8]], 0.9)
+        + `<path d="M6.2,4.4l1.4,2.4h-2.8ZM17.2,6.4l2.8,0.5l-1.8,2.1ZM10.2,16.8l1.7,-2.3l1.1,2.6ZM21.6,16.9l1.3,-2.3l1.3,2.2Z" fill="none" stroke="${pal.concreteLine}" stroke-width="${lw.hatch + 0.1}" stroke-linejoin="round"/>`);
+    },
     water: () => pattern('wasser', 64, 18, `<path d="M4,4.5h13M38,13.5h10" fill="none" stroke="${pal.water}" stroke-width="${lw.hatch + 0.2}" stroke-opacity="0.6" stroke-linecap="round"/>`),
   };
   // Kraft- und Druckflächen: Schraffur in der Farbe der Grösse (angle 0 = waagrecht, d. h. senkrecht zu einer
