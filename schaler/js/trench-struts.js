@@ -1,4 +1,4 @@
-// Schaler – Spriesse mit Last aus der Herstellerprüfung statt aus Profilwerten (Reihen „KS“ und „PROP“ in trench.js).
+// Schaler – Spriesse ausser Rohr und Walzprofil (Reihen „KS“, „PROP“ und „HOLZ“ in trench.js).
 //
 // Kanalstrebe (Reihe KS): typgeprüfte Grabenstrebe mit zwei Spindeln (Rechts- und Linksgewinde) und Stellrohr, für den
 // Graben nach DIN 4124. Werte nur aus der frei zugänglichen Aufbau- und Verwendungsanleitung von Schake „Perfekt“
@@ -20,6 +20,9 @@ export const STRUT_DOCS = {
   dokaZ: { name: 'DIBt, allgemeine bauaufsichtliche Zulassung Z-8.311-905, Doka-Deckenstützen Eurex 20 top und Eurex 30 top', stand: '2023', url: 'https://www.dibt.de/pdf_storage/2023/Z-8.311-905(1.8.311-48!22).pdf' },
   dokaAI: { name: 'Doka, Anwenderinformation Doka-Deckenstütze Eurex 20 top 700 (999800801)', stand: '09/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999800801_2025_09_online.pdf' },
   peri: { name: 'PERI, PEP Ergo, PEP 10/20/30 Slab Props – Instructions for Assembly and Use', stand: 'abgerufen 12/2026', url: 'https://peri.pt/dam/jcr:1c2c9f78-d5b7-3aac-982c-d2c0702a1bae/pep-ergo-pep-10-pep-20-pep-30-slab-props-instructions-for-assembly-and-use.pdf' },
+  din4124a: { name: 'DIN 4124:1981-08 Baugruben und Gräben, Tabelle 3 (Normverbau; zurückgezogen, frei lesbar bei umwelt-online)', stand: '1981', url: 'https://umwelt-online.de/recht/bau/din/4124a.htm' },
+  kit: { name: 'H. J. Blaß, C. Sandhaas: Ingenieurholzbau – Grundlagen der Bemessung, KIT Scientific Publishing, ISBN 978-3-7315-0512-9', stand: '2016, frei', url: 'https://publikationen.bibliothek.kit.edu/1000054023/3862874' },
+  staad: { name: 'Bentley, STAAD.Pro Help, EC5 Timber Design – D5.C.2.9 Stability check', stand: 'v21, abgerufen 12/2026', url: 'https://docs.bentley.com/LiveContent/web/STAAD.Pro%20Help-v21/en/GUID-CDCFB52D-87C5-483B-AC6E-4A884F859BD7.html' },
   huennebeckZ: { name: 'DIBt, allgemeine bauaufsichtliche Zulassung Z-8.311-1007, Hünnebeck Baustützen EUROPLUS new', stand: '2024', url: 'https://www.dibt.de/pdf_storage/2024/Z-8.311-1007(1.8.311-9!22).pdf' },
 };
 
@@ -65,3 +68,38 @@ export const SLAB_PROPS = [
 export const slabProp = (name) => SLAB_PROPS.find((p) => p.name === name) || null;
 // Aussenrohr für die Skizze (Annahme der App, typische Deckenstütze)
 export const PROP_TUBE_D = 60;
+
+// ---------- Holzspriess (Reihe HOLZ, Phase 2, 14.12.2026) ----------
+// Rundholz und Kantholz aus Nadelholz C24. Rundholz wie Vollholz C24 gerechnet (ohne Erhöhung für Rundholz – sichere
+// Seite), d = kleinster Durchmesser (Zopf). Knicknachweis nach EN 1995-1-1, 6.3.2 (Ersatzstab, Gl. 6.21–6.29):
+//   λ_rel = λ / π · √(f_c,0,k / E_0,05), k = 0.5 · (1 + β_c · (λ_rel − 0.3) + λ_rel²), k_c = 1 / (k + √(k² − λ_rel²)),
+//   β_c = 0.2 (Vollholz), N_Rd = k_c · f_c,0,d · A mit f_c,0,d = k_mod · f_c,0,k / γ_M.
+// Werte aus dem frei zugänglichen Lehrbuch Blaß/Sandhaas (KIT 2016), am Textauszug der PDF gegengelesen (14.12.2026):
+//   Tab. B6-2 (EN 338, Nadelholz C24): f_c,0,k = 21 N/mm², E_0,05 = 7.4 kN/mm², ρ_mean = 420 kg/m³
+//   Tab. C1-3: γ_M = 1.3 (Holz); Tab. C1-4: k_mod = 0.65 für Vollholz in Nutzungsklasse 3 (im Graben feucht) und
+//   Lasteinwirkungsdauer „mittel“ (1 Woche bis 6 Monate); Abschnitt D2: β_c = 0.2 für Vollholz.
+//   Formeln λ_rel, k, k_c und β_c = 0.2 auch in der STAAD.Pro-Hilfe (EC5, D5.C.2.9).
+// Kontrolle: DIN 4124:1981, Tab. 3 (Normverbau), Rundholzsteifen Ø10 cm: Knicklänge s_k und zulässige Steifenkraft P.
+export const TIMBER = { grade: 'C24', fc0k: 21, E005: 7400, rhoMean: 420, kmod: 0.65, gammaM: 1.3, betaC: 0.2 };
+const ROUND_CM = [10, 12, 14, 16, 18, 20];
+const SQUARE_CM = [10, 12, 14, 16, 20];
+// A [mm²], i [mm] (kleinster Trägheitsradius), g [kg/m] mit ρ_mean
+export const TIMBER_STRUTS = [
+  ...ROUND_CM.map((c) => ({ name: `Rundholz Ø${c}`, shape: 'round', d: c * 10, A: (Math.PI * (c * 10) ** 2) / 4, i: (c * 10) / 4 })),
+  ...SQUARE_CM.map((c) => ({ name: `Kantholz ${c}/${c}`, shape: 'square', b: c * 10, A: (c * 10) ** 2, i: (c * 10) / Math.sqrt(12) })),
+].map((x) => ({ ...x, g: (x.A / 1e6) * TIMBER.rhoMean }));
+export const timberStrut = (name) => TIMBER_STRUTS.find((x) => x.name === name) || null;
+// Knickwiderstand N_Rd [kN] bei der Knicklänge Lk [m]
+export function timberResistance(name, Lk) {
+  const s = timberStrut(name);
+  if (!s) return null;
+  const T = TIMBER;
+  const lambda = (Lk * 1000) / s.i;
+  const lamRel = (lambda / Math.PI) * Math.sqrt(T.fc0k / T.E005);
+  const k = 0.5 * (1 + T.betaC * (lamRel - 0.3) + lamRel ** 2);
+  const kc = lamRel <= 0.3 ? 1 : Math.min(1, 1 / (k + Math.sqrt(k * k - lamRel * lamRel)));
+  const fc0d = (T.kmod * T.fc0k) / T.gammaM;
+  return { kind: 'timber', name, s, A: s.A, i: s.i, g: s.g, Lk, lambda, lamRel, k, kc, fc0d, NRd: (kc * fc0d * s.A) / 1000, unsupported: '' };
+}
+// DIN 4124:1981, Tab. 3, Zeilen 7 und 8: Rundholzsteife Ø10 cm, grösste Knicklänge s_k [m] und Steifenkraft P [kN]
+export const DIN4124_ROUND10 = [[1.65, 31], [1.55, 34], [1.5, 37], [1.45, 40], [1.35, 43]];

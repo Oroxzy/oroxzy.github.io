@@ -50,23 +50,25 @@ import { profileRecord, rolledNames, STEEL_GRADES } from '../shared/steel-sectio
 import { bucklingResistance } from '../shared/steel-buckling.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { BOXES, boxLength, boxBase, boxRk, boxStrutsFor, boxStrutRanges } from './trench-boxes.js';
-import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, channelStrut, channelFits, channelsFor, channelRangeText, slabProp } from './trench-struts.js';
+import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, channelStrut, channelFits, channelsFor, channelRangeText, slabProp, TIMBER_STRUTS, timberStrut, timberResistance } from './trench-struts.js';
 
 export const LEHMANN = { soil: 0.65, load: 1.3 };
 // Spundwandstahl (EN 10248-1): Streckgrenze = Zahl im Namen; dazu die Baustahlsorten
 export const WALL_GRADES = { S235: 235, S240GP: 240, S270GP: 270, S275: 275, S320GP: 320, S355: 355, S355GP: 355, S390GP: 390, S430GP: 430 };
 export const POST_FAMILIES = ['HEB', 'HEA', 'HEM', 'IPE'];
 export const WALER_FAMILIES = ['HEB', 'HEA', 'HEM', 'IPE', 'UPN', 'UPE'];
-export const STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM', 'KS', 'PROP'];
+export const STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM', 'HOLZ', 'KS', 'PROP'];
 // Rohre und Walzprofile: Knicknachweis aus Profilwerten; nur diese auch als Schrägsteife der Baugrube
 export const ROLLED_STRUT_FAMILIES = ['ROR', 'HEB', 'HEA', 'HEM'];
 export const STRUT_FAMILY_NAMES = {
   ROR: ['ROR Rundrohr', 'ROR circular tube'],
+  HOLZ: ['Holz C24 (Rundholz, Kantholz)', 'Timber C24 (round, square)'],
   KS: ['Kanalstrebe (Schake Perfekt)', 'Trench strut (Schake Perfekt)'],
   PROP: ['Deckenstütze (EN 1065) – nicht zugelassen', 'Slab prop (EN 1065) – not permitted'],
 };
-// Art des Spriesses: 'rolled' (Profilwerte), 'channel' (Kanalstrebe, Last aus der Prüfung), 'prop' (Deckenstütze)
-export const strutKind = (family) => (family === 'KS' ? 'channel' : family === 'PROP' ? 'prop' : 'rolled');
+// Art des Spriesses: 'rolled' (Profilwerte), 'timber' (Holz, Knicken nach EN 1995-1-1), 'channel' (Kanalstrebe, Last
+// aus der Prüfung), 'prop' (Deckenstütze)
+export const strutKind = (family) => (family === 'KS' ? 'channel' : family === 'PROP' ? 'prop' : family === 'HOLZ' ? 'timber' : 'rolled');
 export const WALL_FAMILY_NAMES = {
   KD: ['Kanaldielen KD', 'Trench sheets KD'],
   CR: ['Kanaldielen CR', 'Trench sheets CR'],
@@ -121,6 +123,7 @@ export function familyNames(kind, family) {
   if (kind === 'sheet') return WALL_PROFILES.filter((p) => p.f === family).map((p) => p.n);
   if (family === 'ROR') return ROR_NAMES;
   if (family === 'KS') return CHANNEL_STRUTS.map((x) => x.name);
+  if (family === 'HOLZ') return TIMBER_STRUTS.map((x) => x.name);
   if (family === 'PROP') return SLAB_PROPS.map((x) => x.name);
   return rolledNames(family);
 }
@@ -243,6 +246,7 @@ export function validateTrench(t, need) {
   const sKind = strutKind(t.strut.family);
   if (sKind === 'rolled') need(!!profileRecord(t.strut.profile), 'trench.strut.profile', 'Profil des Spriesses wählen', 'Choose a strut section');
   else if (sKind === 'channel') need(!!channelStrut(t.strut.profile), 'trench.strut.profile', 'Grösse der Kanalstrebe wählen', 'Choose a trench strut size');
+  else if (sKind === 'timber') need(!!timberStrut(t.strut.profile), 'trench.strut.profile', 'Holzquerschnitt wählen', 'Choose a timber section');
   else need(!!slabProp(t.strut.profile), 'trench.strut.profile', 'Deckenstütze wählen', 'Choose a slab prop');
   if (t.layout === 'pit') validatePit(t, need);
   const alphaOk = t.layout !== 'pit' && Number.isFinite(t.strut.alpha) && t.strut.alpha >= 0 && t.strut.alpha < 60;
@@ -271,7 +275,7 @@ export function validateTrench(t, need) {
     else need(false, 'trench.strut.profile', `Keine Kanalstrebe passt: L = ${how} = ${fx(Ls)} m, Schake Perfekt gibt es von ${fx(CHANNEL_RANGE[0])} bis ${fx(CHANNEL_RANGE[1])} m. Rohr oder Walzprofil wählen`, `No trench strut fits: L = ${howEn} = ${fx(Ls)} m, Schake Perfekt comes from ${fx(CHANNEL_RANGE[0])} to ${fx(CHANNEL_RANGE[1])} m. Choose a tube or a rolled section`);
   }
   // nur mit Knicknachweis: sonst ist das Feld verborgen und l_K wird nicht gebraucht
-  if (sKind === 'rolled' && t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
+  if (((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
   need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
   need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
   validateHeave(t, need);
@@ -696,10 +700,12 @@ export function computeTrench(t) {
   const tanA = Math.tan(t.strut.alpha * RAD);
   // ohne Knicknachweis zählt eine (verborgene) eingegebene Knicklänge nicht
   const sKind = strutKind(t.strut.family);
-  const Lk = t.strut.buckling && t.strut.lk !== null ? t.strut.lk : t.width / cosA;
+  // Holz: Knicknachweis immer
+  const Lk = ((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null ? t.strut.lk : t.width / cosA;
   const Lstrut = strutLength(t);
   const strutRes = sKind === 'channel' ? channelResistance(t.strut.profile, Lstrut)
     : sKind === 'prop' ? propResistance(t.strut.profile)
+    : sKind === 'timber' ? timberResistance(t.strut.profile, Lk)
     : strutResistance(t.strut.profile, { grade: t.grade, Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
   // Baugrube: je Lage eine eigene Schrägsteife (Neigung, Länge, Knicklänge)
   const pit = t.layout === 'pit';
@@ -762,9 +768,13 @@ export function computeTrench(t) {
   };
   const strut = {
     kind: sKind, L: pit ? govStrut.rake.L : Lstrut,
-    name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: t.strut.buckling,
+    name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: sKind === 'timber' || t.strut.buckling,
     // leichtestes Profil: alle Lagen (Baugrube: jede mit ihrer Knicklänge)
-    best: sKind === 'prop' ? null : sKind === 'channel' ? (govStrut.strut.N > 0 ? lightest(familyNames('rolled', 'KS'), (n) => {
+    // Holz: nur Querschnitte gleicher Form (Rundholz bzw. Kantholz)
+    best: sKind === 'prop' ? null : sKind === 'timber' ? (govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', 'HOLZ').filter((n) => timberStrut(n).shape === timberStrut(t.strut.profile).shape), (n) => {
+      const x = timberResistance(n, Lk);
+      return { ok: x.NRd >= govStrut.strut.Nd - 1e-6, g: x.g, NRd: x.NRd };
+    }) : null) : sKind === 'channel' ? (govStrut.strut.N > 0 ? lightest(familyNames('rolled', 'KS'), (n) => {
       const x = channelStrut(n);
       return { ok: channelFits(x, Lstrut) && x.Fzul >= govStrut.strut.N - 1e-6, g: x.g, Fzul: x.Fzul, s: x };
     }) : null) : govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', t.strut.family), (n) => {

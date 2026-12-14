@@ -7,10 +7,13 @@ import './shared-lang.js';
 import { LEHMANN, WALL_FAMILY_NAMES } from './trench.js';
 import { resultHtml, panel } from './result-kit.js';
 import { BOX_DOCS, BOX_STRUTS } from './trench-boxes.js';
-import { STRUT_DOCS, channelRangeText } from './trench-struts.js';
+import { STRUT_DOCS, channelRangeText, TIMBER, DIN4124_ROUND10, timberResistance } from './trench-struts.js';
 
 const f = (v, d = 2) => fixed(v, d);
-const subs = (html) => String(html).replace(/([A-Za-zσγτληΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)?)/g, '$1<sub>$2</sub>');
+// Tiefstellung bis zum nächsten Leerzeichen, auch mit mehreren Kommas (f_c,0,k)
+const subs = (html) => String(html).replace(/([A-Za-zσγτληΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
+// Holzquerschnitt auf Englisch
+const timberName = (n) => L(n, n.replace('Rundholz', 'Round timber').replace('Kantholz', 'Square timber'));
 const given = (html) => givenRaw(subs(html));
 const note = (html) => noteRaw(subs(html));
 const u = unit;
@@ -169,6 +172,7 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     } else body += eq(`N = R = ${f(g.strut.N)}${u('kN')}`);
     if (s.kind === 'channel') add(L('Spriess', 'Strut'), L('Kanalstrebe: Gebrauchslast aus der Typprüfung', 'trench strut: working load from the type test'), body + channelBody(t, r));
     else if (s.kind === 'prop') add(L('Spriess', 'Strut'), L('Deckenstütze: als Spriess nicht zugelassen', 'slab prop: not permitted as a strut'), body + propBody(t, r));
+    else if (s.kind === 'timber') add(L('Spriess', 'Strut'), L('Holz: Druck mit Knicken nach EN 1995-1-1', 'timber: compression with buckling to EN 1995-1-1'), body + timberBody(t, r));
     else {
       body += res(`N_d = \\gamma_F \\cdot N = ${f(t.gammaF)} \\cdot ${f(g.strut.N)} = ${underlined(`${f(g.strut.Nd)}${u('kN')}`)}`);
       body += given(L(`Gewählt ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`, `Chosen ${escapeHtml(s.name)}, ${t.grade}: A = ${f(res0.A / 100, 2)} cm², f_y = ${f(res0.fy, 0)} N/mm²`));
@@ -203,6 +207,50 @@ export function trenchSolution(model, r, { explain = false } = {}) {
 // Zitat in der Sprache des Dokuments, in der anderen Sprache mit Übersetzung
 const quoteText = (q) => (q.lang === 'de' ? L(`„${q.text}“`, `“${q.text}” (${q.en})`) : L(`„${q.text}“ (${q.de})`, `“${q.text}”`));
 const strutDocRef = (key, page) => docRef(STRUT_DOCS[key], page);
+
+// Fundstelle mit Tabelle oder Abschnitt statt Seite
+const strutDocAt = (key, where) => `${escapeHtml(STRUT_DOCS[key].name)} (${STRUT_DOCS[key].stand}), ${where}`;
+
+// Holz: Knicken nach EN 1995-1-1, 6.3.2 mit k_c; Werte aus Blaß/Sandhaas (KIT), Kontrolle mit DIN 4124 Tab. 3
+function timberBody(t, r) {
+  const s = r.strut;
+  const g = s.gov;
+  const x = s.res;
+  const T = TIMBER;
+  const round = x.s.shape === 'round';
+  const cm = (mm) => f(mm / 10, 1);
+  let body = res(`N_d = \\gamma_F \\cdot N = ${f(t.gammaF)} \\cdot ${f(g.strut.N)} = ${underlined(`${f(g.strut.Nd)}${u('kN')}`)}`);
+  body += given(round
+    ? L(`Gewählt ${escapeHtml(s.name)} aus Nadelholz ${T.grade}: d = ${cm(x.s.d)} cm (kleinster Durchmesser, Zopf)`, `Chosen ${escapeHtml(timberName(s.name))} of softwood ${T.grade}: d = ${cm(x.s.d)} cm (smallest diameter, top end)`)
+    : L(`Gewählt ${escapeHtml(s.name)} aus Nadelholz ${T.grade}: b = h = ${cm(x.s.b)} cm`, `Chosen ${escapeHtml(timberName(s.name))} of softwood ${T.grade}: b = h = ${cm(x.s.b)} cm`));
+  body += eq(round
+    ? `A = \\dfrac{\\pi \\cdot d^2}{4} = ${f(x.A / 100, 1)}\\,\\text{cm}^2,\\qquad i = \\dfrac{d}{4} = ${f(x.i / 10, 2)}\\,\\text{cm}`
+    : `A = b^2 = ${f(x.A / 100, 1)}\\,\\text{cm}^2,\\qquad i = \\dfrac{b}{\\sqrt{12}} = ${f(x.i / 10, 2)}\\,\\text{cm}`);
+  body += given(L(`Kennwerte C24: f_c,0,k = ${f(T.fc0k, 0)} N/mm², E_0,05 = ${f(T.E005, 0)} N/mm² (${strutDocAt('kit', 'Tab. B6-2, nach EN 338')}). Im Graben ist das Holz feucht: Nutzungsklasse 3; die Baugrube steht 1 Woche bis 6 Monate offen: Lasteinwirkungsdauer „mittel“, k_mod = ${f(T.kmod)} (Tab. C1-4); γ_M = ${f(T.gammaM, 1)} (Tab. C1-3)`,
+    `Values for C24: f_c,0,k = ${f(T.fc0k, 0)} N/mm², E_0,05 = ${f(T.E005, 0)} N/mm² (${strutDocAt('kit', 'Tab. B6-2, to EN 338')}). In the trench the timber is wet: service class 3; the excavation stays open 1 week to 6 months: load duration “medium”, k_mod = ${f(T.kmod)} (Tab. C1-4); γ_M = ${f(T.gammaM, 1)} (Tab. C1-3)`));
+  body += eq(`l_K = ${t.strut.lk !== null ? f(s.Lk) : t.strut.alpha > 0 ? `\\dfrac{${f(t.width)}}{\\cos ${f(t.strut.alpha, 1)}^\\circ} = ${f(s.Lk)}` : f(s.Lk)}${u('m')}${t.strut.lk === null ? `\\quad \\text{(${t.strut.alpha > 0 ? L('Länge des geneigten Spriesses', 'length of the inclined strut') : L('lichte Grabenbreite', 'clear trench width')})}` : `\\quad \\text{(${L('eingegeben', 'given')})}`}`);
+  body += eq(`\\lambda = \\dfrac{l_K}{i} = \\dfrac{${f(s.Lk * 1000, 0)}}{${f(x.i, 1)}} = ${f(x.lambda, 1)},\\qquad \\lambda_{rel} = \\dfrac{\\lambda}{\\pi} \\sqrt{\\dfrac{f_{c,0,k}}{E_{0,05}}} = \\dfrac{${f(x.lambda, 1)}}{\\pi} \\sqrt{\\dfrac{${f(T.fc0k, 0)}}{${f(T.E005, 0)}}} = ${f(x.lamRel, 3)}`);
+  if (x.lamRel > 0.3) {
+    body += eq(`k = 0.5 \\cdot \\left(1 + \\beta_c \\cdot (\\lambda_{rel} - 0.3) + \\lambda_{rel}^2\\right) = 0.5 \\cdot \\left(1 + ${f(T.betaC, 1)} \\cdot (${f(x.lamRel, 3)} - 0.3) + ${f(x.lamRel, 3)}^2\\right) = ${f(x.k, 3)}`);
+    body += eq(`k_c = \\dfrac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\dfrac{1}{${f(x.k, 3)} + \\sqrt{${f(x.k, 3)}^2 - ${f(x.lamRel, 3)}^2}} = ${f(x.kc, 3)}`);
+  } else body += eq(`\\lambda_{rel} \\le 0.3:\\quad k_c = 1`);
+  body += eq(`f_{c,0,d} = \\dfrac{k_{mod} \\cdot f_{c,0,k}}{\\gamma_M} = \\dfrac{${f(T.kmod)} \\cdot ${f(T.fc0k, 0)}}{${f(T.gammaM, 1)}} = ${f(x.fc0d, 2)}${u('N/mm^2')}`);
+  body += res(`N_{Rd} = k_c \\cdot f_{c,0,d} \\cdot A = \\dfrac{${f(x.kc, 3)} \\cdot ${f(x.fc0d, 2)} \\cdot ${f(x.A, 0)}}{1000} = ${underlined(`${f(x.NRd, 1)}${u('kN')}`)}`);
+  body += proofLine({ label: L('Knicken', 'Buckling'), num: g.strut.Nd, den: x.NRd, numName: 'N_d', denName: 'N_{Rd}', digits: 1 });
+  body += note(L(`EN 1995-1-1, 6.3.2 (Ersatzstab), β_c = ${f(T.betaC, 1)} für Vollholz (${strutDocAt('kit', 'Abschnitt D2')}). Rundholz ist wie Vollholz C24 gerechnet, ohne die Erhöhung, die manche Regeln für Rundholz erlauben – auf der sicheren Seite.`,
+    `EN 1995-1-1, 6.3.2 (equivalent member), β_c = ${f(T.betaC, 1)} for solid timber (${strutDocAt('kit', 'section D2')}). Round timber is calculated like solid timber C24, without the increase some rules allow for round timber – on the safe side.`));
+  if (round) {
+    const [sk1, P1] = DIN4124_ROUND10[0];
+    const [sk2, P2] = DIN4124_ROUND10[DIN4124_ROUND10.length - 1];
+    const c1 = timberResistance('Rundholz Ø10', sk1).NRd / t.gammaF;
+    const c2 = timberResistance('Rundholz Ø10', sk2).NRd / t.gammaF;
+    body += note(L(`Kontrolle mit dem Normverbau nach DIN 4124:1981, Tab. 3: Rundholz Ø10 cm bei s_k = ${f(sk1)} m für P = ${f(P1, 0)} kN, bei ${f(sk2)} m für ${f(P2, 0)} kN (zulässige Kraft). Diese Rechnung gibt dafür N_Rd / γ_F = ${f(c1, 1)} kN bzw. ${f(c2, 1)} kN – dieselbe Grössenordnung.`,
+      `Check against the standard shoring of DIN 4124:1981, Tab. 3: round timber Ø10 cm at s_k = ${f(sk1)} m for P = ${f(P1, 0)} kN, at ${f(sk2)} m for ${f(P2, 0)} kN (permissible force). This calculation gives N_Rd / γ_F = ${f(c1, 1)} kN and ${f(c2, 1)} kN – the same order of magnitude.`));
+  }
+  if (s.best && s.best.name !== s.name) body += note(L(`Leichtester passender Querschnitt gleicher Form: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`, `Lightest suitable section of the same shape: ${escapeHtml(timberName(s.best.name))} (N_Rd = ${f(s.best.NRd, 1)} kN).`));
+  else if (!s.best && g.strut.Nd > 0) body += note(L('Kein Holzquerschnitt der Liste reicht – die Spriesse enger setzen oder ein Rohr bzw. Walzprofil wählen.', 'No timber section of the list is sufficient – place the struts closer together or choose a tube or rolled section.'));
+  return body;
+}
 
 // Kanalstrebe: Länge von Longarine zu Longarine, Grösse im Bereich, kleinere Gebrauchslast, Nachweis N ≤ F_zul
 function channelBody(t, r) {
@@ -419,12 +467,13 @@ export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
   const strutSub = sk === 'channel'
     ? `N = ${f(r.strut.gov.strut.N)} kN · F<sub>${L('zul', 'perm')}</sub> = ${f(r.strut.res.Fzul, 1)} kN · L = ${f(r.strut.L)} m`
     : sk === 'prop' ? L('als Spriess nicht zugelassen', 'not permitted as a strut')
+    : sk === 'timber' ? `N<sub>d</sub> = ${f(r.strut.Nd)} kN · l<sub>K</sub> = ${f(r.strut.Lk)} m · C24`
     : `N<sub>d</sub> = ${f(r.strut.Nd)} kN · ${L('Lage', 'level')} ${r.strut.gov.name}`;
 
   const partPanel = panel(L('Bauteile', 'Members'), { rows: [
     { name: r.soldier ? L('Träger', 'Soldier pile') : L('Wand', 'Wall'), value: escapeHtml(w.name), sub: `M<sub>max</sub> = ${f(w.M)} ${U.M} · W<sub>${req}</sub> = ${f(cm3(w.Wreq), 1)} ${U.Wtxt}` },
     { name: L('Longarine', 'Waler'), value: `${r.waler.count > 1 ? `${r.waler.count} × ` : ''}${escapeHtml(t.waler.profile)}`, sub: `M<sub>max</sub> = ${f(g.waler.M)} kNm · ${L('Lage', 'level')} ${g.name}` },
-    { name: sk === 'channel' ? L('Kanalstrebe', 'Trench strut') : sk === 'prop' ? L('Deckenstütze', 'Slab prop') : L('Spriess', 'Strut'), value: escapeHtml(r.strut.name), sub: strutSub },
+    { name: sk === 'channel' ? L('Kanalstrebe', 'Trench strut') : sk === 'prop' ? L('Deckenstütze', 'Slab prop') : sk === 'timber' ? L('Holzspriess', 'Timber strut') : L('Spriess', 'Strut'), value: escapeHtml(sk === 'timber' ? timberName(r.strut.name) : r.strut.name), sub: strutSub },
   ] });
 
   const checks = [
@@ -432,6 +481,7 @@ export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
     { title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) },
     sk === 'channel' ? { title: L('Kanalstrebe (Gebrauchslast)', 'Trench strut (working load)'), eta: r.strut.eta, state: state(r.strut.eta), govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) }
     : sk === 'prop' ? { title: L('Spriess (Deckenstütze)', 'Strut (slab prop)'), eta: NaN, state: 'bad', verdict: L('✕ waagrecht nicht zugelassen', '✕ not permitted horizontally') }
+    : sk === 'timber' ? { title: L('Holzspriess (Knicken)', 'Timber strut (buckling)'), eta: r.strut.eta, state: state(r.strut.eta), govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) }
     : { title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) },
   ];
   if (r.heave) checks.push(heaveCheck(r));
@@ -568,6 +618,8 @@ export function trenchSourceItems() {
       'One-sided pit with rakers: sliding of the footing to EN 1997-1, 6.5.3, R_d = V_d · tan δ_d, for cast in situ concrete δ_d = φ_d: Autodesk, <em>Robot Structural Analysis – Sliding</em> (CC BY-NC-SA 3.0): <a href="https://help.autodesk.com/cloudhelp/2015/ENU/Robot/files/GUID-8B3FDEFA-81E1-4615-A96F-DE1749472898.htm" rel="noopener">help.autodesk.com</a>. Passive resistance beside the footing set to zero because it is not reliably present: SCIA Engineer, <em>Sliding check</em>: <a href="https://help.scia.net/21.0/en/foundations/foundation_pad_incl_checks/ec7_sliding_check.htm" rel="noopener">help.scia.net</a>. Partial factors γ_R,h and γ_R,e: input, defaults 1.1 and 1.4 as set R2 in EN 1997-1, Annex A – check the national annex. Optional passive resistance in front of the embedded part with K_p = tan²(45° + φ/2) after Rankine (NPTEL, module 2, as above). Base pressure with eccentricity (trapezoid, opening joint): equilibrium of the rigid block; σ_R,d from the geotechnical report.'),
     L(`Kanalstreben: ${strutDocLink('schake')}, Tabelle „Technische Daten“, S. 2 (Längenbereich, Gebrauchslast am kurzen und am langen Ende, Gewicht). Nachweis mit der Gebrauchslast: ${strutDocLink('din4124')}. Deckenstützen nur lotrecht zugelassen: ${['dokaZ', 'dokaAI', 'peri', 'huennebeckZ'].map(strutDocLink).join('; ')}`,
       `Trench struts: ${strutDocLink('schake')}, table “Technische Daten”, p. 2 (length range, working load at the short and the long end, weight). Check with the working load: ${strutDocLink('din4124')}. Slab props approved for vertical use only: ${['dokaZ', 'dokaAI', 'peri', 'huennebeckZ'].map(strutDocLink).join('; ')}`),
+    L(`Holzspriesse: Kennwerte Nadelholz C24 (Tab. B6-2, nach EN 338), γ_M (Tab. C1-3), k_mod (Tab. C1-4) und Knicken mit k_c (Abschnitt D2, β_c = 0.2) nach ${strutDocLink('kit')}; die Formeln für λ_rel, k und k_c auch in ${strutDocLink('staad')}. Kontrolle mit dem Normverbau: ${strutDocLink('din4124a')}, Zeilen 7 und 8 (Rundholzsteifen Ø10 cm).`,
+      `Timber struts: values for softwood C24 (Tab. B6-2, to EN 338), γ_M (Tab. C1-3), k_mod (Tab. C1-4) and buckling with k_c (section D2, β_c = 0.2) from ${strutDocLink('kit')}; the formulas for λ_rel, k and k_c also in ${strutDocLink('staad')}. Check against the standard shoring: ${strutDocLink('din4124a')}, rows 7 and 8 (round timber struts Ø10 cm).`),
     L(`Verbauboxen und Alu-Leichtverbau (Plattenmasse, R_k je Platte, Streben mit zulässiger Kraft, Einbautiefe), über die Schweizer Händler Robert Aebi AG und Bau Power Group AG: ${boxDocList()}`,
       `Trench boxes and aluminium light shoring (plate sizes, R_k per plate, struts with permissible force, installation depth), via the Swiss dealers Robert Aebi AG and Bau Power Group AG: ${boxDocList()}`),
   ];

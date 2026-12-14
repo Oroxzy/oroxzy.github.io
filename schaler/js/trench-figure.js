@@ -194,6 +194,17 @@ export function trenchSectionFigure(model, r) {
     g += `<path class="sk-not-approved" d="${x}" fill="none" stroke="${pal.react}" stroke-width="${r1(lw.thin + 0.4)}" stroke-opacity="0.85"/>`;
     return g;
   };
+  // Holzspriess: Rund- bzw. Kantholz mit Faserlinien, am rechten Ende ein Keil (Normverbau: Steifen verkeilt)
+  const timberView = (x1, x2, cy) => {
+    const wl = clamp(ds * 0.9, 6, 14);
+    const xe = x2 - wl;
+    let g = K.part('timberLong', { x: x1, y: cy - ds / 2, w: xe - x1, h: ds }, { width: lw.edge + 0.2 });
+    let fib = '';
+    for (const v of [-0.22, 0.08, 0.3]) fib += `M${r1(x1 + 4)},${r1(cy + v * ds)} C${r1(x1 + (xe - x1) * 0.35)},${r1(cy + v * ds - 1.2)} ${r1(x1 + (xe - x1) * 0.65)},${r1(cy + v * ds + 1.2)} ${r1(xe - 4)},${r1(cy + v * ds)}`;
+    g += `<path class="sk-wood-line" d="${fib}" fill="none" stroke="${pal.woodLine}" stroke-width="${lw.hatch}" stroke-opacity="0.7"/>`;
+    g += K.part('timberLong', { points: [[xe, cy - ds / 2], [x2, cy - ds / 2], [x2, cy + ds / 2], [xe + wl * 0.35, cy + ds / 2]] }, { width: lw.edge });
+    return g;
+  };
   // Spriess in Ansicht: Kopfplatten, Spindel mit Mutter, Rohr bzw. Profil, Achse; geneigt um den Winkel der Enden.
   // Kanalstrebe und Deckenstütze mit eigener Darstellung (channelView, propView)
   const strutView = (xa, ya, xb, yB) => {
@@ -205,10 +216,10 @@ export function trenchSectionFigure(model, r) {
     const pw = 3;
     const sl = clamp(Ls * 0.17, 12, 26);
     let g = K.line(x1 - 6, cy, x2 + 6, cy, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
-    const special = G.strut.special === 'channel' ? channelView(x1, x2, cy, pw) : G.strut.special === 'prop' ? propView(x1, x2, cy, pw) : '';
+    const special = G.strut.special === 'channel' ? channelView(x1, x2, cy, pw) : G.strut.special === 'prop' ? propView(x1, x2, cy, pw) : G.strut.special === 'timber' ? timberView(x1, x2, cy) : '';
     if (special) {
       g += special;
-      for (const x of [x1, x2 - pw]) g += K.part('steel', { x, y: cy - ds / 2 - 3.5, w: pw, h: ds + 7 }, { width: lw.thin, hatch: false });
+      if (G.strut.special !== 'timber') for (const x of [x1, x2 - pw]) g += K.part('steel', { x, y: cy - ds / 2 - 3.5, w: pw, h: ds + 7 }, { width: lw.thin, hatch: false });
       const angS = (Math.atan2(yB - ya, xb - xa) * 180) / Math.PI;
       return Math.abs(angS) > 0.05 ? `<g transform="rotate(${r1(angS)} ${r1(cx)} ${r1(cy)})">${g}</g>` : g;
     }
@@ -287,7 +298,7 @@ export function trenchSectionFigure(model, r) {
     const first = lvs[0];
     const last = lvs[lvs.length - 1];
     const sk = r.strut.kind;
-    const sLong = sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
+    const sLong = sk === 'timber' ? L(`Holzspriess ${t.strut.profile} cm · C24`, `Timber strut ${t.strut.profile.replace('Rundholz', 'round').replace('Kantholz', 'square')} cm · C24`) : sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
       : sk === 'prop' ? L(`${t.strut.profile}: nicht zugelassen`, `${t.strut.profile}: not permitted`)
       : L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`);
     const sTxt = fit(sLong, sk === 'prop' ? L('nicht zugelassen', 'not permitted') : t.strut.profile);

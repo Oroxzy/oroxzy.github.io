@@ -12,7 +12,7 @@ import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
 import { profileGeometry } from '../shared/steel-sections.js';
 import { sketchKit } from './sketch-style.js';
 import { wallValues } from './trench.js';
-import { channelStrut, channelTubeD, slabProp, PROP_TUBE_D } from './trench-struts.js';
+import { channelStrut, channelTubeD, slabProp, PROP_TUBE_D, timberStrut } from './trench-struts.js';
 import { L } from './i18n.js';
 
 export const r1 = (v) => Math.round(v * 10) / 10;
@@ -44,8 +44,11 @@ export function memberGeo(t) {
   // Kanalstrebe: Stellrohr und Spindel; Deckenstütze: Aussenrohr (Durchmesser für die Skizze, trench-struts.js)
   const cs = channelStrut(t.strut.profile);
   const sp = !cs && slabProp(t.strut.profile);
+  // Holz: Rundholz (d) bzw. Kantholz (b), ohne Kopfplatten
+  const ts = !cs && !sp && timberStrut(t.strut.profile);
   const s = cs ? { kind: 'CHS', special: 'channel', h: channelTubeD(cs), b: channelTubeD(cs), D: channelTubeD(cs), t: 4, spindle: cs.d }
     : sp ? { kind: 'CHS', special: 'prop', h: PROP_TUBE_D, b: PROP_TUBE_D, D: PROP_TUBE_D, t: 3 }
+    : ts ? { kind: ts.shape === 'round' ? 'CHS' : 'RECT', special: 'timber', shape: ts.shape, h: ts.d || ts.b, b: ts.d || ts.b, D: ts.d || ts.b, t: (ts.d || ts.b) / 2 }
     : profileGeometry(t.strut.profile) || { kind: 'CHS', h: 160, b: 160, D: 160, t: 5 };
   const p = profileGeometry(t.post.profile) || { kind: 'I', h: 200, b: 200, tw: 9, tf: 15 };
   const v = wallValues(t.sheet.profile) || { h: 80, b: 600, t: 6, family: 'KD' };
@@ -323,12 +326,12 @@ export function trenchKit(id) {
     const yEnd = yP + 3 + stub;
     for (const xs of struts) {
       const xc = X(xs);
-      s += part('strut', { d: `M${r1(xc - ds / 2)},${r1(yP + 3)} V${r1(yEnd)}${wavy(xc - ds / 2, xc + ds / 2, yEnd, 1.6, ds / 2)} V${r1(yP + 3)} Z` });
-      if (G.strut.kind !== 'CHS') {
+      s += part(G.strut.special === 'timber' ? 'timberLong' : 'strut', { d: `M${r1(xc - ds / 2)},${r1(yP + 3)} V${r1(yEnd)}${wavy(xc - ds / 2, xc + ds / 2, yEnd, 1.6, ds / 2)} V${r1(yP + 3)} Z` });
+      if (G.strut.kind !== 'CHS' && !G.strut.special) {
         const tfs = clamp(ds * 0.16, 1.6, 2.6);
         s += line(xc - ds / 2 + tfs, yP + 3, xc - ds / 2 + tfs, yEnd, { color: pal.brace, cls: 'sk-brace-in' }) + line(xc + ds / 2 - tfs, yP + 3, xc + ds / 2 - tfs, yEnd, { color: pal.brace, cls: 'sk-brace-in' });
       }
-      s += part('steel', { x: xc - ds / 2 - 3.5, y: yP, w: ds + 7, h: 3 }, { width: lw.thin, hatch: false });
+      if (G.strut.special !== 'timber') s += part('steel', { x: xc - ds / 2 - 3.5, y: yP, w: ds + 7, h: 3 }, { width: lw.thin, hatch: false });
       s += line(xc, yFace - 3, xc, yEnd + 6, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
     }
     return { svg: s, yWall: yW, yFace, yWaler: yFace + hw / 2, yPlate: yP, yEnd, hw, ds };

@@ -126,13 +126,17 @@ export function trenchFrontFigure(model, r) {
     for (const xs of struts) {
       const xc = X(xs);
       const pl = ds + 8;
-      s += K.part('steelView', { x: xc - pl / 2, y: y - pl / 2, w: pl, h: pl }, { width: lw.edge });
-      if (G.strut.kind === 'CHS') {
+      if (G.strut.special === 'timber') {
+        // Holz im Schnitt: volles Rund- bzw. Kantholz, ohne Kopfplatte
+        s += G.strut.shape === 'round' ? K.part('timber', { cx: xc, cy: y, r: ds / 2 }) : K.part('timber', { x: xc - ds / 2, y: y - ds / 2, w: ds, h: ds });
+      } else if (G.strut.kind === 'CHS') {
+        s += K.part('steelView', { x: xc - pl / 2, y: y - pl / 2, w: pl, h: pl }, { width: lw.edge });
         const ro = ds / 2;
         const ri = Math.max(ro - clamp(ro * 0.28, 1.8, 3), 1);
         const circle = (rr, sweep) => `M${r1(xc - rr)},${r1(y)} a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(2 * rr)},0 a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(-2 * rr)},0 Z`;
         s += K.part('strutCut', { d: `${circle(ro, 0)} ${circle(ri, 1)}` }, { hatch: false });
       } else {
+        s += K.part('steelView', { x: xc - pl / 2, y: y - pl / 2, w: pl, h: pl }, { width: lw.edge });
         const tf = clamp(ds * 0.18, 2, 3.2);
         const tw = Math.max(1.6, tf * 0.7);
         const h = ds / 2;

@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import { STEEL_GRADES } from '../shared/steel-sections.js';
 import { WALL_GRADES, POST_FAMILIES, WALER_FAMILIES, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES, STRUT_FAMILY_NAMES, WALL_FAMILY_NAMES, wallFamilies, familyNames, strutKind } from './trench.js';
 import { BOXES } from './trench-boxes.js';
-import { CHANNEL_STRUTS, SLAB_PROPS, channelRangeText } from './trench-struts.js';
+import { CHANNEL_STRUTS, SLAB_PROPS, channelRangeText, TIMBER_STRUTS } from './trench-struts.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
 const sel = (path, label, options, extra = {}) => ({ type: 'select', path, label, options, ...extra });
@@ -116,11 +116,13 @@ export function trenchCards() {
         sel('trench.strut.profile', L('Profil', 'Section'), [], { show: isRolledStrut, optionsOf: (m) => names('rolled', m.trench.strut.family) }),
         sel('trench.strut.profile', L('Grösse (Länge, zulässige Kraft)', 'Size (length, permissible force)'), [], { key: 'trench.channelSize', show: strutIs('channel'), optionsOf: () => CHANNEL_STRUTS.map((x) => [x.name, L(`${x.name} · ${channelRangeText(x)} · zul. ${fmKN(x.Fzul)} kN`, `${x.name} · ${channelRangeText(x)} · perm. ${fmKN(x.Fzul)} kN`)]) }),
         { type: 'note', show: strutIs('channel'), text: () => L('Kanalstrebe nach DIN 4124, typgeprüft: zulässige Kraft F_zul aus der Herstelleranleitung (Gebrauchslast), kein Knicknachweis aus Profilwerten. Die Grösse muss zur Länge von Longarine zu Longarine passen.', 'Trench strut to DIN 4124, type-tested: permissible force F_zul from the manufacturer’s instructions (working load), no buckling check from section values. The size must fit the length from waler to waler.') },
+        sel('trench.strut.profile', L('Querschnitt', 'Section'), [], { key: 'trench.timberSize', show: strutIs('timber'), optionsOf: () => TIMBER_STRUTS.map((x) => [x.name, x.shape === 'round' ? L(`${x.name} cm (Zopf)`, `${x.name.replace('Rundholz', 'Round timber')} cm (top end)`) : L(`${x.name} cm`, `${x.name.replace('Kantholz', 'Square timber')} cm`)]) }),
+        { type: 'note', show: strutIs('timber'), text: () => L('Nadelholz C24, Knicknachweis nach EN 1995-1-1 (k_c). Im Graben feucht: Nutzungsklasse 3, Lasteinwirkungsdauer „mittel“ (1 Woche bis 6 Monate), also k_mod = 0.65 und γ_M = 1.3. Rundholz: d = kleinster Durchmesser (Zopf).', 'Softwood C24, buckling check to EN 1995-1-1 (k_c). Wet in the trench: service class 3, load duration “medium” (1 week to 6 months), so k_mod = 0.65 and γ_M = 1.3. Round timber: d = smallest diameter (top end).') },
         sel('trench.strut.profile', L('Stütze', 'Prop'), [], { key: 'trench.propType', show: strutIs('prop'), optionsOf: () => SLAB_PROPS.map((x) => [x.name, x.name]) }),
         { type: 'note', show: strutIs('prop'), text: () => L('Deckenstützen nach EN 1065 sind vom Hersteller nur lotrecht zugelassen. Als Spriess rechnet die App sie nicht – sie zeigt nur, warum.', 'Slab props to EN 1065 are approved by the manufacturer for vertical use only. The app does not calculate them as a strut – it only shows why.') },
         num('trench.strut.alpha', L('Neigung des Spriesses', 'Strut inclination'), 'α', '°', { show: (m) => !isPit(m) }),
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling'), { show: isRolledStrut }),
-        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => isRolledStrut(m) && m.trench.strut.buckling && !isPit(m) }),
+        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => ((isRolledStrut(m) && m.trench.strut.buckling) || strutIs('timber')(m)) && !isPit(m) }),
         num('trench.strut.lk', L('Knicklänge (leer = Steifenlänge)', 'Buckling length (empty = raker length)'), 'l<sub>K</sub>', 'm', { key: 'trench.rakerLk', nullable: true, placeholder: L('= Länge', '= length'), show: (m) => m.trench.strut.buckling && isPit(m) }),
         sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES)),
       ],

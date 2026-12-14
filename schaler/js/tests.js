@@ -21,7 +21,7 @@ import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-bra
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
 import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain, rakerGeometry, RAKE_LIMITS, strutLength, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES } from './trench.js';
-import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, STRUT_DOCS, channelStrut, channelsFor } from './trench-struts.js';
+import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, STRUT_DOCS, channelStrut, channelsFor, TIMBER, TIMBER_STRUTS, timberStrut, timberResistance, DIN4124_ROUND10 } from './trench-struts.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
@@ -3131,6 +3131,75 @@ function trenchGroups() {
     const dm = { ...defaultModel(), mode: 'trench', trench: G() };
     const back = fromLink(toLink(dm));
     check(back && back.trench.strut.family === 'KS' && back.trench.strut.profile === 'Perfekt Ø48 Gr. 3', 'Link: Kanalstrebe Ø48 Gr. 3 bleibt erhalten');
+  }));
+
+  // ---------- Holzspriess (Phase 2, 14.12.2026): Rundholz und Kantholz C24, Knicken nach EN 1995-1-1, 6.3.2 ----------
+  groups.push(group('Graben: Holzspriess (Rundholz, Kantholz C24, Knicken nach EN 1995-1-1)', (check, eqv) => {
+    check(TIMBER.grade === 'C24' && TIMBER.fc0k === 21 && TIMBER.E005 === 7400 && TIMBER.rhoMean === 420, 'C24 nach Blaß/Sandhaas Tab. B6-2: f_c,0,k = 21, E_0,05 = 7400 N/mm², ρ_mean = 420 kg/m³');
+    check(TIMBER.kmod === 0.65 && TIMBER.gammaM === 1.3 && TIMBER.betaC === 0.2, 'k_mod = 0.65 (NKL 3, mittel, Tab. C1-4), γ_M = 1.3 (Tab. C1-3), β_c = 0.2 (Abschnitt D2)');
+    check(TIMBER_STRUTS.length === 11 && TIMBER_STRUTS.every((x) => x.A > 0 && x.i > 0 && x.g > 0) && new Set(TIMBER_STRUTS.map((x) => x.name)).size === 11, '11 Querschnitte Rundholz Ø10–20 und Kantholz 10/10–20/20');
+    const r10 = timberStrut('Rundholz Ø10');
+    eqv(r10.A, (Math.PI * 100 ** 2) / 4, 'Rundholz Ø10: A = π · d² / 4');
+    eqv(r10.i, 25, 'Rundholz: i = d / 4');
+    eqv(timberStrut('Kantholz 12/12').i, 120 / Math.sqrt(12), 'Kantholz: i = b / √12');
+    // Handrechnung Rundholz Ø10 bei l_K = 1.65 m
+    const x = timberResistance('Rundholz Ø10', 1.65);
+    const lr = (66 / Math.PI) * Math.sqrt(21 / 7400);
+    const kk = 0.5 * (1 + 0.2 * (lr - 0.3) + lr ** 2);
+    eqv(x.lambda, 66, 'λ = 1650 / 25 = 66');
+    eqv(x.lamRel, lr, 'λ_rel = λ / π · √(f_c,0,k / E_0,05)');
+    eqv(x.kc, 1 / (kk + Math.sqrt(kk ** 2 - lr ** 2)), 'k_c = 1 / (k + √(k² − λ_rel²))');
+    eqv(x.fc0d, 10.5, 'f_c,0,d = 0.65 · 21 / 1.3 = 10.5 N/mm²');
+    check(Math.abs(x.NRd - 49.6) < 0.1, `N_Rd = k_c · f_c,0,d · A ≈ 49.6 kN (${fixed(x.NRd, 2)})`);
+    check(timberResistance('Kantholz 20/20', 0.4).kc === 1, 'gedrungen (λ_rel ≤ 0.3): k_c = 1');
+    // Kontrolle mit dem Normverbau DIN 4124:1981 Tab. 3: N_Rd / 1.5 innerhalb ±15 % der zulässigen Steifenkraft
+    const din = DIN4124_ROUND10.map(([sk, P]) => timberResistance('Rundholz Ø10', sk).NRd / 1.5 / P);
+    check(DIN4124_ROUND10.length === 5 && din.every((q) => q > 0.85 && q < 1.15), `DIN 4124 Tab. 3, Rundholz Ø10: N_Rd / 1.5 ≈ P (${din.map((q) => fixed(q, 2)).join(', ')})`);
+    // Rechnung im Graben
+    const G = (strut = {}, extra = {}) => T({ h: 2.5, levels: [0.5, 1.8], waler: { profile: 'HEB 120', a: 1.2, n: 3 }, strut: { family: 'HOLZ', profile: 'Rundholz Ø12', ...strut }, ...extra });
+    const t = G();
+    const r = computeTrench(t);
+    check(r.strut.kind === 'timber' && near(r.strut.Lk, 1.8) && r.strut.buckling, 'Holz: Knicken immer, l_K = b (leer)');
+    eqv(r.strut.Nd, computeTrench(G({ family: 'ROR', profile: 'ROR 159x4' })).strut.Nd, 'N_d wie beim Rohr');
+    eqv(r.strut.eta, r.strut.Nd / timberResistance('Rundholz Ø12', 1.8).NRd, 'η = N_d / N_Rd');
+    check(r.strut.best && r.strut.best.name === 'Rundholz Ø12', `leichtestes passendes Rundholz: Ø12 (Ø10 reicht nicht) (${r.strut.best && r.strut.best.name})`);
+    const rk = computeTrench(G({ profile: 'Kantholz 16/16' }));
+    check(rk.strut.best && rk.strut.best.name === 'Kantholz 10/10', `Vorschlag in gleicher Form: Kantholz 10/10 (${rk.strut.best && rk.strut.best.name})`);
+    eqv(computeTrench(G({ lk: 1.2 })).strut.Lk, 1.2, 'eingegebene Knicklänge zählt');
+    eqv(computeTrench(G({ alpha: 8 })).strut.Lk, 1.8 / Math.cos((8 * Math.PI) / 180), 'geneigt: l_K = b / cos α');
+    check(issuesOf(t).length === 0, `Rundholz Ø12: keine Eingabefehler (${issuesOf(t).join(', ')})`);
+    check(issuesOf(G({ lk: 0 })).includes('trench.strut.lk'), 'Knicklänge 0: Eingabefehler');
+    check(T({ strut: { family: 'HOLZ', profile: 'ROR 159x4' } }).strut.profile === 'Rundholz Ø10', 'Wechsel auf Holz: erster Querschnitt');
+    check(T({ layout: 'pit', strut: { family: 'HOLZ', profile: 'Rundholz Ø12' } }).strut.family === 'ROR', 'Baugrube: Holz wird Rohr');
+    // Texte
+    const m = { mode: 'trench', trench: t };
+    const sol = trenchSolution(m, r);
+    check(/Holz: Druck mit Knicken nach EN 1995-1-1/.test(sol) && /k_c = \\dfrac\{1\}\{k \+ \\sqrt\{k\^2 - \\lambda_\{rel\}\^2\}\}/.test(sol) && /N_\{Rd\} = k_c \\cdot f_\{c,0,d\} \\cdot A/.test(sol), 'Lösungsweg: λ_rel, k_c und N_Rd mit Zahlen');
+    check(/Tab\. B6-2/.test(sol) && /Tab\. C1-4/.test(sol) && /Tab\. C1-3/.test(sol) && /Abschnitt D2/.test(sol) && /ISBN 978-3-7315-0512-9/.test(sol), 'Lösungsweg: Fundstellen im KIT-Lehrbuch');
+    check(/f<sub>c,0,k<\/sub> = 21/.test(sol), 'Lösungsweg: f_c,0,k ganz tiefgestellt');
+    check(/DIN 4124:1981, Tab\. 3/.test(sol) && /33\.1 kN/.test(sol), 'Lösungsweg Rundholz: Kontrolle mit DIN 4124 Tab. 3 (Ø10 bei 1.65 m: 33.1 kN)');
+    const sum = trenchSummaryHtml(m, r);
+    check(/Holzspriess \(Knicken\)/.test(sum) && /C24/.test(sum), 'Kurzergebnis: Holzspriess (Knicken), C24');
+    const srcs = trenchSourceItems().join(' ');
+    check(/publikationen\.bibliothek\.kit\.edu\/1000054023/.test(srcs) && /docs\.bentley\.com/.test(srcs) && /4124a\.htm/.test(srcs), 'Quellen: KIT-Lehrbuch, STAAD-Hilfe, DIN 4124 Tab. 3');
+    setLanguage('en', { store: false });
+    const solEn = trenchSolution(m, r);
+    const sumEn = trenchSummaryHtml(m, r);
+    setLanguage('de', { store: false });
+    check(/timber: compression with buckling/.test(solEn) && /Round timber Ø12/.test(solEn) && /Timber strut \(buckling\)/.test(sumEn) && !/Gewählt|Holzspriess/.test(solEn + sumEn), 'Englisch: Lösungsweg und Kurzergebnis übersetzt');
+    // Skizzen und Eingabe
+    const tk = G({ profile: 'Kantholz 12/12', alpha: 6 });
+    const mk = { mode: 'trench', trench: tk };
+    const rk2 = computeTrench(tk);
+    const figs = [trenchSectionFigure(m, r), trenchFrontFigure(m, r), trenchSectionFigure(mk, rk2), trenchFrontFigure(mk, rk2)];
+    check(!/NaN|undefined/.test(figs.join('')), 'Skizzen Rundholz und Kantholz (geneigt): ohne NaN');
+    check(/Holzspriess Rundholz Ø12 cm · C24|>Rundholz Ø12</.test(figs[0]) && /<circle[^>]*sk-wood|sk-wood[^>]*<circle|class="sk-wood"[^>]*cx=/.test(figs[1]), 'Skizze: Beschriftung (lang oder kurz), Ansicht mit Rundholz im Schnitt');
+    const cards = cardsHtml({ ...defaultModel(), mode: 'trench', trench: t });
+    check(/id="f-trench-timberSize"/.test(cards) && /id="f-trench-strut-lk"/.test(cards) && !/id="f-trench-strut-buckling"/.test(cards), 'Eingabe Holz: Querschnitt und Knicklänge, kein Haken „Knicken“');
+    const pitCards = cardsHtml({ ...defaultModel(), mode: 'trench', trench: T({ layout: 'pit' }) });
+    check(/<option value="HOLZ"[^>]*disabled/.test(pitCards), 'Baugrube: Holz ausgegraut');
+    const back = fromLink(toLink({ ...defaultModel(), mode: 'trench', trench: G({ profile: 'Kantholz 14/14' }) }));
+    check(back && back.trench.strut.family === 'HOLZ' && back.trench.strut.profile === 'Kantholz 14/14', 'Link: Kantholz 14/14 bleibt erhalten');
   }));
   return groups;
 }
