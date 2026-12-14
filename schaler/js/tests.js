@@ -16,7 +16,7 @@ import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './
 import { etaTone, verdictOf, verdictHead, panel } from './result-kit.js';
 import { percentText } from '../shared/steps.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
-import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
+import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure, sectionFrame } from './figure.js';
 import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
 import { panelSystem } from './figure-panel.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
@@ -1535,8 +1535,9 @@ export function coreGroups() {
     check(/Kapitel_2-4\.pdf/.test(src) && /Aufgabe_4-1\.pdf/.test(src) && /dywidag/i.test(src) && /digibib/.test(src), 'Quellen: Leseprobe, Musterlösung, DYWIDAG, Ertingshausen');
   }));
 
-  // Einhäuptig (Stützbock): die Bodenplatte endet bündig an der Baugrubenwand, an der eine Spritzbetonschale gezeichnet
-  // ist (Körnung, Baustahlmatte, raue Rückseite mit Erdkamm) – nur Darstellung, geht nicht in die Rechnung ein
+  // Einhäuptig (Stützbock): die Bodenplatte (mindestens 30 cm, darunter 5 cm Magerbeton) endet bündig an der
+  // Baugrubenwand, an der eine Spritzbetonschale gezeichnet ist (Körnung, Baustahlmatte, raue Rückseite mit Erdkamm) –
+  // nur Darstellung, ohne Beschriftung, geht nicht in die Rechnung ein
   groups.push(group('Einhäuptig: Bodenplatte bündig, Spritzbeton an der Baugrubenwand', (check, eqv) => {
     const before = fwStyleNow();
     const exm = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
@@ -1573,12 +1574,18 @@ export function coreGroups() {
         const concY = attr(sec, 'rect', 'sk-conc', 'y');
         check(shot.length > 10 && Math.abs(slabX - face) < 0.06 && Math.abs(concX - face) < 0.06, `${name} (${lang}): Bodenplatte endet bündig an der Baugrubenwand, nicht darüber hinaus (Platte x = ${slabX}, Wand ${face})`);
         check(new RegExp(`class="sk-slab-line" d="M${slabX},`).test(sec) && (sec.match(/class="sk-break"/g) || []).length === 1, `${name} (${lang}): Plattenkanten ab der Wand, Bruchlinie nur rechts`);
-        check(Math.abs(yBot - (slabY + slabH)) < 0.06 && yTop < concY && yTop < slabY - 100, `${name} (${lang}): Spritzbeton von über der Schalung bis Unterkante Platte`);
+        const fr = sectionFrame(m, all.fw);
+        const leanX = attr(sec, 'rect', 'sk-lean', 'x');
+        const leanY = attr(sec, 'rect', 'sk-lean', 'y');
+        const leanH = attr(sec, 'rect', 'sk-lean', 'height');
+        check(slabH >= 0.3 * fr.scaleY - 0.06 && Math.abs(slabH - fr.SLAB) < 0.06, `${name} (${lang}): Bodenplatte mindestens 30 cm im Massstab (${fixed(slabH / fr.scaleY, 2)} m)`);
+        check(Math.abs(leanX - slabX) < 0.06 && Math.abs(leanY - (slabY + slabH)) < 0.06 && Math.abs(leanH - Math.max(4, 0.05 * fr.scaleY)) < 0.06 && /class="sk-lean-line"/.test(sec), `${name} (${lang}): 5 cm Magerbeton unter der Platte, bündig an der Wand (${fixed(leanH / fr.scaleY * 100, 1)} cm gezeichnet)`);
+        check(Math.abs(yBot - (leanY + leanH)) < 0.06 && yTop < concY && yTop < slabY - 100, `${name} (${lang}): Spritzbeton von über der Schalung bis Unterkante Magerbeton`);
         const t = face - Math.min(...backX);
         check(t > 12 && t < 20 && new Set(backX.map((x) => x.toFixed(1))).size > 4, `${name} (${lang}): Schale ${fixed(t, 1)} px dick, Rückseite rau (dem Aushub nach)`);
-        check(/-spritz"/.test(sec) && (sec.match(/class="sk-shot-mesh"/g) || []).length === 2 && /class="sk-shot-edge"/.test(sec) && /class="sk-break sk-shot-break"/.test(sec), `${name} (${lang}): Körnung als Muster, Baustahlmatte, Schnittkante, oben abgebrochen`);
-        check((sec.match(/class="sk-comb"/g) || []).length === 1 && /class="sk-ground"/.test(sec) && (sec.match(/<path d="M[\d.]+,[\d.]+ l-5\.5,5\.5/g) || []).length === 1, `${name} (${lang}): Erdkamm hinter der Schale und unter der Platte`);
-        check(sec.includes(lang === 'de' ? '>Spritzbeton<' : '>Shotcrete<'), `${name} (${lang}): Schale angeschrieben`);
+        check(/-spritz"/.test(sec) && /-mager"/.test(sec) && (sec.match(/class="sk-shot-mesh"/g) || []).length === 2 && /class="sk-shot-edge"/.test(sec) && /class="sk-break sk-shot-break"/.test(sec), `${name} (${lang}): Körnung als Muster (Spritz- und Magerbeton), Baustahlmatte, Schnittkante, oben abgebrochen`);
+        check((sec.match(/class="sk-comb"/g) || []).length === 1 && /class="sk-ground"/.test(sec) && (sec.match(/<path d="M[\d.]+,[\d.]+ l-5\.5,5\.5/g) || []).length === 1, `${name} (${lang}): Erdkamm hinter der Schale und unter dem Magerbeton`);
+        check(!/>(?:Spritzbeton|Shotcrete|Magerbeton|Lean concrete)</.test(sec), `${name} (${lang}): Spritz- und Magerbeton ohne Beschriftung (nur Optik)`);
         check(!/NaN|undefined|Infinity/.test(sec), `${name} (${lang}): Skizze ohne leere Werte`);
         check(!/Spritzbeton|Shotcrete/.test(pressureSolution(m, all.fw)), `${name} (${lang}): Spritzbeton nicht im Lösungsweg (nur Darstellung)`);
       }
@@ -1603,7 +1610,9 @@ export function coreGroups() {
     for (const id of ['wall-din', 'back-rock', 'column-bucket']) {
       const m = exm(id);
       const sec = pressureFigure(m, computeAll(m).fw);
-      check(!/sk-shot/.test(sec) && !/Spritzbeton/.test(sec), `${id}: ohne Spritzbeton`);
+      const fr = sectionFrame(m, computeAll(m).fw);
+      check(!/sk-shot/.test(sec) && !/sk-lean/.test(sec) && fr.LEAN === 0, `${id}: ohne Spritz- und Magerbeton`);
+      check(fr.SLAB === Math.max(26, fr.embed ? Math.ceil(fr.embed.len * fr.scaleY + 10) : 26), `${id}: Platte wie bisher (nur einhäuptig mindestens 30 cm)`);
     }
     {
       const m = exm('back-rock');

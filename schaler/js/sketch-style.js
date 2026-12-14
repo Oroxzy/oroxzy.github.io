@@ -27,6 +27,7 @@
 //   soil         Boden, Sand (Punkte) · gravel Kies (Kreise) · clay Ton/Lehm (waagrechte Striche) · fill Auffüllung
 //   rock         Fels: kurze Striche in wechselnder Richtung
 //   shotcrete    Spritzbeton (Baugrubenwand): Körnung aus Punkten verschiedener Grösse und kleinen Kieskörnern
+//   lean         Magerbeton unter der Bodenplatte: Grundfarbe wie Spritzbeton, feine Punkte (dünne Schicht)
 //   water        Wasser: kurze waagrechte Striche
 //   load, earth, shear, moment, react, brace, up: Druck- und Kraftflächen, Schraffur in der Farbe der Grösse
 //
@@ -164,7 +165,7 @@ export function sketchKit(id, style = current) {
   const flat = {
     concrete: pal.concrete, concreteOld: pal.concreteOld, concreteView: pal.concrete, timber: pal.wood, timberLong: pal.woodFace,
     plywood: pal.plywood, steel: def.steelSolid ? pal.steel : pal.steel, steelView: pal.steelView, soil: pal.soil, gravel: pal.soil,
-    clay: pal.soil, fill: pal.soil, rock: pal.rock, shotcrete: pal.shotcrete, water: pal.water,
+    clay: pal.soil, fill: pal.soil, rock: pal.rock, shotcrete: pal.shotcrete, lean: pal.shotcrete, water: pal.water,
   };
   const hatchOf = {
     // SIA 400: Beton im Schnitt weite Kreuzschraffur ±45°
@@ -193,6 +194,8 @@ export function sketchKit(id, style = current) {
         + dots([[9.5, 1.8], [13.6, 20.9], [7.3, 13.6], [20.4, 14.6], [0.9, 20.7], [18.2, 1.2], [5.6, 19.8]], 0.9)
         + `<path d="M6.2,4.4l1.4,2.4h-2.8ZM17.2,6.4l2.8,0.5l-1.8,2.1ZM10.2,16.8l1.7,-2.3l1.1,2.6ZM21.6,16.9l1.3,-2.3l1.3,2.2Z" fill="none" stroke="${pal.concreteLine}" stroke-width="${lw.hatch + 0.1}" stroke-linejoin="round"/>`);
     },
+    // Magerbeton: feine Punkte, dicht genug für eine Schicht von wenigen Pixeln
+    lean: () => pattern('mager', 15, 6, `<path d="M2,1.6h0M9.5,4.3h0M5.6,3.6h0M13,1.2h0" stroke="${pal.concreteLine}" stroke-width="1.2" stroke-linecap="round" stroke-opacity="0.75"/>`),
     water: () => pattern('wasser', 64, 18, `<path d="M4,4.5h13M38,13.5h10" fill="none" stroke="${pal.water}" stroke-width="${lw.hatch + 0.2}" stroke-opacity="0.6" stroke-linecap="round"/>`),
   };
   // Kraft- und Druckflächen: Schraffur in der Farbe der Grösse (angle 0 = waagrecht, d. h. senkrecht zu einer

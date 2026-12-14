@@ -81,10 +81,14 @@ export function sectionFrame(model, r) {
   // Bodenplatte so dick, dass der Anker (schräg unter φ oder senkrecht) darin Platz hat
   const embed = br && br.anchor ? anchorKind(br.cap ? br.cap.base : null) : null;
   const phi = br && br.anchor && br.anchor.inclined ? br.anchor.phi : 90;
-  const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((phi * Math.PI) / 180) * scaleY + 10) : 26);
-  const bottom = SLAB + 44 + (geoF ? 34 : 0);
+  // Einhäuptig (Stützbock): Platte mindestens 30 cm wie eine übliche Bodenplatte, in der die Böcke verankert werden,
+  // darunter 5 cm Magerbeton (LEAN) – beides massstäblich, nur Darstellung, nicht in der Rechnung
+  const single30 = single ? Math.ceil(0.3 * scaleY) : 0;
+  const SLAB = Math.max(26, single30, embed ? Math.ceil(embed.len * Math.sin((phi * Math.PI) / 180) * scaleY + 10) : 26);
+  const LEAN = single ? Math.max(4, 0.05 * scaleY) : 0;
+  const bottom = SLAB + LEAN + 44 + (geoF ? 34 : 0);
   const total = r.top * scaleY + top + bottom;
-  return { br, geoF, shp, scaleY, top, embed, SLAB, total };
+  return { br, geoF, shp, scaleY, top, embed, SLAB, LEAN, total };
 }
 
 // Zwei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt, rechts das Druckbild am Träger mit Lagern und
@@ -97,7 +101,8 @@ export function pressureFigure(model, r) {
   const liquid = model.pressure.method === 'liquid';
   const plan = model.pressure.plan;
   const column = plan.kind === 'column';
-  const { br, geoF, shp, scaleY, top, SLAB, total } = sectionFrame(model, r);
+  const { br, geoF, shp, scaleY, top, SLAB, LEAN, total } = sectionFrame(model, r);
+  const SUB = SLAB + LEAN; // Unterkante Magerbeton bzw. Platte ab y0
   const Y = (y) => top + (r.top - y) * scaleY;
   const surface = liquid ? r.pressure.level : r.H;
   const yS = Y(surface);
@@ -186,11 +191,10 @@ export function pressureFigure(model, r) {
 
   let shot = null;
   if (single) {
-    // einhäuptig: Beton gegen die Baugrubenwand – Spritzbetonschale, dahinter das Erdreich; sie reicht bis unter die
-    // Bodenplatte, die bündig an ihr endet
-    shot = shotcreteV(K, xc0, yT - 4, y0 + SLAB, SHOT);
+    // einhäuptig: Beton gegen die Baugrubenwand – Spritzbetonschale, dahinter das Erdreich; sie reicht bis unter den
+    // Magerbeton, Platte und Magerbeton enden bündig an ihr. Ohne Beschriftung (nur Optik)
+    shot = shotcreteV(K, xc0, yT - 4, y0 + SUB, SHOT);
     s += shot.s;
-    over += K.vLabel(xc0 - SHOT / 2 + 3.2, (yT + y0) / 2, L('Spritzbeton', 'Shotcrete'), { size: 9.5, cls: 'sk-muted sk-shot-label' });
   } else if (back) {
     // Fels oder Bestand hinter dem Beton (oben abgebrochen), Anker durch die Wand bis in den Dübel
     const rock = back.base.kind === 'rock';
@@ -299,14 +303,14 @@ export function pressureFigure(model, r) {
       const sx = xE + Math.sin(ph) * 10;
       const sy = y0 + Math.cos(ph) * 10;
       s += K.arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, pal.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += K.label(xE + 8, y0 + SLAB + 20, `F_A = ${f(an.FA)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
+      over += K.label(xE + 8, y0 + SUB + 20, `F_A = ${f(an.FA)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
     } else {
-      s += K.arrow(xE + 8, y0 + 3, xE + 8, y0 + SLAB + 8, pal.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += K.label(xE + 6, y0 + SLAB + 20, `Z = ${f(br.Z)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
+      s += K.arrow(xE + 8, y0 + 3, xE + 8, y0 + SUB + 8, pal.react, { width: 2, head: 7, cls: 'sk-react' });
+      over += K.label(xE + 6, y0 + SUB + 20, `Z = ${f(br.Z)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
     }
-    s += K.arrow(xRear, y0 + SLAB + 10, xRear, y0 + 1, pal.up, { width: 2, head: 7, cls: 'sk-up' });
+    s += K.arrow(xRear, y0 + SUB + 10, xRear, y0 + 1, pal.up, { width: 2, head: 7, cls: 'sk-up' });
     const dx = Math.max(xRear + 6, xE + 8 + textWidth(`F_A = ${f(an && an.inclined ? an.FA : br.Z)}`, 11) + 14);
-    over += K.label(dx, y0 + SLAB + 20, `D = ${f(br.D)}`, { color: pal.up, cls: 'sk-up-text', size: 11 });
+    over += K.label(dx, y0 + SUB + 20, `D = ${f(br.D)}`, { color: pal.up, cls: 'sk-up-text', size: 11 });
     over += K.label(sMid[0] + 10, sMid[1], `S = ${f(br.S)}`, { color: pal.brace, cls: 'sk-brace-text', size: 11 });
     const xh = xBack + 22;
     s += K.vDim(xh, hdTop, y0, `h_d = ${f(br.hd)}`, xBack - 30);
@@ -314,9 +318,9 @@ export function pressureFigure(model, r) {
     if (geoF) {
       // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten). Rahmenschalung:
       // die gezeichnete Lage (Bock an den Riegeln, um dX gegenüber dem Katalog verschoben; siehe panelBraceGeo)
-      const yd1 = y0 + SLAB + 40;
-      const yd2 = y0 + SLAB + 62;
-      const ext = (x, y2) => extLine(x, y0 + SLAB + 3, x, y2 + DIM_STYLE.extOver);
+      const yd1 = y0 + SUB + 40;
+      const yd2 = y0 + SUB + 62;
+      const ext = (x, y2) => extLine(x, y0 + SUB + 3, x, y2 + DIM_STYLE.extOver);
       const dX = pbg ? pbg.dX : 0;
       const xR = geoF.a ? xc1 + (geoF.a + dX) * scaleY : xRear;
       if (geoF.a) s += ext(xc1, yd2) + ext(xR, yd2) + K.hDim(xc1, xR, yd2, `a = ${f(geoF.a + dX)}`);
@@ -340,8 +344,13 @@ export function pressureFigure(model, r) {
   const gx1 = xSecR - 8;
   let slab = S.area('concreteOld', { x: gx0, y: y0, w: gx1 - gx0, h: SLAB }, { cls: 'sk-slab', width: 0 });
   slab += K.path(`M${r1(gx0)},${r1(y0)} H${r1(gx1)} M${r1(gx0)},${r1(y0 + SLAB)} H${r1(gx1)}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-slab-line', join: 'miter' });
-  slab += (back || single ? '' : K.brk(gx0, y0 - 5, y0 + SLAB + 5)) + K.brk(gx1, y0 - 5, y0 + SLAB + 5);
-  slab += S.comb((shot ? shot.back(y0 + SLAB) - 2 : gx0) + 4, gx1 - 4, y0 + SLAB);
+  if (LEAN) {
+    // Magerbeton unter der Platte: dünne Schicht, feine Körnung, Unterkante als sichtbare Kante
+    slab += S.area('lean', { x: gx0, y: y0 + SLAB, w: gx1 - gx0, h: LEAN }, { cls: 'sk-lean', width: 0 });
+    slab += K.line(gx0, y0 + SUB, gx1, y0 + SUB, pal.concreteLine, w.edge, { cls: 'sk-lean-line' });
+  }
+  slab += (back || single ? '' : K.brk(gx0, y0 - 5, y0 + SUB + 5)) + K.brk(gx1, y0 - 5, y0 + SUB + 5);
+  slab += S.comb((shot ? shot.back(y0 + SUB) - 2 : gx0) + 4, gx1 - 4, y0 + SUB);
   s = slab + s;
   over += K.title(xSecL, L('Schnitt', 'Section'));
 
