@@ -28,12 +28,12 @@ function toNumber(text) {
     n = n.replace(',', '.');
   }
   if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(n)) return NaN;
-  const value = Number(n);
-  return Number.isFinite(value) ? value : NaN;
+  // ±Infinity: richtig geschrieben, aber zu gross für eine Zahl („1e400“); readNumber meldet das als 'big'
+  return Number(n);
 }
 
 // Wie parseNumber, mit Grund: { value, issue, unit, converted }. issue: '' (gültig oder leer), 'number' (keine
-// Zahl) oder 'unit' (Einheit passt nicht zum Feld). converted: Länge umgerechnet (die App darf das kurz melden).
+// Zahl), 'big' (Zahl zu gross, z. B. „1e400“; Prüfrunde 12.12., R-A8) oder 'unit' (Einheit passt nicht zum Feld). converted: Länge umgerechnet (die App darf das kurz melden).
 export function readNumber(text, expected) {
   const result = (value, issue = '', unit = '', converted = false) => ({ value, issue, unit, converted });
   if (text === null || text === undefined) return result(null);
@@ -42,11 +42,13 @@ export function readNumber(text, expected) {
   if (s === '') return result(null);
   const direct = toNumber(s);
   if (Number.isFinite(direct)) return result(direct);
+  if (Math.abs(direct) === Infinity) return result(NaN, 'big');
   // Zahl und Einheit: „12.5 kN“, „2,4m“, „10 kN/m“
   const match = s.match(/^(.*?[\d.])\s*([A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*)$/);
   if (!match) return result(NaN, 'number');
   const unit = match[2].replace(/\.$/, '');
   let value = toNumber(match[1]);
+  if (Math.abs(value) === Infinity) return result(NaN, 'big', unit);
   if (!Number.isFinite(value)) return result(NaN, 'number', unit);
   const wanted = (Array.isArray(expected) ? expected : expected ? [expected] : []).map(unitKey);
   const key = unitKey(unit);
@@ -64,6 +66,7 @@ export function readNumber(text, expected) {
 export function numberIssue(text, expected) {
   const read = readNumber(text, expected);
   if (!read.issue) return '';
+  if (read.issue === 'big') return t('Zahl zu gross');
   if (read.issue === 'unit') {
     const first = Array.isArray(expected) ? expected[0] : expected;
     return first ? tr`Einheit passt nicht: erwartet ${first}` : t('Zahl ohne Einheit eingeben');

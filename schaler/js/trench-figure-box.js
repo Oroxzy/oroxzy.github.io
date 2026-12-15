@@ -142,7 +142,7 @@ export function trenchBoxFigure(model, r) {
   s += K.hChain(yb + 20, [xL, xOut], [`≈ ${f(b.gb)}`], yb + 4);
   ov += K.txt(xS0, 32, L('Lage der Streben schematisch (Unterlage: nur h_c)', 'Strut positions schematic (documentation: h_c only)'), { ...T.muted, size: 10 });
 
-  const aria = L('Schnitt quer zum Graben mit Verbaubox: Boden, Platten, Streben, Erddruck nach Lehmann und R_k je Platte', 'Section across the trench with a trench box: soil, plates, struts, earth pressure after Lehmann and R_k per plate');
+  const aria = L('Schnitt quer zum Graben mit Verbaubox: Boden, Platten, Streben, Erddruck nach Lehmann und Rk je Platte', 'Section across the trench with a trench box: soil, plates, struts, earth pressure after Lehmann and Rk per plate');
   return K.svg('sk-section', W, H, aria, s + ov);
 }
 

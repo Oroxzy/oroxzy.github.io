@@ -78,9 +78,9 @@ export function sectionFrame(model, r) {
   // Massstab: Schalungshöhe auf 360 px, bei niedrigen Wänden höchstens 240 px/m (sonst wüchsen Anker und Bock aus dem Bild)
   const scaleY = Math.min(Hpx / zDraw, 240);
   const top = 44 + (zDraw - r.top) * scaleY;
-  // Bodenplatte so dick, dass der Anker (schräg unter φ oder senkrecht) darin Platz hat
+  // Bodenplatte so dick, dass der schräge Anker (unter φ) darin Platz hat
   const embed = br && br.anchor ? anchorKind(br.cap ? br.cap.base : null) : null;
-  const phi = br && br.anchor && br.anchor.inclined ? br.anchor.phi : 90;
+  const phi = br ? br.anchor.phi : 90;
   // Einhäuptig (Stützbock): Platte mindestens 30 cm wie eine übliche Bodenplatte, in der die Böcke verankert werden,
   // darunter 5 cm Magerbeton (LEAN) – beides massstäblich, nur Darstellung, nicht in der Rechnung
   const single30 = single ? Math.ceil(0.3 * scaleY) : 0;
@@ -241,9 +241,9 @@ export function pressureFigure(model, r) {
   if (br) {
     const an = br.anchor;
     const base = br.cap ? br.cap.base : null;
-    const phi = an && an.inclined ? an.phi : 90;
+    const phi = an.phi;
     const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
-    over += K.txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN/m`, `${frName}: forces per m of wall in kN/m`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
+    over += K.txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wandlänge in kN/m`, `${frName}: forces per m of wall length in kN/m`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
     // Bock nach der Zeichnung des Herstellers (massstäblich, Austritt des Ankers in X ab der Betonfläche) oder als
     // Dreiecksrahmen: Stiel direkt hinter den Gurten, Strebe in h_d, Fussträger bis b, Fussspindel hinten
     const xPost = xc1 + depthR; // Hinterkante der Gurte
@@ -260,8 +260,8 @@ export function pressureFigure(model, r) {
       const bM = Math.min(240, Math.max(70, br.b * scaleY)) / scaleY;
       fr = genericFrame(r.top, br.hd, bM, fz, phi);
       PX = (x) => xPost + x * scaleY;
-      // schräger Anker: Austritt bei X bzw. in der Stielachse; senkrechter Anker: hinter dem Stiel durch den Fussträger
-      xE = geoX !== null ? xc1 + (pbg ? pbg.zE * scaleY : geoX) : PX(fr.boxes[0][1] * (phi > 89 ? 1.75 : 0.5));
+      // Austritt des Ankers bei X bzw. in der Stielachse
+      xE = geoX !== null ? xc1 + (pbg ? pbg.zE * scaleY : geoX) : PX(fr.boxes[0][1] * 0.5);
     }
     const PZ = (z) => Y(z);
     // Anschluss an die Gurte bzw. Riegel: Lasche, die in den Gurt greift und auf dem Stiel liegt, je ein Bolzen im
@@ -297,19 +297,14 @@ export function pressureFigure(model, r) {
     const tb = topBar(fr);
     const sMid = [(PX(tb[0]) + PX(tb[2])) / 2, (PZ(tb[1]) + PZ(tb[3])) / 2];
     const hdTop = PZ(fr.hd);
-    if (an && an.inclined) {
-      // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt, in die Platte hinein
-      const ph = (an.phi * Math.PI) / 180;
-      const sx = xE + Math.sin(ph) * 10;
-      const sy = y0 + Math.cos(ph) * 10;
-      s += K.arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, pal.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += K.label(xE + 8, y0 + SUB + 20, `F_A = ${f(an.FA)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
-    } else {
-      s += K.arrow(xE + 8, y0 + 3, xE + 8, y0 + SUB + 8, pal.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += K.label(xE + 6, y0 + SUB + 20, `Z = ${f(br.Z)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
-    }
+    // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt, in die Platte hinein
+    const ph = (an.phi * Math.PI) / 180;
+    const sx = xE + Math.sin(ph) * 10;
+    const sy = y0 + Math.cos(ph) * 10;
+    s += K.arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, pal.react, { width: 2, head: 7, cls: 'sk-react' });
+    over += K.label(xE + 8, y0 + SUB + 20, `F_A = ${f(an.FA)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
     s += K.arrow(xRear, y0 + SUB + 10, xRear, y0 + 1, pal.up, { width: 2, head: 7, cls: 'sk-up' });
-    const dx = Math.max(xRear + 6, xE + 8 + textWidth(`F_A = ${f(an && an.inclined ? an.FA : br.Z)}`, 11) + 14);
+    const dx = Math.max(xRear + 6, xE + 8 + textWidth(`F_A = ${f(an.FA)}`, 11) + 14);
     over += K.label(dx, y0 + SUB + 20, `D = ${f(br.D)}`, { color: pal.up, cls: 'sk-up-text', size: 11 });
     over += K.label(sMid[0] + 10, sMid[1], `S = ${f(br.S)}`, { color: pal.brace, cls: 'sk-brace-text', size: 11 });
     const xh = xBack + 22;
@@ -380,9 +375,9 @@ export function pressureFigure(model, r) {
   r.reactions.forEach((g) => {
     const y = Y(g.s);
     s += K.arrow(xr + 56, y, xr, y, pal.react, { width: 2, head: 8, cls: 'sk-react' });
-    over += K.label(xr + 62, y + 4, `${g.name} = ${f(g.R)}`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
+    over += K.label(xr + 62, y + 4, `${g.name} = ${f(g.R).replace('-', '−')}`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
   });
-  over += K.txt(xr + 62, yT - 6, L('Lager, kN/m', 'Supports, kN/m'), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
+  over += K.txt(xr + 62, yT - 6, L('Lagerkräfte, kN/m', 'Reactions, kN/m'), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
   // Lage der Gurte als Masskette
   const xd2 = XB + 176;
   const ys = [0, ...r.reactions.map((g) => g.s), r.top];
@@ -391,12 +386,12 @@ export function pressureFigure(model, r) {
     s += K.vDim(xd2, Y(ys[i + 1]), Y(ys[i]), fm(ys[i + 1] - ys[i]), null, { out: 1 });
   }
   for (const y of ys) s += extLine(XB + 22, Y(y), xd2 + DIM_STYLE.extOver, Y(y));
-  over += K.title(XB - 180, L('Druck und Lager', 'Pressure and supports'));
+  over += K.title(XB - 180, L('Druck und Lagerkräfte', 'Pressure and reactions'));
 
   // enge Felder tragen ihre Zahl waagrecht rechts der Kette: dafür etwas mehr Rand
   const tight = ys.some((y, i) => i > 0 && Math.abs(Y(y) - Y(ys[i - 1])) >= 12 && Math.abs(Y(y) - Y(ys[i - 1])) < textWidth(fm(y - ys[i - 1]), DIM_STYLE.size) * 0.85 + 2);
   const W = xd2 + 24 + (tight ? 16 : 0);
-  const aria = L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall');
+  const aria = r.column ? L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Seitenbreite', 'Section with formwork, pressure diagram with reactions per m of side width') : L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall length');
   return K.open('sk-section sk-hatched', W, total, aria) + K.close(s + over);
 }
 
@@ -441,7 +436,7 @@ export function beamFigure(model, r) {
   }
   // Zahlen: die grössten zuerst; eine Zahl, die eine schon gesetzte überdecken würde, entfällt
   const number = (x, y, v, color, cls) => {
-    const t = f(v);
+    const t = f(v).replace('-', '−'); // echtes Minus (Abnahme 15.12., TA-4)
     const xx = x + (v >= 0 ? 4 : -4);
     const anchor = v >= 0 ? 'start' : 'end';
     const tw = textWidth(t, 10) + 6;
@@ -498,7 +493,7 @@ export function beamFigure(model, r) {
     cand.sort((a, b) => Math.abs(b.q.v) - Math.abs(a.q.v));
     for (const { q, dy } of cand) over += number(Xv(q.v), Y(q.s) + dy, q.v, pn.color, pn.cls);
   });
-  const aria = nodes ? L('Querkraft und Moment je m Wand, Biegelinie eines senkrechten Trägers', 'Shear and moment per m of wall, deflection of one vertical beam') : L('Querkraft und Moment je m Wand', 'Shear and moment per m of wall');
+  const aria = nodes ? L('Querkraft und Moment je m Wandlänge, Biegelinie eines senkrechten Trägers', 'Shear and moment per m of wall length, deflection of one vertical beam') : r.column ? L('Querkraft und Moment je m Seitenbreite', 'Shear and moment per m of side width') : L('Querkraft und Moment je m Wandlänge', 'Shear and moment per m of wall length');
   return K.open('sk-beamfig sk-hatched', W, total, aria) + K.close(s + over);
 }
 
@@ -575,7 +570,7 @@ export function columnPlanFigure(model, r) {
   // Anker an den Ecken: Ankerplatte mit Flügelmutter
   for (const [tx, ty] of [[-c, -c], [a + c, -c], [-c, b + c], [a + c, b + c]]) s += tieMark(K, X(tx), Y(ty), clamp(0.12 * sc, 12, 18));
   // Beschriftung
-  lab += K.label(X(a / 2), Y(b / 2) + 4, `${L('Stütze', 'Column')} ${f(a)} × ${f(b)}`, { anchor: 'middle', weight: '600', cls: 'sk-plan-label', ital: false });
+  lab += K.label(X(a / 2), Y(b / 2) + 4, `${L('Stütze', 'Column')} ${f(a)} × ${f(b)} m`, { anchor: 'middle', weight: '600', cls: 'sk-plan-label', ital: false });
   lab += K.txt(X(a + c) + 14, Y(-c - hG) - 10, L('Anker', 'Tie'), { size: 11, color: pal.react, cls: 'sk-react-text' });
   lab += K.label(X(a / 2), Y(-c - hG) - 6, L('Gurt (2 U)', 'Waler (2 U)'), { anchor: 'middle', size: 11, color: pal.muted, cls: 'sk-muted' });
   // Masse: unten c | a | c und ℓ, rechts c | b | c und ℓ
@@ -689,7 +684,7 @@ export function frontFigure(model, r) {
     const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * gapA);
     const pw = clamp(0.1 * sc, 6, 9);
     // Höhe der Ankerplatte über der Bodenplatte (längs des Stabs bis zur Platte, wie im Schnitt)
-    const phiA = br && br.anchor && br.anchor.inclined ? br.anchor.phi : 90;
+    const phiA = br ? br.anchor.phi : 90;
     const sinA = Math.sin((phiA * Math.PI) / 180);
     const zPlate = (shp ? shp.plate : (0.17 + 0.095 * Math.cos((phiA * Math.PI) / 180)) / sinA + 0.02) * sinA;
     const ps = clamp(0.09 * sc, 5, 8); // Ankerplatte
@@ -773,7 +768,7 @@ export function frontFigure(model, r) {
   if (lyRow) {
     const yLy = yTop - DIM_STYLE.chainGap;
     s += K.hChain(yLy, [0, ...lyRow.xs, Lw], X, null);
-    lab += K.txt(xLab, yLy + 4, L('Anker liegend', 'Ties lying'), { size: 11, color: pal.muted, cls: 'sk-muted' });
+    lab += K.txt(xLab, yLy + 4, L('Anker liegend', 'Ties (horizontal panel)'), { size: 11, color: pal.muted, cls: 'sk-muted' });
   }
   lab += K.txt(xLab, yA + 4, single ? L('Böcke', 'Frames') : L('Anker', 'Ties'), { size: 11, color: pal.muted, cls: 'sk-muted' });
   if (elRow) lab += K.txt(xLab, yB + 4, L('Riegel', 'Walers'), { size: 11, color: pal.muted, cls: 'sk-muted' });
@@ -887,7 +882,7 @@ export function slabPlanFigure(model, r) {
   const gapA = frameGap(fr, br.cap && br.cap.base ? br.cap.base.d : null) || 0.3;
   const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * gapA);
   const an = br.anchor;
-  const ph = ((an && an.inclined ? an.phi : 90) * Math.PI) / 180;
+  const ph = (an.phi * Math.PI) / 180;
   const embed = anchorKind(br.cap ? br.cap.base : null).len * Math.cos(ph);
   // Ankerplatte und Stabende über der Platte, im Grundriss ab dem Austritt (wie im Schnitt: plate, rod längs des Stabs)
   const above = (shp ? shp.plate : 0.11) * Math.cos(ph);
@@ -906,7 +901,7 @@ export function slabPlanFigure(model, r) {
     if (pw >= 5) s += K.line(cx, Y(zF), cx, Y(zB), pal.brace, w.thin, { cls: 'sk-brace-line' });
     s += K.rect(cx - foot, Y(zR) - 3.5, 2 * foot, 7, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
     // Ankerriegel quer über die Anker des Bocks
-    if (nA > 1 && an && an.inclined) {
+    if (nA > 1) {
       const xl = X(x + offs[0]);
       const xr = X(x + offs[nA - 1]);
       if (xl !== null && xr !== null) s += K.rect(xl - ps / 2 - 3, Y(zE + above) - 3.5, xr - xl + ps + 6, 7, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
@@ -914,11 +909,9 @@ export function slabPlanFigure(model, r) {
     for (const o of offs) {
       const ox = X(x + o);
       if (ox === null) continue;
-      if (an && an.inclined) {
-        s += K.line(ox, Y(zE), ox, Y(zE - embed), pal.react, 1.3, { dash: '4 3', cls: 'sk-tie-hidden' });
-        s += K.line(ox, Y(zE), ox, Y(zE + rodEnd), pal.react, 2, { cls: 'sk-tie-rod' });
-        s += K.rect(ox - ps / 2, Y(zE + above) - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
-      }
+      s += K.line(ox, Y(zE), ox, Y(zE - embed), pal.react, 1.3, { dash: '4 3', cls: 'sk-tie-hidden' });
+      s += K.line(ox, Y(zE), ox, Y(zE + rodEnd), pal.react, 2, { cls: 'sk-tie-rod' });
+      s += K.rect(ox - ps / 2, Y(zE + above) - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
       s += `<circle class="sk-anchor" cx="${r1(ox)}" cy="${r1(Y(zE))}" r="3.2" fill="${pal.react}"/>`;
     }
   }
@@ -951,7 +944,7 @@ export function slabPlanFigure(model, r) {
   const name = br.cap ? nm(br.cap.base.name) : L('Anker', 'anchor');
   const where = geo ? L(`Austritt X = ${f(zE)} m vor der Betonfläche`, `exit X = ${f(zE)} m in front of the concrete face`) : L('Lage am Fuss schematisch (eigener Bock)', 'position at the foot schematic (own frame)');
   const leg1 = L(`${row.n} Böcke, je ${nA} × ${name}${nA > 1 ? ` im Abstand s = ${f(gapA)} m` : ''}`, `${row.n} frames, each ${nA} × ${name}${nA > 1 ? ` at s = ${f(gapA)} m` : ''}`);
-  const leg2 = `${where}${an && an.inclined ? L(`, unter ${f(an.phi, 0)}° zur Wand hin (gestrichelt: in der Platte)`, `, at ${f(an.phi, 0)}° towards the wall (dashed: inside the slab)`) : L(', senkrecht', ', vertical')}`;
+  const leg2 = `${where}${L(`, unter ${f(an.phi, 0)}° zur Wand hin (gestrichelt: in der Platte)`, `, at ${f(an.phi, 0)}° towards the wall (dashed: inside the slab)`)}`;
   const yL = yB + 30;
   lab += K.txt(padL, yL, leg1, { size: 11.5, ital: false });
   lab += K.txt(padL, yL + 16, leg2, { size: 11, color: pal.muted, cls: 'sk-muted', ital: false });

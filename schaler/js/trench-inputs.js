@@ -26,12 +26,12 @@ const fmKN = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const fm = (v) => v.toFixed(2);
 // Verbaubox: Systeme nach Namen, Plattenlängen mit L_c bzw. R_k, Grundplatten mit h_c, Aufsatzplatten
 const boxSys = (m) => BOXES[m.trench.box.type];
-const boxTypeOptions = () => Object.entries(BOXES).sort(([, a], [, b]) => L(...a.name).localeCompare(L(...b.name), 'de')).map(([id, x]) => [id, `${L(...x.name)} (bis ${fm(x.maxDepth)} m)`]);
-const boxLengthOptions = (m) => boxSys(m).lengths.map((x) => [String(x.L), `L = ${fm(x.L)} m${x.Lc ? ` (L_c = ${fm(x.Lc)} m)` : ''}`]);
-const boxBaseOptions = (m) => boxSys(m).base.map((x) => [String(x.H), `H = ${fm(x.H)} m (h_c = ${fm(x.hc)} m)`]);
+const boxTypeOptions = () => Object.entries(BOXES).sort(([, a], [, b]) => L(...a.name).localeCompare(L(...b.name), 'de')).map(([id, x]) => [id, `${L(...x.name)} (${L('bis', 'up to')} ${fm(x.maxDepth)} m)`]);
+const boxLengthOptions = (m) => boxSys(m).lengths.map((x) => [String(x.L), `L = ${fm(x.L)} m${x.Lc ? ` (${L('Rohrdurchlass', 'pipe clearance')} ${fm(x.Lc)} m)` : ''}`]);
+const boxBaseOptions = (m) => boxSys(m).base.map((x) => [String(x.H), `H = ${fm(x.H)} m (${L('Durchlasshöhe', 'clearance height')} ${fm(x.hc)} m)`]);
 const boxTopOptions = (m) => [['0', L('keine', 'none')], ...boxSys(m).top.map((H) => [String(H), `${fm(H)} m`])];
 const names = (kind, family) => familyNames(kind, family).map((n) => [n, n]);
-const grades = (list) => Object.keys(list).map((g) => [g, `${g} (f_y = ${list[g]} N/mm²)`]);
+const grades = (list) => Object.keys(list).map((g) => [g, `${g} (fy = ${list[g]} N/mm²)`]);
 
 export function trenchCards() {
   return [
@@ -115,8 +115,8 @@ export function trenchCards() {
         sel('trench.strut.family', L('Reihe', 'Series'), [], { optionsOf: (m) => STRUT_FAMILIES.map((x) => [x, STRUT_FAMILY_NAMES[x] ? L(...STRUT_FAMILY_NAMES[x]) : x, isPit(m) && !ROLLED_STRUT_FAMILIES.includes(x)]) }),
         sel('trench.strut.profile', L('Profil', 'Section'), [], { show: isRolledStrut, optionsOf: (m) => names('rolled', m.trench.strut.family) }),
         sel('trench.strut.profile', L('Grösse (Länge, zulässige Kraft)', 'Size (length, permissible force)'), [], { key: 'trench.channelSize', show: strutIs('channel'), optionsOf: () => CHANNEL_STRUTS.map((x) => [x.name, L(`${x.name} · ${channelRangeText(x)} · zul. ${fmKN(x.Fzul)} kN`, `${x.name} · ${channelRangeText(x)} · perm. ${fmKN(x.Fzul)} kN`)]) }),
-        { type: 'note', show: strutIs('channel'), text: () => L('Kanalstrebe nach DIN 4124, typgeprüft: zulässige Kraft F_zul aus der Herstelleranleitung (Gebrauchslast), kein Knicknachweis aus Profilwerten. Die Grösse muss zur Länge von Longarine zu Longarine passen.', 'Trench strut to DIN 4124, type-tested: permissible force F_zul from the manufacturer’s instructions (working load), no buckling check from section values. The size must fit the length from waler to waler.') },
-        sel('trench.strut.profile', L('Querschnitt', 'Section'), [], { key: 'trench.timberSize', show: strutIs('timber'), optionsOf: () => TIMBER_STRUTS.map((x) => [x.name, x.shape === 'round' ? L(`${x.name} cm (Zopf)`, `${x.name.replace('Rundholz', 'Round timber')} cm (top end)`) : L(`${x.name} cm`, `${x.name.replace('Kantholz', 'Square timber')} cm`)]) }),
+        { type: 'note', show: strutIs('channel'), text: () => L('Kanalstrebe nach DIN 4124, typgeprüft: zulässige Kraft F_zul aus der Herstelleranleitung (Gebrauchslast), kein Knicknachweis aus Profilwerten. Die Grösse muss zur Länge von Longarine zu Longarine passen.', 'Trench strut to DIN 4124, type-tested: permissible force F_lim from the manufacturer’s instructions (working load), no buckling check from section values. The size must fit the length from waler to waler.') },
+        sel('trench.strut.profile', L('Querschnitt', 'Section'), [], { key: 'trench.timberSize', show: strutIs('timber'), optionsOf: () => TIMBER_STRUTS.map((x) => [x.name, x.shape === 'round' ? L(`${x.name} cm (Zopf)`, `${x.name.replace('Rundholz', 'Round timber')} cm (top end)`) : L(`${x.name} cm`, `${x.name.replace('Kantholz', 'Squared timber')} cm`)]) }),
         { type: 'note', show: strutIs('timber'), text: () => L('Nadelholz C24, Knicknachweis nach EN 1995-1-1 (k_c). Im Graben feucht: Nutzungsklasse 3, Lasteinwirkungsdauer „mittel“ (1 Woche bis 6 Monate), also k_mod = 0.65 und γ_M = 1.3. Rundholz: d = kleinster Durchmesser (Zopf).', 'Softwood C24, buckling check to EN 1995-1-1 (k_c). Wet in the trench: service class 3, load duration “medium” (1 week to 6 months), so k_mod = 0.65 and γ_M = 1.3. Round timber: d = smallest diameter (top end).') },
         sel('trench.strut.profile', L('Stütze', 'Prop'), [], { key: 'trench.propType', show: strutIs('prop'), optionsOf: () => SLAB_PROPS.map((x) => [x.name, x.name]) }),
         { type: 'note', show: strutIs('prop'), text: () => L('Deckenstützen nach EN 1065 sind vom Hersteller nur lotrecht zugelassen. Als Spriess rechnet die App sie nicht – sie zeigt nur, warum.', 'Slab props to EN 1065 are approved by the manufacturer for vertical use only. The app does not calculate them as a strut – it only shows why.') },
@@ -124,7 +124,8 @@ export function trenchCards() {
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling'), { show: isRolledStrut }),
         num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => ((isRolledStrut(m) && m.trench.strut.buckling) || strutIs('timber')(m)) && !isPit(m) }),
         num('trench.strut.lk', L('Knicklänge (leer = Steifenlänge)', 'Buckling length (empty = raker length)'), 'l<sub>K</sub>', 'm', { key: 'trench.rakerLk', nullable: true, placeholder: L('= Länge', '= length'), show: (m) => m.trench.strut.buckling && isPit(m) }),
-        sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES)),
+        sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES), { show: (m) => !isPit(m) }),
+        sel('trench.grade', L('Stahlsorte Träger, Longarine, Steife', 'Steel grade piles, waler, raker'), grades(STEEL_GRADES), { key: 'trench.pitGrade', show: isPit }),
       ],
     },
     {
@@ -142,7 +143,7 @@ export function trenchCards() {
         num('trench.abut.d', L('Höhe', 'Height'), 'd<sub>F</sub>', 'm'),
         num('trench.abut.emb', L('davon unter der Sohle', 'of which below the base'), 't<sub>F</sub>', 'm'),
         num('trench.abut.gc', L('Wichte des Betons', 'Unit weight of concrete'), 'γ<sub>c</sub>', 'kN/m³'),
-        sel('trench.abut.deltaMode', L('Reibung in der Sohlfuge', 'Friction in the base joint'), [['phi', L('δ = φ (Ortbeton)', 'δ = φ (cast in situ)')], ['input', L('δ eingeben', 'enter δ')]]),
+        sel('trench.abut.deltaMode', L('Reibung in der Sohlfuge', 'Friction in the base joint'), [['phi', L('δ = φ (Ortbeton, wie DIN 1054)', 'δ = φ (cast in situ, as DIN 1054)')], ['input', L('δ eingeben (z. B. φcv nach EN 1997-1)', 'enter δ (e.g. φcv to EN 1997-1)')]]),
         num('trench.abut.delta', L('Reibungswinkel der Sohlfuge', 'Base friction angle'), 'δ', '°', { show: (m) => m.trench.abut.deltaMode === 'input' }),
         num('trench.abut.gRh', L('Teilbeiwert Gleiten', 'Partial factor sliding'), 'γ<sub>R,h</sub>', ''),
         check('trench.abut.passive', L('Erdwiderstand vor dem eingebundenen Teil ansetzen', 'Include passive resistance in front of the embedded part')),

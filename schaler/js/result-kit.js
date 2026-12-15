@@ -8,6 +8,11 @@
 import { designHead, percentText } from '../shared/steps.js';
 import { L } from './i18n.js';
 
+// Indizes im Fliesstext: „t_E“, „F_zul“, „f_c,0,k“, „N_K,Rd“ → t<sub>E</sub> … Tags und Links (Text und Adresse wie
+// „Kapitel_2-4.pdf“) bleiben unverändert; „φ′_cv“ → φ′<sub>cv</sub>; Namen der Nutzer schreiben „_“ als &#95;
+const subsText = (s) => s.replace(/([A-Za-zα-ωΣ]′?)_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
+export const subs = (html) => String(html).replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<[^>]*>)|([^<]+)/g, (m, keep, text) => (keep || subsText(text)));
+
 const LIMIT = 1 + 1e-9;
 export const TIGHT = 0.9;
 // 'good' | 'tight' | 'bad' aus der Ausnutzung (NaN und ∞: nicht erfüllt)
@@ -57,7 +62,7 @@ export function verdictHead(checks, { warnings = 0, title = '', sub = '', side =
   const n = v.bad.length;
   const head = title || (n
     ? (v.total > 1 ? L(`${n} von ${v.total} Nachweisen nicht erfüllt`, `${n} of ${v.total} checks not satisfied`) : L('Nachweis nicht erfüllt', 'Check not satisfied'))
-    : v.total > 1 ? L(`Alle ${v.total} Nachweise erfüllt`, `All ${v.total} checks satisfied`) : v.total === 1 ? L('Nachweis erfüllt', 'Check satisfied') : L('Gerechnet, ohne Nachweis', 'Calculated, no check'));
+    : v.total === 2 ? L('Beide Nachweise erfüllt', 'Both checks satisfied') : v.total > 1 ? L(`Alle ${v.total} Nachweise erfüllt`, `All ${v.total} checks satisfied`) : v.total === 1 ? L('Nachweis erfüllt', 'Check satisfied') : L('Gerechnet, ohne Nachweis', 'Calculated, no check'));
   const lines = [];
   if (sub) lines.push(sub);
   else if (n) {

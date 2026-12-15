@@ -12,20 +12,20 @@ export const nm = (text) => (Array.isArray(text) ? L(text[0], text[1]) : text);
 
 // Unterlagen: Name, Stand, Adresse. Erscheinen in der Quellenliste der App.
 export const DOCS = {
-  dywidag: { name: 'DYWIDAG FormTies, Schalungsankersysteme (Broschüre)', stand: '05/2026', url: 'https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure' },
+  dywidag: { name: ['DYWIDAG FormTies, Schalungsankersysteme (Broschüre)', 'DYWIDAG FormTies, Schalungsankersysteme (brochure)'], stand: '05/2026', url: 'https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure' },
   dokaTop50: { name: 'Doka Anwenderinformation Trägerschalung Top 50 CH (999813801)', stand: '03/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999813801_2022_03_online.pdf' },
   dokaTop50w: { name: 'Doka Anwenderinformation Trägerschalung Top 50 (999732001)', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999732001_2026_02_online.pdf' },
-  periVarioList: { name: 'PERI VARIO GT 24, Product Brochure mit Teileliste', stand: '11/2017', url: 'https://www.peri.sg/dam/jcr:81897cfd-3d86-4968-8c6a-8ebfc52d4d1e/brochure_vario-gt-24_v2017-11.pdf' },
+  periVarioList: { name: ['PERI VARIO GT 24, Product Brochure mit Teileliste', 'PERI VARIO GT 24, Product Brochure with parts list'], stand: '11/2017', url: 'https://www.peri.sg/dam/jcr:81897cfd-3d86-4968-8c6a-8ebfc52d4d1e/brochure_vario-gt-24_v2017-11.pdf' },
   dokaBeams: { name: 'Doka User Information Timber formwork beams (999791002)', stand: '12/2024', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999791002_2024_12_online.pdf' },
   periVT20: { name: 'PERI VT 20 Alpha 3S Träger, Datenblatt', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://shop.peri.de/media/51/af/9d/1747230308/VT%2020%20Alpha%203S%20Trger%20Datenblatt.pdf' },
   dokaVariabel: { name: 'Doka Anwenderinformation Abstützbock Variabel (999814001)', stand: '11/2019', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814001_2019_11_online.pdf' },
   dokaUniversal: { name: 'Doka Information à l’attention de l’utilisateur Ferme d’appui Universal (999814103)', stand: '04/2020', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814103_2020_04_online.pdf' },
   dokaAL: { name: 'Doka Anwenderinformation Abstützbock AL (999816201)', stand: '10/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816201_2022_10_online.pdf' },
-  periTies: { name: 'PERI Tie Technology DK, SK (Brochure)', stand: '04/2019', url: 'https://www.peri.sg/dam/jcr:87113083-19c6-4dfd-8b90-559bc0d62e7c/brochure_tie-technology-dk-sk_v2019-04.pdf' },
-  periGT24: { name: 'PERI VARIO GT 24 (Brochure)', stand: '11/2017', url: 'https://peri.sg/dam/jcr:2b7d0dd2-3f87-399c-86fc-3f753d96e051/vario-gt-24.pdf' },
-  periGT24old: { name: 'PERI Poutrelle GT 24 (brochure, Zulassung Z-9.1-157)', stand: ['ohne Datum, um 2005', 'undated, about 2005'], url: 'https://polyvert.iutrs.unistra.fr/wp-content/uploads/GT_24_Formwork_Girder_FRA_fr.pdf' },
-  periSB: { name: 'PERI Stützbock SB (Broschüre)', stand: '09/2018', url: 'https://www.peri.at/dam/jcr:149b4872-6611-4b12-ad6b-594dbe05cf3d/sb-st%C3%BCtzbock.pdf' },
-  periSBauv: { name: 'PERI SB Brace Frame, Instructions for Assembly and Use – standard configuration', stand: 'Version 2.0', url: 'https://www.peri.ltd.uk/.rest/downloads/80463' },
+  periTies: { name: ['PERI Tie Technology DK, SK (Broschüre)', 'PERI Tie Technology DK, SK (brochure)'], stand: '04/2019', url: 'https://www.peri.sg/dam/jcr:87113083-19c6-4dfd-8b90-559bc0d62e7c/brochure_tie-technology-dk-sk_v2019-04.pdf' },
+  periGT24: { name: ['PERI VARIO GT 24 (Broschüre)', 'PERI VARIO GT 24 (brochure)'], stand: '11/2017', url: 'https://peri.sg/dam/jcr:2b7d0dd2-3f87-399c-86fc-3f753d96e051/vario-gt-24.pdf' },
+  periGT24old: { name: ['PERI Poutrelle GT 24 (Broschüre, Zulassung Z-9.1-157)', 'PERI Poutrelle GT 24 (brochure, approval Z-9.1-157)'], stand: ['ohne Datum, um 2005', 'undated, about 2005'], url: 'https://polyvert.iutrs.unistra.fr/wp-content/uploads/GT_24_Formwork_Girder_FRA_fr.pdf' },
+  periSB: { name: ['PERI Stützbock SB (Broschüre)', 'PERI Stützbock SB (brochure)'], stand: '09/2018', url: 'https://www.peri.at/dam/jcr:149b4872-6611-4b12-ad6b-594dbe05cf3d/sb-st%C3%BCtzbock.pdf' },
+  periSBauv: { name: 'PERI SB Brace Frame, Instructions for Assembly and Use – standard configuration', stand: ['Version 2.0, ohne Datum', 'version 2.0, undated'], url: 'https://www.peri.ltd.uk/.rest/downloads/80463' },
   hbSB: { name: 'Hünnebeck Stützböcke, Aufbau- und Verwendungsanleitung', stand: '02/2019', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/Support_frames/DE_stuetzboecke_aufbauanleitung.pdf' },
   hbH20: { name: 'Hünnebeck H 20 Grossflächenschalung, Aufbau- und Verwendungsanleitung', stand: '12/2018', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/H_20_wall_formwork/DE_H20_aufbauanleitung.pdf' },
   ulmaBeams: { name: 'ULMA Beams and Plywood (Katalog 10J092ENM)', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.ulmaconstruction.com/en/ulma/media/products-catalogues/beams-and-plywood-catalogue/cat_beams-and-plywood_en.pdf/@@download/file_file/CAT_BEAMS%20and%20PLYWOOD_EN.pdf' },
@@ -81,7 +81,7 @@ export const barForThread = (d) => Object.values(TIES).find((t) => t.doc === 'dy
 // Holzschalungsträger: zulässige Werte M [kNm], Q [kN], Biegesteifigkeit EI [kNm²]; Masse für die Skizze [mm]
 // (Höhe h, Gurt bf × tf, Steg tw). „h20“ = Musterlösung 4.1 (wie bisher).
 export const BEAMS = {
-  h20: { name: ['Holzschalungsträger H 20 (Musterlösung 4.1)', 'Timber formwork beam H 20 (worked solution 4.1)'], M: 5, Q: 11, EI: 450, h: 200, bf: 80, tf: 40, tw: 27, doc: 'muster' },
+  h20: { name: ['Holzschalungsträger H 20 (Musterlösung 4.1)', 'Timber formwork beam H 20 (model solution, task 4.1)'], M: 5, Q: 11, EI: 450, h: 200, bf: 80, tf: 40, tw: 27, doc: 'muster' },
   'doka-h20top': { name: ['Doka-Träger H20 top', 'Doka beam H20 top'], M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 17, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
   'doka-h20eco': { name: ['Doka-Träger H20 eco', 'Doka beam H20 eco'], M: 5, Q: 11, EI: 450, kg: 4.7, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 19, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
   'doka-h20pro': { name: ['Doka-Träger H20 pro', 'Doka beam H20 pro'], M: 5, Q: 11, EI: 450, kg: 4.4, h: 200, bf: 80, tf: 40, tw: 23.3, doc: 'dokaBeams', page: 18, quote: 'Permitted shear force Q 11.0 kN, permitted moment M 5.0 kNm, flexural stiffness EI 450 kNm2' },
@@ -106,7 +106,7 @@ export const SHEET_GAMMA_M = 1.3;
 const sheetD = (fk) => (fk === null ? null : Math.round(((SHEET_KMOD * fk) / SHEET_GAMMA_M) * 100) / 100);
 const eFromEI = (EI, t) => Math.round(EI / ((t / 1000) ** 3 / 12) / 1000);
 export const SHEETS = {
-  muster21: { name: ['Mehrschichtenplatte 21 mm (Musterlösung 4.1)', 'Multi-ply board 21 mm (worked solution 4.1)'], t: 21, fm: 18.47, fv: 5.12, E: 6610, doc: 'muster' },
+  muster21: { name: ['Mehrschichtenplatte 21 mm (Musterlösung 4.1)', 'Multi-ply board 21 mm (model solution, task 4.1)'], t: 21, fm: 18.47, fv: 5.12, E: 6610, doc: 'muster' },
   'doka-3so21': { name: ['Doka-Schalungsplatte 3-SO 21 mm', 'Doka formwork sheet 3-SO 21 mm'], t: 21, fmk: 30, fvk: null, EI: 7.2, fm: sheetD(30), fv: null, E: eFromEI(7.2, 21), doc: 'doka3SO', page: 1, quote: 'fm 30 (charakteristische Biegefestigkeit), EI 7,2 kNm²/m, parallel zur Faserrichtung' },
   'doka-3so27': { name: ['Doka-Schalungsplatte 3-SO 27 mm', 'Doka formwork sheet 3-SO 27 mm'], t: 27, fmk: 25, fvk: null, EI: 14.0, fm: sheetD(25), fv: null, E: eFromEI(14.0, 27), doc: 'doka3SO', page: 1, quote: 'fm 25 (charakteristische Biegefestigkeit), EI 14,0 kNm²/m, parallel zur Faserrichtung' },
   'upm-birch21': { name: ['Birke-Filmsperrholz 21 mm (UPM WISA-Form Birch)', 'Birch film-faced plywood 21 mm (UPM WISA-Form Birch)'], t: 21, fmk: 39.4, fvk: 2.6, fm: sheetD(39.4), fv: sheetD(2.6), E: 9858, doc: 'upmWisa', page: 3, quote: 'fm ∥ 39,4, Rollschub fr ∥ 2,6 (charakteristisch), Em ∥ 9858 (Mittelwert), 15 Furniere', note: ['gleicher Wertesatz bei Doka Dokaplex und Xface 21 mm (f_m, E nach Handbuch für finnisches Sperrholz)', 'same set of values for Doka Dokaplex and Xface 21 mm (f_m, E per the Handbook of Finnish Plywood)'] },
@@ -217,17 +217,17 @@ export const PANELS = {
   // 1.325 (S. 89/90). Ankerlagen S. 90. Aufgestockt 2.65 + 2.65 und 3.31 + 3.31 (S. 40), mit Tafel 1.325 (S. 39).
   // Eine Ebenheitszeile nennt die Anleitung nicht.
   'noe-top': {
-    name: ['NOE NOEtop, Anker ø15', 'NOE NOEtop, tie ø15'], pzul: 60, tie: 'dw15', a: 1.325, w: 1.325, look: 'framax',
+    name: ['NOE NOEtop, Anker Ø15', 'NOE NOEtop, tie Ø15'], pzul: 60, tie: 'dw15', a: 1.325, w: 1.325, look: 'framax',
     heights: [{ h: 3.31, z: [0.55, 2.1, 3.0825] }, { h: 2.65, z: [0.55, 2.1] }, { h: 1.325, z: [0.2275, 1.0975] }],
     combos: [[2.65, 2.65], [3.31, 3.31], [2.65, 1.325], [3.31, 1.325]], doc: 'noeTop', page: '18, 25, 39, 40, 90',
-    cond: ['Ankerstab ø15 (91 kN massgebend, hier 90 kN); Ebenheit in der Anleitung nicht genannt', 'tie rod ø15 (91 kN governing, 90 kN used here); flatness not stated in the instructions'],
+    cond: ['Ankerstab Ø15 (91 kN massgebend, hier 90 kN); Ebenheit in der Anleitung nicht genannt', 'tie rod Ø15 (91 kN governing, 90 kN used here); flatness not stated in the instructions'],
     quote: 'Verspannung ø15 mm – zul. Betondruck 60 kN/m² nach DIN 18218; Zul. Belastung des Ankerstabes von 91 kN maßgebend; 2650: 550/1550/550, 3310: 550/1550/982,5/227,5',
   },
   'noe-top88': {
-    name: ['NOE NOEtop, Anker ø20', 'NOE NOEtop, tie ø20'], pzul: 88, tie: 'dw20', a: 1.325, w: 1.325, look: 'framax',
+    name: ['NOE NOEtop, Anker Ø20', 'NOE NOEtop, tie Ø20'], pzul: 88, tie: 'dw20', a: 1.325, w: 1.325, look: 'framax',
     heights: [{ h: 3.31, z: [0.55, 2.1, 3.0825] }, { h: 2.65, z: [0.55, 2.1] }, { h: 1.325, z: [0.2275, 1.0975] }],
     combos: [[2.65, 2.65], [3.31, 3.31], [2.65, 1.325], [3.31, 1.325]], doc: 'noeTop', page: '18, 25, 39, 40, 90, 100',
-    cond: ['Ankerstab ø20 (160 kN nach DIN 18216, S. 100); Ebenheit in der Anleitung nicht genannt', 'tie rod ø20 (160 kN to DIN 18216, p. 100); flatness not stated in the instructions'],
+    cond: ['Ankerstab Ø20 (160 kN nach DIN 18216, S. 100); Ebenheit in der Anleitung nicht genannt', 'tie rod Ø20 (160 kN to DIN 18216, p. 100); flatness not stated in the instructions'],
     quote: 'ø20 mm – 88 kN/m² nach DIN 18218; ø20: 160 kN nach DIN 18216',
   },
   // MEVA Mammut XT: 100 kN/m² mit Ankerstäben 160 kN (XT-27), Ebenheit Zeile 7 (XT-28). Masse aus dem
@@ -330,7 +330,7 @@ export function panelStacks(panel) {
 export function stackText(st) {
   const stand = st.parts.filter((_, i) => !st.lying[i]).map((h) => h.toFixed(2));
   const lie = st.parts.filter((_, i) => st.lying[i]).map((h) => h.toFixed(2));
-  return `${stand.join(' + ')} m${lie.length ? ` + ${lie.join(' + ')} m ${L('liegend', 'lying')}` : ''}`;
+  return `${stand.join(' + ')} m${lie.length ? ` + ${lie.join(' + ')} m ${L('liegend', 'horizontal')}` : ''}`;
 }
 
 // Aufbau aus der Eingabe: 'auto' = niedrigstes einzelnes Element, das die Betonierhöhe H erreicht, sonst der
@@ -609,14 +609,14 @@ export const BRACE_FRAMES = {
   'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
   'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
   'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
-  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], panelOnly: true, Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
+  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (panel formwork only)'], panelOnly: true, Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
   // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°. emax: Zeilen der Tabellen
   // für e = 1.35 / 1.25 m (STB-88 … 100); Hmin: die Tabelle des STB 450 beginnt bei 3.70 m (er ist höher als die Schalung)
   'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, pmax: 68.75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', gap: 0.23, emax: [{ H: 2.5, p: 62.5, e: 1.35 }, { H: 2.75, p: 60, e: 1.35 }, { H: 3, p: 40, e: 1.35 }, { H: 3.3, p: 30, e: 1.35 }, { H: 2.75, p: 68.75, e: 1.25 }, { H: 3, p: 50, e: 1.25 }, { H: 3.3, p: 40, e: 1.25 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: 23, drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300, ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
   'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', gap: 0.23, emax: [{ H: 3.25, p: 60, e: 1.35 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: '18, 24', drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300P, ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
   'meva-stb450': { name: 'MEVA STB 450', Hmin: 3.7, Hmax: 5.2, pmax: 75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-98', emax: [{ H: 4.9, p: 75, e: 1.35 }, { H: 5.2, p: 60, e: 1.35 }, { H: 5.2, p: 75, e: 1.25 }], geo: { X: 0.2, doc: 'mevaSTBauv', page: 25, drawn: ['liegender Schalung, X = 20 cm', 'horizontal panels, X = 20 cm'] }, shape: MEVA_450, ref: { p: 60, H: 5.2, e: 1.25, Z: 424.26, V: 287.71, V1: 12.29 } },
   // Hünnebeck: Lastangaben je m Wand (Z gesamt, V1 vorn, V2 hinten), Verankerungsaustritt unter 45°, bis 60 kN/m²
-  'hb-sb325': { name: ['Hünnebeck Stützbock 325', 'Hünnebeck brace frame 325'], Hmax: 3.25, pmax: 60, count: 2, angle: 45, angles: [35, 55], doc: 'hbSB', page: 36, emax: [{ H: 2.5, p: 40, e: 1.87 }, { H: 2.5, p: 50, e: 1.7 }, { H: 2.5, p: 60, e: 1.63 }, { H: 2.75, p: 40, e: 1.63 }, { H: 2.75, p: 50, e: 1.45 }, { H: 2.75, p: 60, e: 1.37 }, { H: 3, p: 40, e: 1.45 }, { H: 3, p: 50, e: 1.27 }, { H: 3, p: 60, e: 1.18 }, { H: 3.25, p: 40, e: 1.24 }, { H: 3.25, p: 50, e: 1.13 }, { H: 3.25, p: 60, e: 1.03 }], geo: { X: 0.1, page: '15, 16', drawn: ['MANTO liegend, X = 10 cm im Bild gemessen, da nicht bemasst', 'MANTO lying, X = 10 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_325, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
+  'hb-sb325': { name: ['Hünnebeck Stützbock 325', 'Hünnebeck brace frame 325'], Hmax: 3.25, pmax: 60, count: 2, angle: 45, angles: [35, 55], doc: 'hbSB', page: 36, emax: [{ H: 2.5, p: 40, e: 1.87 }, { H: 2.5, p: 50, e: 1.7 }, { H: 2.5, p: 60, e: 1.63 }, { H: 2.75, p: 40, e: 1.63 }, { H: 2.75, p: 50, e: 1.45 }, { H: 2.75, p: 60, e: 1.37 }, { H: 3, p: 40, e: 1.45 }, { H: 3, p: 50, e: 1.27 }, { H: 3, p: 60, e: 1.18 }, { H: 3.25, p: 40, e: 1.24 }, { H: 3.25, p: 50, e: 1.13 }, { H: 3.25, p: 60, e: 1.03 }], geo: { X: 0.1, page: '15, 16', drawn: ['MANTO liegend, X = 10 cm im Bild gemessen, da nicht bemasst', 'MANTO horizontal, X = 10 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_325, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
   'hb-sb500': { name: ['Hünnebeck Stützbock 500', 'Hünnebeck brace frame 500'], Hmax: 5.0, pmax: 60, count: 2, angle: 45, angles: [35, 55], doc: 'hbSB', page: 37, emax: [{ H: 3.5, p: 40, e: 2.16 }, { H: 3.5, p: 50, e: 1.88 }, { H: 3.5, p: 60, e: 1.72 }, { H: 4, p: 40, e: 1.8 }, { H: 4, p: 50, e: 1.55 }, { H: 4, p: 60, e: 1.39 }, { H: 4.5, p: 40, e: 1.55 }, { H: 4.5, p: 50, e: 1.31 }, { H: 4.5, p: 60, e: 1.16 }, { H: 5, p: 40, e: 0.97 }, { H: 5, p: 50, e: 0.97 }, { H: 5, p: 60, e: 0.97 }], geo: { X: 0.29, page: '14, 17', drawn: ['Holzträgerschalung H 20, X = 29 cm im Bild gemessen, da nicht bemasst', 'H 20 timber beam formwork, X = 29 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500, ref: { p: 60, H: 5.0, e: 1.0, Z: 322, V: 226, V1: 2 } },
   'hb-sb500u': { name: ['Hünnebeck Stützbock 500 mit SB-Unterteil 200', 'Hünnebeck brace frame 500 with SB base section 200'], Hmax: 6.6, pmax: 60, count: 2, angle: 45, angles: [35, 55], doc: 'hbSB', page: 37, emax: [{ H: 5.5, p: 40, e: 1.74 }, { H: 5.5, p: 50, e: 1.45 }, { H: 5.5, p: 60, e: 1.27 }, { H: 6, p: 40, e: 1.56 }, { H: 6, p: 50, e: 1.3 }, { H: 6, p: 60, e: 1.13 }, { H: 6.6, p: 40, e: 0.97 }, { H: 6.6, p: 50, e: 0.97 }, { H: 6.6, p: 60, e: 0.97 }], geo: { X: 0.23, page: '14, 19', drawn: ['MANTO mit SB-Gurt 240, X = 23 cm im Bild gemessen, da nicht bemasst', 'MANTO with SB waler 240, X = 23 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500U, ref: { p: 40, H: 6.6, e: 1.0, Z: 328, V: 200, V1: 31 } },
   // PERI: Höhen nach der Montageanleitung V2.0 (S. 6), 60 kN/m² nach der Broschüre 09/2018 (S. 5); die
@@ -628,7 +628,7 @@ export const BRACE_FRAMES = {
   'peri-sb-ab': { name: 'PERI SB-A + SB-B', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A', 'B']) },
   'peri-sb-abc': { name: 'PERI SB-A + SB-B + SB-C', Hmax: 6.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A', 'B', 'C']) },
   'peri-sb-a0abc': { name: 'PERI SB-A0 + SB-A + SB-B + SB-C', Hmax: 8.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A0', 'A', 'B', 'C']) },
-  'peri-sb-2': { name: 'PERI SB-2', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: { X: 0.16, page: 24, drawn: ['Rahmenschalung TRIO/MAXIMO/DOMINO, X = 16 cm', 'frame formwork TRIO/MAXIMO/DOMINO, X = 16 cm'] }, shape: PERI_SB2 },
+  'peri-sb-2': { name: 'PERI SB-2', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: { X: 0.16, page: 24, drawn: ['Rahmenschalung TRIO/MAXIMO/DOMINO, X = 16 cm', 'panel formwork TRIO/MAXIMO/DOMINO, X = 16 cm'] }, shape: PERI_SB2 },
 };
 
 // Abstand der beiden Anker je Bock [m]: eine Zahl oder je Stabdurchmesser d (null: keine Angabe)

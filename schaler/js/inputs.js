@@ -108,13 +108,13 @@ export function cardSpecs() {
       fields: [
         sel('buoyancy.medium', L('Medium', 'Medium'), [['concrete', L('Frischbeton', 'Fresh concrete')], ['water', L('Wasser', 'Water')], ['custom', L('eigene Wichte', 'own unit weight')]]),
         num('buoyancy.gamma', L('Wichte des Mediums', 'Unit weight of the medium'), 'γ', 'kN/m³'),
-        num('buoyancy.gammaA', L('Lastfaktor Auftrieb', 'Load factor uplift'), 'γ<sub>A</sub>', ''),
-        num('buoyancy.gammaG', L('Lastfaktor Eigengewicht', 'Load factor self-weight'), 'γ<sub>G</sub>', ''),
+        num('buoyancy.gammaA', L('Lastbeiwert Auftrieb', 'Load factor uplift'), 'γ<sub>A</sub>', ''),
+        num('buoyancy.gammaG', L('Lastbeiwert Eigengewicht', 'Load factor self-weight'), 'γ<sub>G</sub>', ''),
       ],
       extra: 'items',
       after: [
         check('buoyancy.holder.on', L('Halterungen bemessen', 'Design hold-downs')),
-        num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per holder'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
+        num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per hold-down'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
       ],
     },
     // Grabenspriessung (trench-inputs.js)
@@ -238,7 +238,7 @@ export function partSpecs(model) {
     key: 'beam',
     title: L('Träger', 'Beams'),
     main: [
-      sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, L(`${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`, `${nm(b.name)} – perm. M = ${b.M} kNm, perm. V = ${b.Q} kN`)]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], hidden),
+      sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, L(`${nm(b.name)} – zul. M = ${b.M} kNm, zul. V = ${b.Q} kN`, `${nm(b.name)} – perm. M = ${b.M} kNm, perm. V = ${b.Q} kN`)]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], hidden),
       num('members.beam.spacing', L('Abstand', 'Spacing'), 'a<sub>T</sub>', 'm'),
     ],
     extra: [
@@ -277,8 +277,8 @@ export function partSpecs(model) {
     ],
     more: [
       num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (x) => !wDoka(x) }),
-      num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
-      num('members.gammaF', L('Teilsicherheitsbeiwert der Einwirkung', 'Partial factor on the action'), 'γ<sub>F</sub>', '', { show: usesPanel, key: 'waler-gammaF' }),
+      num('members.waler.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
+      num('members.gammaF', L('Lastbeiwert', 'Load factor'), 'γ<sub>F</sub>', '', { show: usesPanel, key: 'waler-gammaF' }),
     ],
   });
   if (hasTies(m)) {
@@ -293,7 +293,7 @@ export function partSpecs(model) {
         sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) }),
         num('system.tie.spacing', L('höchstens', 'at most'), 'a', 'm', { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) && x.system.tie.spacingMode === 'given' }),
       ],
-      extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (x) => x.system.tie.type === 'custom' })],
+      extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (x) => x.system.tie.type === 'custom' })],
     });
   }
   if (isBrace(m)) {
@@ -318,7 +318,7 @@ export function partSpecs(model) {
       main: [
         sel('system.brace.anchor', L('Anker in der Bodenplatte', 'Anchor in the base slab'), [...Object.keys(ANCHOR_BASES).map((id) => [id, baseText(id)]), ['custom', L('eigene Tragkraft je Bock', 'own capacity per frame')]], hidden),
         num('system.brace.count', L('je Bock', 'per frame'), 'n<sub>A</sub>', L('Stück', 'pcs'), { show: (x) => x.system.brace.anchor !== 'custom', int: true }),
-        num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), L('F<sub>zul</sub>', 'F<sub>perm</sub>'), 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
+        num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
       ],
       more: [
         // Anker immer schräg; beim Bock aus dem Katalog Neigung wie beim Hersteller, nur bei Hünnebeck wählbar (35° bis 55°)
@@ -329,8 +329,8 @@ export function partSpecs(model) {
   if (!usesPanel(m)) rows.push({
     key: 'flat',
     title: L('Ebenheit', 'Flatness'),
-    main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), L('s<sub>zul</sub>', 's<sub>perm</sub>'), 'mm')],
-    more: [num('members.gammaF', L('Teilsicherheitsbeiwert der Einwirkung (alle Nachweise)', 'Partial factor on the action (all checks)'), 'γ<sub>F</sub>', '')],
+    main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), L('s<sub>zul</sub>', 's<sub>lim</sub>'), 'mm')],
+    more: [num('members.gammaF', L('Lastbeiwert (alle Nachweise)', 'Load factor (all checks)'), 'γ<sub>F</sub>', '')],
   });
   return rows;
 }
@@ -369,6 +369,6 @@ export function partsHtml(model, raw = {}, open = []) {
       + '</div>';
   }).join('');
   const canPanel = model.pressure.plan.kind !== 'column';
-  const form = canPanel ? partFieldHtml(sel('system.form', L('Schalungsart', 'Formwork type'), [['girder', L('Trägerschalung', 'Girder formwork')], ['panel', L('Rahmenschalung', 'Panel formwork')]], { key: 'form-head' }), model, raw) : '';
+  const form = canPanel ? partFieldHtml(sel('system.form', L('Schalungsart', 'Formwork type'), [['girder', L('Trägerschalung', 'Timber-beam formwork')], ['panel', L('Rahmenschalung', 'Panel formwork')]], { key: 'form-head' }), model, raw) : '';
   return `<div class="sch-parts-head"><h3>${escapeHtml(L('Schalungsteile', 'Formwork parts'))}</h3><span>${escapeHtml(L('entlang des Lastwegs – von der Schalhaut bis zur Verankerung', 'along the load path – from the sheathing to the anchorage'))}</span>${form ? `<div class="sch-parts-form">${form}</div>` : ''}</div>${rows}`;
 }

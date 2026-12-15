@@ -193,13 +193,14 @@ export function validateTrench(t, need) {
   const nonneg = (v) => Number.isFinite(v) && v >= 0;
   const upTo = (v, max) => Number.isFinite(v) && v <= max;
   need(pos(t.h) && upTo(t.h, 30), 'trench.h', 'Grabentiefe über 0 bis 30 m eingeben', 'Enter a trench depth above 0 up to 30 m');
-  if (t.wall !== 'box') need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Überstand über Gelände 0 bis 5 m eingeben', 'Enter a projection above ground from 0 to 5 m');
+  if (t.wall !== 'box') need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Wand über Gelände 0 bis 5 m eingeben', 'Enter the wall above ground from 0 to 5 m');
   // Plausibilitätsgrenzen (keine Normwerte): Breite ab 0.3 m, Wichte bis 60 kN/m³ wie beim Schalungsdruck (fängt
   // z. B. eine Eingabe in kg/m³ ab)
   if (t.layout === 'pit') need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 100), 'trench.width', 'Breite der Baugrube 0.3 bis 100 m eingeben', 'Enter a pit width from 0.3 to 100 m');
   else need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Grabenbreite 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a trench width from 0.3 to 30 m (narrower is not plausible)');
-  need(pos(t.gamma) && upTo(t.gamma, 60), 'trench.gamma', 'Wichte des Bodens in kN/m³ über 0 bis 60 eingeben', 'Enter a soil unit weight in kN/m³ above 0 up to 60');
-  if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel zwischen 0° und 60° eingeben', 'Enter a friction angle between 0° and 60°');
+  // Untergrenze 5 kN/m³ wie beim Schalungsdruck (model.js GAMMA_MIN): fängt t/m³ statt kN/m³ ab (Prüfrunde 14.12.)
+  need(Number.isFinite(t.gamma) && t.gamma >= 5 && upTo(t.gamma, 60), 'trench.gamma', 'Wichte des Bodens in kN/m³ von 5 bis 60 eingeben (Dichte in t/m³ mal 10, z. B. 2.0 t/m³ ≈ 20 kN/m³)', 'Enter a soil unit weight in kN/m³ from 5 to 60 (density in t/m³ times 10, e.g. 2.0 t/m³ ≈ 20 kN/m³)');
+  if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel über 0° und unter 60° eingeben', 'Enter a friction angle above 0° and below 60°');
   else need(Number.isFinite(t.kah) && t.kah > 0 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert zwischen 0 und 1 eingeben', 'Enter an earth pressure coefficient between 0 and 1');
   need(nonneg(t.p), 'trench.p', 'Auflast ≥ 0 eingeben', 'Enter a surcharge ≥ 0');
   if (t.wall === 'box') {
@@ -208,20 +209,20 @@ export function validateTrench(t, need) {
     validateHeave(t, need);
     return;
   }
-  need(t.levels.length >= 1, 'trench.levels', 'Mindestens eine Lage eingeben', 'Enter at least one level');
+  need(t.levels.length >= 1 || t.foot === 'free', 'trench.levels', 'Mindestens eine Lage eingeben', 'Enter at least one level');
   if (t.foot === 'free') need(t.levels.length >= 2, 'trench.levels', 'Fuss frei: mindestens zwei Lagen eingeben (oder den Fuss an der Sohle stützen)', 'Free toe: enter at least two levels (or support the toe at the base)');
   t.levels.forEach((z, i) => {
     const path = `trench.levels.${i}`;
     if (!Number.isFinite(z)) {
-      need(false, path, 'Höhe der Lage eingeben', 'Enter the level depth');
+      need(false, path, 'Tiefe der Lage ab Gelände eingeben', 'Enter the depth of the level below ground');
       return;
     }
     if (Number.isFinite(t.top) && Number.isFinite(t.h)) {
-      need(z >= -t.top - 1e-9, path, t.top > 0 ? `Lage über dem Wandkopf: höchstens ${t.top} m über Gelände (−${t.top} m)` : 'Lage über dem Wandkopf: Tiefe ab Gelände ≥ 0 eingeben', t.top > 0 ? `Level above the top of the wall: at most ${t.top} m above ground (−${t.top} m)` : 'Level above the top of the wall: enter a depth below ground ≥ 0');
+      need(z >= -t.top - 1e-9, path, t.top > 0 ? `Lage über dem Wandkopf: höchstens ${t.top.toFixed(2)} m über Gelände (−${t.top.toFixed(2)} m)` : 'Lage über dem Wandkopf: Tiefe ab Gelände ≥ 0 eingeben', t.top > 0 ? `Level above the top of the wall: at most ${t.top.toFixed(2)} m above ground (−${t.top.toFixed(2)} m)` : 'Level above the top of the wall: enter a depth below ground ≥ 0');
       // Fuss gestützt oder eingespannt: Er ist ein Lager wie eine Lage, also wie zwischen zwei Lagen mindestens 0.1 m
       // Abstand (Prüfrunde 12.12.: bei 1 cm gab das Lagerkräfte über 1000 kN/m mit Zug am Fuss)
       const zMax = (t.h - 0.1).toFixed(2);
-      if (t.foot === 'free') need(z <= t.h + 1e-9, path, `Lage unter der Sohle: höchstens h = ${t.h} m`, `Level below the base: at most h = ${t.h} m`);
+      if (t.foot === 'free') need(z <= t.h + 1e-9, path, `Lage unter der Sohle: höchstens h = ${t.h.toFixed(2)} m tief setzen`, `Level below the base: set it at most h = ${t.h.toFixed(2)} m deep`);
       else need(z <= t.h - 0.1 + 1e-9, path, `Lage an der Sohle oder weniger als 0.1 m darüber: Der Fuss ist dort schon gestützt, das ist nicht plausibel – Lage höchstens ${zMax} m tief setzen oder den Fuss frei wählen`, `Level at the base or less than 0.1 m above it: the toe is already supported there, which is not plausible – set the level at most ${zMax} m deep or choose a free toe`);
     }
     if (t.levels.some((y, j) => j !== i && Number.isFinite(y) && Math.abs(y - z) < 0.1 - 1e-9)) need(false, path, 'Zwei Lagen weniger als 0.1 m auseinander: nicht plausibel – zusammenlegen oder weiter auseinander setzen', 'Two levels less than 0.1 m apart: not plausible – merge them or move them further apart');
@@ -233,10 +234,10 @@ export function validateTrench(t, need) {
   }
   const w = t.waler;
   // ab 0.3 m (Plausibilität wie die Grabenbreite): bei a = 10⁻⁷ m fand beam.js keine Lösung, die Rechnung brach ab
-  need(Number.isFinite(w.a) && w.a >= 0.3 && upTo(w.a, 10), 'trench.waler.a', 'Spriessabstand 0.3 bis 10 m eingeben (enger ist nicht plausibel)', 'Enter a strut spacing from 0.3 to 10 m (closer is not plausible)');
+  need(Number.isFinite(w.a) && w.a >= 0.3 && upTo(w.a, 10), 'trench.waler.a', t.layout === 'pit' ? 'Steifenabstand 0.3 bis 10 m eingeben (enger ist nicht plausibel)' : 'Spriessabstand 0.3 bis 10 m eingeben (enger ist nicht plausibel)', t.layout === 'pit' ? 'Enter a raker spacing from 0.3 to 10 m (closer is not plausible)' : 'Enter a strut spacing from 0.3 to 10 m (closer is not plausible)');
   need(Number.isInteger(w.n) && w.n >= 1 && w.n <= 20, 'trench.waler.n', 'Anzahl Felder 1 bis 20 eingeben', 'Enter 1 to 20 spans');
-  need(nonneg(w.cL) && upTo(w.cL, 5), 'trench.waler.cL', 'Kragarm 0 bis 5 m eingeben', 'Enter a cantilever from 0 to 5 m');
-  need(nonneg(w.cR) && upTo(w.cR, 5), 'trench.waler.cR', 'Kragarm 0 bis 5 m eingeben', 'Enter a cantilever from 0 to 5 m');
+  need(nonneg(w.cL) && upTo(w.cL, 5), 'trench.waler.cL', 'Kragarm links 0 bis 5 m eingeben', 'Enter a left cantilever from 0 to 5 m');
+  need(nonneg(w.cR) && upTo(w.cR, 5), 'trench.waler.cR', 'Kragarm rechts 0 bis 5 m eingeben', 'Enter a right cantilever from 0 to 5 m');
   if (t.wall === 'soldier' && pos(t.post.spacing) && pos(w.a) && nonneg(w.cL) && nonneg(w.cR) && Number.isInteger(w.n)) {
     const posts = (w.cL + w.n * w.a + w.cR) / t.post.spacing;
     need(posts <= 100, 'trench.post.spacing', 'Höchstens 100 Träger an einer Longarine: Trägerabstand grösser oder weniger Felder', 'At most 100 soldier piles on one waler: larger spacing or fewer spans');
@@ -244,7 +245,7 @@ export function validateTrench(t, need) {
   need(!!profileRecord(w.profile), 'trench.waler.profile', 'Profil der Longarine wählen', 'Choose a waler section');
   need(Number.isInteger(w.count) && w.count >= 1 && w.count <= 4, 'trench.waler.count', 'Anzahl Profile 1 bis 4 eingeben', 'Enter 1 to 4 sections');
   const sKind = strutKind(t.strut.family);
-  if (sKind === 'rolled') need(!!profileRecord(t.strut.profile), 'trench.strut.profile', 'Profil des Spriesses wählen', 'Choose a strut section');
+  if (sKind === 'rolled') need(!!profileRecord(t.strut.profile), 'trench.strut.profile', t.layout === 'pit' ? 'Profil der Steife wählen' : 'Profil des Spriesses wählen', t.layout === 'pit' ? 'Choose a raker section' : 'Choose a strut section');
   else if (sKind === 'channel') need(!!channelStrut(t.strut.profile), 'trench.strut.profile', 'Grösse der Kanalstrebe wählen', 'Choose a trench strut size');
   else if (sKind === 'timber') need(!!timberStrut(t.strut.profile), 'trench.strut.profile', 'Holzquerschnitt wählen', 'Choose a timber section');
   else need(!!slabProp(t.strut.profile), 'trench.strut.profile', 'Deckenstütze wählen', 'Choose a slab prop');
@@ -268,9 +269,9 @@ export function validateTrench(t, need) {
     const fx = (v) => v.toFixed(2);
     const fit = channelsFor(Ls);
     const list = fit.map((x) => `${x.name} (${channelRangeText(x)})`).join(', ');
-    const how = t.strut.alpha > 0 ? '(b − 2 · h_Longarine) / cos α' : 'b − 2 · h_Longarine';
-    const howEn = t.strut.alpha > 0 ? '(b − 2 · h_waler) / cos α' : 'b − 2 · h_waler';
-    if (!(Ls > 0)) need(false, 'trench.width', `Kein Platz für den Spriess: Die Longarinen füllen die Grabenbreite (b − 2 · h_Longarine = ${fx(Ls)} m). Breite grösser oder Longarine kleiner wählen`, `No room for the strut: the walers fill the trench width (b − 2 · h_waler = ${fx(Ls)} m). Choose a larger width or a smaller waler`);
+    const how = t.strut.alpha > 0 ? '(b − 2 · h_L) / cos α' : 'b − 2 · h_L';
+    const howEn = how;
+    if (!(Ls > 0)) need(false, 'trench.width', `Kein Platz für den Spriess: Die Longarinen füllen die Grabenbreite (b − 2 · h_L = ${fx(Ls)} m, h_L = Profilhöhe der Longarine). Breite grösser oder Longarine kleiner wählen`, `No room for the strut: the walers fill the trench width (b − 2 · h_L = ${fx(Ls)} m, h_L = depth of the waler section). Choose a larger width or a smaller waler`);
     else if (fit.length) need(channelFits(cs, Ls), 'trench.strut.profile', `Kanalstrebe ${cs.name} passt nicht: L = ${how} = ${fx(Ls)} m liegt ausserhalb ${channelRangeText(cs)}. Passend: ${list}`, `Trench strut ${cs.name} does not fit: L = ${howEn} = ${fx(Ls)} m lies outside ${channelRangeText(cs)}. Fits: ${list}`);
     else need(false, 'trench.strut.profile', `Keine Kanalstrebe passt: L = ${how} = ${fx(Ls)} m, Schake Perfekt gibt es von ${fx(CHANNEL_RANGE[0])} bis ${fx(CHANNEL_RANGE[1])} m. Rohr oder Walzprofil wählen`, `No trench strut fits: L = ${howEn} = ${fx(Ls)} m, Schake Perfekt comes from ${fx(CHANNEL_RANGE[0])} to ${fx(CHANNEL_RANGE[1])} m. Choose a tube or a rolled section`);
   }
@@ -472,7 +473,7 @@ function validateBox(t, need) {
   const nameEn = sys.name[1];
   const fx = (v) => Number(v).toFixed(2);
   if (!(Number.isFinite(t.h) && t.h > 0)) return;
-  need(t.h <= sys.maxDepth + 1e-9, 'trench.h', `${name}: Einbautiefe nach Unterlage höchstens ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m)`, `${nameEn}: installation depth to the documentation at most ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m)`);
+  need(t.h <= sys.maxDepth + 1e-9, 'trench.h', `${name}: Einbautiefe nach Unterlage höchstens ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m): tieferes System wählen oder weniger tief ausheben`, `${nameEn}: maximum installation depth per the documentation ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m): choose a deeper system or excavate less deep`);
   const maxStack = Math.max(...sys.base.map((x) => x.H)) + (sys.top.length ? Math.max(...sys.top) : 0);
   const stack = base.H + t.box.top;
   if (t.h <= sys.maxDepth + 1e-9) {

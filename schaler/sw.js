@@ -13,57 +13,57 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612142014';
+const VERSION = '202612150527';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612142014",
-  "./css/schaler.css?v=202612142014",
-  "./js/app.js?v=202612142014",
-  "./js/beam.js?v=202612142014",
-  "./js/buoyancy.js?v=202612142014",
-  "./js/catalog.js?v=202612142014",
-  "./js/examples.js?v=202612142014",
-  "./js/figure-brace.js?v=202612142014",
-  "./js/figure-kit.js?v=202612142014",
-  "./js/figure-panel.js?v=202612142014",
-  "./js/figure-parts.js?v=202612142014",
-  "./js/figure.js?v=202612142014",
-  "./js/formwork.js?v=202612142014",
-  "./js/i18n.js?v=202612142014",
-  "./js/inputs.js?v=202612142014",
-  "./js/model.js?v=202612142014",
-  "./js/pressure.js?v=202612142014",
-  "./js/result-kit.js?v=202612142014",
-  "./js/results.js?v=202612142014",
-  "./js/shared-lang.js?v=202612142014",
-  "./js/sketch-style.js?v=202612142014",
-  "./js/solution.js?v=202612142014",
-  "./js/trench-boxes.js?v=202612142014",
-  "./js/trench-figure-box.js?v=202612142014",
-  "./js/trench-figure-front.js?v=202612142014",
-  "./js/trench-figure-kit.js?v=202612142014",
-  "./js/trench-figure-pit.js?v=202612142014",
-  "./js/trench-figure.js?v=202612142014",
-  "./js/trench-inputs.js?v=202612142014",
-  "./js/trench-profiles.js?v=202612142014",
-  "./js/trench-solution.js?v=202612142014",
-  "./js/trench-struts.js?v=202612142014",
-  "./js/trench.js?v=202612142014",
-  "./js/wide.js?v=202612142014",
-  "./shared/dimension.js?v=202612142014",
-  "./shared/export-image.js?v=202612142014",
-  "./shared/flash.js?v=202612142014",
-  "./shared/format.js?v=202612142014",
-  "./shared/header.js?v=202612142014",
-  "./shared/i18n-en.js?v=202612142014",
-  "./shared/i18n.js?v=202612142014",
-  "./shared/sources.js?v=202612142014",
-  "./shared/steel-buckling.js?v=202612142014",
-  "./shared/steel-sections.js?v=202612142014",
-  "./shared/step-list.js?v=202612142014",
-  "./shared/steps.js?v=202612142014",
-  "./shared/sw-update.js?v=202612142014",
-  "./shared/ui-prefs.js?v=202612142014",
+  "./shared/app.css?v=202612150527",
+  "./css/schaler.css?v=202612150527",
+  "./js/app.js?v=202612150527",
+  "./js/beam.js?v=202612150527",
+  "./js/buoyancy.js?v=202612150527",
+  "./js/catalog.js?v=202612150527",
+  "./js/examples.js?v=202612150527",
+  "./js/figure-brace.js?v=202612150527",
+  "./js/figure-kit.js?v=202612150527",
+  "./js/figure-panel.js?v=202612150527",
+  "./js/figure-parts.js?v=202612150527",
+  "./js/figure.js?v=202612150527",
+  "./js/formwork.js?v=202612150527",
+  "./js/i18n.js?v=202612150527",
+  "./js/inputs.js?v=202612150527",
+  "./js/model.js?v=202612150527",
+  "./js/pressure.js?v=202612150527",
+  "./js/result-kit.js?v=202612150527",
+  "./js/results.js?v=202612150527",
+  "./js/shared-lang.js?v=202612150527",
+  "./js/sketch-style.js?v=202612150527",
+  "./js/solution.js?v=202612150527",
+  "./js/trench-boxes.js?v=202612150527",
+  "./js/trench-figure-box.js?v=202612150527",
+  "./js/trench-figure-front.js?v=202612150527",
+  "./js/trench-figure-kit.js?v=202612150527",
+  "./js/trench-figure-pit.js?v=202612150527",
+  "./js/trench-figure.js?v=202612150527",
+  "./js/trench-inputs.js?v=202612150527",
+  "./js/trench-profiles.js?v=202612150527",
+  "./js/trench-solution.js?v=202612150527",
+  "./js/trench-struts.js?v=202612150527",
+  "./js/trench.js?v=202612150527",
+  "./js/wide.js?v=202612150527",
+  "./shared/dimension.js?v=202612150527",
+  "./shared/export-image.js?v=202612150527",
+  "./shared/flash.js?v=202612150527",
+  "./shared/format.js?v=202612150527",
+  "./shared/header.js?v=202612150527",
+  "./shared/i18n-en.js?v=202612150527",
+  "./shared/i18n.js?v=202612150527",
+  "./shared/sources.js?v=202612150527",
+  "./shared/steel-buckling.js?v=202612150527",
+  "./shared/steel-sections.js?v=202612150527",
+  "./shared/step-list.js?v=202612150527",
+  "./shared/steps.js?v=202612150527",
+  "./shared/sw-update.js?v=202612150527",
+  "./shared/ui-prefs.js?v=202612150527",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -90,6 +90,8 @@ const PREFIX = 'schaler-';
 const CACHE = `${PREFIX}${VERSION}`;
 // Adresse der App (Ordner des Service Workers), z. B. /schaler/
 const SCOPE = new URL(self.registration.scope).pathname;
+// Zeitgrenze für die Seite aus dem Netz, danach die gespeicherte App (L-1)
+const NAV_TIMEOUT = 3000;
 
 // Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
 const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
@@ -148,16 +150,28 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
     const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
-    event.respondWith(fetch(request)
-      .then((response) => {
-        if (isApp && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
-        }
-        return response;
-      })
-      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
-        .then((hit) => hit || offlinePage(url))));
+    const network = fetch(request).then((response) => {
+      if (isApp && response.ok) {
+        const copy = response.clone();
+        return caches.open(CACHE).then((cache) => cache.put('./', copy)).then(() => response, () => response);
+      }
+      return response;
+    });
+    const stored = () => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null));
+    // Hängt das Netz (Funkloch, Captive Portal: Verbindung ohne Antwort), kommt die App nach NAV_TIMEOUT ms aus dem
+    // Speicher statt erst nach dem Abbruch der Anfrage (gemessen: 15 s und mehr weisse Seite; Prüfrunde 14.12., L-1,
+    // wie Fachwerker LE-9). Eine spätere Antwort aus dem Netz wird trotzdem gespeichert (waitUntil).
+    event.respondWith(new Promise((resolve) => {
+      let done = false;
+      const finish = (response) => {
+        if (done || !response) return;
+        done = true;
+        resolve(response);
+      };
+      network.then(finish, () => stored().then((hit) => finish(hit || offlinePage(url))));
+      if (isApp) setTimeout(() => { if (!done) stored().then(finish); }, NAV_TIMEOUT);
+    }));
+    event.waitUntil(network.catch(() => null));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)

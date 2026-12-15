@@ -8,6 +8,9 @@
 // Gleicher Massstab in beiden Richtungen. Ist die Longarine sehr lang, wird nur ihr Anfang gezeigt (Bruchlinie).
 // Die Lage der Rühlwandträger zur Longarine ist die massgebende der Rechnung (r.waler.posts).
 import { L } from './i18n.js';
+
+// Holzquerschnitt auf Englisch (wie im Lösungsweg)
+const timberEn = (n) => n.replace('Rundholz', 'Round timber').replace('Kantholz', 'Squared timber');
 import { trenchKit, memberGeo, soilKindOf, textWidth, clamp, memberScale, r1, f } from './trench-figure-kit.js';
 
 export function trenchFrontFigure(model, r) {
@@ -177,12 +180,14 @@ export function trenchFrontFigure(model, r) {
   const walerName = `${count > 1 ? `${count} × ` : ''}${t.waler.profile}`;
   const lines = [
     `${r.soldier ? L('Rühlwandträger', 'Soldier piles') : L('Wand', 'Wall')} ${r.wall.name}${r.soldier ? `, b_T = ${f(t.post.spacing)} m, ${L('Holzbohlen', 'timber lagging')}` : ''}`,
-    `${L('Longarine', 'Waler')} ${walerName}, L = ${f(wl.L)} m (${t.waler.n} ${t.waler.n === 1 ? L('Feld', 'span') : L('Felder', 'spans')} à ${f(t.waler.a)} m) · ${L('Spriess', 'Strut')} ${t.strut.profile}${t.strut.alpha > 0 ? `, α = ${f(t.strut.alpha, 1)}°` : ''}`,
+    `${L('Longarine', 'Waler')} ${walerName}, L = ${f(wl.L)} m (${t.waler.n} ${t.waler.n === 1 ? L('Feld', 'span') : L('Felder', 'spans')} ${L('à', 'of')} ${f(t.waler.a)} m) · ${r.pit ? L('Steife', 'Raker') : L('Spriess', 'Strut')} ${L(t.strut.profile, timberEn(t.strut.profile))}${t.strut.alpha > 0 ? `, α = ${f(t.strut.alpha, 1)}°` : ''}`,
   ];
   if (cut) lines.push(L(`dargestellt sind die ersten ${f(xMax)} m der Longarine`, `shown: the first ${f(xMax)} m of the waler`));
   lines.forEach((text, i) => { over += K.txt(xA, yEnd + 22 + i * 14, text, { ...T.muted, size: 10.5 }); });
   const W = Math.max(xB + 78, xA + Math.max(...lines.map((x) => textWidth(x, 10.5))) + 12);
   const H = yEnd + 22 + (lines.length - 1) * 14 + 12;
-  const aria = L('Ansicht der Grabenwand mit Grundriss: Verbau, Longarinen je Lage, Spriesse, Gelände, Sohle und Masse', 'Elevation of the trench wall with plan: sheeting, walers per level, struts, ground, base and dimensions');
+  const aria = r.pit
+    ? L('Ansicht der Baugrubenwand mit Grundriss: Verbau, Longarinen je Lage, Steifen, Gelände, Sohle und Masse', 'Elevation of the pit wall with plan: sheeting, walers per level, rakers, ground, base and dimensions')
+    : L('Ansicht der Grabenwand mit Grundriss: Verbau, Longarinen je Lage, Spriesse, Gelände, Sohle und Masse', 'Elevation of the trench wall with plan: sheeting, walers per level, struts, ground, base and dimensions');
   return `${K.svg('sk-beamfig sk-elev', W, H, aria, s + over)}`;
 }

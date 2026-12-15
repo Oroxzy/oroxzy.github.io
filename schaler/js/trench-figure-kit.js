@@ -206,7 +206,7 @@ export function trenchKit(id) {
   const force = (kind, points, cls, angle = 0) => `<polygon class="sk-paper" points="${points.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}" fill="${pal.paper}"/>` + S.force(kind, { points }, { cls, angle });
 
   // ---------- Masse ----------
-  const dimText = (x, y, text, rot = false) => `<text class="dim-text" x="${r1(x)}" y="${r1(y)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}"${rot ? ` transform="rotate(-90 ${r1(x)} ${r1(y)})"` : ''}>${escapeHtml(text)}</text>`;
+  const dimText = (x, y, text, rot = false) => `<text class="dim-text" x="${r1(x)}" y="${r1(y)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}"${rot ? ` transform="rotate(-90 ${r1(x)} ${r1(y)})"` : ''}>${escapeHtml(text).replace(/([A-Za-zσγ])_([A-Za-z0-9]+)/g, (m, a, b) => `${ital(a)}<tspan dy="3" font-size="0.75em">${b}</tspan><tspan dy="-3">​</tspan>`)}</text>`;
   // senkrechte Masskette an x über die Stellen ys (px), Texte je Abschnitt; xFrom: Hilfslinien von dort
   function vChain(x, ys, texts, xFrom = null) {
     let s = dimLine(x, ys[0] - DIM_STYLE.lineOver, x, ys[ys.length - 1] + DIM_STYLE.lineOver);

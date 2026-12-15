@@ -151,10 +151,10 @@ export function computeFormwork(model) {
     if (pr.k1.how === 'below') out.warnings.push({ key: 'tEBelow', tE: pr.k1.tE });
     if (pr.k1.how === 'above') out.warnings.push({ key: 'tEAbove', tE: pr.k1.tE });
     if (pr.hE < H - 1e-9) out.warnings.push({ key: 'wander', hE: pr.hE });
-    if (pr.temp && pr.temp.capped) out.warnings.push({ key: 'tempCap' });
+    if (pr.temp && pr.temp.capped) out.warnings.push({ key: 'tempCap', dT: pr.temp.dT });
   }
   if (p.method === 'es' && (pr.k.how === 'below' || pr.k.how === 'above')) out.warnings.push({ key: 'esTemp', temp: p.es.temp });
-  if (pr.capped) out.warnings.push({ key: 'capped' });
+  if (pr.capped) out.warnings.push({ key: 'capped', raw: pr.raw, hydro: pr.hydro });
 
   // Durchlaufträger je m Wandlänge: Last = Druckbild, Stützen = Gurte (eingegeben oder automatisch gelegt)
   const sys = model.system;
@@ -212,6 +212,13 @@ export function computeFormwork(model) {
     out.brace = braceDesign(out.reactions, brace);
     if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e, 2);
+    // Grenzen des Herstellers als Nachweis, nicht nur als Hinweis (Prüfrunde 14.12.): Frischbetondruck bis p_max,
+    // vorgegebener Bockabstand bis zur grössten Einflussbreite der Belastungstabelle
+    const fd = out.brace.frame;
+    const lim = [];
+    if (fd && fd.pmax) lim.push({ kind: 'p', eta: out.pressure.sigma / fd.pmax, value: out.pressure.sigma, max: fd.pmax });
+    if (out.brace.emax && out.brace.mode === 'given') lim.push({ kind: 'e', eta: out.brace.e / out.brace.emax, value: out.brace.e, max: out.brace.emax });
+    out.brace.limit = lim.length ? { parts: lim, eta: Math.max(...lim.map((x) => x.eta)) } : null;
   }
   // Ansicht: Träger im Abstand a_T bzw. Elementstösse der Rahmenschalung (Standardbreite, Rest am Ende)
   if (out.panel) {
@@ -242,6 +249,7 @@ export function computeFormwork(model) {
 // ändern (Prüfrunde 12.12.: a = 1.45 m gab 101 %, a = 1.50 m 92 %). Die Ebenheit zählt nur, wenn Schalhaut und
 // Träger allein noch unter s_zul bleiben (sonst hilft kein kleinerer Abstand). Unter WALER_A_MIN wird nicht gesucht.
 export const WALER_A_MIN = 0.3;
+const A_SEARCH_MAX = 30; // m
 function spacingByWaler(out, model, rowOf) {
   const sys = model.system;
   const m = model.members;
@@ -267,8 +275,10 @@ function spacingByWaler(out, model, rowOf) {
   if (!s0.by.length) return;
   let above = s0;
   let a = null;
-  for (let k = 1; a0 - 0.05 * k >= WALER_A_MIN - 1e-9; k++) {
-    const ak = round6(a0 - 0.05 * k);
+  // Suche höchstens ab A_SEARCH_MAX: bei sehr grosser Ankertragkraft (a0 = F/R) sonst zehntausende Schritte (RA-1)
+  const aTop = Math.min(a0, A_SEARCH_MAX);
+  for (let k = aTop < a0 ? 0 : 1; aTop - 0.05 * k >= WALER_A_MIN - 1e-9; k++) {
+    const ak = round6(aTop - 0.05 * k);
     const sk = state(trial(ak));
     if (!sk.by.length) {
       a = ak;
@@ -452,7 +462,7 @@ export function braceDesign(reactions, brace) {
   const phi = Number.isFinite(brace.anchorAngle) ? brace.anchorAngle : 45;
   const rad = (x) => (x * Math.PI) / 180;
   const alphaF = (Math.atan2(Z, H) * 180) / Math.PI; // Kraftwinkel der Fussresultierenden
-  const anchor = { inclined: true, phi, alphaF }; // inclined: die Skizze fragt es noch ab
+  const anchor = { phi, alphaF };
   if (alphaF <= phi + 1e-9) {
     anchor.FA = H / Math.cos(rad(phi));
     anchor.flat = true;

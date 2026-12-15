@@ -14,15 +14,16 @@
 // nicht, sondern meldet „nicht zugelassen“ mit der Fundstelle – damit sichtbar ist, warum eine Deckenstütze kein
 // Spriess ist (Recherche 14.12.2026: Doka, PERI und Hünnebeck verbieten den waagrechten Einsatz ausdrücklich).
 
+// Name und Stand: Zeichenkette oder [deutsch, englisch]; stand null, wenn das Datum schon im Namen steht (DIN 4124:1981-08)
 export const STRUT_DOCS = {
   schake: { name: 'Schake GmbH, Kanalstreben „Perfekt“ Ø32, Ø48 und Ø60 – Aufbau- und Verwendungsanleitung (DIN 4124, Prüfzeichen TBG-4P)', stand: '13.05.2020', url: 'https://www.bobbie.de/media/uattachments/260/SCHA20211/SCHAaufbauanleitung_kanalstreben.pdf' },
-  din4124: { name: 'DIN 4124:1981-08 Baugruben und Gräben, Abschnitt 9.4.4 (zurückgezogen, frei lesbar bei umwelt-online)', stand: '1981', url: 'https://umwelt-online.de/recht/bau/din/4124b.htm' },
+  din4124: { name: ['DIN 4124:1981-08 Baugruben und Gräben, Abschnitt 9.4.4 (zurückgezogen, frei lesbar bei umwelt-online)', 'DIN 4124:1981-08 Baugruben und Gräben, section 9.4.4 (withdrawn, freely readable at umwelt-online)'], stand: null, url: 'https://umwelt-online.de/recht/bau/din/4124b.htm' },
   dokaZ: { name: 'DIBt, allgemeine bauaufsichtliche Zulassung Z-8.311-905, Doka-Deckenstützen Eurex 20 top und Eurex 30 top', stand: '2023', url: 'https://www.dibt.de/pdf_storage/2023/Z-8.311-905(1.8.311-48!22).pdf' },
   dokaAI: { name: 'Doka, Anwenderinformation Doka-Deckenstütze Eurex 20 top 700 (999800801)', stand: '09/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999800801_2025_09_online.pdf' },
-  peri: { name: 'PERI, PEP Ergo, PEP 10/20/30 Slab Props – Instructions for Assembly and Use', stand: 'abgerufen 12/2026', url: 'https://peri.pt/dam/jcr:1c2c9f78-d5b7-3aac-982c-d2c0702a1bae/pep-ergo-pep-10-pep-20-pep-30-slab-props-instructions-for-assembly-and-use.pdf' },
-  din4124a: { name: 'DIN 4124:1981-08 Baugruben und Gräben, Tabelle 3 (Normverbau; zurückgezogen, frei lesbar bei umwelt-online)', stand: '1981', url: 'https://umwelt-online.de/recht/bau/din/4124a.htm' },
-  kit: { name: 'H. J. Blaß, C. Sandhaas: Ingenieurholzbau – Grundlagen der Bemessung, KIT Scientific Publishing, ISBN 978-3-7315-0512-9', stand: '2016, frei', url: 'https://publikationen.bibliothek.kit.edu/1000054023/3862874' },
-  staad: { name: 'Bentley, STAAD.Pro Help, EC5 Timber Design – D5.C.2.9 Stability check', stand: 'v21, abgerufen 12/2026', url: 'https://docs.bentley.com/LiveContent/web/STAAD.Pro%20Help-v21/en/GUID-CDCFB52D-87C5-483B-AC6E-4A884F859BD7.html' },
+  peri: { name: 'PERI, PEP Ergo, PEP 10/20/30 Slab Props – Instructions for Assembly and Use', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://peri.pt/dam/jcr:1c2c9f78-d5b7-3aac-982c-d2c0702a1bae/pep-ergo-pep-10-pep-20-pep-30-slab-props-instructions-for-assembly-and-use.pdf' },
+  din4124a: { name: ['DIN 4124:1981-08 Baugruben und Gräben, Tabelle 3 (Normverbau; zurückgezogen, frei lesbar bei umwelt-online)', 'DIN 4124:1981-08 Baugruben und Gräben, table 3 (standard shoring; withdrawn, freely readable at umwelt-online)'], stand: null, url: 'https://umwelt-online.de/recht/bau/din/4124a.htm' },
+  kit: { name: 'H. J. Blaß, C. Sandhaas: Ingenieurholzbau – Grundlagen der Bemessung, KIT Scientific Publishing, ISBN 978-3-7315-0512-9', stand: ['2016, frei zugänglich', '2016, open access'], url: 'https://publikationen.bibliothek.kit.edu/1000054023/3862874' },
+  staad: { name: 'Bentley, STAAD.Pro Help, EC5 Timber Design – D5.C.2.9 Stability check', stand: ['v21, abgerufen 12/2026', 'v21, retrieved 12/2026'], url: 'https://docs.bentley.com/LiveContent/web/STAAD.Pro%20Help-v21/en/GUID-CDCFB52D-87C5-483B-AC6E-4A884F859BD7.html' },
   huennebeckZ: { name: 'DIBt, allgemeine bauaufsichtliche Zulassung Z-8.311-1007, Hünnebeck Baustützen EUROPLUS new', stand: '2024', url: 'https://www.dibt.de/pdf_storage/2024/Z-8.311-1007(1.8.311-9!22).pdf' },
 };
 

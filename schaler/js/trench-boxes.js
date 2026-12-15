@@ -16,16 +16,17 @@
 // Plattenhöhen 2.40/2.60 (die Rohrdurchlasshöhe 0.94 m gilt laut Fussnote nur für 1.60/2.00), BPG Vierkantstrebe
 // (Option; die App nimmt je System einen Strebensatz), mehr als eine Aufsatzplatte.
 
+// Name und Stand: Zeichenkette oder [deutsch, englisch] (Zusätze der App übersetzt, Dokumenttitel bleiben)
 export const BOX_DOCS = {
-  sbh100: { name: 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtverbau 100er Serie (über Robert Aebi AG)', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5794/robert-aebi_sbh_de_100.pdf' },
-  sbh300: { name: 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtbox 300er Serie (über Robert Aebi AG)', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5795/robert-aebi_sbh_de_300.pdf' },
-  sbh600: { name: 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085 (über Robert Aebi AG)', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5797/robert-aebi_sbh_de_600.pdf' },
-  gigant: { name: 'Friedr. Ischebeck GmbH, Alu-Leichtverbau GIGANT (über Robert Aebi AG)', stand: 'ohne Datum, abgerufen 12/2026', url: 'https://www.robert-aebi.ch/site/assets/files/5804/robert-aebi_ischebeck_alu-leichtverbau_de.pdf' },
-  bpg100: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 100', stand: 'abgerufen 12/2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/07_de_compressed.pdf' },
-  bpg300: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 300', stand: 'abgerufen 12/2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Leichtbox-Typ-300-de.pdf' },
-  bpg600: { name: 'Bau Power Group AG, Datenblatt Standardbox Typ 600', stand: 'abgerufen 12/2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Standardbox-Typ-600-de.pdf' },
-  bpgAlu: { name: 'Bau Power Group AG, Datenblatt Alu-Leichtverbau (Ischebeck GIGANT)', stand: 'abgerufen 12/2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Alu-Leichtverbau-de.pdf' },
-  bpgList: { name: 'Bau Power Group AG, Grabenverbau (Produktübersicht mit maximaler Grabentiefe)', stand: 'abgerufen 12/2026', url: 'https://www.baupowergroup.ch/products/tiefbautechnik/grabenverbau/' },
+  sbh100: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtverbau 100er Serie (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtverbau 100er Serie (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5794/robert-aebi_sbh_de_100.pdf' },
+  sbh300: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtbox 300er Serie (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtbox 300er Serie (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5795/robert-aebi_sbh_de_300.pdf' },
+  sbh600: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085 (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085 (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5797/robert-aebi_sbh_de_600.pdf' },
+  gigant: { name: ['Friedr. Ischebeck GmbH, Alu-Leichtverbau GIGANT (über Robert Aebi AG)', 'Friedr. Ischebeck GmbH, Alu-Leichtverbau GIGANT (via Robert Aebi AG)'], stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.robert-aebi.ch/site/assets/files/5804/robert-aebi_ischebeck_alu-leichtverbau_de.pdf' },
+  bpg100: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 100', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/07_de_compressed.pdf' },
+  bpg300: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 300', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Leichtbox-Typ-300-de.pdf' },
+  bpg600: { name: 'Bau Power Group AG, Datenblatt Standardbox Typ 600', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Standardbox-Typ-600-de.pdf' },
+  bpgAlu: { name: 'Bau Power Group AG, Datenblatt Alu-Leichtverbau (Ischebeck GIGANT)', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Alu-Leichtverbau-de.pdf' },
+  bpgList: { name: ['Bau Power Group AG, Grabenverbau (Produktübersicht mit maximaler Grabentiefe)', 'Bau Power Group AG, Grabenverbau (product overview with maximum trench depth)'], stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/products/tiefbautechnik/grabenverbau/' },
 };
 
 // Streben und Spindeln je Längenbereich b_c (lichte Breite zwischen den Platten = Arbeitsbreite) mit zulässiger Kraft:

@@ -314,7 +314,7 @@ export function trenchSectionFigure(model, r) {
     const sk = r.strut.kind;
     const sLong = sk === 'timber' ? L(`Holzspriess ${t.strut.profile} cm · C24`, `Timber strut ${t.strut.profile.replace('Rundholz', 'round').replace('Kantholz', 'square')} cm · C24`) : sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
       : sk === 'prop' ? L(`${t.strut.profile}: nicht zugelassen`, `${t.strut.profile}: not permitted`)
-      : L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`);
+      : r.pit ? L(`Steife ${t.strut.profile}`, `Raker ${t.strut.profile}`) : L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`);
     const sTxt = fit(sLong, sk === 'prop' ? L('nicht zugelassen', 'not permitted') : t.strut.profile);
     const sStyle = sk === 'prop' ? { ...T.react, anchor: 'middle', size: 10 } : { ...T.muted, anchor: 'middle', size: 10 };
     const wTxt = fit(L(`Longarine ${walerName}`, `Waler ${walerName}`), walerName);
@@ -342,7 +342,7 @@ export function trenchSectionFigure(model, r) {
 }
 
 // Zahlenschild an einer Kurve, nur wenn der Platz frei ist
-const numberPut = (K, placed) => (x, y, v, style, anchor = 'start', d = 2) => K.labelFree(placed, x, y, f(v, d), { ...style, anchor, size: 10 });
+const numberPut = (K, placed) => (x, y, v, style, anchor = 'start', d = 2) => K.labelFree(placed, x, y, f(v, d).replace('-', '−'), { ...style, anchor, size: 10 }); // echtes Minus
 
 // ---------- Wand: Querkraft und Moment ----------
 export function trenchWallFigure(model, r) {
@@ -465,8 +465,8 @@ export function trenchWalerFigure(model, r) {
   const sg = r.strut.gov;
   const otherOffset = r.soldier && Math.abs(wl.offsetR - wl.offsetM) > 1e-9;
   const govText = otherOffset || sg !== g
-    ? L(`Spriesskraft massgebend${sg !== g ? ` in Lage ${sg.name}` : ''}${otherOffset ? ` mit erstem Träger bei δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`,
-      `Governing strut force${sg !== g ? ` at level ${sg.name}` : ''}${otherOffset ? ` with the first pile at δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`)
+    ? L(`${r.pit ? 'Steifenkraft' : 'Spriesskraft'} massgebend${sg !== g ? ` in Lage ${sg.name}` : ''}${otherOffset ? ` mit erstem Träger bei δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`,
+      `Governing ${r.pit ? 'raker' : 'strut'} force${sg !== g ? ` at level ${sg.name}` : ''}${otherOffset ? ` with the first pile at δ = ${f(wl.offsetR)} m` : ''}: R_max = ${f(sg.waler.Rmax, 1)} kN (S${sg.waler.RmaxIdx + 1})`)
     : '';
   if (govText) over += K.label(x0, yR + 22, govText, { ...T.react, size: 10.5 });
   // Masskette
@@ -506,6 +506,6 @@ export function trenchWalerFigure(model, r) {
     }
   }
   const H = panels[1].yc + HALF + 24;
-  const aria = L(`Longarine der Lage ${g.name} im Grundriss: Last, Spriesse, Querkraft und Moment`, `Waler of level ${g.name} in plan: load, struts, shear and moment`);
+  const aria = L(`Longarine der Lage ${g.name} im Grundriss: Last, ${r.pit ? 'Steifen' : 'Spriesse'}, Querkraft und Moment`, `Waler of level ${g.name} in plan: load, ${r.pit ? 'rakers' : 'struts'}, shear and moment`);
   return `${K.svg('sk-beamfig', W, H, aria, s + over)}`;
 }
