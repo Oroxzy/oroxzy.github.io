@@ -654,6 +654,54 @@ async function appFrame({ width = 375, height = 900, prefs = {} } = {}) {
   return { frame, win, doc, frames };
 }
 
+// Komma mit drei Ziffern in der ganzen App, nur im Browser (RE-5): Auf Deutsch getippt ist „1,500“ 1.5 kN und bleibt
+// es nach dem Wechsel auf Englisch (Neuladen aus dem Speicher); auf Englisch getippt ist es 1500 kN und bleibt es nach
+// dem Wechsel zurück. Gespeichert (und damit auch im Link und in der Datei) steht die Zahl, nicht der Text; die Skizze
+// zeigt den gelesenen Wert. Jeder Rahmen ist ein Neustart mit dem Speicher des vorigen.
+export async function commaInputChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const KEY = 'staticulator-web-model-v1'; // STORAGE_KEY in js/app.js
+  const FIELD = '#loadTable input[data-field="value"]';
+  // App in einer Sprache mit dem Stand stored öffnen; typed eintippen (null: nur öffnen). Liefert Feldtext beim Start,
+  // gespeicherten Wert der ersten Last, Beschriftung in der Skizze und den neuen Stand
+  const visit = async (lang, stored, typed) => {
+    const app = await appFrame({ width: 1280, prefs: { 'baustatik-web-lang': lang, ...(stored ? { [KEY]: stored } : {}) } });
+    try {
+      const { win, doc, frames } = app;
+      const valueOf = () => { const raw = win.localStorage.getItem(KEY); return raw ? JSON.parse(raw).model.loads[0].value : undefined; };
+      const opened = doc.querySelector(FIELD).value;
+      const before = valueOf();
+      if (typed !== null) {
+        const field = doc.querySelector(FIELD);
+        field.focus();
+        field.value = typed;
+        field.dispatchEvent(new win.Event('input', { bubbles: true }));
+        field.dispatchEvent(new win.Event('change', { bubbles: true }));
+        field.blur();
+      }
+      // bis die App gespeichert hat (nach dem Tippen: den neuen Wert), höchstens rund 2 s
+      for (let i = 0; i < 60 && (valueOf() === undefined || (typed !== null && valueOf() === before)); i++) await frames(2);
+      return { opened, value: valueOf(), figure: doc.getElementById('figure').textContent, stored: win.localStorage.getItem(KEY) };
+    } finally {
+      app.frame.remove();
+    }
+  };
+  try {
+    const de = await visit('de', null, '1,500');
+    const en = await visit('en', de.stored, null);
+    add(de.value === 1.5 && de.figure.includes('1.50 kN') && en.value === 1.5 && en.opened === '1.5' && en.figure.includes('1.50 kN'),
+      `Deutsch „1,500“ → ${de.value} kN; nach dem Wechsel auf Englisch ${en.value} kN, im Feld „${en.opened}“`);
+    const typed = await visit('en', de.stored, '1,500');
+    const back = await visit('de', typed.stored, null);
+    add(typed.value === 1500 && typed.figure.includes('1500.00 kN') && back.value === 1500 && back.opened === '1500',
+      `Englisch „1,500“ → ${typed.value} kN, in der Skizze ${typed.figure.includes('1500.00 kN') ? '„1500.00 kN“' : 'nicht zu sehen'}; nach dem Wechsel auf Deutsch ${back.value} kN, im Feld „${back.opened}“`);
+  } catch (error) {
+    add(false, `App im Rahmen: ${error && error.message ? error.message : error}`);
+  }
+  return checks;
+}
+
 // Hebelarm der gewählten Last am Handy, nur im Browser (Abnahme AZ-2): Die Plaketten „a = …“, „M = …“ und
 // „Hebelarm 0: …“ decken keine Masszahl und keine voll sichtbare Beschriftung zu (bei 375 px stand „M = 50.00 · 2.50
 // = 125.00 kNm“ auf dem blauen Mass „2.50“, „Hebelarm 0“ auf „F4 = 20.00 kN“). Die App läuft dazu in einem Rahmen

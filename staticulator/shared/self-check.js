@@ -9,8 +9,8 @@
 // Gruppentitel und flipText gehen durch t() aus shared/i18n.js: Ein Text ohne Eintrag im gemeinsamen Wörterbuch bleibt,
 // wie er ist. Apps mit eigener Übersetzung (Fachwerker „Stabkräfte (Zug +, Druck −)“, TrigoBro „Seiten“) geben ihre
 // Titel darum schon übersetzt hinein.
-import { readNumber, numberIssue, fixed, label, escapeHtml } from './format.js';
-import { t, t_, tr } from './i18n.js';
+import { readNumber, numberIssue, neutralNumber, fixed, label, escapeHtml } from './format.js';
+import { t, t_, tr, lang } from './i18n.js';
 
 export const SELF_CHECK_GROUPS = [
   { id: 'support', title: t_('Lagerkräfte') },
@@ -34,6 +34,23 @@ export function judgeValue(entered, value, decimals = 2) {
 // Zahl mit Einheit als Text: „86.40 kN“, Grad ohne Abstand („76.102°“ wie sonst überall), ohne Einheit nur die Zahl
 export const withUnit = (number, unit) => (!unit ? number : unit === '°' ? `${number}°` : `${number} ${unit}`);
 
+// Die App hebt den getippten Text der Felder auf (values) und lässt ihn nach einem Sprachwechsel ohne Neuladen neu
+// lesen. Auf Deutsch ist „1,500“ 1.5, auf Englisch 1500 (shared/format.js, RE-5): Damit die Eingabe ihren Wert
+// behält, schreibt der erste Aufruf nach dem Wechsel den Text um („1.500“ bzw. „1500“, sichtbar im Feld).
+// Winkel mit eigenem Zahlenleser (Ziel mit angleUnit, TrigoBro) bleiben, wie sie sind: Dort ist das Komma in beiden
+// Sprachen das Dezimalzeichen („36,870“ = 36.87°). evaluateEntries und selfCheckFieldsHtml rufen das selbst auf; eine
+// App mit eigenen Feldern ruft es am Anfang ihres Neuzeichnens auf.
+const entryState = new WeakMap(); // values der App → { typedIn: Sprache ihrer Texte, angles: Schlüssel dieser Winkel }
+export function keepEntries(values, targets = []) {
+  const now = lang();
+  const state = entryState.get(values) || { typedIn: now, angles: new Set() };
+  entryState.set(values, state);
+  for (const item of targets) if (item.angleUnit) state.angles.add(String(item.key));
+  if (state.typedIn === now) return;
+  for (const key of Object.keys(values)) if (!state.angles.has(key)) values[key] = neutralNumber(values[key], state.typedIn);
+  state.typedIn = now;
+}
+
 // Alle Felder bewerten. Die Einheit des Felds darf im Feld stehen („86.4 kN“); eine fremde Einheit oder Text ist
 // ungültig und wird mit Grund gemeldet („Einheit passt nicht: erwartet kN“). Liefert je Feld { state, text, solution }
 // (text und solution als Text, nicht HTML) und die Zählung: filled (gültig ausgefüllt), right (davon richtig),
@@ -43,6 +60,7 @@ export const withUnit = (number, unit) => (!unit ? number : unit === '°' ? `${n
 // die Zahl in der Einheit des Ziels, NaN (ungültig) oder null (leer) – und issueText(raw, item), den Grund bei
 // ungültiger Eingabe. Ohne sie gilt shared/format.js (readNumber, numberIssue) mit der Einheit des Ziels.
 export function evaluateEntries(targets, values, { decimals = 2, checked = false, shown = false, flipText = null, read = null, issueText = null } = {}) {
+  keepEntries(values, targets);
   const d = Math.max(2, decimals);
   const readValue = read || ((raw, item) => readNumber(raw, item.unit).value);
   const issue = issueText || ((raw, item) => numberIssue(raw, item.unit));
@@ -102,6 +120,7 @@ export function summaryText(filled, right, invalid = 0) {
 // Felder als HTML: je Gruppe eine Zwischenüberschrift, je Ziel „A_z = [   ] kN“ und darunter die Rückmeldung.
 // Die Rückmeldung ist mit dem Feld verbunden (aria-describedby), damit Bildschirmleser sie beim Feld vorlesen.
 export function selfCheckFieldsHtml(targets, values, groups = SELF_CHECK_GROUPS, idPrefix = 'sc') {
+  keepEntries(values, targets);
   const row = (item) => {
     const id = `${idPrefix}-${String(item.key).replace(/[^\w-]/g, '_')}`;
     return `<label class="self-check-row"><span class="self-check-name">${item.label} =</span>`

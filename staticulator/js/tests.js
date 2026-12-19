@@ -6,7 +6,7 @@ import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection, shearDerivation, momentDerivation } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
-import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks, peekStyleChecks, figureLabelChecks, figureSpeedChecks, leverBadgeChecks, deflectionHeadChecks, deflectionHeadBoxChecks, cantileverSideChecks, cantileverSideBoxChecks, highlightContrastChecks, diagramSpeedChecks, texCacheChecks, supportNameChecks, tableFitChecks, beaconChecks, tipZoomChecks, peekPlaceChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks, peekStyleChecks, figureLabelChecks, figureSpeedChecks, leverBadgeChecks, deflectionHeadChecks, deflectionHeadBoxChecks, cantileverSideChecks, cantileverSideBoxChecks, highlightContrastChecks, diagramSpeedChecks, texCacheChecks, supportNameChecks, tableFitChecks, beaconChecks, tipZoomChecks, peekPlaceChecks, commaInputChecks } from './tests-ui.js';
 import { renderSolution } from './solution.js';
 import { segmentOutside } from './figure.js';
 import { termTipChecks, freeTopChecks } from '../shared/tests-term-tips.js';
@@ -349,6 +349,7 @@ export async function renderTests(target) {
   results.push({ example: { title: 'Biegelinie am Handy: Untertitel ganz im Bild, gemessen (nur im Browser)', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-3)' }, checks: deflectionHeadBoxChecks() });
   results.push({ example: { title: 'Biegelinie mit zwei Kragarmen am Handy: Wert auf seiner Seite, gemessen (nur im Browser)', source: 'shared/diagrams.js renderDeflection (Abnahme AZ-4)' }, checks: cantileverSideBoxChecks() });
   results.push({ example: { title: 'Markierung „Leuchten“ und „Farbe“: Schrift der Auswahl mindestens 4.5 : 1, hell und dunkel (nur im Browser)', source: 'shared/app.css (Abnahme AZ-5)' }, checks: await highlightContrastChecks() });
+  results.push({ example: { title: 'Komma mit drei Ziffern („1,500“): Eingabe, Speicher und Sprachwechsel (nur im Browser)', source: 'shared/format.js, js/app.js (RE-5)' }, checks: await commaInputChecks() });
   results.push({ example: { title: 'Hebelarm der gewählten Last am Handy: Plaketten frei von Massen und Beschriftungen (nur im Browser)', source: 'js/app.js drawLever (Abnahme AZ-2)' }, checks: await leverBadgeChecks() });
   results.push({ example: { title: 'Breitbild: Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (nur im Browser)', source: 'css/staticulator.css .wide-figures, shared/app.css .inputs' }, checks: await wideHeightChecks() });
   let passed = 0;

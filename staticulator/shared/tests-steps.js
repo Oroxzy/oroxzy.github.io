@@ -3,8 +3,8 @@
 import { texParts, texPieces, proofTex, ratioText, step, relation, given, listText, subReq, subLim, sumRelation, roundingNote, roundingNoteHtml, approxMark, approxRewind, ROUNDING_NOTE, breakBeforeRelations, sumTitle, checkTitle, turn, momentTerm, equationTex, reactionTex, senseHtml, NO_HORIZONTAL, pivotSwitch } from './steps.js';
 import { ceilMm, designDigits } from './beam-steps.js';
 import { relationErrors } from './tests-beam.js';
-import { fixed, parseNumber, numberIssue, grouped, indexName, indexParts, svgIndexText } from './format.js';
-import { t } from './i18n.js';
+import { fixed, parseNumber, numberIssue, neutralNumber, plain, grouped, indexName, indexParts, svgIndexText } from './format.js';
+import { t, useLang } from './i18n.js';
 import { evaluateEntries, summaryText, selfCheckFieldsHtml, withUnit } from './self-check.js';
 import { termsBox } from './design-terms.js';
 import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN, tooSlender, slenderLast } from './column-check.js';
@@ -171,7 +171,54 @@ export function parserChecks() {
       text: `Grund: „5 N“ im kN-Feld → „${numberIssue('5 N', 'kN')}“` },
     { ok: grouped(17556.4) === '17\u202f556' && grouped(-8360) === '−8\u202f360' && grouped(999) === '999' && grouped(1234.5, 1) === '1\u202f234.5',
       text: `Tausendertrennung mit schmalem Leerzeichen: ${grouped(17556.4)}, ${grouped(-8360)}, ${grouped(1234.5, 1)}` },
+    ...commaChecks(),
   ];
+}
+
+// Komma mit drei Ziffern dahinter (RE-5): auf Deutsch immer Dezimalzeichen, auf Englisch Tausendertrennung – vorher las
+// das Englische „1,500“ still als 1.5 (Last tausendmal zu klein). [Eingabe, Deutsch, Englisch, Einheit]
+const COMMA_CASES = [
+  ['1,500', 1.5, 1500], ['12,345', 12.345, 12345], ['123,456', 123.456, 123456], ['1,500,000', NaN, 1500000],
+  ['-1,500', -1.5, -1500], ['−1,500', -1.5, -1500], ['+1,500', 1.5, 1500],
+  ['1,500 kN', 1.5, 1500, 'kN'], ['-12,345kN', -12.345, -12345, 'kN'], ['F1 = 1,500 kN', 1.5, 1500, 'kN'], ['1,500 mm', 0.0015, 1.5, 'm'],
+  // in beiden Sprachen gleich: nicht genau drei Ziffern, führende Null, vier Ziffern davor, Punkt, ’ oder Leerzeichen
+  ['1,5', 1.5, 1.5], ['1,50', 1.5, 1.5], ['1,5000', 1.5, 1.5], ['0,25', 0.25, 0.25], ['0,500', 0.5, 0.5], ['-0,500', -0.5, -0.5],
+  [',500', 0.5, 0.5], ['012,345', 12.345, 12.345], ['1234,567', 1234.567, 1234.567], ['1,500,00', NaN, NaN], ['0,500,000', NaN, NaN],
+  ['1,500.5', 1500.5, 1500.5], ['1.000,5', 1000.5, 1000.5], ['1.500', 1.5, 1.5], ['1.500 kN', 1.5, 1.5, 'kN'],
+  ['1’500', 1500, 1500], ["1'500", 1500, 1500], ['1 500', 1500, 1500], ['1\u202f500', 1500, 1500], ['1 500,250', 1500.25, 1500.25],
+];
+function commaChecks() {
+  const same = (a, b) => Object.is(a, b);
+  const checks = [];
+  try {
+    for (const [code, name, column] of [['de', 'Deutsch', 1], ['en', 'Englisch', 2]]) {
+      useLang(code);
+      const bad = COMMA_CASES.filter((c) => !same(parseNumber(c[0], c[3]), c[column])).map((c) => `„${c[0]}“ → ${parseNumber(c[0], c[3])} statt ${c[column]}`);
+      checks.push({ ok: !bad.length, text: `${name}: „1,500“ → ${parseNumber('1,500')}, „1,500,000“ → ${parseNumber('1,500,000')}, „0,500“ → ${parseNumber('0,500')}; ${COMMA_CASES.length} Eingaben${bad.length ? ` – falsch: ${bad.join(' | ')}` : ''}` });
+    }
+    // Sprachwechsel: der umgeschriebene Text hat in beiden Sprachen den Wert, den die Eingabe beim Tippen hatte
+    const moved = [];
+    for (const [typedIn, column] of [['de', 1], ['en', 2]]) {
+      for (const c of COMMA_CASES) {
+        if (Number.isNaN(c[column])) continue;
+        const text = neutralNumber(c[0], typedIn);
+        for (const code of ['de', 'en']) {
+          useLang(code);
+          if (!same(parseNumber(text, c[3]), c[column])) moved.push(`${typedIn} „${c[0]}“ → „${text}“ → ${code} ${parseNumber(text, c[3])}`);
+        }
+      }
+    }
+    checks.push({ ok: !moved.length && neutralNumber('1,500 kN', 'de') === '1.500 kN' && neutralNumber('F_{A,x} = 1,500', 'de') === 'F_{A,x} = 1.500' && neutralNumber('1,500 kN', 'en') === '1500 kN'
+      && neutralNumber('1,500,000', 'de') === '1,500,000' && neutralNumber('1,5', 'en') === '1,5' && neutralNumber('', 'de') === '' && neutralNumber('abc, 1', 'de') === 'abc, 1',
+      text: `Sprachwechsel: „1,500 kN“ bleibt von Deutsch her 1.5 (Text „${neutralNumber('1,500 kN', 'de')}“), von Englisch her 1500 („${neutralNumber('1,500 kN', 'en')}“)${moved.length ? ` – falsch: ${moved.join(' | ')}` : ''}` });
+    // Gespeicherte Zahlen schreibt die App mit plain() ins Feld zurück: ohne Komma, in beiden Sprachen gleich gelesen
+    const stored = [1.5, 1500, 12.345, 12345, 0.5, -1.5, -1500, 1500000, 123.456, 0.001];
+    const wrong = ['de', 'en'].flatMap((code) => { useLang(code); return stored.filter((v) => parseNumber(plain(v)) !== v).map((v) => `${code} ${v}`); });
+    checks.push({ ok: !wrong.length, text: `Gespeicherte Zahlen im Feld: ${stored.length} Werte in beiden Sprachen gleich gelesen${wrong.length ? ` – falsch: ${wrong.join(', ')}` : ''}` });
+  } finally {
+    useLang('de');
+  }
+  return checks;
 }
 
 // Namen mit Index in Skizzen und Flächen (X-10, BS2-18): „F1“ → F mit tiefgestellter 1, ein langer Teil nach „_“
@@ -260,5 +307,45 @@ export function selfCheckChecks() {
     { ok: deg.verdicts.a.text === '✕ daneben um +3.898°' && deg.verdicts.a.solution === '76.102°' && withUnit('3.00', 'm') === '3.00 m' && withUnit('2', '') === '2'
       && gon.right === 1 && odd.invalid === 1 && odd.verdicts.a.text === 'eigener Grund',
       text: `Grad ohne Abstand („${deg.verdicts.a.text}“, „${deg.verdicts.a.solution}“); eigener Zahlenleser der App: „84.558 gon“ stimmt, „abc“ meldet den Grund der App` },
+    ...selfCheckLangChecks(),
   ];
+}
+
+// Sprachwechsel ohne Neuladen (Fachwerker, TrigoBro): Die App gibt ihre getippten Texte in der neuen Sprache wieder
+// hinein – zuerst zum Zeichnen der Felder, dann zum Bewerten. Jede Eingabe behält ihren Wert, auch wenn vor dem
+// Wechsel noch nicht geprüft wurde; was danach getippt wird, liest die neue Sprache (RE-5)
+function selfCheckLangChecks() {
+  const targets = [{ key: 'a', label: 'a', unit: 'kN', value: 1.5 }, { key: 'b', label: 'b', unit: 'kN', value: 1500 }];
+  const draw = (values) => ({ html: selfCheckFieldsHtml(targets, values, []), ...evaluateEntries(targets, values, { checked: true }) });
+  const states = (out) => `${out.verdicts.a.state}/${out.verdicts.b.state}`;
+  try {
+    useLang('de');
+    const values = {};
+    draw(values);
+    Object.assign(values, { a: '1,500 kN', b: '1500' });
+    useLang('en');
+    const en = draw(values);
+    const shown = values.a;
+    // auf Englisch getippt: 1500, auch nach dem Wechsel zurück
+    Object.assign(values, { a: '1.5', b: '1,500' });
+    const typed = draw(values);
+    useLang('de');
+    const de = draw(values);
+    // ein neu geleertes Feld-Objekt fängt in der Sprache der Seite an
+    const fresh = draw({ a: '1,500', b: '1500' });
+    // Winkel mit eigenem Zahlenleser (TrigoBro): Komma immer Dezimalzeichen, der Text bleibt beim Wechsel stehen
+    const angle = [{ key: 'w', label: 'α', unit: '°', angleUnit: 'Grad', value: 36.87 }];
+    const own = { checked: true, decimals: 3, read: (raw) => Number(String(raw).replace(',', '.')) };
+    const angles = { w: '36,870' };
+    const turns = ['en', 'de', 'en'].map((code) => { useLang(code); selfCheckFieldsHtml(angle, angles, []); return evaluateEntries(angle, angles, own).verdicts.w.state; });
+    return [
+      { ok: states(en) === 'good/good' && shown === '1.500 kN' && /data-key="a" value="1\.500 kN"/.test(en.html),
+        text: `Sprachwechsel DE → EN: „1,500 kN“ bleibt 1.5 kN (Feld zeigt „${shown}“)` },
+      { ok: states(typed) === 'good/good' && states(de) === 'good/good' && values.b === '1500' && states(fresh) === 'good/good',
+        text: `Auf Englisch getippt: „1,500“ ist 1500, nach EN → DE ebenso (Feld zeigt „${values.b}“); auf Deutsch getippt 1.5` },
+      { ok: turns.join() === 'good,good,good' && angles.w === '36,870', text: `Winkel mit eigenem Zahlenleser der App: „${angles.w}“ bleibt in beiden Sprachen 36.87°` },
+    ];
+  } finally {
+    useLang('de');
+  }
 }
