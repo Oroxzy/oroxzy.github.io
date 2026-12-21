@@ -1,0 +1,52 @@
+// Der gesprochene Kommentar zur Partie. Was zum selben Zug gehört, kommt hintereinander; mit dem nächsten eigenen Zug
+// (quiet) ist alles Alte erledigt. Welche Bausteine es gibt, steht in phrases.js, gespielt werden sie in voice.js.
+import { say, follow, hush, windDown, isOn } from './voice.js';
+import { Variety } from './variety.js';
+
+const STORE = 'chessie-heard';
+const OFTEN = 3;              // so oft kommt eine Erklärung ausführlich, danach nur noch das Fachwort
+
+let round = 0;                // zählt die Abschnitte; tell() für einen früheren Abschnitt verfällt
+let said = [];                // alles, was in diesem Abschnitt gesagt wurde (für „Nochmals hören“)
+let changed = () => {};
+const visit = new Set();      // in diesem Besuch schon erklärt
+
+export const onTalk = (listener) => { changed = listener; };
+export const talkRound = () => round;
+export const told = (texts) => texts.some((text) => said.includes(text));
+export const variety = new Variety();      // was in dieser Partie schon zu hören war
+export const anythingSaid = () => said.length > 0;
+
+// gently: den laufenden Satz noch ausreden lassen
+export function quiet(gently = false) {
+  round++;
+  said = [];
+  if (gently) windDown(); else hush();
+  changed();
+}
+
+// texts: Bausteine (Leeres fällt weg); pause: Sekunden Vorrang für einen Klang; from: Abschnitt, zu dem sie gehören
+export function tell(texts, pause = 0.2, from = round) {
+  const list = [texts].flat().filter(Boolean);
+  if (from !== round || !list.length || said.join('|').includes(list.join('|'))) return;
+  said.push(...list);
+  changed();
+  // vor dem ersten Klick in die Seite bleibt es still, statt dass später alles auf einmal losgeht
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+  if (isOn()) variety.note(list);
+  follow(list, pause);
+}
+
+export const again = () => say(said);
+
+// Soll diese Erklärung jetzt ausführlich kommen? Einmal je Besuch und insgesamt höchstens OFTEN Mal
+export function isNew(text) {
+  if (!isOn() || visit.has(text)) return false;
+  visit.add(text);
+  let counts = {};
+  try { counts = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* dann von vorn zählen */ }
+  if ((counts[text] || 0) >= OFTEN) return false;
+  counts[text] = (counts[text] || 0) + 1;
+  try { localStorage.setItem(STORE, JSON.stringify(counts)); } catch { /* ohne Speicher: je Besuch einmal */ }
+  return true;
+}

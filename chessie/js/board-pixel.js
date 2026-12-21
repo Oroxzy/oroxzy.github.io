@@ -1,0 +1,364 @@
+// Pixel-Brett: dasselbe flache Brett wie Board (board.js), gezeichnet im Stil der Strategiespiele der 90er –
+// Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel).
+// Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/.
+// Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
+// Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
+// hier wird er nur abgespielt.
+import { Board, el, calm, starsCalm, play } from './board.js';
+import { UNIT, SHEET, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
+
+export const pixelPiece = (color, type) => `pixel/${color}${type.toUpperCase()}.png`;
+const UNITS = 'pixel/units.png';
+const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde
+const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
+const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
+const FOOT_Y = 80;                      // Standpunkt im Feld: Mitte, 80 von 100 nach unten
+// Stern der Lernaufgaben: Bild aus tools/make-pixel-star.mjs, 40 × 40 Punkte zu 2 Einheiten wie die Figuren, Mitte (50, 50)
+const STAR_IMAGE = 'pixel/star.png', STAR_FLASH = 'pixel/star-white.png', STAR_PX = 2;
+// gestufte Scheibe um die Sternmitte (50, 50), Radius in Punkten: der Schein hinter dem Stern
+const disc = (radius) => Array.from({ length: radius * 2 }, (_, i) => {
+  const half = Math.round(Math.sqrt(radius * radius - (i - radius + 0.5) ** 2)) * STAR_PX;
+  return `M${50 - half} ${50 + (i - radius) * STAR_PX}h${half * 2}v${STAR_PX}h${-half * 2}z`;
+}).join('');
+const STAR_GLOW = [['far', disc(24)], ['near', disc(18)]];
+// Funkeln: ein Kreuz aus Punkten zu 2 Einheiten; Mitte (x, y) ungerade, damit es im Raster der Figuren liegt
+const twinkle = (x, y) => `M${x - 1} ${y - 5}h2v4h4v2h-4v4h-2v-4h-4v-2h4z`;
+const snap = (value) => Math.round(value / S) * S;
+
+export class PixelBoard extends Board {
+  constructor(svg, options) {
+    super(svg, options);
+    this.tick = 0;
+    this.faces = new Map();             // Feld → { face, color, type }: wohin eine Figur nach ihrem Zug schaut
+    // Ruhe: die Figuren atmen zeitversetzt; ruht bei verdecktem Tab und ausgeschalteter Bewegung
+    setInterval(() => this.breathe(), TICK_MS);
+    // Klammern und Sterne: an der Uhr entlang, damit die Bilder gleichmässig wechseln
+    const beat = () => { this.pulse(); setTimeout(beat, BEAT_MS - (performance.now() % BEAT_MS) + 2); };
+    beat();
+  }
+
+  // Einheit auf einem Feld: Schatten und Bild aus dem Blatt, verschiebbar, mit Blickrichtung
+  image(square, piece, parent) {
+    const [x, y] = this.xy(square);
+    const group = el('g', { class: 'piece unit' });
+    group.dataset.square = square;
+    const at = el('g', {}, group);
+    el('rect', { x: 0, y: 0, width: 100, height: 100, class: 'hit' }, at);
+    const frameAt = { x: 50 - UNIT.anchorX * S, y: FOOT_Y - UNIT.anchorY * S, width: UNIT.width * S, height: UNIT.height * S };
+    const shadow = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, at);
+    const shadowImage = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, y: -SHADOW_ROW * UNIT.height, class: 'pixel-art' }, shadow);
+    const lift = el('g', {}, at);
+    const body = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, lift);
+    const turn = el('g', {}, body);
+    const sheet = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art' }, turn);
+    const unit = {
+      piece, frame: -1, face: 0, seed: squareSeed(square), busy: false,
+      place(px, py) { at.setAttribute('transform', `translate(${snap(px)} ${snap(py)})`); },
+      lift(height) { lift.setAttribute('transform', `translate(0 ${-snap(height)})`); },
+      show(frame, face = unit.face) {
+        if (frame !== unit.frame) { unit.frame = frame; sheet.setAttribute('x', -frame * UNIT.width); }
+        if (face !== unit.face) {
+          unit.face = face;
+          // gespiegelt: Bild um seine Mitte wenden und so legen, dass der Standpunkt bleibt
+          body.setAttribute('x', face < 0 ? 50 - (UNIT.width - UNIT.anchorX) * S : frameAt.x);
+          if (face < 0) turn.setAttribute('transform', `translate(${UNIT.width} 0) scale(-1 1)`); else turn.removeAttribute('transform');
+        }
+      },
+      dress(as) {
+        unit.piece = as;
+        sheet.setAttribute('y', -unitRow(as.color, as.type) * UNIT.height);
+        shadowImage.setAttribute('x', -shadowColumn(as.type) * UNIT.width);
+      },
+      flat(on) { shadowImage.setAttribute('x', -(on ? 3 : shadowColumn(unit.piece.type)) * UNIT.width); },
+      visible(on) { body.style.visibility = on ? '' : 'hidden'; },
+    };
+    group.unit = unit;
+    unit.dress(piece);
+    unit.place(x, y);
+    const kept = this.faces.get(square);
+    const face = kept && kept.color === piece.color && kept.type === piece.type ? kept.face : homeFacing(piece.color, this.flipped);
+    if (square === this.marks.mate && piece.type === 'k') { unit.busy = true; unit.flat(true); unit.show(DOWN, face); }
+    else unit.show(idleFrame(this.tick, unit.seed, square === this.selected, piece.type), face);
+    if (parent) parent.append(group);
+    return group;
+  }
+
+  // Raster für den äusseren Schein: jeder zweite Punkt, wie gerasterte Schatten in alten Spielen
+  starDefs() {
+    if (this.defs) return;
+    this.defs = el('defs', {});
+    this.svg.prepend(this.defs);
+    const pattern = el('pattern', { id: 'starDither', width: 4, height: 4, patternUnits: 'userSpaceOnUse' }, this.defs);
+    el('path', { d: 'M0 0h2v2h-2zM2 2h2v2h-2z', class: 'star-dither' }, pattern);
+  }
+
+  starBody(parent) {
+    const body = el('g', { class: 'body' }, parent);
+    el('image', { href: STAR_IMAGE, x: 10, y: 10, width: 80, height: 80, class: 'pixel-art' }, body);
+    return body;
+  }
+
+  // Stern mit gestuftem Schein und zwei Funkeln; er wippt und pulsiert in vier Bildern (pulse, learn.css), je Feld versetzt
+  star(x, y, parent) {
+    this.starDefs();
+    const shift = (x / 100 + 3 * (y / 100)) % 4;
+    const frame = (Math.floor(performance.now() / BEAT_MS) + shift) % 4;
+    const group = el('g', { class: 'goal-star', transform: `translate(${x} ${y})`, 'data-o': shift, 'data-f': frame }, parent);
+    for (const [cls, d] of STAR_GLOW) el('path', { d, class: `glow ${cls}` }, group);
+    this.starBody(group);
+    el('path', { d: twinkle(83, 19), class: 'twinkle a' }, group);
+    el('path', { d: twinkle(17, 27), class: 'twinkle b' }, group);
+  }
+
+  // Stern eingesammelt: Er blitzt weiss auf, steigt in Stufen hoch und zerfällt in Funken
+  collectStar(square) {
+    const layer = this.layers.fx;
+    if (starsCalm() || typeof layer.animate !== 'function') return;
+    const [x, y] = this.xy(square);
+    const group = el('g', { class: 'star-pop', transform: `translate(${x} ${y})` }, layer);
+    // jedes Bild hält, bis das nächste kommt
+    const held = (frames) => frames.map((frame) => ({ ...frame, easing: 'step-end' }));
+    const glow = el('g', { class: 'flash' }, group);
+    for (const [cls, d] of STAR_GLOW) el('path', { d, class: `glow ${cls}` }, glow);
+    play(glow, held([{ opacity: 1 }, { opacity: 0.6, offset: 0.3 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }]), { duration: 400, fill: 'both' });
+    const body = this.starBody(group);
+    play(el('image', { href: STAR_FLASH, x: 10, y: 10, width: 80, height: 80, class: 'pixel-art white' }, body), held([{ opacity: 1 }, { opacity: 0, offset: 0.2 }, { opacity: 0, offset: 0.6 }, { opacity: 1, offset: 0.8 }, { opacity: 1 }]), { duration: 500, fill: 'both' });
+    play(body, held([
+      { transform: 'translateY(0px)', opacity: 1 }, { transform: 'translateY(-12px)', opacity: 1, offset: 0.2 }, { transform: 'translateY(-24px)', opacity: 1, offset: 0.4 },
+      { transform: 'translateY(-36px)', opacity: 1, offset: 0.6 }, { transform: 'translateY(-42px)', opacity: 0.55, offset: 0.8 }, { transform: 'translateY(-48px)', opacity: 0 },
+    ]), { duration: 500, fill: 'both' }).onfinish = () => group.remove();
+    this.particles(8, (i) => {
+      const angle = (i / 8) * Math.PI * 2 + 0.4, reach = i % 2 ? 42 : 60, size = i % 2 ? 6 : 12;
+      return {
+        attrs: { x: x + 50 - size / 2, y: y + 48 - size / 2, width: size, height: size, class: `star-bit b${i % 3}` },
+        frames: [{ transform: 'translate(0px, 0px)', opacity: 1 }, { transform: `translate(${Math.cos(angle) * reach}px, ${Math.sin(angle) * reach - 10}px)`, opacity: 1, offset: 0.75 }, { transform: `translate(${Math.cos(angle) * reach * 1.15}px, ${Math.sin(angle) * reach}px)`, opacity: 0 }],
+        duration: 460,
+      };
+    });
+  }
+
+  dragTo(image, x, y) { image.unit.place(x - 50, y - 62); }
+
+  flip(flipped) {
+    if (this.flipped !== flipped) this.faces.clear();
+    super.flip(flipped);
+  }
+
+  drawSquares() {
+    const { squares } = this.layers;
+    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: 'pixel/board.png', class: 'pixel-art' }, squares);
+    this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
+  }
+
+  // Ruhe: jede Figur ausser dem Turm wechselt zeitversetzt zwischen zwei Bildern; die gewählte atmet lebhafter
+  breathe() {
+    if (document.hidden || calm() || !this.svg.getClientRects().length) return;
+    this.tick++;
+    for (const image of this.layers.pieces.children) {
+      const unit = image.unit;
+      if (unit && !unit.busy) unit.show(idleFrame(this.tick, unit.seed, image.dataset.square === this.selected, unit.piece.type));
+    }
+  }
+
+  // Takt der Auswahlklammern (Klasse beat am Brett) und der Sterne (data-f, vier Bilder). Bewusst keine CSS-Animation:
+  // Eine laufende transform- oder opacity-Animation hebt Chrome auf eine eigene Ebene, und jede Figur, die darüber liegt,
+  // kommt dann ebenfalls auf eine eigene Ebene und wird unscharf gerastert. Statisch geschaltete Werte tun das nicht.
+  pulse() {
+    if (document.hidden || calm() || !this.svg.getClientRects().length) return;
+    const beat = Math.floor(performance.now() / BEAT_MS);
+    this.svg.classList.toggle('beat', beat % 2 === 1);
+    for (const star of this.svg.querySelectorAll('.goal-star')) star.dataset.f = (beat + Number(star.dataset.o)) % 4;
+  }
+
+  // ---------- Zug als Szene ----------
+  animate(plan, kind, onLand, onCue) {
+    const { pieces, flash } = this.layers;
+    if (calm() || typeof requestAnimationFrame !== 'function') { if (onLand) onLand(); return; }
+    const scene = planScene(plan, kind, (square) => this.xy(square).map((value) => value / 100), { flipped: this.flipped, mate: this.marks.mate });
+    const find = (square) => pieces.querySelector(`.piece:not(.ghost)[data-square="${square}"]`);
+    // geschlagene Figuren bleiben stehen, bis der Schlag ankommt
+    const victims = scene.victims.map((victim) => {
+      const ghost = this.image(victim.square, victim.piece, null);
+      ghost.classList.add('ghost');
+      ghost.unit.busy = true;
+      ghost.unit.show(ANIM.idle[0], victim.face);
+      pieces.prepend(ghost);
+      return { victim, ghost };
+    });
+    const actors = scene.actors.map((actor) => {
+      const image = find(actor.to);
+      if (!image) return null;
+      image.unit.busy = true;
+      if (actor.swapAt !== null) image.unit.dress(actor.was);      // Umwandlung: als Bauer laufen
+      pieces.append(image);                                        // die laufende Figur liegt oben
+      return { actor, image, swapped: false };
+    }).filter(Boolean);
+    const king = scene.mate ? find(scene.mate.square) : null;
+    if (king) { king.unit.flat(false); king.unit.show(ANIM.idle[0]); }
+    // Startfeld leuchtet kurz auf, bevor sich die Figur des Gegners bewegt
+    if (scene.delay && typeof flash.animate === 'function') for (const { from } of scene.actors.slice(0, 1)) {
+      const [x, y] = this.xy(from);
+      const glow = el('rect', { x, y, width: 100, height: 100, class: 'mark-from' }, flash);
+      play(glow, [{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: scene.delay + 320, easing: 'steps(6, end)', fill: 'both' });
+    }
+    this.svg.dataset.scene = kind;
+
+    let fired = 0, frameId = 0, done = false;
+    const started = performance.now();
+    const cue = (item) => {
+      if (onCue) onCue(item.name, item);
+      if (item.name === 'hit') {
+        const from = actorAt(item.from, item.at), [vx, vy] = this.xy(item.square);
+        if (item.strike === 'magic' && from) this.bolt(from.x * 100 + 50 + from.face * 44, from.y * 100 + 12, vx + 50, vy + 40);
+        this.burst(item.square, item.strike === 'magic' ? 'z' : 's');
+      } else if (item.name === 'promote') this.shine(item.square);
+      else if (item.name === 'land') { for (const { actor } of actors) this.dust(actor.to, actor.style.walk === 'walk' ? 4 : 8); }
+      else if (item.name === 'gallop' || item.name === 'grind') this.dust(scene.actors[0].from, 6);
+    };
+    const draw = (t) => {
+      while (fired < scene.cues.length && scene.cues[fired].at <= t) cue(scene.cues[fired++]);
+      const mate = scene.mate ? mateAt(scene.mate, t) : null;
+      actors.forEach((entry, index) => {
+        const { actor, image } = entry, state = actorAt(actor, t), unit = image.unit;
+        if (!entry.swapped && actor.swapAt !== null && t >= actor.swapAt) { entry.swapped = true; unit.dress(actor.piece); }
+        if (state) { unit.place(state.x * 100, state.y * 100); unit.lift(state.lift * 100); unit.show(state.frame, state.face); }
+        if (mate && !index) {
+          if (mate.cheer !== null) { unit.show(mate.cheer); unit.lift(mate.hop * 100); } else if (t >= scene.mate.cheer[1]) { unit.show(ANIM.idle[0]); unit.lift(0); }
+        }
+      });
+      for (const { victim, ghost } of victims) {
+        const state = victimAt(victim, t), [x, y] = this.xy(victim.square);
+        ghost.unit.place(x + state.x * 100, y + state.y * 100);
+        ghost.unit.show(state.frame);
+        ghost.unit.visible(state.visible);
+        ghost.classList.toggle('hit', state.hit);
+        if (state.frame === DOWN) ghost.unit.flat(true);
+      }
+      if (king && mate && mate.king !== null) { king.unit.show(mate.king); if (mate.king === DOWN) king.unit.flat(true); }
+    };
+    const land = () => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(frameId);
+      this.running = null;
+      delete this.svg.dataset.scene;
+      flash.replaceChildren();
+      // wohin die Figuren nach dem Zug schauen, bleibt bis zu ihrem nächsten Zug
+      for (const [square, kept] of this.faces) { const piece = this.pieces.get(square); if (!piece || piece.color !== kept.color || piece.type !== kept.type) this.faces.delete(square); }
+      for (const actor of scene.actors) { const state = actorAt(actor, scene.total); this.faces.set(actor.to, { face: state ? state.face : actor.face, color: actor.piece.color, type: actor.piece.type }); }
+      this.drawPieces();
+      if (this.marks.check && !this.marks.mate && fired >= scene.cues.length) this.flinch(this.marks.check);
+      if (onLand) onLand();
+    };
+    const step = (now) => {
+      if (done) return;
+      const t = now - started;
+      draw(Math.min(t, scene.total));
+      if (t >= scene.total) land(); else frameId = requestAnimationFrame(step);
+    };
+    this.running = { animations: [], land };
+    draw(0);
+    frameId = requestAnimationFrame(step);
+    // falls der Browser die Bilder anhält (verdeckter Tab), geht trotzdem nichts verloren
+    const guard = () => {
+      if (!this.running || this.running.land !== land) return;
+      if (performance.now() - started >= scene.total + 300) this.settle(); else setTimeout(guard, 300);
+    };
+    setTimeout(guard, scene.total + 400);
+  }
+
+  // Schach: der bedrohte König zuckt kurz zusammen
+  flinch(square) {
+    const image = this.layers.pieces.querySelector(`.piece[data-square="${square}"]`);
+    if (!image || typeof image.animate !== 'function') return;
+    const unit = image.unit;
+    unit.busy = true;
+    unit.show(FLINCH);
+    play(image, [{ transform: 'translate(-4px, 0px)' }, { transform: 'translate(4px, 0px)' }, { transform: 'translate(-2px, 0px)' }, { transform: 'translate(0px, 0px)' }], { duration: 260, easing: 'steps(4, end)' });
+    setTimeout(() => { unit.busy = false; if (image.isConnected) unit.show(idleFrame(this.tick, unit.seed, false, unit.piece.type)); }, 320);
+  }
+
+  // ---------- Jubel ----------
+  // jubelnde Einheit: Bild aus ANIM.jubel und Höhe; ohne pose steht sie wieder in Ruhe (Ablauf: Board.celebrate)
+  cheerPose(unit, pose) {
+    const figure = unit.image.unit, lift = pose ? snap(pose.lift * 100) : 0;
+    figure.busy = Boolean(pose);
+    if (unit.lift !== lift) { unit.lift = lift; figure.lift(lift); }
+    figure.show(pose?.frame ?? idleFrame(this.tick, figure.seed, false, unit.type));
+  }
+
+  // Absprung: am Stab von Dame und Läufer sprühen Funken; Aufsetzen: Turm und Springer wirbeln Staub auf.
+  // Nur im freien Jubel – im ruhigen Teil entstehen keine neuen Teilchen mehr.
+  cheerBeat(unit, up, quiet) {
+    if (quiet) return;
+    if (!up) { if (CHEER[unit.type].dust) this.dust(unit.square, unit.type === 'r' ? 8 : 4); return; }
+    if (unit.type !== 'q' && unit.type !== 'b') return;
+    const [x, y] = this.xy(unit.square), face = unit.image.unit.face, tone = this.party.color === 'w' ? 'z' : 's';
+    this.particles(4, (i) => ({
+      attrs: { x: x + 46 + face * 24, y: y - 26, width: 6, height: 6, class: `spark ${tone}${i % 3}` },
+      frames: [{ transform: 'translate(0px, 0px)', opacity: 1 }, { transform: `translate(${(i - 1.5) * 16}px, ${-26 - (i % 2) * 14}px)`, opacity: 1, offset: 0.6 }, { transform: `translate(${(i - 1.5) * 22}px, ${-6 + (i % 2) * 10}px)`, opacity: 0 }],
+      duration: 520,
+    }));
+  }
+
+  // ---------- Effekte ----------
+  // Schlag: Funken fliegen vom Feld weg; tone 's' Feuer (Hieb), 'z' Licht (Zauber)
+  burst(square, tone = 's') {
+    const [x, y] = this.xy(square);
+    this.particles(tone === 'z' ? 14 : 10, (i) => {
+      const angle = (i / 10) * Math.PI * 2 + 0.3, reach = 30 + (i % 3) * 16, size = i % 2 ? 8 : 12;
+      return {
+        attrs: { x: x + 50 - size / 2, y: y + 46 - size / 2, width: size, height: size, class: `spark ${tone}${i % 3}` },
+        frames: [{ transform: 'translate(0px, 0px)', opacity: 1 }, { transform: `translate(${Math.cos(angle) * reach}px, ${Math.sin(angle) * reach - 8}px)`, opacity: 1, offset: 0.7 }, { transform: `translate(${Math.cos(angle) * reach * 1.2}px, ${Math.sin(angle) * reach + 14}px)`, opacity: 0 }],
+        duration: 420,
+      };
+    });
+    // kurzer heller Stern am Treffpunkt
+    if (typeof this.layers.fx.animate !== 'function') return;
+    const star = el('polygon', { points: [[0, -34], [8, -8], [34, 0], [8, 8], [0, 34], [-8, 8], [-34, 0], [-8, -8]].map(([px, py]) => `${x + 50 + px},${y + 46 + py}`).join(' '), class: `star ${tone}` }, this.layers.fx);
+    play(star, [{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], { duration: 170, easing: 'steps(3, end)', fill: 'both' }).onfinish = () => star.remove();
+  }
+
+  // Zauber von Läufer und Dame: gezackter Blitz vom Stab zum Gegner
+  bolt(x1, y1, x2, y2) {
+    if (typeof this.layers.fx.animate !== 'function') return;
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / length, ny = (x2 - x1) / length, parts = 6;
+    const points = [];
+    for (let i = 0; i <= parts; i++) {
+      const side = i === 0 || i === parts ? 0 : (i % 2 ? 1 : -1) * (10 + (i * 7) % 9);
+      points.push(`${snap(x1 + ((x2 - x1) * i) / parts + nx * side)},${snap(y1 + ((y2 - y1) * i) / parts + ny * side)}`);
+    }
+    for (const cls of ['bolt outer', 'bolt inner']) {
+      const line = el('polyline', { points: points.join(' '), class: cls }, this.layers.fx);
+      play(line, [{ opacity: 1 }, { opacity: 0.3, offset: 0.35 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: 230, easing: 'steps(5, end)', fill: 'both' }).onfinish = () => line.remove();
+    }
+  }
+
+  // Umwandlung: Lichtsäule über dem Feld, Funken steigen auf
+  shine(square) {
+    if (typeof this.layers.fx.animate !== 'function') return;
+    const [x, y] = this.xy(square);
+    for (const [inset, cls] of [[14, 'shine outer'], [30, 'shine inner']]) {
+      const beam = el('rect', { x: x + inset, y: y - 110, width: 100 - inset * 2, height: 200, class: cls }, this.layers.fx);
+      play(beam, [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }], { duration: 520, easing: 'steps(7, end)', fill: 'both' }).onfinish = () => beam.remove();
+    }
+    this.particles(10, (i) => ({
+      attrs: { x: x + 10 + ((i * 37) % 80), y: y + 70 - ((i * 13) % 30), width: 8, height: 8, class: `spark s${i % 2}` },
+      frames: [{ transform: 'translate(0px, 0px)', opacity: 1 }, { transform: `translate(0px, ${-70 - (i % 4) * 22}px)`, opacity: 0 }],
+      duration: 480 + (i % 3) * 90,
+    }));
+  }
+
+  // Aufsetzen: etwas Staub links und rechts vom Fuss
+  dust(square, count = 4) {
+    const [x, y] = this.xy(square);
+    this.particles(count, (i) => {
+      const side = i % 2 ? -1 : 1, far = 18 + (i % 4) * 9;
+      return {
+        attrs: { x: x + 46 + side * 22, y: y + 82, width: 8, height: 8, class: 'dust' },
+        frames: [{ transform: 'translate(0px, 0px)', opacity: 0.9 }, { transform: `translate(${side * far}px, ${-6 - (i % 3) * 5}px)`, opacity: 0 }],
+        duration: 300,
+      };
+    });
+  }
+}

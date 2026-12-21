@@ -1,0 +1,45 @@
+/* Auflösung am Ende der Partie (js/why-show.js): Strahlen, Kreuze und der fliehende König auf dem Brett, darunter der Satz. */
+.layer-why { pointer-events: none; --check: #e11d2e; --t0: #f59e0b; --t1: #8b5cf6; --t2: #0ea5a4; --t3: #ec4899; }
+.why-king { fill: var(--check); opacity: 0.55; }
+.why-own { fill: #475569; opacity: 0.6; }
+.why-gap { fill: var(--check); opacity: 0.3; }
+.why-from { fill: none; stroke-width: 7; }
+.why-shut { opacity: 0.38; }
+.why-from.check { stroke: var(--check); }
+.why-from.t0 { stroke: var(--t0); } .why-from.t1 { stroke: var(--t1); } .why-from.t2 { stroke: var(--t2); } .why-from.t3 { stroke: var(--t3); }
+.why-shut.t0 { fill: var(--t0); } .why-shut.t1 { fill: var(--t1); } .why-shut.t2 { fill: var(--t2); } .why-shut.t3 { fill: var(--t3); }
+.why-beam { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.why-beam.edge { stroke: rgba(255, 255, 255, 0.9); stroke-width: 13; }
+.why-beam.core { stroke-width: 8; }
+.why-beam.core.check { stroke: var(--check); }
+.why-beam.core.t0 { stroke: var(--t0); } .why-beam.core.t1 { stroke: var(--t1); } .why-beam.core.t2 { stroke: var(--t2); } .why-beam.core.t3 { stroke: var(--t3); }
+.why-beam.faded { opacity: 0.28; }
+.why-cross { fill: none; stroke-linecap: round; }
+.why-cross.edge { stroke: #fff; stroke-width: 19; }
+.why-cross.core { stroke: var(--check); stroke-width: 11; }
+.why-ghost { opacity: 0.9; }
+.why-ghost.is-hit { opacity: 0.35; filter: brightness(1.9); transition: opacity 0.2s steps(3, end); }
+.pixel-board :is(.why-beam, .why-cross) { stroke-linecap: square; stroke-linejoin: miter; shape-rendering: crispEdges; }
+html:not([data-motion="off"]) .why-king { animation: why-pulse 1.1s steps(6, end) infinite alternate; }
+html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3, end); }
+@keyframes why-pulse { from { opacity: 0.3; } to { opacity: 0.7; } }
+@keyframes why-shot { from { opacity: 0; } }
+
+/* Satz unter dem Brett, statt Namenszeile und Eingabe */
+.why-strip[hidden], .under-board.is-why > :not(.why-strip) { display: none; }
+.why-strip { box-sizing: border-box; display: flex; align-items: center; gap: 12px; flex: 1 1 100%; margin: 6px 0 0 34px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.why-text { flex: 1 1 auto; min-width: 0; min-height: 2.9em; margin: 0; font-size: var(--fs-m); line-height: 1.45; }
+.why-text strong { display: block; color: var(--accent); }
+.why-buttons { flex: none; display: flex; align-items: center; gap: 6px; }
+.why-buttons button { min-height: 36px; min-width: 36px; }
+.why-count { min-width: 3.2em; text-align: center; font-size: var(--fs-s); color: var(--muted); }
+html[data-gfx="pixel"] .why-strip { margin: 0; background: var(--hud-bar); border: 2px solid var(--hud-edge); border-radius: 0; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); color: var(--text); }
+html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); }
+/* dieselben Schritte zum Nachlesen in der Tafel „Warum matt?“ */
+.why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.why-list strong { display: block; }
+@container app (max-width: 900px) {
+  .why-strip { flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
+  .why-text { flex-basis: 100%; min-height: 4.4em; }
+  .why-buttons { flex: 1; justify-content: space-between; }
+}

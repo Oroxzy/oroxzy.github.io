@@ -1,0 +1,490 @@
+/* Chessie: Brett, Pfeile, Bewertungsbalken, Seitenleiste. Grundlage ist shared/app.css (Kopfzeile, Karten, Knöpfe). */
+:root {
+  --sq-light: #e9eef7; --sq-dark: #8ba6cf;
+  --coord-dark: #f4f7fc; --coord-light: #47648f;
+  --mark-last: rgba(250, 204, 21, 0.45); --mark-selected: rgba(37, 99, 235, 0.45); --mark-hint: rgba(22, 163, 74, 0.5);
+  --target: rgba(20, 60, 150, 0.5);
+  --rank1: #1e40af; --rank2: #3b82f6; --rank3: #60a5fa; --threat: #dc2626;
+  --side-w: 350px;   /* Breite der Tafeln neben dem Brett */
+  --beside: calc(var(--side-w) + 76px);   /* was neben dem Brett Platz braucht: Tafeln, Abstand, Ränder, Rollbalken */
+}
+html[data-theme="dark"] {
+  --sq-light: #b9c6dc; --sq-dark: #5b7299;
+  --coord-dark: #e6ecf6; --coord-light: #2c4266;
+  --rank1: #1d4ed8; --rank2: #3b82f6; --rank3: #93c5fd; --threat: #ef4444;
+}
+
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+.segmented button:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; border-left: none; }
+.segmented button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.chess-layout {
+  display: grid; grid-template-columns: minmax(0, auto) minmax(300px, var(--side-w)); justify-content: center; align-items: start;
+  gap: 20px; padding: 16px 20px 8px;
+}
+/* Platz für den Rollbalken immer frei halten: sonst springt das Brett seitwärts, wenn die Tafeln rechts länger werden */
+html { scrollbar-gutter: stable; }
+/* das Brett passt mit Kopfzeile und Spielerzeilen ins Fenster; daneben Tafeln, Abstand (20), Ränder (40), Rollbalken (16) */
+.board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - 182px)); min-width: 320px; }
+/* Rahmen ums Brett: links und unten breit (--rim, dort stehen Ziffern und Buchstaben), oben und rechts schmal (--rim-thin).
+   Der Rahmen (.board-rim, von board.js eingesetzt) liegt unter dem Brett und ragt aus .board-wrap heraus; .board-wrap selbst
+   bleibt genau so gross wie das Brett, damit Fenster im Brett, Klicks und Pfeile unverändert sitzen. */
+.board-row { display: flex; gap: 8px; --rim: 20px; --rim-thin: 5px; --rim-font: 600 13px system-ui, sans-serif; }
+.board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: 16px; margin: var(--rim-thin) var(--rim-thin) var(--rim) var(--rim); }
+.board { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 3px; user-select: none; touch-action: pan-y; }
+.board-rim { position: absolute; inset: calc(0px - var(--rim-thin)) calc(0px - var(--rim-thin)) calc(0px - var(--rim)) calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
+.board-rim div { position: absolute; display: flex; }
+.board-rim span { flex: 1; display: grid; place-items: center; }
+.rim-ranks { left: 0; top: var(--rim-thin); bottom: var(--rim); width: var(--rim); flex-direction: column; }
+.rim-files { left: var(--rim); right: var(--rim-thin); bottom: 0; height: var(--rim); }
+html[data-gfx="pixel"] .flat-rim, html:not([data-gfx="pixel"]) .pixel-rim { display: none; }
+/* zwei Bretter, eines sichtbar (Grafik: Pixel | Klassisch, data-gfx auf <html>) */
+html[data-gfx="pixel"] .flat-board, html:not([data-gfx="pixel"]) .pixel-board { display: none; }
+.board .piece { cursor: grab; touch-action: none; }
+.board.dragging, .board.dragging .piece { cursor: grabbing; }
+.board .layer-arrows, .board .layer-dots, .board .layer-coords, .board .layer-flash, .board .layer-fx { pointer-events: none; }
+.sq.light { fill: var(--sq-light); } .sq.dark { fill: var(--sq-dark); }
+.mark-last { fill: var(--mark-last); } .mark-selected { fill: var(--mark-selected); } .mark-hint { fill: var(--mark-hint); }
+.mark-check { fill: rgba(220, 38, 38, 0.6); }
+.target.dot { fill: var(--target); } .target.ring { fill: none; stroke: var(--target); stroke-width: 9; }
+.target.other { opacity: 0.5; }
+/* Ziel eines empfohlenen Zugs: in der Farbe seines Pfeils (board.js drawMarks, app.js movesFrom rank) */
+.best.rank1 { --best: var(--rank1); } .best.rank2 { --best: var(--rank2); } .best.rank3 { --best: var(--rank3); }
+.target.dot.best { fill: var(--best); stroke: #ffffff; stroke-width: 4; } .target.ring.best { stroke: var(--best); stroke-width: 12; }
+.arrow { opacity: 0.85; stroke: rgba(255, 255, 255, 0.75); stroke-width: 2; }
+.arrow.rank1 { fill: var(--rank1); } .arrow.rank2 { fill: var(--rank2); opacity: 0.75; } .arrow.rank3, .arrow.rank4, .arrow.rank5 { fill: var(--rank3); opacity: 0.7; }
+.arrow.threat { fill: var(--threat); } .arrow.faded { opacity: 0.18; }
+/* Zugbewegung: Startfeld des Gegnerzugs, Feld unter der gezogenen Figur, Funken beim Schlagen, Staub beim Aufsetzen */
+.mark-from { fill: rgba(250, 204, 21, 0.75); }
+.mark-drop { fill: rgba(255, 255, 255, 0.28); stroke: #ffffff; stroke-width: 4; }
+.select-ring { display: none; }
+.select-frame, .target-frame, .target-diamond { display: none; }
+.spark.s0 { fill: #fff6c8; } .spark.s1 { fill: #ffb02e; } .spark.s2 { fill: #e0452a; }
+.dust { fill: #d9cdb4; }
+/* Jubel nach dem Sieg (board.js celebrate): goldenes Konfetti; die klassischen Figuren neigen sich um ihren Fuss */
+.confetti.c0 { fill: #ffe27a; } .confetti.c1 { fill: #f5b82e; } .confetti.c2 { fill: #fff6c8; } .confetti.c3 { fill: #d98a1c; }
+.flat-board.cheering .piece { transform-origin: 50% 88%; }
+.board .piece { transform-box: fill-box; }
+
+.eval-bar { position: relative; width: 24px; margin: var(--rim-thin) 0 var(--rim); border-radius: 5px; background: #33373f; overflow: hidden; border: 1px solid var(--field-line); }
+.eval-bar .eval-white { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #fafafa; transition: height 0.35s; }
+.eval-bar.flipped .eval-white { bottom: auto; top: 0; }
+.eval-bar span { position: absolute; left: 0; right: 0; bottom: 3px; text-align: center; font-size: 10px; font-weight: 700; color: #1f2933; }
+.eval-bar.black-ahead span { bottom: auto; top: 3px; color: #fff; }
+.eval-bar.flipped span { bottom: auto; top: 3px; } .eval-bar.flipped.black-ahead span { top: auto; bottom: 3px; }
+.eval-bar.covered .eval-white, .eval-bar.covered span { visibility: hidden; }
+.eval-bar.covered { background: var(--soft); }
+/* Schalter „Bewegung: aus“ (app.js setMotion) */
+html[data-motion="off"] .eval-bar .eval-white { transition: none; }
+
+.player-line { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 0 3px 34px; font-size: var(--fs-m); }
+.player-line strong.turn::after { content: " ist am Zug"; font-weight: 400; color: var(--muted); }
+.player-line :is(.captured, .pieces) { display: inline-flex; align-items: center; }
+.player-line .captured b { flex: none; }
+.player-line .captured img { width: 19px; height: 19px; }
+/* geschlagene Figuren je Art gebündelt (app.js drawPlayers): die Figur, daneben die Anzahl ab zwei */
+.player-line .captured .group { display: inline-flex; align-items: flex-end; margin-right: 4px; }
+.player-line .captured .group i { font-style: normal; font-size: 11px; font-weight: 700; line-height: 1; color: var(--muted); margin-left: 1px; }
+.player-line .captured b { margin-left: 5px; font-size: var(--fs-s); color: var(--muted); }
+
+.under-board { display: contents; }
+.type-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 0 34px; font-size: var(--fs-s); }
+.type-form input { width: 150px; }
+.type-error { color: var(--red); }
+
+.promotion { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: center; justify-content: center; gap: 8px; background: rgba(15, 23, 42, 0.45); border-radius: 6px; }
+.promotion[hidden] { display: none; }
+.promotion .choice { width: 19%; }
+.promotion .choice button { display: block; width: 100%; aspect-ratio: 1; padding: 4px; background: var(--card); }
+/* Hinweise darunter: der Platz ist immer da, damit die Figuren nicht springen, wenn sie erscheinen */
+.promotion .word { display: block; min-height: 2.5em; padding-top: 5px; text-align: center; font-size: var(--fs-s); line-height: 1.2; color: #fff; text-shadow: 0 1px 2px #000; }
+.promotion .best .word { font-weight: 700; color: #86efac; }
+.promotion .best button { outline: 4px solid #22c55e; }
+.promotion .foot { flex-basis: 100%; min-height: 36px; text-align: center; color: #fff; font-size: var(--fs-s); text-shadow: 0 1px 2px #000; }
+.promotion .foot button { text-shadow: none; min-width: 92px; }
+.promotion img { width: 100%; height: 100%; }
+
+.side { display: grid; gap: 12px; min-width: 0; }
+.side > div { display: grid; gap: inherit; min-width: 0; align-content: start; }
+.side .card { margin: 0; }
+.status { margin: 0 0 8px; font-size: var(--fs-l); font-weight: 600; }
+.settings { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: var(--fs-s); }
+.settings label { display: grid; gap: 3px; }
+.note { color: var(--muted); font-size: var(--fs-s); margin: 6px 0 0; }
+.tip-button { width: 100%; margin: 6px 0; }
+.resume { width: 100%; margin: 0 0 8px; }
+html button.primary.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+html[data-theme="dark"]:not([data-gfx="pixel"]) :is(.segmented button[aria-pressed="true"], button.primary.primary:not(:hover)) { background: #2563eb; border-color: #2563eb; }
+html button.primary.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+html button.primary.primary:disabled, html button.primary.primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
+.tip-text { margin: 6px 0; font-size: var(--fs-m); }
+/* Hinweis zur Stufe, rechts davon die Stimme */
+.status-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.status-foot .note { flex: 1; margin: 0; }
+.status-foot :is(button, select) { flex: none; font-size: var(--fs-s); }
+.count { display: inline-flex; align-items: center; gap: 6px; }
+
+.best-moves { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.best-moves button { width: 100%; display: grid; grid-template-columns: 14px 62px 48px minmax(0, 1fr); gap: 8px; align-items: center; text-align: left; padding: 6px 9px; }
+.best-moves button.current { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.best-moves button.waiting { opacity: 0.4; cursor: default; }
+.best-moves .swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--rank3); }
+.best-moves .rank1 { background: var(--rank1); } .best-moves .rank2 { background: var(--rank2); }
+.best-moves strong { font-size: var(--fs-m); }
+.best-moves .value { font-variant-numeric: tabular-nums; }
+.best-moves .line { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#explain p, #feedback p { margin: 6px 0; font-size: var(--fs-m); line-height: 1.5; }
+.threat { margin: 8px 0 0; padding: 8px 10px; border-left: 4px solid var(--threat); background: var(--soft); border-radius: 4px; font-size: var(--fs-m); }
+.grade { font-weight: 700; } .grade.best, .grade.good { color: var(--green); } .grade.inaccuracy { color: #a16207; } .grade.mistake, .grade.blunder { color: var(--red); }
+html[data-theme="dark"] .grade.inaccuracy { color: #facc15; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+.move-list { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; grid-template-columns: 34px 1fr 1fr; gap: 1px 4px; max-height: 210px; overflow-y: auto; font-size: var(--fs-m); }
+.move-list:empty::before { content: "Noch kein Zug gespielt."; grid-column: 1 / -1; color: var(--muted); }
+.move-list li { display: contents; }
+.move-list .number { color: var(--muted); align-self: center; text-align: right; }
+.move-list button { border-color: transparent; background: none; text-align: left; padding: 3px 8px; }
+.move-list button.current { background: var(--accent-soft); border-color: var(--accent); font-weight: 700; color: var(--text); }
+.move-list .mark { font-size: var(--fs-xs); font-weight: 700; margin-left: 4px; }
+.exchange summary { cursor: pointer; font-size: var(--fs-s); color: var(--muted); }
+.exchange textarea { width: 100%; margin-top: 8px; font: 12px ui-monospace, Consolas, monospace; color: inherit; background: var(--card); border: 1px solid var(--field-line); border-radius: var(--r-ctl); padding: 6px 8px; }
+.chess-footer { text-align: center; color: var(--muted); font-size: var(--fs-s); padding: 8px 12px 20px; }
+
+/* Tablet hoch und Handy: Seitenleiste unter dem Brett */
+@container app (max-width: 900px) {
+  .chess-layout { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 12px; }
+  .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); min-width: 0; margin: 0 auto; }
+  .board-row { --rim: 14px; --rim-thin: 3px; --rim-font: 600 11px system-ui, sans-serif; }
+  .eval-bar { width: 14px; } .eval-bar span { display: none; }
+  .player-line, .type-form { padding-left: 36px; }
+  /* zuerst, was gerade hilft (letzter Zug, Tipp, Erklärung); Status und Einstellungen darunter */
+  .side-now { order: -1; }
+}
+
+/* Handy: „Menü“ steht rechts neben dem Namen, damit die drei Betriebsarten und „Neu“ in eine Zeile passen */
+@container app (max-width: 640px) {
+  .topbar #menuButton { position: absolute; top: 12px; right: 10px; }
+  .topbar .actions { gap: 4px; }
+  .topbar .actions > button, .topbar .segmented button, .topbar .history-buttons button { padding-left: 6px; padding-right: 6px; }
+}
+
+/* ====================================================================================================================
+   Grafik „Pixel“ (html[data-gfx="pixel"]): Brett aus Steinplatten mit Pixel-Figuren und eine Bedienoberfläche wie das
+   HUD eines Strategiespiels der 90er – Stein, Metall, harte Fasen, keine runden Ecken. Bilder: web/pixel/
+   (tools/make-pixel-art.mjs), Schrift der Titel und Knöpfe: web/pixel/chessie-pixel.ttf (tools/make-pixel-font.mjs).
+   Fliesstext bleibt in der gut lesbaren Systemschrift. „Klassisch“ nutzt nichts von hier.
+   ==================================================================================================================== */
+@font-face { font-family: "Chessie Pixel"; src: url("../pixel/chessie-pixel.ttf") format("truetype"); font-display: swap; }
+
+html[data-gfx="pixel"] {
+  --px-font: "Chessie Pixel", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --r-ctl: 0px; --radius: 0px; --r-card: 0px;
+  /* helles Schema: Pergament auf Sandstein */
+  --bg: #8f8672; --card: #efe5cb; --text: #251f14; --muted: #574d39; --line: #3a3122; --field-line: #6c5e42; --soft: #e0d3b1;
+  --accent: #1d4fd8; --accent-soft: #cfdcff; --brand: #9a5b06; --green: #116b33; --red: #a51616;
+  --hud-edge: #1c170e; --hud-hi: #fffaf0; --hud-lo: #a8996f; --hud-title: #3a2a08; --hud-title-bg: #d3c08a;
+  --hud-btn: #d9c99c; --hud-btn-hover: #e6d8ae; --hud-btn-text: #251f14; --hud-inset: #fbf6e6; --hud-bar: #d6c9a4;
+  --hud-on: #2f5fd0; --hud-on-text: #ffffff;
+  --rank1: #1e40af; --rank2: #3b82f6; --rank3: #7db4ff; --threat: #dc2626;
+  --wall: url("../pixel/wall-light.png");
+}
+@media screen {
+  html[data-gfx="pixel"][data-theme="dark"] {
+    --bg: #12141c; --card: #262b3a; --text: #ece8da; --muted: #b0b4c4; --line: #07080c; --field-line: #8790a8; --soft: #1a1e2a;
+    --accent: #7fb0ff; --accent-soft: #24365e; --brand: #f0c040; --green: #5fe08a; --red: #ff8a80;
+    --hud-edge: #05060a; --hud-hi: #56607a; --hud-lo: #12151f; --hud-title: #f0c040; --hud-title-bg: #171a25;
+    --hud-btn: #353c50; --hud-btn-hover: #414a62; --hud-btn-text: #f1eddf; --hud-inset: #10131b; --hud-bar: #1d212e;
+    --hud-on: #2f5fd0; --hud-on-text: #ffffff;
+    --rank1: #2f62e8; --rank2: #5b9bff; --rank3: #a5ccff; --threat: #ef4444;
+    --wall: url("../pixel/wall-dark.png");
+  }
+}
+html[data-gfx="pixel"] body { background: var(--bg) var(--wall) repeat; background-size: 128px 128px; image-rendering: pixelated; }
+html[data-gfx="pixel"] .pixel-art, html[data-gfx="pixel"] .captured img, html[data-gfx="pixel"] .promotion img { image-rendering: pixelated; }
+
+/* ---- Kopfzeile: Metallleiste ---- */
+html[data-gfx="pixel"] .topbar {
+  background: var(--hud-bar); backdrop-filter: none; border-bottom: 3px solid var(--hud-edge);
+  box-shadow: inset 0 2px 0 var(--hud-hi), inset 0 -2px 0 var(--hud-lo), 0 4px 0 rgba(0, 0, 0, 0.3);
+}
+html[data-gfx="pixel"] .brand h1 { font-family: var(--px-font); font-size: 24px; font-weight: 400; letter-spacing: 1px; text-transform: uppercase; line-height: 1.1; text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.25); }
+html[data-gfx="pixel"] .brand h1 span { color: var(--brand); }
+html[data-gfx="pixel"] .brand .logo { image-rendering: auto; }
+
+/* ---- Knöpfe, Felder: Fase, gedrückt versenkt ---- */
+html[data-gfx="pixel"] button {
+  background: var(--hud-btn); color: var(--hud-btn-text); border: 2px solid var(--hud-edge); border-radius: 0;
+  box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo);
+  font-weight: 600;
+}
+html[data-gfx="pixel"] button:hover { background: var(--hud-btn-hover); border-color: var(--hud-edge); }
+html[data-gfx="pixel"] button:active:not(:disabled), html[data-gfx="pixel"] button[aria-pressed="true"] {
+  box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-hi); border-color: var(--hud-edge);
+}
+html[data-gfx="pixel"] button:active:not(:disabled) { background: var(--hud-btn); padding-top: 7px; padding-bottom: 5px; }
+html[data-gfx="pixel"] .segmented button[aria-pressed="true"] { background: var(--hud-on); color: var(--hud-on-text); border-color: var(--hud-edge); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.25); }
+html[data-gfx="pixel"] .segmented button:last-child { border-left: none; }
+html[data-gfx="pixel"] button:disabled { color: var(--muted); cursor: default; box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-lo); }
+html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons) button { border-radius: 0; }
+html[data-gfx="pixel"] .history-buttons button { font-size: 17px; }
+html[data-gfx="pixel"] :where(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 0; }
+html[data-gfx="pixel"] :is(select, input[type="text"], textarea) {
+  background: var(--hud-inset); color: var(--text); border: 2px solid var(--hud-edge); border-radius: 0;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.22);
+}
+html[data-gfx="pixel"] button.primary.primary { background: #c98a12; border-color: var(--hud-edge); color: #1a1203; box-shadow: inset 2px 2px 0 #ffd77a, inset -2px -2px 0 #7a4d05; font: 400 16px/1.15 var(--px-font); letter-spacing: 0.5px; padding: 10px 11px; }
+html[data-gfx="pixel"] button.primary.primary:hover { background: #dc9b1c; border-color: var(--hud-edge); }
+html[data-gfx="pixel"] button.primary.primary:disabled, html[data-gfx="pixel"] button.primary.primary:disabled:hover { background: #8f7a4e; border-color: var(--hud-edge); color: #1a1203; box-shadow: inset 2px 2px 0 #b9a679, inset -2px -2px 0 #5d4d2c; }
+
+/* Die Stimme: in jeder Betriebsart und auch am Handy ohne Umweg über das Menü.
+   Das Wort nur, wo es keine zweite Kopfzeile kostet; die Sprechblase ist durchgestrichen, wenn die Stimme stumm ist */
+.voice-button { display: inline-flex; align-items: center; gap: 6px; }
+.voice-button[hidden] { display: none; }
+.voice-button svg { flex: none; }
+.voice-button .voice-off { display: none; }
+.voice-button[aria-pressed="false"] .voice-off { display: inline; }
+.voice-button[aria-pressed="false"] .voice-lines { display: none; }
+html[data-gfx="pixel"] .voice-button[aria-pressed="true"] { background: var(--hud-btn); }
+.voice-button[aria-pressed="false"] :is(svg, .voice-word) { opacity: 0.65; }
+@container app (max-width: 1480px) { .voice-button .voice-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+/* Ton aus: Knopf erhaben und blass, Note durchgestrichen */
+.sound-button[aria-pressed="false"] > span:first-child { text-decoration: line-through; opacity: 0.6; }
+html[data-gfx="pixel"] .sound-button[aria-pressed="true"] { background: var(--hud-btn); }
+
+/* ---- Karten: Tafeln mit Titelleiste ---- */
+html[data-gfx="pixel"] .side { gap: 14px; }
+html[data-gfx="pixel"] .card {
+  border: 3px solid var(--hud-edge); border-radius: 0; padding: 12px 14px;
+  box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 4px 4px 0 rgba(0, 0, 0, 0.35);
+}
+html[data-gfx="pixel"] .card-head { margin: -10px -12px 8px; padding: 5px 10px; background: var(--hud-title-bg); border-bottom: 2px solid var(--hud-edge); box-shadow: inset 0 -2px 0 var(--hud-lo); }
+html[data-gfx="pixel"] .card h2 { font-family: var(--px-font); font-size: 16px; font-weight: 400; letter-spacing: 1px; text-transform: uppercase; color: var(--hud-title); line-height: 1.15; }
+html[data-gfx="pixel"] .card-head .note { margin: 0; }
+html[data-gfx="pixel"] .status { font-family: var(--px-font); font-size: 16px; font-weight: 400; letter-spacing: 0.5px; line-height: 1.2; }
+html[data-gfx="pixel"] .threat { border: 2px solid var(--hud-edge); border-left: 8px solid var(--threat); border-radius: 0; background: var(--soft); }
+html[data-gfx="pixel"] .tip-text { padding: 7px 10px; border: 2px solid var(--hud-edge); border-left: 8px solid #16a34a; background: var(--soft); }
+
+/* ---- Rangliste und Zugliste ---- */
+html[data-gfx="pixel"] .best-moves button { font-weight: 400; min-height: 40px; grid-template-columns: 14px 70px 48px minmax(0, 1fr); }
+html[data-gfx="pixel"] .best-moves strong { font: 400 16px/1 var(--px-font); }
+html[data-gfx="pixel"] .best-moves button.current { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-hi), inset 0 0 0 4px var(--accent); }
+html[data-gfx="pixel"] .best-moves .swatch { width: 14px; height: 14px; border-radius: 0; border: 2px solid var(--hud-edge); }
+html[data-gfx="pixel"] .move-list { background: var(--hud-inset); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.22); padding: 4px 6px; min-height: 34px; }
+html[data-gfx="pixel"] .move-list button { font-weight: 400; background: none; border-color: transparent; box-shadow: none; min-height: 30px; }
+html[data-gfx="pixel"] .move-list button:hover { background: var(--soft); }
+html[data-gfx="pixel"] .move-list button.current { background: var(--hud-on); color: var(--hud-on-text); border-color: var(--hud-edge); font-weight: 700; }
+html[data-gfx="pixel"] .move-list button.current .grade { color: #fff; }
+html[data-gfx="pixel"] .grade.inaccuracy { color: #7a5200; }
+html[data-gfx="pixel"][data-theme="dark"] .grade.inaccuracy { color: #facc15; }
+html[data-gfx="pixel"] .buttons button, html[data-gfx="pixel"] .type-form button { min-height: 34px; }
+html[data-gfx="pixel"] .chess-footer, html[data-gfx="pixel"] .chess-footer a { color: #fff; text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
+html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius: 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.4); }
+
+/* ---- Brett: füllt seinen schmalen Metallrahmen ganz aus ---- */
+/* so gross, wie Fensterhöhe und Spalte erlauben: Fenster minus Kopfzeile (--topbar-h + --topbar-hide aus shared/header.js),
+   Spielerzeilen, Rahmen und Abstände */
+html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 106px)); }
+/* Stahlleiste mit Nieten in den Ecken; Ziffern und Buchstaben wie eingeschlagen (heller Grund, dunkle Kante darunter).
+   --rim-edge: dunkle Aussenkante, zählt zum Platz, den der Rahmen braucht */
+html[data-gfx="pixel"] .board-row { gap: 10px; --rim: 22px; --rim-thin: 8px; --rim-edge: 3px; --rim-font: 400 16px var(--px-font); }
+html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim) + var(--rim-edge) + 4px) calc(var(--rim) + var(--rim-edge)); }
+.pixel-board { border-radius: 0; overflow: visible; box-shadow: 0 0 0 2px var(--hud-edge); }
+.pixel-rim {
+  border-radius: 0; color: #f5ebcd; text-shadow: 1px 1px 0 #10131c;
+  background:
+    linear-gradient(#aab6cc, #aab6cc) left 3px top 3px / 3px 3px no-repeat, linear-gradient(#aab6cc, #aab6cc) right 3px top 3px / 3px 3px no-repeat,
+    linear-gradient(#aab6cc, #aab6cc) left 3px bottom 3px / 3px 3px no-repeat, linear-gradient(#aab6cc, #aab6cc) right 3px bottom 3px / 3px 3px no-repeat, #3a4359;
+  box-shadow: inset 2px 2px 0 #7d8aa1, inset -2px -2px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge), 4px 7px 0 var(--rim-edge) rgba(0, 0, 0, 0.3);
+}
+.pixel-board :is(.layer-marks, .layer-dots, .layer-fx, .layer-flash) { shape-rendering: crispEdges; }
+.pixel-board .mark-last { fill: rgba(250, 204, 21, 0.42); stroke: #ffe14a; stroke-width: 6; stroke-dasharray: 0; paint-order: fill; }
+.pixel-board .mark-selected { fill: rgba(37, 99, 235, 0.42); }
+.pixel-board .mark-hint { fill: rgba(22, 163, 74, 0.55); }
+.pixel-board .mark-check { fill: rgba(220, 38, 38, 0.62); }
+.pixel-board .select-ring { display: block; fill: rgba(10, 30, 80, 0.35); stroke: #9fd8ff; stroke-width: 5; }
+.pixel-board .target.dot { fill: #2456e0; stroke: #ffffff; stroke-width: 4; }
+.pixel-board .target.ring { fill: none; stroke: #2456e0; stroke-width: 10; }
+.pixel-board .target.other { opacity: 0.55; }
+.pixel-board .arrow { stroke: rgba(255, 255, 255, 0.92); stroke-width: 3; opacity: 0.9; }
+.pixel-board .arrow.rank2 { opacity: 0.84; } .pixel-board .arrow.rank3, .pixel-board .arrow.rank4, .pixel-board .arrow.rank5 { opacity: 0.8; }
+.pixel-board .arrow.faded { opacity: 0.2; }
+.pixel-board.dragging .layer-drag .piece { filter: drop-shadow(6px 10px 0 rgba(0, 0, 0, 0.35)); }
+/* Figuren als Einheiten (board-pixel.js): Bild aus dem Blatt units.png, beschnitten auf ein Bild; gegriffen wird das Feld */
+.pixel-board .unit svg { pointer-events: none; overflow: hidden; }
+.pixel-board .unit .hit { fill: none; pointer-events: all; }
+.pixel-board .unit.hit { filter: brightness(2.6) saturate(0.3); }
+/* Effekte der Szenen: Zauber von Läufer und Dame, Stern am Treffpunkt, Licht der Umwandlung */
+.spark.z0 { fill: #ffffff; } .spark.z1 { fill: #9fe8ff; } .spark.z2 { fill: #5aa8ff; }
+.star.s { fill: #fff6c8; } .star.z { fill: #d8f6ff; }
+.bolt { fill: none; } .bolt.outer { stroke: #5aa8ff; stroke-width: 12; } .bolt.inner { stroke: #ffffff; stroke-width: 4; }
+.shine.outer { fill: rgba(255, 226, 122, 0.45); } .shine.inner { fill: rgba(255, 255, 255, 0.8); }
+
+/* kleine Bewegungen: Auswahlring pulsiert, Tipp blinkt dreimal. Alles in Stufen und nur, solange etwas gewählt ist –
+   beim Nachdenken steht das Brett still. Im Brett nur Animationen, die neu malen (Farbe), keine mit transform oder
+   opacity: Die hebt Chrome auf eigene Ebenen, und Figuren darüber werden unscharf (siehe board-pixel.js pulse) */
+@keyframes px-ring { 50% { stroke: #ffffff; } }
+@keyframes px-hint { 50% { fill: rgba(22, 163, 74, 0.2); } }
+.pixel-board .select-ring { animation: px-ring 0.9s steps(2, jump-none) infinite; }
+.pixel-board .mark-hint { animation: px-hint 0.7s steps(2, jump-none) 3; }
+html[data-motion="off"] .pixel-board :is(.select-ring, .mark-hint) { animation: none; }
+
+/* gewählte Figur im Pixel-Brett: goldene Eckklammern wie in Warcraft 2, die stufig zugreifen; die Figur steht still.
+   Ziele sind goldene Rauten, Schlagfelder rote Klammern (board.js brackets) */
+.pixel-board .mark-selected { fill: rgba(255, 200, 60, 0.2); }
+.pixel-board :is(.select-ring, .target) { display: none; }
+.pixel-board :is(.select-frame, .target-frame, .target-diamond) { display: block; }
+.pixel-board :is(.select-frame, .target-frame) path { fill: none; stroke-linecap: square; stroke-linejoin: miter; }
+.pixel-board :is(.select-frame, .target-frame) .edge { stroke: #1a1203; stroke-width: 12; }
+.pixel-board .select-frame .line { stroke: #ffd24a; stroke-width: 6; }
+.pixel-board .select-frame.on-last .line { stroke: #fffbe8; }
+/* Zugreifen im Takt von board-pixel.js (pulse schaltet .beat am Brett), nicht als CSS-Animation */
+.pixel-board .select-frame { transform-box: fill-box; transform-origin: center; }
+html:not([data-motion="off"]) .pixel-board.beat .select-frame { transform: scale(0.9); }
+.pixel-board .target-frame .edge { stroke: #2a0504; }
+.pixel-board .target-frame .line { stroke: #ff4a3a; stroke-width: 6; }
+.pixel-board .target-diamond .edge { fill: #1a1203; stroke: #1a1203; stroke-width: 11; stroke-linejoin: miter; }
+.pixel-board .target-diamond .line { fill: #ffd24a; stroke: #fff1b0; stroke-width: 3; stroke-linejoin: miter; }
+.pixel-board :is(.target-frame, .target-diamond).other { opacity: 0.5; }
+.pixel-board .target-diamond.best .line { fill: var(--best); stroke: #ffffff; stroke-width: 4; }
+.pixel-board .target-frame.best .line { stroke: var(--best); }
+
+/* „Weiter“ in den Lektionen pulsiert golden, sobald es weitergehen kann; ohne Bewegung leuchtet es nur */
+@keyframes next-glow {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(255, 215, 122, 0.75), 0 0 10px 2px rgba(255, 190, 50, 0.45); }
+  50% { box-shadow: 0 0 0 3px #ffe08a, 0 0 26px 10px rgba(255, 190, 50, 0.95); filter: brightness(1.18); }
+}
+@keyframes px-next-glow {
+  0%, 100% { background: #c98a12; box-shadow: inset 2px 2px 0 #ffd77a, inset -2px -2px 0 #7a4d05, 0 0 0 2px rgba(255, 215, 122, 0.6), 0 0 10px 3px rgba(255, 190, 50, 0.45); }
+  50% { background: #ffc531; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 7px rgba(255, 200, 60, 0.75), 0 0 28px 12px rgba(255, 190, 50, 0.9); }
+}
+#lessonNext.glow { animation: next-glow 1.4s ease-in-out infinite; }
+html[data-gfx="pixel"] #lessonNext.glow { animation: px-next-glow 1.2s steps(4, jump-none) infinite; }
+/* ohne Bewegung: ruhig, aber deutlich */
+html[data-motion="off"] #lessonNext.glow { animation: none; box-shadow: 0 0 0 3px #ffe08a, 0 0 18px 6px rgba(255, 190, 50, 0.8); }
+html[data-motion="off"][data-gfx="pixel"] #lessonNext.glow { background: #e8a91f; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 6px rgba(255, 200, 60, 0.7), 0 0 18px 6px rgba(255, 190, 50, 0.7); }
+
+/* ---- Bewertung als Anzeige-Säule ---- */
+html[data-gfx="pixel"] .eval-bar { width: 26px; margin: var(--rim-thin) 0 calc(var(--rim) + 4px) 4px; border: 3px solid var(--hud-edge); border-radius: 0; background: #14161f; box-shadow: 0 0 0 2px #6d7a91, 0 0 0 4px var(--hud-edge); }
+html[data-gfx="pixel"] .eval-bar .eval-white { background: #f4eedd; box-shadow: inset 3px 0 0 #ffffff, inset -3px 0 0 #b9b1ac; transition: height 0.35s steps(7); }
+html[data-gfx="pixel"] .eval-bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(12.5% - 2px), rgba(90, 100, 125, 0.75) calc(12.5% - 2px), rgba(90, 100, 125, 0.75) 12.5%); pointer-events: none; }
+html[data-gfx="pixel"] .eval-bar span { font: 700 11px system-ui, sans-serif; z-index: 1; color: #14161f; }
+html[data-gfx="pixel"] .eval-bar.black-ahead span { color: #f4eedd; }
+html[data-gfx="pixel"] .eval-bar.covered { background: repeating-linear-gradient(135deg, #2a2f3f 0 6px, #1d212e 6px 12px); }
+html[data-gfx="pixel"][data-motion="off"] .eval-bar .eval-white { transition: none; }
+
+/* Züge behalten ihre Schreibweise: ein grosses D wäre die Dame */
+html[data-gfx="pixel"] #explainTitle { text-transform: none; }
+
+/* ---- Spielerzeilen als Namensschilder ---- */
+html[data-gfx="pixel"] .player-line { margin-left: 44px; margin-right: 8px; padding: 4px 10px; box-sizing: border-box; height: 42px; background: var(--hud-bar); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); }
+html[data-gfx="pixel"] .player-line strong { font-family: var(--px-font); font-size: 16px; font-weight: 400; letter-spacing: 0.5px; }
+/* feste Höhe, immer eine Zeile: sonst rutscht das Brett, sobald die erste Figur geschlagen ist */
+html[data-gfx="pixel"] .player-line .captured { min-width: 0; }
+html[data-gfx="pixel"] .player-line .pieces { min-width: 0; padding-left: 4px; overflow: clip; }
+html[data-gfx="pixel"] .player-line strong { white-space: nowrap; }
+/* wer am Zug ist, zeigt der Pfeil ▶ (und die Statuszeile); ohne den Zusatz bleiben die geschlagenen Figuren in einer Zeile */
+html[data-gfx="pixel"] .player-line strong.turn::after { content: none; }
+html[data-gfx="pixel"] .player-line strong.turn::before { content: "▶ "; color: var(--brand); }
+html[data-gfx="pixel"] .player-line strong.turn::after { font-family: system-ui, sans-serif; font-size: var(--fs-s); letter-spacing: 0; color: var(--muted); }
+html[data-gfx="pixel"] .player-line .captured img { width: 25px; height: 30px; flex: none; }
+/* Anzahl wie ein Zähler im Spiel: Pixelschrift, weiss mit dunklem Rand, leicht über der Ecke der Figur */
+html[data-gfx="pixel"] .player-line .captured .group { margin-right: 3px; }
+html[data-gfx="pixel"] .player-line .captured .group i { margin: 0 0 -1px -2px; font: 400 16px var(--px-font); color: #ffffff;
+  text-shadow: 2px 0 #16132a, -2px 0 #16132a, 0 2px #16132a, 0 -2px #16132a, 2px 2px #16132a, -2px 2px #16132a, 2px -2px #16132a, -2px -2px #16132a; }
+html[data-gfx="pixel"] .player-line .captured b { color: var(--text); font: 400 16px var(--px-font); }
+html[data-gfx="pixel"] .type-form { margin: 8px 8px 0 44px; padding: 6px 10px; background: var(--card); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); color: var(--text); }
+/* Spielerzeile und Zugeingabe nebeneinander: so bleibt dem Brett mehr Höhe */
+html[data-gfx="pixel"] .under-board { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 8px 0 44px; }
+html[data-gfx="pixel"] .under-board .player-line { flex: 1 1 150px; margin: 0; }
+html[data-gfx="pixel"] .under-board .type-form { flex: 0 1 auto; margin: 0; padding: 4px 8px; }
+html[data-gfx="pixel"] .type-form input { width: 110px; }
+html[data-gfx="pixel"] .type-error:empty { display: none; }
+html[data-gfx="pixel"] .promotion { background: rgba(8, 10, 16, 0.6); border-radius: 0; }
+html[data-gfx="pixel"] .promotion .choice button { aspect-ratio: 50 / 60; padding: 2px; background: var(--card); }
+html[data-gfx="pixel"] .promotion img { object-fit: contain; }
+
+/* Handy: Menü, ↶ ↷, Spielen | Analyse und Neu bleiben in einer Zeile */
+@container app (max-width: 640px) {
+  html[data-gfx="pixel"] .topbar { padding-left: 8px; padding-right: 8px; }
+  html[data-gfx="pixel"] .topbar .actions { gap: 3px; }
+  html[data-gfx="pixel"] .topbar .actions > button, html[data-gfx="pixel"] .topbar .segmented button { padding-left: 5px; padding-right: 5px; }
+}
+@container app (max-width: 900px) {
+  html[data-gfx="pixel"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); }
+  html[data-gfx="pixel"] .chess-layout { padding: 8px 4px; }
+  html[data-gfx="pixel"] .eval-bar { width: 12px; margin: var(--rim-thin) 0 calc(var(--rim) + 4px) 2px; border-width: 2px; box-shadow: 0 0 0 1px #6d7a91, 0 0 0 2px var(--hud-edge); }
+  html[data-gfx="pixel"] .eval-bar span { display: none; }
+  html[data-gfx="pixel"] .board-row { gap: 5px; --rim: 15px; --rim-thin: 4px; --rim-edge: 2px; --rim-font: 400 16px var(--px-font); }
+  html[data-gfx="pixel"] .pixel-rim { box-shadow: inset 1px 1px 0 #7d8aa1, inset -1px -1px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge); background: #3a4359; }
+  html[data-gfx="pixel"] .player-line { margin: 2px 4px 2px 20px; padding: 4px 6px; gap: 2px; }
+  html[data-gfx="pixel"] .player-line .captured img { width: 20px; height: 24px; }
+  html[data-gfx="pixel"] .under-board { margin: 2px 4px 0 20px; }
+  html[data-gfx="pixel"] .side { padding: 0 4px; }
+  html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons) button { min-width: 42px; }
+  html[data-gfx="pixel"] .topbar .actions { gap: 4px; }
+  html[data-gfx="pixel"] .best-moves button, html[data-gfx="pixel"] .move-list button, html[data-gfx="pixel"] .buttons button, html[data-gfx="pixel"] .type-form button, html[data-gfx="pixel"] .type-form input, html[data-gfx="pixel"] .settings select, html[data-gfx="pixel"] .count select, html[data-gfx="pixel"] :is(.lesson-voice, .status-foot) :is(button, select) { min-height: 42px; }
+  html[data-gfx="pixel"] .exchange summary { padding: 12px 0; }
+}
+
+/* ====================================================================================================================
+   Tafeln neben dem Brett: schmal und flach, damit das Brett die Hauptsache bleibt. Am Handy und Tablet (Tafeln unter dem
+   Brett) bleiben die grossen Tippflächen.
+   ==================================================================================================================== */
+@container app (min-width: 901px) {
+  .side { --fs-l: 14.5px; --fs-m: 13px; --fs-s: 12px; --fs-xs: 11px; gap: 10px; }
+  .side .card { padding: 10px 12px; }
+  .side :is(button, select) { padding: 4px 9px; min-height: 28px; font-size: var(--fs-s); }
+  .side select { padding: 2px 4px; }
+  .side .settings { gap: 6px 5px; }
+  .side .settings select { padding: 2px 1px; font-size: 11.5px; }
+  .side .best-moves button { grid-template-columns: 12px 54px 40px minmax(0, 1fr); gap: 6px; padding: 3px 8px; min-height: 28px; }
+  .side .move-list { grid-template-columns: 28px 1fr 1fr; }
+  .side .move-list button { padding: 1px 7px; min-height: 24px; }
+  .side :is(#explain, #feedback) p { margin: 4px 0; line-height: 1.4; }
+  .side .threat { margin-top: 6px; padding: 6px 9px; }
+
+  html[data-gfx="pixel"] .side { gap: 10px; }
+  html[data-gfx="pixel"] .side .card { border-width: 2px; padding: 8px 10px; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); }
+  html[data-gfx="pixel"] .side .card-head { margin: -6px -8px 6px; padding: 2px 8px 3px; }
+  html[data-gfx="pixel"] .side .best-moves button { min-height: 28px; padding: 2px 8px; grid-template-columns: 14px 60px 40px minmax(0, 1fr); }
+  html[data-gfx="pixel"] .side .move-list button { min-height: 24px; }
+  html[data-gfx="pixel"] .side .buttons button { min-height: 28px; }
+  html[data-gfx="pixel"] .side button.primary.primary { padding: 5px 11px; }
+  html[data-gfx="pixel"] .side .lesson-voice :is(button, select) { min-height: 26px; }
+  html[data-gfx="pixel"] .player-line { height: 34px; padding-top: 2px; padding-bottom: 2px; }
+  html[data-gfx="pixel"] .player-line .captured img { width: 21px; height: 25px; }
+  html[data-gfx="pixel"] .type-form { padding-top: 2px; padding-bottom: 2px; }
+  html[data-gfx="pixel"] .type-form button { min-height: 26px; padding: 2px 9px; }
+  html[data-gfx="pixel"] .type-form input { padding: 2px 7px; }
+}
+
+/* ====================================================================================================================
+   Breites Fenster: Brett in der Mitte. Links Status und alles zum Nachschauen (Zugliste, Lektionen), rechts, was gerade
+   hilft (Aufgabe, letzter Zug, beste Züge, Erklärung). Das Brett richtet sich nach der Fensterhöhe; darum zählt auch das
+   Seitenverhältnis: Ist das Fenster eher hoch als breit, bleiben alle Tafeln rechts.
+   ==================================================================================================================== */
+@container app (min-width: 1240px) {
+  @media (min-aspect-ratio: 8/5) {
+    .chess-layout {
+      --beside: 676px;
+      grid-template-columns: minmax(290px, var(--side-w)) auto minmax(290px, var(--side-w)); grid-template-rows: auto 1fr; row-gap: 10px;   /* auto: zuerst bekommt das Brett seinen Platz */
+    }
+    .side { display: contents; }
+    .board-column { grid-column: 2; grid-row: 1 / span 2; }
+    #statusCard { grid-column: 1; grid-row: 1; container: status / inline-size; }
+    /* schmale Spalte: die vier Einstellungen zwei und zwei statt einer allein in der zweiten Zeile */
+    @container status (max-width: 318px) {
+      .side .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+      .side .settings select { width: 100%; }
+    }
+    .side-rest { grid-column: 1; grid-row: 2; }
+    .side-now { grid-column: 3; grid-row: 1 / span 2; }
+    html[data-view="learn"] .side-rest { grid-row: 1 / span 2; }
+    /* links ist Platz bis zum Fensterrand */
+    .side .move-list { max-height: max(210px, calc(100vh / var(--ui-zoom, 1) - 330px)); }
+    html .side .lesson-list { max-height: max(210px, calc(100vh / var(--ui-zoom, 1) - 160px)); }
+  }
+}

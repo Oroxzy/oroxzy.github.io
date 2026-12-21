@@ -1,0 +1,78 @@
+/* Info-Fenster im Brett (js/notice.js): Partieende als Fenster, besondere Züge als kurze Einblendung.
+   Grundform für „Klassisch“, darunter die Tafeln im Pixel-Look. */
+.notice-result { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 10px; overflow: auto; background: rgba(10, 14, 24, 0.55); }
+.notice-result[hidden], .notice-event[hidden] { display: none; }
+.notice-card { position: relative; box-sizing: border-box; width: min(400px, 100%); padding: 18px 20px 16px; text-align: center; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
+.notice-card p { margin: 0; }
+.notice-king { display: block; height: 76px; margin: 0 auto 4px; }
+.notice-title { margin: 0; font-size: 30px; line-height: 1.15; color: var(--accent); }
+.notice-result.win .notice-title { color: var(--green); }
+.notice-result.lose .notice-title { color: var(--red); }
+.notice-card .notice-word { margin: 4px 0 8px; font-size: var(--fs-l); font-weight: 700; }
+.notice-text { font-size: var(--fs-m); line-height: 1.5; }
+.notice-count { display: flex; justify-content: center; gap: 8px; margin: 12px 0 0; }
+.notice-count div { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 4px; background: var(--soft); border-radius: 8px; }
+.notice-count dt { font-size: var(--fs-xs); color: var(--muted); }
+.notice-count dd { margin: 0; font-size: var(--fs-l); font-weight: 700; }
+.notice-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+.notice-buttons button { min-height: 40px; }
+.notice-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; padding: 0; border: none; background: none; color: var(--muted); }
+
+.notice-event { position: absolute; left: 50%; top: 8px; z-index: 3; transform: translateX(-50%); box-sizing: border-box; width: min(440px, calc(100% - 16px)); display: grid; gap: 2px; padding: 8px 14px; text-align: center; pointer-events: none; color: var(--text); background: var(--card); border: 2px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
+.notice-event.low { top: auto; bottom: 8px; }
+.notice-event strong { font-size: var(--fs-l); }
+.notice-event span { font-size: var(--fs-m); line-height: 1.4; }
+
+html:not([data-motion="off"]) .notice-card { animation: notice-in 0.28s steps(5, end); }
+html:not([data-motion="off"]) .notice-event { animation: notice-slide 0.2s steps(4, end); }
+@keyframes notice-in { from { transform: translateY(24px) scale(0.85); opacity: 0; } }
+@keyframes notice-slide { from { transform: translate(-50%, -14px); opacity: 0; } }
+
+html[data-gfx="pixel"] .notice-card, html[data-gfx="pixel"] .notice-event { border: 3px solid var(--hud-edge); border-radius: 0; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 0 0 0 3px #c98a12, 0 0 0 6px var(--hud-edge), 6px 10px 0 4px rgba(0, 0, 0, 0.4); }
+html[data-gfx="pixel"] .notice-title { font: 400 40px/1.1 var(--px-font); letter-spacing: 2px; text-transform: uppercase; text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35); color: var(--hud-title); }
+html[data-gfx="pixel"] .notice-card .notice-word { font: 400 16px/1.25 var(--px-font); letter-spacing: 0.5px; }
+html[data-gfx="pixel"] .notice-king { image-rendering: pixelated; height: 87px; }
+/* geschaffte Lektion: eine Reihe Figuren tanzt, jede in ihrem eigenen Takt */
+.notice-dance { display: flex; justify-content: center; align-items: flex-end; gap: 6px; height: 74px; margin: 0 auto 6px; }
+.notice-dancer { display: block; height: 54px; transform-origin: 50% 100%; }
+html[data-gfx="pixel"] .notice-dancer { image-rendering: pixelated; height: 58px; }
+@keyframes notice-dance {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  15% { transform: translateY(0) scale(1.1, 0.88); }
+  45% { transform: translateY(-16px) rotate(-8deg) scale(0.95, 1.06); }
+  60% { transform: translateY(-16px) rotate(7deg); }
+  85% { transform: translateY(0) scale(1.07, 0.92); }
+}
+html:not([data-motion="off"]) .notice-dancer { animation: notice-dance 0.9s ease-in-out infinite; animation-delay: calc(var(--i) * -0.17s); }
+html:not([data-motion="off"]) .notice-dancer:nth-child(even) { animation-duration: 1.05s; }
+html:not([data-motion="off"]) .notice-dancer:nth-child(3n) { animation-duration: 0.8s; }
+html:not([data-motion="off"])[data-gfx="pixel"] .notice-dancer { animation-timing-function: steps(3, jump-none); }
+/* Niederlage: der eigene König liegt am Boden */
+.notice-result.lose .notice-king { transform: rotate(90deg); }
+html[data-gfx="pixel"] .notice-count div { border-radius: 0; border: 2px solid var(--hud-edge); background: var(--hud-inset); }
+html[data-gfx="pixel"] .notice-count dd { font: 400 24px/1.1 var(--px-font); }
+html[data-gfx="pixel"] .notice-close, html[data-gfx="pixel"] .notice-close:hover { border: none; background: none; box-shadow: none; }
+html[data-gfx="pixel"] .notice-event { margin-top: 4px; }
+html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font); letter-spacing: 1px; color: var(--hud-title); }
+
+@container app (max-width: 900px) {
+  .notice-card { padding: 12px 12px 10px; }
+  .notice-king, html[data-gfx="pixel"] .notice-king { display: none; }
+  .notice-dance { height: 50px; gap: 4px; margin-bottom: 4px; }
+  .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 36px; }
+  html[data-gfx="pixel"] .notice-title { font-size: 32px; }
+  .notice-text, .notice-event span { font-size: 13px; }
+  .notice-count { margin-top: 8px; } .notice-buttons { margin-top: 10px; }
+}
+/* „Schachmatt“ und „Niederlage“ haben neben dem ✕ Platz */
+@container app (max-width: 430px) {
+  /* enger, damit alle drei Knöpfe ins kleine Brett passen */
+  .notice-result { padding: 4px; }
+  .notice-card { padding: 6px 10px 8px; }
+  .notice-count, .notice-buttons { margin-top: 6px; }
+  .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 36px; }
+  .notice-dance { height: 40px; margin-bottom: 2px; }
+  .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 28px; }
+  html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.4; letter-spacing: 1px; }
+}
+@container app (max-width: 350px) { .notice-count { display: none; } }

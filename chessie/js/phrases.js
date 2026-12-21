@@ -1,0 +1,231 @@
+// Was die Stimme beim Spielen sagt: feste Sätze und Zug-Phrasen, die voice.js hintereinander abspielt. Jeder Baustein hat
+// eine eigene Aufnahme (allPhrases() ist die Liste für tools/stimme-texte.mjs). Rein, ohne DOM; geprüft in tests-core.js.
+// Regeln für neue Sätze: immer klar, wem eine Figur gehört (deine, gegnerische); ein Vorschlag ist noch nicht passiert
+// („Damit gewinnst du …“); was der Gegner tun könnte, steht mit „kann“, denn beim Sprechen hat er vielleicht schon anders
+// gezogen; was auf etwas folgt, ist damit verbunden (denn, darum, damit, so). „du“ ist, wer gerade zieht oder gezogen hat.
+// Kein Doppelpunkt vor einem ganzen Satz: [softly] steht nur vor Sätzen, die nach . ! ? anfangen (tools/sprechtext.mjs).
+import { Chess } from '../vendor/chess.js/chess.js';
+import { PIECE, SIDE, pieceOf } from './judge.js';
+
+const FILES = 'abcdefgh', RANKS = '12345678';
+const RANK_WORD = ['ersten', 'zweiten', 'dritten', 'vierten', 'fünften', 'sechsten', 'siebten', 'achten'];
+const BECOMES = { q: 'zur Dame', r: 'zum Turm', b: 'zum Läufer', n: 'zum Springer' };
+
+// auf einen Satzanfang folgt ein Zug oder eine Figur; die erste Fassung kommt zuerst, variety.js wechselt ab
+export const LEADS = {
+  best: ['Dein bester Zug ist:', 'Am besten spielst du:', 'An deiner Stelle würde ich spielen:', 'Mein Tipp für dich:', 'Ein starker Zug für dich:', 'Versuch es mit:',
+    'Ich würde hier ziehen:', 'Gut wäre jetzt:', 'Probier doch mal:', 'Stark ist hier:', 'Mein Vorschlag:'],
+  // nach einer Drohung, die der Zug abwehrt
+  against: ['Darum spielst du am besten:', 'Dagegen hilft dir:', 'Das verhinderst du mit:', 'Die beste Antwort darauf:', 'Das wehrst du ab mit:'],
+  // in der Analyse ziehen beide Seiten
+  w: ['Für Weiss am besten:', 'Weiss spielt am besten:', 'Ein starker Zug für Weiss:'],
+  b: ['Für Schwarz am besten:', 'Schwarz spielt am besten:', 'Ein starker Zug für Schwarz:'],
+  // Tipp: mit welcher Figur ein guter Zug geht. Ein Bauer ist keine „Figur“ (wie in „eine Figur gewinnen“): für ihn nur hint
+  look: ['Schau auf deine Figur:', 'Einen guten Zug hat deine Figur:', 'Such einen Zug für deine Figur:'],
+  hint: ['Schau dir das mal an:', 'Ein Hinweis, es geht um:', 'Hier steckt ein guter Zug drin:', 'Achte auf:'],
+  threat: ['Achtung, der Gegner droht:', 'Vorsicht, der Gegner könnte spielen:', 'Pass auf, der Gegner plant:', 'Gib acht, der Gegner kann spielen:', 'Aufgepasst, als Nächstes kann der Gegner spielen:'],
+  answer: ['Denn der Gegner kann darauf spielen:', 'Denn darauf hat der Gegner eine starke Antwort:', 'Das kann der Gegner ausnutzen:', 'Denn dann kann der Gegner spielen:'],
+  better: ['Besser wäre gewesen:', 'Stärker gewesen wäre:', 'Da gab es etwas Besseres:', 'Richtig wäre gewesen:', 'Stärker war hier:'],
+  // nachdem gesagt ist, warum der Zug schlecht war
+  instead: ['Darum wäre besser gewesen:', 'Besser wäre also gewesen:', 'Klüger wäre also gewesen:'],
+  saves: ['Damit schützt du deine Figur:', 'So rettest du deine Figur:'],
+  // dasselbe, auch für einen Bauern
+  cover: ['Damit deckst du:', 'So schützt du:'],
+};
+// oder die Empfehlung folgt erst nach dem Zug
+export const TAILS = ['Das wäre dein stärkster Zug.', 'Etwas Besseres hast du hier nicht.', 'Das ist hier der beste Zug.', 'Das würde ich spielen.'];
+// „Etwas Besseres hast du hier nicht“ klingt nach Not: nur, wenn du schlechter stehst
+export const GRIM_TAILS = new Set([TAILS[1]]);
+// Vortext aller Zug-Aufnahmen; steckt in ihrem Dateinamen, also nie ändern
+const SPOKEN_AFTER = 'Der beste Zug ist:';
+
+// ---------- Züge ----------
+export const nameOn = (type, square) => `${PIECE[type].name} ${square}.`;
+const taking = (type, square) => `${PIECE[type].name} schlägt ${square}.`;
+const castle = { k: 'Kurze Rochade.', q: 'Lange Rochade.' };
+const PASSING = 'En passant.';
+const becomes = (type) => `Umwandlung ${BECOMES[type]}.`;
+const fromFile = (file) => `Von der ${file}-Linie aus.`;
+const fromRank = (rank) => `Von der ${RANK_WORD[rank - 1]} Reihe aus.`;
+
+// Zug von chess.js (verbose) als Bausteine: ['Springer d2.', 'Von der b-Linie aus.']
+export function movePhrase(move) {
+  if (move.flags.includes('k')) return [castle.k];
+  if (move.flags.includes('q')) return [castle.q];
+  const out = [move.captured ? taking(move.piece, move.to) : nameOn(move.piece, move.to)];
+  // könnte eine zweite gleiche Figur dorthin, nennt die Kurznotation Linie oder Reihe
+  let from = move.piece === 'p' ? '' : move.san.replace(/[x+#]/g, '').slice(1, -2);
+  if (move.piece === 'p' && move.captured) {
+    const others = new Chess(move.before).moves({ verbose: true }).filter((m) => m.piece === 'p' && m.to === move.to && m.from !== move.from);
+    if (others.length) from = move.from[0];
+  }
+  for (const sign of from) out.push(FILES.includes(sign) ? fromFile(sign) : fromRank(sign));
+  if (move.flags.includes('e')) out.push(PASSING);
+  if (move.promotion) out.push(becomes(move.promotion));
+  return out;
+}
+
+// ---------- Gründe (nach einem Zug gesprochen) ----------
+// who: 'du' = der Zug ist ein Vorschlag für dich, 'er' = der Gegner könnte ihn spielen
+const ORDER = 'kqrbn';
+const TWO = { q: 'zwei Damen', r: 'zwei Türme', b: 'zwei Läufer', n: 'zwei Springer' };
+// die zwei wertvollsten Ziele einer Gabel
+export function forkPhrase(types, who = 'du') {
+  if (who === 'er') return 'Gabel! Damit kann er zwei deiner Figuren gleichzeitig angreifen.';
+  const [a, b] = [...types].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y));
+  return `Gabel! Das greift ${a === b ? TWO[a] : `${PIECE[a].den} und ${PIECE[b].den}`} gleichzeitig an.`;
+}
+export const GAINS = ['eine Dame', 'einen Turm', 'eine Figur', 'Material', 'einen Bauern'];
+const lose = (words) => words.replace('eine Dame', 'deine Dame');
+export const gainPhrase = (words, who = 'du') => (who === 'du' ? `Damit gewinnst du ${words}.` : `Das kann dich ${lose(words)} kosten.`);
+export const mateIn = (n, who = 'du') => (who === 'du' ? `Das führt zum Matt in ${n} Zügen.` : `Damit kann er dich in ${n} Zügen matt setzen.`);
+export const checkPhrase = (who = 'du') => (who === 'du' ? 'Damit gibst du Schach, und der Gegner muss sofort reagieren.' : 'Damit kann er dir Schach geben.');
+export const attackPhrase = (type, who = 'du') => (who === 'du' ? `Damit greifst du ${pieceOf(type, 'gegner', true)} an.` : `Damit kann er ${pieceOf(type, 'dein', true)} angreifen.`);
+export const rescuePhrase = (type) => `Denn ${pieceOf(type, 'dein')} ist bedroht, und dort steht ${type === 'q' ? 'sie' : 'er'} sicher.`;
+export const developText = (type) => `Damit bringst du ${pieceOf(type, 'dein', true)} ins Spiel.`;
+export const WHY = {
+  mate: 'Damit setzt du matt und gewinnst die Partie.',
+  sure: 'Damit ist der Sieg sicher.',
+  kingOut: 'Denn dein König muss aus dem Schach.',
+  takeAttacker: 'Damit schlägst du die Figur, die dir Schach gibt.',
+  block: 'So stellst du eine Figur schützend vor deinen König.',
+  castle: 'Dann steht dein König sicherer, und der Turm kommt ins Spiel.',
+  discovered: 'Abzugsschach! Damit greift deine Figur dahinter den gegnerischen König an.',
+  pin: 'Fesselung! Die gegnerische Figur kann kaum weg, weil dahinter eine wertvollere steht.',
+  skewer: 'Spiess! Die gegnerische Figur muss ausweichen, und dann schlägst du die dahinter.',
+  trade: 'Der Gegner schlägt danach zurück, es ist also ein Tausch.',
+  swap: 'Damit schlägst du zurück, es ist also ein Tausch.',
+  partly: 'Damit holst du dir einen Teil zurück.',
+  center: 'Damit besetzt dein Bauer das Zentrum und macht Platz für deine Figuren.',
+  watchPawn: 'Damit kontrolliert dein Bauer das Zentrum.',
+  watch: 'Von dort kontrolliert deine Figur das Zentrum.',
+  king: 'Denn im Endspiel soll dein König aktiv mithelfen.',
+  quiet: 'Ein ruhiger Zug, der deine Stellung verbessert.',
+  lost: 'Du stehst zwar schlecht, aber so wehrst du dich am besten.',
+  doomed: 'Das Matt kannst du aber nicht mehr verhindern.',
+  weaker: 'Dieser Zug ist klar schwächer als der beste.',
+  threatMate: 'Das wäre matt!',
+  stopsMate: 'Damit verhinderst du das Matt.',
+  mateStays: 'Vorsicht, das Matt droht trotzdem weiter.',
+};
+// dieselben Gründe, wenn der Gegner zieht; nur was bei Drohungen und starken Antworten vorkommt
+export const THEIRS = {
+  mate: WHY.threatMate,
+  sure: 'Damit ist ihm der Sieg kaum noch zu nehmen.',
+  discovered: 'Abzugsschach! Damit kann seine Figur dahinter deinen König angreifen.',
+  pin: 'Fesselung! Deine Figur kann dann kaum weg, weil dahinter eine wertvollere steht.',
+  skewer: 'Spiess! Deine Figur muss dann ausweichen, und er schlägt die dahinter.',
+};
+
+// Andere Fassungen derselben Aussage
+export const OTHERS = {
+  ...Object.fromEntries(GAINS.flatMap((words) => [[gainPhrase(words), [`Das gewinnt ${words}.`, `So holst du dir ${words}.`]], [gainPhrase(words, 'er'), [`Dann verlierst du ${lose(words)}.`]]])),
+  ...Object.fromEntries(['q', 'r', 'b', 'n'].map((type) => [attackPhrase(type), [`So bedrohst du ${pieceOf(type, 'gegner', true)}.`]])),
+  ...Object.fromEntries(['q', 'r', 'b', 'n', 'p'].map((type) => [rescuePhrase(type), [`So bringst du ${pieceOf(type, 'dein', true)} in Sicherheit.`]])),
+  ...Object.fromEntries(['n', 'b'].map((type) => [developText(type), [`Denn auf der Grundreihe nützt dir der ${PIECE[type].name} wenig.`, `So entwickelst du ${pieceOf(type, 'dein', true)}. Er kommt von der Grundreihe ins Spiel.`]])),
+  [checkPhrase()]: ['Und das mit Schach.'],
+  [WHY.center]: ['Denn in der Mitte steht dein Bauer stark.', 'So bekommst du mehr Platz in der Mitte.', 'So nimmst du dir die Mitte.', 'Ein klassischer Zug für die Mitte.'],
+  [WHY.watch]: ['Von dort hat deine Figur die Mitte im Blick.'],
+  [WHY.watchPawn]: ['Damit ist das Zentrum besser bewacht.'],
+  [WHY.trade]: ['Das läuft auf einen Tausch hinaus.', 'Danach wird getauscht.'],
+  [WHY.quiet]: ['So verbesserst du deine Stellung, ganz ohne Eile.', 'Ein kleiner, nützlicher Zug.', 'Nichts Grosses, aber deine Stellung wird besser.'],
+  [LEADS.saves[0]]: [...LEADS.saves.slice(1), ...LEADS.cover],
+  [LEADS.cover[0]]: LEADS.cover.slice(1),
+};
+
+// ---------- Einstufung des eigenen Zugs ----------
+// guter Zug: Schweigen. Welcher Satz drankommt, entscheidet pick (variety.js)
+const GRADE = {
+  best: ['Sehr gut, das war der beste Zug.', 'Genau, besser ging es nicht.', 'Stark gespielt!', 'Ausgezeichnet!', 'Prima, genau richtig.', 'Den hätte ich auch gespielt.'],
+  good: [],
+  inaccuracy: ['Das war etwas ungenau.', 'Nicht schlecht, aber nicht ganz genau.', 'Knapp daneben.', 'Fast!', 'Beinahe, aber nicht ganz.'],
+  mistake: ['Das war ein Fehler.', 'Das war leider ein Fehler.', 'Das war nicht gut.', 'Da ist etwas schiefgegangen.', 'Schade, das war kein guter Zug.'],
+  blunder: ['Das war ein Patzer.', 'Oh, das war ein grober Fehler.', 'Autsch, das kann teuer werden.', 'Das war ein schwerer Fehler.'],
+};
+// better: Bausteine des besseren Zugs; reason: { phrase, say } der besten Antwort des Gegners
+export function gradePhrases({ grade, better = [], reason = null }, pick = (list) => list[0]) {
+  const words = GRADE[grade] || [];
+  if (!words.length) return [];
+  const out = [pick(words)];
+  if (grade === 'best') return out;
+  const why = grade !== 'inaccuracy' && reason?.phrase?.length && reason.say?.length;
+  if (why) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
+  if (better?.length) out.push(pick(why ? LEADS.instead : LEADS.better), ...better);
+  return out;
+}
+
+export const promotionPhrase = (type) => `Am besten nimmst du ${PIECE[type].den}.`;
+
+// ---------- Info-Fenster und Einblendungen (notice.js) ----------
+export const CHECK = 'Schach!';
+const KING = { w: 'weisse', b: 'schwarze' };
+const NOW = { q: 'eine Dame', r: 'ein Turm', b: 'ein Läufer', n: 'ein Springer' };
+// du: dein Zug (in der Analyse jeder), er: Zug des Gegners. Das ist schon passiert, darum Vergangenheit
+export const eventWords = {
+  castle: { du: 'Dein König steht jetzt sicherer, und dein Turm kommt ins Spiel.', er: 'Der Gegner hat rochiert, darum steht sein König jetzt sicherer.' },
+  passing: { du: 'Du hast im Vorbeigehen geschlagen. Das geht nur sofort, nachdem ein Bauer zwei Felder vorgerückt ist.', er: 'Der Gegner hat im Vorbeigehen geschlagen, weil dein Bauer eben zwei Felder vorgerückt ist.' },
+  promotion: { du: (type) => `Dein Bauer hat die letzte Reihe erreicht, darum ist er jetzt ${NOW[type]}.`, er: () => 'Der Gegner hat mit einem Bauern die letzte Reihe erreicht, darum durfte er ihn umwandeln.' },
+  check: (turn) => `Der ${KING[turn]} König wird angegriffen und muss sofort gerettet werden.`,
+  ownKing: 'Dein König wird angegriffen, darum musst du ihn jetzt retten. Zieh ihn weg, stell etwas dazwischen, oder schlag den Angreifer.',
+  theirKing: 'Du greifst den gegnerischen König an, darum muss der Gegner ihn jetzt retten.',
+};
+export const eventNames = { k: castle.k, q: castle.q, e: PASSING, promotion: becomes };
+const TRAPPED = 'angegriffen und hat keinen Ausweg mehr';
+export const resultWords = {
+  win: () => `Der gegnerische König ist ${TRAPPED}. Darum hast du gewonnen!`,
+  lose: () => `Dein König ist ${TRAPPED}. Darum hat Stockfish gewonnen.`,
+  mate: (king) => `Der ${KING[king]} König ist ${TRAPPED}. Damit ist die Partie zu Ende.`,
+  stalemate: (turn) => `${SIDE[turn]} ist am Zug, hat aber keinen erlaubten Zug. Weil der König nicht im Schach steht, ist es kein Matt, und niemand gewinnt.`,
+  material: () => 'Mit den Figuren, die noch da sind, kann niemand mehr mattsetzen. Darum gewinnt keiner.',
+  repetition: () => 'Dieselbe Stellung stand zum dritten Mal auf dem Brett, darum endet die Partie ohne Sieger.',
+  fifty: () => '50 Züge lang wurde kein Bauer bewegt und nichts geschlagen, darum endet die Partie ohne Sieger.',
+};
+export const resultPhrase = (key, king) => `${{ win: 'Sieg!', lose: 'Schachmatt.', mate: 'Schachmatt.' }[key] || 'Remis.'} ${resultWords[key](king)}`;
+
+// Auflösung am Ende der Partie (why.js): auf einen Satz mit Doppelpunkt folgt die Figur, „Turm a8.“
+export const SOLUTION = {
+  check: 'Diese Figur greift den König an:',
+  checks: 'Zwei Figuren greifen den König an:',
+  guards: 'Die Fluchtfelder bewacht:',
+  helps: 'Dabei hilft:',
+  blocked: 'Und eigene Figuren stehen ihm im Weg.',
+  smothered: 'Weggehen kann er nicht, denn eigene Figuren stehen ihm im Weg.',
+  take: 'Niemand kann den Angreifer schlagen.',
+  cover: 'Denn ihn beschützt:',
+  block: 'Und dazwischenstellen geht auch nicht.',
+  double: 'Gegen zwei Angreifer hilft kein Schlagen und kein Dazwischenstellen.',
+  mate: 'Darum ist es matt.',
+  calm: 'Niemand greift den König an, also ist es kein Matt.',
+  stuck: 'Und auch sonst kann keine Figur ziehen.',
+  stalemate: 'Darum ist es patt, und niemand gewinnt.',
+};
+
+// So ziehen die Figuren (Hilfe beim Anwählen)
+export const HOW_IT_MOVES = {
+  p: 'Der Bauer zieht ein Feld geradeaus, vom Startfeld aus auch zwei. Er schlägt aber schräg nach vorn.',
+  n: 'Der Springer zieht zwei Felder gerade und eins zur Seite. Als einzige Figur darf er über andere springen.',
+  b: 'Der Läufer zieht schräg, so weit der Weg frei ist. Er bleibt immer auf seiner Feldfarbe.',
+  r: 'Der Turm zieht gerade, so weit der Weg frei ist: vor, zurück oder zur Seite.',
+  q: 'Die Dame zieht gerade und schräg, so weit der Weg frei ist. Sie ist die stärkste Figur.',
+  k: 'Der König zieht ein Feld in jede Richtung, aber nie auf ein angegriffenes Feld.',
+};
+
+// ---------- alle Bausteine ----------
+// [{ text, where, after }]; after: Satzanfang, auf den der Baustein folgt (Betonung, als Vortext an ElevenLabs)
+export function allPhrases() {
+  const out = [];
+  const add = (where, ...texts) => { for (const text of texts.flat()) out.push({ where, text }); };
+  const both = (list, phrase) => list.flatMap((item) => ['du', 'er'].map((who) => phrase(item, who)));
+  add('Anfang', Object.values(LEADS).flat());
+  add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
+  add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
+  add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
+  add('Einstufung', Object.values(GRADE).flat());
+  add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
+  add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)));
+  add('Auflösung', Object.values(SOLUTION));
+  add('Figur', Object.values(HOW_IT_MOVES));
+  add('Zusatz', Object.values(castle), PASSING, Object.keys(BECOMES).map(becomes), [...FILES].map(fromFile), [...RANKS].map(fromRank));
+  for (const type of 'pnbrqk') for (const file of FILES) for (const rank of RANKS) for (const text of [nameOn(type, file + rank), taking(type, file + rank)]) out.push({ where: `Zug ${PIECE[type].name}`, text, after: SPOKEN_AFTER });
+  return out;
+}

@@ -1,0 +1,352 @@
+// Selbsttest der reinen Rechenteile (ohne Brett und Engine). Läuft in tests.html und mit node tools/run-tests.mjs.
+import { Chess } from '../vendor/chess.js/chess.js';
+import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, LEVELS, flip, forWhite } from './judge.js';
+import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
+import { Variety } from './variety.js';
+import { resultOf, eventOf } from './notice.js';
+import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, explainThreat, explainMistake } from './explain.js';
+import { parseInfo, finalLines, Engine } from './engine.js';
+import { measure, SOUNDS } from './sound.js';
+import { encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
+import { planMotion, motionTiming } from './board.js';
+import { noticeTests } from './tests-notice.js';
+import { whyTests } from './tests-why.js';
+import { lessonTests } from './tests-lessons.js';
+import { levels } from './voice.js';
+import { VOICES } from './voices.js';
+import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt } from './units.js';
+
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+export async function runTests() {
+  const results = [];
+  const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    results.push({ name, ok, got, want });
+  };
+  const kinds = (fen, uci, extra) => reasons(fen, uci, extra).map((r) => r.kind);
+  const has = (name, fen, uci, kind, extra) => check(name, kinds(fen, uci, extra).includes(kind), true);
+  const hasNot = (name, fen, uci, kind, extra) => check(name, kinds(fen, uci, extra).includes(kind), false);
+
+  // Schreibweise
+  check('Sf3', germanSan('Nf3'), 'Sf3');
+  check('Läufer schlägt mit Schach', germanSan('Bxf7+'), 'Lxf7+');
+  check('Umwandlung', germanSan('exd8=Q#'), 'exd8=D#');
+  check('Rochade', germanSan('O-O-O'), '0-0-0');
+  const startMoves = new Chess().moves({ verbose: true });
+  check('tippen Sf3', findTypedMove('Sf3', startMoves)?.san, 'Nf3');
+  check('tippen sf3 klein', findTypedMove('sf3', startMoves)?.san, 'Nf3');
+  check('tippen e2e4', findTypedMove('e2e4', startMoves)?.san, 'e4');
+  check('tippen e2-e4', findTypedMove('e2-e4', startMoves)?.san, 'e4');
+  check('tippen Unsinn', findTypedMove('Dh5', startMoves), null);
+  // „bxc3“ (Bauer) und „Bxc3“ gibt es deutsch nicht doppelt: Läufer heisst L
+  const castle = new Chess('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1').moves({ verbose: true });
+  check('tippen 0-0', findTypedMove('0-0', castle)?.san, 'O-O');
+  check('tippen O-O-O', findTypedMove('O-O-O', castle)?.san, 'O-O-O');
+  check('tippen Umwandlung ohne Figur', findTypedMove('a8', new Chess('8/P6k/8/8/8/8/8/K7 w - - 0 1').moves({ verbose: true }))?.promotion, 'q');
+
+  // Bewertung
+  check('0 = 50 %', winChance({ cp: 0 }), 50);
+  check('Sicht drehen', [flip({ cp: 30 }), flip({ mate: -2 }), forWhite({ cp: 30 }, 'b')], [{ cp: -30 }, { mate: 2 }, { cp: -30 }]);
+  check('Zahl', [scoreText({ cp: 34 }), scoreText({ cp: -250 }), scoreText({ cp: 3 }), scoreText({ mate: -3 })], ['+0,3', '−2,5', '0,0', '−M3']);
+  check('Worte', [scoreWords({ cp: 20 }), scoreWords({ cp: 100 }), scoreWords({ cp: -300 }), scoreWords({ cp: 900 }), scoreWords({ mate: -2 })],
+    ['Ausgeglichen', 'Weiss steht leicht besser', 'Schwarz steht klar besser', 'Weiss steht auf Gewinn', 'Schwarz setzt matt in 2']);
+  check('bester Zug', gradeMove({ cp: 30 }, { cp: 25 }, true).grade, 'best');
+  check('guter Zug', gradeMove({ cp: 30 }, { cp: 10 }).grade, 'good');
+  check('ungenau', gradeMove({ cp: 30 }, { cp: -50 }).grade, 'inaccuracy');
+  check('Fehler', gradeMove({ cp: 30 }, { cp: -110 }).grade, 'mistake');
+  check('Patzer', gradeMove({ cp: 30 }, { cp: -600 }).grade, 'blunder');
+  check('auch im Verlust kein Patzer', gradeMove({ cp: -900 }, { cp: -1000 }).grade, 'good');
+
+  // Stufen
+  const lines = [{ cp: 50, pv: ['e2e4'] }, { cp: 40, pv: ['d2d4'] }, { cp: -400, pv: ['g2g4'] }];
+  const seq = (...v) => () => v.shift();
+  check('Stufe Voll spielt den besten', pickMove(LEVELS[5], lines, ['a2a3'], 'e2e4'), 'e2e4');
+  check('Anfänger: Ausrutscher', pickMove(LEVELS[0], lines, ['a2a3', 'h2h4'], 'e2e4', seq(0.1, 0.9)), 'h2h4');
+  check('Anfänger: sonst aus der Liste', pickMove(LEVELS[0], lines, ['a2a3'], 'e2e4', seq(0.9, 0)), 'e2e4');
+  const count = (level) => { let bad = 0; for (let i = 0; i < 1000; i++) if (pickMove(level, lines, ['g2g4'], 'e2e4', seq(0.999, (i + 0.5) / 1000)) === 'g2g4') bad++; return bad; };
+  check('je höher die Stufe, desto seltener der schlechte Zug', count(LEVELS[0]) > count(LEVELS[1]) && count(LEVELS[1]) > count(LEVELS[2]), true);
+
+  // Gründe
+  has('Matt', 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', 'h5f7', 'mate');
+  has('Gabel König und Turm', 'r3k3/8/8/3N4/8/8/8/4K3 w - - 0 20', 'd5c7', 'fork');
+  hasNot('keine Gabel, wenn der Springer verloren geht', 'r2qk3/8/8/3N4/8/8/8/4K3 w - - 0 20', 'd5c7', 'fork');
+  has('Fesselung', '4k3/8/8/4n3/8/8/8/R3K3 w Q - 0 20', 'a1a5', 'attack');
+  has('Fesselung auf der Linie', '4k3/8/4n3/8/8/8/8/R5K1 w - - 0 20', 'a1e1', 'pin');
+  has('Spiess', '4r3/8/8/4k3/8/8/8/R5K1 w - - 0 20', 'a1e1', 'skewer');
+  has('Rochade', 'rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', 'e1g1', 'castle');
+  has('Entwicklung', START, 'g1f3', 'develop');
+  has('Zentrum', START, 'e2e4', 'center');
+  has('Figur gewinnen', '4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', 'd1d5', 'wins', { pv: ['d1d5', 'e8e7'] });
+  hasNot('Tausch ist kein Gewinn', '3rk3/8/8/3r4/8/8/8/3RK3 w - - 0 20', 'd1d5', 'wins', { pv: ['d1d5', 'd8d5'] });
+  check('Variante endet im Schlagen: nichts behaupten', materialGain('3rk3/8/8/3r4/8/8/8/3RK3 w - - 0 20', ['d1d5']), 0);
+  has('Rettung', '4k3/8/8/8/3p4/4N3/8/4K3 w - - 0 20', 'e3d5', 'rescue');
+  has('aus dem Schach', '4k3/8/8/8/8/8/4r3/4K3 w - - 0 20', 'e1e2', 'evade');
+  check('hängt: ungedeckt', isHanging(new Chess('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1'), 'd5'), true);
+  check('hängt nicht: gedeckt', isHanging(new Chess('4k3/8/2p5/3n4/8/8/8/3RK3 w - - 0 1'), 'd5'), false);
+  check('Nullzug', nullMoveFen('rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR w KQkq e6 0 2'), 'rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 2');
+  check('kein Nullzug im Schach', nullMoveFen('4k3/8/8/8/8/8/4r3/4K3 w - - 0 20'), null);
+  check('Variante deutsch', lineText(START, ['e2e4', 'e7e5', 'g1f3']), '1. e4 e5 2. Sf3');
+  check('Variante ab Schwarz', lineText('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', ['e7e5', 'g1f3']), '1… e5 2. Sf3');
+  // Schäfermatt droht: Weiss hat Dh5 und Lc4, Schwarz am Zug
+  const scholar = nullMoveFen('r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3');
+  check('Drohung Matt', explainThreat(scholar, { cp: 0 }, { mate: 1, pv: ['h5f7'] })?.uci, 'h5f7');
+  check('g6 verhindert das Matt', stopsMate(nullMoveFen(scholar), 'g7g6', 'h5f7'), true);
+  check('Sf6 verhindert es nicht', stopsMate(nullMoveFen(scholar), 'g8f6', 'h5f7'), false);
+  check('keine Drohung ohne Unterschied', explainThreat(nullMoveFen(START), { cp: 30 }, { cp: 30, pv: ['e7e5'] }), null);
+  check('Fehler erklärt', explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] }).text, 'Der gegnerische Turm schlägt deinen Turm. Das kann dich einen Turm kosten.');
+
+  check('Fehler erklärt: Angriff auf die Dame', explainMistake('rnbqkbnr/ppp1pppp/8/3p3Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2', { cp: 120, pv: ['g8f6', 'h5e5'] }).text, 'Der gegnerische Springer greift deine Dame auf h5 an.');
+
+  // Zurückschlagen ist kein Gewinn: was der Gegner eben genommen hat, zählt mit
+  const after = (...sans) => { const c = new Chess(); let last; for (const san of sans) last = c.move(san); return [c.fen(), last]; };
+  const answer = (fen, last, pv) => reasons(fen, pv[0], { pv, score: { cp: 0 }, last }).filter((r) => ['wins', 'trade'].includes(r.kind)).map((r) => r.text).join(' ');
+  const [spanish, bxc6] = after('e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Bxc6');
+  check('Zurückschlagen: Läufer gegen Springer ist ein Tausch', answer(spanish, bxc6, ['d7c6', 'd2d3', 'f8d6']), 'Dein Bauer schlägt zurück, es ist also ein Tausch.');
+  const [queens, qxd8] = after('e4', 'e5', 'd4', 'exd4', 'Qxd4', 'd6', 'Qxg7', 'Bxg7');
+  check('Zurückschlagen: Dame für einen Bauern bleibt ein Gewinn', answer(new Chess(qxd8.before).fen(), after('e4', 'e5', 'd4', 'exd4', 'Qxd4', 'd6', 'Qxg7')[1], ['f8g7', 'g1f3', 'g8f6']), 'Dein Läufer schlägt die gegnerische Dame. Damit gewinnst du eine Dame.');
+  check('Zurückschlagen: nur ein Teil kommt zurück', reasons('4k3/8/2p5/3N4/8/8/8/4K3 b - - 0 20', 'c6d5', { pv: ['c6d5', 'e1e2', 'e8e7'], score: { cp: 0 }, last: { captured: 'q', to: 'd5' } }).find((r) => r.kind === 'trade').say, [WHY.partly]);
+
+  // schlechte Stellungen und schwache Züge nicht schönreden
+  const why = (fen, line, options) => explainMove(fen, line, options).map((r) => r.kind);
+  const calm = { cp: 20, pv: ['a1b1'] }, quietFen = '4k3/p4pp1/7p/8/8/7P/P4PP1/R5K1 w - - 0 30';
+  check('Erklärung: ruhiger Zug je nach Stellung', [why(quietFen, calm), why(quietFen, { ...calm, cp: -700 }), why(quietFen, { ...calm, mate: -3 }), why(quietFen, { ...calm, cp: -300 }, { best: { cp: 20, pv: ['a1d1'] } }), why(quietFen, { ...calm, cp: -720 }, { best: { cp: -700, pv: ['a1d1'] } })], [['quiet'], ['lost'], ['doomed'], ['weaker'], ['lost']]);
+  check('Erklärung: vor dem Matt wird nichts gelobt', why('5QNr/rb1kn2p/6p1/p1Q1P2P/3N4/1P6/P4PP1/2R3K1 b - - 0 26', { mate: -1, pv: ['b7c8', 'f8e7'] }), ['doomed']);
+  check('Erklärung: Drohung lässt sich abwenden', explainThreat('8/4r3/p1kB3Q/4n3/7p/8/1p3PPP/3NK1R1 b - - 0 44', { cp: 600 }, { mate: 2, pv: ['e5f3', 'e1f1', 'e7e1'] }).text, 'Das führt zum Matt in 2 Zügen, wenn du nichts dagegen tust.');
+  check('Erklärung: Matt nach dem eigenen Patzer', explainMistake('rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2', { mate: 1, pv: ['d8h4'] }).text, WHY.threatMate);
+  check('Spiess nur, wenn die hintere Figur zu haben ist', reasons('2k2r2/4q3/8/2bp2pp/QpP5/7P/P2p2P1/2B4K w - - 0 35', 'a4a8').some((r) => r.kind === 'skewer'), false);
+  check('Schlagfolge: zwei Angreifer gegen einen Verteidiger', [captureGain(new Chess('4k3/8/8/3p4/4n3/8/4R3/4RK2 w - - 0 1'), 'e4', 'w'), captureGain(new Chess('4k3/8/5n2/3n4/8/2N5/8/3RK3 w - - 0 1'), 'd5', 'w'), isHanging(new Chess('4k3/8/8/3p4/4n3/8/4R3/4RK2 w - - 0 1'), 'e4'), isHanging(new Chess('4k3/8/5n2/3n4/8/2N5/8/3RK3 w - - 0 1'), 'd5')], [0, 3, false, true]);
+  check('Schlagfolge: der König schlägt nichts Gedecktes', [captureGain(new Chess('4k3/8/8/8/8/2p5/3n4/3K4 w - - 0 1'), 'd2', 'w'), captureGain(new Chess('4k3/8/8/8/8/8/3n4/3K4 w - - 0 1'), 'd2', 'w')], [0, 3]);
+  check('Gewinn: genannt wird nur, was wirklich fällt', reasons('3qk3/8/8/8/8/8/8/3RK3 w - - 0 20', 'd1d8', { pv: ['d1d8', 'e8d8', 'e1e2', 'd8d7'] }).find((r) => r.kind === 'wins').text, 'Mit dieser Zugfolge gewinnst du Material.');
+  check('Umwandlung mit Schach: die Dame gibt Schach', reasons('6k1/3P4/8/8/8/8/8/6K1 w - - 0 50', 'd7d8q').find((r) => r.kind === 'check').text, 'Deine Dame gibt Schach, darum muss der Gegner sofort reagieren.');
+  check('„Danach wird getauscht“ nur bei einem Rückschlag', [why('rnq1kbnr/1p3ppp/p3p3/3p1b2/3P1BP1/PQN5/1P2PP1P/R3KBNR b KQkq - 0 8', { cp: 0, pv: ['f5g4', 'c3a4', 'b8c6'] }).includes('trade'), why('3rk3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 0, pv: ['d1d5', 'd8d5'] }).includes('trade')], [false, true]);
+
+  // unmögliche Stellungen, an denen Stockfish abstürzt
+  check('Stellung: Gegner im Schach, zu viele Figuren', [readPosition('4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1'), readPosition('4k3/8/QQQQQQQQ/QQQQQQQQ/QQQQQQQQ/8/8/4K3 b - - 0 1'), decodeGame('fen=4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1')], [null, null, null]);
+  check('Stellung: Rochaderecht ohne Turm fällt weg', cleanStart('r3k3/8/8/8/8/8/8/4K2R w KQkq - 0 1'), 'r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1');
+  check('Stellung: Grundstellung bleibt', cleanStart(START), START);
+
+  // Engine-Protokoll
+  check('info lesen', parseInfo('info depth 12 seldepth 18 multipv 2 score cp -31 nodes 1 pv c2c4 e7e6'), { depth: 12, rank: 2, cp: -31, pv: ['c2c4', 'e7e6'] });
+  check('Matt lesen', parseInfo('info depth 5 score mate -2 pv e8e7').mate, -2);
+  check('Zwischenstand zählt nicht', parseInfo('info depth 12 multipv 1 score cp 31 lowerbound pv c2c4'), null);
+  const sent = [];
+  const fake = { postMessage: (text) => sent.push(text) };
+  const engine = new Engine('x', () => fake);
+  const say = (line) => fake.onmessage({ data: line });
+  say('uciok'); say('readyok');
+  const first = engine.search({ fen: 'A', multipv: 2 });
+  await engine.ready; await 0;
+  say('info depth 1 multipv 1 score cp 10 pv e2e4');
+  const second = engine.search({ fen: 'B', depth: 5, elo: 1400 });
+  check('neue Suche stoppt die alte', sent[sent.length - 1], 'stop');
+  say('bestmove e2e4');
+  check('alte Suche meldet Abbruch', (await first).aborted, true);
+  await 0; await 0;
+  check('Befehle der neuen Suche', sent.slice(-5), ['setoption name MultiPV value 1', 'setoption name UCI_LimitStrength value true', 'setoption name UCI_Elo value 1400', 'position fen B', 'go depth 5']);
+  say('bestmove d2d4');
+  check('neue Suche fertig', await second, { lines: [], best: 'd2d4', aborted: false });
+  // Zeit um, während Rang 1 schon in Tiefe 3 steht: kein Zug zweimal, der verdrängte rückt nach
+  const cut = engine.search({ fen: 'D', multipv: 3, movetime: 10 });
+  await 0;
+  for (const line of ['2 multipv 1 score cp 20 pv e2e4', '2 multipv 2 score cp 15 pv d2d4', '2 multipv 3 score cp 10 pv g1f3', '3 multipv 1 score cp 25 pv d2d4']) say(`info depth ${line}`);
+  say('bestmove d2d4');
+  check('Rangliste ohne doppelten Zug', (await cut).lines.map((line) => line.pv[0]), ['d2d4', 'e2e4', 'g1f3']);
+  check('Rangliste ohne ganze Tiefe', finalLines([{ depth: 1, pv: ['a2a3'] }]).length, 1);
+  engine.search({ fen: 'C', moves: ['e2e4', 'e7e5'], depth: 1 });
+  await 0;
+  check('Suche mit den Zügen bis zur Stellung', sent.at(-2), 'position fen C moves e2e4 e7e5');
+  // Absturz mitten im Rechnen: neuer Worker, höchstens dreimal hintereinander; eine fertige Suche setzt die Zählung zurück
+  let workers = 0;
+  const shaky = new Engine('x', () => ({ postMessage: () => {}, number: ++workers }));
+  const tell = (line) => shaky.worker.onmessage({ data: line });
+  const crash = async () => { tell('readyok'); const lost = shaky.search({ fen: 'A' }).then(() => 'fertig', () => 'verworfen'); await shaky.ready; await 0; shaky.worker.onerror({ message: 'kaputt' }); return lost; };
+  check('Absturz: Suche verworfen, neuer Worker, nicht ausgefallen', [await crash(), workers, shaky.failed], ['verworfen', 2, null]);
+  await crash(); await crash();
+  check('Absturz: nach dem vierten ist Schluss', [workers, shaky.failed, await crash(), workers, Boolean(shaky.failed)], [4, null, 'verworfen', 4, true]);
+  // meldet sich nicht (WASM fehlt): nach der Frist ausgefallen, kommt er doch noch, geht es weiter
+  const slow = new Engine('x', () => ({ postMessage: () => {} }), 5);
+  let back = false;
+  slow.onRecover = () => { back = true; };
+  const waited = slow.search({ fen: 'A' }).then(() => 'fertig', (error) => error.message);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const early = await waited;
+  slow.worker.onmessage({ data: 'readyok' });
+  check('Stockfish meldet sich nicht, dann doch', [early, back, slow.failed], ['Stockfish meldet sich nicht', true, null]);
+
+  // Klang: Stille abschneiden, gleich laut machen, leises Rauschen nicht hochziehen
+  const tone = (amp) => Float32Array.from({ length: 3000 }, (_, i) => (i >= 1000 && i < 2000 ? (i % 2 ? amp : -amp) : 0));
+  const loud = measure(tone(0.5), 1000);
+  check('Klang: Grenzen', [loud.start, loud.length], [1, 1]);
+  check('Klang: Lautheit', Math.round(loud.gain * 100) / 100, 0.4);
+  check('Klang: leise höchstens vierfach', measure(tone(0.02), 1000).gain, 4);
+  check('Klang: nur Stille', measure(new Float32Array(100), 1000).length, 0);
+  check('Klänge für alle Ereignisse', Object.keys(SOUNDS).length, 24);
+
+  // Speichern und Link
+  const game = { startFen: START, moves: ['e2e4', 'e7e5'] };
+  check('Link hin und zurück', decodeGame(encodeGame(game)), game);
+  check('Link mit eigener Stellung', decodeGame(encodeGame({ startFen: '4k3/8/8/8/8/8/8/R3K3 w Q - 0 1', moves: ['a1a8'] }))?.moves, ['a1a8']);
+  check('kaputter Link', [decodeGame('z=e2e5'), decodeGame('fen=Unsinn'), decodeGame('')], [null, null, null]);
+
+  // Zugbewegung des Bretts: was läuft von wo nach wo, was wird geschlagen (board.js, ohne DOM)
+  const pieces = (fen) => new Map(new Chess(fen).board().flat().filter(Boolean).map((p) => [p.square, { color: p.color, type: p.type }]));
+  const motion = (fen, san) => {
+    const game = new Chess(fen), before = pieces(fen), move = game.move(san);
+    return planMotion(before, pieces(game.fen()), [move.from, move.to]);
+  };
+  const short = (plan) => plan && { moves: plan.moves.map((m) => m.from + m.to + (m.was.type !== m.piece.type ? '=' + m.piece.type : '')), captured: plan.captured.map((c) => c.square + c.piece.type) };
+  check('Bewegung: einfacher Zug', short(motion(START, 'Nf3')), { moves: ['g1f3'], captured: [] });
+  check('Bewegung: Schlagen', short(motion('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5')), { moves: ['e4d5'], captured: ['d5p'] });
+  check('Bewegung: Rochade bewegt König und Turm', short(motion('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', 'O-O')).moves.sort(), ['e1g1', 'h1f1']);
+  check('Bewegung: lange Rochade von Schwarz', short(motion('r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1', 'O-O-O')).moves.sort(), ['a8d8', 'e8c8']);
+  check('Bewegung: en passant schlägt neben dem Zielfeld', short(motion('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', 'exd6')), { moves: ['e5d6'], captured: ['d5p'] });
+  check('Bewegung: Umwandlung, der Bauer kommt als Dame an', short(motion('8/P6k/8/8/8/8/8/K7 w - - 0 1', 'a8=Q')), { moves: ['a7a8=q'], captured: [] });
+  check('Bewegung: Umwandlung mit Schlagen', short(motion('1r6/P6k/8/8/8/8/8/K7 w - - 0 1', 'axb8=N')), { moves: ['a7b8=n'], captured: ['b8r'] });
+  const beforeTake = 'rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', afterTake = 'rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2';
+  check('Bewegung: Zug zurück, die geschlagene Figur steht wieder', short(planMotion(pieces(afterTake), pieces(beforeTake), ['d7', 'd5'])), { moves: ['d5e4'], captured: [] });
+  check('Bewegung: gleiche Stellung', planMotion(pieces(START), pieces(START), []), null);
+  check('Bewegung: Sprung über viele Züge läuft nicht', planMotion(pieces(START), pieces('r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4'), ['g8', 'f6']), null);
+  check('Bewegung: Gegnerzug dauert 500 bis 900 ms', [motionTiming('slow', 1).duration, motionTiming('slow', 2.2).duration, motionTiming('slow', 9.9).duration], [540, 612, 900]);
+  check('Bewegung: eigener Zug ist schneller, ohne Vorlauf', [motionTiming('fast', 1), motionTiming('fast', 9.9).duration < motionTiming('slow', 1).duration], [{ delay: 0, duration: 266 }, true]);
+
+  // Pixel-Figuren (units.js): Blatt, Bildwahl, Ablauf eines Zugs als Szene
+  check('Figuren: Blatt hat 12 Zeilen Figuren und eine Zeile Schatten', [SHEET.width, SHEET.height, unitRow('w', 'p'), unitRow('w', 'k'), unitRow('b', 'p'), unitRow('b', 'k')], [UNIT.width * 19, UNIT.height * 13, 0, 5, 6, 11]);
+  check('Figuren: jede Bewegung hat eigene Bilder', Object.values(ANIM).flat().sort((a, b) => a - b), [...Array(UNIT.frames).keys()]);
+  const breath = (seed, lively) => [...Array(12).keys()].map((tick) => idleFrame(tick, seed, lively)).join('');
+  check('Ruhe: zwei Bilder, 5 von 12 Ticks eingeatmet', breath(0), '111110000000');
+  check('Ruhe: Nachbarn atmen zeitversetzt', breath(squareSeed('e1')) !== breath(squareSeed('d1')) && breath(squareSeed('e1')) !== breath(squareSeed('e2')), true);
+  check('Ruhe: die gewählte Figur atmet lebhafter', breath(0, true), '110011001100');
+  check('Bildfolge: Gehen in zwei Schritten durchläuft die vier Bilder zweimal', [0, 0.13, 0.26, 0.38, 0.5, 0.63, 0.76, 0.88, 1].map((p) => animFrame('walk', p, 2)), [2, 3, 4, 5, 2, 3, 4, 5, 5]);
+  check('Bildfolge: Schlag bleibt am Ende beim letzten Bild', [animFrame('strike', 0), animFrame('strike', 0.5), animFrame('strike', 1), animFrame('die', 1)], [6, 7, 8, DOWN]);
+  check('Blick: in Zugrichtung, sonst wie die Seite steht', [facing(2, -1), facing(-1, 1), facing(0, 1), homeFacing('w', false), homeFacing('b', false), homeFacing('w', true)], [1, -1, 1, 1, -1, -1]);
+  const screen = (square) => ['abcdefgh'.indexOf(square[0]), 8 - Number(square[1])];
+  const scene = (fen, san, kind, extra) => planScene(motion(fen, san), kind, screen, extra);
+  const cues = (s) => s.cues.map((c) => c.name + (c.sound ? ':' + c.sound : ''));
+  const pawnMove = scene(START, 'e4', 'slow');
+  check('Szene: Bauer marschiert, Schritte beim Losgehen, Aufsetzen am Ende', [cues(pawnMove), pawnMove.delay, pawnMove.landAt === pawnMove.total], [['walk', 'land'], 200, true]);
+  check('Szene: Darsteller steht am Anfang auf dem Start-, am Ende auf dem Zielfeld', [actorAt(pawnMove.actors[0], 0), actorAt(pawnMove.actors[0], pawnMove.total)].map((s) => [s.x, s.y, s.frame]), [[4, 6, 0], [4, 4, 0]]);
+  const knightMove = scene(START, 'Nf3', 'slow'), mid = (knightMove.actors[0].segments[0].t0 + knightMove.actors[0].segments[0].t1) / 2;
+  check('Szene: Springer springt im Bogen, alle anderen bleiben am Boden', [cues(knightMove)[0], actorAt(knightMove.actors[0], mid).lift > 0.5, actorAt(pawnMove.actors[0], 500).lift], ['gallop', true, 0]);
+  const longMove = scene('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', 'Ra8', 'slow');
+  check('Szene: Gegnerzug ohne Schlagen dauert höchstens 900 ms, der Turm schiebt', [longMove.total <= LIMIT.slow.move, longMove.total, cues(longMove)[0]], [true, 900, 'grind']);
+  const TAKES = { p: ['rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5'], n: ['4k3/8/8/4p3/8/5N2/8/4K3 w - - 0 1', 'Nxe5'], b: ['4k3/8/7p/8/8/8/8/2B1K3 w - - 0 1', 'Bxh6'], r: ['r3k3/8/8/8/8/8/8/R3K3 w - - 0 1', 'Rxa8+'], q: ['4k3/8/8/8/8/8/8/q2QK3 w - - 0 1', 'Qxa1'], k: ['4k3/8/8/8/8/8/4p3/4K3 w - - 0 1', 'Kxe2'] };
+  const takes = Object.fromEntries(Object.entries(TAKES).map(([type, [fen, san]]) => [type, scene(fen, san, 'slow')]));
+  check('Szene: Schlagen dauert beim Gegner höchstens 1400 ms', Object.values(takes).every((s) => s.total <= LIMIT.slow.capture && s.total >= 900), true);
+  check('Szene: eigene Züge sind rund ein Drittel schneller', Object.entries(TAKES).every(([type, [fen, san]]) => { const fast = scene(fen, san, 'fast'); return fast.delay === 0 && fast.total <= LIMIT.fast.capture && fast.total < takes[type].total * 0.75; }) && scene(START, 'e4', 'fast').total <= LIMIT.fast.move, true);
+  check('Szene: Läufer und Dame zaubern, die anderen schlagen zu', Object.entries(takes).map(([type, s]) => type + ':' + s.cues.find((c) => c.name === 'hit').sound).join(' '), 'p:capture n:capture b:zap r:capture q:zap k:capture');
+  check('Szene: Treffer liegt vor dem Aufsetzen, das Opfer steht bis dahin und ist am Ende weg', Object.values(takes).every((s) => { const v = s.victims[0]; return s.hitAt <= s.landAt && v.at === s.hitAt && victimAt(v, s.hitAt - 1).frame === 0 && victimAt(v, s.hitAt - 1).visible && victimAt(v, (v.at + v.until) / 2).frame >= ANIM.die[0] && !victimAt(v, v.until).visible; }), true);
+  const stop = (s) => { const a = s.actors[0], strike = a.segments.find((g) => g.anim === 'strike'); return Math.hypot(strike.a[0] - screen(s.victims[0].square)[0], strike.a[1] - screen(s.victims[0].square)[1]); };
+  check('Szene: Zauber aus der Ferne, Hieb aus der Nähe, Springer landet auf dem Gegner', [stop(takes.b) > 1, stop(takes.q) > 1, stop(takes.p) < 1, stop(takes.k) < 1, stop(takes.n)], [true, true, true, true, 0]);
+  check('Szene: Sieger steht am Ende auf dem Feld', Object.values(takes).every((s) => { const a = s.actors[0], end = actorAt(a, s.total), to = screen(a.to); return end.x === to[0] && end.y === to[1] && end.lift === 0 && end.frame === 0; }), true);
+  const passing = scene('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', 'exd6', 'slow');
+  check('Szene: en passant – der Bauer sticht vom Startfeld zur Seite und zieht dann', [passing.actors[0].segments.map((g) => g.anim), passing.victims[0].square, passing.actors[0].segments[0].a], [['strike', 'walk'], 'd5', [4, 3]]);
+  const castling = scene('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', 'O-O', 'slow');
+  check('Szene: Rochade – König voran, der Turm folgt, beide in 900 ms', [castling.actors.map((a) => a.was.type), castling.actors[1].segments[0].t0 > castling.actors[0].segments[0].t0, castling.total <= 900, cues(castling)], [['k', 'r'], true, true, ['walk', 'land']]);
+  const promo = scene('1r6/P6k/8/8/8/8/8/K7 w - - 0 1', 'axb8=Q', 'slow');
+  check('Szene: Umwandlung – der Bauer schlägt, kommt an und verwandelt sich', [cues(promo), promo.actors[0].swapAt === promo.landAt, promo.total <= 1400], [['walk', 'hit:capture', 'promote', 'land'], true, true]);
+  const dropped = scene('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5', 'drop');
+  check('Szene: gezogen – die Figur steht schon und schlägt nur noch zu', [cues(dropped), dropped.actors[0].segments.map((g) => g.anim), actorAt(dropped.actors[0], 0).y, dropped.total <= LIMIT.drop.capture, cues(scene(START, 'e4', 'drop')), scene(START, 'e4', 'drop').total], [['hit:capture', 'land'], ['strike'], 3, true, ['land'], 0]);
+  const mated = scene('6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1', 'Ra8#', 'slow', { mate: 'g8' });
+  check('Szene: Matt – erst setzt der Zug auf, dann fällt der König und der Sieger jubelt', [mated.mate.at > mated.landAt, mateAt(mated.mate, mated.landAt).king, mateAt(mated.mate, mated.mate.down).king, ANIM.cheer.includes(mateAt(mated.mate, mated.mate.at + 200).cheer), mateAt(mated.mate, mated.total).cheer, mated.total > mated.mate.down], [true, null, DOWN, true, null, true]);
+  // grosser Jubel: Schäfermatt, die Dame auf f7 ist die Heldin
+  const army = [['a1', 'r'], ['b1', 'n'], ['c1', 'b'], ['e1', 'k'], ['g1', 'n'], ['h1', 'r'], ['c4', 'b'], ['f7', 'q'], ['a2', 'p'], ['e4', 'p'], ['h2', 'p']].map(([square, type]) => ({ square, type }));
+  const wave = cheerPlan(army, 'f7', screen), delayOf = (square) => wave.find((unit) => unit.square === square).delay;
+  check('Jubel: die Heldin beginnt, dann springt er nach Abstand über', [wave[0].square, wave[0].delay, wave.length, delayOf('c4') < delayOf('e1'), delayOf('e1') < delayOf('a1'), wave.every((unit, i) => !i || unit.delay >= wave[i - 1].delay && unit.delay >= 240), wave.at(-1).delay < 1200], ['f7', 0, 11, true, true, true, true]);
+  check('Jubel: nicht im Gleichschritt, jede Dauer nah am Mass ihrer Art', [new Set(wave.filter((unit) => unit.type === 'p').map((unit) => unit.period)).size > 1, wave.every((unit) => unit.period >= CHEER[unit.type].period * 0.9 && unit.period <= CHEER[unit.type].period * 1.13)], [true, true]);
+  check('Jubel: ohne Held setzen alle nach und nach ein', cheerPlan(army, 'd5', screen).every((unit) => unit.delay <= 440), true);
+  const samples = (type, quiet) => Array.from({ length: 50 }, (_, i) => cheerAt(type, i / 50, quiet));
+  check('Jubel: jede Art beginnt am Boden mit dem Anlauf, hebt ab und landet wieder', Object.keys(CHEER).map((type) => { const all = samples(type, false); return [all[0].frame, all[0].lift, all.some((pose) => pose.air && pose.lift > 0.04), all.at(-1).lift, all.every((pose) => pose.frame === null || ANIM.jubel.includes(pose.frame)), CHEER[type].steps.at(-1)[0]].join(); }), Array(6).fill([ANIM.jubel[0], 0, true, 0, true, 1].join()));
+  const peak = (type, quiet) => Math.max(...samples(type, quiet).map((pose) => pose.lift));
+  check('Jubel: der Turm hüpft kurz und niedrig, der Bauer hoch; im ruhigen Teil alle niedriger', [peak('r', false) < peak('p', false) / 2, CHEER.r.hop[1] - CHEER.r.hop[0] < 0.3, peak('p', true) < peak('p', false), peak('q', true) < peak('q', false)], [true, true, true, true]);
+  check('Jubel: in der Pause steht alles am Boden – nur das Banner des Turms weht', [cheerAt('p', 1.5, true), cheerAt('n', CHEER_REST - 0.01, true), cheerAt('r', 1.1, true).lift, new Set([1.1, 1.3, 1.5, 1.7, 1.9, 2.1].map((f) => cheerAt('r', f, true).frame)).size, ANIM.jubel.includes(cheerAt('r', 1.7, true).frame)], [{ frame: null, lift: 0, air: false }, { frame: null, lift: 0, air: false }, 0, 2, true]);
+  const flippedScene = planScene(motion(START, 'e4'), 'slow', (square) => [7 - screen(square)[0], 7 - screen(square)[1]], { flipped: true });
+  check('Umwandlung: Dame bei Gleichstand', ratePromotions({ q: { mate: 9 }, r: { mate: 12 }, b: { cp: 20 }, n: { cp: 0 } }), { best: 'q', words: { q: 'Beste Wahl', r: 'Auch gut', b: 'Viel schwächer', n: 'Viel schwächer' } });
+  check('Umwandlung: bei Gleichstand wie die Rangliste', ratePromotions({ q: { cp: 0 }, r: { cp: -300 }, b: { cp: -700 }, n: { cp: 0 } }, 'n').best, 'n');
+  check('Umwandlung: Springer setzt sofort matt', ratePromotions({ q: { cp: 500 }, r: { cp: 100 }, b: { cp: 0 }, n: { mate: 1 } }).best, 'n');
+  check('Umwandlung: Dame wäre patt', ratePromotions({ q: { cp: 0, stalemate: true }, r: { mate: 6 }, b: { cp: 40 }, n: { cp: 0 } }), { best: 'r', words: { r: 'Beste Wahl', b: 'Viel schwächer', q: 'Patt!', n: 'Viel schwächer' } });
+  noticeTests(check);
+
+  // Bausteine der Stimme: Züge, Einstufung, und zu allem, was gesagt wird, gibt es eine Aufnahme
+  const voiced = new Set(allPhrases().map(({ text }) => text));
+  whyTests(check, voiced);
+  const phrase = (fen, san) => movePhrase(new Chess(fen).move(san)).join(' ');
+  check('Stimme: Zug und Schlagen', [phrase(START, 'Nf3'), phrase('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5')], ['Springer f3.', 'Bauer schlägt d5.']);
+  check('Stimme: zwei Springer können hin', phrase('4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1', 'Nbd2'), 'Springer d2. Von der b-Linie aus.');
+  check('Stimme: zwei Türme auf einer Linie', phrase('4k3/8/8/R7/8/8/8/R3K3 w - - 0 1', 'R1a3'), 'Turm a3. Von der ersten Reihe aus.');
+  check('Stimme: zwei Bauern können schlagen', phrase('4k3/8/8/3p4/2P1P3/8/8/4K3 w - - 0 1', 'cxd5'), 'Bauer schlägt d5. Von der c-Linie aus.');
+  check('Stimme: Rochade, en passant, Umwandlung', [phrase('4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1', 'O-O-O'), phrase('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', 'exd6'), phrase('1r6/P6k/8/8/8/8/8/K7 w - - 0 1', 'axb8=N')], ['Lange Rochade.', 'Bauer schlägt d6. En passant.', 'Bauer schlägt b8. Umwandlung zum Springer.']);
+  const reply = explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] });
+  check('Stimme: Patzer mit Grund und besserem Zug', gradePhrases({ grade: 'blunder', better: ['Dame d2.'], reason: reply }), ['Das war ein Patzer.', 'Denn der Gegner kann darauf spielen:', 'Turm schlägt d5.', 'Das kann dich einen Turm kosten.', 'Darum wäre besser gewesen:', 'Dame d2.']);
+  check('Stimme: guter Zug bleibt unkommentiert', gradePhrases({ grade: 'good' }), []);
+  // Abwechslung: gleichwertige Sätze wechseln sich ab, Lehrsätze kommen von selbst in jeder Fassung höchstens einmal
+  const variety = new Variety(() => 0);   // Zufall fest: bei Gleichstand der vordere
+  const speak = (build) => { variety.begin(); const texts = build(); variety.note(texts); return texts.join(' '); };
+  check('Abwechslung: jeder Anfang einmal, dann von vorn', Array.from({ length: LEADS.best.length + 1 }, () => speak(() => variety.frame(true)[0])), [...LEADS.best, LEADS.best[0]]);
+  variety.clear();
+  // gemischt, mal mit und mal ohne etwas davor: nie zweimal hintereinander dieselbe Einleitung
+  const openings = Array.from({ length: 40 }, (_, i) => { const text = speak(() => variety.frame(i % 5 === 2 || i % 7 === 3).flat()); variety.turn++; return text; });
+  check('Abwechslung: nie zweimal hintereinander dieselbe Einleitung', openings.filter((text, i) => text && text === openings[i - 1]), []);
+  check('Abwechslung: alle Anfänge und Schlüsse kommen vor', new Set(openings).size, LEADS.best.length + TAILS.length);
+  const gain = [{ kind: 'wins', say: [gainPhrase('einen Bauern')] }, { kind: 'center', say: [WHY.center] }], swap = [{ kind: 'trade', say: [WHY.trade] }];
+  const won = Array.from({ length: 5 }, () => speak(() => variety.reasons(gain, false)));
+  check('Abwechslung: ein Gewinn wird jedes Mal genannt, immer anders', [new Set(won).size, won[0] === won[3], won.every(Boolean)], [3, true, true]);
+  const swaps = 1 + OTHERS[WHY.trade].length;
+  check('Abwechslung: Lehrsatz in jeder Fassung einmal, dann nur noch auf Wunsch', [...Array(swaps + 1).fill(false), true].map((asked) => Boolean(speak(() => variety.reasons(swap, asked)))), [...Array(swaps).fill(true), false, true]);
+  check('Abwechslung: in einer Ansage nicht zweimal derselbe Satz', new Set(speak(() => [...variety.vary(gain[0].say), '|', ...variety.reasons(gain, false)]).split(' | ')).size, 2);
+  variety.clear();
+  {
+    const free = new Variety(() => 0.99);
+    const once = Array.from({ length: LEADS.best.length * 3 }, () => { free.begin(); const [[text]] = free.frame(true); free.note([text]); return text; });
+    check('Abwechslung: mit Zufall jeder Anfang einmal je Runde, keine feste Reihenfolge, nie zweimal hintereinander', [once[0], new Set(once.slice(0, LEADS.best.length)).size, once.slice(0, LEADS.best.length).join() === LEADS.best.join(), once.some((text, i) => text === once[i - 1])], [LEADS.best[0], LEADS.best.length, false, false]);
+  }
+  check('Abwechslung: neue Partie, wieder von vorn', [variety.frame(false), speak(() => variety.reasons(swap, false))], [[[LEADS.best[0]], []], WHY.trade]);
+  check('Abwechslung: nach „Damit verhinderst du das Matt.“ kein zweites „Damit“', speak(() => variety.vary([LEADS.saves[0]], WHY.stopsMate)), LEADS.saves[1]);
+  check('Abwechslung: zwei Gründe fangen verschieden an', new Set(speak(() => variety.vary([gainPhrase('einen Turm'), attackPhrase('q')])).split(/(?<=\.) /).map((text) => text.split(' ')[0])).size, 2);
+  const known = new Set(allPhrases().map(({ text }) => text));
+  check('Abwechslung: jede Fassung ist ein Baustein', [...Object.entries(OTHERS).flat(2), ...TAILS].filter((text) => !known.has(text)), []);
+  check('Gabel mit zwei gleichen Figuren', reasons('r3r2k/8/8/3N4/8/8/8/6K1 w - - 0 20', 'd5c7').find((r) => r.kind === 'fork').text, 'Gabel! Dein Springer greift zwei Türme gleichzeitig an.');
+  check('Schach der gezogenen Figur', reasons('4k3/8/8/8/8/8/8/R5K1 w - - 0 20', 'a1a8').find((r) => r.kind === 'check').text, 'Dein Turm gibt Schach, darum muss der Gegner sofort reagieren.');
+  check('Abzugsschach: nicht die gezogene Figur gibt Schach', reasons('4k3/8/8/8/4B3/8/8/4R1K1 w - - 0 20', 'e4b1').find((r) => r.kind === 'check').text, WHY.discovered);
+  // viele Stellungen: aus festen Partien je Zug die Gründe aller Züge, mit und ohne Matt in Sicht
+  const missing = new Set();
+  let luck = 7;
+  const draw = (n) => { luck = (luck * 48271) % 2147483647; return luck % n; };
+  for (const fen of [START, 'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1', '8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1', 'n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1']) {
+    const play = new Chess(fen);
+    for (let ply = 0; ply < 40 && !play.isGameOver(); ply++) {
+      const moves = play.moves({ verbose: true });
+      for (const move of moves) {
+        const uci = move.from + move.to + (move.promotion || '');
+        const why = [{ cp: 40 }, { mate: 2 + draw(4) }, { mate: 9 }].flatMap((score) => [...reasons(play.fen(), uci, { score }), ...reasons(play.fen(), uci, { score, who: 'er' }).filter((r) => ['mate', 'forced-mate', 'fork', 'wins', 'promotion', 'pin', 'skewer', 'attack', 'check'].includes(r.kind))].flatMap((r) => r.say));
+        for (const text of [...movePhrase(move), ...why]) if (!voiced.has(text)) missing.add(text);
+      }
+      const move = play.move(moves[draw(moves.length)]);
+      for (const view of [{ mode: 'play', color: 'w' }, { mode: 'play', color: 'b' }, { mode: 'analyse' }]) {
+        const event = eventOf(move, play, view);
+        if (event) for (const text of [event.name, event.more]) if (!voiced.has(text)) missing.add(text);
+      }
+    }
+  }
+  check('Stimme: alles Gesagte ist vertont', [...missing], []);
+  check('Stimme: Partieende ist vertont', [['7k/6Q1/6K1/8/8/8/8/8 b - - 0 1', 'w'], ['7k/6Q1/6K1/8/8/8/8/8 b - - 0 1', 'b'], ['7k/5Q2/6K1/8/8/8/8/8 b - - 0 1', 'w'], ['7k/8/6K1/8/8/8/8/8 b - - 0 1', 'w'], ['7k/8/6K1/8/8/8/8/R7 b - - 100 80', 'w']].every(([fen, color]) => voiced.has(resultOf(new Chess(fen), { mode: 'play', color }).say)), true);
+  // Satzbau: wessen Figur, Vorschlag ist nicht vorbei, Verbindung mit dem Satz davor
+  const spokenReasons = [...Object.values(WHY), ...Object.values(THEIRS), ...Object.entries(OTHERS).flat(2)];
+  check('Satzbau: keine Figur ohne Besitzer', spokenReasons.filter((text) => /\b(Der|der|den|Die|die|eine) (König|Figur|Dame|Läufer|Turm|Bauer)\b/.test(text) && !/Turm kommt ins Spiel|Grundreihe|dich eine Figur|eine Figur schützend|die Figur, die dir|(gewinnst|gewinnt|holst) (du )?(dir )?eine|verlierst du eine/.test(text) && !text.startsWith('Das gewinnt')), []);
+  check('Satzbau: ein Vorschlag ist noch nicht passiert', spokenReasons.filter((text) => /\b(war|ist jetzt|steht jetzt|hat gewonnen)\b/.test(text)), []);
+  const guard = (fen, uci, threatUci) => parries(fen, uci, threatUci);
+  const before = 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3';
+  check('„Darum“ nur, wenn der Zug die Drohung abwehrt', [guard(before, 'g7g6', 'h5f7'), guard(before, 'g8f6', 'h5f7'), guard('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 1', 'd1a1', 'd5d1'), guard('4k3/8/8/3r4/8/8/7P/3RK3 w - - 0 1', 'h2h3', 'd5d1'), guard('4k3/8/8/3r3N/8/8/7P/4K3 w - - 0 1', 'h2h3', 'd5h5')], [true, false, true, true, false]);
+  check('Stimme: kein grosses „Der“ mitten im Satz', [...voiced].filter((text) => /[a-zäöü,] (Der|Die|Das|Den) /.test(text)), []);
+  check('Stimme: kein Doppelpunkt vor einem ganzen Satz', [...voiced].filter((text) => /: [A-ZÄÖÜ]/.test(text)), []);
+  check('Ruhe: der Turm steht still', [...Array(12).keys()].map((tick) => idleFrame(tick, 0, true, 'r')).join(''), '000000000000');
+  lessonTests(check);
+  check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);
+  // Stimme: zwei Sätze, der zweite doppelt so laut → am Schluss gleich laut
+  const hum = (seconds, height) => Array.from({ length: seconds * 8000 }, (_, i) => height * Math.sin(i / 3));
+  const parts = levels(Float32Array.from([...hum(1, 0.05), ...hum(0.5, 0), ...hum(1, 0.1)]), 8000);
+  check('Stimme: jeder Satz für sich', parts.map((p) => [p.from, p.to]), [[0, 1], [1.5, 2.5]]);
+  check('Stimme: danach gleich laut', parts.map((p, i) => (p.gain * [0.05, 0.1][i] / Math.SQRT2).toFixed(3)), ['0.080', '0.080']);
+  check('Szene: Blick bei gedrehtem Brett', [pawnMove.actors[0].face, flippedScene.actors[0].face, takes.p.actors[0].face, takes.p.victims[0].face], [1, -1, -1, 1]);
+  return results;
+}

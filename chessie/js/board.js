@@ -1,0 +1,688 @@
+// SVG-Brett: zeichnet die Stellung, Markierungen und Pfeile; Züge per Klick (Figur, dann Feld) oder per Ziehen.
+// Das Brett kennt keine Regeln: Welche Felder möglich sind, fragt es über options.movesFrom(feld).
+// Hier steht das flache Brett („Klassisch“); board-pixel.js leitet davon das Pixel-Brett mit eigenen Figuren ab.
+// Züge laufen sichtbar vom Start- zum Zielfeld (setPosition mit motion); was sich bewegt, rechnet planMotion aus.
+// Nach einem Sieg jubeln die Figuren (celebrate); wer wann wie hüpft, steht rein in units.js (cheerPlan, cheerAt).
+import { ANIM, CHEER, CHEER_FREE, CHEER_LIMIT, CHEER_REST, cheerPlan, cheerAt } from './units.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const FILES = 'abcdefgh';
+
+export function el(name, attrs = {}, parent = null) {
+  const node = document.createElementNS(NS, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (parent) parent.append(node);
+  return node;
+}
+
+const same = (a, b) => Boolean(a && b && a.color === b.color && a.type === b.type);
+// Bewegung ausgeschaltet? Gilt der eigene Schalter der App (app.js setMotion), nicht die Einstellung des Systems
+export const calm = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'off';
+// ---------- Bewegung ohne eigene Ebenen ----------
+// Wie element.animate, nur setzt jedes Bild die Werte selbst (style), statt sie dem Browser als Animation zu übergeben.
+// Grund: Eine laufende transform- oder opacity-Animation hebt Chrome auf eine eigene Ebene, und jede Figur, die darüber
+// liegt, kommt dann ebenfalls auf eine eigene Ebene und wird unscharf gerastert (siehe auch board-pixel.js pulse).
+// Kann: frames mit offset und easing je Abschnitt; duration, delay, easing, fill. Zurück kommt { onfinish, finished,
+// finish(), cancel() } wie bei einer Animation des Browsers.
+const BEZIER = { ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1] };
+function curve(text = 'linear') {
+  const name = { 'step-end': 'steps(1, end)', 'step-start': 'steps(1, start)' }[text] || text;
+  const steps = /^steps\(\s*(\d+)\s*(?:,\s*(?:jump-)?(start|end|none|both))?\s*\)$/.exec(name);
+  if (steps) {
+    const n = Number(steps[1]), kind = steps[2] || 'end';
+    return (p) => {
+      if (p >= 1) return 1;
+      if (kind === 'none') return n > 1 ? Math.min(Math.floor(p * n), n - 1) / (n - 1) : 0;
+      if (kind === 'start') return Math.min(Math.floor(p * n) + 1, n) / n;
+      if (kind === 'both') return (Math.floor(p * n) + 1) / (n + 1);
+      return Math.floor(p * n) / n;
+    };
+  }
+  const cubic = /^cubic-bezier\(([^)]+)\)$/.exec(name);
+  const points = cubic ? cubic[1].split(',').map(Number) : BEZIER[name];
+  if (!points) return (p) => p;
+  const [x1, y1, x2, y2] = points, at = (t, a, b) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return (p) => {
+    if (p <= 0 || p >= 1) return p <= 0 ? 0 : 1;
+    let low = 0, high = 1, t = p;
+    for (let i = 0; i < 24; i++) { t = (low + high) / 2; if (at(t, x1, x2) < p) low = t; else high = t; }
+    return at(t, y1, y2);
+  };
+}
+const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+// zwei Werte gleichen Aufbaus (z. B. 'translate(4px, 0px)') Zahl für Zahl mischen; sonst springt der Wert in der Mitte
+function mix(a, b, f) {
+  const from = String(a), to = String(b), na = from.match(NUMBER) || [], nb = to.match(NUMBER) || [];
+  if (na.length !== nb.length || from.replace(NUMBER, '#') !== to.replace(NUMBER, '#')) return f < 0.5 ? from : to;
+  let i = 0;
+  return from.replace(NUMBER, () => { const value = Number(na[i]) + (Number(nb[i]) - Number(na[i])) * f; i++; return String(Math.round(value * 1000) / 1000); });
+}
+export function play(node, frames, { duration = 0, delay = 0, easing = 'linear', fill = 'none' } = {}) {
+  const offsets = frames.map((frame) => frame.offset);
+  if (offsets[0] == null) offsets[0] = frames.length > 1 ? 0 : 1;
+  if (offsets[offsets.length - 1] == null) offsets[offsets.length - 1] = 1;
+  for (let i = 1; i < offsets.length - 1; i++) if (offsets[i] == null) {
+    let j = i;
+    while (offsets[j] == null) j++;
+    for (let k = i; k < j; k++) offsets[k] = offsets[i - 1] + ((offsets[j] - offsets[i - 1]) * (k - i + 1)) / (j - i + 1);
+  }
+  const props = [...new Set(frames.flatMap((frame) => Object.keys(frame)))].filter((key) => !['offset', 'easing', 'composite'].includes(key));
+  const keys = Object.fromEntries(props.map((prop) => [prop, frames.map((frame, i) => [offsets[i], frame[prop], curve(frame.easing)]).filter(([, value]) => value !== undefined)]));
+  const overall = curve(easing);
+  const apply = (p) => {
+    for (const prop of props) {
+      const list = keys[prop];
+      let i = 0;
+      while (i < list.length - 2 && p >= list[i + 1][0]) i++;
+      const [o1, v1, ease] = list[i], [o2, v2] = list[Math.min(i + 1, list.length - 1)];
+      node.style[prop] = o2 > o1 ? mix(v1, v2, ease(Math.min(1, Math.max(0, (p - o1) / (o2 - o1))))) : v2;
+    }
+  };
+  const clear = () => { for (const prop of props) node.style[prop] = ''; };
+  const keepStart = fill === 'backwards' || fill === 'both', keepEnd = fill === 'forwards' || fill === 'both';
+  const start = performance.now() + delay;
+  const animation = { onfinish: null, playState: 'running' };
+  let done = false, frameId = 0, resolve;
+  animation.finished = new Promise((ok) => { resolve = ok; });
+  animation.finish = () => {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(frameId);
+    if (keepEnd) apply(overall(1)); else clear();
+    animation.playState = 'finished';
+    resolve(animation);
+    if (animation.onfinish) animation.onfinish({ target: animation });
+  };
+  animation.cancel = () => { if (done) return; done = true; cancelAnimationFrame(frameId); clear(); animation.playState = 'idle'; };
+  const tick = (now) => {
+    if (done) return;
+    const t = now - start;
+    if (t >= duration && t >= 0) { animation.finish(); return; }
+    if (t >= 0) apply(overall(t / duration));
+    frameId = requestAnimationFrame(tick);
+  };
+  if (keepStart || delay <= 0) apply(overall(0));
+  frameId = requestAnimationFrame(tick);
+  return animation;
+}
+// Die Sterne der Lernaufgaben ruhen wie alles andere nur mit dem Schalter der App
+export const starsCalm = calm;
+// Takt der Sterne: Der Puls hängt an der Uhr, nicht am Zeichnen. So springt er nicht, wenn drawMarks die Sterne neu baut;
+// je Feld um ein paar Schritte versetzt, damit nicht alle im Gleichschritt leuchten.
+export const starPhase = (x, y, period, steps) => {
+  const shift = ((x / 100 + 3 * (y / 100)) % steps) * (period / steps);
+  return `--star-t: -${Math.round((performance.now() + shift) % period)}ms`;
+};
+const STAR_PERIOD = 2600;
+const starPoints = (cx, cy, outer, inner) => Array.from({ length: 10 }, (_, i) => {
+  const r = i % 2 ? inner : outer, angle = (i * Math.PI) / 5;
+  return `${(cx + r * Math.sin(angle)).toFixed(1)},${(cy - r * Math.cos(angle)).toFixed(1)}`;
+}).join(' ');
+
+// Was hat sich von einer Stellung zur nächsten bewegt? before/after: Map Feld → { color, type }, last: [von, nach].
+// Ergebnis { moves: [{ from, to, piece, was }], captured: [{ square, piece }] } oder null, wenn es kein einzelner Zug
+// (vor oder zurück) ist. was = Figur vor dem Zug (bei der Umwandlung der Bauer); captured = was dabei vom Brett geht
+// (bei en passant ein anderes Feld als das Zielfeld). Rein, ohne DOM: getestet in tests-core.js.
+export function planMotion(before, after, last = []) {
+  const appear = [...after.keys()].filter((square) => !same(before.get(square), after.get(square)));
+  const vanish = [...before.keys()].filter((square) => !same(before.get(square), after.get(square)));
+  if (!appear.length || appear.length > 2 || vanish.length > 3) return null;
+  const moves = [];
+  for (const to of appear) {
+    const piece = after.get(to);
+    let index = vanish.findIndex((square) => square !== to && same(before.get(square), piece));
+    // Umwandlung: der Bauer vom Ausgangsfeld kommt als neue Figur an
+    if (index < 0 && to === last[1]) index = vanish.findIndex((square) => square === last[0] && before.get(square).color === piece.color && before.get(square).type === 'p');
+    if (index < 0) continue;
+    const [from] = vanish.splice(index, 1);
+    moves.push({ from, to, piece, was: before.get(from) });
+  }
+  if (!moves.length) return null;
+  const mover = moves[0].piece.color;
+  const captured = [];
+  for (const { to } of moves) if (before.has(to) && before.get(to).color !== mover) captured.push({ square: to, piece: before.get(to) });
+  for (const square of vanish) if (before.get(square).color !== mover && !after.has(square)) captured.push({ square, piece: before.get(square) });
+  return { moves, captured };
+}
+
+// Dauer eines Zugs in ms: Gegnerzug ('slow') gut sichtbar, vorher leuchtet das Startfeld kurz auf (delay);
+// eigener Zug ('fast') flott. distance in Feldern.
+export function motionTiming(kind, distance) {
+  if (kind === 'slow') return { delay: 260, duration: Math.round(Math.min(900, 480 + distance * 60)) };
+  return { delay: 0, duration: Math.round(Math.min(480, 230 + distance * 36)) };
+}
+
+export class Board {
+  // options: movesFrom(square) → [{ to, capture, own, strong }] (own = spielbar, strong = kräftige Punkte auch ohne own),
+  // onMove(from, to), onSelect(square | null), onSquare(square) → true, wenn der Klick damit erledigt ist
+  constructor(svg, options) {
+    this.svg = svg;
+    this.options = options;
+    this.flipped = false;
+    this.pieces = new Map();   // Feld → { color, type }
+    this.selected = null;
+    this.preselected = null;   // von selbst gewählt (Lektion), noch nicht angeklickt
+    this.marks = { last: [], check: null, mate: null, hint: [], goals: [] };
+    this.arrows = [];
+    this.drag = null;
+    this.running = null;       // laufende Zugbewegung: { animations, land }
+    this.party = null;         // laufender Jubel: { cast, started, … }
+    svg.setAttribute('viewBox', '0 0 800 800');
+    this.layers = {};
+    for (const name of ['squares', 'marks', 'flash', 'coords', 'dots', 'pieces', 'arrows', 'fx', 'drag']) this.layers[name] = el('g', { class: `layer-${name}` }, svg);
+    // Rahmen ums Brett mit Ziffern (links) und Buchstaben (unten): Schmuck, liegt unter dem Brett in .board-wrap
+    this.rim = null;
+    if (svg.parentElement?.classList.contains('board-wrap')) {
+      this.rim = document.createElement('div');
+      this.rim.className = `board-rim ${svg.classList.contains('pixel-board') ? 'pixel-rim' : 'flat-rim'}`;
+      this.rim.setAttribute('aria-hidden', 'true');
+      this.rim.innerHTML = `<div class="rim-ranks">${'<span></span>'.repeat(8)}</div><div class="rim-files">${'<span></span>'.repeat(8)}</div>`;
+      svg.parentElement.insertBefore(this.rim, svg);
+    }
+    svg.addEventListener('pointerdown', (e) => this.down(e));
+    svg.addEventListener('pointermove', (e) => this.move(e));
+    svg.addEventListener('pointerup', (e) => this.up(e));
+    svg.addEventListener('pointercancel', () => this.endDrag());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopCelebrating(); });
+    this.drawSquares();
+  }
+
+  xy(square) {
+    const file = FILES.indexOf(square[0]), rank = Number(square[1]) - 1;
+    return this.flipped ? [(7 - file) * 100, rank * 100] : [file * 100, (7 - rank) * 100];
+  }
+
+  // Punkt des Zeigers in Einheiten des Bretts (0…800)
+  point(event) {
+    const box = this.svg.getBoundingClientRect();
+    return [((event.clientX - box.left) / box.width) * 800, ((event.clientY - box.top) / box.height) * 800];
+  }
+
+  squareAt(event) {
+    const [px, py] = this.point(event);
+    let x = Math.floor(px / 100), y = Math.floor(py / 100);
+    if (x < 0 || x > 7 || y < 0 || y > 7) return null;
+    if (this.flipped) x = 7 - x; else y = 7 - y;
+    return FILES[x] + (y + 1);
+  }
+
+  // Bild einer Figur und sein Platz im Feld (Versatz zur linken oberen Ecke des Felds)
+  sprite(piece) { return { href: `pieces/${piece.color}${piece.type.toUpperCase()}.svg`, dx: 4, dy: 4, width: 92, height: 92 }; }
+
+  // Beschriftung im Rahmen: von oben nach unten die Reihen, von links nach rechts die Linien; dreht mit dem Brett
+  drawRim() {
+    if (!this.rim) return;
+    const [ranks, files] = this.rim.children;
+    for (let i = 0; i < 8; i++) {
+      ranks.children[i].textContent = this.flipped ? i + 1 : 8 - i;
+      files.children[i].textContent = FILES[this.flipped ? 7 - i : i];
+    }
+  }
+
+  drawSquares() {
+    const { squares } = this.layers;
+    squares.replaceChildren();
+    this.drawRim();
+    for (let file = 0; file < 8; file++) for (let rank = 1; rank <= 8; rank++) {
+      const square = FILES[file] + rank;
+      const [x, y] = this.xy(square);
+      const dark = (file + rank) % 2 === 1;
+      el('rect', { x, y, width: 100, height: 100, class: dark ? 'sq dark' : 'sq light' }, squares);
+    }
+  }
+
+  flip(flipped) {
+    if (this.flipped === flipped) return;
+    this.stopCelebrating();
+    this.settle();
+    this.flipped = flipped;
+    this.drawSquares();
+    this.draw();
+  }
+
+  // board: chess.board(); marks: { last: [von, nach], check: Feld, hint: [Felder] }, dazu für einen sichtbaren Zug
+  // motion: 'slow' | 'fast' (ohne: die Figuren stehen sofort da) und onLand(): wird gerufen, wenn der Zug zu Ende
+  // gelaufen ist (sofort, wenn nichts läuft). onCue(name, info) meldet, was unterwegs geschieht (nur das Pixel-Brett:
+  // Losgehen, Treffer, Aufsetzen – dort gehören die Klänge hin). marks.mate: Feld des mattgesetzten Königs.
+  setPosition(board, { motion = null, onLand = null, onCue = null, ...marks } = {}) {
+    this.stopCelebrating();
+    this.settle();
+    this.endDrag();
+    const before = this.pieces, dropped = this.dropped;
+    this.dropped = false;
+    this.pieces = new Map(board.flat().filter(Boolean).map((p) => [p.square, { color: p.color, type: p.type }]));
+    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], ...marks };
+    this.selected = null;
+    this.layers.fx.replaceChildren();
+    this.draw();
+    const plan = motion && before.size ? planMotion(before, this.pieces, this.marks.last) : null;
+    if (plan) this.animate(plan, dropped ? 'drop' : motion, onLand, onCue);
+    else if (onLand) onLand();
+  }
+
+  setHint(squares) { this.marks.hint = squares; this.drawMarks(); }
+
+  // arrows: [{ from, to, kind: 'rank1'…'rank5' | 'threat', faded }]
+  setArrows(arrows) { this.arrows = arrows; this.drawArrows(); }
+
+  draw() { this.drawMarks(); this.drawPieces(); this.drawArrows(); }
+
+  drawMarks() {
+    const { marks, dots } = this.layers;
+    marks.replaceChildren();
+    dots.replaceChildren();
+    const fill = (square, cls) => { const [x, y] = this.xy(square); el('rect', { x, y, width: 100, height: 100, class: cls }, marks); };
+    for (const square of this.marks.last) fill(square, 'mark-last');
+    for (const square of this.marks.hint) fill(square, 'mark-hint');
+    for (const square of this.marks.goals) this.star(...this.xy(square), marks);
+    const goals = new Set(this.marks.goals);
+    if (this.marks.check) fill(this.marks.check, 'mark-check');
+    for (const image of this.layers.pieces.children) image.classList.toggle('is-selected', image.dataset.square === this.selected);
+    if (!this.selected) return;
+    fill(this.selected, 'mark-selected');
+    const [sx, sy] = this.xy(this.selected);
+    el('ellipse', { cx: sx + 48, cy: sy + 76, rx: 36, ry: 17, class: 'select-ring' }, marks);
+    // Pixel-Brett: goldene Eckklammern wie die Auswahlrahmen in Warcraft 2; auf dem gelben Feld des letzten Zugs heller
+    this.brackets(sx, sy, `select-frame${this.marks.last.includes(this.selected) ? ' on-last' : ''}`, marks);
+    for (const target of this.options.movesFrom(this.selected)) {
+      const [x, y] = this.xy(target.to);
+      // Ziel eines empfohlenen Zugs (die Pfeile sind weg, solange etwas gewählt ist): in der Farbe seines Pfeils
+      const cls = (target.own || target.strong ? 'target' : 'target other') + (target.rank ? ` best rank${Math.min(target.rank, 3)}` : '');
+      const tag = cls.replace('target', '').replace(' other', '');
+      // klassisch: Punkt und Ring; Pixel-Brett: Raute und rote Klammern (CSS zeigt je nur eines)
+      // auf einem Stern: feiner Ring bzw. helle Klammern ums Feld, damit der Stern frei bleibt
+      if (goals.has(target.to)) {
+        el('circle', { cx: x + 50, cy: y + 50, r: 44, class: `${cls} around` }, dots);
+        this.brackets(x, y, `target-frame goal${cls.includes('other') ? ' other' : ''}${tag}`, dots);
+      } else if (target.capture) {
+        el('circle', { cx: x + 50, cy: y + 50, r: 43, class: `${cls} ring` }, dots);
+        this.brackets(x, y, `target-frame${cls.includes('other') ? ' other' : ''}${tag}`, dots);
+      } else {
+        el('circle', { cx: x + 50, cy: y + 50, r: target.rank ? 21 : 15, class: `${cls} dot` }, dots);
+        const diamond = el('g', { class: `target-diamond${cls.includes('other') ? ' other' : ''}${tag}` }, dots);
+        const d = target.rank ? 21 : 16;
+        const points = `${x + 50},${y + 50 - d} ${x + 50 + d},${y + 50} ${x + 50},${y + 50 + d} ${x + 50 - d},${y + 50}`;
+        for (const part of ['edge', 'line']) el('polygon', { points, class: part }, diamond);
+      }
+    }
+  }
+
+  // Vier Eckklammern um ein Feld (Ecke oben links bei x, y); die innere Gruppe kann CSS um die Feldmitte skalieren
+  brackets(x, y, cls, parent) {
+    const inner = el('g', { class: cls }, el('g', { transform: `translate(${x} ${y})` }, parent));
+    const d = 'M6 31V6H31M69 6H94V31M94 69V94H69M31 94H6V69';
+    for (const part of ['edge', 'line']) el('path', { d, class: part }, inner);
+  }
+
+  // Verläufe der Sterne, einmal je Brett
+  starDefs() {
+    if (this.defs) return;
+    this.defs = el('defs', {});
+    this.svg.prepend(this.defs);
+    const stops = (node, list) => { for (const [offset, color, opacity = 1] of list) el('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }, node); };
+    stops(el('radialGradient', { id: 'starHalo' }, this.defs), [[0, '#fff3b0', 0.95], [0.45, '#ffc933', 0.6], [0.75, '#ffb020', 0.22], [1, '#ffb020', 0]]);
+    stops(el('linearGradient', { id: 'starGold', x1: 0, y1: 0, x2: 0, y2: 1 }, this.defs), [[0, '#fff3a3'], [0.45, '#ffd21f'], [1, '#f59e0b']]);
+  }
+
+  // Körper des Sterns um die Mitte (50, 52): goldener Verlauf, heller Kern, kleines Glanzlicht
+  starBody(parent) {
+    const body = el('g', { class: 'body' }, parent);
+    el('polygon', { points: starPoints(50, 52, 34, 14.5), class: 'gold' }, body);
+    el('polygon', { points: starPoints(50, 53, 17, 7.5), class: 'core' }, body);
+    el('path', { d: 'M71 20 L73.5 28.5 L82 31 L73.5 33.5 L71 42 L68.5 33.5 L60 31 L68.5 28.5Z', class: 'glint' }, body);
+    return body;
+  }
+
+  // Ziel einer Lernaufgabe: ein Stern, der auf dem Feld liegt und sanft leuchtet (Puls in learn.css)
+  star(x, y, parent) {
+    this.starDefs();
+    const group = el('g', { class: 'goal-star', transform: `translate(${x} ${y})`, style: starPhase(x, y, STAR_PERIOD, 8) }, parent);
+    el('circle', { cx: 50, cy: 52, r: 48, class: 'halo' }, group);
+    this.starBody(group);
+  }
+
+  // Stern eingesammelt: Er hebt ab und verglüht, ein Ring und ein paar Funken gehen vom Feld weg. Läuft einmal in der
+  // Effekt-Ebene und räumt sich selbst weg; ohne Bewegung passiert nichts (der Stern ist einfach weg).
+  collectStar(square) {
+    const layer = this.layers.fx;
+    if (starsCalm() || typeof layer.animate !== 'function') return;
+    const [x, y] = this.xy(square);
+    this.starDefs();
+    const group = el('g', { class: 'star-pop', transform: `translate(${x} ${y})` }, layer);
+    const ring = el('circle', { cx: 50, cy: 52, r: 30, class: 'ring' }, group);
+    play(ring, [{ transform: 'scale(0.6)', opacity: 0.95 }, { transform: 'scale(1.55)', opacity: 0 }], { duration: 520, easing: 'ease-out', fill: 'both' });
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 + 0.4, reach = i % 2 ? 44 : 58;
+      const dot = el('circle', { cx: 50, cy: 52, r: i % 2 ? 3.5 : 5, class: `bit b${i % 2}` }, group);
+      play(dot, [
+        { transform: 'translate(0px, 0px)', opacity: 1 },
+        { transform: `translate(${Math.cos(angle) * reach}px, ${Math.sin(angle) * reach - 10}px)`, opacity: 0 },
+      ], { duration: 480 + (i % 3) * 60, easing: 'cubic-bezier(0.1, 0.7, 0.3, 1)', fill: 'both' });
+    }
+    play(this.starBody(group), [
+      { transform: 'translateY(0px) scale(1) rotate(0deg)', opacity: 1 },
+      { transform: 'translateY(-14px) scale(1.3) rotate(10deg)', opacity: 1, offset: 0.35 },
+      { transform: 'translateY(-46px) scale(0.5) rotate(36deg)', opacity: 0 },
+    ], { duration: 620, easing: 'ease-out', fill: 'both' }).onfinish = () => group.remove();
+  }
+
+  image(square, piece, parent) {
+    const [x, y] = this.xy(square);
+    const { href, dx, dy, width, height } = this.sprite(piece);
+    const image = el('image', { x: x + dx, y: y + dy, width, height, href, class: 'piece' }, parent);
+    image.dataset.square = square;
+    return image;
+  }
+
+  drawPieces() {
+    const layer = this.layers.pieces;
+    layer.replaceChildren();
+    // von oben nach unten: Figuren weiter unten dürfen die Reihe darüber leicht überdecken
+    const order = [...this.pieces.keys()].sort((a, b) => this.xy(a)[1] - this.xy(b)[1]);
+    for (const square of order) this.image(square, this.pieces.get(square), layer).classList.toggle('is-selected', square === this.selected);
+  }
+
+  drawArrows() {
+    const layer = this.layers.arrows;
+    layer.replaceChildren();
+    // schwächere Pfeile zuerst, damit der beste oben liegt
+    for (const arrow of [...this.arrows].reverse()) {
+      const [x1, y1] = this.xy(arrow.from).map((v) => v + 50), [x2, y2] = this.xy(arrow.to).map((v) => v + 50);
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
+      const width = arrow.kind === 'rank1' || arrow.kind === 'threat' ? 17 : 11;
+      const head = width * 2.3, tip = length - 12, start = 26;
+      // Pfeil als eine Fläche: Schaft und Spitze
+      const point = (along, across) => `${(x1 + ux * along - uy * across).toFixed(1)},${(y1 + uy * along + ux * across).toFixed(1)}`;
+      const points = [point(start, width / 2), point(tip - head, width / 2), point(tip - head, head * 0.62), point(tip, 0), point(tip - head, -head * 0.62), point(tip - head, -width / 2), point(start, -width / 2)];
+      el('polygon', { points: points.join(' '), class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, layer);
+    }
+  }
+
+  // ---------- Zugbewegung ----------
+  // kind: 'slow' (Gegner), 'fast' (eigener Klick, Zurück/Vor), 'drop' (gezogen: steht schon, nur Aufsetzen und Schlag)
+  animate(plan, kind, onLand) {
+    const { pieces, flash } = this.layers;
+    const still = kind === 'drop' || calm() || typeof pieces.animate !== 'function';
+    const animations = [], ghosts = [];
+    // geschlagene Figuren bleiben stehen, bis der Schlag ankommt
+    for (const { square, piece } of plan.captured) {
+      const ghost = this.image(square, piece, null);
+      ghost.classList.add('ghost');
+      pieces.prepend(ghost);
+      ghosts.push(ghost);
+    }
+    let delay = 0, longest = 0;
+    for (const { from, to, piece, was } of plan.moves) {
+      const image = pieces.querySelector(`.piece:not(.ghost)[data-square="${to}"]`);
+      if (!image || still) continue;
+      const [x1, y1] = this.xy(from), [x2, y2] = this.xy(to);
+      const dx = x1 - x2, dy = y1 - y2, distance = Math.hypot(dx, dy) / 100;
+      const timing = motionTiming(kind, distance);
+      delay = timing.delay;
+      longest = Math.max(longest, timing.duration);
+      pieces.append(image);                                   // die laufende Figur liegt oben
+      if (!same(piece, was)) {                                // Umwandlung: als Bauer laufen, als neue Figur ankommen
+        const arrive = this.sprite(piece).href;
+        image.setAttribute('href', this.sprite(was).href);
+        image.walked = () => image.setAttribute('href', arrive);
+      }
+      const hop = (was.type === 'n' ? 46 : 16) + distance * 3;
+      animations.push(play(image, [
+        { transform: `translate(${dx}px, ${dy}px)`, easing: 'ease-out' },
+        { transform: `translate(${dx / 2}px, ${dy / 2 - hop}px)`, easing: 'ease-in' },
+        { transform: 'translate(0px, 0px)' },
+      ], { duration: timing.duration, delay, fill: 'backwards' }));
+      // Startfeld leuchtet kurz auf, bevor sich die Figur des Gegners bewegt
+      if (delay) {
+        const glow = el('rect', { x: x1, y: y1, width: 100, height: 100, class: 'mark-from' }, flash);
+        play(glow, [{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: delay + timing.duration * 0.5, easing: 'steps(6, end)', fill: 'both' });
+      }
+    }
+    let landed = false;
+    const land = () => {
+      if (landed) return;
+      landed = true;
+      this.running = null;
+      flash.replaceChildren();
+      for (const image of pieces.querySelectorAll('.piece')) if (image.walked) { image.walked(); image.walked = null; }
+      for (const ghost of ghosts) ghost.remove();
+      if (!calm()) {
+        for (const { square } of plan.captured) this.burst(square);
+        for (const { to } of plan.moves) this.dust(to);
+      }
+      if (onLand) onLand();
+    };
+    if (!animations.length) { land(); return; }
+    this.running = { animations, land };
+    Promise.all(animations.map((a) => a.finished)).then(land, () => {});
+    // falls der Browser die Animation anhält (verdeckter Tab), geht trotzdem nichts verloren
+    setTimeout(() => { if (this.running && this.running.land === land) this.settle(); }, delay + longest + 400);
+  }
+
+  // laufende Bewegung sofort zu Ende bringen (Klick, neuer Zug, Drehen)
+  settle() {
+    const running = this.running;
+    if (!running) return;
+    for (const animation of running.animations) { try { animation.finish(); } catch { /* schon fertig */ } }
+    running.land();
+  }
+
+  // ---------- Jubel ----------
+  // Alle Figuren der Farbe color jubeln: zuerst der Held auf dem Feld des letzten Zugs, dann als Welle die andern,
+  // danach jede in ihrem eigenen Takt. Nach free ms ruft das Brett onFree (Zeit fürs Schlussfenster) und die Figuren
+  // hüpfen ruhiger weiter, nach limit ms stehen sie wieder. Wird der Jubel vorher abgebrochen (stopCelebrating: neue
+  // Stellung, Drehen, Klick aufs Brett, Bewegung aus, verdeckter Tab), kommt onFree gleich danach.
+  // Ergebnis: true, wenn gejubelt wird; false, wenn nicht (Bewegung aus, Brett nicht zu sehen) – dann kommt onFree nie.
+  celebrate(color, onFree = null, { free = CHEER_FREE, limit = CHEER_LIMIT } = {}) {
+    this.stopCelebrating();
+    this.settle();
+    if (calm() || typeof requestAnimationFrame !== 'function' || document.hidden || !this.svg.getClientRects().length) return false;
+    const side = [...this.pieces].filter(([, piece]) => piece.color === color).map(([square, piece]) => ({ square, type: piece.type }));
+    const cast = cheerPlan(side, this.marks.last[1], (square) => this.xy(square).map((value) => value / 100))
+      .map((item) => ({ ...item, image: this.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${item.square}"]`), at: 0, len: item.period, quiet: false, air: false, on: false, over: false, key: '' }))
+      .filter((unit) => unit.image);
+    if (!cast.length) return false;
+    const party = { cast, color, started: performance.now(), drawn: 0, count: 0, frameId: 0, timer: 0, onFree, bits: [] };
+    this.party = party;
+    this.svg.classList.add('cheering');
+    party.timer = setTimeout(() => { party.onFree = null; if (onFree) onFree(); }, free);
+    this.confetti(party);
+    // ein einziger Takt für alle; gezeichnet wird höchstens 30-mal je Sekunde und nur, was sich geändert hat
+    const step = (now) => {
+      if (this.party !== party) return;
+      party.frameId = requestAnimationFrame(step);
+      if (now - party.drawn < 30) return;
+      party.drawn = now;
+      if (calm() || (party.count++ % 15 === 0 && !this.svg.getClientRects().length)) { this.stopCelebrating(); return; }
+      const t = now - party.started, quiet = t >= free;
+      let busy = false;
+      for (const unit of cast) {
+        if (unit.over) continue;
+        if (!unit.image.isConnected) { this.stopCelebrating(); return; }       // das Brett wurde neu gezeichnet
+        const local = t - unit.delay;
+        busy = true;
+        if (local < 0) continue;
+        unit.on = true;
+        // neuer Hüpfer: im ruhigen Teil mit Pause; nach der Zeit keiner mehr, wer gerade in der Luft ist, landet noch
+        if (t >= limit && local >= unit.at + unit.period) unit.over = true;
+        while (!unit.over && local >= unit.at + unit.len) {
+          unit.at += unit.len;
+          unit.quiet = quiet;
+          unit.len = unit.period * (quiet ? CHEER_REST : 1);
+        }
+        if (unit.over) { this.cheerPose(unit, null); continue; }
+        const pose = cheerAt(unit.type, (local - unit.at) / unit.period, unit.quiet);
+        if (pose.air !== unit.air) { unit.air = pose.air; this.cheerBeat(unit, pose.air, unit.quiet); }
+        this.cheerPose(unit, pose);
+      }
+      if (!busy) this.stopCelebrating();
+    };
+    party.frameId = requestAnimationFrame(step);
+    return true;
+  }
+
+  // Jubel sofort beenden: jede Figur steht wieder ruhig auf ihrem Feld
+  stopCelebrating() {
+    const party = this.party;
+    if (!party) return;
+    this.party = null;
+    cancelAnimationFrame(party.frameId);
+    clearTimeout(party.timer);
+    this.svg.classList.remove('cheering');
+    for (const unit of party.cast) if (unit.on) this.cheerPose(unit, null);
+    for (const bit of party.bits) bit.remove();
+    if (party.onFree) setTimeout(party.onFree, 0);
+  }
+
+  // eine jubelnde Figur zeichnen (pose aus cheerAt; null = wieder in Ruhe). Klassisch: hüpfen, in die Knie gehen und
+  // sich beim Schwung leicht neigen – der Turm bleibt dabei gerade
+  cheerPose(unit, pose) {
+    const J = ANIM.jubel, lift = pose ? Math.round(pose.lift * 100) : 0, stiff = unit.type === 'r';
+    const tilt = !pose || stiff ? 0 : pose.frame === J[2] ? 6 : pose.frame === J[3] ? -6 : 0, duck = pose && pose.frame === J[0] && !lift;
+    const key = `${lift}/${tilt}/${duck}`;
+    if (unit.key === key) return;
+    unit.key = key;
+    unit.image.style.transform = lift || tilt || duck ? `translateY(${-lift}px) rotate(${tilt}deg)${duck ? ' scale(1.06, 0.9)' : ''}` : '';
+  }
+
+  // Absprung (up) oder Aufsetzen einer jubelnden Figur: schwere Figuren setzen im freien Jubel mit Staub auf
+  cheerBeat(unit, up, quiet) {
+    if (!up && !quiet && CHEER[unit.type].dust) this.dust(unit.square, 6);
+  }
+
+  // goldenes Konfetti rieselt einmal übers Brett: wenige kleine Stücke, nach gut zwei Sekunden ist es weg
+  confetti(party) {
+    const layer = this.layers.fx;
+    if (typeof layer.animate !== 'function') return;
+    for (let i = 0; i < 26; i++) {
+      const size = i % 3 ? 8 : 12, x = 16 + ((i * 139) % 760), fall = 240 + ((i * 97) % 330), drift = ((i * 53) % 90) - 45;
+      const bit = el('rect', { x, y: -14, width: size, height: i % 2 ? size : size / 2, class: `confetti c${i % 4}` }, layer);
+      party.bits.push(bit);
+      play(bit, [
+        { transform: 'translate(0px, 0px)', opacity: 1 },
+        { transform: `translate(${drift}px, ${fall * 0.5}px)`, opacity: 1, offset: 0.5 },
+        { transform: `translate(${-drift * 0.4}px, ${fall * 0.85}px)`, opacity: 1, offset: 0.82 },
+        { transform: `translate(0px, ${fall}px)`, opacity: 0 },
+      ], { duration: 1500 + ((i * 71) % 900), delay: 120 + ((i * 113) % 800), easing: 'steps(14, end)', fill: 'both' }).onfinish = () => bit.remove();
+    }
+  }
+
+  // kleine Teilchen in der Effekt-Ebene; sie räumen sich selbst weg
+  particles(count, make) {
+    if (typeof this.layers.fx.animate !== 'function') return;
+    for (let i = 0; i < count; i++) {
+      const { attrs, frames, duration } = make(i);
+      const dot = el('rect', attrs, this.layers.fx);
+      play(dot, frames, { duration, easing: 'steps(6, end)', fill: 'both' }).onfinish = () => dot.remove();
+    }
+  }
+
+  // Schlag: Funken fliegen vom Feld weg
+  burst(square) {
+    const [x, y] = this.xy(square);
+    this.particles(10, (i) => {
+      const angle = (i / 10) * Math.PI * 2 + 0.3, reach = 30 + (i % 3) * 16, size = i % 2 ? 8 : 12;
+      return {
+        attrs: { x: x + 50 - size / 2, y: y + 50 - size / 2, width: size, height: size, class: `spark s${i % 3}` },
+        frames: [{ transform: 'translate(0px, 0px)', opacity: 1 }, { transform: `translate(${Math.cos(angle) * reach}px, ${Math.sin(angle) * reach - 8}px)`, opacity: 1, offset: 0.7 }, { transform: `translate(${Math.cos(angle) * reach * 1.2}px, ${Math.sin(angle) * reach + 14}px)`, opacity: 0 }],
+        duration: 420,
+      };
+    });
+  }
+
+  // Aufsetzen: etwas Staub links und rechts vom Fuss
+  dust(square) {
+    const [x, y] = this.xy(square);
+    this.particles(4, (i) => {
+      const side = i < 2 ? -1 : 1, far = 18 + (i % 2) * 14;
+      return {
+        attrs: { x: x + 46 + side * 22, y: y + 82, width: 8, height: 8, class: 'dust' },
+        frames: [{ transform: 'translate(0px, 0px)', opacity: 0.9 }, { transform: `translate(${side * far}px, ${-6 - (i % 2) * 6}px)`, opacity: 0 }],
+        duration: 300,
+      };
+    });
+  }
+
+  // ---------- Bedienung ----------
+  select(square) {
+    this.selected = square;
+    this.preselected = null;
+    this.drawMarks();
+    this.options.onSelect(square);
+  }
+
+  down(event) {
+    if (event.button || (this.drag && event.pointerId !== this.drag.id)) return;   // ein zweiter Finger stört das Ziehen nicht
+    this.stopCelebrating();
+    this.settle();
+    const square = this.squareAt(event);
+    if (!square || this.options.onSquare?.(square)) return;
+    const targets = this.selected ? this.options.movesFrom(this.selected) : [];
+    const target = targets.find((t) => t.to === square);
+    if (target && target.own) {
+      const from = this.selected;
+      this.selected = null;
+      this.options.onMove(from, square);
+      return;
+    }
+    if (!this.pieces.has(square)) { if (this.selected) this.select(null); return; }
+    // eine von selbst gewählte Figur (preselected) gilt beim ersten Klick als neu angewählt
+    const again = this.selected === square && this.preselected !== square;
+    if (!again) this.select(square);
+    // ziehen darf man nur Figuren, die jetzt einen eigenen Zug haben
+    if (!this.options.movesFrom(square).some((t) => t.own)) { if (again) this.select(null); return; }
+    event.preventDefault();
+    this.svg.setPointerCapture(event.pointerId);
+    this.drag = { square, again, id: event.pointerId, x: event.clientX, y: event.clientY, image: null };
+  }
+
+  move(event) {
+    const drag = this.drag;
+    if (!drag || event.pointerId !== drag.id) return;
+    if (!drag.image) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      drag.image = this.layers.pieces.querySelector(`[data-square="${drag.square}"]`);
+      drag.image.classList.remove('is-selected');
+      this.layers.drag.append(drag.image);
+      this.svg.classList.add('dragging');
+    }
+    this.dragTo(drag.image, ...this.point(event));
+    // Feld unter dem Zeiger zeigen, wenn die Figur dort hin darf
+    const over = this.squareAt(event);
+    if (over === drag.over) return;
+    drag.over = over;
+    this.layers.flash.replaceChildren();
+    if (over && this.options.movesFrom(drag.square).some((t) => t.to === over && t.own)) {
+      const [ox, oy] = this.xy(over);
+      el('rect', { x: ox + 3, y: oy + 3, width: 94, height: 94, class: 'mark-drop' }, this.layers.flash);
+    }
+  }
+
+  // die gezogene Figur hängt mit ihrer Mitte am Zeiger (x, y in Einheiten des Bretts)
+  dragTo(image, x, y) {
+    image.setAttribute('x', x - Number(image.getAttribute('width')) / 2);
+    image.setAttribute('y', y - Number(image.getAttribute('height')) * 0.55);
+  }
+
+  up(event) {
+    const drag = this.drag;
+    if (!drag || event.pointerId !== drag.id) return;
+    const square = this.squareAt(event);
+    const moved = Boolean(drag.image);
+    this.endDrag();
+    if (!moved) { if (drag.again) this.select(null); return; }
+    const target = this.options.movesFrom(drag.square).find((t) => t.to === square && t.own);
+    // gezogen: die Figur steht schon da und setzt nur noch auf (kein zweiter Weg vom Startfeld)
+    if (target) { this.selected = null; this.dropped = true; this.options.onMove(drag.square, square); this.dropped = false; }
+  }
+
+  endDrag() {
+    const lifted = this.drag?.image;
+    if (this.drag) this.layers.flash.replaceChildren();
+    this.drag = null;
+    this.layers.drag.replaceChildren();
+    if (lifted) this.drawPieces();              // die angehobene Figur steht wieder auf ihrem Feld, auch nach einem Abbruch
+    this.svg.classList.remove('dragging');
+  }
+}

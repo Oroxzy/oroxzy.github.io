@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chessie – Schach lernen</title>
+<meta name="description" content="Schach lernen mit Stockfish: mögliche Züge, die besten Züge mit Pfeilen, Drohungen und Erklärungen.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="author" content="Jeremy Meile">
+<meta name="theme-color" content="#2563eb">
+<script>
+  // Farbschema und Schriftgrösse vor dem ersten Zeichnen setzen (gemeinsame Schlüssel aller Apps)
+  (function () {
+    try {
+      var choice = localStorage.getItem('baustatik-web-theme');
+      if (!/^(auto|light|dark)$/.test(choice)) choice = 'auto';
+      var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) {
+        document.documentElement.style.zoom = String(zoom);
+        document.documentElement.style.setProperty('--ui-zoom', String(zoom));
+      }
+    } catch (e) { /* ohne Speicher: hell, 100 % */ }
+    // Grafik (Pixel oder Klassisch) aus dem Spielstand, damit beim Laden nichts umspringt
+    var gfx = 'pixel';
+    try { if (JSON.parse(localStorage.getItem('chessie-state')).gfx === 'classic') gfx = 'classic'; } catch (e) { /* Vorgabe: Pixel */ }
+    document.documentElement.setAttribute('data-gfx', gfx);
+    // Lernen, Spielen oder Analyse: ebenso vorher, sonst blitzen die falschen Tafeln auf
+    var view = 'learn';
+    try { view = JSON.parse(localStorage.getItem('chessie-state')).mode || view; } catch (e) { /* erster Besuch: Lernen */ }
+    document.documentElement.setAttribute('data-view', /^#lernen/.test(location.hash) ? 'learn' : view);
+  })();
+</script>
+<link rel="stylesheet" href="shared/app.css">
+<link rel="stylesheet" href="css/chessie.css">
+<link rel="stylesheet" href="css/notice.css">
+<link rel="stylesheet" href="css/learn.css">
+<link rel="stylesheet" href="css/why.css">
+</head>
+<body>
+<header class="topbar" data-header>
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="36" height="36">
+    <div>
+      <h1 translate="no">Ches<span>sie</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span><span>Schach lernen mit Stockfish</span></p>
+    </div>
+  </div>
+  <nav class="actions" aria-label="Partie und Ansicht">
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton gfxControl zoomControl themeButton soundButton">☰ Menü</button>
+    <span class="segmented" role="group" aria-label="Betriebsart">
+      <button type="button" data-mode="learn" aria-pressed="false">Lernen</button><button type="button" data-mode="play" aria-pressed="true">Spielen</button><button type="button" data-mode="analyse" aria-pressed="false">Analyse</button>
+    </span>
+    <button type="button" id="newButton" class="only-game">Neu</button>
+    <span class="history-buttons only-game"><button type="button" id="undoButton" title="Zug zurück (Pfeil links)" aria-label="Zug zurück" disabled>↶</button><button type="button" id="redoButton" title="Zug vor (Pfeil rechts)" aria-label="Zug vor" disabled>↷</button></span>
+    <button type="button" id="flipButton" class="hdr-menu-item only-game" title="Brett drehen">Drehen</button>
+    <button type="button" id="shareButton" class="hdr-menu-item only-game" title="Link mit der ganzen Partie in die Zwischenablage kopieren"><span class="hdr-long">Link kopieren</span><span class="hdr-short">Link</span></button>
+    <span id="gfxControl" class="segmented gfx-switch hdr-menu-item" role="group" aria-label="Grafik" data-menu-keep title="Grafik: Pixel-Spielfeld oder klassisches Brett">
+      <button type="button" data-gfx-choice="pixel" aria-pressed="true">Pixel</button><button type="button" data-gfx-choice="classic" aria-pressed="false">Klassisch</button>
+    </span>
+    <button type="button" id="voiceTop" class="voice-button" aria-pressed="true" hidden><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 3h14v10H9l-4 4v-4H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path class="voice-lines" d="M6.5 6.5h7M6.5 9.5h4.5" stroke="currentColor" stroke-width="1.8"/><path class="voice-off" d="M2 18 18 2" stroke="currentColor" stroke-width="2.4"/></svg><span class="voice-word">Stimme</span></button>
+    <span class="pref-group">
+      <span id="zoomControl"></span>
+      <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
+      <button type="button" id="soundButton" class="sound-button hdr-menu-item" aria-pressed="true"><span aria-hidden="true">♪</span><span class="theme-word"> An</span></button>
+    </span>
+  </nav>
+</header>
+
+<main class="chess-layout">
+  <section class="board-column" aria-label="Schachbrett">
+    <div class="player-line" id="topPlayer"></div>
+    <div class="board-row">
+      <div class="eval-bar" id="evalBar" role="img" aria-label="Bewertung"><div class="eval-white"></div><span></span></div>
+      <div class="board-wrap">
+        <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch unter dem Brett eintippen."></svg>
+        <svg id="board" class="board flat-board" role="group" aria-label="Schachbrett. Züge kannst du auch unter dem Brett eintippen."></svg>
+        <div id="promotion" class="promotion" role="dialog" aria-label="Umwandlung: Figur wählen" hidden></div>
+        <div id="noticeEvent" class="notice-event" role="status" hidden></div>
+        <div id="noticeResult" class="notice-result" hidden></div>
+      </div>
+    </div>
+    <div class="under-board">
+    <div id="why" class="why-strip" role="group" aria-label="Auflösung" hidden></div>
+    <div class="player-line" id="bottomPlayer"></div>
+    <form id="typeForm" class="type-form">
+      <label for="typeInput"><span class="only-game">Zug eintippen</span><span class="only-learn">Zug oder Feld</span></label>
+      <input id="typeInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. e4 oder Sf3">
+      <button type="submit">Ziehen</button>
+      <span id="typeError" class="type-error" role="alert"></span>
+    </form>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="card only-game" id="statusCard">
+      <p id="status" class="status" role="status" aria-live="polite">Stockfish wird geladen …</p>
+      <button type="button" id="resumeButton" class="primary resume" hidden>Ab hier weiterspielen</button>
+      <div id="playSettings" class="settings">
+        <label>Stärke <select id="levelSelect"></select></label>
+        <label>Du spielst <select id="colorSelect"><option value="w">Weiss</option><option value="b">Schwarz</option></select></label>
+        <label>Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
+        <label>Bewegung <select id="motionSelect"><option value="on">an</option><option value="off">aus</option></select></label>
+      </div>
+      <div class="status-foot">
+        <p id="levelHint" class="note"></p>
+        <select id="gameVoice" aria-label="Stimme" title="Wer spricht" hidden></select>
+        <button type="button" id="gameSay" title="Nochmals hören" aria-label="Nochmals hören" hidden disabled>↻</button>
+      </div>
+    </section>
+
+    <!-- was gerade hilft -->
+    <div class="side-now">
+      <section class="card only-learn lesson-card" id="lessonCard" tabindex="-1" aria-labelledby="lessonTitle">
+        <div class="card-head"><h2 id="lessonTitle"></h2><span id="lessonStep" class="note"></span></div>
+        <div class="lesson-body">
+          <p id="lessonKind" class="lesson-kind" hidden>Aufgabe</p>
+          <p id="lessonText" class="lesson-text" aria-live="polite"></p>
+          <p id="lessonNotation" class="lesson-notation" hidden></p>
+          <p id="lessonAsk" class="lesson-ask" aria-live="polite" hidden></p>
+          <div id="lessonChoices" class="buttons" hidden></div>
+          <p id="lessonResult" class="lesson-result" role="status"></p>
+        </div>
+        <div class="lesson-buttons">
+          <button type="button" id="lessonBack">Zurück</button>
+          <button type="button" id="lessonTip">Tipp</button>
+          <button type="button" id="lessonAgain" hidden>Von vorn</button>
+          <button type="button" id="lessonNext" class="primary">Weiter</button>
+        </div>
+        <div class="lesson-voice"><select id="lessonVoice" aria-label="Stimme" title="Wer spricht" hidden></select><button type="button" id="lessonSay" hidden>Nochmals hören</button></div>
+      </section>
+
+      <section class="card only-game" id="feedbackCard" hidden>
+        <div class="card-head"><h2>Dein letzter Zug</h2></div>
+        <div id="feedback"></div>
+      </section>
+
+      <section class="card only-game" id="movesCard">
+        <div class="card-head"><h2>Beste Züge</h2><span id="depth" class="note"></span></div>
+        <p id="tipText" class="tip-text" hidden></p>
+        <button type="button" id="tipButton" class="primary tip-button">Tipp zeigen</button>
+        <ol id="bestMoves" class="best-moves"></ol>
+        <label id="countLabel" class="note count">Anzahl Züge <select id="countSelect"><option>1</option><option>3</option><option>5</option></select></label>
+      </section>
+
+      <section class="card only-game" id="explainCard">
+        <div class="card-head"><h2 id="explainTitle">Erklärung</h2></div>
+        <div id="explain"></div>
+        <p id="threat" class="threat" hidden></p>
+      </section>
+    </div>
+
+    <!-- zum Nachschauen -->
+    <div class="side-rest">
+      <section class="card only-learn" id="lessonsCard">
+        <div class="card-head"><h2>Lektionen</h2><span id="lessonCount" class="note"></span></div>
+        <ol id="lessonList" class="lesson-list"></ol>
+      </section>
+
+      <section class="card only-game">
+        <div class="card-head"><h2>Partie</h2></div>
+        <ol id="moveList" class="move-list"></ol>
+        <details class="exchange">
+          <summary>Stellung oder Partie laden und kopieren</summary>
+          <textarea id="positionInput" rows="3" aria-label="FEN oder PGN" placeholder="FEN oder PGN hier einfügen"></textarea>
+          <div class="buttons">
+            <button type="button" id="loadButton">Laden</button>
+            <button type="button" id="copyFen">FEN kopieren</button>
+            <button type="button" id="copyPgn">PGN kopieren</button>
+          </div>
+        </details>
+      </section>
+    </div>
+  </aside>
+</main>
+<footer class="chess-footer"><a href="lizenzen.html">Lizenzen und Quellcode</a> (Stockfish, chess.js, Figuren)</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

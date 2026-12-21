@@ -1,0 +1,132 @@
+// Info-Fenster im Brett: Partieende (resultOf, showResult) und kurze Einblendung zu besonderen Zügen (eventOf,
+// showEvent). Jedes nennt das Fachwort und erklärt es in einem Satz. resultOf, eventOf und countGrades sind rein
+// (ohne DOM) und in tests-core.js geprüft.
+import { SIDE } from './judge.js';
+import { CHECK, eventWords, eventNames, resultWords, resultPhrase } from './phrases.js';
+
+const EVENT_MS = 3600;
+const other = (color) => (color === 'w' ? 'b' : 'w');
+
+// Ende der Partie oder null. mode 'play': color ist die Farbe des Spielers.
+// kind: win | lose | mate (Analyse) | draw; say: was die Stimme dazu sagt
+export function resultOf(chess, { mode, color }) {
+  if (!chess.isGameOver()) return null;
+  const turn = chess.turn();
+  if (chess.isCheckmate()) {
+    const key = mode !== 'play' ? 'mate' : turn === color ? 'lose' : 'win';
+    const title = { mate: 'Schachmatt', lose: 'Niederlage', win: 'Sieg!' }[key];
+    return { kind: key, title, word: key === 'mate' ? `${SIDE[other(turn)]} gewinnt` : 'Schachmatt', text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) };
+  }
+  const draw = (reason, key) => ({ kind: 'draw', title: 'Remis', word: `Unentschieden: ${reason}`, text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) });
+  if (chess.isStalemate()) return draw('Patt', 'stalemate');
+  if (chess.isInsufficientMaterial()) return draw('zu wenig Material', 'material');
+  if (chess.isThreefoldRepetition()) return draw('Stellungswiederholung', 'repetition');
+  return draw('50-Züge-Regel', 'fifty');
+}
+
+// Besonderer Zug oder Schach, sonst null. move: Zug von chess.js, chess: Stellung danach.
+// name: Baustein, den die Stimme immer sagt; more: die Erklärung dazu (nur die ersten Male); alone: more ersetzt name;
+// check: zugleich Schach
+export function eventOf(move, chess, { mode, color }) {
+  if (chess.isGameOver()) return null;
+  const turn = chess.turn(), check = chess.inCheck();
+  const event = (title, name, more) => ({ title, text: more + (check && name !== CHECK ? ` Und: ${CHECK}` : ''), name, more, check });
+  const who = mode !== 'play' || move.color === color ? 'du' : 'er';
+  for (const [flag, title] of [['k', 'Kurze Rochade'], ['q', 'Lange Rochade']]) if (move.flags.includes(flag)) return event(title, eventNames[flag], eventWords.castle[who]);
+  if (move.flags.includes('e')) return event('En passant', eventNames.e, eventWords.passing[who]);
+  if (move.promotion) return { ...event('Umwandlung', eventNames.promotion(move.promotion), eventWords.promotion[who](move.promotion)), alone: who === 'du' };
+  if (!check) return null;
+  return event(CHECK, CHECK, mode !== 'play' ? eventWords.check(turn) : turn === color ? eventWords.ownKing : eventWords.theirKing);
+}
+
+// eigene Züge zählen: grades ist nach Zugnummer (0, 1, …) abgelegt, first = wer den ersten Zug hatte
+export function countGrades(grades, total, { mode, color, first = 'w' }) {
+  const own = (index) => mode !== 'play' || (index % 2 === 0 ? first : other(first)) === color;
+  const count = { moves: 0, best: 0, mistakes: 0, blunders: 0 };
+  for (let index = 0; index < total; index++) {
+    if (!own(index)) continue;
+    count.moves++;
+    const grade = grades[index]?.grade;
+    if (grade === 'best') count.best++;
+    if (grade === 'mistake' || grade === 'inaccuracy') count.mistakes++;
+    if (grade === 'blunder') count.blunders++;
+  }
+  return count;
+}
+
+function add(parent, name, className, text = '') {
+  const node = document.createElement(name);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+// Fenster zum Partieende. box: <div hidden> über dem Brett; image: Bild des Königs; dancers: Bilder von Figuren, die
+// statt des Königs tanzen (ohne Bewegung stehen sie still); count: countGrades() oder null;
+// actions: [{ label, run }], der erste ist der Hauptknopf. Jeder Knopf schliesst zuerst das Fenster.
+export function showResult(box, result, { image = '', dancers = [], count = null, actions = [] } = {}) {
+  box.replaceChildren();
+  box.className = `notice-result ${result.kind}`;
+  const card = add(box, 'div', 'notice-card');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-labelledby', 'noticeTitle');
+  card.setAttribute('aria-describedby', 'noticeText');
+  const close = add(card, 'button', 'notice-close', '✕');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Fenster schliessen');
+  if (dancers.length) {
+    const row = add(card, 'div', 'notice-dance');
+    dancers.forEach((src, i) => { const picture = add(row, 'img', 'notice-dancer'); picture.src = src; picture.alt = ''; picture.style.setProperty('--i', i); });
+  } else if (image) { const picture = add(card, 'img', 'notice-king'); picture.src = image; picture.alt = ''; }
+  add(card, 'h2', 'notice-title', result.title).id = 'noticeTitle';
+  add(card, 'p', 'notice-word', result.word);
+  add(card, 'p', 'notice-text', result.text).id = 'noticeText';
+  if (count && count.moves) {
+    const list = add(card, 'dl', 'notice-count');
+    for (const [label, key] of [['Züge', 'moves'], ['Beste Züge', 'best'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
+      const item = add(list, 'div');
+      add(item, 'dt', '', label);
+      add(item, 'dd', '').dataset.count = key;
+    }
+    setCounts(box, count);
+  }
+  const row = add(card, 'div', 'notice-buttons');
+  actions.forEach(({ label, run }, index) => {
+    const button = add(row, 'button', index ? '' : 'primary', label);
+    button.type = 'button';
+    button.onclick = () => { hideResult(box); run(); };
+  });
+  close.onclick = () => hideResult(box);
+  box.onclick = (event) => { if (event.target === box) hideResult(box); };
+  box.onkeydown = (event) => { if (event.key === 'Escape') hideResult(box); };
+  box.hidden = false;
+  row.querySelector('button')?.focus({ preventScroll: true });
+}
+
+// der letzte Zug wird oft erst eingestuft, wenn das Fenster schon offen ist
+export function setCounts(box, count) {
+  box.querySelectorAll('[data-count]').forEach((node) => { node.textContent = String(count[node.dataset.count]); });
+}
+
+export function hideResult(box) {
+  box.hidden = true;
+  box.replaceChildren();
+}
+
+let timer = 0;
+// kurze Einblendung; Klicks gehen durch sie hindurch aufs Brett. low: am unteren Rand, wenn oben gerade gespielt wird
+export function showEvent(box, event, { low = false } = {}) {
+  clearTimeout(timer);
+  box.replaceChildren();
+  box.className = `notice-event${low ? ' low' : ''}`;
+  add(box, 'strong', '', event.title);
+  add(box, 'span', '', event.text);
+  box.hidden = false;
+  timer = setTimeout(() => hideEvent(box), EVENT_MS);
+}
+
+export function hideEvent(box) {
+  clearTimeout(timer);
+  box.hidden = true;
+}

@@ -1,0 +1,113 @@
+/* Lernen: Lektionskarte, Liste der Lektionen, Sterne auf dem Brett. data-view auf <html>: learn | play | analyse */
+html[data-view="learn"] .only-game, html:not([data-view="learn"]) .only-learn { display: none !important; }
+
+/* Sterne der Sammelaufgaben */
+/* Klassisch: weicher Schein, der pulsiert, ein Kern, der aufleuchtet, und ein Glanzlicht, das aufblitzt. Der Takt kommt als
+   --star-t vom Brett (board.js starPhase), damit der Puls beim Neuzeichnen nicht springt. Animiert werden nur Grösse,
+   Deckkraft der Füllung und Umriss (r, fill-opacity, d), nie transform oder opacity: Die hebt Chrome auf eigene Ebenen,
+   und Figuren darüber werden unscharf (siehe board-pixel.js pulse). */
+.goal-star, .star-pop { pointer-events: none; }
+.flat-board :is(.goal-star, .star-pop) :is(.halo, .body, .glint, .ring) { transform-box: fill-box; transform-origin: center; }
+.flat-board .goal-star .halo { fill: url(#starHalo); fill-opacity: 0.8; }
+.flat-board :is(.goal-star, .star-pop) .gold { fill: url(#starGold); stroke: #a15c07; stroke-width: 4; stroke-linejoin: round; }
+.flat-board :is(.goal-star, .star-pop) .core { fill: #fffbe0; fill-opacity: 0.55; }
+.flat-board :is(.goal-star, .star-pop) .glint { fill: #ffffff; stroke: rgba(161, 92, 7, 0.55); stroke-width: 1.5; stroke-linejoin: round; }
+.flat-board .star-pop .ring { fill: none; stroke: #ffd84a; stroke-width: 6; }
+.flat-board .star-pop .bit.b0 { fill: #fff8c9; } .flat-board .star-pop .bit.b1 { fill: #ffc21f; }
+.flat-board .star-pop .bit { stroke: rgba(161, 92, 7, 0.7); stroke-width: 1.5; }
+.flat-board .target.around { fill: none; stroke: var(--target); stroke-width: 5; stroke-dasharray: 3 11; stroke-linecap: round; }
+@keyframes star-halo { 0%, 100% { r: 39px; fill-opacity: 0.5; } 50% { r: 50px; fill-opacity: 1; } }
+@keyframes star-core { 0%, 100% { fill-opacity: 0.3; } 50% { fill-opacity: 0.85; } }
+@keyframes star-glint {
+  0%, 38%, 72%, 100% { d: path("M71 27.2L71.9 30.1L74.9 31L71.9 31.9L71 34.8L70.1 31.9L67.1 31L70.1 30.1Z"); fill-opacity: 0; stroke-opacity: 0; }
+  55% { d: path("M71 20L73.5 28.5L82 31L73.5 33.5L71 42L68.5 33.5L60 31L68.5 28.5Z"); fill-opacity: 1; stroke-opacity: 1; }
+}
+
+/* Pixel: gestufter Schein (innen voll, aussen gerastert), der Stern wippt um einen Punkt, zwei Funkeln wechseln sich ab.
+   Vier Bilder je Runde, hart geschaltet: board-pixel.js (pulse) setzt das Bild als data-f an jeden Stern. */
+.pixel-board .star-dither { fill: #ffe45c; }
+.pixel-board :is(.goal-star, .star-pop) .glow.far { fill: url(#starDither); opacity: 0.55; }
+.pixel-board :is(.goal-star, .star-pop) .glow.near { fill: #ffe45c; opacity: 0.42; }
+.pixel-board .goal-star .twinkle { fill: #ffffff; stroke: #16132a; stroke-width: 4; stroke-linejoin: miter; paint-order: stroke; }
+.pixel-board .goal-star .twinkle.b { opacity: 0; }
+.pixel-board .star-pop .glow.far { opacity: 0.9; } .pixel-board .star-pop .glow.near { fill: #fff6b8; opacity: 0.7; }
+.star-bit.b0 { fill: #ffffff; } .star-bit.b1 { fill: #ffd21f; } .star-bit.b2 { fill: #fff6b8; }
+.pixel-board .target-frame.goal .line { stroke: #fff6b8; }
+.pixel-board .target-frame.goal .edge { stroke: #1a1203; }
+
+/* Bewegung nur, wenn der Schalter der App sie nicht abstellt (wie überall in der App); sonst leuchtet der Stern still */
+html:not([data-motion="off"]) .flat-board .goal-star .halo { animation: star-halo 2.6s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .flat-board .goal-star .core { animation: star-core 2.6s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .flat-board .goal-star .glint { animation: star-glint 2.6s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .pixel-board .goal-star:is([data-f="2"], [data-f="3"]) .body { transform: translateY(-4px); }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .glow.far { opacity: 0; }
+html:not([data-motion="off"]) .pixel-board .goal-star:is([data-f="1"], [data-f="3"]) .glow.far { opacity: 0.45; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .glow.far { opacity: 0.8; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .glow.near { opacity: 0.25; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .glow.near { opacity: 0.6; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f] .twinkle.a { opacity: 0; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .twinkle.a { opacity: 1; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .twinkle.b { opacity: 1; }
+
+.lesson-card:focus { outline: none; }
+/* die Karte behält ihre Höhe, damit die Knöpfe beim Blättern nicht springen */
+.lesson-body { min-height: 236px; }
+.lesson-kind { display: inline-block; margin: 0 0 8px; padding: 2px 10px; border-radius: var(--r-ctl); background: #1d4ed8; color: #fff; font-size: var(--fs-s); font-weight: 700; }
+.lesson-text { margin: 0 0 10px; font-size: var(--fs-l); line-height: 1.5; }
+.lesson-ask { margin: 0 0 10px; font-size: var(--fs-l); font-weight: 700; }
+/* Zugschrift, zum Beispiel Sxe5 */
+.lesson-notation { width: fit-content; margin: 0 0 10px; padding: 3px 14px; border: 1px solid var(--field-line); border-radius: var(--r-ctl); background: var(--soft); font-size: 26px; font-weight: 700; line-height: 1.3; word-spacing: 0.2em; }
+#lessonChoices { margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+#lessonChoices button { min-width: 92px; }
+#lessonChoices button.right { background: #15803d; border-color: #15803d; color: #fff; opacity: 1; }
+.lesson-result { margin: 0; font-size: var(--fs-m); line-height: 1.5; }
+.lesson-result:empty { display: none; }
+.lesson-result:not(:empty) { padding: 8px 11px; border-left: 5px solid var(--field-line); background: var(--soft); }
+.lesson-result.good { border-left-color: #16a34a; } .lesson-result.bad { border-left-color: var(--threat); } .lesson-result.tip { border-left-color: #eab308; }
+
+.lesson-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.lesson-buttons button { min-height: 38px; }
+.lesson-buttons #lessonNext { margin-left: auto; min-width: 116px; }
+.lesson-voice { display: flex; gap: 8px; margin-top: 10px; }
+.lesson-voice:not(:has(button:not([hidden]))) { display: none; }
+
+.lesson-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; display: grid; gap: 3px; scrollbar-gutter: stable; }
+.lesson-list button { width: 100%; display: grid; grid-template-columns: 24px minmax(0, 1fr) 18px; gap: 8px; align-items: center; padding: 6px 9px; text-align: left; }
+.lesson-list .number { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lesson-list .tick { color: #15803d; font-weight: 700; }
+html[data-theme="dark"] .lesson-list .tick { color: #4ade80; }
+.lesson-list button.current { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 700; }
+
+/* Balken links: wie weit die Lektion ist */
+.eval-bar.progress .eval-white { background: var(--accent); }
+
+/* Pixel */
+html[data-gfx="pixel"] .eval-bar.progress .eval-white { background: #f0b429; box-shadow: inset 3px 0 0 #ffe08a, inset -3px 0 0 #a86f0c; }
+html[data-gfx="pixel"] .lesson-kind { font: 400 16px/1.2 var(--px-font); letter-spacing: 1px; text-transform: uppercase; border-radius: 0; border: 2px solid var(--hud-edge); }
+html[data-gfx="pixel"] .lesson-ask { font: 400 16px/1.3 var(--px-font); letter-spacing: 0.5px; }
+html[data-gfx="pixel"] .lesson-notation { border: 2px solid var(--hud-edge); border-radius: 0; }
+html[data-gfx="pixel"] .lesson-result:not(:empty) { border: 2px solid var(--hud-edge); border-left-width: 8px; }
+html[data-gfx="pixel"] .lesson-result.good { border-left-color: #16a34a; } html[data-gfx="pixel"] .lesson-result.bad { border-left-color: var(--threat); } html[data-gfx="pixel"] .lesson-result.tip { border-left-color: #eab308; }
+html[data-gfx="pixel"] .lesson-list { background: var(--hud-inset); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.22); padding: 4px; }
+html[data-gfx="pixel"] .lesson-list button.current { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-hi), inset 0 0 0 4px var(--accent); }
+
+/* neben dem Brett: so flach wie die übrigen Tafeln (chessie.css), der Lektionstext bleibt gut lesbar */
+@container app (min-width: 901px) {
+  .side .lesson-card { --fs-l: 15px; --fs-m: 13.5px; }
+  .side .lesson-kind { margin-bottom: 6px; padding: 1px 8px; }
+  .side .lesson-buttons button { min-height: 32px; }
+  .side .lesson-buttons #lessonNext { min-width: 100px; }
+  /* die Liste endet am unteren Fensterrand */
+  .side .lesson-list { max-height: max(150px, calc(100vh / var(--ui-zoom, 1) - 518px)); gap: 2px; }
+  .side .lesson-list button { padding: 2px 8px; min-height: 27px; }
+}
+
+/* schmal: Brett, dann gleich die Karte; Eingabefeld und obere Zeile brauchen hier nur Platz */
+@container app (max-width: 900px) {
+  html[data-view="learn"] :is(#topPlayer, .type-form) { display: none; }
+  .lesson-body { min-height: 150px; }
+  .lesson-text, .lesson-ask { font-size: var(--fs-m); }
+  #lessonChoices button { min-width: 72px; }
+  /* die Knöpfe bleiben am unteren Bildrand stehen, solange die Karte noch nicht ganz zu sehen ist */
+  .lesson-buttons { position: sticky; bottom: 0; z-index: 2; margin: 8px -6px 0; padding: 8px 6px; background: inherit; }
+}

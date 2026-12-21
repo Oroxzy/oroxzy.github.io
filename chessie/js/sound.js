@@ -1,0 +1,162 @@
+// Klänge (web/sounds, erzeugt mit tools/klaenge.ps1). Nach aussen nur zwei Funktionen:
+//   initSound(button)  macht den Knopf zum Schalter „Ton an/aus“ und lädt die Klänge im Hintergrund
+//   sfx(name)          spielt einen Klang; wirft nie und tut ohne Ton nichts
+// Beim Laden werden Stille am Anfang und Ende abgeschnitten und alle Klänge auf dieselbe Lautheit gebracht;
+// wie laut ein Klang dann im Spiel ist, steht in SOUNDS.
+
+const STORE = 'chessie-sound';
+const FOLDER = 'sounds/';
+const SILENCE = 0.012;        // darunter gilt ein Wert als Stille
+const LOUDNESS = 0.2;         // Ziel: Effektivwert der lautesten 50 ms
+const LATE_MS = 600;          // ist ein Klang so spät noch nicht geladen, fällt er weg
+
+// name → { files, gain }; mehrere Dateien wechseln sich ab
+export const SOUNDS = {
+  click: { files: ['click'], gain: 0.3 },
+  select: { files: ['select_1', 'select_2'], gain: 0.4 },
+  move: { files: ['move_1', 'move_2', 'move_3'], gain: 0.75 },
+  capture: { files: ['capture_1', 'capture_2', 'capture_3'], gain: 0.9 },
+  crumble: { files: ['crumble_1', 'crumble_2'], gain: 0.7 },  // ein geschlagener Turm zerbröckelt
+  zap: { files: ['zap_1', 'zap_2'], gain: 0.8 },            // Schlag von Läufer und Dame
+  walk: { files: ['walk_1', 'walk_2'], gain: 0.35 },        // Schritte, starten mit der Bewegung
+  gallop: { files: ['gallop'], gain: 0.4 },
+  grind: { files: ['grind'], gain: 0.4 },
+  castle: { files: ['castle'], gain: 0.85 },
+  promote: { files: ['promote'], gain: 0.75 },
+  check: { files: ['check'], gain: 0.7 },
+  threat: { files: ['threat'], gain: 0.6 },
+  tip: { files: ['tip'], gain: 0.5 },
+  best: { files: ['best'], gain: 0.5 },
+  mistake: { files: ['mistake'], gain: 0.5 },
+  blunder: { files: ['blunder'], gain: 0.65 },
+  illegal: { files: ['illegal'], gain: 0.4 },
+  undo: { files: ['undo'], gain: 0.4 },
+  flip: { files: ['flip'], gain: 0.5 },
+  newgame: { files: ['newgame'], gain: 0.6 },
+  win: { files: ['win'], gain: 0.8 },
+  lose: { files: ['lose'], gain: 0.7 },
+  draw: { files: ['draw'], gain: 0.65 },
+};
+
+// Grenzen des Tons ohne Stille und Verstärkung auf die Ziel-Lautheit. samples: Float32Array eines Kanals
+export function measure(samples, rate, loudness = LOUDNESS) {
+  let first = 0, last = samples.length - 1, peak = 0;
+  while (first < samples.length && Math.abs(samples[first]) < SILENCE) first++;
+  if (first === samples.length) return { start: 0, length: 0, gain: 0 };
+  while (last > first && Math.abs(samples[last]) < SILENCE) last--;
+  const step = Math.max(1, Math.round(rate * 0.05));
+  let loudest = 0;
+  for (let from = first; from <= last; from += step) {
+    const to = Math.min(from + step, last + 1);
+    let sum = 0;
+    for (let i = from; i < to; i++) { sum += samples[i] * samples[i]; peak = Math.max(peak, Math.abs(samples[i])); }
+    loudest = Math.max(loudest, Math.sqrt(sum / step));
+  }
+  // nicht über die Vollaussteuerung hinaus; sehr leise Aufnahmen höchstens vierfach, sonst wird ihr Rauschen laut
+  return { start: first / rate, length: (last - first + 1) / rate, gain: Math.min(loudness / loudest, 0.98 / peak, 4) };
+}
+
+let on = true;
+let context = null;
+let loading = null;
+const clips = new Map();      // Datei → { buffer, start, length, gain }
+const lastFile = {};
+const lastTime = {};
+let quietUntil = 0;          // solange die Stimme spricht, sind die Klänge leiser
+
+// Klänge für ms Millisekunden zurücknehmen (voice.js); 0 = wieder normal
+export function soften(ms) { quietUntil = performance.now() + ms; }
+
+async function loadClip(file) {
+  const response = await fetch(`${FOLDER}${file}.mp3`);
+  if (!response.ok) throw new Error(`${file}: ${response.status}`);
+  // entschlüsseln geht auch ohne Klick in die Seite; erst das Abspielen braucht ihn
+  const decoder = new OfflineAudioContext(1, 1, 44100);
+  const buffer = await decoder.decodeAudioData(await response.arrayBuffer());
+  clips.set(file, { buffer, ...measure(buffer.getChannelData(0), buffer.sampleRate) });
+}
+
+function load() {
+  if (!loading) {
+    loading = Promise.all(Object.values(SOUNDS).flatMap((s) => s.files).map((file) => loadClip(file)
+      .catch((error) => console.warn('Klang fehlt:', error.message))));
+  }
+  return loading;
+}
+
+function wake() {
+  if (!on || typeof AudioContext === 'undefined') return;
+  if (!context) context = new AudioContext({ latencyHint: 'interactive' });
+  if (context.state === 'suspended') context.resume().catch(() => {});
+}
+
+function start(name, file) {
+  const clip = clips.get(file);
+  if (!clip || !clip.length || !context) return;
+  const source = context.createBufferSource();
+  const volume = context.createGain();
+  source.buffer = clip.buffer;
+  volume.gain.value = clip.gain * SOUNDS[name].gain * (performance.now() < quietUntil ? 0.4 : 1);
+  // kurz ausblenden, damit am Schnitt nichts knackt
+  const end = context.currentTime + clip.length;
+  volume.gain.setValueAtTime(volume.gain.value, Math.max(context.currentTime, end - 0.02));
+  volume.gain.linearRampToValueAtTime(0, end);
+  source.connect(volume).connect(context.destination);
+  source.start(0, clip.start, clip.length);
+}
+
+// Klänge eines sichtbaren Zugs: gibt die Funktion für onCue des Bretts zurück. Das Pixel-Brett meldet Schritte beim
+// Losgehen, Treffer und Verwandlung genau im Augenblick; was unterwegs noch nicht klang, kommt beim Aufsetzen ('land',
+// nur einmal). after: danach, zum Beispiel für den Klang bei Schach. move: Zug von chess.js
+export function moveCues(move, after = () => {}) {
+  const heard = {};
+  // ein Turm zerbröckelt gleich nach dem Schlag
+  const strike = (name) => { sfx(name); if (move.captured === 'r') setTimeout(() => sfx('crumble'), 120); };
+  return (name, info) => {
+    if (name === 'hit') { heard.hit = true; strike(info.sound); return; }
+    if (name !== 'land') { heard[name] = true; sfx(name); return; }
+    if (heard.land) return;
+    heard.land = true;
+    if (/[kq]/.test(move.flags)) sfx('castle');
+    else if (move.promotion) { if (!heard.promote) sfx('promote'); }
+    else if (move.captured) { if (!heard.hit) strike('capture'); }
+    else sfx('move');
+    after();
+  };
+}
+
+export function sfx(name) {
+  try {
+    const sound = SOUNDS[name];
+    if (!on || !sound || document.hidden) return;
+    const now = performance.now();
+    if (now - (lastTime[name] ?? -1000) < 70) return;
+    lastTime[name] = now;
+    const choices = sound.files.filter((file) => file !== lastFile[name] || sound.files.length === 1);
+    const file = choices[Math.floor(Math.random() * choices.length)];
+    lastFile[name] = file;
+    wake();
+    if (clips.has(file)) start(name, file);
+    else load().then(() => { if (on && performance.now() - now < LATE_MS) start(name, file); });
+  } catch (error) { console.warn('Klang:', error); }
+}
+
+export function initSound(button) {
+  try { on = localStorage.getItem(STORE) !== '0'; } catch { /* ohne Speicher: an */ }
+  const show = () => {
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', 'Ton');
+    button.title = on ? 'Ton ist an – anklicken zum Ausschalten' : 'Ton ist aus – anklicken zum Einschalten';
+    button.innerHTML = `<span aria-hidden="true">♪</span><span class="theme-word"> ${on ? 'An' : 'Aus'}</span>`;
+  };
+  button.addEventListener('click', () => {
+    on = !on;
+    try { localStorage.setItem(STORE, on ? '1' : '0'); } catch { /* gilt dann nur bis zum Neuladen */ }
+    show();
+    if (on) { load(); sfx('click'); } else if (context) context.suspend().catch(() => {});
+  });
+  show();
+  // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck
+  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, wake, { capture: true });
+  if (on) (window.requestIdleCallback || ((run) => setTimeout(run, 800)))(() => load());
+}
