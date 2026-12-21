@@ -14,7 +14,8 @@ import { toast } from '../shared/flash.js';
 import { sfx, moveCues, initSound } from './sound.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
-import { initVoice, isOn, speaking, prepare, greet, hush } from './voice.js';
+import { SAYINGS } from './lesson-rules.js';
+import { initVoice, isOn, speaking, prepare, greet, hush, say, soundAllowed } from './voice.js';
 import { tell, quiet, again, told, isNew, talkRound, onTalk, anythingSaid, variety } from './talk.js';
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
@@ -921,6 +922,17 @@ function setUp() {
     offerBack('Es geht ab hier weiter.', before);
   };
   $('undoButton').onclick = () => { sound('undo'); step(-1); };
+  // Alles zurücksetzen (unter den Lektionen), erst nach Rückfrage. Gelöscht wird nur, was Chessie speichert (chessie-…),
+  // nicht Hell/Dunkel und Zoom: Die teilen alle Web-Apps auf dieser Seite. Danach von vorn wie beim ersten Besuch.
+  const askReset = (open) => { $('resetAsk').hidden = !open; $('resetButton').hidden = open; $(open ? 'resetNo' : 'resetButton').focus(); };
+  $('resetButton').onclick = () => askReset(true);
+  $('resetNo').onclick = () => askReset(false);
+  $('resetYes').onclick = () => {
+    hush();
+    try { for (const key of Object.keys(localStorage)) if (key.startsWith('chessie-')) localStorage.removeItem(key); } catch { /* ohne Speicher: nichts zu löschen */ }
+    history.replaceState(null, '', location.pathname + location.search);
+    location.reload();
+  };
   $('redoButton').onclick = () => { sound('undo'); step(1); };
   $('flipButton').onclick = () => { sound('flip'); state.flipped = !state.flipped; save(); draw(); };
   $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, 'Link kopiert.');
@@ -979,22 +991,22 @@ function setUp() {
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
-  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], repeatable).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = !any; });
+  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], repeatable).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = $('welcomeListen').hidden = !any; });
   // übrige Knöpfe und Auswahllisten: ein leiser Klick, wenn die Bedienung keinen eigenen Klang hatte
   const plain = (e) => { if (e.target.closest?.('button, select, summary') && !e.target.closest('#soundButton, #boardPixel, #board') && performance.now() - soundAt > 60) sfx('click'); };
   document.addEventListener('click', (e) => { if (!e.target.closest?.('select')) plain(e); });
   document.addEventListener('change', plain);
 }
 
-// Erster Besuch: Begrüssung über Lektion 1. Erst die Antwort gibt den Klick, nach dem Browser Ton abspielen; darum liest
-// die Stimme Lektion 1 erst danach vor, nach ihrem „Hallo“. Esc heisst: in den Lektionen bleiben
+// Erster Besuch: Begrüssung über Lektion 1. Browser spielen Ton meist erst nach einem Klick ab: Wo es schon geht, liest die
+// Stimme das Fenster gleich vor, sonst über den Knopf „Vorlesen“. Lektion 1 folgt erst nach der Antwort, nach dem „Hallo“
+// der Stimme. Esc heisst: in den Lektionen bleiben
 function welcome() {
   let seen = false;
   try { seen = localStorage.getItem(WELCOME) === '1'; } catch { /* ohne Speicher: bei jedem ersten Besuch */ }
-  const dialog = $('welcome');
+  const dialog = $('welcome'), read = () => { if (dialog.open) say(SAYINGS.welcome, 0.3); };
   if (seen || typeof dialog.showModal !== 'function') return;
   hush();
-  $('welcomePiece').src = pieceImage('w', 'n');
   const answer = (play) => {
     try { localStorage.setItem(WELCOME, '1'); } catch { /* dann eben nochmals beim nächsten ersten Besuch */ }
     dialog.close();
@@ -1005,7 +1017,10 @@ function welcome() {
   $('welcomeLearn').onclick = () => answer(false);
   $('welcomePlay').onclick = () => answer(true);
   dialog.addEventListener('cancel', (e) => { e.preventDefault(); answer(false); });
+  [, $('welcomeText').textContent, $('welcomeAsk').textContent] = SAYINGS.welcome;
+  $('welcomeListen').onclick = read;
   dialog.showModal();
+  soundAllowed().then((yes) => { if (yes) read(); });
 }
 
 restore();

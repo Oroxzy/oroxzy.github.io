@@ -5,6 +5,8 @@ import { uciOf, fromUci } from './game.js';
 
 // Sätze, die in jeder Lektion vorkommen; vertont wie die Texte in lessons.js (tools/stimme-texte.mjs)
 export const SAYINGS = {
+  // Begrüssungsfenster (app.js welcome): der erste Satz ist der Titel, die anderen stehen darunter
+  welcome: ['Willkommen bei Chessie!', 'Hier lernst du Schach Schritt für Schritt: kurze Erklärungen, vorgelesen, und kleine Aufgaben auf dem Brett.', 'Kennst du die Schachregeln schon?'],
   praise: ['Richtig!', 'Genau!', 'Sehr gut!', 'Stark!'],
   done: 'Lektion geschafft!',
   stalemate: 'Das ist Patt: Der König steht nicht im Schach, hat aber kein Feld mehr. Dann gewinnt niemand.',

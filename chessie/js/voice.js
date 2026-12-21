@@ -87,6 +87,14 @@ function wake() {
   if (context.state === 'suspended') context.resume().catch(() => {});
 }
 
+// Darf schon Ton laufen? Vor dem ersten Klick in die Seite erlaubt das der Browser meist nicht; dann bleibt resume offen
+export async function soundAllowed() {
+  wake();
+  if (!context) return false;
+  await Promise.race([context.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 400))]);
+  return context.state === 'running';
+}
+
 export function hush() {
   turn++;
   for (const { source } of playing) { try { source.stop(); } catch { /* schon zu Ende */ } }

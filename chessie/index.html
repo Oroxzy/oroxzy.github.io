@@ -150,6 +150,13 @@
       <section class="card only-learn" id="lessonsCard">
         <div class="card-head"><h2>Lektionen</h2><span id="lessonCount" class="note"></span></div>
         <ol id="lessonList" class="lesson-list"></ol>
+        <div class="reset-row">
+          <button type="button" id="resetButton" class="reset-button">Alles zurücksetzen</button>
+          <span id="resetAsk" class="reset-ask" role="group" aria-label="Alles zurücksetzen?" hidden>
+            <span>Fortschritt, Einstellungen und Stimme löschen?</span>
+            <button type="button" id="resetYes" class="reset-yes">Ja, löschen</button><button type="button" id="resetNo">Abbrechen</button>
+          </span>
+        </div>
       </section>
 
       <section class="card only-game">
@@ -172,9 +179,10 @@
 <!-- erster Besuch: kurz begrüssen und fragen, ob man die Regeln schon kennt (app.js welcome) -->
 <dialog id="welcome" class="card welcome" aria-labelledby="welcomeTitle">
   <div class="card-head"><h2 id="welcomeTitle">Willkommen bei Chessie</h2></div>
-  <img id="welcomePiece" class="welcome-piece" alt="" width="50" height="60">
-  <p>Hier lernst du Schach Schritt für Schritt: kurze Erklärungen, vorgelesen, und kleine Aufgaben auf dem Brett.</p>
-  <p class="welcome-ask">Kennst du die Schachregeln schon?</p>
+  <div class="welcome-piece" aria-hidden="true"></div>
+  <p id="welcomeText"></p>
+  <button type="button" id="welcomeListen" class="welcome-listen" hidden>▶ Vorlesen</button>
+  <p id="welcomeAsk" class="welcome-ask"></p>
   <div class="buttons welcome-buttons">
     <button type="button" id="welcomeLearn" class="primary">Nein, zeig sie mir</button>
     <button type="button" id="welcomePlay">Ja, direkt spielen</button>
