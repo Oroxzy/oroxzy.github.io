@@ -496,7 +496,7 @@ export async function testGroups() {
         const narrow = width < 520;
         const okG = slG.governs === 'infinite' && new RegExp(`∞ = 0\\.80 · Schicht 1${narrow ? '(?! · massgebend)' : ' · massgebend'}`).test(tG)
           && /font-weight="700"><tspan font-style="italic">F<\/tspan><tspan[^>]*>∞<\/tspan>/.test(outG.svg) && !/Kreis = [\d.]+ · massgebend/.test(tG);
-        const okL = slL.governs === 'circle' && new RegExp(`∞ = [\\d.]+ · Schicht 2, ${narrow ? 'ohne c' : 'ohne Kohäsion'}`).test(tL) && !/∞[^|]*massgebend/.test(tL);
+        const okL = slL.governs === 'circle' && new RegExp('∞ = [\\d.]+ · Schicht 2, Überschlag').test(tL) && !/∞[^|]*massgebend/.test(tL);
         const errors = inspect(outG).concat(inspect(outL));
         checks.push(check(okG && okL && !errors.length, `Legende F∞ (${width} px): „${(tG.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“ bzw. „${(tL.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“${report(errors)}`));
       }

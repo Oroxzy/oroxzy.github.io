@@ -10,20 +10,41 @@
 // Grundbauer gibt seine eigenen Texte schon übersetzt an die gemeinsamen Module (z. B. Schritt-Titel an step(), das
 // sie mit t() nachschlägt). Sie haben im gemeinsamen Wörterbuch keinen Eintrag und bleiben, wie sie sind.
 //
-// Das Wörterbuch ist fest importiert, nicht erst bei Englisch nachgeladen: Grundbauer wechselt die Sprache ohne
-// Neuladen, und der Offline-Speicher (sw.js) holt ohnehin alle Module.
+// Das Wörterbuch (rund 44 KB gepackt) braucht nur Englisch: Auf Deutsch lädt der Start es nicht. loadSharedEnglish()
+// holt es – app.js vor dem Start auf Englisch (index.html lädt es dann schon im <head> vor), vor dem Wechsel auf Englisch
+// und sonst in Ruhe nach dem Start; tests.js vor den Tests. Im Offline-Speicher (sw.js) liegt es immer.
 //
 // Reihenfolge: app.js (Seite) und tests.js (Selbsttest) importieren dieses Modul, bevor sie auf onLanguageChange hören
 // bzw. die Sprache umstellen. Der Zuhörer hier kommt darum vor dem Neuaufbau der Oberfläche dran, und die gemeinsamen
 // Module zeichnen schon in der neuen Sprache. js/i18n.js selbst importiert es nicht (sonst ein Ring).
 import { useLang, lang as sharedLanguage } from '../shared/i18n.js';
-import sharedEnglish from '../shared/i18n-en.js';
 import { lang, onLanguageChange } from './i18n.js';
+
+let english = null; // Wörterbuch, sobald geladen
+let loading = null;
+
+export const hasSharedEnglish = () => english !== null;
+
+// Wörterbuch laden (nur einmal); true, wenn es da ist. Ohne Netz und ohne Offline-Speicher false: Die eigenen Texte von
+// Grundbauer sind trotzdem englisch, nur die gemeinsamen Bausteine bleiben deutsch, bis ein nächster Versuch gelingt.
+export function loadSharedEnglish() {
+  if (!loading) {
+    loading = import('../shared/i18n-en.js').then((module) => {
+      english = module.default;
+      syncSharedLanguage();
+      return true;
+    }, () => {
+      loading = null;
+      return false;
+    });
+  }
+  return loading;
+}
 
 // Sprache der gemeinsamen Module = Sprache von Grundbauer (Deutsch oder Englisch)
 export function syncSharedLanguage() {
   const code = lang() === 'en' ? 'en' : 'de';
-  useLang(code, ...(code === 'en' ? [sharedEnglish] : []));
+  useLang(code, ...(code === 'en' && english ? [english] : []));
   return sharedLanguage();
 }
 

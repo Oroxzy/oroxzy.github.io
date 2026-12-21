@@ -7,6 +7,9 @@ import { bindSketches, drawSketch, setSketchOpen, sketchAtWidth, sketchUnits, wi
 import { solveAny } from './tests-drawing.js';
 import { setLanguage, lang } from './i18n.js';
 import { clone } from './model.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const ROOMS = [[333, 11], [278, 10.4]]; // Platz im Rahmen bei 375 und 320 px Fensterbreite, kleinste Schrift in der Anzeige

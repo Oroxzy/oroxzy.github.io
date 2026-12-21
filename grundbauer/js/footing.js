@@ -4,6 +4,7 @@
 // Alle Beiwerte kommen aus veröffentlichten Formeln (Prandtl/Reissner, Brinch Hansen, De Beer/Vesić, Steinbrenner);
 // Tabellen gibt es hier keine. Einheiten: m, kN, kN/m², kN/m³, Grad; M_E in MN/m².
 import { GAMMA_W, ME_ASK } from './model.js';
+import './messages-footing.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
 
 export const FOOTING_SHAPES = ['strip', 'rect'];
 export const FOOTING_DEFAULTS = Object.freeze({

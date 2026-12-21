@@ -23,11 +23,11 @@ import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone, emptyModel } from './model.js';
 import { slopeSolution, SLOPE_PARTS } from './solution-slope.js';
-import { FREE_SURFACE } from './slope.js';
+import { FREE_SURFACE, computeSlope as solveSlope } from './slope.js';
 import { partTitle, PART_KEYS } from './solution-parts.js';
 import { verdictOf } from './solution-ui.js';
 import { verdictTexts } from './verdict.js';
-import { unhold, plainNum } from './solution-sheet.js';
+import { unhold, plainNum } from './solution-base.js';
 import { fixed } from '../shared/format.js';
 import { slopeHtml, statusOf, ownCirclePrefill } from './app.js';
 import { drawSlopeFigure } from './slope-figure.js';
@@ -145,8 +145,11 @@ function handSlope(options = {}) {
     else if (water && H - water.depth > Math.max(0, l.yBottom === null ? 0 : l.yBottom)) use = 'wet';
     row.case = use;
     row.F = use === 'm' ? row.Fm : use === 'wet' ? row.Fwet : row.Fdry;
+    row.z = use === 'm' ? l.yTop - l.yBottom : Math.min(H, l.yTop) - Math.max(0, l.yBottom === null ? 0 : l.yBottom);
+    row.dFc = l.c / (l.gamma * row.z * Math.sin(beta * DEG) * Math.cos(beta * DEG));
+    row.Fc = row.F + row.dFc;
     rows.push(row);
-    if (!governing || row.F < governing.F) governing = { id: row.id, nr: row.nr, case: use, F: row.F };
+    if (!governing || row.Fc < governing.F) governing = { id: row.id, nr: row.nr, case: use, F: row.Fc };
   });
   const infinite = { rows, beta, governing };
 
@@ -361,9 +364,25 @@ function contentChecks() {
     checks.push(check(texLines(limit).some((l) => /W_i \+ P_i - U_i/.test(l.tex)), 'Hangwasser und Auflast: Z_i mit W_i + P_i − U_i'));
     checks.push(check(texLines(soft).some((l) => /^y_w = H - z_\{\\text\{GWS\}\}/.test(l.tex)) && soft.includes('tritt an der Böschung aus'), 'GWS über dem Fuss: y_w und Hinweis (slWaterAboveToe)'));
     checks.push(check(soft.includes('F &lt; 1') || soft.includes('F < 1'), 'F < 1: Hinweis „rechnerisch nicht standsicher“ (slFBelowOne)'));
-    checks.push(check(soft.includes('Kohäsion bleibt im Überschlag unberücksichtigt'), 'c > 0: Hinweis zur Kohäsion im Überschlag (slInfiniteNoCohesion)'));
+    checks.push(check(soft.includes('Mit Kohäsion ist F∞ nur ein Überschlag und zählt nicht zum Urteil') && texLines(soft).some((l) => /^F_\{?c.*= .*\\dfrac\{\d.*\\cdot \\sin \d/.test(l.tex)), 'c > 0: F∞ mit Kohäsion als Formel und Zahl, zählt nicht (slInfiniteNoCohesion)'));
+    // schmaler Kreis in einer dünnen Schicht (N1/N3, 21.12.2026): Mindestbreite, Lage, Abhilfe und F∞ mit c, deutsch und englisch
+    for (const lng of ['de', 'en']) {
+      const m = softTop('char', 0.2);
+      const s = solveSlope(m);
+      setLanguage(lng, { store: false });
+      const html = slopeSolution(m, s, { mode: 'explain', decimals: 2, start: 1, lang: lng }).html;
+      setLanguage('de', { store: false });
+      const row = s.infinite.rows[0];
+      const line = texLines(html).find((l) => l.tex.startsWith('F_{c,1} = '));
+      const want = lng === 'de'
+        ? ['Der ungünstigste Kreis bleibt ganz in Schicht 1.', '0.35 m', 'Abhilfe: Böschung flacher, Schicht 1 abdecken, verbessern oder sichern.', 'lässt den Halt an den Enden der Schicht weg']
+        : ['The least favourable circle stays entirely in layer 1.', '0.35 m', 'Remedies: flatter slope, cover, improve or secure layer 1.', 'leaves out the support at the ends of the layer'];
+      const lack = want.filter((t) => !html.includes(t));
+      checks.push(check(s.circle.search.thin && !lack.length && line && line.tex.includes(fixed(row.Fc, 2)) && line.tex.includes('0.70') && !/NaN|undefined/.test(html),
+        `Schmaler Kreis (${lng}): Schicht, Mindestbreite, Abhilfe, F_c,1 = ${fixed(row.Fc, 2)}${lack.length ? ` – fehlt: ${lack.join(' | ')}` : ''}`));
+    }
     // Prüfung der Oberfläche 07.12.2026: Verständlichkeit
-    checks.push(check(soft.includes('Warum ohne Kohäsion?') && !limit.includes('Warum ohne Kohäsion?'), 'c > 0: „Warum ohne Kohäsion?“ im Erklärmodus, bei c = 0 nicht'));
+    checks.push(check(soft.includes('Was bringt die Kohäsion?') && !limit.includes('Was bringt die Kohäsion?'), 'c > 0: „Was bringt die Kohäsion?“ im Erklärmodus, bei c = 0 nicht'));
     {
       const low = HAND.map((h, i) => ({ h, html: texts[i] })).filter(({ h }) => h.sl.infinite && h.sl.infinite.governing && (h.sl.infinite.rows || []).some((r) => r.c > 0));
       const okLow = low.every(({ h, html }) => html.includes('obwohl die Böschung hält') === (h.sl.infinite.governing.F < 1));
@@ -743,13 +762,43 @@ function seepageTextChecks(core) {
     const one = sanitizeModel({ ...clone(base), gws: 2, layers: [{ ...clone(base.layers[0]), c: 0 }] });
     const s1 = core.computeSlope(one);
     const h1 = slopeSolution(one, s1, { mode: 'explain', decimals: 2 }).html;
-    checks.push(check(s1.infinite && s1.infinite.governing.case === 'wet' && /aber nur eine Schicht: Es zählt F(?:_w|<sub>w<\/sub>)/.test(h1) && !/Das Wasser erreicht die Böschung: massgebend/.test(h1), 'Hangwasser mit Flurabstand, eine Schicht: Satz, warum F_w zählt'));
+    checks.push(check(s1.infinite && s1.infinite.governing.case === 'wet' && /aber nur eine Schicht in der Böschungsfläche: Es zählt F(?:_w|<sub>w<\/sub>)/.test(h1) && !/Das Wasser erreicht die Böschung: massgebend/.test(h1), 'Hangwasser mit Flurabstand, eine Schicht: Satz, warum F_w zählt'));
     const two = sanitizeModel({ ...clone(base), gws: 0 });
     const h2 = slopeSolution(two, core.computeSlope(two), { mode: 'explain', decimals: 2 }).html;
     checks.push(check(/Bei Hangwasser bis OK Gelände \(d = 0\) ist m = 1/.test(h2) && !/der Fall mit Flurabstand \(Anteil m\)/.test(h2), 'Hangwasser bis OK Gelände, zwei Schichten: Regelsatz mit m = 1'));
     const deep = sanitizeModel({ ...clone(base), gws: 1 });
     const h3 = slopeSolution(deep, core.computeSlope(deep), { mode: 'explain', decimals: 2 }).html;
     checks.push(check(/der Fall mit Flurabstand \(Anteil m\)/.test(h3) && !/ist m = 1/.test(h3), 'Hangwasser mit Flurabstand, zwei Schichten: Regelsatz mit Anteil m'));
+    // nur die oberste Schicht liegt in der Böschungsfläche, die zweite ganz unter dem Fuss: kein Anteil m (Entscheid vom
+    // 21.12.2026), es zählt F_w – mit d = 0 wie mit Flurabstand
+    const below = (gws, lng) => {
+      setLanguage(lng, { store: false });
+      const model = sanitizeModel({ ...clone(base), gws, layers: [{ ...clone(base.layers[0]), h: 6 }, clone(base.layers[1])] });
+      const sl = core.computeSlope(model);
+      const html = slopeSolution(model, sl, { mode: 'exam', decimals: 2 }).html;
+      setLanguage('de', { store: false });
+      return { inf: sl.infinite, text: html.replace(/<sub>([^<]*)<\/sub>/g, '_$1') };
+    };
+    const zero = below(0, 'de');
+    checks.push(check(zero.inf.rows.length === 1 && zero.inf.governing.case === 'wet' && zero.inf.rows[0].m === null
+      && zero.text.includes('Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (F_w)') && !zero.text.includes('(d = 0)') && !/F_m(?!in)/.test(zero.text), 'Hangwasser bis OK Gelände, zweite Schicht unter dem Fuss: F_w'));
+    const zeroEn = below(0, 'en').text;
+    checks.push(check(zeroEn.includes('The water reaches the slope face: F with seepage parallel to the slope governs (F_w).') && !/F_m(?!in)/.test(zeroEn), 'dasselbe auf Englisch'));
+    // gleicher Boden über zwei Schichten (2 + 1 m) ohne Kohäsion: Satz „zählt als eine“, m mit h₁ = 3 m (DE/EN)
+    const same = (lng) => {
+      setLanguage(lng, { store: false });
+      const model = sanitizeModel({ ...clone(base), gws: 1.75, layers: [{ ...clone(base.layers[0]), h: 2, c: 0 }, { ...clone(base.layers[0]), id: 1, h: 1, c: 0 }, { ...clone(base.layers[1]), id: 2 }] });
+      const html = slopeSolution(model, core.computeSlope(model), { mode: 'explain', decimals: 2 }).html;
+      setLanguage('de', { store: false });
+      return html.replace(/<sub>([^<]*)<\/sub>/g, '_$1');
+    };
+    const [sameDe, sameEn] = [same('de'), same('en')];
+    checks.push(check(sameDe.includes('Gleicher Boden in mehreren Schichten zählt als eine.') && sameDe.includes('3.00 - 1.75') && sameDe.includes('für den Boden der obersten Schicht der Fall mit Flurabstand')
+      && sameEn.includes('The same soil in several layers counts as one.') && sameEn.includes('for the soil of the top layer the case with the seepage line'), 'gleicher Boden 2 + 1 m, Hangwasser: Satz „zählt als eine“ und m mit h_1 = 3 (DE/EN)'));
+    const one1 = below(1, 'de');
+    const one1En = below(1, 'en').text;
+    checks.push(check(one1.inf.rows.length === 1 && one1.inf.governing.case === 'wet' && one1.text.includes('Hangwasser mit Flurabstand d, aber nur eine Schicht in der Böschungsfläche: Es zählt F_w') && !one1.text.includes('F_m =')
+      && one1En.includes('Seepage line at a depth d, but only one layer in the slope face: F_w'), 'Hangwasser mit Flurabstand 1 m, zweite Schicht unter dem Fuss: Satz zu F_w (DE/EN)'));
   } finally {
     setLanguage(keep, { store: false });
   }
@@ -799,7 +848,9 @@ const exampleModel = (id, sia = false) => {
   return sia ? siaModel(ex.model) : sanitizeModel(clone(ex.model));
 };
 // Deckschicht ohne Kohäsion: Seit dem Entscheid vom 21.12.2026 (Frage 9) ist F∞ der Deckschicht massgebend; mit c = 0.2
-// (softTop(m, 0.2)) zählt F∞ nicht und der schmale eigene Kreis bleibt ungünstiger als der gesuchte
+// (softTop(m, 0.2)) findet die Suche seit N1/N3 selbst einen schmalen Kreis in ihr. edgeLoad: Auflast an der Kante, der schmale eigene
+// Kreis darunter ist ungünstiger als der gesuchte
+const edgeLoad = (method = 'char') => bermModel({ H: 6, q: 60 }, [bermLayer(0, 10, 19, 36, 5)], { angle: 26.57, method });
 const softTop = (method = 'char', c = 0) => bermModel({ H: 6 }, [bermLayer(0, 0.7, 18, 21, c), bermLayer(1, 10, 20, 37, 12)], { angle: 34, method });
 const looseSand = () => bermModel({ H: 6 }, [bermLayer(0, 10, 18, 32, 0)], { angle: 33.69 });
 // own: Kreis { x, y, R } oder 'prefill' (Vorbelegung der Oberfläche: gesuchter Kreis auf 0.01 m gerundet)
@@ -815,8 +866,10 @@ const OWN_SOL_CASES = [
   { name: 'Eigener Kreis: boeschung-berme, tiefer Kreis über die Berme (−3 | 9 | 11)', model: () => exampleModel('boeschung-berme'), own: { x: -3, y: 9, R: 11 }, expect: { rel: '>', exit: 'vor dem Fuss' } },
   { name: 'Eigener Kreis: boeschung-gws-auflast (SIA 267), (−2 | 10 | 12.5)', model: () => exampleModel('boeschung-gws-auflast', true), own: { x: -2, y: 10, R: 12.5 }, expect: { rel: '>' } },
   { name: 'Eigener Kreis: boeschung-hangwasser (SIA 267), Vorbelegung', model: () => exampleModel('boeschung-hangwasser', true), own: 'prefill', expect: { rel: '≈' } },
-  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2), schmaler Kreis (−1.46 | 10.38 | 5.05) ungünstiger', model: () => softTop('char', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
-  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2, SIA 267), schmaler Kreis ungünstiger', model: () => softTop('sia267', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: Auflast an der Kante, schmaler Kreis (−0.16 | 6.12 | 0.34) ungünstiger', model: () => edgeLoad(), own: { x: -0.16, y: 6.12, R: 0.34 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: Auflast an der Kante (SIA 267), schmaler Kreis ungünstiger', model: () => edgeLoad('sia267'), own: { x: -0.16, y: 6.12, R: 0.34 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2), gesuchter schmaler Kreis ungünstiger', model: () => softTop('char', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2, SIA 267), gesuchter schmaler Kreis ungünstiger', model: () => softTop('sia267', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },
   // Frage 9 (21.12.2026): F∞ der Schicht ohne Kohäsion ist massgebend, der eigene Kreis liegt darüber (vorher je „<“)
   { name: 'Eigener Kreis: weiche Deckschicht (c = 0), F∞ massgebend, schmaler Kreis darüber', model: () => softTop(), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },
   { name: 'Eigener Kreis: weiche Deckschicht (c = 0, SIA 267), F∞,d massgebend', model: () => softTop('sia267'), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },

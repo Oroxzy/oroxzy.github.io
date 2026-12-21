@@ -1,6 +1,7 @@
 // Meldungen des Bereichs "wall" (siehe messages.js): code: (params) => L('Deutsch', 'English')
 // Quelle der Texte: StuetzwandEingabe.xojo_code (:110-224) und StuetzwandBerechnung.xojo_code (:1078-1110).
 import { L } from './i18n.js';
+import { addMessages } from './messages.js';
 
 // Zahl für den Text: höchstens 3 Stellen, echtes Minuszeichen; ohne Zahl „…“ (nie „undefined“/„NaN“)
 const fmt = (value) => {
@@ -138,3 +139,5 @@ export const MESSAGES = {
     `Die Bodenschichten reichen nicht bis zur Einflusstiefe (${fmt(p.depth)} m unter Gelände); die Setzung wird nicht gerechnet.`,
     `The soil layers do not reach the influence depth (${fmt(p.depth)} m below ground); the settlement is not calculated.`),
 };
+
+addMessages('wall', MESSAGES);

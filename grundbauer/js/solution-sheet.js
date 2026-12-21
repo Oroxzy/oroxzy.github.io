@@ -16,53 +16,16 @@ import { L } from './i18n.js';
 import { STEELS } from './model.js';
 import { message } from './messages.js';
 import { situationText } from './messages-sheet.js';
-import { verdictDigits, fixedUp } from './verdict.js';
+import { verdictDigits, fixedUp, betweenText } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
-import { step, eq, res, tex, note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
-import { sketchOptions, sketchLast } from './solution-sketch.js';
-import { partHead } from './solution-parts.js';
+import { eq, res, tex, note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
+import {
+  finite, subscripts, tx, sk, hold, plainNum, factorText, stepText, midText, solutionContext, addStep, finish, resultTex,
+  registerSolution,
+} from './solution-base.js';
+import { sketchLast } from './solution-sketch.js';
+import './solution-sketch-sheet.js';
 
-const MODES = ['overview', 'exam', 'explain'];
-const finite = (value) => typeof value === 'number' && Number.isFinite(value);
-// Text in der aktuellen Sprache, für HTML maskiert (note/given bekommen HTML). Formelzeichen im Fliesstext
-// („h_FM“, „γ_w“, „M_E,m“) bekommen ihren Index tiefgestellt, wie in den Erddruck-Schritten (solution.js).
-export const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-z0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
-export const tx = (de, en) => subscripts(escapeHtml(L(de, en)));
-
-// Verknüpfung Rechnung ↔ Skizze (Entscheid 9, 06.12.2026): Zeilen, die zu einem Teil der Skizze gehören, stehen in
-// <div data-sk="id …">; die Skizze desselben Schritts trägt dieselben Ids an <g data-sk="…">. Das Verhalten
-// (Hervorheben beim Darüberfahren) baut app.js/CSS; ohne das ändert der Rahmen nichts an der Darstellung.
-// verdict (true/false): Zeile mit Urteil eines Nachweises – data-verdict="ok|fail" für die Leiste der Skizze
-export const sk = (ids, html, verdict = null) => (html ? `<div class="gb-sk-row" data-sk="${ids}"${verdict === null ? '' : ` data-verdict="${verdict ? 'ok' : 'fail'}"`}>${html}</div>` : '');
-
-// Kurzes Stück einer Formel untrennbar machen: KaTeX bricht sonst nach jedem „+“ und „·“ um. \mathord{…} ist für
-// KaTeX ein einziges Zeichen; die Zeile bricht dann nur vor „=“ (shared/steps.js breakBeforeRelations). Lange Stücke
-// (Summen über viele Schichten) bleiben umbrechbar, sonst liefen sie am Handy aus der Spalte.
-const visibleLength = (t) => String(t).replace(/\\(?:dfrac|text|left|right|sqrt|underline|mathord)/g, '').replace(/\\cdot/g, '·').replace(/\\[a-zA-Z]+/g, 'x').replace(/[{}^_\\\s]/g, '').length;
-export const hold = (t) => (/[+\-]|\\cdot/.test(t) && !/\\allowbreak|\\qquad/.test(t) && visibleLength(t) <= 34 ? `\\mathord{${t}}` : t);
-// für Tests: Formel ohne die \mathord-Klammern von hold()
-export function unhold(source) {
-  let s = String(source);
-  for (;;) {
-    const at = s.indexOf('\\mathord{');
-    if (at < 0) return s;
-    let depth = 0;
-    let end = -1;
-    for (let i = at + 8; i < s.length; i++) {
-      if (s[i] === '\\') { i++; continue; }
-      if (s[i] === '{') depth++;
-      else if (s[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
-    }
-    if (end < 0) return s;
-    s = s.slice(0, at) + s.slice(at + 9, end) + s.slice(end + 1);
-  }
-}
-
-// Eingabewert ohne überflüssige Nullen (γ = 19, φ = 32.5, α = 1.37)
-export const plainNum = (value) => {
-  const r = Math.round(value * 1e6) / 1e6;
-  return String(Object.is(r, -0) ? 0 : r);
-};
 // Beiwerte wie in der Tabelle Kap. 8 mit Endnullen: α mit 2, β und δ mit 3 Stellen („2.10“, „0.170“); eingegebene Werte
 // mit mehr Stellen bleiben ungerundet
 export const COEF_DIGITS = { alpha: 2, beta: 3, delta: 3 };
@@ -71,67 +34,10 @@ export const coefNum = (name, value) => {
   const n = COEF_DIGITS[name] || 0;
   return (text.split('.')[1] || '').length >= n ? text : (Math.round(value * 1e6) / 1e6).toFixed(n);
 };
-// Teilsicherheitsbeiwert: 1.0 statt 1, sonst wie eingegeben (1.35)
-export const factorText = (value) => (Number.isInteger(value) ? value.toFixed(1) : plainNum(value));
-
-// Nachkommastellen für `sig` gültige Ziffern (0.000005076 braucht 9 für 4 Ziffern)
-export function sigDecimals(value, sig) {
-  if (!finite(value) || Math.abs(value) < 1e-12) return 0;
-  return Math.min(12, Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(value)))));
-}
-// Zwischenwert (σ_v, Ordinaten, Teilkräfte, t₀): bei weniger als 2 Stellen mit mindestens 3 gültigen Ziffern
-// (höchstens 3 Nachkommastellen; Nullen über `decimals` hinaus fallen weg). Sonst stünde bei 0 Stellen
-// „0.346 · 2 = 1“ und „z = 0.2 + 0.3/3 · (0 + 2·1)/(0 + 1) = 0 m“ (Prüfrunde 3, M7).
-export function stepText(value, decimals) {
-  if (!finite(value) || decimals >= 2) return fixed(value, decimals);
-  const need = Math.min(3, sigDecimals(value, 3));
-  if (need <= decimals) return fixed(value, decimals);
-  const text = fixed(value, need);
-  // Nullen am Ende nur bei glatten Werten weglassen (0.5, 2); bei 0.1004 bleibt „0.100“
-  const cut = Math.abs(value - Number(text)) < 1e-9 * Math.max(1, Math.abs(value)) ? text.replace(/0+$/, '') : text;
-  const dot = cut.indexOf('.');
-  const shownDigits = dot < 0 ? 0 : cut.length - dot - 1;
-  return shownDigits <= decimals ? fixed(value, decimals) : cut;
-}
-// Zwischenwert im Rechenweg: ab 2 Stellen eine Stelle mehr als die Ergebnisse (Entscheid 06.12.2026: so gehen die
-// meisten Zeilen mit den gezeigten Zahlen genau auf); glatte Werte ohne die zusätzliche Null (67.00 statt 67.000).
-// Bei 0/1 Stellen wie stepText (drei gültige Ziffern).
-export function midText(value, decimals) {
-  if (!finite(value) || decimals < 2) return stepText(value, decimals);
-  const more = fixed(value, Math.min(decimals + 1, 5));
-  return more.endsWith('0') ? fixed(value, decimals) : more;
-}
-
-// Kontext: Stufe, Dezimalstellen, Schrittzähler
-export function solutionContext(opts = {}) {
-  const decimals = Number.isInteger(opts.decimals) ? Math.min(4, Math.max(0, opts.decimals)) : 2;
-  const mode = MODES.includes(opts.mode) ? opts.mode : 'overview';
-  const start = Number.isInteger(opts.start) && opts.start > 0 ? opts.start : 1;
-  // sketch: Skizzen im Lösungsweg (js/solution-sketch.js), null = keine
-  return { d: decimals, mid: Math.max(2, decimals), mode, explain: mode === 'explain', start, n: start - 1, blocks: [], sketch: sketchOptions(opts.sketch) };
-}
 
 // Abschnittstitel (solution-parts.js) vormerken: er erscheint vor dem nächsten Schritt – ein Abschnitt ohne Schritt
 // bekommt so keinen Titel
 const part = (ctx, key) => { ctx.part = key; };
-
-export function addStep(ctx, title, body, hint = '') {
-  if (ctx.part) {
-    ctx.blocks.push(partHead(ctx.part));
-    ctx.part = null;
-  }
-  ctx.n += 1;
-  ctx.blocks.push(step(ctx.n, title, hint, body));
-}
-
-export const finish = (ctx) => ({ html: ctx.blocks.join(''), steps: ctx.n - ctx.start + 1 });
-
-// Ergebniszeile „lhs = middle (=|≈) Wert“: calc rechnet mit den gezeigten Zahlen aus middle
-export function resultTex(lhs, middle, value, digits, u, calc) {
-  const shown = fixed(value, digits);
-  const rel = relation(calc, shown);
-  return `${lhs} = ${middle ? `${middle} ${rel} ` : ''}${underlined(`${shown}${u ? unit(u) : ''}`)}`;
-}
 
 // Zwischenwert zum Weiterrechnen (H′, L_erf, M_max, G′): wie die Ergebnisse, bei 0/1 Stellen aber mit drei gültigen
 // Ziffern – sonst stünde „H′ = 4 m“ (H = 3.5 m) und „0.183 · 19 · 4³/6 ≈ 25“ (Prüfung 06.12.2026, A4)
@@ -173,20 +79,6 @@ function notLonger(a, b, d, input) {
     if (Number(ta) <= Number(tb)) return [ta, tb];
   }
   return [fixed(a, 4), fixed(b, 4)];
-}
-
-// Summe gezeigter Zahlen „a + b - c“ → { tex, calc } (Werte mit digits Stellen; leere Liste: „0“)
-export function sumTex(values, digits) {
-  let tex = '';
-  let calc = 0;
-  values.forEach((value, i) => {
-    const text = fixed(Math.abs(value), digits);
-    const negative = value < 0 && Number(text) !== 0;
-    calc += negative ? -Number(text) : Number(text);
-    if (i === 0) tex = negative ? `-${text}` : text;
-    else tex += negative ? ` - ${text}` : ` + ${text}`;
-  });
-  return { tex: tex || '0', calc };
 }
 
 // Meldungen runden wie Kopf und Karte (decimals = Stellen der Anzeige)
@@ -507,13 +399,11 @@ function tooShortStep(ctx, sheet, formula) {
   // fiktive Wand niedriger als 0.5 m (H′ < H): Grund ist H′, nicht L_erf ≤ H′ (Prüfrunde 26-12, A33R)
   const small = sheet.errors.find((e) => e.code === 'spWallTooShort' && e.params && e.params.small);
   if (small) {
-    // L_erf wie sonst herleiten (Karte und „Eigene Lösung prüfen“ nennen es), dann der Grund: H′ < 0.5 m (A34R)
-    if (formula) body += res(finalTex(ctx, `L_{\\text{${subReq()}}} = \\gamma_G \\cdot \\alpha \\cdot H'`, `${gG} \\cdot ${a} \\cdot ${Hf}`, sheet.L, 'm', Number(gG) * Number(a) * Number(Hf)));
+    // H′ in beiden Zeilen mit derselben Zahl, sichtbar zwischen 0 und 0.5 m (Prüfrunde 26-12, A36R)
     const lim = finite(small.params.min) ? small.params.min : 0.5;
-    const shows = (t) => Number(t) < lim && (!(sheet.Hfict > 0) || Number(t) > 0);
-    let k = Math.max(1, d);
-    while (k < 4 && !shows(fixed(sheet.Hfict, k))) k++;
-    const hfText = shows(fixed(sheet.Hfict, k)) ? fixed(sheet.Hfict, k) : (Math.floor(sheet.Hfict * 1e4) / 1e4).toFixed(4);
+    const hfText = Number(Hf) > 0 && Number(Hf) < lim ? Hf : betweenText(sheet.Hfict, lim, Math.max(1, d));
+    // L_erf wie sonst herleiten (Karte und „Eigene Lösung prüfen“ nennen es), dann der Grund: H′ < 0.5 m (A34R)
+    if (formula) body += res(finalTex(ctx, `L_{\\text{${subReq()}}} = \\gamma_G \\cdot \\alpha \\cdot H'`, `${gG} \\cdot ${a} \\cdot ${hfText}`, sheet.L, 'm', Number(gG) * Number(a) * Number(hfText)));
     body += eq(`H' = ${hfText}${unit('m')} < ${hold(`${fixed(lim, 1)}${unit('m')}${checkMark(false)}`)}`);
     body += given(htmlList(sheet.errors.filter((e) => e.code === 'spWallTooShort'), d));
     addStep(ctx, L('Fiktive Wand zu niedrig', 'Fictitious wall too low'), body);
@@ -1112,3 +1002,5 @@ export function sheetSolution(model, ep, sheet, opts = {}) {
     return finish(ctx);
   }
 }
+
+registerSolution('sheet', sheetSolution);

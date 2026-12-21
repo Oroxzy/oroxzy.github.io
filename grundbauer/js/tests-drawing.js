@@ -14,6 +14,9 @@ import { computeFooting } from './footing.js';
 import { sanitizeModel, clone, activeLayers, passiveLayers, SKETCH_STYLES } from './model.js';
 import { setLanguage, lang } from './i18n.js';
 import { hatchPaths } from './print-hatch.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const MIN_FONT = 11;
@@ -183,6 +186,13 @@ export async function testGroups() {
     const solution = rulesOf(await readText('css/solution.css'));
     groups.push({ title: 'Lösungsweg am Handy', checks: [
       check(solution.some((r) => r.sel === '#solution .sol-body :is(.sol-eq, .sol-res) .tex-part' && /white-space: normal/.test(r.body)), 'Mehrere Werte in einer Zeile: ein zu breiter Wert bricht um, statt aus dem Bild zu laufen (UM-1)'),
+    ] });
+    // KaTeX legt das Wurzelzeichen (.hide-tail) über alles unter der Wurzel; ohne die Regel zeigen φ, δ, α, β in K_ah und
+    // K_ph keine Erklärung (Meldung des Nutzers vom 21.12.2026). Sie muss nach der .vlist-Regel in shared/app.css laden.
+    const html = await readText('index.html');
+    groups.push({ title: 'Erklärung beim Überfahren: Wurzelzeichen fängt die Maus nicht ab', checks: [
+      check(solution.some((r) => r.sel === '.katex .vlist > span > .hide-tail' && /pointer-events: none/.test(r.body)), 'css/solution.css: .hide-tail ohne Zeiger'),
+      check(html.indexOf('shared/app.css') > 0 && html.indexOf('css/solution.css') > html.indexOf('shared/app.css'), 'css/solution.css lädt nach shared/app.css'),
     ] });
   }
   return groups;

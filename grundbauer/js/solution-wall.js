@@ -35,8 +35,9 @@ import { fixed, escapeHtml, length } from '../shared/format.js';
 import { eq, res, note, given, why, underlined, unit, relation, checkMark } from '../shared/steps.js';
 import { WALL_REQUIRED } from './retaining-wall.js';
 import { verdictTexts } from './verdict.js';
-import { tx, plainNum, factorText, solutionContext, addStep, finish, resultTex, subscripts, sumTex } from './solution-sheet.js';
-import { sketchLast, pressureId, pieceNr } from './solution-sketch.js';
+import { tx, plainNum, factorText, solutionContext, addStep, finish, resultTex, subscripts, sumTex, registerSolution } from './solution-base.js';
+import { sketchLast, pieceNr } from './solution-sketch.js';
+import { pressureId } from './solution-sketch-wall.js';
 import { partHead } from './solution-parts.js';
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -895,7 +896,7 @@ function upliftStep(ctx, wall) {
 // Zeichen der Druckanteile: E_aq1 (Anteil der Auflast), E_ah1,□ (Rechteck aus dem Boden), E_ah1,△ (Dreieck), E_c1
 // (aktive Kohäsion), E_w1 (Wasser), E_ph1,△ (passiv); Teilschichten wie in den Erddruck-Schritten (E_ah1.2).
 // Rechteck und Dreieck derselben Schicht heissen verschieden; □/△ sind dieselben Zeichen wie in der Skizze.
-// id: Bezug zur Skizze (pressureId aus solution-sketch.js), eindeutig je Anteil.
+// id: Bezug zur Skizze (pressureId aus solution-sketch-wall.js), eindeutig je Anteil.
 function pressureSymbols(pressures) {
   const seen = new Map();
   return pressures.map((p) => {
@@ -2295,3 +2296,5 @@ export function wallSolution(model, ep, wall, opts = {}) {
   }
   return finish(ctx);
 }
+
+registerSolution('wall', wallSolution);

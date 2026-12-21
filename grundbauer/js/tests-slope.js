@@ -4,7 +4,7 @@
 // den geschlossenen Formeln (unendliche Böschung, Culmann) nachgerechnet.
 import {
   computeSlope, buildGeometry, analyseCircle, circleSafety, searchCircle, searchBox, groundY,
-  infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
+  searchThinLayers, THIN, infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
   OWN_CIRCLE, OWN_CIRCLE_REASONS, ownCircleInput,
   FREE_SURFACE, SPENCER, CRACK, FREE_SEARCH, FREE_COHESIVE_PHI, FREE_CLOSE, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
 } from './slope.js';
@@ -172,7 +172,22 @@ function infiniteGroup() {
   const row = one.rows[0];
   checks.push(check(near(row.Fdry, 1.212795, 1e-6) && near(row.Fwet, 0.606398, 1e-6) && row.m === null && row.Fm === null,
     `F = tan φ / tan β = ${f4(row.Fdry)}, mit Wasser (1 − γ_w/γ)·tan φ / tan β = ${f4(row.Fwet)}`));
-  checks.push(check(one.governing.case === 'dry' && near(one.governing.F, 1.212795, 1e-6) && one.beta === 30, 'ohne Wasser massgebend: trocken'));
+  // mit c (Entscheid vom 21.12.2026, N1): z = 6 m (die unterste Schicht reicht bis zum Fuss), sin 30° · cos 30° = 0.433013,
+  // Anteil 5 / (20 · 6 · 0.433013) = 0.096225, zusammen 1.309020
+  checks.push(check(one.governing.case === 'dry' && near(row.F, 1.212795, 1e-6) && row.z === 6 && near(row.dFc, 0.096225, 1e-6) && near(one.governing.F, 1.309020, 1e-6) && one.governing.counts === false && one.beta === 30,
+    `ohne Wasser massgebend: trocken; mit Kohäsion F∞ = F + c / (γ · z · sin β · cos β) = ${f4(one.governing.F)}, nur Überschlag`));
+  // je Schicht ihre Höhe in der Böschungsfläche: 1.5 m, dann 6 − 1.5 = 4.5 m; F∞ = kleinste Zeile mit c
+  const two = infiniteSlope(buildGeometry(slopeModel({ H: 6, layers: [layer(0, 1.5, 19, 28, 6), layer(1, 9, 20, 24, 12)], slope: { angle: 35 } })));
+  const sc = Math.sin(35 * DEG) * Math.cos(35 * DEG);
+  const hand2 = [tan(28) / tan(35) + 6 / (19 * 1.5 * sc), tan(24) / tan(35) + 12 / (20 * 4.5 * sc)];
+  checks.push(check(near(two.rows[0].z, 1.5, 1e-9) && near(two.rows[1].z, 4.5, 1e-9) && two.rows.every((r, i) => near(r.Fc, hand2[i], 1e-9)) && near(two.governing.F, Math.min(...hand2), 1e-9),
+    `zwei Schichten mit Kohäsion: F∞ = ${hand2.map(f4).join(' und ')}, massgebend ${f4(two.governing.F)} (Schicht ${two.governing.nr})`));
+  // gleicher Boden in zwei Schichten zählt als eine: z und F∞ wie ungeteilt
+  const cut = infiniteSlope(buildGeometry(slopeModel({ H: 6, layers: [layer(0, 2, 20, 35, 5), layer(1, 7, 20, 35, 5)], slope: { angle: 30 } })));
+  checks.push(check(cut.rows.length === 2 && cut.rows.every((r) => near(r.z, 6, 1e-9) && near(r.Fc, 1.309020, 1e-6)), 'gleicher Boden in zwei Schichten: F∞ wie ungeteilt'));
+  // Hangwasser mit Flurabstand: z = h₁ wie die Gleitfläche von F_m
+  const mc = infiniteSlope(buildGeometry(slopeModel({ H: 6, gws: 1, layers: [layer(0, 4, 20, 35, 5), layer(1, 3, 19, 28, 8)], slope: { angle: 30, water: 'parallel' } }))).rows[0];
+  checks.push(check(mc.case === 'm' && mc.z === 4 && near(mc.Fc, 0.757997 + 5 / (20 * 4 * Math.sin(30 * DEG) * Math.cos(30 * DEG)), 1e-6), `Hangwasser: F∞ = F_m + Anteil aus c mit z = h₁ = ${f4(mc.Fc)}`));
   // Hangwasser, zwei Schichten: h₁ = 4, d = 1 → m = 3/4; F_m = (1 − 0.75·10/20)·1.212795 = 0.757997
   // Schicht 2: F = 0.531709 / 0.577350 = 0.920948, nass (1 − 10/19)·0.920948 = 0.436238. Mit Flurabstand bleibt es bei
   // F_nass: Eine Dicke je Schicht (Prüfrunde 26-12, A32R2) machte F∞ von der Teilung des Bodens abhängig (A33R)
@@ -187,6 +202,36 @@ function infiniteGroup() {
     H: 6, gws: 9, layers: [layer(0, 4, 20, 35, 0), layer(1, 3, 19, 28, 0)], slope: { angle: 30, water: 'parallel' },
   })));
   checks.push(check(deep.rows[0].m === 0 && near(deep.rows[0].Fm, deep.rows[0].Fdry, 1e-12), 'Flurabstand > h₁ → m = 0 (F_m = F_trocken)'));
+  // m nur, wenn die Unterkante der obersten Schicht in der Böschungsfläche liegt (Entscheid vom 21.12.2026): derselbe Boden
+  // als 12 m oder 7 + 5 m gibt dasselbe F∞ (vorher 1.07 und 1.38); liegt die Unterkante über dem Fuss, bleibt m
+  const split = (hs, phi2 = 45) => infiniteSlope(buildGeometry(slopeModel({ H: 6, gws: 2, layers: hs.map((h, i) => layer(i, h, 20, i ? phi2 : 45, 0)), slope: { angle: 25, water: 'parallel' } })));
+  const [s12, s75, s48, s48b] = [split([12]), split([7, 5]), split([4, 8]), split([4, 8], 44)];
+  const fw = (1 - GAMMA_W / 20) * tan(45) / tan(25);
+  const fw44 = (1 - GAMMA_W / 20) * tan(44) / tan(25);
+  checks.push(check(near(s12.governing.F, fw, 1e-12) && near(s75.governing.F, fw, 1e-12) && s75.rows.length === 1 && s75.rows[0].m === null && s75.governing.case === 'wet'
+    && s48.rows.every((r) => r.m === null) && near(s48.governing.F, fw, 1e-12)
+    && s48b.rows[0].case === 'm' && near(s48b.rows[0].m, 0.5, 1e-12) && near(s48b.governing.F, fw44, 1e-12) && s48b.governing.nr === 2,
+  `Hangwasser, d = 2: 12 m, 7 + 5 m und 4 + 8 m (gleicher Boden) F∞ = F_w = ${f4(fw)}; 4 m über anderem Boden mit m = 0.5 (F_m ${f4(s48b.rows[0].Fm)}), massgebend F_w der Schicht 2 = ${f4(fw44)}`));
+  // Unterkante genau am Fuss: nicht in der Böschungsfläche, kein m (6 + 5 m); mit c reicht z bis zum Fuss wie ungeteilt
+  const atToe = split([6, 5]);
+  const cz = (hs) => infiniteSlope(buildGeometry(slopeModel({ H: 6, gws: 2, layers: hs.map((h, i) => layer(i, h, 20, 30, 20)), slope: { angle: 25, water: 'parallel' } })));
+  const [c12, c75] = [cz([12]), cz([7, 5])];
+  checks.push(check(atToe.rows[0].m === null && atToe.governing.case === 'wet' && near(atToe.governing.F, fw, 1e-12)
+    && near(c75.rows[0].z, 6, 1e-12) && near(c75.governing.F, c12.governing.F, 1e-12) && near(c12.governing.F, (1 - GAMMA_W / 20) * tan(30) / tan(25) + 20 / (20 * 6 * Math.sin(25 * DEG) * Math.cos(25 * DEG)), 1e-9),
+  `Unterkante am Fuss: F_w; mit c (nur Überschlag) z = H wie ungeteilt: F∞ = ${f4(c12.governing.F)}`));
+  // oberster Boden über zwei Schichten (2 + 1 m) über anderem Boden: beide Zeilen F_m mit h₁ = 3 m wie zusammengelegt (vorher die
+  // untere Teilschicht F_w, das einzige Mal, dass F∞ steigt – auf den Wert der zusammengelegten Schicht)
+  const top2 = (hs) => infiniteSlope(buildGeometry(slopeModel({ H: 6, gws: 1.75, layers: [...hs.map((h, i) => layer(i, h, 18, 30, 0)), layer(hs.length, 20, 20, 40, 0)], slope: { angle: 30, water: 'parallel' } })));
+  const [t21, t3] = [top2([2, 1]), top2([3])];
+  checks.push(check(t21.rows.slice(0, 2).every((r) => r.case === 'm' && near(r.m, 1.25 / 3, 1e-12) && near(r.z, 3, 1e-12)) && near(t21.governing.F, t3.governing.F, 1e-12)
+    && t21.rows.slice(0, 2).every((r) => near(r.Fm, t3.rows[0].Fm, 1e-12)) && near(t3.rows[0].Fm, (1 - (1.25 / 3) * GAMMA_W / 18) * tan(30) / tan(30), 1e-9),
+  `gleicher Boden 2 + 1 m: beide Zeilen F_m = ${f4(t21.rows[1].Fm)} mit h₁ = 3 m wie 3 m`));
+  // gleicher Boden zählt als eine auch mit Bermen verschiedener Neigung (Neigung, Wasser, m): F∞ unabhängig von der Teilung
+  const bermSplit = (hs, water, gws) => computeSlope(slopeModel({ H: 6, gws, layers: hs.map((h, i) => layer(i, h, 20, 40, 0)), slope: { angle: 18.435, water, Freq: 1, berms: [{ z: 5, b: 2, angle: 35 }] } }));
+  const bs = [[12], [1, 11], [2, 10], [5.5, 6.5]].flatMap((hs) => [['level', 3], ['parallel', 0.5], ['level', null]].map(([w, d]) => [hs.join('+') + ' ' + w + (d === null ? ' trocken' : ''), bermSplit(hs, w, d).infinite.governing.F]));
+  const ref = (k) => bs.filter(([n]) => n.endsWith(k));
+  checks.push(check(['level', 'parallel', 'trocken'].every((k) => ref(k).every(([, F]) => near(F, ref(k)[0][1], 1e-12))) && near(ref('level')[0][1], 0.5 * tan(40) / tan(35), 1e-9) && near(ref('parallel')[0][1], 0.5 * tan(40) / tan(35), 1e-9),
+    `Bermen 1 : 3 / 35°: gleicher Boden geteilt gibt dasselbe F∞ (${bs.map(([n, F]) => n + ' ' + f4(F)).join(', ')})`));
   // Waagrechter Spiegel: erreicht er die Böschung, zählt Wasser
   const lvl = (gws) => infiniteSlope(buildGeometry(slopeModel({ H: 6, gws, layers: [layer(0, 4, 20, 35, 0), layer(1, 3, 19, 28, 0)], slope: { angle: 30, water: 'level' } })));
   const below = lvl(7);
@@ -822,8 +867,11 @@ const withoutOwn = (sl) => {
   return JSON.stringify(copy);
 };
 // dünne weiche Deckschicht ohne Kohäsion: schmale Kreise darin sind ungünstiger als jeder Kreis ab b_min. Seit dem
-// Entscheid vom 21.12.2026 (Frage 9) zählt dafür F∞ der Deckschicht im Urteil; SOFT_TOP_C hat darum etwas Kohäsion
-// (c = 0.2, F∞ zählt nicht), damit der schmale eigene Kreis dort weiter ungünstiger als F_min bleibt
+// Entscheid vom 21.12.2026 (Frage 9) zählt dafür F∞ der Deckschicht im Urteil; SOFT_TOP_C hat etwas Kohäsion (c = 0.2, F∞
+// zählt nicht): Dort sucht die App seit N1/N3 (21.12.2026) selbst schmale Kreise und findet einen ungünstigeren.
+// EDGE_LOAD: Auflast an der Kante, ein Boden. Ein schmaler Keil unter der Auflast (schmaler als b_min) ist ungünstiger als F_min
+const EDGE_LOAD = () => slopeModel({ H: 6, q: 60, layers: [layer(0, 10, 19, 36, 5)], slope: { angle: 26.57 } });
+const EDGE_OWN = { x: -0.16, y: 6.12, R: 0.34 };
 const SOFT_TOP = () => slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } });
 const SOFT_TOP_C = () => slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0.2), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } });
 const SOFT_TOP_OWN = { x: -1.46, y: 10.38, R: 5.05 };
@@ -898,17 +946,21 @@ function ownCircleGroup() {
     && sd.F === computeSlope(sia(plain)).F && sd.verdict.Freq === 1,
   `SIA 267, c = 0, q = 0: F_eigen,d = ${f4(sd.ownCircle.F)} = F_eigen/1.2 = ${f4(ownK.F)}/1.2; Nachweis unverändert`));
 
-  // ungünstiger als die Suche: Hinweis, Urteil und F_min bleiben (Deckschicht mit c = 0.2: F∞ zählt nicht, siehe SOFT_TOP_C)
-  const softBase = computeSlope(SOFT_TOP_C());
-  const soft = computeSlope(withOwn(SOFT_TOP_C(), SOFT_TOP_OWN));
+  // ungünstiger als die Suche: Hinweis, Urteil und F_min bleiben (schmaler Körper unter der Auflast an der Kante)
+  const softBase = computeSlope(EDGE_LOAD());
+  const soft = computeSlope(withOwn(EDGE_LOAD(), EDGE_OWN));
   const st = soft.ownCircle;
   const lowerWarn = soft.warnings.find((w) => w.code === 'slOwnCircleLower');
   checks.push(check(st && st.valid && st.compare.lower && st.compare.narrow && !st.compare.deep && !st.compare.outside && st.F < soft.F - 0.1
     && soft.F === softBase.F && JSON.stringify(soft.verdict) === JSON.stringify(softBase.verdict) && withoutOwn(soft) === JSON.stringify(softBase)
     && lowerWarn && lowerWarn.params.F === st.F && lowerWarn.params.Fmin === soft.F && lowerWarn.params.narrow === true && lowerWarn.params.design === false,
-  `weiche Deckschicht: F_eigen = ${f4(st && st.F)} < F_min = ${f4(soft.F)} (schmaler als b_min) – Hinweis slOwnCircleLower, Urteil und F_min unverändert`));
+  `Auflast an der Kante: F_eigen = ${f4(st && st.F)} < F_min = ${f4(soft.F)} (schmaler als b_min) – Hinweis slOwnCircleLower, Urteil und F_min unverändert`));
   checks.push(check(st && rel(st.F, bishopByHand(st.slices)) < 1e-5 && st.slices.every((s) => s.id === 0),
-    'weiche Deckschicht: Bishop von Hand, alle Lamellen in der Deckschicht'));
+    'Auflast an der Kante: Bishop von Hand'));
+  // dünne weiche Deckschicht mit c = 0.2: Die Suche findet selbst einen schmalen Kreis, der eigene liegt darüber (vorher 1.40 < 1.86)
+  const cover = computeSlope(withOwn(SOFT_TOP_C(), SOFT_TOP_OWN));
+  checks.push(check(cover.ownCircle.valid && !cover.ownCircle.compare.lower && cover.governs === 'circle' && cover.circle.search.thin && cover.F < 0.85 && !cover.warnings.some((w) => w.code === 'slOwnCircleLower'),
+    `weiche Deckschicht (c = 0.2): F_min = ${f4(cover.F)} aus einem schmalen Kreis < F_eigen = ${f4(cover.ownCircle.F)} – kein Hinweis`));
   // Deckschicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9): F∞ der Deckschicht ist massgebend und kleiner als der
   // schmale eigene Kreis – kein Widerspruch mehr, kein Hinweis (vorher F_eigen 1.24 < F_min rund 1.7 mit slOwnCircleLower)
   const soft0 = computeSlope(withOwn(SOFT_TOP(), SOFT_TOP_OWN));
@@ -995,9 +1047,10 @@ function crackedWedge({ H, beta, gamma, phi, c, gws, alpha, d }) {
 }
 const withFree = (model, on = true) => ({ ...model, slope: { ...model.slope, freeSurface: on } });
 // Freie Fläche unter dem Kreis massgebend – oder, seit dem Entscheid vom 21.12.2026 (Frage 9), F∞ einer Schicht ohne
-// Kohäsion an der Böschungsfläche noch kleiner. Die Tests der Suche prüfen dann F_Spencer selbst (sl.free.F).
+// Kohäsion an der Böschungsfläche oder (N1/N3) ein schmaler Kreis in einer dünnen Schicht noch kleiner. Die Tests der Suche prüfen dann F_Spencer selbst (sl.free.F).
 const freeOrInf = (sl) => Boolean(sl.free) && (sl.governs === 'free' ? sl.F === sl.free.F
-  : sl.governs === 'infinite' && sl.infinite.governing.counts && sl.F === sl.infinite.governing.F && sl.F < sl.free.F && sl.free.F < sl.circle.F);
+  : sl.governs === 'circle' ? Boolean(sl.circle.search.thin) && sl.F === sl.circle.F && sl.F < sl.free.F
+    : sl.governs === 'infinite' && sl.infinite.governing.counts && sl.F === sl.infinite.governing.F && sl.F < sl.free.F && sl.free.F < sl.circle.F);
 // dünne weiche Schicht knapp unter dem Fuss (frei gewählt): eine Fläche darin ist deutlich ungünstiger als jeder Kreis
 const WEAK_LAYER = () => slopeModel({ H: 6, layers: [layer(0, 6.5, 19, 31, 6), layer(1, 0.5, 18.5, 13, 2), layer(2, 10, 20.5, 34, 15)], slope: { angle: 30 } });
 // φ der Schicht auf Höhe y (Oberkante gehört zur Schicht darüber, wie layerAt knapp über y)
@@ -1355,7 +1408,8 @@ function freeGroup() {
   // Bindige Schicht über Sand: Nur von einem Startpunkt mit anfangs viel grösserem F führt der Weg in die tiefste Mulde. Die
   // Suche liess ihn weg, und F = 1.58 galt als „erfüllt“ (Änderungsprüfung 20.12.2026)
   const crust = computeSlope(withFree(slopeModel({ H: 4.5, gws: 3.6, layers: [layer(0, 1.25, 17.5, 0.1, 34), layer(1, 3, 19, 16, 22), layer(2, 13.5, 17, 28.5, 0)], slope: { angle: 22 } })));
-  // (Frage 9: der Sand tritt am Fuss 0.25 m hoch in der Böschungsfläche aus, F∞ nass = 0.553 ist massgebend)
+  // (Frage 9 und N1/N3: der Sand tritt am Fuss 0.25 m hoch in der Böschungsfläche aus, F∞ nass = 0.553, ein schmaler Kreis darin
+  // liegt noch darunter – u mit der lotrechten Wasserhöhe – und ist massgebend)
   checks.push(check(freeOrInf(crust) && crust.free.F <= 0.746 * 1.005, `bindige Schicht über Sand, β 22°: F_Spencer = ${f4(crust.free && crust.free.F)}, Soll 0.746 (vorher 1.58), Kreis ${f4(crust.circle.F)}; massgebend ${crust.governs} ${f4(crust.F)}`));
   checks.push(...freeChecks(crust.free, crust.geometry, 'bindige Schicht über Sand'));
   // Solche Startpunkte dürfen keine andere Fläche verdrängen (gleicher Tag: 1.803 statt 1.763 und 0.973 statt 0.919)
@@ -1364,7 +1418,7 @@ function freeGroup() {
     ['Lehm über Sand mit Wasser, β 33°', 0.9193, 0.973, { H: 2.5, q: 5, gws: 2.2, layers: [layer(0, 2.25, 19, 25, 24), layer(1, 1, 19.5, 36, 0)], slope: { angle: 33, qDist: 2 } }],
   ]) {
     const z = computeSlope(withFree(slopeModel(model)));
-    // mit Wasser: Der Sand tritt unten in der Böschungsfläche aus, F∞ nass ist massgebend (Frage 9)
+    // mit Wasser: Der Sand tritt unten in der Böschungsfläche aus, ein schmaler Kreis darin ist massgebend (N1/N3)
     checks.push(check(freeOrInf(z) && z.free.F <= limit * 1.005, `${name}: F_Spencer = ${f4(z.free && z.free.F)}, Soll ${f4(limit)} (verdrängt: ${f4(old)}); massgebend ${z.governs} ${f4(z.F)}`));
   }
   // Änderungsprüfung 20.12.2026: Verfeinert sass die Suche fest, oder eine Fläche ging bei der Auswahl verloren (erste zwei Fälle);
@@ -1673,15 +1727,15 @@ function freeGroup() {
   checks.push(check(ownOn.ownCircle.compare.governs === 'free' && ownOn.ownCircle.compare.F === ownOn.free.F && !ownOn.ownCircle.compare.lower
     && !('governs' in ownOff.ownCircle.compare) && ownOff.ownCircle.compare.F === oc.F,
   'eigener Kreis mit freier Fläche: Vergleich mit dem massgebenden F (compare.governs = „free“); ohne Umschalter kein Feld governs'));
-  // weiche Deckschicht (c = 0.2): der schmale eigene Kreis darin (schmaler als b_min) bleibt ungünstiger als die freie
-  // Fläche; slOwnCircleLower nennt sie. Mit c = 0 ist seit Frage 9 (21.12.2026) F∞ der Deckschicht massgebend und der
+  // Auflast an der Kante: der schmale eigene Kreis (schmaler als b_min) bleibt ungünstiger als die freie Fläche;
+  // slOwnCircleLower nennt sie. Deckschicht mit c = 0: Seit Frage 9 (21.12.2026) ist F∞ der Deckschicht massgebend und der
   // eigene Kreis liegt darüber (compare.governs „infinite“, kein Hinweis)
-  const softOn = computeSlope(withOwn(withFree(SOFT_TOP_C()), SOFT_TOP_OWN));
+  const softOn = computeSlope(withOwn(withFree(EDGE_LOAD()), EDGE_OWN));
   const sj = softOn.free;
   const softWarn = softOn.warnings.find((w) => w.code === 'slOwnCircleLower');
   checks.push(check(sj && softOn.governs === 'free' && sj.F < softOn.circle.F && softOn.ownCircle.compare.F === sj.F && softOn.ownCircle.compare.lower && softOn.ownCircle.compare.narrow
     && softWarn && softWarn.params.governs === 'free' && softWarn.params.Fmin === sj.F,
-  `weiche Deckschicht (c = 0.2): F_Spencer = ${f4(sj && sj.F)} < F_Kreis = ${f4(softOn.circle.F)}; der schmale eigene Kreis (F_eigen = ${f4(softOn.ownCircle.F)}) bleibt ungünstiger – slOwnCircleLower mit governs „free“`));
+  `Auflast an der Kante: F_Spencer = ${f4(sj && sj.F)} < F_Kreis = ${f4(softOn.circle.F)}; der schmale eigene Kreis (F_eigen = ${f4(softOn.ownCircle.F)}) bleibt ungünstiger – slOwnCircleLower mit governs „free“`));
   const softOn0 = computeSlope(withOwn(withFree(SOFT_TOP()), SOFT_TOP_OWN));
   checks.push(check(softOn0.governs === 'infinite' && freeOrInf(softOn0) && softOn0.ownCircle.compare.governs === 'infinite' && softOn0.ownCircle.compare.F === softOn0.F
     && !softOn0.ownCircle.compare.lower && !softOn0.warnings.some((w) => w.code === 'slOwnCircleLower'),
@@ -1726,10 +1780,12 @@ function freeGroup() {
 
 // ---------- Dünne schwache Deckschicht und Kreise am Fuss (Prüfrunde 19.12.2026) ----------
 // Das grobe Raster trifft die schmale Mulde solcher Kreise nicht. Sollwerte: Suche mit dreifach feinem Raster und eigener
-// Bishop des Prüfers; das Ergebnis darf höchstens 1 % darüber liegen. alt: was die Suche vorher gab.
+// Bishop des Prüfers; das Ergebnis darf höchstens 1 % darüber liegen. alt: was die Suche vorher gab. Fünfter Wert (N1/N3,
+// 21.12.2026): Soll mit schmalen Kreisen in der dünnen Deckschicht, dichte Zufallssuche mit 200 Lamellen; die Suche ab b_min allein
+// muss weiter das alte Soll finden.
 const MISSED = [
-  ['zwei Bermen, 1 m Deckschicht', { H: 9, layers: [layer(0, 1, 19, 28, 1), layer(1, 30, 20, 30, 25)], slope: { angle: 35, berms: [{ z: 3, b: 2, angle: null }, { z: 6, b: 3, angle: 65 }] } }, 1.1296, 2.4633],
-  ['eine Berme, kohäsionslose Deckschicht, Auflast', { H: 9.5, q: 20, layers: [layer(0, 1, 21, 29, 0), layer(1, 3.5, 20, 38, 27), layer(2, 30, 20, 24, 29)], slope: { angle: 24, berms: [{ z: 5, b: 1.5, angle: null }] } }, 1.0944, 2.5852],
+  ['zwei Bermen, 1 m Deckschicht', { H: 9, layers: [layer(0, 1, 19, 28, 1), layer(1, 30, 20, 30, 25)], slope: { angle: 35, berms: [{ z: 3, b: 2, angle: null }, { z: 6, b: 3, angle: 65 }] } }, 1.1296, 2.4633, 0.8058],
+  ['eine Berme, kohäsionslose Deckschicht, Auflast', { H: 9.5, q: 20, layers: [layer(0, 1, 21, 29, 0), layer(1, 3.5, 20, 38, 27), layer(2, 30, 20, 24, 29)], slope: { angle: 24, berms: [{ z: 5, b: 1.5, angle: null }] } }, 1.0944, 2.5852, 0.7856],
   ['Kreis um den Fuss, Mittelpunkt unter H/2', { H: 3, q: 15, layers: [layer(0, 1, 19, 37, 15), layer(1, 1.5, 20, 30, 6), layer(2, 30, 21, 38, 0)], slope: { angle: 30, berms: [{ z: 1.5, b: 2.5, angle: 25 }] } }, 1.5131, 2.2168],
   ['Kreis um den Fuss des oberen Teils', { H: 5.5, q: 10, layers: [layer(0, 1.5, 20, 28, 20), layer(1, 30, 18, 37, 0)], slope: { angle: 30, berms: [{ z: 3, b: 3, angle: 50 }] } }, 0.9656, 1.3057],
   ['ohne Berme, Grundwasser', { H: 9, q: 20, gws: 7, layers: [layer(0, 1, 19, 24, 2), layer(1, 30, 19, 38, 0)], slope: { angle: 40 } }, 0.3619, 0.4504],
@@ -1757,11 +1813,18 @@ const MISSED = [
 ];
 function missedGroup() {
   const checks = [];
-  for (const [name, values, best, old] of MISSED) {
+  for (const [name, values, wide, old, thin] of MISSED) {
     const s = computeSlope(slopeModel(values));
+    const best = thin ?? wide;
+    const width = s.circle && s.circle.search.thin ? s.circle.search.thin.minWidth : s.geometry.minWidth;
+    if (thin) {
+      const alone = searchCircle(s.geometry);
+      checks.push(check(alone.F <= wide * 1.01 && alone.F > s.F && s.circle.search.thin && s.circle.search.thin.from === 1 && s.circle.search.thin.to === 1,
+        `${name}: Suche ab b_min allein F = ${f4(alone.F)}, Soll ${f4(wide)}; schmaler Kreis in Schicht 1 darunter`));
+    }
     // 2e−5: Bei F um 0.3 ändert sich F je Iterationsschritt kaum noch, der Rest der Gleichung ist rund fünfmal kleiner
-    checks.push(check(s.ok && s.F <= best * 1.01 && rel(s.circle.F, bishopByHand(s.circle.slices)) < 2e-5 && s.circle.entry.x - s.circle.exit.x >= s.geometry.minWidth - 1e-9,
-      `${name}: F = ${f4(s.F)}, Soll ${f4(best)} (früher ${f4(old)}), Breite ≥ b_min`));
+    checks.push(check(s.ok && s.F <= best * 1.01 && rel(s.circle.F, bishopByHand(s.circle.slices)) < 2e-5 && s.circle.entry.x - s.circle.exit.x >= width - 1e-9,
+      `${name}: F = ${f4(s.F)}, Soll ${f4(best)} (früher ${f4(old)}), Breite ≥ ${f4(width)} m`));
   }
   // Der Kreis berührt eine Schichtgrenze und tritt lotrecht ein: waagrechtes Verschieben findet den Rest (vorher 0.25 % höher)
   const edgeSlide = computeSlope(slopeModel({ H: 2.4, gws: 2.58, layers: [layer(0, 1.61, 19.1, 30, 22), layer(1, 0.44, 18.8, 18.6, 3), layer(2, 10, 19.8, 30.3, 15)], slope: { angle: 52.2 } }));
@@ -1877,6 +1940,85 @@ function infiniteVerdictGroup() {
   return { title: 'Böschung: F∞ im Urteil (Schichten ohne Kohäsion) und „knapp erfüllt“', checks };
 }
 
+// ---------- Schmale Kreise in dünnen Schichten (N1/N3 der Prüfrunde 26-12, Entscheid vom 21.12.2026: „nur zeigen, Kreise“) ----------
+// F∞ mit Kohäsion ist nur ein Überschlag; für das Urteil sucht die App Kreise, die ganz in einer dünnen Schicht bleiben, ab der
+// halben Höhe, mit der die Schicht in der Böschungsfläche ansteht (sonst ab b_min). Vorher sprang F zwischen c = 0 und c = 0.2
+// von 0.58 auf 1.86.
+function thinLayersGroup() {
+  const checks = [];
+  const COVER = (c, h = 0.7, x = {}) => slopeModel({ H: 6, layers: [layer(0, h, 20, 21, c), layer(1, 10, 20, 28, 20)], slope: { angle: 33.69 }, ...x });
+  const F = (m) => computeSlope(m).F;
+  const inZone = (sl) => {
+    const c = sl.circle;
+    const t = c.search.thin;
+    const bottom = sl.geometry.layers.find((l) => l.nr === t.to).yBottom;
+    const low = c.center.x > c.exit.x && c.center.x < c.entry.x ? c.center.y - c.R : c.exit.y;
+    return low >= bottom - 1e-6 && c.entry.x - c.exit.x >= t.minWidth - 1e-9 && rel(c.F, bishopByHand(c.slices)) < 2e-5 && c.slices.every((s) => s.nr >= t.from && s.nr <= t.to);
+  };
+  // Deckschicht 0.7 m, φ 21°: F steigt mit c stetig von F∞ an (Werte: Rechnung vom 21.12.2026, dichte Zufallssuche bestätigt)
+  const cs = [0, 0.001, 0.01, 0.05, 0.2, 0.5, 1, 2];
+  const sls = cs.map((c) => computeSlope(COVER(c)));
+  const Fs = sls.map((s) => s.F);
+  checks.push(check(near(Fs[0], tan(21) / tan(33.69), 1e-12) && sls[0].governs === 'infinite' && Fs[1] < Fs[0] * 1.03 && Fs.every((v, i) => i === 0 || v > Fs[i - 1])
+    && near(Fs[4], 0.829, 2e-3) && near(Fs[6], 1.364, 4e-3),
+  `Deckschicht 0.7 m: F bei c = ${cs.join(' / ')} kN/m²: ${Fs.map((v) => v.toFixed(3)).join(' / ')} – ohne Sprung bei c = 0 (vorher 0.576 → rund 1.7)`));
+  checks.push(check(sls.slice(1).every((s) => s.governs === 'circle' && s.circle.search.thin && s.circle.search.thin.from === 1 && s.circle.search.thin.to === 1 && near(s.circle.search.thin.minWidth, 0.35, 1e-9) && inZone(s)),
+    'Kreis ganz in Schicht 1, mindestens 0.35 m breit, F mit Bishop von Hand'));
+  // bei c = 0 (trocken) bleibt der grosse Kreis stehen: Ein schmaler läge nur als Splitter an der Oberfläche bei F∞
+  checks.push(check(!sls[0].circle.search.thin && sls[0].circle.search.thinTested >= 0 && sls[0].circle.entry.x - sls[0].circle.exit.x >= 3 - 1e-9 && sls[0].circle.F > Fs[0], 'c = 0, trocken: F∞ massgebend, Kreis ab b_min gezeigt'));
+  // mit genug Kohäsion ist wieder der grosse Kreis massgebend, derselbe wie von der Suche ab b_min allein
+  const stiff = computeSlope(COVER(5));
+  checks.push(check(!stiff.circle.search.thin && stiff.F === searchCircle(stiff.geometry).F, `c = 5: Kreis ab b_min, F = ${f4(stiff.F)}`));
+  // N3: 0.5 m Sand an der Krone, c = 0.01 (vorher 2.37)
+  const crest = computeSlope(slopeModel({ H: 6, layers: [layer(0, 0.5, 19, 34, 0.01), layer(1, 10, 20, 28, 20)], slope: { angle: 33.69 } }));
+  checks.push(check(crest.circle.search.thin && inZone(crest) && near(crest.F, 1.065, 3e-3) && crest.verdict.ok === false, `0.5 m Sand an der Krone, c = 0.01: F = ${f4(crest.F)}, Soll 1.065 (vorher 2.373)`));
+  // gleicher Boden in zwei Schichten: dasselbe F und derselbe F∞, auch mit Auflast an der Kante
+  for (const q of [0, 10]) {
+    const whole = computeSlope(COVER(0.5, 0.7, { q }));
+    const cut = computeSlope(slopeModel({ H: 6, q, layers: [layer(0, 0.3, 20, 21, 0.5), layer(1, 0.4, 20, 21, 0.5), layer(2, 10, 20, 28, 20)], slope: { angle: 33.69 } }));
+    checks.push(check(rel(cut.F, whole.F) < 2e-3 && rel(cut.infinite.governing.F, whole.infinite.governing.F) < 1e-9 && cut.circle.search.thin.from === 1 && cut.circle.search.thin.to === 2,
+      `q = ${q}: Deckschicht geteilt 0.3 + 0.4 m: F = ${f4(cut.F)} wie ungeteilt ${f4(whole.F)}, F∞ gleich, Kreis in den Schichten 1 bis 2`));
+  }
+  // dünne Schicht mitten in der Fläche
+  const seam = (c) => computeSlope(slopeModel({ H: 6, layers: [layer(0, 3, 20, 30, 10), layer(1, 0.4, 18, 12, c), layer(2, 10, 20, 30, 15)], slope: { angle: 33.69 } }));
+  const [s0, s1, s2] = [0, 0.01, 1].map(seam);
+  checks.push(check(s0.governs === 'infinite' && s1.circle.search.thin && s1.circle.search.thin.from === 2 && inZone(s1) && s1.F > s0.F && s1.F < s0.F * 1.2 && !s2.circle.search.thin && s2.F > 1.4,
+    `Zwischenschicht 0.4 m: c = 0 / 0.01 / 1: F = ${f4(s0.F)} / ${f4(s1.F)} / ${f4(s2.F)} (vorher 0.319 / 1.345 / 1.426)`));
+  // Hangwasser: Lamellen setzen u mit der lotrechten Wasserhöhe an, der schmale Kreis liegt darum schon bei c = 0 unter F∞ – wie in
+  // einer dicken Schicht aus demselben Boden
+  const wet = (h, c) => computeSlope(slopeModel({ H: 6, gws: 0, layers: h ? [layer(0, h, 20, 30, c), layer(1, 10, 20, 30, 15)] : [layer(0, 10, 20, 30, c)], slope: { angle: 26.57, water: 'parallel' } }));
+  const [w0, w1, thick] = [wet(0.7, 0), wet(0.7, 0.01), wet(0, 0)];
+  checks.push(check(w0.governs === 'circle' && w0.circle.search.thin && w0.F < w0.infinite.governing.F && w0.F < w1.F && rel(w0.F, thick.F) < 0.01,
+    `Hangwasser: dünne Schicht c = 0 F = ${f4(w0.F)} (dicke Schicht ${f4(thick.F)}, F∞ ${f4(w0.infinite.governing.F)}), c = 0.01 F = ${f4(w1.F)}`));
+  // Auflast an der Kante, c = 0: der schmale Kreis unter der Auflast, nicht der Splitter auf der Fläche
+  const load = (c) => F(slopeModel({ H: 5.5, q: 10, layers: [layer(0, 2.3, 18.5, 30.5, c), layer(1, 30, 20, 30, 19)], slope: { angle: 31 } }));
+  checks.push(check(load(0) < 0.913 && load(0.01) >= load(0) && load(0.01) < 0.921, `Auflast an der Kante: c = 0 F = ${f4(load(0))}, c = 0.01 F = ${f4(load(0.01))}`));
+  // SIA 267 mit c = 0 und q = 0 im Kreis: F_d = F/1.2 gilt mit c > 0 nicht; Kreis bleibt in der Schicht, Fd kleiner
+  const sia = computeSlope({ ...COVER(0.5), slope: { ...COVER(0.5).slope, method: 'sia267' } });
+  checks.push(check(sia.circle.search.thin && inZone(sia) && sia.F < F(COVER(0.5)) / 1.2 + 1e-6 && sia.F > F(COVER(0.5)) / 1.5, `SIA 267, c = 0.5: F_d = ${f4(sia.F)}`));
+  // ein Boden: keine schmalen Kreise; freie Fläche und Beispiele unverändert
+  const one = computeSlope(slopeModel({ H: 6, layers: [layer(0, 10, 20, 28, 5)] }));
+  const plainGeo = buildGeometry(COVER(0.2));
+  checks.push(check(one.circle.search.thinTested === undefined && searchThinLayers(one.geometry, one.circle).tested === 0 && searchThinLayers(plainGeo, null).circle === null && THIN.width === 0.5, 'ein Boden bzw. ohne Kreis: keine Zusatzsuche'));
+  const known = { 'boeschung-lehm': 1.5926, 'boeschung-gws-auflast': 1.3990, 'boeschung-hangwasser': 1.8892, 'boeschung-berme': 1.3035, 'boeschung-weiche-schicht': 1.4255 };
+  const ex = Object.entries(known).map(([id, want]) => [id, want, F(sanitizeModel(JSON.parse(JSON.stringify(EXAMPLES.find((e) => e.id === id).model))))]);
+  checks.push(check(ex.every(([, want, got]) => near(got, want, 2e-4)), `Beispiele unverändert: ${ex.map(([id, , got]) => `${id.replace('boeschung-', '')} ${f4(got)}`).join(', ')}`));
+  // Prüfung vom 21.12.2026 (F1): Ein Kreis ab b_min, von der Suche in der Schicht im Rauschen wiedergefunden, ist kein schmaler –
+  // in keinem Beispiel, auch nicht mit SIA 267 (Hangwasser: vorher „ganz in Schicht 1“, F_d 1.49820 statt 1.49822)
+  const exThin = EXAMPLES.filter((e) => e.group === 'slope').flatMap((e) => ['char', 'sia267'].map((method) => {
+    const m = sanitizeModel(JSON.parse(JSON.stringify(e.model)));
+    const r = computeSlope({ ...m, slope: { ...m.slope, method } });
+    return r.circle && r.circle.search.thin ? `${e.id} ${method}` : null;
+  })).filter(Boolean);
+  checks.push(check(exThin.length === 0, `Beispiele (charakteristisch und SIA 267): kein schmaler Kreis${exThin.length ? ' – ' + exThin.join(', ') : ''}`));
+  // (F2) Ist ein schmaler Kreis massgebend, gilt die Warnung zum Rand des Suchbereichs (vom Kreis ab b_min) nicht
+  const edge = computeSlope(slopeModel({ H: 6, layers: [layer(0, 0.5, 19, 20, 0.05), layer(1, 6.5, 20, 35, 30), layer(2, 60, 18, 0, 18)], slope: { angle: 35 } }));
+  checks.push(check(edge.circle.search.thin && edge.circle.search.edge === null && !edge.warnings.some((w) => w.code === 'slSearchEdge') && edge.F < 0.7
+    && edge.circle.entry.x - edge.circle.exit.x < edge.geometry.minWidth,
+  `schmaler Kreis massgebend (F = ${f4(edge.F)}): keine Warnung zum Rand des Suchbereichs, schmaler als b_min`));
+  return { title: 'Böschung: schmale Kreise in dünnen Schichten', checks };
+}
+
 export function testGroups() {
-  return [missedGroup(), referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup(), infiniteVerdictGroup()];
+  return [missedGroup(), referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup(), infiniteVerdictGroup(), thinLayersGroup()];
 }

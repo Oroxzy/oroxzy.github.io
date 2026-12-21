@@ -25,6 +25,11 @@
   }
 }
 
+/* Wurzelzeichen: KaTeX legt es als Kasten (.hide-tail mit <svg>) über alles, was unter der Wurzel steht. Die Regel für
+   .vlist in shared/app.css gibt ihm den Zeiger, und die Formelzeichen darunter (φ, δ, α, β in K_ah und K_ph) zeigten ihre
+   Erklärung beim Überfahren und Antippen nicht. Gleiches Gewicht wie dort, später geladen. */
+.katex .vlist > span > .hide-tail { pointer-events: none; }
+
 /* Übersicht, Schritt zugeklappt: In der Ergebnisspalte steht nur „Name = Ergebnis“ (wie der Knopf verspricht: „Je
    Schritt Titel und Ergebnis“). Die Ergebniszeilen von Grundbauer enthalten die ganze Rechnung
    („E = (e_o + e_u)/2 · h = … = 32.22 kN/m“); zugeklappt würde sie in der schmalen Spalte mitten im Bruch umbrechen.

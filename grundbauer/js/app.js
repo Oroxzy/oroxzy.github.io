@@ -1,6 +1,7 @@
 // Oberfläche von Grundbauer Web: Eingaben links, Ergebnisse rechts. Rechnet bei jeder Eingabe neu.
-// Die Fachmodule (earth-pressure.js, sheet-pile.js, retaining-wall.js, figure.js, solution.js …)
-// werden dynamisch geladen; fehlt eines, zeigt die Seite an seiner Stelle einen Platzhalter.
+// Die Fachmodule (earth-pressure.js, sheet-pile.js, retaining-wall.js, figure.js, solution.js …) werden dynamisch geladen,
+// je Berechnung die ihren (js/mode-modules.js); fehlt eines, zeigt die Seite für die ganze Berechnung Platzhalter und
+// „Erneut versuchen“.
 // Alles, was ohne DOM auskommt (Link, Datei, Verlauf, Moduswechsel, Ergebnis-HTML, Meldungen), ist exportiert und wird
 // in js/tests-ui.js geprüft. Die Seite selbst startet erst ganz unten (init), und nur im Browser.
 //
@@ -14,7 +15,8 @@ import {
 } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
-import './shared-lang.js';
+import { loadSharedEnglish, hasSharedEnglish } from './shared-lang.js';
+import { MODE_MODULES } from './mode-modules.js';
 import { initLangSwitch } from '../shared/i18n.js';
 import { message, fieldPathText } from './messages.js';
 import { verdictTexts, fixedUp } from './verdict.js';
@@ -30,8 +32,6 @@ import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
 import { suggestSlope, suggestFooting, suggestWall, suggestFootingDepth, suggestEmbedment } from './suggest.js';
-import { initPhotoImport, resetImport } from '../shared/photo-import.js';
-import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1063,7 +1063,7 @@ export function statusOf(model, result, available = {}) {
   return { level, html: parts.join(' · ') };
 }
 
-// Meldungen der Böschung, die nur das Verfahren erläutern (keine Warnung zum Ergebnis): Überschlag ohne Kohäsion,
+// Meldungen der Böschung, die nur das Verfahren erläutern (keine Warnung zum Ergebnis): Überschlag mit Kohäsion,
 // flache Kreise ohne Kohäsion. Sie stehen unter der Skizze, färben die Kopfzeile aber nicht.
 // Ebenso der Hinweis „eigener Kreis ungünstiger“: Das Urteil bleibt beim gesuchten Kreis. Und „keine freie Gleitfläche
 // nach Spencer gefunden“: Der Nachweis mit dem Gleitkreis nach Bishop (Kap. 9) ist vollständig und gilt; die freie Fläche ist eine
@@ -1273,8 +1273,12 @@ export function ratioHtml(ratio, withWater = false) {
 }
 
 // Erddruck-Tabellen nach dem Schema EP (docs/web/ARCHITEKTUR.md). colorOf(layerId) → Farbnummer der Schicht
+// Platzhalter einer Karte, solange der Berechnung Module fehlen; liessen sie sich nicht laden, verspricht er nichts
+const notLoadedText = () => L('Nicht geladen – siehe die Meldung bei der Skizze.', 'Not loaded – see the message by the sketch.');
+const pendingNote = (text) => `<p class="gb-empty">${esc(failedNow() ? notLoadedText() : text)}</p>`;
+
 export function earthHtml(ep, { decimals = 2, colorOf = null, available = true } = {}) {
-  if (!available) return `<p class="gb-empty">${esc(L('Die Erddruck-Tabelle erscheint, sobald der Rechenkern bereitsteht.', 'The earth pressure table appears as soon as the calculation core is available.'))}</p>`;
+  if (!available) return pendingNote(L('Die Erddruck-Tabelle erscheint, sobald die Berechnung geladen ist.', 'The earth pressure table appears as soon as the calculation has been loaded.'));
   if (!ep || !ep.ok) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
   const parts = [];
   for (const kind of ['active', 'passive', 'atRest']) {
@@ -1306,7 +1310,7 @@ export function sheetOutdatedHtml(sheet, decimals = 2) {
 }
 
 export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = {}) {
-  if (!available) return `<p class="gb-empty">${esc(L('Die Bemessung der Spundwand erscheint, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The sheet pile design appears as soon as its calculation core is available. The earth pressure above is already calculated.'))}</p>`;
+  if (!available) return pendingNote(L('Die Bemessung der Spundwand erscheint, sobald die Berechnung geladen ist.', 'The sheet pile design appears as soon as the calculation has been loaded.'));
   if (!sheet) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
   const d = decimals;
   const has = (value) => Number.isFinite(value);
@@ -1412,7 +1416,7 @@ export function verdictShown(value, limit, ok, { digits = 2, kind = 'ge', limitD
 // Ergebniskarte der Böschung (Schema: docs/web/schema-boeschung.md): drei Verfahren, massgebend der Gleitkreis; mit dem
 // Umschalter slope.freeSurface dazu die freie Gleitfläche nach Spencer, massgebend die Fläche mit dem kleineren F (sl.governs)
 export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) {
-  if (!available) return `<p class="gb-empty">${esc(L('Die Standsicherheit erscheint, sobald der Rechenkern der Böschung bereitsteht.', 'The stability result appears as soon as the slope calculation core is available.'))}</p>`;
+  if (!available) return pendingNote(L('Die Standsicherheit erscheint, sobald die Berechnung geladen ist.', 'The stability result appears as soon as the calculation has been loaded.'));
   if (!sl) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
   const d = decimals;
   const has = (value) => Number.isFinite(value);
@@ -1443,18 +1447,21 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
   if (dsg) parts.push(slopeDesignSection(dsg, d, section));
   const inf = sl.infinite && sl.infinite.governing;
   if (inf && has(inf.F)) {
-    // Fälle heissen wie im Lösungsweg; „ohne Kohäsion“, wenn die Schicht eine hat (darum oft F < 1 trotz standfester Böschung)
+    // Fälle heissen wie im Lösungsweg; „mit Kohäsion“, wenn die Schicht eine hat (Überschlag, zählt nicht zum Urteil)
     const caseText = inf.case === 'wet' ? L('Strömung parallel zum Hang', 'seepage parallel to the slope') : inf.case === 'm' ? L('Hangwasser mit Flurabstand', 'seepage parallel to the slope, below the surface') : L('trocken', 'dry');
     const infRow = list(sl.infinite.rows).find((row) => row && row.nr === inf.nr);
-    const noC = infRow && infRow.c > 0 ? `, ${L('ohne Kohäsion', 'without cohesion')}` : '';
-    const rows = [kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>∞${di}</sub> (${esc(L('Schicht', 'layer'))} ${inf.nr}, ${esc(caseText)}${esc(noC)})`, fx(inf.F, d), '')];
+    const withC = infRow && infRow.c > 0 ? `, ${L('mit Kohäsion', 'with cohesion')}` : '';
+    const rows = [kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>∞${di}</sub> (${esc(L('Schicht', 'layer'))} ${inf.nr}, ${esc(caseText)}${esc(withC)})`, fx(inf.F, d), '')];
     // Schicht ohne Kohäsion (inf.counts): F∞ zählt zum Urteil, ist er massgebend, steht die Leiste hier (Entscheid vom
     // 21.12.2026, Frage 9); sonst bleibt er ein Überschlag
     if (inf.counts) {
       const infGoverns = sl.governs === 'infinite';
       parts.push(section(infGoverns ? L('Unendlich lange Böschung (massgebend)', 'Infinite slope, governing') : L('Unendlich lange Böschung', 'Infinite slope'), rows,
         (infGoverns ? slopeVerdictHtml(sl, dsg) : '') + `<p class="gb-muted">${esc(L('Schicht ohne Kohäsion: F∞ zählt zum Urteil.', 'Layer without cohesion: F∞ counts in the verdict.'))}</p>`));
-    } else parts.push(section(L('Unendlich lange Böschung (Überschlag)', 'Infinite slope (estimate)'), rows));
+    } else {
+      parts.push(section(L('Unendlich lange Böschung (Überschlag)', 'Infinite slope (estimate)'), rows,
+        `<p class="gb-muted">${esc(L('Schicht mit Kohäsion: F∞ ist nur ein Überschlag und zählt nicht zum Urteil.', 'Layer with cohesion: F∞ is only an estimate and does not count in the verdict.'))}</p>`));
+    }
   }
   const w = sl.wedge;
   if (w && has(w.F)) {
@@ -1480,13 +1487,21 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
     // ausser F∞ einer Schicht ohne Kohäsion ist massgebend ('infinite': Leiste oben bei der unendlich langen Böschung)
     const circleGoverns = sl.governs !== 'free' && sl.governs !== 'infinite';
     parts.push(section(circleGoverns ? L('Gleitkreis nach Bishop (massgebend)', 'Slip circle (Bishop), governing') : L('Gleitkreis nach Bishop', 'Slip circle (Bishop)'), rows,
-      circleGoverns ? slopeVerdictHtml(sl, dsg) : ''));
+      (circleGoverns ? slopeVerdictHtml(sl, dsg) : '') + slopeThinNote(c)));
   }
   if ('free' in sl) parts.push(slopeFreeSection(sl, { decimals: d, design: !!dsg }, section));
   if (sl.ownCircle) parts.push(slopeOwnSection(sl.ownCircle, { decimals: d, design: !!dsg, Fmin: has(sl.F) ? sl.F : c && has(c.F) ? c.F : null, governs: sl.ownCircle.compare && sl.ownCircle.compare.governs, layer: inf ? inf.nr : null }, section));
   // nicht erfüllt: Lösungsvorschläge (suggest = undefined: ohne Abschnitt, z. B. in Tests der Karte)
   if (suggest !== undefined) parts.push(slopeSuggestHtml(sl, suggest));
   return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
+}
+
+// Gesuchter Kreis ganz in einer dünnen Schicht (circle.search.thin, N1/N3 vom 21.12.2026): Satz unter der Tabelle des Kreises
+function slopeThinNote(c) {
+  const t = c && c.search && c.search.thin;
+  if (!t) return '';
+  const one = t.from === t.to;
+  return `<p class="gb-muted" data-note="slThinCircle">${esc(L(`Der Kreis liegt ganz in ${one ? `Schicht ${t.from}` : `den Schichten ${t.from} bis ${t.to}`}.`, `The circle lies entirely in ${one ? `layer ${t.from}` : `layers ${t.from} to ${t.to}`}.`))}</p>`;
 }
 
 // ---------- Lösungsvorschläge (suggest.js, Wunsch vom 10.12.2026)
@@ -1546,8 +1561,8 @@ export function slopeSuggestHtml(sl, run) {
   }
   if (!out.length) out.push(`<p class="gb-muted">${esc(L('Kein Vorschlag gefunden.', 'No suggestion found.'))}</p>`);
   out.push(`<p class="gb-muted">${esc(L(
-    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: ' + (sl && sl.governs === 'infinite' ? 'die Schicht ohne Kohäsion abdecken, verbessern oder sichern (eine Berme ändert F∞ nicht)' : 'Berme, Boden verbessern oder die Böschung sichern') + '.',
-    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: ' + (sl && sl.governs === 'infinite' ? 'cover, improve or secure the layer without cohesion (a berm does not change F∞)' : 'a berm, improving the soil or securing the slope') + '.'))}</p>`);
+    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: ' + (sl && sl.governs === 'infinite' ? 'die Schicht ohne Kohäsion abdecken, verbessern oder sichern (eine Berme ändert F∞ nicht)' : sl && sl.governs === 'circle' && sl.circle.search && sl.circle.search.thin ? (sl.circle.search.thin.from === sl.circle.search.thin.to ? 'die dünne Schicht' : 'die dünnen Schichten') + ' abdecken, verbessern oder sichern' : 'Berme, Boden verbessern oder die Böschung sichern') + '.',
+    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: ' + (sl && sl.governs === 'infinite' ? 'cover, improve or secure the layer without cohesion (a berm does not change F∞)' : sl && sl.governs === 'circle' && sl.circle.search && sl.circle.search.thin ? 'cover, improve or secure the thin ' + (sl.circle.search.thin.from === sl.circle.search.thin.to ? 'layer' : 'layers') : 'a berm, improving the soil or securing the slope') + '.'))}</p>`);
   return wrap(out.join(''));
 }
 
@@ -1925,7 +1940,7 @@ function slopeDesignSection(dsg, d, section) {
 // drei Gliedern, Nachweis mit Höchstlast, Setzung. Zweiachsige Ausmitte ausserhalb des inneren Kerns: keine grösste
 // Eckpressung (nicht gerechnet), auch keine Werte je Richtung, die wie ein Maximum aussähen.
 export function footingHtml(ft, { decimals = 2, available = true, suggest = null } = {}) {
-  if (!available) return `<p class="gb-empty">${esc(L('Tragfähigkeit und Setzung erscheinen, sobald der Rechenkern des Fundaments bereitsteht.', 'Bearing capacity and settlement appear as soon as the footing calculation core is available.'))}</p>`;
+  if (!available) return pendingNote(L('Tragfähigkeit und Setzung erscheinen, sobald die Berechnung geladen ist.', 'Bearing capacity and settlement appear as soon as the calculation has been loaded.'));
   if (!ft) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
   const d = decimals;
   const has = (value) => Number.isFinite(value);
@@ -2051,7 +2066,7 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
 }
 
 export function wallHtml(wall, { decimals = 2, available = true } = {}) {
-  if (!available) return `<p class="gb-empty">${esc(L('Die Nachweise der Stützmauer erscheinen, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The retaining wall checks appear as soon as their calculation core is available. The earth pressure above is already calculated.'))}</p>`;
+  if (!available) return pendingNote(L('Die Nachweise der Stützmauer erscheinen, sobald die Berechnung geladen ist.', 'The retaining wall checks appear as soon as the calculation has been loaded.'));
   if (!wall) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
   const d = decimals;
   const has = (value) => Number.isFinite(value);
@@ -2917,7 +2932,11 @@ function setHtml(element, html) {
 
 // Kurze Meldung unten in der Mitte: toast(text, ms) aus shared/flash.js, gleich in allen Apps
 
-// ---------- Module der anderen Beteiligten (fehlen sie, läuft die Seite mit Platzhaltern)
+// ---------- Module der Berechnungen
+// Der Start lädt nur die Module der offenen Berechnung (js/mode-modules.js). Fehlen einer Berechnung Module (Wechsel,
+// Beispiel, Link, Datei, ↶), holt needModules() sie und rechnet dann neu; bis dahin steht „wird geladen …“ da. Nach dem
+// Start kommen die übrigen in Ruhe nach (loadRest): Ein Wechsel wartet dann nicht mehr aufs Netz, und ein lange offener
+// Tab ohne Offline-Speicher holt nach einem Update keine Module der neuen Version zu den alten dazu.
 
 async function tryImport(path) {
   try {
@@ -2929,24 +2948,151 @@ async function tryImport(path) {
   }
 }
 
-async function loadModules() {
-  const [earth, sheet, wall, figure, solution, slope, slopeFigure, slopeSolution, footing, footingFigure, footingSolution] = await Promise.all([
-    tryImport('./earth-pressure.js'), tryImport('./sheet-pile.js'), tryImport('./retaining-wall.js'),
-    tryImport('./figure.js'), tryImport('./solution.js'),
-    tryImport('./slope.js'), tryImport('./slope-figure.js'), tryImport('./solution-slope.js'),
-    tryImport('./footing.js'), tryImport('./footing-figure.js'), tryImport('./solution-footing.js'),
-  ]);
-  mods.earth = earth && typeof earth.computeEarthPressure === 'function' ? earth : null;
-  mods.sheet = sheet && typeof sheet.computeSheetPile === 'function' ? sheet : null;
-  mods.wall = wall && typeof wall.computeWall === 'function' ? wall : null;
-  mods.figure = figure && typeof figure.drawFigure === 'function' ? figure : null;
-  mods.solution = solution && typeof solution.renderSolution === 'function' ? solution : null;
-  mods.slope = slope && typeof slope.computeSlope === 'function' ? slope : null;
-  mods.slopeFigure = slopeFigure && typeof slopeFigure.drawSlopeFigure === 'function' ? slopeFigure : null;
-  mods.slopeSolution = slopeSolution && typeof slopeSolution.slopeSolution === 'function' ? slopeSolution : null;
-  mods.footing = footing && typeof footing.computeFooting === 'function' ? footing : null;
-  mods.footingFigure = footingFigure && typeof footingFigure.drawFootingFigure === 'function' ? footingFigure : null;
-  mods.footingSolution = footingSolution && typeof footingSolution.footingSolution === 'function' ? footingSolution : null;
+// Module, die app.js selbst aufruft: Platz in mods und die Funktion, die es haben muss. Die übrigen aus MODE_MODULES
+// (Meldungen, Skizzen, Lösungswege von Spundwand und Stützmauer) melden sich beim Laden selbst an.
+export const MODULE_PARTS = {
+  './earth-pressure.js': ['earth', 'computeEarthPressure'],
+  './sheet-pile.js': ['sheet', 'computeSheetPile'],
+  './retaining-wall.js': ['wall', 'computeWall'],
+  './figure.js': ['figure', 'drawFigure'],
+  './solution.js': ['solution', 'renderSolution'],
+  './slope.js': ['slope', 'computeSlope'],
+  './slope-figure.js': ['slopeFigure', 'drawSlopeFigure'],
+  './solution-slope.js': ['slopeSolution', 'slopeSolution'],
+  './footing.js': ['footing', 'computeFooting'],
+  './footing-figure.js': ['footingFigure', 'drawFootingFigure'],
+  './solution-footing.js': ['footingSolution', 'footingSolution'],
+};
+const loadedModules = new Set(); // Pfade aus MODE_MODULES
+const loadingModes = new Map(); // Berechnung → Ladevorgang (je Berechnung höchstens einer)
+const failedModes = new Set(); // Berechnungen, deren Module sich beim letzten Versuch nicht laden liessen
+let askedMode = ''; // Berechnung beim letzten needModules(): Ein Wechsel versucht es nach einem Fehlschlag nochmals
+let drawnAs = ''; // so hat update() die offene Berechnung zuletzt gezeigt: ready | loading | failed
+
+const modeReady = (mode) => (MODE_MODULES[mode] || []).every((path) => loadedModules.has(path));
+const failedNow = () => !!(state.model && failedModes.has(state.model.mode));
+const moduleState = (mode) => (modeReady(mode) ? 'ready' : failedModes.has(mode) ? 'failed' : 'loading');
+
+// Fehlende Module einer Berechnung holen; true, wenn danach alle da sind. Eingetragen wird erst, wenn alle Antworten da
+// sind: Dazwischen rechnet die Seite nicht mit einem halben Satz. Wer auch immer lädt (Wechsel, Hintergrund, Drucken):
+// Ändert sich dabei, was die offene Berechnung zeigen kann, zeichnet die Seite sie neu (refreshModules).
+function loadMode(mode) {
+  if (loadingModes.has(mode)) return loadingModes.get(mode);
+  const paths = (MODE_MODULES[mode] || []).filter((path) => !loadedModules.has(path));
+  const job = Promise.all(paths.map(tryImport)).then((found) => {
+    paths.forEach((path, i) => {
+      const [part, fn] = MODULE_PARTS[path] || [];
+      if (!found[i] || (part && typeof found[i][fn] !== 'function')) return;
+      if (part) mods[part] = found[i];
+      loadedModules.add(path);
+    });
+    loadingModes.delete(mode);
+    const ok = modeReady(mode);
+    if (ok) failedModes.delete(mode);
+    else failedModes.add(mode);
+    refreshModules();
+    return ok;
+  });
+  loadingModes.set(mode, job);
+  return job;
+}
+
+// Offene Berechnung neu zeichnen, wenn sie jetzt anders dasteht als beim letzten update() (dasselbe Modell: kein neuer
+// Schritt im Verlauf)
+function refreshModules() {
+  if (!state.model || !drawnAs || moduleState(state.model.mode) === drawnAs) return;
+  $('figure').__html = null;
+  update();
+}
+
+// Hat die offene Berechnung alle Module? Sonst laden; bis dahin „wird geladen …“. update() fragt bei jeder Eingabe:
+// Nach einem Fehlschlag kommt der nächste Versuch erst auf Wunsch (retry: Knopf „Erneut versuchen“, Netz wieder da),
+// beim nächsten Wechsel in diese Berechnung oder mit dem Nachladen im Hintergrund (loadRest).
+function needModules({ retry = false } = {}) {
+  const mode = state.model.mode;
+  if (mode !== askedMode) {
+    askedMode = mode;
+    retry = true;
+  }
+  if (modeReady(mode)) return true;
+  if (failedModes.has(mode) && !retry) return false;
+  failedModes.delete(mode);
+  loadMode(mode).then(() => afterStart());
+  return false;
+}
+
+// Nächster Versuch auf Wunsch (Knopf „Erneut versuchen“, Netz wieder da). Die Seite zeigt ab jetzt „wird geladen“:
+// drawnAs mitführen, sonst sähe refreshModules nach einem zweiten Fehlschlag keine Änderung (failed = failed), und der
+// Kopf bliebe ohne Fehlerkasten und Knopf auf „wird geladen …“ stehen (Prüfer A38R, 21.12.2026).
+const keyboardFocus = (el) => { try { return el.matches(':focus-visible'); } catch { return true; } };
+function retryModules() {
+  if (needModules({ retry: true })) {
+    update();
+    return;
+  }
+  drawnAs = moduleState(state.model.mode);
+  renderResultHead();
+}
+
+// Drucken und „Bild speichern“ erst mit der ganzen Berechnung (sonst käme die vorläufige Skizze aufs Papier). Bis dahin
+// ein Hinweis; weitere Klicks ersetzen den Auftrag. Liess sie sich nicht laden, gibt es nichts zu drucken.
+let pendingAction = null;
+function whenReady(fn, waitText) {
+  const mode = state.model.mode;
+  if (modeReady(mode)) {
+    pendingAction = null;
+    fn();
+    return;
+  }
+  const first = !pendingAction;
+  pendingAction = { fn, mode };
+  if (!first) return;
+  toast(waitText, 4000);
+  const run = () => loadMode(pendingAction.mode).then((ok) => {
+    const job = pendingAction;
+    if (!job) return;
+    if (job.mode !== state.model.mode) {
+      pendingAction = null; // inzwischen eine andere Berechnung: nichts davon drucken
+    } else if (modeReady(job.mode)) {
+      pendingAction = null;
+      if (solutionDirty) renderSolution(); // der Lösungsweg kommt sonst erst nach SOLUTION_DELAY
+      job.fn();
+    } else if (!ok) {
+      pendingAction = null;
+      toast(L('Diese Berechnung liess sich nicht laden – bitte die Internetverbindung prüfen.', 'This calculation could not be loaded – please check the internet connection.'), 5000);
+    } else run();
+  });
+  run();
+}
+
+// Einmal, sobald die erste Berechnung samt Lösungsweg und Formelschriften steht: die übrigen Module holen
+let startDone = false;
+function afterStart() {
+  if (startDone) return;
+  startDone = true;
+  setTimeout(() => {
+    void document.body.offsetHeight; // Anordnung rechnen: Erst damit beginnt der Browser, die Formelschriften zu holen
+    const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    fonts.then(loadRest);
+  }, SOLUTION_DELAY + 120);
+}
+
+// Eines nach dem anderen und nur, wenn die Seite gerade nichts zu tun hat. Scheitert etwas, kommt ein neuer Durchgang,
+// sobald das Netz wieder da ist (geladene Teile überspringt er).
+let restRetry = false;
+function loadRest() {
+  const idle = typeof window.requestIdleCallback === 'function' ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 }) : (fn) => setTimeout(fn, 200);
+  const jobs = [loadPhotoImport, ...MODES.map((mode) => () => loadMode(mode)), loadSharedEnglish];
+  let failed = false;
+  const next = () => {
+    const job = jobs.shift();
+    if (job) job().then((ok) => { if (ok === false) failed = true; idle(next); }, () => { failed = true; idle(next); });
+    else if (failed && !restRetry) {
+      restRetry = true;
+      window.addEventListener('online', () => { restRetry = false; loadRest(); }, { once: true });
+    }
+  };
+  idle(next);
 }
 
 // ---------- Laden und Speichern
@@ -2961,11 +3107,14 @@ const toastedTabs = new Set();
 const otherTabText = () => L('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.',
   'Changed in another tab. This tab keeps its state; the other one is under “Recent”.');
 
+let inputKept = false; // Stand in sessionStorage oder localStorage: übersteht das Neuladen
 function storeModel() {
   const fileNotes = fileNoteItems();
+  inputKept = false;
   const raw = snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched, modeRestore: state.modeRestore, tab: TAB_ID, ...(fileNotes.length ? { fileNotes } : {}) });
   try {
     sessionStorage.setItem(STORAGE_KEY, raw);
+    inputKept = true;
   } catch {
     // ohne Speicher je Tab weiter
   }
@@ -2974,6 +3123,7 @@ function storeModel() {
     if (current && current !== lastWritten && current !== raw) rememberForeign(current);
     localStorage.setItem(STORAGE_KEY, raw);
     lastWritten = raw;
+    inputKept = true;
   } catch {
     // privater Modus oder voller Speicher: ohne Zwischenspeicher weiter
   }
@@ -3738,10 +3888,10 @@ function renderCoefTable() {
   const table = sheetTableCoef(m);
   const anchored = Boolean(m.sheetPile.anchored);
   const fits = sheetSoilFits(m);
-  const sig = !fits ? 'none' : table ? `table|${anchored}|${table.alpha}|${table.beta}|${table.deltaPerMille}` : `input|${anchored}`;
+  const sig = !mods.sheet ? 'wait' : !fits ? 'none' : table ? `table|${anchored}|${table.alpha}|${table.beta}|${table.deltaPerMille}` : `input|${anchored}`;
   if (sig === coefTableSig) return;
   coefTableSig = sig;
-  if (!fits) {
+  if (!mods.sheet || !fits) {
     $('coefTable').innerHTML = '';
     return;
   }
@@ -3764,6 +3914,12 @@ function renderCoefNotice() {
   const m = state.model;
   if (m.mode !== 'sheetPile') return;
   renderCoefTable();
+  // Rechenkern noch unterwegs: Ob φ in der Tabelle steht, ist noch offen – nicht „keine Zeile der Tabelle“ behaupten
+  if (!mods.sheet) {
+    setHtml($('coefFor'), esc(failedNow() ? notLoadedText() : L('Die Beiwerte erscheinen, sobald die Berechnung geladen ist.', 'The coefficients appear as soon as the calculation has been loaded.')));
+    setHtml($('coefNotice'), '');
+    return;
+  }
   const key = situationKey(m, mods.sheet);
   const c = mods.sheet && typeof mods.sheet.sheetPileCase === 'function'
     ? mods.sheet.sheetPileCase(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws)
@@ -4020,12 +4176,17 @@ function scheduleUpdate() {
 }
 
 const colorOf = (id) => layerColorIndex(state.model, id);
-const available = () => ({ earth: !!mods.earth, sheet: !!mods.sheet, wall: !!mods.wall, slope: !!mods.slope, footing: !!mods.footing });
+// Fehlen der offenen Berechnung noch Module (needModules), rechnet und zeigt die Seite nichts Halbes: Mit dem Erddruck
+// allein stünden bei der Stützmauer Zahlen da, die nicht zu ihrer Geometrie gehören (T folgt dort aus der Mauer)
+const readyMods = () => (modeReady(state.model.mode) ? mods : {});
+const available = () => { const m = readyMods(); return { earth: !!m.earth, sheet: !!m.sheet, wall: !!m.wall, slope: !!m.slope, footing: !!m.footing }; };
 
 function update() {
   cancelAnimationFrame(pending);
   const model = state.model;
-  state.last = compute(model, mods);
+  needModules();
+  drawnAs = moduleState(model.mode);
+  state.last = compute(model, readyMods());
   // Karten je Modus
   const ownCard = model.mode === 'slope' || model.mode === 'footing'; // ohne Erddruck
   for (const [id, show] of [['epCard', !ownCard], ['sheetCard', model.mode === 'sheetPile'], ['wallCard', model.mode === 'wall'], ['slopeCard', model.mode === 'slope'], ['footingCard', model.mode === 'footing']]) {
@@ -4121,12 +4282,23 @@ function announceResult(text) {
 
 const plainText = (html) => String(html).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
+// Kopfzeile, solange der Berechnung Module fehlen (needModules)
+const moduleStatus = () => (failedNow()
+  ? { level: 'bad', html: esc(L('Diese Berechnung liess sich nicht laden.', 'This calculation could not be loaded.')) }
+  : { level: 'hint', html: esc(L('Die Berechnung wird geladen …', 'Loading the calculation …')) });
+const moduleErrorHtml = () => (!failedNow() ? ''
+  : `<div class="sol-error">${esc(inputKept
+    ? L('Bitte die Internetverbindung prüfen. Hilft „Erneut versuchen“ nicht, die Seite neu laden – die Eingaben bleiben erhalten.', 'Please check the internet connection. If “Try again” does not help, reload the page – your input is kept.')
+    : L('Bitte die Internetverbindung prüfen.', 'Please check the internet connection.'))}<br><button type="button" class="small" data-action="modules-retry">${esc(L('Erneut versuchen', 'Try again'))}</button></div>`);
+// Tastaturfokus auf „Erneut versuchen“: Scheitert auch der nächste Versuch, steht er wieder auf dem neuen Knopf
+let retryFocus = false;
+
 function renderResultHead() {
   const model = state.model;
   const example = intactExample(model, state.exampleId);
   const title = (model.title || '').trim();
   const sub = [modeName(model.mode), example ? L('Beispiel', 'Example') : '', countsText(model)].filter(Boolean).join(' · ');
-  let st = statusOf(model, state.last, available());
+  let st = modeReady(model.mode) ? statusOf(model, state.last, available()) : moduleStatus();
   // auch „nicht erfüllt“ verrät das Ergebnis (F = 1.40 < F_erf): verdeckt, sobald gerechnet ist; Eingabefehler bleiben
   // (ohne Ergebnis gibt es nichts zu verdecken, z. B. Wandbreite oben grösser als unten)
   const checking = isCovered() && !(state.last && state.last.blocked) && st.level !== 'hint';
@@ -4143,7 +4315,14 @@ function renderResultHead() {
   if ($('exampleSelect').value !== exampleValue) $('exampleSelect').value = exampleValue;
   const { errors, warnings, hints = [] } = covered ? { errors: [], warnings: [] } : resultMessages(state.last, { decimals: model.view.decimals });
   if (checking) warnings.length = 0; // Hinweise könnten den Erddruck verraten
-  setHtml($('summary'), errors.map((text) => `<div class="sol-error">${escSub(text)}</div>`).join(''));
+  setHtml($('summary'), moduleErrorHtml() + errors.map((text) => `<div class="sol-error">${escSub(text)}</div>`).join(''));
+  if (retryFocus && !loadingModes.has(model.mode)) {
+    retryFocus = false;
+    const again = $('summary').querySelector('[data-action="modules-retry"]');
+    // nur, wenn der Fokus mit dem alten Knopf verschwunden ist: Wer inzwischen in einem Feld ist, bleibt dort (A39R)
+    const active = document.activeElement;
+    if (again && (!active || active === document.body)) again.focus();
+  }
   warnings.unshift(...fileNotes);
   // reine Methodenhinweise der Böschung (hints) grau ohne Kasten nach den gelben Warnungen (Vorschlag 2, 21.12.2026)
   const shown = [...warnings.filter((text) => !hints.includes(text)), ...warnings.filter((text) => hints.includes(text))];
@@ -4292,6 +4471,7 @@ function drawFigureSvg(width, room, heightLimit) {
   const model = state.model;
   const last = state.last || {};
   let svg = '';
+  if (!modeReady(model.mode)) return svg;
   // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
   const view = { width, height: room || undefined, heightLimit, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
   if (model.mode === 'slope') {
@@ -4680,6 +4860,12 @@ function renderSolution() {
   // Urteile ✓/✗ und baut die Leiste der Abschnitte (js/solution-ui.js)
   const before = beforeRender(box);
   const finish = (withFlash = false) => afterRender(box, before, { nav: $('solParts'), mode: state.model.mode, flash: withFlash });
+  if (!modeReady(state.model.mode)) {
+    solutionSignature = '';
+    setHtml(box, `<p class="sol-blocked">${esc(failedNow() ? notLoadedText() : L('Der Lösungsweg erscheint, sobald die Berechnung geladen ist.', 'The worked solution appears as soon as the calculation has been loaded.'))}</p>`);
+    finish();
+    return;
+  }
   if (!mods.solution) {
     solutionSignature = '';
     setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg mit allen Zwischenschritten folgt. Die Ergebnisse stehen schon in den Tabellen oben.', 'The worked solution with all intermediate steps will follow. The results are already shown in the tables above.'))}</p>`);
@@ -4994,6 +5180,11 @@ function handleAction(action, button) {
     adoptSheetDepth();
   } else if (action === 'slope-suggest') {
     runSlopeSuggest();
+  } else if (action === 'modules-retry') {
+    // nur mit der Tastatur ausgelöst: Ein Mausklick fokussiert den Knopf in Chrome auch, die Seite soll dann aber nicht
+    // zum neuen Knopf rollen (A39R)
+    retryFocus = document.activeElement === button && keyboardFocus(button);
+    retryModules();
   } else if (action === 'suggest-apply') {
     applySuggestion(button.dataset.kind);
   }
@@ -5413,6 +5604,56 @@ function photoBase(mode) {
   return base;
 }
 
+// Dialog und Übertragung braucht der Start nicht: Sie kommen in Ruhe danach (loadRest) oder beim ersten Klick auf
+// „Aus Foto“. Ab dann öffnet der Dialog selbst (Klick, Bild aus der Zwischenablage).
+let photoImport = null; // shared/photo-import.js, sobald es bereit ist
+let photoLoading = null;
+let photoTaskModel = null;
+function loadPhotoImport() {
+  if (!photoLoading) {
+    photoLoading = Promise.all([import('../shared/photo-import.js'), import('./photo-task.js')]).then(([dialog, task]) => {
+      photoTaskModel = task.photoTaskModel;
+      // Foto an den Foto-Worker (Repo StatiCulator, worker/), Antwort über js/photo-task.js ins Modell
+      dialog.initPhotoImport({ app: task.PHOTO_APP, isTask: task.isPhotoTask, apply: applyPhotoTask });
+      photoImport = dialog;
+    });
+    photoLoading.catch(() => { photoLoading = null; });
+  }
+  return photoLoading;
+}
+
+function initPhotoButton() {
+  const button = $('photoButton');
+  button.hidden = false;
+  button.addEventListener('click', () => {
+    if (photoImport) return;
+    loadPhotoImport().then(() => button.click(), () => toast(photoFailText(), 5000));
+  });
+  // Bild aus der Zwischenablage (Strg+V), bevor „Aus Foto“ da ist: laden und dasselbe Bild an den Dialog geben
+  // (shared/photo-import.js hört danach selbst auf paste; Regeln wie dort: nicht beim Tippen in einem Feld)
+  document.addEventListener('paste', (event) => {
+    if (photoImport || button.hidden || !event.clipboardData) return;
+    const files = [...(event.clipboardData.items || [])].filter((item) => item.kind === 'file' && /^image\//.test(item.type)).map((item) => item.getAsFile()).filter(Boolean);
+    if (!files.length || (event.target.closest && event.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    event.preventDefault();
+    loadPhotoImport().then(() => {
+      try {
+        const data = new DataTransfer();
+        files.forEach((file) => data.items.add(file));
+        document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
+      } catch {
+        button.click(); // ohne DataTransfer: wenigstens den Dialog öffnen
+      }
+    }, () => toast(photoFailText(), 5000));
+  });
+}
+const photoFailText = () => L('„Aus Foto“ liess sich nicht laden – bitte die Internetverbindung prüfen oder die Seite neu laden.', '“From photo” could not be loaded – please check the internet connection or reload the page.');
+
+// Hinweis und Originalfoto eines Imports ausblenden (ohne geladenen Dialog gab es keinen Import)
+function resetImport() {
+  if (photoImport) photoImport.resetImport();
+}
+
 // Vom Foto-Worker erkannte Aufgabe übernehmen (wirft, wenn es keine Grundbau-Aufgabe ist). Gibt zurück, was Grundbauer
 // nicht darstellen kann oder ergänzt hat: der Hinweis nennt es eigens. Die bisherige Aufgabe kommt unter „Zuletzt“.
 function applyPhotoTask(task) {
@@ -5743,6 +5984,17 @@ function localizeExampleTitle() {
   if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
 }
 
+// Englisch braucht das Wörterbuch der gemeinsamen Bausteine (js/shared-lang.js); meist ist es schon da (loadRest). Sonst
+// wechselt die Seite sofort (ihre eigenen Texte sind zweisprachig dabei), und die gemeinsamen Bausteine folgen, sobald
+// es da ist – so geht auch ein schneller Wechsel zurück nicht verloren.
+function switchLanguage(code) {
+  setLanguage(code, { store: false });
+  if (code === 'en' && !hasSharedEnglish()) englishLater();
+}
+function englishLater() {
+  loadSharedEnglish().then((ok) => { if (ok && lang() === 'en') applyLocalization(); });
+}
+
 function applyLocalization() {
   document.title = T('pageTitle');
   document.documentElement.setAttribute('lang', lang());
@@ -5774,6 +6026,7 @@ function init() {
   state.fileNotes = initial.fileNotes || null;
   localizeExampleTitle();
   syncWallLinks(true);
+  needModules(); // gleich anstossen, die Seite baut sich unterdessen auf
 
   // Sprache: Die Wahl gilt schon (i18n.js, shared chooseLang); DE | EN wechselt ohne Neuladen und baut alles neu
   onLanguageChange(() => applyLocalization());
@@ -5798,10 +6051,9 @@ function init() {
   initJumpBar();
   // DE | EN: shared speichert die Wahl (baustatik-web-lang), Grundbauer setzt die Texte selbst neu – die Arbeit samt
   // Rückgängig bleibt
-  initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
+  initLangSwitch($('langControl'), { onChange: switchLanguage });
   initThemeButton();
-  // „Aus Foto“: Foto an den Foto-Worker (Repo StatiCulator, worker/), Antwort über js/photo-task.js ins Modell
-  initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
+  initPhotoButton();
 
   applyTexts(document, UI_TEXTS);
   document.title = T('pageTitle');
@@ -5811,11 +6063,10 @@ function init() {
   renderInputs();
   update();
   if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
-  // Module der anderen Beteiligten nachladen und neu rechnen
-  loadModules().then(() => {
-    $('figure').__html = null;
-    // dasselbe Modell: kein neuer Schritt im Verlauf
-    update();
+  // Netz wieder da: fehlende Module nochmals holen
+  window.addEventListener('online', () => {
+    if (!failedNow()) return;
+    retryModules();
   });
 
   const inputs = $('inputs');
@@ -5874,7 +6125,7 @@ function init() {
     if (button) handleAction(button.dataset.action, button);
   });
   // Knöpfe in den Ergebniskarten: Spundwand (Einbindetiefe übernehmen), Böschung und Fundament (Lösungsvorschläge)
-  for (const id of ['sheetCard', 'slopeCard', 'footingCard', 'suggestBar']) {
+  for (const id of ['summary', 'sheetCard', 'slopeCard', 'footingCard', 'suggestBar']) {
     $(id).addEventListener('click', (event) => {
       const button = event.target.closest('button[data-action]');
       if (button) handleAction(button.dataset.action, button);
@@ -5936,7 +6187,7 @@ function init() {
     const button = event.target.closest('[data-export]');
     if (!button) return;
     $('exportMenu').open = false;
-    saveImage(button.dataset.export);
+    whenReady(() => saveImage(button.dataset.export), L('Das Bild wird gespeichert, sobald die Berechnung geladen ist.', 'The image will be saved as soon as the calculation has been loaded.'));
   });
   // Menü „Stil“: Radioknöpfe. Die Wahl gilt sofort (auch mit den Pfeiltasten, das Menü bleibt dann offen); ein Klick
   // mit der Maus oder Enter schliesst es.
@@ -5994,7 +6245,7 @@ function init() {
     openFile(event.target.files[0]);
     event.target.value = '';
   });
-  $('printButton').addEventListener('click', () => window.print());
+  $('printButton').addEventListener('click', () => whenReady(() => window.print(), L('Wird gedruckt, sobald die Berechnung geladen ist.', 'Printing as soon as the calculation has been loaded.')));
   renderRecent();
   // relative Zeiten („vor 5 min“) beim Hinzeigen bzw. Fokus auffrischen
   $('recentSelect').addEventListener('focus', renderRecent);
@@ -6134,7 +6385,25 @@ function init() {
 
 // Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-  const start = () => { if (document.getElementById('inputs') && document.getElementById('figure')) init(); };
+  const start = () => {
+    if (!document.getElementById('inputs') || !document.getElementById('figure')) return;
+    // Englisch: erst mit dem Wörterbuch der gemeinsamen Bausteine (js/shared-lang.js); hängt es, nach 3 s ohne (es folgt)
+    if (lang() === 'en' && !hasSharedEnglish()) {
+      let started = false;
+      const go = () => {
+        if (started) return;
+        started = true;
+        init();
+      };
+      setTimeout(() => {
+        if (!started) {
+          go();
+          englishLater();
+        }
+      }, 3000);
+      loadSharedEnglish().then(go);
+    } else init();
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 }

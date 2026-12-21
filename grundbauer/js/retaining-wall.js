@@ -33,6 +33,7 @@
 // seinem Vorzeichen (ΣM_p ohne max(0, …), Teil unter der Kippachse kippt).
 
 import { activeLayers, jsPermille, LIMITS, GAMMA_W, ME_ASK } from './model.js';
+import './messages-wall.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
 
 // ---------- Feste Werte der Desktop-App ----------
 export const WALL_GAMMA_CONCRETE = 25; // Beton [kN/m³] (StuetzwandBerechnung :1071-1074)

@@ -31,10 +31,9 @@
 import { L } from './i18n.js';
 import { fixed, length } from '../shared/format.js';
 import { step, eq, res, note, given, why, underlined, unit, relation, checkMark, tex } from '../shared/steps.js';
-import { sheetSolution, sk, hold, sigDecimals, stepText, midText } from './solution-sheet.js';
-export { sigDecimals, stepText, midText }; // Zahlenformen der Zwischenwerte: solution-sheet.js (auch für die Spundwand)
+import { sk, hold, sigDecimals, stepText, midText, AREA_SOLUTIONS } from './solution-base.js';
+export { sigDecimals, stepText, midText }; // Zahlenformen der Zwischenwerte: solution-base.js (auch für die Spundwand)
 import { partHead } from './solution-parts.js';
-import { wallSolution } from './solution-wall.js';
 import { verdictTexts } from './verdict.js';
 import { sketchOptions, withSketch } from './solution-sketch.js';
 import { withTerms, termsFor } from './terms.js';
@@ -96,7 +95,7 @@ const U = {
 
 // „lhs = Schritt = Schritt … (=|≈) Wert“. calc: letzte Rechnung mit den gezeigten Zahlen; final: Wert doppelt
 // unterstrichen. Ohne Schritte: „lhs = Wert“.
-// Jede kurze Stufe ist ein untrennbares Stück (hold(), solution-sheet.js): am Handy bricht die Zeile vor „=“ um,
+// Jede kurze Stufe ist ein untrennbares Stück (hold(), solution-base.js): am Handy bricht die Zeile vor „=“ um,
 // nicht mitten im Produkt („10.00 + 19 ·“ | „3.00 = 67.00“).
 function chain(lhs, steps, calc, value, u = '', final = false) {
   const shown = final ? underlined(`${value}${u}`) : `${value}${u}`;
@@ -1166,7 +1165,7 @@ function solutionHtml(model, ep, extra, opts) {
   if (!ep.ok) return blocked(L('Der Lösungsweg erscheint, sobald die Eingaben vollständig sind.', 'The worked solution appears as soon as the input is complete.'));
   const ctx = makeContext(model, ep, options);
   if (ctx.area === 'sheetPile') {
-    return foreignSolution(() => sheetSolution(model, ep, more.sheetPile, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch }), 'sheet').html;
+    return foreignSolution(() => AREA_SOLUTIONS.sheet(model, ep, more.sheetPile, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch }), 'sheet').html;
   }
   if (ctx.area === 'wall') {
     // Stützmauer: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte (ohne Kräfteparallelogramme, mit
@@ -1180,7 +1179,7 @@ function solutionHtml(model, ep, extra, opts) {
       earthCount = ctx.n - (start - 1);
       return { html: list.join(''), steps: earthCount };
     };
-    const wall = foreignSolution(() => wallSolution(model, ep, more.wall, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch, earth }), 'wall');
+    const wall = foreignSolution(() => AREA_SOLUTIONS.wall(model, ep, more.wall, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch, earth }), 'wall');
     ctx.n = wall.steps;
     // Wenige Stellen: Endwerte wie in Kopf und Tabellen, Zwischenwerte mit drei gültigen Ziffern (Prüfrunde 3, M7)
     return (ctx.d < 2 && earthCount ? roundingNote(ctx.d) : '') + wall.html;

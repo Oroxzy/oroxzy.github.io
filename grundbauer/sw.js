@@ -15,67 +15,71 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612211912';
+const VERSION = '202612212228';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612211912",
-  "./css/figure.css?v=202612211912",
-  "./css/grundbauer.css?v=202612211912",
-  "./css/solution-sketch.css?v=202612211912",
-  "./css/solution.css?v=202612211912",
-  "./css/wall-editor.css?v=202612211912",
-  "./js/app.js?v=202612211912",
-  "./js/earth-pressure.js?v=202612211912",
-  "./js/examples.js?v=202612211912",
-  "./js/figure.js?v=202612211912",
-  "./js/footing-figure.js?v=202612211912",
-  "./js/footing.js?v=202612211912",
-  "./js/i18n.js?v=202612211912",
-  "./js/kap8-table.js?v=202612211912",
-  "./js/messages-earth.js?v=202612211912",
-  "./js/messages-footing.js?v=202612211912",
-  "./js/messages-sheet.js?v=202612211912",
-  "./js/messages-slope.js?v=202612211912",
-  "./js/messages-wall.js?v=202612211912",
-  "./js/messages.js?v=202612211912",
-  "./js/model.js?v=202612211912",
-  "./js/photo-task.js?v=202612211912",
-  "./js/print-hatch.js?v=202612211912",
-  "./js/profiles.js?v=202612211912",
-  "./js/retaining-wall.js?v=202612211912",
-  "./js/self-check.js?v=202612211912",
-  "./js/shared-lang.js?v=202612211912",
-  "./js/sheet-pile.js?v=202612211912",
-  "./js/slope-figure.js?v=202612211912",
-  "./js/slope.js?v=202612211912",
-  "./js/solution-footing.js?v=202612211912",
-  "./js/solution-parts.js?v=202612211912",
-  "./js/solution-sheet.js?v=202612211912",
-  "./js/solution-sketch.js?v=202612211912",
-  "./js/solution-slope.js?v=202612211912",
-  "./js/solution-ui.js?v=202612211912",
-  "./js/solution-wall.js?v=202612211912",
-  "./js/solution.js?v=202612211912",
-  "./js/suggest.js?v=202612211912",
-  "./js/terms.js?v=202612211912",
-  "./js/verdict.js?v=202612211912",
-  "./js/wall-editor.js?v=202612211912",
-  "./shared/design-terms.js?v=202612211912",
-  "./shared/dimension.js?v=202612211912",
-  "./shared/export-image.js?v=202612211912",
-  "./shared/flash.js?v=202612211912",
-  "./shared/format.js?v=202612211912",
-  "./shared/header.js?v=202612211912",
-  "./shared/i18n-en.js?v=202612211912",
-  "./shared/i18n.js?v=202612211912",
-  "./shared/photo-import.js?v=202612211912",
-  "./shared/self-check.js?v=202612211912",
-  "./shared/sources.js?v=202612211912",
-  "./shared/step-list.js?v=202612211912",
-  "./shared/steps.js?v=202612211912",
-  "./shared/sw-update.js?v=202612211912",
-  "./shared/term-tips.js?v=202612211912",
-  "./shared/ui-prefs.js?v=202612211912",
+  "./shared/app.css?v=202612212228",
+  "./css/figure.css?v=202612212228",
+  "./css/grundbauer.css?v=202612212228",
+  "./css/solution-sketch.css?v=202612212228",
+  "./css/solution.css?v=202612212228",
+  "./css/wall-editor.css?v=202612212228",
+  "./js/app.js?v=202612212228",
+  "./js/earth-pressure.js?v=202612212228",
+  "./js/examples.js?v=202612212228",
+  "./js/figure.js?v=202612212228",
+  "./js/footing-figure.js?v=202612212228",
+  "./js/footing.js?v=202612212228",
+  "./js/i18n.js?v=202612212228",
+  "./js/kap8-table.js?v=202612212228",
+  "./js/messages-earth.js?v=202612212228",
+  "./js/messages-footing.js?v=202612212228",
+  "./js/messages-sheet.js?v=202612212228",
+  "./js/messages-slope.js?v=202612212228",
+  "./js/messages-wall.js?v=202612212228",
+  "./js/messages.js?v=202612212228",
+  "./js/mode-modules.js?v=202612212228",
+  "./js/model.js?v=202612212228",
+  "./js/photo-task.js?v=202612212228",
+  "./js/print-hatch.js?v=202612212228",
+  "./js/profiles.js?v=202612212228",
+  "./js/retaining-wall.js?v=202612212228",
+  "./js/self-check.js?v=202612212228",
+  "./js/shared-lang.js?v=202612212228",
+  "./js/sheet-pile.js?v=202612212228",
+  "./js/slope-figure.js?v=202612212228",
+  "./js/slope.js?v=202612212228",
+  "./js/solution-base.js?v=202612212228",
+  "./js/solution-footing.js?v=202612212228",
+  "./js/solution-parts.js?v=202612212228",
+  "./js/solution-sheet.js?v=202612212228",
+  "./js/solution-sketch-sheet.js?v=202612212228",
+  "./js/solution-sketch-wall.js?v=202612212228",
+  "./js/solution-sketch.js?v=202612212228",
+  "./js/solution-slope.js?v=202612212228",
+  "./js/solution-ui.js?v=202612212228",
+  "./js/solution-wall.js?v=202612212228",
+  "./js/solution.js?v=202612212228",
+  "./js/suggest.js?v=202612212228",
+  "./js/terms.js?v=202612212228",
+  "./js/verdict.js?v=202612212228",
+  "./js/wall-editor.js?v=202612212228",
+  "./shared/design-terms.js?v=202612212228",
+  "./shared/dimension.js?v=202612212228",
+  "./shared/export-image.js?v=202612212228",
+  "./shared/flash.js?v=202612212228",
+  "./shared/format.js?v=202612212228",
+  "./shared/header.js?v=202612212228",
+  "./shared/i18n-en.js?v=202612212228",
+  "./shared/i18n.js?v=202612212228",
+  "./shared/photo-import.js?v=202612212228",
+  "./shared/self-check.js?v=202612212228",
+  "./shared/sources.js?v=202612212228",
+  "./shared/step-list.js?v=202612212228",
+  "./shared/steps.js?v=202612212228",
+  "./shared/sw-update.js?v=202612212228",
+  "./shared/term-tips.js?v=202612212228",
+  "./shared/ui-prefs.js?v=202612212228",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -136,7 +140,7 @@ self.addEventListener('message', (event) => {
 const fromCurrent = (request, options) => caches.open(CACHE).then((cache) => cache.match(request, options));
 const fromCache = (request, options) => fromCurrent(request, options).then((hit) => hit || caches.match(request, options));
 // Adressen mit Versionsnummer (?v=…) gehören zu genau einer Version: unter der alten Adresse darf ein alter Tab die
-// alte Datei bekommen. Adressen ohne Nummer (Selbsttest, Schriften, Symbole) sind für jede Version dieselben: Fehlen
+// alte Datei bekommen, aber nie eine neuere. Adressen ohne Nummer (Selbsttest, Schriften, Symbole) sind für jede Version dieselben: Fehlen
 // sie im Speicher dieser Version, kommen sie aus dem Netz und nur offline aus einem älteren Speicher – sonst bekam
 // tests.html nach einem Update die Testdateien der vorigen Version (Live-Selbsttest vom 07.12.2026).
 const versioned = (url) => url.searchParams.has('v');
@@ -209,7 +213,12 @@ self.addEventListener('fetch', (event) => {
     return response;
   });
   if (versioned(url)) {
-    event.respondWith(fromCache(request).then((hit) => hit || network()));
+    // Adresse einer älteren Version, die in keinem Speicher mehr liegt (zwei Updates, während ein alter Tab offen war und
+    // ein Modul erst später lud): nicht aus dem Netz – dort liegt unter der alten Adresse die neueste Datei, und der Tab
+    // rechnete still mit zwei Versionen. So zeigt er „liess sich nicht laden“, und Neuladen bringt die neue Version.
+    const v = url.searchParams.get('v');
+    const gone = /^\d{12}$/.test(v) && v < VERSION;
+    event.respondWith(fromCache(request).then((hit) => hit || (gone ? Response.error() : network())));
     return;
   }
   // Skripte ohne Versionsnummer lädt nur der Selbsttest (die App holt jedes Modul mit ?v= über die Import-Map): immer

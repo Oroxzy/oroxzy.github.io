@@ -2,8 +2,9 @@
 // Spundwand Kap. 8, hydraulischer Grundbruch und Profilwahl. Alle Codes beginnen mit "sp".
 // Die Texte vertragen fehlende Parameter (dann „–“), damit nie „undefined“ oder „NaN“ erscheint.
 import { L } from './i18n.js';
+import { addMessages } from './messages.js';
 import { fixed } from '../shared/format.js';
-import { verdictDigits, fixedUp, exactDigits } from './verdict.js';
+import { verdictDigits, fixedUp, exactDigits, betweenText } from './verdict.js';
 
 // Zahl für den Text: höchstens d Nachkommastellen, Minus als „−“, ∞ für unendlich, „–“ wenn keine Zahl (Eingaben)
 const n = (value, d = 2) => {
@@ -191,8 +192,9 @@ export const MESSAGES = {
     const byHf = typeof p.Hfict === 'number' && typeof p.H === 'number' && p.Hfict < p.H - 1e-9;
     // H′ < 0.5 m (und < H): fiktive Wand zu niedrig für die Tabellen (A32R1)
     if (byHf && p.small) {
-      // so viele Stellen, dass H′ sichtbar unter 0.5 m liegt (0.4999 nicht als „0.5“)
-      const hf = Math.round(p.Hfict * 1e3) / 1e3 < 0.5 ? n(p.Hfict, 3) : Math.round(p.Hfict * 1e4) / 1e4 < 0.5 ? n(p.Hfict, 4) : n(Math.floor(p.Hfict * 1e4) / 1e4, 4);
+      // so viele Stellen, dass H′ sichtbar zwischen 0 und 0.5 m liegt (0.4999 nicht als „0.5“, 0.0004 nicht als „0“),
+      // ohne Nullen am Ende; bei 4 Stellen wie der Lösungsweg
+      const hf = betweenText(p.Hfict, 0.5, Math.max(3, o && Number.isInteger(o.decimals) ? Math.min(4, o.decimals) : 3)).replace(/\.?0+$/, '');
       return L(
         `Keine Bemessung: Mit kleiner Auflast (q/γ unter 0.5 m) zieht die Umrechnung 0.5 m − q/γ von der Wandhöhe ab; übrig bleibt eine fiktive Wand von nur H′ = ${hf} m, niedriger als 0.5 m. Für eine so verkürzte Wand tragen die Tabellen nach Kap. 8 nicht: ${p.anchored ? 'Moment und Ankerkraft gingen' : 'Das Moment ginge'} gegen null.${de ? ` Abhilfe: ${de}.` : ''}`,
         `No design: with a small surcharge (q/γ below 0.5 m) the conversion takes 0.5 m − q/γ off the wall height, leaving a fictitious wall of only H′ = ${hf} m, lower than 0.5 m. The chapter-8 tables do not apply to a wall shortened this much: ${p.anchored ? 'moment and anchor force would' : 'the moment would'} tend to zero.${en ? ` Remedy: ${en}.` : ''}`);
@@ -303,3 +305,5 @@ export const MESSAGES = {
     'The soil below the base has no positive weight under buoyancy (γ′ ≤ 0).'),
 
 };
+
+addMessages('sheet', MESSAGES);

@@ -25,6 +25,7 @@
 import { GAMMA_W, STEELS, activeLayers, passiveLayers } from './model.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
 import { KAP8 } from './kap8-table.js';
+import './messages-sheet.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
 
 const EPS = 1e-9;
 const ANGLE_FIELDS = ['alpha', 'beta', 'alphaP', 'betaP'];

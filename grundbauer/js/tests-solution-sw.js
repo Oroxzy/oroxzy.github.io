@@ -11,7 +11,8 @@ import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
 import { KAP8 } from './kap8-table.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
-import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote, coefNum } from './solution-sheet.js';
+import { sheetSolution, mergeByWeight, sheetRoundingNote, coefNum } from './solution-sheet.js';
+import { unhold } from './solution-base.js';
 import { wallSolution } from './solution-wall.js';
 import { sheetHtml, statusOf, atLeast } from './app.js';
 import { fixed } from '../shared/format.js';
@@ -604,6 +605,17 @@ function sheetGroups() {
     const th = tight.render('exam', 1).html;
     audit.push(check(tight.sheet.Hfict < 0.5 && tight.sheet.Hfict > 0.49995 && texLines(th).some((t) => /^H' = 0\.4999/.test(t)) && /H′ = 0\.4999 m, niedriger als 0\.5 m/.test(givenText(th).replace(/<[^>]*>/g, '')),
       `H′ = ${tight.sheet.Hfict}: Schritt und Meldung 0.4999`));
+    // A36R: L_erf-Zeile, H′-Zeile und Meldung zeigen dieselbe Zahl, auch bei sehr kleinem H′ (nie „0.00“ oder „0 m“)
+    for (const [patch, decimals, want] of [[{ H: 0.504, q: 0 }, 2, '0.004'], [{ H: 0.9, q: 1.8993 }, 2, '0.4999'], [{ H: 0.5004, q: 0 }, 2, '0.0004'], [{ H: 0.50003, q: 0 }, 2, '0.00003'],
+      [{ H: 0.50003, q: 0 }, 0, '0.00003'], [{ H: 0.5005, q: 0 }, 4, '0.0005'], [{ H: 0.6, q: 0 }, 2, '0.10'], [{ H: 0.75, q: 0 }, 1, '0.25']]) {
+      const run = sheetRun(sheetModel('spundwand-frei', { ...patch, T: 1 }), { decimals });
+      const step = stepHtml(run.render('exam', 1).html, 'Fiktive Wand zu niedrig');
+      const lines = texLines(step);
+      const inL = (lines.map((t) => t.match(/^L_\{\\text\{erf\}\} = .* = [\d.]+ \\cdot [\d.]+ \\cdot ([\d.]+) (?:=|\\approx)/)).find(Boolean) || [])[1];
+      const inH = (lines.map((t) => t.match(/^H' = ([\d.]+)\\,/)).find(Boolean) || [])[1];
+      const told = (givenText(step).replace(/<[^>]*>/g, '').match(/fiktive Wand von nur H′ = ([\d.]+) m/) || [])[1];
+      audit.push(check(inL === want && inH === want && Number(told) === Number(want), `H = ${patch.H} m, q = ${patch.q}, ${decimals} Stellen: H′ = ${want} in L_erf-Zeile (${inL}), H′-Zeile (${inH}) und Meldung (${told})`));
+    }
     // B4: kein Profil reicht
     const big = sheetRun(sheetModel('spundwand-anker', { H: 14, T: 10 }, { coefBeta: 0.9 }));
     const bh = stepHtml(big.render('exam', 1).html, 'Profilvorschlag');

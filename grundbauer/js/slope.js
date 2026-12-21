@@ -1,9 +1,10 @@
 // Böschung: Standsicherheit einer einfachen Böschung mit drei Verfahren in einer Rechnung –
-//   1. unendlich lange Reibungsböschung (Überschlag; für Schichten ohne Kohäsion im Urteil, Entscheid vom 21.12.2026),
+//   1. unendlich lange Böschung (Überschlag, mit c über die Schichtdicke; nur für Schichten ohne Kohäsion im Urteil),
 //   2. Starrkörperverfahren (ebene Gleitfuge durch den Böschungsfuss, Neigung θ gesucht),
 //   3. Lamellenverfahren nach Bishop (vereinfacht) mit Suche des massgebenden Gleitkreises (massgebend).
 // Urteil: das kleinste F aus Gleitkreis, freier Gleitfläche (nur mit dem Umschalter) und F∞ der Schichten ohne
-// Kohäsion, die in der Böschungsfläche austreten (sl.governs = 'circle' | 'free' | 'infinite').
+// Kohäsion, die in der Böschungsfläche austreten (sl.governs = 'circle' | 'free' | 'infinite'). Kreise ab b_min, in dünnen
+// Schichten auch schmalere (searchThinLayers).
 // Ohne DOM, in Node testbar. Schema (verbindlich): docs/web/schema-boeschung.md.
 //
 // Vorbild für Bishop ist die Desktop-App (GesamtstabilitaetBerechnung.xojo_code): Lamellengrenzen, Simpson-Gewichte
@@ -39,6 +40,7 @@
 // massgebende freie Fläche ganz in Boden mit φ ≤ 5° (FREE_COHESIVE_PHI; mit SIA 267 φ_d), steht der Hinweis
 // slFreeCohesive dabei. Ohne Umschalter fehlt sl.free ganz und die Fläche wird nicht gesucht.
 import { GAMMA_W } from './model.js';
+import './messages-slope.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
 
 // Standardwerte von model.slope (Schema); fehlende Felder fallen hierauf zurück
 export const SLOPE_DEFAULTS = Object.freeze({ angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 });
@@ -62,6 +64,12 @@ export const BISHOP = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 1
 export const SEARCH = Object.freeze({ nx: 13, ny: 13, nr: 12, starts: 5, more: 3, arcPoints: 81, flatSteps: 4, flatPsi: Object.freeze([3, 8, 16, 30]), toePsi: Object.freeze([16, 28, 40, 52]), seamPsi: Object.freeze([40, 52, 64]), seamThick: 3, seamExit: Object.freeze([0.06, 0.14, 0.25, 0.4, 0.6, 0.8]), toeShift: Object.freeze([0.1, 0.25, 0.4, 0.55, 0.7, 0.85]), toeBand: Object.freeze([0, 0.5]), toeFlat: Object.freeze([12, 24, 40]), polish: 0.05, slide: 0.04, flatStarts: 22, flatMoves: 10, flatGain: 1e-3 });
 // Starrkörper: Abtastung der Fugenneigung θ in Grad
 export const WEDGE_STEP = 0.25;
+// Schmale Kreise in dünnen Schichten (searchThinLayers, Entscheid vom 21.12.2026, N1/N3): Mindestbreite width · Höhe der
+// Schicht in der Böschungsfläche (gleich gebaut wie b_min = 0.5 · Höhe des Böschungsteils), Startkreise mit Austritt exits (Anteil dieser
+// Höhe), Eintritt auf der Fläche inside bzw. behind · Höhe hinter der Oberkante, ψ in Grad; je Fenster höchstens starts
+// Verfeinerungen, nur von Kreisen mit F ≤ worth · F des bisher besten; tol: Endschritt in Mindestbreiten; below: so viel (relativ)
+// muss ein schmaler Kreis unter F∞ einer Schicht ohne Kohäsion liegen
+export const THIN = Object.freeze({ width: 0.5, exits: Object.freeze([1e-3, 0.25, 0.5]), inside: Object.freeze([0.8, 1]), behind: Object.freeze([0.15, 0.4, 0.8]), psi: Object.freeze([3, 8, 16, 30, 45, 60]), starts: 3, worth: 1.5, tol: 5e-3, below: 1e-3 });
 // Lamellen: höchstens maxArcStep [°] Mittelpunktswinkel je Lamelle (0 = aus); an steilen Kreisenden feiner, höchstens
 // steep·(90° − |α|), aber nicht unter maxArcStep·minPart (Zusatzgrenzen, siehe refineByArc)
 export const SLICE_ARC = Object.freeze({ maxArcStep: 5, steep: 0.5, minPart: 0.1 });
@@ -878,13 +886,16 @@ const order = (a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0);
 // (nur Verfeinerung ab diesen Kreisen, ohne Raster; für die Erweiterung des Suchbereichs in computeSlope), collect:
 // Liste, in die das Ende jeder Verfeinerung { xc, yc, R, F, left, right } geschrieben wird (Startflächen der freien Gleitfläche;
 // ändert die Suche nicht), rim: ebenso für die Enden am Rand des Suchbereichs { xc, yc, R, F, edge } (searchExtended).
+// zone (nur searchThinLayers): { bottom, top, y1 (Oberkante in der Fläche), width, spans: [[x_A, x_B]], limit } – statt des Rasters Startkreise über diesen
+// Spannen; der Bogen bleibt über bottom, der Eintritt höchstens auf top; ist F am Ende nicht kleiner als limit → null.
 // → Circle (mit search) oder null
 export function searchCircle(geo, options = {}) {
   if (!geo || !isNum(geo.H) || !isNum(geo.L) || !isNum(geo.yMin) || !Array.isArray(geo.ground) || geo.ground.length < 2) return null;
   const cut = slicing(options);
   const scale = options && isNum(options.gridScale) && options.gridScale > 0 ? options.gridScale : 1;
   const rim = options && Array.isArray(options.rim) ? options.rim : null;
-  const seeds = options && Array.isArray(options.seeds) ? options.seeds.filter((p) => p && isNum(p.xc) && isNum(p.yc) && isNum(p.R)) : null;
+  const zone = options && options.zone && Array.isArray(options.zone.spans) ? options.zone : null;
+  const seeds = zone ? [] : options && Array.isArray(options.seeds) ? options.seeds.filter((p) => p && isNum(p.xc) && isNum(p.yc) && isNum(p.R)) : null;
   const collect = options && Array.isArray(options.collect) ? options.collect : null;
   const box = searchBox(geo);
   const nx = Math.max(4, Math.round(SEARCH.nx * scale));
@@ -898,9 +909,11 @@ export function searchCircle(geo, options = {}) {
   let valid = 0;
   const evaluate = (xc, yc, R) => {
     tested++;
+    if (zone && zone.count) zone.count.tested++;
     const body = circleCore(geo, xc, yc, R, cut, false);
-    if (!body) return null;
+    if (!body || (zone && !inZone(zone, xc, yc, R, body))) return null;
     valid++;
+    if (zone && zone.count) zone.count.valid++;
     return { F: body.F, xc, yc, R, left: body.left, right: body.right };
   };
 
@@ -929,7 +942,7 @@ export function searchCircle(geo, options = {}) {
     }
   }
   const coarse = seeds ? seeds.map((p) => evaluate(p.xc, p.yc, p.R)).filter(Boolean) : cells.filter(Boolean);
-  if (!coarse.length) return null;
+  if (!coarse.length && !zone) return null;
   if (seeds) {
     rMin = Math.min(...coarse.map((p) => p.R));
     rMax = Math.max(...coarse.map((p) => p.R));
@@ -954,7 +967,7 @@ export function searchCircle(geo, options = {}) {
   }).sort(order);
   // Startpunkte mit mehr als der doppelten Sicherheit des besten Rasterpunkts lohnen die Verfeinerung nicht
   const hopeless = (p) => p.F > 2 * minima[0].F + 1e-9;
-  const starts = minima.length ? minima.slice(0, SEARCH.starts).filter((p) => !hopeless(p)) : [];
+  let starts = minima.length ? minima.slice(0, SEARCH.starts).filter((p) => !hopeless(p)) : [];
   if (!seeds && starts.length < SEARCH.starts) {
     const apart = (p) => starts.every((q) => Math.max(Math.abs(p.ix - q.ix), Math.abs(p.iy - q.iy), Math.abs(p.ir - q.ir)) >= 3);
     for (const p of [...coarse].sort(order)) {
@@ -988,7 +1001,7 @@ export function searchCircle(geo, options = {}) {
   }
 
   // 3. Verfeinerung in (x_A, x_B, ψ)
-  const tol = 5e-4 * box.D;
+  const tol = zone ? THIN.tol * zone.width : 5e-4 * box.D;
   const tolPsi = 0.01;
   const seen = new Map();
   const quantum = 1e-7 * box.D;
@@ -1143,6 +1156,25 @@ export function searchCircle(geo, options = {}) {
     for (const p of groups.slice(0, SEARCH.flatStarts)) if (p.F <= limit) starts.push(p);
   }
 
+  // Schmale Kreise in dünnen Schichten: je Spanne der beste Startkreis, davon die besten verfeinern
+  if (zone) {
+    for (const [xa, xb] of zone.spans) {
+      let top = null;
+      for (const psi of [...THIN.psi, ...specialPsi(xa, xb).values()]) {
+        const cand = viaEnds(xa, xb, psi);
+        if (cand && better(cand, top)) top = cand;
+      }
+      if (top && top.F <= THIN.worth * zone.limit) starts.push({ ...top, step: zone.width });
+    }
+    // dazu der beste mit Eintritt hinter der Kante: Ohne Kohäsion verdrängen ihn sonst flache Splitter auf der Fläche, mit Auflast
+    // liegt die Mulde aber dort
+    const sorted = starts.sort(order);
+    starts = sorted.slice(0, THIN.starts);
+    const back = sorted.find((p) => p.right.y >= zone.y1 - 1e-6);
+    if (back && !starts.includes(back)) starts.push(back);
+    if (!starts.length) return null;
+  }
+
   // Lage eines Kreises in (x_A, x_B, ψ) aus seinem Gleitkörper
   const ends = (p) => {
     const half = Math.hypot(p.right.x - p.left.x, p.right.y - p.left.y) / 2;
@@ -1233,7 +1265,8 @@ export function searchCircle(geo, options = {}) {
 
   // 4. Feinschliff des besten Kreises nach Nelder und Mead: In schmalen schrägen Tälern (Bogen knapp über oder unter einer
   // Schichtgrenze) bleibt die Verfeinerung mit festen Richtungen 1 bis 2 % über dem Minimum stehen
-  if (!seeds) {
+  if (zone && !(best.F < 1.05 * zone.limit)) return null;
+  if (!seeds || zone) {
     const b = isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth : 0.1 * box.D;
     const unit = [b, b, 20];
     const point = (v) => {
@@ -1266,7 +1299,7 @@ export function searchCircle(geo, options = {}) {
   }
   // Berührt der Kreis eine Schichtgrenze und tritt er zugleich lotrecht ein, so liegt er auf einer Kante, die keiner der
   // Schritte oben entlangführt: waagrecht verschieben (gleiche Höhe, gleicher Radius) hält beides ein
-  for (let step = SEARCH.slide * box.D; step >= tol;) {
+  for (let step = zone ? SEARCH.slide * 5 * zone.width : SEARCH.slide * box.D; step >= tol;) {
     let next = null;
     for (const xc of [best.xc - step, best.xc + step]) {
       if (xc < box.xMin - 1e-9 || xc > box.xMax + 1e-9) continue;
@@ -1276,6 +1309,7 @@ export function searchCircle(geo, options = {}) {
     if (next && better(next, best)) best = next;
     else step /= 2;
   }
+  if (zone && !(best.F < zone.limit)) return null;
 
   const circle = circleCore(geo, best.xc, best.yc, best.R, cut, true);
   if (!circle) return null;
@@ -1287,20 +1321,140 @@ export function searchCircle(geo, options = {}) {
   return circle;
 }
 
+// Gleicher Boden (γ, φ, c) in mehreren aufeinanderliegenden Schichten zählt als eine: sonst dürfte ein schmaler Kreis schmaler sein
+// und F∞ mit Kohäsion wäre grösser, nur weil die Schicht geteilt ist. → [{ yTop, yBottom, gamma, phi, c, from, to }] (Nummern)
+function soilBands(layers) {
+  const bands = [];
+  for (const l of layers) {
+    const last = bands[bands.length - 1];
+    if (last && last.gamma === l.gamma && last.phi === l.phi && last.c === l.c) Object.assign(last, { yBottom: l.yBottom, to: l.nr });
+    else bands.push({ yTop: l.yTop, yBottom: l.yBottom, gamma: l.gamma, phi: l.phi, c: l.c, from: l.nr, to: l.nr });
+  }
+  return bands;
+}
+
+// Bleibt der Gleitkörper body in der Zone? Bogen nicht unter bottom, Eintritt nicht über top, schmaler als maxWidth (b_min:
+// breitere Kreise deckt die Suche ab b_min ab – sonst gälte ihr Kreis, im Rauschen wiedergefunden, als schmal; searchThinLayers)
+function inZone(zone, xc, yc, R, body) {
+  const low = xc > body.left.x && xc < body.right.x ? yc - R : Math.min(body.left.y, body.right.y);
+  return low >= zone.bottom - 1e-6 && body.right.y <= zone.top + 1e-6 && !(body.right.x - body.left.x >= zone.maxWidth - 1e-9);
+}
+
+// Schmale Kreise ganz in einer dünnen Schicht (Entscheid vom 21.12.2026, N1/N3): Die Suche beginnt bei b_min, das aus der
+// Höhe des Böschungsteils folgt. In einer dünnen Schicht mit wenig Kohäsion rutscht aber ein viel kleinerer Körper zuerst (0.5 m
+// Sand an der Krone, c = 0.01 kN/m²: 2.37 statt 1.07), und F sprang zwischen c = 0 (F∞ zählt) und c knapp über 0. Eine Schicht,
+// die in der Böschungsfläche austritt, ist wie eine eigene kleine Böschung: Kreise, die ganz in ihr bleiben, werden ab der halben
+// Höhe gesucht, die sie in der Fläche einnimmt. Dasselbe gilt für jedes Paket aufeinanderliegender Schichten; gleicher
+// Boden in mehreren Schichten zählt als eine – sonst hinge F davon ab, wie derselbe Boden geteilt ist. Pakete, deren halbe
+// Höhe b_min erreicht, deckt die Suche oben ab.
+// main: Kreis der Suche ab b_min; Finf: massgebendes F∞ der Schichten ohne Kohäsion (null = keine). Ein schmaler Kreis zählt nur,
+// wenn er auch darunter liegt: Ohne Kohäsion strebt er sonst von oben gegen F∞ und wäre ein Splitter an der Oberfläche.
+// → { circle: ungünstigerer schmaler Kreis (search.thin = { from, to, minWidth }) | null, tested, valid,
+// zones: Zahl der dünnen Schichten und Pakete }
+export function searchThinLayers(geo, main, Finf = null, options = {}) {
+  const out = { circle: null, tested: 0, valid: 0, zones: 0 };
+  if (!geo || !main || !isNum(main.F) || !Array.isArray(geo.parts) || !isNum(geo.minWidth)) return out;
+  const layers = soilBands(geo.layers);
+  const n = layers.length;
+  if (n < 2) return out;
+  const zones = [];
+  for (const p of geo.parts) {
+    for (let i = 0; i < n; i++) {
+      const top = i === 0 ? Infinity : layers[i].yTop;
+      const y1 = Math.min(p.y1, top);
+      if (y1 <= p.y0 + 1e-9) break;
+      for (let k = i; k < n; k++) {
+        const bottom = layers[k].yBottom === null ? -Infinity : layers[k].yBottom;
+        const y0 = Math.max(p.y0, bottom);
+        const h = y1 - y0;
+        if (h <= 1e-6) continue;
+        const width = THIN.width * h;
+        if (width >= geo.minWidth - 1e-9) break;
+        const at = (y) => p.x0 + (y - p.y0) * p.n;
+        const spans = [];
+        const add = (xa, xb) => {
+          if (xb - xa >= width - 1e-9 && !spans.some(([a, b]) => Math.abs(a - xa) + Math.abs(b - xb) < 1e-6)) spans.push([xa, xb]);
+        };
+        // Auflast nahe der Kante: der schmalste Körper, der sie gerade noch trägt
+        if (geo.load && y1 >= geo.H - 1e-9 && geo.load.x1 < width) {
+          const xb = at(y1) + geo.load.x1 + 0.1 * width;
+          add(xb - 1.001 * width, xb);
+        }
+        // wet: Höhe, bis zu der die Fläche im Wasser liegt (waagrechter Spiegel) – dort hält die Reibung am wenigsten
+        const wet = geo.water && geo.water.kind === 'level' ? Math.min(y1, geo.H - geo.water.depth) - y0 : 0;
+        for (const q of THIN.exits) {
+          const xa = at(y0 + q * h);
+          for (const s of THIN.inside) add(xa, at(y0 + s * h));
+          if (y1 >= p.y1 - 1e-9) for (const s of THIN.behind) add(xa, at(y1) + s * h);
+          if (wet > 1e-6) {
+            const xw = at(y0 + q * wet);
+            add(xw, xw + 1.001 * width);
+            if (wet < h - 1e-6) for (const s of THIN.inside) add(xw, at(y0 + s * wet));
+          }
+        }
+        // Schranke: F∞ mit c in der Tiefe h, u mit der lotrechten Wasserhöhe wie in den Lamellen – ein Kreis in der Zone hat dazu
+        // Halt an den Enden. Sie gilt nicht (0 = immer suchen), wenn er Auflast tragen kann oder über eine Berme in den Böschungsteil
+        // darüber reicht (der wirkt wie eine Auflast)
+        const sb = Math.sin(p.beta * DEG);
+        const cb = Math.cos(p.beta * DEG);
+        const above = top > p.y1 + 1e-9 && y1 >= p.y1 - 1e-9 ? geo.parts.find((o) => Math.abs(o.y0 - p.y1) < 1e-9) : null;
+        const loaded = (geo.load && y1 >= geo.H - 1e-9 && geo.load.x1 < 4 * h) || (above && above.x0 - at(y1) < 4 * h);
+        const bound = loaded ? 0 : Math.min(...layers.slice(i, k + 1).map((l) => {
+          const ru = geo.water ? (isNum(geo.gammaW) ? geo.gammaW : GAMMA_W) / l.gamma : 0;
+          return Math.max(0, 1 - ru / (cb * cb)) * Math.tan(l.phi * DEG) * cb / sb + l.c / (l.gamma * h * sb * cb);
+        }));
+        // Pakete mit demselben Aufschluss (reichen nur unter die Fläche oder über ihren oberen Rand) sind dieselbe Suche: Es gilt das
+        // grösste; i, k bleiben die Schichten im Aufschluss
+        const same = zones.find((z) => z.part === p && Math.abs(z.y0 - y0) + Math.abs(z.zone.y1 - y1) < 1e-9);
+        if (same) {
+          same.zone.bottom = Math.min(same.zone.bottom, bottom);
+          same.zone.top = Math.max(same.zone.top, top);
+          same.bound = Math.min(same.bound, bound);
+          same.i = Math.max(same.i, i);
+          same.k = Math.min(same.k, k);
+        } else zones.push({ part: p, y0, i, k, bound, zone: { bottom, top, y1, width, maxWidth: geo.minWidth, spans, count: out } });
+        if (bottom <= p.y0 - h) break; // tiefer reicht ein so schmaler Kreis kaum
+      }
+    }
+  }
+  out.zones = zones.length;
+  // die Zone mit der kleinsten Schranke zuerst: Ihr Kreis erspart meist die übrigen (viele Schichten: sonst dreifache Rechenzeit)
+  let limit = isNum(Finf) ? Math.min(main.F, (1 - THIN.below) * Finf) : main.F;
+  for (const { bound, i, k, zone } of zones.sort((a, b) => a.bound - b.bound)) {
+    if (bound >= limit) break;
+    const found = searchCircle({ ...geo, minWidth: zone.width }, { slices: options.slices, maxArcStep: options.maxArcStep, zone: { ...zone, limit } });
+    if (!found) continue;
+    // Schichten im Aufschluss und die, in die der Bogen darüber hinaus reicht
+    const low = found.center.x > found.exit.x && found.center.x < found.entry.x ? found.center.y - found.R : Math.min(found.exit.y, found.entry.y);
+    const from = Math.min(i, layers.findIndex((l) => l.yBottom === null || l.yBottom < found.entry.y - 1e-6));
+    const to = Math.max(k, layers.findIndex((l) => l.yBottom === null || l.yBottom <= low + 1e-6));
+    found.search.thin = { from: layers[from].from, to: layers[to].to, minWidth: zone.width };
+    out.circle = found;
+    limit = found.F;
+  }
+  return out;
+}
+
 // ---------- Unendlich lange Böschung ----------
 
 // Je Schicht, die die Böschungsfläche schneidet (0 < y < H): F = tan φ / tan β trocken, mit Wasser bis OK Gelände
-// (1 − γ_w/γ)·tan φ / tan β; bei Hangwasser ('parallel') für die oberste Schicht über einer weiteren mit dem Anteil
-// m = (h₁ − d)/h₁ (Gleitfläche an ihrer Unterkante). Massgebend ist die kleinste Zeile. Die übrigen Schichten rechnen bei
-// Hangwasser mit F_w (Wasser bis OK Gelände), auch mit Flurabstand: Eine Dicke je Schicht (A32R2) machte F∞ von der
-// Teilung desselben Bodens in Schichten abhängig (A33R, unsichere Seite) – offene Frage an den Nutzer. Kohäsion bleibt
-// unberücksichtigt (Überschlag). Waagrechter Spiegel: Wasser zählt für eine Schicht, wenn er ihren Teil der
-// Böschungsfläche erreicht (y_w > Unterkante des Teils; bei einer Schicht: y_w > 0 wie im Schema).
-// Mit Bermen gilt je Schicht der steilste Böschungsteil, den sie schneidet (row.beta); Inf.beta ist der steilste Teil.
+// (1 − γ_w/γ)·tan φ / tan β; bei Hangwasser ('parallel') für den Boden der obersten Schicht mit dem Anteil m = (h₁ − d)/h₁
+// (Gleitfläche an seiner Unterkante), wenn diese Unterkante in der Böschungsfläche liegt (über dem Fuss; Entscheid des Nutzers
+// vom 21.12.2026: reichte die Schicht unter den Fuss, hing F∞ davon ab, wie derselbe Boden geteilt ist – 12 m: 1.07, 7 + 5 m:
+// 1.38). Massgebend ist die kleinste Zeile. Die übrigen Böden rechnen bei Hangwasser mit F_w (Wasser bis OK Gelände),
+// auch mit Flurabstand: Eine Dicke je Schicht (A32R2) machte F∞ ebenso von der Teilung abhängig (A33R, unsichere Seite).
+// Waagrechter Spiegel: Wasser zählt für eine Schicht, wenn er den Teil der Böschungsfläche erreicht, den ihr Boden einnimmt
+// (y_w > Unterkante des Bodens; beim untersten: y_w > 0 wie im Schema). Mit Bermen gilt je Schicht der steilste Böschungsteil,
+// den ihr Boden schneidet (row.beta); Inf.beta ist der steilste Teil. Boden: gleicher Boden in aufeinanderliegenden Schichten (soilBands).
 // Schichten ohne Kohäsion (c = 0) zählen zum Urteil (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12): Eine
 // solche Schicht kann dicht unter der Oberfläche abrutschen, die Kreissuche beginnt aber erst bei b_min. Ihre Zeilen
 // tragen counts = true; massgebend (governing) ist dann die kleinste dieser Zeilen (governing.counts = true). Ohne
-// solche Schicht bleibt es beim Überschlag ohne Kohäsion: die kleinste Zeile überhaupt (counts = false, nicht im Urteil).
+// solche Schicht bleibt F∞ ein Überschlag (die kleinste Zeile mit Kohäsion, counts = false, nicht im Urteil).
+// Kohäsion (Entscheid vom 21.12.2026, N1): Gleitfläche parallel zur Böschung in der Tiefe z, F∞ = F(ohne c) + dFc mit
+// dFc = c / (γ·z·sin β·cos β) – row.F bleibt ohne c, row.Fc ist mit c. z ist die Höhe, die die Schicht im Böschungsteil einnimmt
+// (Gleitfläche an ihrer Unterkante, unter dem Fuss endet sie am Fuss); mit m ist z = h₁ wie dort. Er zählt nicht zum Urteil:
+// Eine waagrechte Schicht ist in der Böschung nur rund doppelt so lang wie dick, die Formel lässt den Halt an den Enden weg
+// und liegt darum weit zu tief (Beispiel Lehm 0.93, Kreis 1.59). Für das Urteil sorgen die schmalen Kreise (searchThinLayers).
 export function infiniteSlope(geo) {
   if (!geo || !isNum(geo.beta) || !isNum(geo.H) || !Array.isArray(geo.layers)) return null;
   const parts = Array.isArray(geo.parts) && geo.parts.length ? geo.parts : [{ y0: 0, y1: geo.H, beta: geo.beta }];
@@ -1309,36 +1463,52 @@ export function infiniteSlope(geo) {
     for (const p of parts) if (p.y0 < hi - 1e-9 && p.y1 > lo + 1e-9 && (b === null || p.beta > b)) b = p.beta;
     return b === null ? geo.beta : b;
   };
+  // grösste Höhe, die der Boden der Schicht l in einem Böschungsteil mit der Neigung beta einnimmt
+  const bands = soilBands(geo.layers);
+  const height = (l, beta) => {
+    const s = bands.find((b) => l.nr >= b.from && l.nr <= b.to);
+    let h = 0;
+    for (const p of parts) if (p.beta === beta) h = Math.max(h, Math.min(p.y1, s === bands[0] ? Infinity : s.yTop) - Math.max(p.y0, s.yBottom === null ? -Infinity : s.yBottom));
+    return h > 0 ? h : geo.H;
+  };
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
   const water = geo.water || null;
   const kind = water ? water.kind : null;
   const yw = kind === 'level' && isNum(water.depth) ? geo.H - water.depth : null;
   const rows = [];
+  // Gleicher Boden in mehreren aufeinanderliegenden Schichten zählt als eine (Prüfung vom 21.12.2026): Neigung, Wasser und m
+  // gelten für den ganzen Boden (band) – sonst hing F∞ mit Bermen verschiedener Neigung von der Teilung ab (H 6, unten 1 : 3,
+  // oben 35°, waagrechter Spiegel 3 m über dem Fuss: 12 m F 0.60, 1 + 11 m F 1.12)
   geo.layers.forEach((l, i) => {
     if (!(i === 0 || l.yTop > 0)) return;
     if (l.yBottom !== null && l.yBottom >= geo.H) return;
-    const beta = steepest(Math.max(0, l.yBottom === null ? 0 : l.yBottom), i === 0 ? geo.H : Math.min(geo.H, l.yTop));
+    const band = bands.find((b) => l.nr >= b.from && l.nr <= b.to);
+    const bBottom = band.yBottom;
+    const beta = steepest(Math.max(0, bBottom === null ? 0 : bBottom), band === bands[0] ? geo.H : Math.min(geo.H, band.yTop));
     const base = Math.tan(l.phi * DEG) / Math.tan(beta * DEG);
     // γ < γ_w (leichter als Wasser): keine wirksame Normalspannung, F = 0 statt negativ
     const row = { id: l.id, nr: l.nr, phi: l.phi, gamma: l.gamma, c: l.c, beta, Fdry: base, Fwet: Math.max(0, 1 - gw / l.gamma) * base, m: null, Fm: null };
-    if (kind === 'parallel' && i === 0 && geo.layers.length > 1 && l.yBottom !== null && isNum(water.depth)) {
-      const h1 = l.yTop - l.yBottom;
+    const h1 = band === bands[0] && bBottom !== null && bBottom > 1e-9 ? band.yTop - bBottom : null;
+    if (kind === 'parallel' && h1 !== null && isNum(water.depth)) {
       row.m = Math.max(0, Math.min(1, (h1 - water.depth) / h1));
       row.Fm = Math.max(0, 1 - (row.m * gw) / l.gamma) * base;
     }
     let use = 'dry';
     if (kind === 'parallel') use = row.m !== null ? 'm' : 'wet';
-    else if (kind === 'level' && yw !== null && yw > Math.max(0, l.yBottom === null ? 0 : l.yBottom)) use = 'wet';
+    else if (kind === 'level' && yw !== null && yw > Math.max(0, bBottom === null ? 0 : bBottom)) use = 'wet';
     row.case = use;
     row.F = use === 'm' ? row.Fm : use === 'wet' ? row.Fwet : row.Fdry;
     row.counts = !(l.c > 0);
+    row.z = row.m !== null ? h1 : height(l, beta);
+    row.dFc = l.c > 0 ? l.c / (l.gamma * row.z * Math.sin(beta * DEG) * Math.cos(beta * DEG)) : 0;
+    row.Fc = row.F + row.dFc;
     rows.push(row);
   });
-  // massgebend: kleinste Zeile ohne Kohäsion; gibt es keine, die kleinste überhaupt (gleich → die obere Schicht)
+  // massgebend: kleinste Zeile ohne Kohäsion; gibt es keine, die kleinste überhaupt, mit c (gleich → die obere Schicht)
   const pool = rows.some((r) => r.counts) ? rows.filter((r) => r.counts) : rows;
   let governing = null;
   for (const row of pool) {
-    if (!governing || row.F < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: row.case, F: row.F, counts: row.counts };
+    if (!governing || row.Fc < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: row.case, F: row.Fc, counts: row.counts };
   }
   return { rows, beta: Math.max(...parts.map((p) => p.beta)), governing };
 }
@@ -3365,6 +3535,21 @@ export function computeSlope(model, options = {}) {
     if (ownIn) found.circle = refineFromOwn(geo, found.circle, ownIn, searchOptions);
     result.infinite = infiniteSlope(geo);
     result.wedge = planarWedge(geo);
+    // Schmale Kreise ganz in einer dünnen Schicht: ist einer ungünstiger, ist er der gesuchte Kreis (circle.search.thin). Die
+    // freie Gleitfläche geht weiter vom Kreis ab b_min aus, für sie gelten b_min und t_min
+    const mainCircle = found.circle;
+    if (mainCircle) {
+      const gov = result.infinite && result.infinite.governing;
+      const thin = searchThinLayers(geo, mainCircle, gov && gov.counts ? gov.F : null, searchOptions);
+      // Der Rand des Suchbereichs gilt für den Kreis ab b_min, nicht für den schmalen (er bleibt in seiner Schicht)
+      if (thin.circle) {
+        thin.circle.search = { ...mainCircle.search, edge: null, thin: thin.circle.search.thin };
+        found.circle = thin.circle;
+        found.edge = null;
+      }
+      // thinTested: so viele schmale Kreise wurden untersucht (Text zur Mindestbreite); 0 = keine Schicht kann unter F liegen
+      if (thin.zones) found.circle.search = { ...found.circle.search, thinTested: thin.tested, tested: mainCircle.search.tested + thin.tested, valid: mainCircle.search.valid + thin.valid };
+    }
     result.circle = found.circle;
 
     if (geo.water && geo.water.kind === 'level' && geo.H - geo.water.depth > 0) warn('slWaterAboveToe', { depth: geo.water.depth, H: geo.H });
@@ -3372,7 +3557,7 @@ export function computeSlope(model, options = {}) {
     if (rows.some((r) => r.c > 0)) warn('slInfiniteNoCohesion');
     // Hangwasser: die Lamellen setzen u mit der lotrechten Wasserhöhe an (sichere Seite), flache Kreise gehen darum unter
     // den Überschlag F∞ mit γ′/γ (Prüfrunde 10.12.2026) – der Hinweis sagt das
-    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth, parallel: Boolean(geo.water && geo.water.kind === 'parallel') });
+    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth, parallel: Boolean(geo.water && geo.water.kind === 'parallel'), thin: Boolean(found.circle && isNum(found.circle.search.thinTested)) });
     if (found.edge) warn('slSearchEdge', { bottom: found.edge.bottom, yMin: geo.yMin });
 
     // Freie Gleitfläche nach Spencer (nur eingeschaltet, nur mit gesuchtem Kreis): massgebend ist das kleinere F von
@@ -3380,7 +3565,7 @@ export function computeSlope(model, options = {}) {
     let Fgov = found.circle ? found.circle.F : null;
     let governs = 'circle';
     if (freeOn) {
-      result.free = found.circle ? searchFreeSurface(geo, { slices: opts.slices, circle: found.circle, circles: collect, wedge: result.wedge }) : null;
+      result.free = mainCircle ? searchFreeSurface(geo, { slices: opts.slices, circle: mainCircle, circles: collect, wedge: result.wedge }) : null;
       if (result.free) result.free.design = design;
       if (result.free && found.circle && result.free.F < found.circle.F) {
         Fgov = result.free.F;

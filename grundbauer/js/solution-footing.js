@@ -8,7 +8,7 @@
 //   footSigma     Überlagerung σ′_t und Wichte γ₂ · die drei Glieder und σ_f
 //   footProof     Widerstand R_N,d und Höchstlast E_d,max, E_k,max · Nachweis E_N,d ≤ R_N,d (nur mit Last)
 //   footSettle    Setzungsbeiwert J_s am Punkt K · Pressung und Setzung (nur mit z_s und Last)
-// Bausteine aus shared/steps.js, Hilfen aus solution-sheet.js, Abschnittstitel aus solution-parts.js. Läuft ohne DOM
+// Bausteine aus shared/steps.js, Hilfen aus solution-base.js, Abschnittstitel aus solution-parts.js. Läuft ohne DOM
 // (Node-Tests: tests-solution-footing.js).
 //
 // footingSolution(model, ft, { mode, decimals, start, lang, sketch }) → { html, steps }
@@ -37,7 +37,7 @@ import { GAMMA_W } from './model.js';
 import { footingInput } from './footing.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { eq, res, note, given, why, underlined, unit, relation, checkMark, ratioText, percentText } from '../shared/steps.js';
-import { tx, hold, plainNum, factorText, stepText, solutionContext, addStep, finish } from './solution-sheet.js';
+import { tx, hold, plainNum, factorText, stepText, solutionContext, addStep, finish } from './solution-base.js';
 import { withTerms, termsFor } from './terms.js';
 
 // Abschnitte des Lösungswegs (Schlüssel in solution-parts.js)
@@ -52,7 +52,7 @@ const num = (text) => Number(String(text).replace('−', '-'));
 const isOne = (value) => Math.abs(value - 1) < 1e-12;
 // Zahl in HTML (Tabellen, Fliesstext): Minus als „−“
 const htmlNum = (text) => String(text).replace(/^-/, '−');
-// Formelzeichen im Fliesstext mit tiefgestelltem Index (wie tx() in solution-sheet.js), für fertige Texte
+// Formelzeichen im Fliesstext mit tiefgestelltem Index (wie tx() in solution-base.js), für fertige Texte
 const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-z0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
 const msgList = (items, decimals) => items.map((item) => subscripts(escapeHtml(message(item, { decimals })))).join('<br>');
 const sub = (html) => `<p class="sol-sub">${html}</p>`;

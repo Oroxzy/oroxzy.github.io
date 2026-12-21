@@ -1191,7 +1191,7 @@ async function familyGroup() {
     checks.push(check((html.match(/<meta name="theme-color"[^>]*>/g) || []).length === 2 && html.includes('content="#2563eb" media="(prefers-color-scheme: light)"'), 'index.html: theme-color hell und dunkel (media), blau'));
     checks.push(check(html.includes('id="exportMenu"') && html.includes('data-export="png"') && html.includes('data-export="svg"'), 'Skizze: Menü „Bild speichern“ mit PNG und SVG'));
     const modules = ['./shared/header.js', './shared/sw-update.js', './shared/i18n-en.js', './js/shared-lang.js'];
-    checks.push(check(modules.every((path) => html.includes(`"${path}": "${path}?v=`) && html.includes(`<link rel="modulepreload" href="${path}?v=`)), 'Import-Map und modulepreload kennen die neuen Module'));
+    checks.push(check(modules.every((path) => html.includes(`"${path}": "${path}?v=`)), 'Import-Map kennt die neuen Module (modulepreload: tests-modules.js)'));
   }
   const sw = await readWebFile('sw.js');
   if (sw) {
@@ -1670,7 +1670,7 @@ async function slopeUiGroup() {
       const text = plainText(html);
       const theta = fx(sl.wedge.theta, 2);
       checks.push(check(text.includes('β 26.565 °') && text.includes(`θ ${theta} °`), `Böschung, Karte: β wie eingegeben (26.565°) und θ mit zwei Stellen (${theta}°) wie im Lösungsweg`));
-      checks.push(check(/F<sub>∞<\/sub> \([^)]*ohne Kohäsion\)/.test(html), 'Böschung, Karte: Überschlag als F∞ mit Schicht, Fall und „ohne Kohäsion“ bei c > 0'));
+      checks.push(check(/F<sub>∞<\/sub> \([^)]*mit Kohäsion\)/.test(html) && text.includes('Schicht mit Kohäsion: F∞ ist nur ein Überschlag und zählt nicht zum Urteil.'), 'Böschung, Karte: Überschlag als F∞ mit Schicht, Fall und „mit Kohäsion“ bei c > 0, dazu der Satz, dass er nicht zählt'));
       checks.push(check(html.includes('Σ (W + P)·sin α'), 'Böschung, Karte: Antrieb mit Auflast als Σ (W + P)·sin α'));
       const dry = slopeHtml(compute(byId('boeschung-lehm'), { slope }).slope, { decimals: 2 });
       checks.push(check(dry.includes('Σ W·sin α') && !dry.includes('(W + P)'), 'Böschung, Karte: ohne Auflast Σ W·sin α (kein P)'));
@@ -1769,20 +1769,18 @@ async function slopeUiGroup() {
       `Eigener Kreis, Karte: M_e, R_e, Ein- und Austritt, F_eigen = ${fx(sl.ownCircle && sl.ownCircle.F, 2)}, Vergleich; Kopfzeile unverändert`));
       checks.push(check(!slopeHtml(baseSl, { decimals: 2 }).includes('Eigener Gleitkreis') && !('ownCircle' in baseSl),
         'Ohne eigenen Kreis: kein Abschnitt in der Karte, kein sl.ownCircle'));
-      // ungünstiger als die Suche (dünne weiche Deckschicht, schmaler Kreis): Hinweis, Kopfzeile bleibt grün. Deckschicht
-      // mit c = 0.2: Mit c = 0 ist seit dem Entscheid vom 21.12.2026 (Frage 9) F∞ der Deckschicht massgebend (unten)
+      // ungünstiger als die Suche (Auflast an der Kante, schmaler Kreis darunter): Hinweis, Kopfzeile bleibt grün
       const soft = clone(base);
       soft.H = 6;
-      soft.q = 0;
+      soft.q = 60;
       soft.gws = null;
-      soft.slope.angle = 34;
+      soft.slope.angle = 26.57;
       soft.slope.Freq = 1.3;
-      soft.layers = [
-        { id: 0, side: 'active', h: 0.7, gamma: 18, phi: 21, c: 0.2, ME: null },
-        { id: 1, side: 'active', h: 10, gamma: 20, phi: 37, c: 12, ME: null },
-      ];
+      soft.slope.qDist = 0;
+      soft.slope.qWidth = null;
+      soft.layers = [{ id: 0, side: 'active', h: 10, gamma: 19, phi: 36, c: 5, ME: null }];
       const softSt = statusOf(soft, compute(soft, { slope }), all);
-      soft.slope.ownCircle = { x: -1.46, y: 10.38, R: 5.05 };
+      soft.slope.ownCircle = { x: -0.16, y: 6.12, R: 0.34 };
       const softResult = compute(soft, { slope });
       const softOwnSt = statusOf(soft, softResult, all);
       const softHtml = slopeHtml(softResult.slope, { decimals: 2 });
@@ -1792,7 +1790,13 @@ async function slopeUiGroup() {
       // Deckschicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9): F∞ der Schicht 1 ist massgebend – Kopfzeile, Karte
       // (Abschnitt mit dem Urteil), eigener Kreis im Vergleich mit F∞; die Methodenhinweise grau (Vorschlag 2, SLOPE_HINTS)
       const soft0 = clone(soft);
-      soft0.layers[0].c = 0;
+      soft0.q = 0;
+      soft0.slope.angle = 34;
+      soft0.slope.ownCircle = { x: -1.46, y: 10.38, R: 5.05 };
+      soft0.layers = [
+        { id: 0, side: 'active', h: 0.7, gamma: 18, phi: 21, c: 0, ME: null },
+        { id: 1, side: 'active', h: 10, gamma: 20, phi: 37, c: 12, ME: null },
+      ];
       const soft0Result = compute(soft0, { slope });
       const s0 = soft0Result.slope;
       const soft0St = statusOf(soft0, soft0Result, all);
@@ -1808,6 +1812,24 @@ async function slopeUiGroup() {
         && msgs0.hints.length === 2 && msgs0.hints.every((text) => msgs0.warnings.includes(text)) && msgs0.warnings.some((w) => !msgs0.hints.includes(w))
         && msgs0.hints.some((t) => t.includes('zählt darum im Urteil mit')) && resultMessages(softResult).hints.length === 1,
       `Methodenhinweise der Böschung grau (SLOPE_HINTS): ${msgs0.hints.length} von ${msgs0.warnings.length} Meldungen; F < F_erf bleibt gelb`));
+      // dieselbe Deckschicht mit c = 0.2 (N1/N3): schmaler Kreis massgebend, die Karte sagt, in welcher Schicht er liegt
+      const thinModel = clone(soft0);
+      delete thinModel.slope.ownCircle;
+      thinModel.layers[0].c = 0.2;
+      const thinSl = compute(thinModel, { slope }).slope;
+      const thinHtml = slopeHtml(thinSl, { decimals: 2 });
+      checks.push(check(thinSl.governs === 'circle' && thinSl.circle.search.thin && thinHtml.includes('data-note="slThinCircle"') && plainText(thinHtml).includes('Der Kreis liegt ganz in Schicht 1.') && !softHtml.includes('slThinCircle'),
+        `Schmaler Kreis in der Deckschicht (F = ${fx(thinSl.F, 2)}): Karte nennt die Schicht`));
+      // „Eigene Lösung prüfen“: F∞ mit Kohäsion ist richtig, der Wert ohne c (tan φ / tan β) auch, mit dem Zusatz dazu
+      {
+        const ts = selfCheckTargets(thinModel, null, { slope: thinSl });
+        const t = ts.find((x) => x.key === 'slInf');
+        const f0 = Math.min(...thinSl.infinite.rows.map((r) => r.F));
+        const say = (v) => evaluateEntries(ts, { slInf: fx(v, 2) }, { decimals: 2, checked: true }).verdicts.slInf;
+        const noC = selfCheckTargets(soft0, null, { slope: s0 }).find((x) => x.key === 'slInf');
+        checks.push(check(t && t.value === thinSl.infinite.governing.F && say(t.value).text === '✓ stimmt' && say(f0).state === 'good' && say(f0).text === '✓ stimmt (ohne Kohäsion)' && say(f0 + 0.3).state === 'bad' && noC && !noC.also,
+          `Eigene Lösung: F∞ = ${fx(t && t.value, 2)} mit und ${fx(f0, 2)} ohne Kohäsion gelten beide`));
+      }
       // ungültiger Kreis: Meldung am Feld x_M, Karte mit dem Grund, Rechnung läuft weiter
       const wrong = clone(base);
       wrong.slope.ownCircle = { x: 3, y: 20, R: 4 };
@@ -2026,8 +2048,8 @@ async function footingUiGroup() {
       checks.push(check(html.includes('data-mode="footing" data-l10n="modeFooting"') && html.includes('data-jump="#footingCard"') && html.includes('id="footingCard" hidden')
         && html.includes('id="footingBody"') && html.includes('id="footingFactorTable"') && html.includes('id="footingHelp"') && html.includes('<title>Grundbauer – Erddruck, Spundwand, Stützmauer, Böschung und Fundament'),
       'index.html: Knopf „Fundament“, Sprungziel, Ergebniskarte, Beiwerte und Hilfe; Titel nennt das Fundament'));
-      checks.push(check(files.every((name) => html.includes('"./js/' + name + '": "./js/' + name + '?v=') && html.includes('<link rel="modulepreload" href="./js/' + name + '?v=')),
-        'index.html: Import-Map und modulepreload kennen footing.js, footing-figure.js, messages-footing.js, solution-footing.js'));
+      checks.push(check(files.every((name) => html.includes('"./js/' + name + '": "./js/' + name + '?v=')),
+        'index.html: Import-Map kennt footing.js, footing-figure.js, messages-footing.js, solution-footing.js (modulepreload: tests-modules.js)'));
       const sw = await readWebFile('sw.js');
       if (sw) checks.push(check(files.every((name) => sw.includes('"./js/' + name + '?v=')), 'sw.js: die Module des Fundaments liegen im Offline-Speicher'));
     }
@@ -2075,7 +2097,7 @@ async function footingUiGroup() {
       const none = compute(empty, {});
       checks.push(check(none.noLayers && !none.blocked && statusOf(empty, none, { footing: true }).level === 'hint', 'Fundament ohne Schicht: nur der Hinweis „Bodenschicht eingeben“'));
       const noCore = compute(models[0], {});
-      checks.push(check(!noCore.footing && !noCore.ep && statusOf(models[0], noCore, {}).level === 'hint' && /Rechenkern/.test(footingHtml(null, { available: false })),
+      checks.push(check(!noCore.footing && !noCore.ep && statusOf(models[0], noCore, {}).level === 'hint' && /geladen/.test(footingHtml(null, { available: false })),
         'Fundament ohne Rechenkern: kein Erddruck, Kopfzeile und Karte mit Hinweis'));
     }
     {

@@ -18,6 +18,9 @@ import { renderSolution } from './solution.js';
 import { footingSolution } from './solution-footing.js';
 import { drawFootingFigure } from './footing-figure.js';
 import { drawFigure } from './figure.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const all = { earth: true, sheet: true, wall: true, slope: true, footing: true };

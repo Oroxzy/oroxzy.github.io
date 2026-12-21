@@ -14,6 +14,7 @@ import { emptyModel, sanitizeModel, defaultModel, inputIssues } from './model.js
 import { MESSAGES } from './messages-sheet.js';
 import { message } from './messages.js';
 import { setLanguage } from './i18n.js';
+import { betweenText } from './verdict.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-4) => typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
@@ -206,6 +207,17 @@ function embedmentGroup() {
   item = r.errors.find((e) => e.code === 'spWallTooShort');
   checks.push(check(item && item.params.small && item.params.qLow && r.M === null && r.Treq === null && /fiktive Wand von nur H′ = 0\.1 m, niedriger als 0\.5 m/.test(message(item)) && /zieht die Umrechnung 0\.5 m − q\/γ von der Wandhöhe ab/.test(message(item)) && /Das Moment ginge gegen null/.test(message(item)) && !/Ankerkraft/.test(message(item)) && /q = 10 kN\/m², dann H′ = H/.test(message(item)),
     `H = 0.6 m, q = 0: H′ = 0.1 m < 0.5 m – keine Bemessung (${item ? message(item) : '–'})`));
+  // sehr kleines H′ (A36R): sichtbar über 0, auch auf Englisch; ohne Zehnerpotenz
+  for (const [H, want] of [[0.5004, '0.0004'], [0.50003, '0.00003'], [0.5000004, '0.0000004']]) {
+    item = run(withCoef(sheetModel({ H, q: 0 }, one), 2.08, 0.72)).errors.find((e) => e.code === 'spWallTooShort');
+    const de = item ? message(item) : '–';
+    setLanguage('en', { store: false });
+    const enText = item ? message(item) : '–';
+    setLanguage('de', { store: false });
+    checks.push(check(de.includes(`nur H′ = ${want} m, niedriger`) && enText.includes(`only H′ = ${want} m, lower`), `H = ${H} m, q = 0: Meldung mit H′ = ${want} m, nicht 0 m`));
+  }
+  checks.push(check(betweenText(0.1, 0.5, 2) === '0.10' && betweenText(0.4996, 0.5, 2) === '0.4996' && betweenText(0.49996, 0.5, 2) === '0.4999' && betweenText(0.004, 0.5, 2) === '0.004'
+    && betweenText(0.00003, 0.5, 2) === '0.00003' && betweenText(0, 0.5, 2) === '0.00' && betweenText(0.7, 0.5, 2) === '0.70', 'betweenText: sichtbar zwischen 0 und der Grenze, sonst wie fixed'));
   r = run(withCoef(sheetModel({ H: 1.2, q: 0 }, one), 2.08, 0.72));
   checks.push(check(!r.errors.some((e) => e.code === 'spWallTooShort') && near(r.Hfict, 0.7) && r.M > 0 && near(r.Treq, 2.08 * 0.7 - 0.7),
     `H = 1.2 m, q = 0: H′ = 0.7 m – Bemessung, T_erf = L − H′ (${f(r.Treq)} m)`));

@@ -10,6 +10,9 @@ import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { sanitizeModel, emptyModel, clone, activeLayers, passiveLayers, SKETCH_STYLES } from './model.js';
 import { setLanguage, lang } from './i18n.js';
 import { fixed } from '../shared/format.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const WIDTHS = [322, 700, 1400]; // 322 px: Skizzenbreite auf einem Handy mit 375 px
 const VIEWS = ['normal', 'overlay', 'cohesion'];

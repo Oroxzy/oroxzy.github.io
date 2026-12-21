@@ -22,7 +22,7 @@
 // Auflast; als Ergebnis der massgebende Gleitkreis (Bogen, Lamellen, Mittelpunkt M, Radius R, getönte Gleitmasse,
 // Bewegungspfeil), die ebene Gleitfuge des Starrkörperverfahrens gestrichelt mit θ und eine Legende der Sicherheiten.
 // Legendenzeile F∞ (Entscheid vom 21.12.2026): mit „Schicht n“, wenn mehrere Schichten die Böschungsfläche schneiden,
-// „ohne Kohäsion“ (am Handy „ohne c“), wenn er nur Überschlag ist (keine Schicht ohne Kohäsion), fett mit „massgebend“,
+// „Überschlag“, wenn er nicht zum Urteil zählt (keine Schicht ohne Kohäsion, F∞ dann mit c), fett mit „massgebend“,
 // wenn er das Urteil trägt (sl.governs = 'infinite'; der Kreis bleibt dann mit Lamellen und Tönung gezeichnet).
 //
 // Bermen (geo.parts, geo.berms): Das Gelände kommt mit den Absätzen aus geo.ground. Je Böschungsteil ein
@@ -1449,14 +1449,14 @@ function build(model, sl, geo, view, width) {
     if (toggleable.own) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '', group: 'own', toggle: true, name: say(L('Eigener Gleitkreis', 'your own slip circle'), own.F) });
     if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '', group: 'own' });
     if (toggleable.wedge) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result, group: 'wedge', toggle: true, name: say(L('Gleitfuge (Starrkörper)', 'slip plane (rigid body)'), wedge.F) });
-    // F∞ (Entscheid vom 21.12.2026): mit der Schicht, wenn mehrere die Böschungsfläche schneiden; „ohne Kohäsion“, wenn er
-    // nur der Überschlag ist (keine Schicht ohne Kohäsion, zählt nicht zum Urteil); „massgebend“ und die Stellen des
+    // F∞ (Entscheid vom 21.12.2026): mit der Schicht, wenn mehrere die Böschungsfläche schneiden; „Überschlag“, wenn er
+    // nicht zum Urteil zählt (keine Schicht ohne Kohäsion, F∞ mit c über die Schichtdicke); „massgebend“ und die Stellen des
     // Urteils, wenn F∞ das Urteil trägt (sl.governs = 'infinite')
     if (inf) {
       const infGov = !!sl && sl.governs === 'infinite';
       const what = [];
       if (inf.many) what.push(`${L('Schicht', 'layer')} ${inf.nr}`);
-      if (!inf.counts) what.push(narrow ? L('ohne c', 'without c') : L('ohne Kohäsion', 'without cohesion'));
+      if (!inf.counts) what.push(L('Überschlag', 'estimate'));
       const tail = `${what.length ? ` · ${what.join(', ')}` : ''}${infGov ? gov : ''}`;
       lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${infGov ? fxInfGov(inf.F) : fx(inf.F)}`), color: P.ink, weight: infGov ? 700 : 400, gov: tail });
     }

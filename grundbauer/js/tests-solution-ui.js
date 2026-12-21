@@ -21,6 +21,9 @@ import {
   zoomSize, cloneIds, beforeRender, afterRender, forgetSteps, buildPartBar, initSketchLink, initSketchZoom,
   visibleShare, peekSide, PEEK_SHARE, peekSize, PEEK_GUTTER, formulaBelow, formulaMore, fitFormulas, initFormulaFit, calmDetails, liftOrder, LIFT_FADE,
 } from './solution-ui.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 

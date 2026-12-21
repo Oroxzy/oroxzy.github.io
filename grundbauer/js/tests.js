@@ -1,8 +1,9 @@
 // Sammelt alle Testgruppen von Grundbauer Web (Browser: tests.html, Node: tools/run-web-tests.mjs).
 // Jedes Modul tests-*.js exportiert testGroups(): [{ title, checks: [{ ok, text }] }] (auch async erlaubt).
 // Ein Modul, das es noch nicht gibt, wird übersprungen und als Hinweis gemeldet.
-// shared-lang.js zuerst: Die gemeinsamen Module (shared/) folgen dann setLanguage() der Tests wie auf der Seite.
-import './shared-lang.js';
+// shared-lang.js zuerst: Die gemeinsamen Module (shared/) folgen dann setLanguage() der Tests wie auf der Seite. Ihr
+// englisches Wörterbuch holt allTestGroups() vor dem ersten Test.
+import { loadSharedEnglish } from './shared-lang.js';
 
 const MODULES = [
   './tests-model.js', // Datenmodell, Eingabeprüfung, sanitizeModel, Meldungen zweisprachig
@@ -22,6 +23,7 @@ const MODULES = [
   './tests-solution-ui.js', // Bedienung des Lösungswegs: offene Schritte, Urteile, Leiste, Rechnung ↔ Skizze, grosses Bild, Einheitenzeile
   './tests-wall-editor.js', // Editor der Stützmauer: Schalter, Raster, Rasten, Grenzen, Griffe, Kippachse, Verlauf
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
+  './tests-modules.js', // Laden: Der Start holt nur die Module der ersten Berechnung, der Rest kommt später
   './tests-suggest.js', // Lösungsvorschläge: Böschung flacher / Grundwasser tiefer, Fundament breiter, Abschnitte der Karten
   './tests-photo.js', // Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js), Hinweise DE/EN
   './tests-terms.js', // Stufe „Erklärt“: Box „Begriffe“ je Schritt und Erklärung beim Überfahren (terms.js, shared/term-tips.js)
@@ -35,6 +37,7 @@ const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fe
 
 export async function allTestGroups() {
   const groups = [];
+  if (!await loadSharedEnglish()) groups.push({ title: 'Sprache', checks: [{ ok: false, text: 'Englisches Wörterbuch der gemeinsamen Module (shared/i18n-en.js) lädt nicht' }] });
   const skipped = [];
   for (const path of MODULES) {
     let mod;

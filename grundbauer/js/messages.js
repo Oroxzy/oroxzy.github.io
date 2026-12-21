@@ -1,13 +1,12 @@
 // Meldungen von Grundbauer Web, zweisprachig. Die Rechenmodule liefern nur { code, params }; der Text entsteht
 // hier bzw. in den Bereichsdateien messages-<bereich>.js (je ein Agent, damit niemand dieselbe Datei ändert).
-// Jede Bereichsdatei exportiert MESSAGES = { code: (params) => L('…', '…') }. tests-messages.js prüft, dass jeder
+// Jede Bereichsdatei exportiert MESSAGES = { code: (params) => L('…', '…') }. tests-model.js prüft, dass jeder
 // Code in beiden Sprachen einen Text hat und dass Codes nicht doppelt vorkommen.
+// Fest dabei sind die Meldungen der Eingabe und des Erddrucks. Die der übrigen Bereiche melden sich mit addMessages() an,
+// sobald ihre Datei lädt: Jeder Rechenkern (sheet-pile.js, retaining-wall.js, slope.js, footing.js) importiert seine
+// Meldungen selbst – kein Ergebnis kommt ohne die Texte dazu, und der Start braucht sie nicht (js/mode-modules.js).
 import { L } from './i18n.js';
 import { MESSAGES as EARTH } from './messages-earth.js';
-import { MESSAGES as SHEET } from './messages-sheet.js';
-import { MESSAGES as WALL } from './messages-wall.js';
-import { MESSAGES as SLOPE } from './messages-slope.js';
-import { MESSAGES as FOOTING } from './messages-footing.js';
 
 const fmt = (value) => String(value).replace('-', '−');
 
@@ -110,8 +109,14 @@ export const MODEL_MESSAGES = {
     `The task has ${countWord(p.count, 'soil layer', 'soil layers')}; the first ${p.max} are used.`),
 };
 
-export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL, slope: SLOPE, footing: FOOTING };
-export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL, SLOPE, FOOTING);
+export const AREAS = { model: MODEL_MESSAGES, earth: EARTH };
+export const MESSAGES = { ...MODEL_MESSAGES, ...EARTH };
+
+// Meldungen eines Bereichs anmelden (messages-<bereich>.js beim Laden)
+export function addMessages(area, table) {
+  AREAS[area] = table;
+  Object.assign(MESSAGES, table);
+}
 
 // Text zu { code, params }; unbekannte Codes bleiben sichtbar statt zu verschwinden.
 // opts.decimals: Nachkommastellen der Ergebnisse wie in Kopf und Karte (Meldungen mit Ergebniswerten folgen ihr)

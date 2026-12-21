@@ -251,6 +251,8 @@
 /* ---------- Ergebniskopf ---------- */
 .result-head .task-title > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-title .gb-status { margin-top: 3px; color: var(--muted); font-size: 13px; font-weight: 600; }
+/* gleich hoch mit „→“ (Laden) wie mit ✓/✕: sonst rückt beim Wechsel alles darunter um 2 px */
+.result-head .task-title > .gb-status { min-height: 1.6em; }
 .task-title .gb-status.is-ok { color: var(--gb-ok); }
 .task-title .gb-status.is-warn { color: var(--gb-warn); }
 .task-title .gb-status.is-bad { color: var(--red); }
@@ -569,3 +571,7 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   .gb-style-menu .view-menu-panel label.check { align-items: center; }
   .footer a { display: inline-block; padding: 14px 6px; margin: -14px -6px; }
 }
+
+/* „Erneut versuchen“ im Kasten, wenn sich die Module einer Berechnung nicht laden liessen (js/app.js moduleErrorHtml) */
+#summary .sol-error [data-action="modules-retry"] { margin-top: 6px; font-weight: 400; color: var(--text); }
+@media print { #summary [data-action="modules-retry"] { display: none; } }

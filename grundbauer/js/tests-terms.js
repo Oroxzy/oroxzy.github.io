@@ -18,6 +18,9 @@ import * as wall from './retaining-wall.js';
 import * as slope from './slope.js';
 import * as footing from './footing.js';
 import { setLanguage, lang } from './i18n.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const MODULES = { earth, sheet, wall, slope, footing };
 const AREAS = ['earth', 'sheet', 'wall', 'slope', 'footing'];

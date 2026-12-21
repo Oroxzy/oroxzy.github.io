@@ -16,6 +16,10 @@ import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { renderSolution } from './solution.js';
 import { SKETCH_KINDS, sketchOptions, withSketch, drawSketch, setSketchOpen, isSketchOpen } from './solution-sketch.js';
 import { calmDetails } from './solution-ui.js';
+import { fixed } from '../shared/format.js';
+// Lösungswege und Skizzen von Spundwand und Stützmauer melden sich beim Laden an
+import './solution-sheet.js';
+import './solution-wall.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const BAD = /NaN|undefined|\[object|Infinity/;
@@ -631,6 +635,40 @@ export function testGroups() {
       const t = runs.Beispiel.wall.tipping;
       checks.push(check(tip && svgText(tip.svg).includes('hält ↻') && svgText(tip.svg).includes('kippt ↺') && svgText(tip.svg).includes(t.MstabDesign.toFixed(2)) && svgText(tip.svg).includes(t.MdriveDesign.toFixed(2)) && svgText(tip.svg).includes('✓'),
         'Kippen: Momentenwaage mit M_stb,d, M_dst,d und Urteil'));
+      // Zusatzangabe eines Teils (alle Zeilen), bis zur nächsten Gruppe mit data-sk
+      const detailOf = (svg, id) => (svg.split(/(?=<g (?:class="sk-detail" )?data-sk=)/).find((g) => g.startsWith(`<g class="sk-detail" data-sk="${id}"`)) || '');
+      // Faktoren mit 3 und 4 Stellen (A36R): so gezeigt, wie sie eingegeben sind, und „=“/„≈“ mit den gezeigten Zahlen gerechnet
+      for (const [wallPatch, decimals, stab, drive] of [[{ gammaStab: 0.955 }, 2, '0.955 · ', '1.35 · '], [{ gammaStab: 0.955 }, 0, '0.955 · ', '1.35 · '], [{ gammaStab: 0.9333, gammaE: 1.355 }, 2, '0.9333 · ', '1.355 · '], [{}, 2, '0.9 · ', '1.35 · ']]) {
+        const model = exampleModel('stuetzmauer');
+        Object.assign(model.wall, wallPatch);
+        const wall = solve(model, { mode: 'explain' }).wall;
+        const svg = drawSketch('tipping', { wall, model, decimals });
+        // Zusatz „= 0.955 · 991.40“ neben „M_stb,d = 946.79“: dieselben Zahlen nachgerechnet
+        const parts = [['M_stb', 'MstabDesign', stab], ['M_dst', 'MdriveDesign', drive]].map(([id, key, first]) => {
+          const text = svgText(detailOf(svg, id));
+          const sum = text.slice(1).split('+').reduce((s2, p) => s2 + p.split('·').reduce((q, x) => q * Number(x.replace('−', '-').replace(/[()\s]/g, '')), 1), 0);
+          return { text, ok: text.slice(2).startsWith(first) && text[0] === (fixed(sum, decimals) === fixed(wall.tipping[key], decimals) ? '=' : '≈') };
+        });
+        checks.push(check(parts.every((p) => p.ok) && ariaOf(svg).includes(`(${stab}`) && ariaOf(svg).includes(`(${drive}`), `Kippen, Faktoren ${JSON.stringify(wallPatch)}, ${decimals} Stellen: ${parts.map((p) => p.text).join(' | ')}`));
+      }
+      // schmales Handy und langer Faktor: Die Reihe steht ganz da, nötigenfalls auf zwei Zeilen, im Bild und frei vom Urteil
+      for (const [gammaE, room, lines] of [[1.355, 278, 2], [1.355, 0, 1], [1.355555, 278, 2], [1.355555, 300, 2]]) {
+        const model = exampleModel('stuetzmauer');
+        Object.assign(model, { H: 6, gws: 3, q: 40 });
+        model.wall.gammaE = gammaE;
+        const wall = solve(model, { mode: 'explain' }).wall;
+        const svg = drawSketch('tipping', { wall, model, decimals: 2 }, { room });
+        const part = detailOf(svg, 'M_dst');
+        const ys = [...part.matchAll(/<text[^>]*? y="([\d.]+)"/g)].map((m) => Number(m[1]));
+        const verdict = svg.slice(svg.indexOf('<g data-sk="F_K"'));
+        const top = Number((verdict.match(/<rect[^>]*? y="([\d.]+)"/) || [])[1]);
+        const bottom = top + Number((verdict.match(/<rect[^>]*? height="([\d.]+)"/) || [])[1]);
+        const high = Number((svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/) || [])[1]);
+        const w = wall.tipping;
+        const want = `${gammaE} · ${fixed(w.earthNetRaw, 2)} + 1.5 · ${fixed(w.surchargeNetRaw, 2)} + 1.05 · ${fixed(w.waterNetRaw, 2)}`;
+        checks.push(check(svgText(part).slice(2) === want && ys.length === lines && Math.max(...ys) + 3 <= top && bottom <= high,
+          `Kippen, γ_E = ${gammaE}, Rahmen ${room || 'Bildschirm'}: Reihe ganz da auf ${ys.length} Zeile(n) (${svgText(part)}), über dem Urteil`));
+      }
       const group = (svg, id) => {
         const at = svg.indexOf('<g data-sk="' + id + '">');
         return at < 0 ? '' : svg.slice(at, svg.indexOf('<g data-sk=', at + 5) < 0 ? undefined : svg.indexOf('<g data-sk=', at + 5));

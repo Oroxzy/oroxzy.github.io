@@ -13,7 +13,7 @@ import { footingSolution, FOOTING_PARTS } from './solution-footing.js';
 import { partTitle, PART_KEYS } from './solution-parts.js';
 import { verdictOf } from './solution-ui.js';
 import { verdictTexts } from './verdict.js';
-import { unhold, stepText } from './solution-sheet.js';
+import { unhold, stepText } from './solution-base.js';
 import { message } from './messages.js';
 import { fixed } from '../shared/format.js';
 

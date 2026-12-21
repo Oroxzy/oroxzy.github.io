@@ -1,6 +1,11 @@
 // Tests für das Datenmodell (model.js) und die Meldungen (messages.js)
 import { defaultModel, emptyModel, sanitizeModel, inputIssues, wallSuggestion, layerNumber, clone, nextId, deltaRatioValue } from './model.js';
 import { MESSAGES, AREAS, message } from './messages.js';
+// Meldungen der übrigen Bereiche: Sie melden sich beim Laden an (messages.js addMessages)
+import './messages-sheet.js';
+import './messages-wall.js';
+import './messages-slope.js';
+import './messages-footing.js';
 import { setLanguage } from './i18n.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });

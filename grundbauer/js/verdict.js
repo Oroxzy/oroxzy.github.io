@@ -38,6 +38,18 @@ export function fixedUp(value, d = 2) {
   return fixed(Math.ceil(value * k - 1e-6) / k, d);
 }
 
+// Wert zwischen 0 und limit (H′ < 0.5 m) mit mindestens d Stellen: so viele, dass die gezeigte Zahl sichtbar über 0 und
+// unter limit liegt (0.004 statt „0.00“, 0.00003 statt „0.0000“). Knapp unter limit auf 4 Stellen abgeschnitten (0.4999)
+export function betweenText(value, limit, d = 2) {
+  if (!(value > 0 && value < limit)) return fixed(value, d);
+  for (let k = d; k <= 12; k++) {
+    const text = fixed(value, k);
+    if (Number(text) > 0 && Number(text) < limit) return text;
+    if (k >= 4 && Number(text) >= limit) return (Math.floor(value * 1e4) / 1e4).toFixed(4);
+  }
+  return fixed(value, 12);
+}
+
 // { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
 export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {
   const d = verdictDigits(value, limit, ok, digits, kind, limitDigits);

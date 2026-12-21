@@ -10,7 +10,8 @@ import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pr
 import { computeSheetPile } from './sheet-pile.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { wallSolution } from './solution-wall.js';
-import { sheetSolution, unhold, hold } from './solution-sheet.js';
+import { sheetSolution } from './solution-sheet.js';
+import { unhold, hold } from './solution-base.js';
 import { EXAMPLES } from './examples.js';
 import { earthHtml, ratioHtml } from './app.js';
 import { emptyModel, defaultModel } from './model.js';

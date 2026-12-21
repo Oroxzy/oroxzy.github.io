@@ -1,6 +1,7 @@
 // Meldungen des Bereichs "footing" (Fundament, siehe messages.js): code: (params, opts) => L('Deutsch', 'English')
 // Codes mit Präfix ft; Schema: docs/web/schema-fundament.md (Rechenkern js/footing.js).
 import { L } from './i18n.js';
+import { addMessages } from './messages.js';
 import { verdictDigits, verdictTexts } from './verdict.js';
 
 // Zahl für den Text: höchstens `decimals` Stellen, echtes Minuszeichen; ohne Zahl „…“ (nie „undefined“/„NaN“)
@@ -147,3 +148,5 @@ export const MESSAGES = {
     'Undrainiert (φ = 0): Die waagrechte Last H_d ist grösser als A′·c_d – das Fundament gleitet; gerechnet ist mit i_c = 0.',
     'Undrained (φ = 0): the horizontal load H_d exceeds A′·c_d – the footing slides; i_c = 0 is used.'),
 };
+
+addMessages('footing', MESSAGES);

@@ -40,7 +40,12 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const inf = sl.infinite && sl.infinite.governing;
     // mit Bemessungswerten nach SIA 267 (sl.design) sind es F_d: Index d an jeder Sicherheit
     const di = sl.design ? ',d' : '';
-    if (inf) add('slInf', 'slope', `F<sub>∞${di}</sub> =`, '', inf.F);
+    // F∞ der App rechnet mit Kohäsion; die Formel aus dem Unterricht (tan φ / tan β, ohne c) ist auch richtig (also)
+    if (inf) {
+      const F0 = Math.min(...sl.infinite.rows.map((r) => r.F));
+      add('slInf', 'slope', `F<sub>∞${di}</sub> =`, '', inf.F);
+      if (inf.counts === false && Number.isFinite(F0) && Number.isFinite(inf.F)) list[list.length - 1].also = { value: F0, text: L('✓ stimmt (ohne Kohäsion)', '✓ correct (without cohesion)') };
+    }
     if (sl.wedge) {
       add('slTheta', 'slope', 'θ =', '°', sl.wedge.theta);
       add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}${di}</sub> =`, '', sl.wedge.F);
@@ -141,6 +146,10 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
       if (verdict !== 'good' && t.other && judgeValue(entered, t.other.value, d).state === 'good') {
         text = t.other.text;
         state = 'bad';
+      } else if (verdict !== 'good' && t.also && judgeValue(entered, t.also.value, d).state === 'good') {
+        text = t.also.text;
+        state = 'good';
+        right++;
       } else if (verdict === 'flip') {
         text = L('✕ Betrag stimmt, Vorzeichen falsch', '✕ magnitude right, sign wrong');
         state = 'bad';
