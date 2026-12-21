@@ -1,14 +1,16 @@
 // Pixel-Brett: dasselbe flache Brett wie Board (board.js), gezeichnet im Stil der Strategiespiele der 90er –
 // Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel).
-// Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/.
+// Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/; mit
+// --xmas dieselben mit Weihnachtsmützen und Schnee, die im Dezember gelten (index.html setzt dann data-season="xmas").
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
-import { UNIT, SHEET, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
+import { UNIT, SHEET, HATS, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
-export const pixelPiece = (color, type) => `pixel/${color}${type.toUpperCase()}.png`;
-const UNITS = 'pixel/units.png';
+const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
+export const pixelPiece = (color, type) => `pixel/${XMAS && HATS.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
+const UNITS = XMAS ? 'pixel/units-xmas.png' : 'pixel/units.png';
 const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
 const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
@@ -172,7 +174,7 @@ export class PixelBoard extends Board {
 
   drawSquares() {
     const { squares } = this.layers;
-    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: 'pixel/board.png', class: 'pixel-art' }, squares);
+    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: XMAS ? 'pixel/board-xmas.png' : 'pixel/board.png', class: 'pixel-art' }, squares);
     this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
   }
 

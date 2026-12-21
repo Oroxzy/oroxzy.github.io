@@ -8,6 +8,8 @@
 export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50, frames: 19 };
 // Zeilen des Blatts: erst Weiss, dann Schwarz, je p n b r q k; darunter eine Zeile mit den Schatten
 export const TYPES = ['p', 'n', 'b', 'r', 'q', 'k'];
+// Weihnachten (--xmas, im Dezember): nur die Bauern tragen eine Mütze; die anderen Figuren bleiben, wie sie sind
+export const HATS = ['p'];
 export const unitRow = (color, type) => (color === 'b' ? 6 : 0) + TYPES.indexOf(type);
 export const SHADOW_ROW = 12;
 export const SHEET = { width: UNIT.width * UNIT.frames, height: UNIT.height * 13 };

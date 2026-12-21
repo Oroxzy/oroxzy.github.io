@@ -24,6 +24,11 @@
     } catch (e) { /* ohne Speicher: hell, 100 % */ }
     // nur noch das Pixel-Brett (seit 21.12.2026); data-gfx bleibt, weil die Pixel-Regeln in chessie.css daran hängen
     document.documentElement.setAttribute('data-gfx', 'pixel');
+    // im Dezember tragen die Figuren Weihnachtsmützen, und auf dem Brett liegt etwas Schnee (board-pixel.js, chessie.css);
+    // zum Ausprobieren ?weihnachten=an oder ?weihnachten=aus
+    var xmas = new Date().getMonth() === 11;
+    try { var asked = new URLSearchParams(location.search).get('weihnachten'); if (asked) xmas = asked === 'an'; } catch (e) { /* alter Browser: nach Datum */ }
+    if (xmas) document.documentElement.setAttribute('data-season', 'xmas');
     // Lernen, Spielen oder Analyse: ebenso vorher, sonst blitzen die falschen Tafeln auf
     var view = 'learn';
     try { view = JSON.parse(localStorage.getItem('chessie-state')).mode || view; } catch (e) { /* erster Besuch: Lernen */ }

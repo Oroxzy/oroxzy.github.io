@@ -20,6 +20,7 @@ let on = true;
 let voice = VOICES[0];        // wer spricht
 let context = null;
 const indexes = new Map();    // Stimme → Versprechen auf { text: datei }
+const renewals = new Map();   // Stimme → { until, done }: wann das Verzeichnis zuletzt neu geholt wurde
 let turn = 0;                 // jede neue Ansage macht die vorige ungültig
 let playing = [];             // [{ source, at, end, lead, text }], der Reihe nach: läuft oder ist eingeplant; lead: folgt auf einen Satzanfang
 let queue = Promise.resolve(); // Ansagen, die noch laden
@@ -53,15 +54,34 @@ export function levels(samples, rate, target = LOUDNESS) {
   });
 }
 
-function index() {
-  if (!indexes.has(voice)) indexes.set(voice, fetch(`${voice.folder}manifest.json`).then((r) => (r.ok ? r.json() : {})).then((m) => m.texts || {}).catch(() => ({})));
-  return indexes.get(voice);
+// Verzeichnis einer Stimme oder null. no-cache: Der Browser fragt nach, ob es neu ist; sonst zeigte es nach einer neuen
+// Fassung der Website noch bis zu 10 Minuten auf Aufnahmen, die es nicht mehr gibt
+async function fetchIndex(of) {
+  try {
+    const response = await fetch(`${of.folder}manifest.json`, { cache: 'no-cache' });
+    return response.ok ? (await response.json()).texts || {} : null;
+  } catch { return null; }
+}
+
+function index(of = voice) {
+  if (!indexes.has(of)) indexes.set(of, fetchIndex(of).then((texts) => texts || {}));
+  return indexes.get(of);
+}
+
+// Fehlt eine Aufnahme, kennt eine lange offene Seite vielleicht nur das alte Verzeichnis: neu holen, höchstens einmal pro Minute
+function renew(of) {
+  if (!(performance.now() < renewals.get(of)?.until)) {
+    renewals.set(of, { until: performance.now() + 60000, done: fetchIndex(of).then((texts) => { if (texts) indexes.set(of, Promise.resolve(texts)); }) });
+  }
+  return renewals.get(of).done;
 }
 
 function clip(file) {
   if (!clips.has(file)) {
     clips.set(file, (async () => {
-      const response = await fetch(file);
+      let response = await fetch(file).catch(() => null);
+      // ein kurzer Aussetzer soll keinen Satz verschlucken
+      if (!response || response.status >= 500) { await new Promise((resolve) => setTimeout(resolve, 500)); response = await fetch(file); }
       if (!response.ok) throw new Error(`${file}: ${response.status}`);
       const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await response.arrayBuffer());
       const samples = buffer.getChannelData(0);
@@ -75,10 +95,19 @@ function clip(file) {
   return found;
 }
 
-// [{ text, file }]; file (mit Ordner der Stimme) fehlt, wenn es keine Aufnahme gibt
-async function wanted(texts) {
-  const { folder } = voice, known = await index();
-  return [texts].flat().filter(Boolean).map((text) => ({ text, file: known[text] && folder + known[text] }));
+// Aufnahmen zu den Texten, der Reihe nach: { text, buffer, … }, oder nur { text }, wenn es keine gibt
+function recordings(texts) {
+  const of = voice, path = async (text) => { const name = (await index(of))[text]; return name && of.folder + name; };
+  return Promise.all([texts].flat().filter(Boolean).map(async (text) => {
+    const file = await path(text);
+    let found = file ? await clip(file) : null;
+    if (!found) {
+      await renew(of);
+      const other = await path(text);
+      if (other && other !== file) found = await clip(other);
+    }
+    return { text, ...found };
+  }));
 }
 
 function wake() {
@@ -146,7 +175,7 @@ export function follow(texts, pause = 0.05) {
   if (!on || document.hidden) return queue;
   const mine = turn, since = performance.now();
   // sofort laden, aber der Reihe nach einplanen
-  const clips = wanted(texts).then((list) => Promise.all(list.map(async ({ text, file }) => ({ text, ...(file ? await clip(file) : null) }))));
+  const clips = recordings(texts);
   queue = queue.then(() => schedule(clips, pause, mine, since));
   return queue;
 }
@@ -185,7 +214,7 @@ async function schedule(clips, pause, mine, since) {
 
 export async function prepare(texts) {
   if (!on) return;
-  for (const { file } of await wanted(texts)) if (file) clip(file);
+  await recordings(texts);
 }
 
 // button schaltet stumm, in lists wählt man, wer spricht (oder niemand). Beides erscheint nur, wenn es überhaupt

@@ -133,6 +133,7 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
    wie beim Jubel); bewegt wird nur background-position, nie transform (siehe board-pixel.js pulse) */
 .welcome-piece { float: right; width: 100px; height: 136px; margin: 2px 0 4px 12px; background: url(../pixel/units.png) no-repeat;
   background-size: 3648px 2496px; background-position: -34px -240px; image-rendering: pixelated; }
+html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-xmas.png); }
 html:not([data-motion="off"]) .welcome-piece { animation: welcome-knight 2600ms step-end infinite; }
 @keyframes welcome-knight {
   0%, 24% { background-position-x: -34px; } 12%, 36% { background-position-x: -226px; } 48% { background-position-x: -2914px; }
