@@ -171,8 +171,27 @@ export class Learn {
     // von selbst gewählt: Der erste Klick darauf wählt sie an (mit Klang), statt sie abzuwählen
     if (this.status === 'show' && this.now.select && !this.last.length) board.selected = board.preselected = this.now.select;
     if (this.status === 'open' && this.now.kind === 'stars') board.selected = board.preselected = this.from;
+    // explain: zeigt, warum es Schach, Matt oder Patt ist (gesperrte Felder und wer Schach gibt); bei Fragen erst nach der Antwort
+    const why = this.now.explain && ['show', 'solved'].includes(this.status) ? this.explain() : null;
+    board.marks.blocked = why ? why.blocked : [];
     board.drawMarks();
-    board.setArrows(this.arrows);
+    board.setArrows(why ? [...this.arrows, ...why.checks] : this.arrows);
+  }
+
+  // Für den König am Zug: Nachbarfelder, auf die er nicht darf (eigene Figuren zählen nicht), und die Figuren, die Schach geben
+  explain() {
+    const chess = this.chess, color = chess.turn(), king = chess.findPiece({ type: 'k', color })[0];
+    if (!king) return { blocked: [], checks: [] };
+    const free = new Set(chess.moves({ square: king, verbose: true }).map((move) => move.to));
+    const file = king.charCodeAt(0) - 97, rank = Number(king[1]), blocked = [];
+    for (const df of [-1, 0, 1]) for (const dr of [-1, 0, 1]) {
+      const f = file + df, r = rank + dr;
+      if ((!df && !dr) || f < 0 || f > 7 || r < 1 || r > 8) continue;
+      const square = String.fromCharCode(97 + f) + r;
+      if (chess.get(square)?.color !== color && !free.has(square)) blocked.push(square);
+    }
+    const checks = chess.inCheck() ? chess.attackers(king, color === 'w' ? 'b' : 'w').map((from) => ({ from, to: king, kind: 'threat' })) : [];
+    return { blocked, checks };
   }
 
   // ---------- Bedienung am Brett ----------

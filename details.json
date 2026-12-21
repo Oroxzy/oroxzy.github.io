@@ -494,7 +494,7 @@
     "featuresTitle": "Was drin ist",
     "card": {
       "line": "Schach lernen von null: 17 Lektionen mit Stimme, dann gegen Stockfish spielen",
-      "system": ["17 Lektionen, vorgelesen", "Stockfish im Browser, sechs Stufen", "Pixel- oder klassische Grafik"]
+      "system": ["17 Lektionen, vorgelesen", "Stockfish im Browser, sechs Stufen", "Pixel-Grafik, hell oder dunkel"]
     },
     "features": [
       "17 Lektionen ohne Vorkenntnisse: das Brett, jede Figur, Schach, Matt und Patt, Rochade, Umwandlung und en passant, Züge lesen, Figurenwerte, gut anfangen, Remis, Matt mit Dame und mit Turm",
@@ -503,17 +503,17 @@
       "Hilfen nach Wunsch: mögliche Züge, die besten Züge als Pfeile und Drohungen, immer, als Tipp auf Knopfdruck oder gar nicht",
       "Jeder Zug wird bewertet (Bester Zug, Gut, Ungenau, Fehler, Patzer), mit Erklärung, warum",
       "Analyse: beide Seiten ziehen, Bewertungsbalken, bis zu fünf beste Züge mit Fortsetzung",
-      "Pixel-Grafik mit laufenden Figuren oder klassisches Brett, hell oder dunkel",
+      "Pixel-Grafik mit laufenden Figuren, hell oder dunkel",
       "Partie als Link teilen, Stellungen als FEN und Partien als PGN laden",
       "Stockfish rechnet auf dem eigenen Gerät, ohne Anmeldung und ohne Installation, auch auf Tablet und Handy"
     ],
     "notes": "Nur auf Deutsch. Die Züge berechnet Stockfish (GNU GPL 3), die Regeln prüft chess.js (BSD-2-Clause); Lizenzen und Quellcode stehen in der App unter „Lizenzen und Quellcode“.",
     "en": {
-      "description": "Learn chess in the browser, even from scratch: 17 lessons explain the board, the pieces and the rules step by step, read aloud by Victoria or Oswald. Then play against Stockfish in six levels, from beginner to full strength. If you like, Chessie shows the possible moves, the best moves as arrows and threats, and explains why a move was good or bad. In analysis mode you move both sides and see the evaluation. Pixel or classic graphics, share games as a link, load FEN and PGN. No installation, also on tablet and phone. In German only.",
+      "description": "Learn chess in the browser, even from scratch: 17 lessons explain the board, the pieces and the rules step by step, read aloud by Victoria or Oswald. Then play against Stockfish in six levels, from beginner to full strength. If you like, Chessie shows the possible moves, the best moves as arrows and threats, and explains why a move was good or bad. In analysis mode you move both sides and see the evaluation. Pixel graphics with walking pieces, share games as a link, load FEN and PGN. No installation, also on tablet and phone. In German only.",
       "featuresTitle": "What’s inside",
       "card": {
         "line": "Learn chess from scratch: 17 voiced lessons, then play against Stockfish",
-        "system": ["17 lessons, read aloud", "Stockfish in the browser, six levels", "pixel or classic graphics"]
+        "system": ["17 lessons, read aloud", "Stockfish in the browser, six levels", "pixel graphics, light or dark"]
       },
       "features": [
         "17 lessons, no prior knowledge needed: the board, every piece, check, checkmate and stalemate, castling, promotion and en passant, reading moves, piece values, good openings, draws, mate with queen and with rook",
@@ -522,7 +522,7 @@
         "Help as you like it: possible moves, the best moves as arrows and threats – always, as a tip on request, or not at all",
         "Every move is rated (best, good, inaccuracy, mistake, blunder), with an explanation why",
         "Analysis: move both sides, evaluation bar, up to five best moves with their continuation",
-        "Pixel graphics with walking pieces or a classic board, light or dark",
+        "Pixel graphics with walking pieces, light or dark",
         "Share a game as a link, load positions as FEN and games as PGN",
         "Stockfish runs on your own device: no sign-up, no installation, also on tablet and phone"
       ],

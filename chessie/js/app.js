@@ -3,7 +3,6 @@
 // turnId verworfen.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { Engine } from './engine.js';
-import { Board } from './board.js';
 import { PixelBoard, pixelPiece } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
@@ -34,7 +33,7 @@ const REPLY_DELAY = 450;      // der Computer zieht nicht schneller als das
 const RESULT_DELAY = 700;     // so lange bleibt das Schlussbild frei, bevor das Info-Fenster kommt
 
 const state = {
-  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, count: 3, flipped: false, gfx: 'pixel', motion: true,
+  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, count: 3, flipped: false, motion: true,
   startFen: START_FEN, moves: [], cursor: 0, grades: {},
 };
 let chess = new Chess();
@@ -58,7 +57,7 @@ let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstu
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
 
 const engine = new Engine();
-// zwei Bretter, eines ist sichtbar: Pixel (Vorgabe) oder Klassisch
+// das Pixel-Brett (das flache „Klassisch“ gibt es seit dem 21.12.2026 nicht mehr)
 // beim Lernen antwortet learn.js auf das Brett, sonst die Partie
 const learning = () => state.mode === 'learn';
 const boardOptions = {
@@ -67,9 +66,8 @@ const boardOptions = {
   onSelect: (square) => (learning() ? learn.onSelect(square) : showPieceHelp(square)),
   onSquare: (square) => (learning() ? learn.onSquare(square) : whyShow.active && (whyShow.go(1), true)),
 };
-const boards = { pixel: new PixelBoard($('boardPixel'), boardOptions), classic: new Board($('board'), boardOptions) };
-let board = boards.pixel;
-const pieceImage = (color, type) => (state.gfx === 'pixel' ? pixelPiece(color, type) : `pieces/${color}${type.toUpperCase()}.svg`);
+const board = new PixelBoard($('boardPixel'), boardOptions);
+const pieceImage = pixelPiece;
 
 const learn = new Learn({ board: () => board, engine, askPromotion, closePromotion: () => closePromotion(), pieceImage, onPlay: () => { state.mode = 'play'; quiet(); refresh(); } });
 
@@ -111,7 +109,6 @@ function restore() {
     for (const mode of ['play', 'analyse']) if (['tip', 'always', 'off'].includes(saved.help?.[mode])) state.help[mode] = saved.help[mode];
     if ([1, 3, 5].includes(saved.count)) state.count = saved.count;
     state.flipped = Boolean(saved.flipped);
-    if (saved.gfx === 'classic') state.gfx = 'classic';
     if (saved.motion === false) state.motion = false;
     try {
       saved.startFen = cleanStart(saved.startFen);
@@ -876,16 +873,6 @@ function showBoard() {
   if (Math.min(bottom, innerHeight) - Math.max(top, 0) < height * 0.9) wrap.scrollIntoView({ block: 'nearest', behavior: state.motion ? 'smooth' : 'auto' });
 }
 
-// Grafik wählen: das andere Brett verschwindet, das gewählte zeichnet die Stellung neu
-function useGfx(gfx) {
-  state.gfx = gfx;
-  document.documentElement.dataset.gfx = gfx;
-  board = boards[gfx];
-  board.selected = null;
-  board.shownFen = null;
-  document.querySelectorAll('[data-gfx-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gfxChoice === gfx)));
-}
-
 // Bewegung an/aus (board.js calm, chessie.css [data-motion])
 function setMotion(on) {
   state.motion = on;
@@ -935,7 +922,6 @@ function setUp() {
   };
   $('undoButton').onclick = () => { sound('undo'); step(-1); };
   $('redoButton').onclick = () => { sound('undo'); step(1); };
-  document.querySelectorAll('[data-gfx-choice]').forEach((b) => { b.onclick = () => { if (state.gfx !== b.dataset.gfxChoice) { useGfx(b.dataset.gfxChoice); save(); if (learning()) learn.place(); draw(); } }; });
   $('flipButton').onclick = () => { sound('flip'); state.flipped = !state.flipped; save(); draw(); };
   $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, 'Link kopiert.');
   $('copyFen').onclick = () => copy(chess.fen(), 'FEN kopiert.');
@@ -1023,7 +1009,6 @@ function welcome() {
 }
 
 restore();
-useGfx(state.gfx);
 setMotion(state.motion);
 setUp();
 engine.onRecover = () => { if (!learning()) refresh(); };

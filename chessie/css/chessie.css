@@ -39,15 +39,14 @@ html { scrollbar-gutter: stable; }
 .board-rim span { flex: 1; display: grid; place-items: center; }
 .rim-ranks { left: 0; top: var(--rim-thin); bottom: var(--rim); width: var(--rim); flex-direction: column; }
 .rim-files { left: var(--rim); right: var(--rim-thin); bottom: 0; height: var(--rim); }
-html[data-gfx="pixel"] .flat-rim, html:not([data-gfx="pixel"]) .pixel-rim { display: none; }
-/* zwei Bretter, eines sichtbar (Grafik: Pixel | Klassisch, data-gfx auf <html>) */
-html[data-gfx="pixel"] .flat-board, html:not([data-gfx="pixel"]) .pixel-board { display: none; }
+/* Figuren greifen und ziehen */
 .board .piece { cursor: grab; touch-action: none; }
 .board.dragging, .board.dragging .piece { cursor: grabbing; }
 .board .layer-arrows, .board .layer-dots, .board .layer-coords, .board .layer-flash, .board .layer-fx { pointer-events: none; }
 .sq.light { fill: var(--sq-light); } .sq.dark { fill: var(--sq-dark); }
 .mark-last { fill: var(--mark-last); } .mark-selected { fill: var(--mark-selected); } .mark-hint { fill: var(--mark-hint); }
 .mark-check { fill: rgba(220, 38, 38, 0.6); }
+.blocked-tint { fill: var(--threat); fill-opacity: 0.16; } .blocked-x { fill: none; stroke: var(--threat); stroke-width: 9; stroke-linecap: round; stroke-opacity: 0.85; }
 .target.dot { fill: var(--target); } .target.ring { fill: none; stroke: var(--target); stroke-width: 9; }
 .target.other { opacity: 0.5; }
 /* Ziel eines empfohlenen Zugs: in der Farbe seines Pfeils (board.js drawMarks, app.js movesFrom rank) */
@@ -56,6 +55,17 @@ html[data-gfx="pixel"] .flat-board, html:not([data-gfx="pixel"]) .pixel-board { 
 .arrow { opacity: 0.85; stroke: rgba(255, 255, 255, 0.75); stroke-width: 2; }
 .arrow.rank1 { fill: var(--rank1); } .arrow.rank2 { fill: var(--rank2); opacity: 0.75; } .arrow.rank3, .arrow.rank4, .arrow.rank5 { fill: var(--rank3); opacity: 0.7; }
 .arrow.threat { fill: var(--threat); } .arrow.faded { opacity: 0.18; }
+/* Leuchten auf dem besten Pfeil und der Drohung (board.js drawArrows), im Takt eines Herzschlags: Schein schwillt an, Pfeil
+   leuchtet auf (zum Ziel hin heller), dann glüht die Spitze. Bewegt werden nur stroke-opacity und fill-opacity. */
+.arrow-glow { --glow: #a8e6ff; } .arrow-glow.threat { --glow: #ffc4ba; }
+.arrow-glow stop { stop-color: var(--glow); }
+.glow-aura { fill: none; stroke: var(--glow); stroke-linecap: round; stroke-opacity: 0.22; animation: glow-breath 1600ms ease-in-out infinite; }
+.glow-body { stroke: none; fill-opacity: 0; animation: glow-body 1600ms ease-in-out infinite; }
+.glow-tip { fill: var(--glow); stroke: none; fill-opacity: 0.05; animation: glow-tip 1600ms ease-in-out infinite; }
+@keyframes glow-breath { 0%, 100% { stroke-opacity: 0.22; } 20% { stroke-opacity: 0.85; } 70% { stroke-opacity: 0.22; } }
+@keyframes glow-body { 0%, 100% { fill-opacity: 0; } 18% { fill-opacity: 0.75; } 62% { fill-opacity: 0; } }
+@keyframes glow-tip { 0%, 6%, 100% { fill-opacity: 0.05; } 28% { fill-opacity: 0.85; } 74% { fill-opacity: 0.05; } }
+html[data-motion="off"] .arrow-glow { display: none; }
 /* Zugbewegung: Startfeld des Gegnerzugs, Feld unter der gezogenen Figur, Funken beim Schlagen, Staub beim Aufsetzen */
 .mark-from { fill: rgba(250, 204, 21, 0.75); }
 .mark-drop { fill: rgba(255, 255, 255, 0.28); stroke: #ffffff; stroke-width: 4; }
@@ -65,7 +75,6 @@ html[data-gfx="pixel"] .flat-board, html:not([data-gfx="pixel"]) .pixel-board { 
 .dust { fill: #d9cdb4; }
 /* Jubel nach dem Sieg (board.js celebrate): goldenes Konfetti; die klassischen Figuren neigen sich um ihren Fuss */
 .confetti.c0 { fill: #ffe27a; } .confetti.c1 { fill: #f5b82e; } .confetti.c2 { fill: #fff6c8; } .confetti.c3 { fill: #d98a1c; }
-.flat-board.cheering .piece { transform-origin: 50% 88%; }
 .board .piece { transform-box: fill-box; }
 
 .eval-bar { position: relative; width: 24px; margin: var(--rim-thin) 0 var(--rim); border-radius: 5px; background: #33373f; overflow: hidden; border: 1px solid var(--field-line); }
@@ -126,7 +135,6 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .tip-button { width: 100%; margin: 6px 0; }
 .resume { width: 100%; margin: 0 0 8px; }
 html button.primary.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-html[data-theme="dark"]:not([data-gfx="pixel"]) :is(.segmented button[aria-pressed="true"], button.primary.primary:not(:hover)) { background: #2563eb; border-color: #2563eb; }
 html button.primary.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
 html button.primary.primary:disabled, html button.primary.primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
 .tip-text { margin: 6px 0; font-size: var(--fs-m); }
@@ -320,6 +328,7 @@ html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim
 .pixel-board .mark-selected { fill: rgba(37, 99, 235, 0.42); }
 .pixel-board .mark-hint { fill: rgba(22, 163, 74, 0.55); }
 .pixel-board .mark-check { fill: rgba(220, 38, 38, 0.62); }
+.pixel-board .blocked-x { stroke-width: 10; stroke-linecap: square; stroke-opacity: 0.9; }
 .pixel-board .select-ring { display: block; fill: rgba(10, 30, 80, 0.35); stroke: #9fd8ff; stroke-width: 5; }
 .pixel-board .target.dot { fill: #2456e0; stroke: #ffffff; stroke-width: 4; }
 .pixel-board .target.ring { fill: none; stroke: #2456e0; stroke-width: 10; }

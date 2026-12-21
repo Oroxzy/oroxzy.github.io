@@ -1,6 +1,7 @@
 // SVG-Brett: zeichnet die Stellung, Markierungen und Pfeile; Züge per Klick (Figur, dann Feld) oder per Ziehen.
 // Das Brett kennt keine Regeln: Welche Felder möglich sind, fragt es über options.movesFrom(feld).
-// Hier steht das flache Brett („Klassisch“); board-pixel.js leitet davon das Pixel-Brett mit eigenen Figuren ab.
+// Grundbrett: Felder, Markierungen, Pfeile, Züge. board-pixel.js leitet davon das Pixel-Brett mit eigenen Figuren ab (das
+// flache Brett „Klassisch“ mit den SVG-Figuren gibt es seit dem 21.12.2026 nicht mehr).
 // Züge laufen sichtbar vom Start- zum Zielfeld (setPosition mit motion); was sich bewegt, rechnet planMotion aus.
 // Nach einem Sieg jubeln die Figuren (celebrate); wer wann wie hüpft, steht rein in units.js (cheerPlan, cheerAt).
 import { ANIM, CHEER, CHEER_FREE, CHEER_LIMIT, CHEER_REST, cheerPlan, cheerAt } from './units.js';
@@ -17,6 +18,39 @@ export function el(name, attrs = {}, parent = null) {
 
 const same = (a, b) => Boolean(a && b && a.color === b.color && a.type === b.type);
 // Bewegung ausgeschaltet? Gilt der eigene Schalter der App (app.js setMotion), nicht die Einstellung des Systems
+// Das Leuchten der Pfeile hängt wie die Sterne an der Uhr, nicht am Zeichnen: drawArrows baut die Pfeile laufend neu (jede
+// neue Zeile von Stockfish), und eine frisch gestartete Animation finge sonst jedes Mal von vorn an. Der negative Verzug
+// stellt sie auf die Stelle, an der sie nach der Uhr gerade wäre.
+const GLOW_MS = 1600;
+let glowCount = 0;   // eigene Namen für Filter und Verlauf je Pfeil, auch bei zwei Brettern
+const glowClock = () => `animation-delay: -${Math.round((document.timeline?.currentTime ?? performance.now()) % GLOW_MS)}ms`;
+
+// Pfeil als leichter Bogen: quadratische Kurve von Feldmitte zu Feldmitte, der Bauch rechts der Zugrichtung, je länger,
+// desto mehr (höchstens 34). frame(s) gibt Punkt und Richtung nach der Bogenlänge s, at(s, quer) den Punkt quer nach
+// rechts versetzt, line(von, bis) die Mittellinie als Pfad, box(rand) das Feld um den ganzen Bogen.
+function bend(x1, y1, x2, y2) {
+  const chord = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / chord, uy = (y2 - y1) / chord, bulge = Math.min(34, chord * 0.12);
+  const cx = (x1 + x2) / 2 - uy * bulge, cy = (y1 + y2) / 2 + ux * bulge, N = 48, samples = [], lengths = [0];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, a = (1 - t) ** 2, m = 2 * (1 - t) * t, c = t * t;
+    samples.push([a * x1 + m * cx + c * x2, a * y1 + m * cy + c * y2]);
+    if (i) lengths.push(lengths[i - 1] + Math.hypot(samples[i][0] - samples[i - 1][0], samples[i][1] - samples[i - 1][1]));
+  }
+  const frame = (s) => {
+    let i = 1;
+    while (i < N && lengths[i] < s) i++;
+    const [ax, ay] = samples[i - 1], [bx, by] = samples[i], d = lengths[i] - lengths[i - 1], f = (s - lengths[i - 1]) / d;
+    return { x: ax + (bx - ax) * f, y: ay + (by - ay) * f, dx: (bx - ax) / d, dy: (by - ay) / d };
+  };
+  const at = (s, across = 0) => { const p = frame(s); return `${(p.x - p.dy * across).toFixed(1)},${(p.y + p.dx * across).toFixed(1)}`; };
+  const line = (from, to) => {
+    const n = Math.max(2, Math.ceil((to - from) / 14));
+    return 'M' + Array.from({ length: n + 1 }, (_, i) => at(from + ((to - from) * i) / n).replace(',', ' ')).join('L');
+  };
+  const xs = [x1, x2, cx], ys = [y1, y2, cy], low = (v) => Math.min(...v), high = (v) => Math.max(...v);
+  const box = (pad) => ({ x: low(xs) - pad, y: low(ys) - pad, width: high(xs) - low(xs) + 2 * pad, height: high(ys) - low(ys) + 2 * pad });
+  return { length: lengths[N], frame, at, line, box };
+}
 export const calm = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'off';
 // ---------- Bewegung ohne eigene Ebenen ----------
 // Wie element.animate, nur setzt jedes Bild die Werte selbst (style), statt sie dem Browser als Animation zu übergeben.
@@ -162,7 +196,7 @@ export class Board {
     this.pieces = new Map();   // Feld → { color, type }
     this.selected = null;
     this.preselected = null;   // von selbst gewählt (Lektion), noch nicht angeklickt
-    this.marks = { last: [], check: null, mate: null, hint: [], goals: [] };
+    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], blocked: [] };
     this.arrows = [];
     this.drag = null;
     this.running = null;       // laufende Zugbewegung: { animations, land }
@@ -251,7 +285,7 @@ export class Board {
     const before = this.pieces, dropped = this.dropped;
     this.dropped = false;
     this.pieces = new Map(board.flat().filter(Boolean).map((p) => [p.square, { color: p.color, type: p.type }]));
-    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], ...marks };
+    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], blocked: [], ...marks };
     this.selected = null;
     this.layers.fx.replaceChildren();
     this.draw();
@@ -274,6 +308,12 @@ export class Board {
     const fill = (square, cls) => { const [x, y] = this.xy(square); el('rect', { x, y, width: 100, height: 100, class: cls }, marks); };
     for (const square of this.marks.last) fill(square, 'mark-last');
     for (const square of this.marks.hint) fill(square, 'mark-hint');
+    // Felder, auf die der König nicht darf (Lektion „Matt und Patt“): roter Schimmer und ein Kreuz
+    for (const square of this.marks.blocked) {
+      const [x, y] = this.xy(square), group = el('g', { class: 'mark-blocked' }, marks);
+      el('rect', { x, y, width: 100, height: 100, class: 'blocked-tint' }, group);
+      el('path', { d: `M${x + 30} ${y + 30}L${x + 70} ${y + 70}M${x + 70} ${y + 30}L${x + 30} ${y + 70}`, class: 'blocked-x' }, group);
+    }
     for (const square of this.marks.goals) this.star(...this.xy(square), marks);
     const goals = new Set(this.marks.goals);
     if (this.marks.check) fill(this.marks.check, 'mark-check');
@@ -382,20 +422,46 @@ export class Board {
     for (const square of order) this.image(square, this.pieces.get(square), layer).classList.toggle('is-selected', square === this.selected);
   }
 
+  // Pfeile als leichter Bogen (bend). Der beste Zug und die Drohung pulsieren wie ein Herzschlag: Der weiche Schein dahinter
+  // schwillt an, der Pfeil leuchtet auf, zum Ziel hin heller, und kurz danach glüht die Spitze. Das Leuchten sind Filter nur
+  // über diesem Pfeil (Feld in Brett-Massen, weil eine gerade Linie keine Höhe hat); bewegt werden nur stroke-dashoffset,
+  // stroke-opacity und fill-opacity (malen neu, keine eigene Ebene: Die Figuren bleiben scharf).
   drawArrows() {
     const layer = this.layers.arrows;
     layer.replaceChildren();
     // schwächere Pfeile zuerst, damit der beste oben liegt
     for (const arrow of [...this.arrows].reverse()) {
       const [x1, y1] = this.xy(arrow.from).map((v) => v + 50), [x2, y2] = this.xy(arrow.to).map((v) => v + 50);
-      const length = Math.hypot(x2 - x1, y2 - y1);
-      const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
-      const width = arrow.kind === 'rank1' || arrow.kind === 'threat' ? 17 : 11;
-      const head = width * 2.3, tip = length - 12, start = 26;
-      // Pfeil als eine Fläche: Schaft und Spitze
-      const point = (along, across) => `${(x1 + ux * along - uy * across).toFixed(1)},${(y1 + uy * along + ux * across).toFixed(1)}`;
-      const points = [point(start, width / 2), point(tip - head, width / 2), point(tip - head, head * 0.62), point(tip, 0), point(tip - head, -head * 0.62), point(tip - head, -width / 2), point(start, -width / 2)];
-      el('polygon', { points: points.join(' '), class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, layer);
+      const strong = arrow.kind === 'rank1' || arrow.kind === 'threat', width = strong ? 17 : 11;
+      const curve = bend(x1, y1, x2, y2), head = width * 2.3, tip = curve.length - 12, start = 26, base = tip - head;
+      // Spitze in Richtung ihres eigenen Stücks Bogen, Schaft als Streifen entlang der Kurve
+      const end = curve.frame(tip), root = curve.frame(base), size = Math.hypot(end.x - root.x, end.y - root.y);
+      const hx = (end.x - root.x) / size, hy = (end.y - root.y) / size;
+      const wing = (across) => `${(root.x - hy * across).toFixed(1)},${(root.y + hx * across).toFixed(1)}`;
+      const spike = [wing(head * 0.62), `${end.x.toFixed(1)},${end.y.toFixed(1)}`, wing(-head * 0.62)];
+      const n = Math.max(2, Math.ceil((base - start) / 14));
+      const edge = (across) => Array.from({ length: n + 1 }, (_, i) => curve.at(start + ((base - start) * i) / n, across));
+      const glow = strong && !arrow.faded && !calm(), id = glow ? ++glowCount : 0, clock = glow ? glowClock() : '';
+      if (glow) {
+        const back = el('g', { class: `arrow-glow ${arrow.kind}` }, layer), box = curve.box(60);
+        const fade = el('linearGradient', { id: `arrowFade${id}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, back);
+        for (const [offset, opacity] of [[0, 0.15], [0.45, 0.55], [1, 1]]) el('stop', { offset, 'stop-opacity': opacity }, fade);
+        const soft = el('filter', { id: `arrowSoft${id}`, filterUnits: 'userSpaceOnUse', ...box }, back);
+        el('feGaussianBlur', { stdDeviation: 10 }, soft);
+        const shine = el('filter', { id: `arrowShine${id}`, filterUnits: 'userSpaceOnUse', ...box }, back);
+        el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: 6, result: 'wide' }, shine);
+        el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: 2, result: 'soft' }, shine);
+        const merge = el('feMerge', {}, shine);
+        for (const part of ['wide', 'wide', 'soft', 'SourceGraphic']) el('feMergeNode', { in: part }, merge);
+        el('path', { d: curve.line(start, tip), class: 'glow-aura', 'stroke-width': 40, filter: `url(#arrowSoft${id})`, style: clock }, back);
+      }
+      const outline = [...edge(width / 2), ...spike, ...edge(-width / 2).reverse()].join(' ');
+      el('polygon', { points: outline, class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, layer);
+      if (glow) {
+        const front = el('g', { class: `arrow-glow ${arrow.kind}`, filter: `url(#arrowShine${id})` }, layer);
+        el('polygon', { points: outline, class: 'glow-body', fill: `url(#arrowFade${id})`, style: clock }, front);
+        el('polygon', { points: spike.join(' '), class: 'glow-tip', style: clock }, front);
+      }
     }
   }
 

@@ -22,10 +22,8 @@
         document.documentElement.style.setProperty('--ui-zoom', String(zoom));
       }
     } catch (e) { /* ohne Speicher: hell, 100 % */ }
-    // Grafik (Pixel oder Klassisch) aus dem Spielstand, damit beim Laden nichts umspringt
-    var gfx = 'pixel';
-    try { if (JSON.parse(localStorage.getItem('chessie-state')).gfx === 'classic') gfx = 'classic'; } catch (e) { /* Vorgabe: Pixel */ }
-    document.documentElement.setAttribute('data-gfx', gfx);
+    // nur noch das Pixel-Brett (seit 21.12.2026); data-gfx bleibt, weil die Pixel-Regeln in chessie.css daran hängen
+    document.documentElement.setAttribute('data-gfx', 'pixel');
     // Lernen, Spielen oder Analyse: ebenso vorher, sonst blitzen die falschen Tafeln auf
     var view = 'learn';
     try { view = JSON.parse(localStorage.getItem('chessie-state')).mode || view; } catch (e) { /* erster Besuch: Lernen */ }
@@ -48,7 +46,7 @@
     </div>
   </div>
   <nav class="actions" aria-label="Partie und Ansicht">
-    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton gfxControl zoomControl themeButton soundButton">☰ Menü</button>
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton zoomControl themeButton soundButton">☰ Menü</button>
     <span class="segmented" role="group" aria-label="Betriebsart">
       <button type="button" data-mode="learn" aria-pressed="false">Lernen</button><button type="button" data-mode="play" aria-pressed="true">Spielen</button><button type="button" data-mode="analyse" aria-pressed="false">Analyse</button>
     </span>
@@ -56,9 +54,6 @@
     <span class="history-buttons only-game"><button type="button" id="undoButton" title="Zug zurück (Pfeil links)" aria-label="Zug zurück" disabled>↶</button><button type="button" id="redoButton" title="Zug vor (Pfeil rechts)" aria-label="Zug vor" disabled>↷</button></span>
     <button type="button" id="flipButton" class="hdr-menu-item only-game" title="Brett drehen">Drehen</button>
     <button type="button" id="shareButton" class="hdr-menu-item only-game" title="Link mit der ganzen Partie in die Zwischenablage kopieren"><span class="hdr-long">Link kopieren</span><span class="hdr-short">Link</span></button>
-    <span id="gfxControl" class="segmented gfx-switch hdr-menu-item" role="group" aria-label="Grafik" data-menu-keep title="Grafik: Pixel-Spielfeld oder klassisches Brett">
-      <button type="button" data-gfx-choice="pixel" aria-pressed="true">Pixel</button><button type="button" data-gfx-choice="classic" aria-pressed="false">Klassisch</button>
-    </span>
     <button type="button" id="voiceTop" class="voice-button" aria-pressed="true" hidden><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 3h14v10H9l-4 4v-4H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path class="voice-lines" d="M6.5 6.5h7M6.5 9.5h4.5" stroke="currentColor" stroke-width="1.8"/><path class="voice-off" d="M2 18 18 2" stroke="currentColor" stroke-width="2.4"/></svg><span class="voice-word">Stimme</span></button>
     <span class="pref-group">
       <span id="zoomControl"></span>
@@ -75,7 +70,6 @@
       <div class="eval-bar" id="evalBar" role="img" aria-label="Bewertung"><div class="eval-white"></div><span></span></div>
       <div class="board-wrap">
         <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch unter dem Brett eintippen."></svg>
-        <svg id="board" class="board flat-board" role="group" aria-label="Schachbrett. Züge kannst du auch unter dem Brett eintippen."></svg>
         <div id="promotion" class="promotion" role="dialog" aria-label="Umwandlung: Figur wählen" hidden></div>
         <div id="noticeEvent" class="notice-event" role="status" hidden></div>
         <div id="noticeResult" class="notice-result" hidden></div>
