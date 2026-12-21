@@ -153,8 +153,8 @@ export const LIMITS = {
   crownDrop: [-1000, 1000], soleAngle: [0, 20],
   influenceDepth: [0.01, 200], Js: [0.001, 100],
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
-  // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 0.5 … 5, Auflast bis 1 km
-  slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
+  // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 1 … 5 (unter 1 wäre die Böschung rechnerisch instabil), Auflast bis 1 km
+  slopeAngle: [5, 85], Freq: [1, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
   // Bermen: höchstens 3, Höhe über dem Fuss und Breite wie Schichtdicken (0.01 … 100 m)
   berms: 3, bermZ: [0.01, 100], bermB: [0.01, 100],
   // Koten der Böschung (m ü. M.): vom Toten Meer bis über die höchsten Gipfel
@@ -166,6 +166,10 @@ export const LIMITS = {
   footB: [0.1, 100], footL: [0.1, 1000], footT: [0, 50], footV: [0, 1e6], footE: [0, 50], deltaR: [0, 45],
   footAngle: [0, 30], zs: [0.01, 200], phiFooting: [0, 60],
 };
+
+// Steifemodul, ab dem eine Meldung nachfragt: Wer M_E in kN/m² eintippt, liegt um den Faktor 1000 daneben (18000 statt
+// 18 MN/m²) und bekam eine Setzung von 0.00 cm (Prüfrunde 19.12.2026)
+export const ME_ASK = 500;
 
 export const deltaRatioValue = (key) => (key === '2/3' ? 2 / 3 : key === '1/3' ? 1 / 3 : 0);
 
@@ -232,6 +236,7 @@ export const FOOTING_FIELDS = {
   b: ['footB', 'm'], l: ['footL', 'm'], t: ['footT', 'm'], VG: ['footV', ''], VQ: ['footV', ''],
   eb: ['footE', 'm'], el: ['footE', 'm'], deltaR: ['deltaR', '°'], alpha: ['footAngle', '°'], beta: ['footAngle', '°'],
 };
+export const SHEET_GAMMA_G = [1, 1.35]; // Auswahl des Partialfaktors der Spundwand (Kap. 8: 1.0, wahlweise 1.35)
 export const FOOTING_FACTOR_FIELDS = ['gammaG', 'gammaQ', 'gammaPhi', 'gammaC', 'gammaGamma', 'gammaR'];
 
 export function emptyModel() {
@@ -363,12 +368,20 @@ export function sanitizeModel(raw, report = null) {
   });
 
   const sp = part(raw.sheetPile, 'sheetPile');
+  // γ_G kennt nur die zwei Werte der Auswahl. Ein anderer Wert (Datei, Link) würde gerechnet, während das Feld „1.00“ zeigt
+  // (Prüfrunde 19.12.2026: γ_G = 0.1 gab 3.50 m statt 7.21 m mit ✓). Ersetzt und mit
+  // beiden Werten gemeldet (aus 1.5 wird der kleinere Wert 1.35).
+  const sheetGammaG = (value) => {
+    if (Number.isNaN(value) || SHEET_GAMMA_G.includes(value)) return value;
+    bad('sheetPile.gammaG');
+    return value > 1 ? 1.35 : 1.0;
+  };
   const spBase = defaultSheetPile();
   const sigma = part(sp.sigma, 'sheetPile.sigma');
   m.sheetPile = {
     anchored: flag(sp.anchored, false, 'sheetPile.anchored'),
     u: read(sp.u, 0, 'sheetPile.u', true) ?? 0,
-    gammaG: read(sp.gammaG, 1.0, 'sheetPile.gammaG'),
+    gammaG: sheetGammaG(read(sp.gammaG, 1.0, 'sheetPile.gammaG')),
     coefAlpha: read(sp.coefAlpha, null, 'sheetPile.coefAlpha', true),
     coefBeta: read(sp.coefBeta, null, 'sheetPile.coefBeta', true),
     coefDelta: read(sp.coefDelta, null, 'sheetPile.coefDelta', true),
@@ -488,7 +501,7 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
   const add = (code, field, params = {}, id) => issues.push(id === undefined ? { code, field, params } : { code, field, id, params });
   const range = (value, limits, field, unit, id) => {
     if (!outside(value, limits)) return;
-    add(Number.isFinite(value) ? 'valueRange' : 'valueNotNumber', field, { min: limits[0], max: limits[1], unit }, id);
+    add(Number.isFinite(value) ? 'valueRange' : 'valueNotNumber', field, { value, min: limits[0], max: limits[1], unit }, id);
   };
   // Böschung mit Koten: H, z und der waagrechte GWS kommen aus den Koten (BOK, BUK, Berme, GWS) – die Meldungen dazu
   // stehen unten im Block der Böschung und nennen die Koten

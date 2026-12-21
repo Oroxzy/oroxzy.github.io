@@ -38,10 +38,11 @@
 // tragen die Bodenflächen zusätzlich die Klassen der Böschung (gb-sl-layer, gb-sl-rest, gb-sl-edge, css/figure.css).
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
-import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import {
   COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
   lineSvg, polySvg, arrowSvg,
+  LINE_WEIGHTS, dimLine, extLine,
 } from './figure.js';
 import { footingInput } from './footing.js';
 
@@ -234,8 +235,8 @@ function build(inp, ft, view, width) {
   const print = !!view.print;
   const colorOf = typeof view.colorOf === 'function' ? view.colorOf : () => 1;
   const narrow = width < 520;
-  const fs = narrow ? 10 : 11.5; // Beschriftung
-  const fsS = narrow ? 9.5 : 10.5; // Nebentexte
+  const fs = narrow ? 11 : 11.5; // Beschriftung
+  const fsS = 11; // Nebentexte
   const S = typeof view.style === 'string' && Object.prototype.hasOwnProperty.call(FIGURE_STYLE_DEFS, view.style) ? FIGURE_STYLE_DEFS[view.style] : null;
   const tb = !!S; // Stile mit Signatur (Schraffur, Lehrbuch, Sepia, Tusche)
   const P = S ? { ...COLORS, ...S.colors } : COLORS;
@@ -362,7 +363,7 @@ function build(inp, ft, view, width) {
   const cx1 = mechM ? Math.max(b, Math.min(mechM.xMax, capR)) + Math.max(0.15 * b, 0.15) : b + Math.max(0.9 * b, 0.6);
   const mechLow = mechM ? Math.max(mechM.yMin, capD) : 0;
   // view.height (App: freie Fensterhöhe): auf grossen Bildschirmen darf die Skizze höher werden als 760 px
-  const heightMax = print ? 640 : clamp(width * (narrow ? 1.2 : 0.8), 340, Math.max(760, num(view.height, 0)));
+  const heightMax = print ? 640 : Math.min(clamp(width * (narrow ? 1.2 : 0.8), 340, Math.max(760, num(view.height, 0))), Math.max(340, num(view.heightLimit, Infinity)));
 
   const layoutOf = (s, withZs, withWater) => {
     const tail = hasV ? arrowLenOf(s) * Math.sin(delta * DEG) + 10 : 0;
@@ -502,8 +503,13 @@ function build(inp, ft, view, width) {
     ? L('γ in kN/m³ · c, q, σ in kN/m² · M_{E} in MN/m² · Masse in m', 'γ in kN/m³ · c, q, σ in kN/m² · M_{E} in MN/m² · lengths in m')
     : L('γ in kN/m³ · c, q und σ in kN/m² · Masse in m', 'γ in kN/m³ · c, q and σ in kN/m² · lengths in m');
   const footShort = withME ? L('γ kN/m³ · c, q, σ kN/m² · M_{E} MN/m² · Masse m', 'γ kN/m³ · c, q, σ kN/m² · M_{E} MN/m² · lengths m') : L('γ kN/m³ · c, q, σ kN/m² · Masse m', 'γ kN/m³ · c, q, σ kN/m² · lengths m');
-  const footText = rich(textWidth(rich(footLong).plain, Math.max(fsS, FOOT_PX)) * 1.04 < width - 2 * padX ? footLong : footShort);
-  const footW = textWidth(footText.plain, Math.max(fsS, FOOT_PX));
+  const footPx = Math.max(fsS, FOOT_PX); // so gross zeigt css/figure.css die Zeile am Handy
+  const footFits = (text) => textWidth(rich(text).plain, footPx) * 1.04 < width - 2 * padX;
+  // Passt am kleinsten Handy auch die kurze Zeile nicht (englisch „lengths m“), stehen die Einheiten auf zwei Zeilen
+  const footTexts = (footFits(footLong) ? [footLong] : footFits(footShort) ? [footShort]
+    : (() => { const i = footShort.lastIndexOf(' · ', footShort.lastIndexOf(' · ') - 1); return [footShort.slice(0, i), footShort.slice(i + 3)]; })()).map(rich);
+  const footW = Math.max(...footTexts.map((t) => textWidth(t.plain, footPx)));
+  const footExtra = (footTexts.length - 1) * (footPx + 2);
 
   // ------------------------------------------------------------ Muster (Stile mit Signatur)
   const pats = new Map();
@@ -549,9 +555,9 @@ function build(inp, ft, view, width) {
   };
   // Beton im Schnitt: Fläche, in den Stilen mit Signatur mit 45°-Schraffur (wie figure.js)
   const concreteSvg = (cls, points) => (tb
-    ? polySvg(`gb-concrete ${cls}`, points, { fill: P.concrete, stroke: P.concreteLine, width: S.line })
-      + polySvg('gb-concrete-hatch', points, { fill: lineHatch('beton', P.concreteLine, 6.5, 0.7, 45, 'gb-hatch-concrete') })
-    : polySvg(`gb-concrete ${cls}`, points, { fill: P.concrete, stroke: P.concreteLine, width: 1.2 }));
+    ? polySvg(`gb-concrete ${cls}`, points, { fill: P.concrete, stroke: P.concreteLine, width: r1(LINE_WEIGHTS.cut * (narrow ? 0.86 : 1)) })
+      + polySvg('gb-concrete-hatch', points, { fill: lineHatch('beton', P.concreteLine, 6.5, LINE_WEIGHTS.hatch, 45, 'gb-hatch-concrete') })
+    : polySvg(`gb-concrete ${cls}`, points, { fill: P.concrete, stroke: P.concreteLine, width: r1(LINE_WEIGHTS.cut * 0.8 * (narrow ? 0.86 : 1)) }));
 
   // ------------------------------------------------------------ Boden
   const layers = inp.layers.map((x) => ({ ...x, yTop: t - x.top, yBottom: x.bottom === Infinity || !fin(x.bottom) ? null : t - x.bottom }));
@@ -657,7 +663,7 @@ function build(inp, ft, view, width) {
   const rB = narrow ? 26 : 34; // Winkelbogen β
   for (const pts of [groundLeft, groundRight]) {
     if (pts[1][0] - pts[0][0] < 1) continue;
-    mid.push(`<polyline class="gb-terrain" points="${ptsText(pts)}" fill="none" stroke="${P.layerLine}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+    mid.push(`<polyline class="gb-terrain" points="${ptsText(pts)}" fill="none" stroke="${P.layerLine}" stroke-width="${r1(LINE_WEIGHTS.ground * (narrow ? 0.86 : 1))}" stroke-linejoin="round" stroke-linecap="round"/>`);
     hard.push(...segsOf(pts));
   }
   if (tb) {
@@ -805,12 +811,12 @@ function build(inp, ft, view, width) {
       for (let i = 0; i <= count; i++) {
         const x = pa + ((pb - pa) * i) / count;
         const yg = Y(gY(Wx(x))) - 3;
-        qParts.push(arrowSvg('gb-load-arrow', x, yg - lenA, x, yg, P.load, { width: 1.3, head: 6 }));
+        qParts.push(arrowSvg('gb-load-arrow', x, yg - lenA, x, yg, P.load, { width: 1, head: 6 }));
         hard.push([x, yg - lenA, x, yg]);
         tops.push(yg - lenA);
         xs.push(x);
       }
-      qParts.push(lineSvg('gb-load-line', pa, tops[0], pb, tops[tops.length - 1], P.load, { width: 1.3 }));
+      qParts.push(lineSvg('gb-load-line', pa, tops[0], pb, tops[tops.length - 1], P.load, { width: 1.8 }));
       hard.push([pa, tops[0], pb, tops[tops.length - 1]]);
       // Belegung je Pfeilfeld: auf dem geneigten Vorgelände bleibt der Boden darunter frei
       if (Math.abs(tops[tops.length - 1] - tops[0]) < 1) placer.add(pa - 2, Math.min(...tops) - 1, pb + 2, Math.max(...tops) + lenA + 3);
@@ -1093,9 +1099,9 @@ function build(inp, ft, view, width) {
     }
     if (failed.length) inKey.sigma = rich(failed.join(' · '));
   }
-  if (pres && pres.biaxialOut) notes.push(L('Sohldruck zweiachsig ausserhalb des Kerns: grösste Eckpressung nicht gerechnet', 'biaxial base pressure outside the core: largest corner pressure not computed'));
+  if (pres && pres.biaxialOut) notes.push(L('Sohldruck zweiachsig ausserhalb des Kerns: grösste Eckpressung nicht gerechnet', 'biaxial base pressure outside the kern: largest corner pressure not computed'));
   if (pres && pres.lOut) notes.push(L('Sohldruck: klaffende Fuge in Richtung l, quer zum Schnitt – Werte in der Ergebniskarte', 'base pressure: gaping joint in direction l, across the section – values in the results card'));
-  if (presFig && presFig.mid) notes.push(L('Sohldruck im Schnitt durch die Mitte; mit e_l stehen die Eckwerte in der Ergebniskarte', 'base pressure in the section through the centre; with e_l the corner values are in the results card'));
+  if (presFig && presFig.mid) notes.push(L('Sohldruck im Schnitt durch die Mitte; mit e_{l} stehen die Eckwerte in der Ergebniskarte', 'base pressure in the section through the centre; with e_{l} the corner values are in the results card'));
 
   // Wasser: Zeichen ▽ und Name
   if (water) {
@@ -1184,7 +1190,7 @@ function build(inp, ft, view, width) {
       out.push(textSvg(x0, y0 + fsS, esc(L('Draufsicht', 'Plan view')), { size: fsS, color: P.muted, cls: 'gb-ft-plan-title', weight: 600 }));
       placer.add(x0 - 1, y0, x0 + textWidth(L('Draufsicht', 'Plan view'), fsS, 600) + 2, y0 + fsS + 4);
       const rect = [[PX(0), PY(0)], [PX(b), PY(0)], [PX(b), PY(l)], [PX(0), PY(l)]];
-      out.push(polySvg('gb-concrete gb-ft-plan', rect, { fill: P.concrete, stroke: P.concreteLine, width: tb ? S.line : 1.2 }));
+      out.push(polySvg('gb-concrete gb-ft-plan', rect, { fill: P.concrete, stroke: P.concreteLine, width: tb ? S.line : LINE_WEIGHTS.edge }));
       if (results && bEff > 1e-9 && l - 2 * el > 1e-9) {
         const eff = [[PX(2 * eb), PY(2 * el)], [PX(b), PY(2 * el)], [PX(b), PY(l)], [PX(2 * eb), PY(l)]];
         out.push(polySvg('gb-ft-plan-eff', eff, { fill: P.result, opacity: 0.2, stroke: P.result, width: 1.2, dash: '4 2' }));
@@ -1291,7 +1297,10 @@ function build(inp, ft, view, width) {
     if (Rd !== null) lines.push({ key: '', label: rich(`R_{N,d} = ${fx(Rd)} ${unitF}`), color: P.ink, weight: 400, tail: atMax ? L(' · Höchstlast', ' · max. load') : '' });
     if (verdict) {
       lines.push({ key: '', label: rich(`E_{N,d} = ${fx(verdict.E)} ${unitF}`), color: P.ink, weight: 400 });
-      lines.push({ key: '', label: rich(`η = ${fx(verdict.eta)}`), color: verdict.ok ? P.result : P.active, weight: 700, tail: verdict.ok ? ' ≤ 1' : ' > 1', tailColor: verdict.ok ? P.result : P.active });
+      // grün nur, wenn der Nachweis gilt: nicht bei klaffender Fuge über die halbe Sohle, Gleiten oder β ≥ φ_d
+      const valid = verdict.ok && !(ft.pressure && ft.pressure.halfOk === false) && !(ft.sliding && ft.sliding.ok === false) && ft.slopeValid !== false;
+      const tone = valid ? P.result : P.active;
+      lines.push({ key: '', label: rich(`η = ${fx(verdict.eta)}`), color: tone, weight: 700, tail: verdict.ok ? ' ≤ 1' : ' > 1', tailColor: tone });
     }
     if (slides) lines.push({ key: '', label: rich(L('Gleiten: H_{d} > A′·c_{d}', 'sliding: H_{d} > A′·c_{d}')), color: P.active, weight: 600 });
     if (settle) lines.push({ key: '', label: rich(`s = ${fx(settle.sCm)} cm`), color: P.ink, weight: 400 });
@@ -1463,12 +1472,13 @@ function build(inp, ft, view, width) {
 
   // ------------------------------------------------------------ Hinweise und Fusszeile
   // Hinweise: unten links im Schnitt, sonst unter dem Schnitt (zu lang: in Zeilen umbrochen)
+  // Formelzeichen mit Index wie in den übrigen Beschriftungen („e_{l}“ → rich), gemessen wird die gesetzte Fassung
   const wrap = (text, maxW) => {
     const out = [];
     let line = '';
     for (const word of text.split(' ')) {
       const next = line ? `${line} ${word}` : word;
-      if (line && textWidth(next, fsS) > maxW) {
+      if (line && textWidth(rich(next).plain, fsS) > maxW) {
         out.push(line);
         line = word;
       } else line = next;
@@ -1478,13 +1488,14 @@ function build(inp, ft, view, width) {
   };
   notes.forEach((text, i) => {
     const yy = yBotSec - 6 - i * (fsS + 5);
-    const spot = cand(secLeft + 4, yy, text, fsS, 'start');
-    if (placer.cost(spot.box) === 0 && hitCount(hard, spot.box) === 0 && spot.box.x1 <= secRight) put(spot, esc(text), { size: fsS, color: P.muted, cls: 'gb-ft-note' });
+    const note = rich(text);
+    const spot = cand(secLeft + 4, yy, note.plain, fsS, 'start');
+    if (placer.cost(spot.box) === 0 && hitCount(hard, spot.box) === 0 && spot.box.x1 <= secRight) put(spot, note.svg, { size: fsS, color: P.muted, cls: 'gb-ft-note' });
     else {
       const room = rightAt(belowFlow.y) - secLeft;
-      const lines2 = wrap(text, room >= 160 ? room : width - padX - secLeft);
-      const box = reserveBelow(Math.ceil(Math.max(...lines2.map((x) => textWidth(x, fsS)))), lines2.length * (fsS + 4) - 1);
-      lines2.forEach((x, k) => labels.push(textSvg(box.x0, box.y0 + k * (fsS + 4) + fsS * 0.82 + 1, esc(x), { size: fsS, color: P.muted, cls: 'gb-ft-note' })));
+      const lines2 = wrap(text, room >= 160 ? room : width - padX - secLeft).map(rich);
+      const box = reserveBelow(Math.ceil(Math.max(...lines2.map((x) => textWidth(x.plain, fsS)))), lines2.length * (fsS + 4) - 1);
+      lines2.forEach((x, k) => labels.push(textSvg(box.x0, box.y0 + k * (fsS + 4) + fsS * 0.82 + 1, x.svg, { size: fsS, color: P.muted, cls: 'gb-ft-note' })));
     }
   });
   let height = heightCore;
@@ -1492,8 +1503,8 @@ function build(inp, ft, view, width) {
     const besideFoot = belowFlow.x - 16 + 16 + footW < width - padX && belowFlow.y + belowFlow.rowH >= belowFlow.bottom - 1;
     height = Math.max(heightCore, Math.round(belowFlow.bottom + 6 + (besideFoot ? fsS : footRoom)));
   }
-  height = Math.round(Math.max(height, heightCore));
-  labels.push(textSvg(width - padX, height - 6, footText.svg, { size: fsS, color: P.muted, cls: 'gb-muted gb-foot', anchor: 'end' }));
+  height = Math.round(Math.max(height, heightCore) + footExtra);
+  footTexts.forEach((t, i) => labels.push(textSvg(width - padX, height - 6 - (footTexts.length - 1 - i) * (footPx + 2), t.svg, { size: fsS, color: P.muted, cls: 'gb-muted gb-foot', anchor: 'end' })));
 
   // ------------------------------------------------------------ zusammensetzen
   const classes = ['figure', 'gb-sketch', 'gb-footing', 'gb-mode-footing'];

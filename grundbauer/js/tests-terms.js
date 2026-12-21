@@ -86,6 +86,14 @@ function listChecks() {
   checks.push(check(/Ankerkraft/.test(A('sheet').text.de) && /Betonfläche/.test(A('wall').text.de) && /Antrieb/.test(termForKey('A_25', termsFor('slope')).text.de),
     'A: Ankerkraft (Spundwand), Betonfläche (Stützmauer), A_i Antrieb der Lamelle (Böschung)'));
   const T = (area) => termForKey('T', termsFor(area));
+  // Ein Buchstabe im Index ist keine eigene Grösse: M_V erklärt nicht die Kraft V, σ_f,q nicht die Auflast q
+  const boxOf = (area, tex) => texTerms(tex, termsFor(area)).map((t) => plain(t.sym));
+  const indexOnly = [['wall', 'V', 'M_V = G \\cdot x_G', 'V = G + E_v'], ['footing', 'q', '\\sigma_{f,q} = N_q \\cdot \\Pi_q', 'f = q \\cdot N_q'], ['footing', 's', 'J_s = \\sum \\Delta J_{s,i}', 's = p \\cdot J_s'], ['earth', 'w, W', '\\gamma_{w} \\cdot h_{w}', 'W = w \\cdot h_{w}']];
+  const wrong = indexOnly.filter(([area, sym, index, own]) => boxOf(area, index).includes(sym) || !boxOf(area, own).includes(sym));
+  checks.push(check(!wrong.length, `Buchstabe im Index ist keine eigene Grösse (V, q, s, w)${wrong.length ? ` – falsch: ${wrong.map((x) => x[1]).join(' | ')}` : ''}`));
+  // m steht bei Hangwasser auch mitten in der Formel; der Index m bei Spencer ist etwas anderes
+  const seep = (tex) => boxOf('slope', tex).includes('m, d');
+  checks.push(check(seep('F_m = \\left(1 - m \\cdot \\dfrac{\\gamma_w}{\\gamma}\\right)') && seep('m = \\dfrac{h_1 - d}{h_1}') && !seep('F_m = 1.21') && !seep('\\sum Q_i(F_m, \\theta) \\cdot a_i = 0'), 'Hangwasser: m ist auch mitten in der Formel erklärt, der Index m nicht'));
   checks.push(check(/Einbindetiefe/.test(T('earth').text.de) && /treibt/.test(T('slope').text.de), 'T: Einbindetiefe (Erddruck, Spundwand, Stützmauer), treibende Kraft (Böschung)'));
   checks.push(check(termForKey('K_ah2,min', termsFor('earth')) === termForKey('K_ah', termsFor('earth')) && termForKey('K_ph1', termsFor('wall')).sym === 'K<sub>ph</sub>'
     && termForKey('e_ah2,obennetto', termsFor('earth')).sym === 'e<sub>ah</sub>' && termForKey('W_erf,S240', termsFor('sheet')).sym === 'W<sub>erf</sub>',
@@ -163,8 +171,14 @@ function coverageChecks() {
       setLanguage(language);
       const missing = new Set();
       let count = 0;
-      for (const example of EXAMPLES) {
-        const model = exampleModel(example);
+      // dazu eine Böschung mit Wasser im Zugriss (frei gewählt), die kein Beispiel zeigt, je ohne und mit SIA 267
+      const wet = ['global', 'sia267'].map((method) => {
+        const m = exampleModel(EXAMPLES.find((e) => e.id === 'boeschung-lehm'));
+        Object.assign(m, { H: 5, q: 0, gws: 1.5, layers: [{ ...m.layers[0], h: 10, gamma: 18, phi: 25, c: 15 }] });
+        Object.assign(m.slope, { angle: 50, freeSurface: true, method });
+        return m;
+      });
+      for (const model of [...EXAMPLES.map(exampleModel), ...wet]) {
         const list = termsFor(model.mode);
         const html = withFakeKatex(() => solutionOf(model, 'explain'));
         for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
@@ -176,7 +190,7 @@ function coverageChecks() {
           }
         }
       }
-      checks.push(check(count > 1000 && !missing.size, `${language}: ${count} Formelzeichen in allen Beispielen haben eine Erklärung${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
+      checks.push(check(count > 1000 && !missing.size, `${language}: ${count} Formelzeichen in allen Beispielen und bei Wasser im Zugriss haben eine Erklärung${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
     }
   } finally {
     setLanguage(before);
@@ -203,6 +217,42 @@ function tipChecks() {
   return { title: 'Erklärt: Begriffe und Erklärung beim Überfahren', checks };
 }
 
+// Prüfrunde 19.12.2026: Begriffe passen zur Rechnung daneben, und jede Grösse hat in Lösungsweg und Meldungen ein Wort
+const OLD_WORDS = {
+  de: /Sohlpressung|Partialfaktor|Teilsicherheitsfaktor|Teilsicherheiten|Sohlenneigung|[Ww]irksame Fläche|Fundamenthöhe Mitte|[Pp]assiver Erddruck|Formbeiwert|Tiefenbeiwert|Korrekturbeiwert|Bemessungssituation/,
+  en: /(?<![Uu]ltimate )[Bb]earing pressure|[Cc]ontact pressure|[Ss]ettlement factor|[Pp]artial safety|[Pp]ermissible stress|[Rr]estoring|[Aa]xis of overturning|[Pp]arallelogram of forces|[Dd]epth of influence|[Ee]xcavation relief|earth resistance|p_\{\\text\{base|design situation/,
+};
+function wordingChecks() {
+  const checks = [];
+  const before = lang();
+  const textOf = (area, sym, lng) => { const term = termsFor(area).find((x) => x.sym === sym); return term ? term.text[lng] : ''; };
+  for (const [area, sym, de, en, what] of [
+    ['wall', 'F<sub>G</sub>', /R<sub>d<\/sub> \/ H<sub>d<\/sub>/, /R<sub>d<\/sub> \/ H<sub>d<\/sub>/, 'Gleiten: F_G = R_d / H_d bei waagrechter Sohle'],
+    ['wall', 'M<sub>V</sub>, M<sub>H</sub>', /linke Fundamentkante/, /left edge of the footing/, 'Sohldruck: Momente um die linke Fundamentkante'],
+    ['slope', 'z<sub>1</sub>, b<sub>1</sub>', /Höhe über dem Fuss/, /height above the toe/, 'Berme: z_1 über dem Fuss'],
+  ]) checks.push(check(de.test(textOf(area, sym, 'de')) && en.test(textOf(area, sym, 'en')), what));
+  const fMin = termsFor('slope').find((x) => /^F<sub>min/.test(x.sym));
+  checks.push(check(fMin && !/aller Verfahren/.test(fMin.text.de) && /Überschlag/.test(fMin.text.de) && /estimate/.test(fMin.text.en), 'Böschung: F_min ohne Überschlag und ebene Gleitfuge'));
+  const found = [];
+  try {
+    for (const lng of ['de', 'en']) {
+      setLanguage(lng, { store: false });
+      for (const ex of EXAMPLES) {
+        const hit = withFakeKatex(() => solutionOf(exampleModel(ex), 'explain')).replace(/<[^>]+>/g, ' ').match(OLD_WORDS[lng]);
+        if (hit) found.push(`${ex.id} [${lng}]: ${hit[0]}`);
+      }
+    }
+    setLanguage('de', { store: false });
+    const swapped = exampleModel(EXAMPLES.find((x) => x.id === 'fundament-einzel-ausmitte'));
+    swapped.footing.l = 1.5;
+    checks.push(check(/δ_R|δ<sub>R/.test(withFakeKatex(() => solutionOf(swapped, 'explain'))) && plain(withFakeKatex(() => solutionOf(swapped, 'explain'))).includes('(in Richtung l)'), 'Fundament mit l < b: Lastneigung in Richtung l, wie die Meldung'));
+  } finally {
+    setLanguage(before, { store: false });
+  }
+  checks.push(check(!found.length, `ein Wort je Grösse in allen Lösungswegen${found.length ? ` – ${found.slice(0, 4).join('; ')}` : ''}`));
+  return { title: 'Begriffe passen zur Rechnung, ein Wort je Grösse', checks };
+}
+
 export function testGroups() {
-  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks()];
+  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), wordingChecks()];
 }

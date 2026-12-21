@@ -56,10 +56,11 @@ const stepsOf = (key) => (WALL_ANGLES.includes(key)
   ? { snap: WALL_ANGLE_SNAP, fine: WALL_ANGLE_FINE, page: WALL_ANGLE_PAGE }
   : { snap: WALL_SNAP, fine: WALL_SNAP_FINE, page: WALL_PAGE });
 // Wert mit Einheit: „400 cm“, „5°“
-export const wallValueText = (key, value) => (finite(value) ? `${plain(value)}${WALL_ANGLES.includes(key) ? '°' : ' cm'}` : L('keine Zahl', 'not a number'));
+export const wallValueText = (key, value) => (finite(value) ? `${plain(value).replace('-', '−')}${WALL_ANGLES.includes(key) ? '°' : ' cm'}` : L('keine Zahl', 'not a number'));
 
 const SYMBOLS = {
-  hW: ['h', 'W'], bW: ['b', 'W'], bWtop: ['b', 'Wo'], crown: ['ü', ''], bL: ['b', 'L'], bR: ['b', 'R'],
+  hW: ['h', 'W'], bW: ['b', 'W'], get bWtop() { return ['b', L('Wo', 'Wt')]; }, // oben / top
+  crown: ['ü', ''], bL: ['b', 'L'], bR: ['b', 'R'],
   hFL: ['h', 'FL'], hFM: ['h', 'FM'], hFR: ['h', 'FR'],
   alpha: ['α', ''], crownDrop: ['Δh', 'K'], soleAngle: ['α', 's'], keyX: ['a', 'N'], keyB: ['b', 'N'], keyT: ['t', 'N'],
 };
@@ -79,7 +80,7 @@ export const wallDimSymbolHtml = (key, links = {}) => {
 
 export function wallDimName(key, links = {}) {
   switch (key) {
-    case 'hW': return L('Wandhöhe', 'Wall height');
+    case 'hW': return L('Wandhöhe ab OK Fundament', 'Stem height above the footing');
     case 'bW': return links.uniform ? L('Wandbreite', 'Wall width') : L('Wandbreite unten', 'Wall width at the base');
     case 'bWtop': return L('Wandbreite oben', 'Wall width at the top');
     case 'crown': return L('Kronenüberstand über dem Gelände', 'Crest projection above ground level');
@@ -90,7 +91,7 @@ export function wallDimName(key, links = {}) {
     case 'hFR': return L('Fundamenthöhe rechts', 'Footing depth right');
     case 'alpha': return L('Wandneigung (α > 0: Wandkopf zur Erdseite)', 'Wall inclination (α > 0: wall top towards the retained soil)');
     case 'crownDrop': return L('Gefälle der Mauerkrone (vorn tiefer; negativ: vorn höher)', 'Fall of the wall crest (front lower; negative: front higher)');
-    case 'soleAngle': return L('Sohlenneigung (Ferse tiefer als die Spornspitze)', 'Base inclination (heel lower than the toe)');
+    case 'soleAngle': return L('Sohlneigung (Ferse tiefer als die Spornspitze)', 'Base inclination (heel lower than the toe)');
     case 'keyX': return L('Schubnocke: Abstand von der Spornspitze', 'Shear key: distance from the toe');
     case 'keyB': return L('Schubnocke: Breite', 'Shear key: width');
     case 'keyT': return L('Schubnocke: Tiefe unter der Sohle', 'Shear key: depth below the base');
@@ -537,7 +538,7 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   out.push(`<g class="gb-we-body${structural ? ' is-bad' : ''}"><polygon points="${pts(shape.footing)}"/>${shape.key ? `<polygon class="gb-we-key" points="${pts(shape.key.points)}"/>` : ''}<polygon points="${pts(shape.wall)}"/></g>`);
 
   // --- Massketten
-  const shown = (key) => (finite(valueOf(key)) ? `${plain(valueOf(key))}${WALL_ANGLES.includes(key) ? '°' : ''}` : '?');
+  const shown = (key) => (finite(valueOf(key)) ? `${plain(valueOf(key)).replace('-', '−')}${WALL_ANGLES.includes(key) ? '°' : ''}` : '?');
   const dims = [];
   const dim = (key, line, at) => {
     dims.push({ key, line, ...at, text: shown(key), size: labelWidth(key, shown(key), links) });
@@ -650,10 +651,10 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
     }
     axes.push({ key, x, y });
   }
-  out.push(`<g class="gb-we-axes" role="radiogroup" aria-label="${esc(L('Kippachse', 'Axis of overturning'))}">${axes.map(({ key, x, y }) => {
+  out.push(`<g class="gb-we-axes" role="radiogroup" aria-label="${esc(L('Kippachse', 'Overturning axis'))}">${axes.map(({ key, x, y }) => {
     const on = key === chosen;
     // Ferse aussen bleibt wählbar, mit Hinweis (Entscheid 08.12.2026, Meldung wallAxisHeel)
-    const name = `${L('Kippachse', 'Axis of overturning')}: ${wallAxisName(key)}${key === 'heelR' ? ` – ${wallAxisNote()}` : ''}`;
+    const name = `${L('Kippachse', 'Overturning axis')}: ${wallAxisName(key)}${key === 'heelR' ? ` – ${wallAxisNote()}` : ''}`;
     return `<g class="gb-we-axis${on ? ' is-on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-axis="${key}" aria-label="${esc(name)}"><title>${esc(name)}</title>`
       + `<circle class="gb-we-hit" cx="${px(x)}" cy="${px(y)}" r="10"/><circle class="gb-we-hit gb-we-coarse" cx="${px(x)}" cy="${px(y)}" r="22"/>`
       + `<circle class="gb-we-ring" cx="${px(x)}" cy="${px(y)}" r="9"/><circle class="gb-we-dot" cx="${px(x)}" cy="${px(y)}" r="${on ? 5 : 4}"/></g>`;

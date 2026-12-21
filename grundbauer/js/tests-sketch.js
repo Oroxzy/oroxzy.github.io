@@ -55,7 +55,16 @@ function withoutDetails(svg) {
 const skIds = (text) => [...new Set([...String(text).matchAll(/\sdata-sk="([^"]+)"/g)].flatMap((m) => decode(m[1]).split(' ')))];
 
 // Kästchen der (nicht gedrehten) Schrift eines Stücks SVG; k: geschätzte Zeichenbreite je Schriftgrösse
+// Im Browser gilt die gemessene Breite, wenn sie kleiner ist als die geschätzte (schmale Buchstaben: l, i, t)
+let ruler = null;
+function realWidth(text, size, weight, font) {
+  if (typeof document === 'undefined') return Infinity;
+  if (!ruler) ruler = document.createElement('canvas').getContext('2d');
+  ruler.font = `${weight || 400} ${size}px ${font || "system-ui, -apple-system, 'Segoe UI', sans-serif"}`;
+  return ruler.measureText(text.replace(/\d/g, '0')).width;
+}
 function textBoxes(svg, k = 0.48) {
+  const font = decode(attr((String(svg).match(/<svg([^>]*)>/) || [])[1] || '', 'font-family') || '');
   const boxes = [];
   for (const m of String(svg).matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)) {
     if (/transform=/.test(m[1])) continue;
@@ -66,7 +75,8 @@ function textBoxes(svg, k = 0.48) {
     let w = 0;
     for (const p of m[2].matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>|([^<]+)/g)) {
       const fs = p[1] && attr(p[1], 'font-size') ? Number(attr(p[1], 'font-size')) : size;
-      w += decode(p[2] ?? p[3]).length * fs * k;
+      const text = decode(p[2] ?? p[3]);
+      w += Math.min(text.length * fs * k, realWidth(text, fs, attr(m[1], 'font-weight'), font));
     }
     const x1 = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
     boxes.push({ x1, x2: x1 + w, y1: y - size * 0.68, y2: y + size * 0.18, text: decode(m[2].replace(/<[^>]+>/g, '')) });
@@ -237,6 +247,13 @@ export const EDGE_CASES = [
     m.layers = [layer(0, 'active', 30, 32.5)];
   } },
   { id: 'spundwand-klein', from: 'spundwand-frei', expect: ['sheetHeight', 'embedment'], patch: (m) => {
+    m.H = 0.5;
+    m.T = 0.6;
+    m.q = 10;
+    m.layers = [layer(0, 'active', 1.5, 30)];
+  } },
+  // H′ = 0 (kleine Höhe ohne Auflast): keine Bemessung, also auch keine Skizze der Einbindetiefe (Prüfrunde 19.12.2026)
+  { id: 'spundwand-null', from: 'spundwand-frei', expect: ['sheetHeight'], never: ['embedment', 'sheetMoment', 'sheetProfile'], patch: (m) => {
     m.H = 0.5;
     m.T = 0.6;
     m.q = 0;
@@ -446,6 +463,10 @@ export function testGroups() {
         for (const style of STYLES) {
           const { html } = solve(edgeModel(edge), { style });
           solutionChecks(checks, `${edge.id} ${style}`, html, { expect: style === 'simple' ? edge.expect : null, language, style });
+          if (edge.never && style === 'simple') {
+            const extra = figures(html).map((f) => f.kind).filter((kind) => edge.never.includes(kind));
+            checks.push(check(!extra.length, `${edge.id}: keine Skizze ${edge.never.join(', ')}${extra.length ? ` – da: ${extra.join(', ')}` : ''}`));
+          }
         }
       }
       groups.push({ title: `Lösungsskizze: Randfälle (${language.toUpperCase()})`, checks });
@@ -641,8 +662,8 @@ export function testGroups() {
       // Abmessungen: Ebene ausgeschrieben, Δh bei geneigtem Gelände; Wandrücken ohne Ebene
       const dimB = figOf('Grundwasser, Kohäsion, Gelände 10°', 'dimensions');
       const raise = runs['Grundwasser, Kohäsion, Gelände 10°'].wall.pressurePlane.raise;
-      checks.push(check(dimB && svgText(dimB.svg).includes('Ebene durch das Fersenende') && svgText(dimB.svg).includes('Δh = ' + raise.toFixed(2)) && svgText(dimB.svg).includes('b′ = '),
-        'Abmessungen, Gelände geneigt: Ebene durch das Fersenende, Δh und b′'));
+      checks.push(check(dimB && svgText(dimB.svg).includes('Ebene durch das Fersenende') && svgText(dimB.svg).includes('Δh = ' + raise.toFixed(2)) && svgText(dimB.svg).includes('bβ = ') && !svgText(dimB.svg).includes('b′'),
+        'Abmessungen, Gelände geneigt: Ebene durch das Fersenende, Δh und b_β (b′ ist nur die Sohlenlänge)'));
       checks.push(check(dimB && /stroke-dasharray="6 2"/.test(dimB.svg), 'Abmessungen: Grundwasserspiegel als Linie'));
       const dimBack = figOf('Wandrücken', 'dimensions');
       checks.push(check(dimBack && svgText(dimBack.svg).includes('Wandrücken') && !svgText(dimBack.svg).includes('Ebene'), 'Abmessungen, Wahl „Wandrücken“: Wandrücken statt Ebene'));
@@ -674,6 +695,16 @@ export function testGroups() {
       checks.push(check(keyFig && ariaOf(keyFig.svg).includes('A = ' + kb.A.toFixed(2)) && svgText(keyFig.svg).includes('xN = ' + kb.xs.toFixed(3)), 'Teilflächen, Schubnocke: A_N in der Beschreibung, x_N im Bild'));
       // Eigengewicht: dritter Teilschwerpunkt S_N
       checks.push(check(textOf('Schubnocke', 'weight').includes('SN') && !textOf('Beispiel', 'weight').includes('SN'), 'Eigengewicht: Teilschwerpunkt S_N nur mit Schubnocke'));
+      // Abnahme 20.12.2026: Auf Englisch fehlten die Koordinaten von S_N („overturning axis“ nimmt mehr Platz als „Kippachse“)
+      for (const code of ['de', 'en']) {
+        setLanguage(code, { store: false });
+        const weight = figures(solve(exampleModel('stuetzmauer-sohle-nocke')).html).find((fg) => fg.kind === 'weight');
+        const spots = weight ? [...weight.svg.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((m) => decode(m[1].replace(/<[^>]+>/g, ''))).filter((t) => /x = .+, y = /.test(t)) : [];
+        checks.push(check(spots.length === 3, `Eigengewicht mit Schubnocke (${code}): Koordinaten von S_F, S_W und S_N im Bild (${spots.length} von 3)`));
+        // Änderungsprüfung 20.12.2026: am rechten Rand neben S_F galten sie scheinbar für S_F – jetzt mit dem Namen
+        checks.push(check(spots.filter((t) => /^SN: x = /.test(t)).length === 1, `Eigengewicht mit Schubnocke (${code}): Koordinaten von S_N tragen den Namen`));
+      }
+      setLanguage('de', { store: false });
       // Momente: Drehbögen an der Kippachse als Viertelbögen, wenn eine Druckfläche an der Achse liegt (sonst überdecken sie diese)
       const arcs = (svg) => [...svg.matchAll(/<path d="M([\d.-]+),([\d.-]+)A([\d.]+),[\d.]+ 0 0 [01] ([\d.-]+),([\d.-]+)"/g)].map((m) => Math.hypot(m[4] - m[1], m[5] - m[2]) / (2 * m[3]));
       const momEx = figOf('Beispiel', 'moments');
@@ -682,13 +713,14 @@ export function testGroups() {
       // Kippen: die Resultierende des Erddrucks greift auf der Höhe y_K + Hebel an
       const tipAll = figOf('alle neuen Formen', 'tipping');
       checks.push(check(tipAll && svgText(tipAll.svg).includes('GMauer') && svgText(tipAll.svg).includes('GErde'), 'Kippen, alle neuen Formen: G_Mauer und G_Erde beschriftet (Schwerpunkt im Beton)'));
-      // Gleiten in der geneigten Fuge: V, H_d, N′ (mit dem charakteristischen H), T_d, R_d und das Urteil R_d / T_d
+      // Gleiten in der geneigten Fuge: V_d = 0.8·V (zerlegt wird der Bemessungswert, Prüfrunde 26-12, A32R1; vorher stand V),
+      // H_d, N′ (mit dem charakteristischen H), T_d, R_d und das Urteil R_d / T_d
       const slAll = figOf('geneigte Sohle', 'sliding');
       const sAll = runs['geneigte Sohle'].wall.sliding;
       const slText = slAll ? svgText(slAll.svg) : '';
-      checks.push(check(sAll.inclined && ['V = ' + sAll.N.toFixed(2), 'Hd = ' + sAll.Hd.toFixed(2), 'N′ = ' + sAll.Nnormal.toFixed(2), 'Rd = ' + sAll.numerator.toFixed(2), 'αs = 8°'].every((s) => slText.includes(s))
+      checks.push(check(sAll.inclined && ['Vd = ' + sAll.Nd.toFixed(2), 'Hd = ' + sAll.Hd.toFixed(2), 'N′ = ' + sAll.Nnormal.toFixed(2), 'Rd = ' + sAll.numerator.toFixed(2), 'αs = 8°'].every((s) => slText.includes(s))
         && /Td = [−-]?\d/.test(slText) && ['V', 'H_d', 'N', 'T_d', 'R_d', 'F_G'].every((id) => skIds(slAll.svg).includes(id)),
-      'Gleiten, geneigte Sohle: V, H_d, N′, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
+      'Gleiten, geneigte Sohle: V_d, H_d, N′, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
       checks.push(check(!svgText(figOf('Beispiel', 'sliding').svg).includes('N′ =') && !svgText(figOf('Schubnocke', 'sliding').svg).includes('N′ =') && !svgText(figOf('Beispiel', 'sliding').svg).includes('Td ='),
         'Gleiten, waagrechte Sohle: keine Zerlegung N′ / T_d'));
       // Sohldruck und Setzung entlang der geneigten Sohle: N′, b′, x′_R; Lot als Hinweis auf die Drehung

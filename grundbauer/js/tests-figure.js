@@ -137,7 +137,7 @@ export function testGroups() {
       const ankerY = Number(anch.match(/class="gb-anchor gb-anchor-head" x="[-\d.]+" y="([-\d.]+)"/)[1]) + 8;
       const frame = draw(solve(byId('spundwand-anker').model)).frame;
       checks.push(check(Math.abs(ankerY - frame.toY(0.2 * 6)) < 0.2, 'Spundwand: Anker auf 0.2·H'));
-      checks.push(check(textOf(anch).includes('T = 4.00') && textOf(anch).includes('H = 6.00') && textOf(anch).includes('10.00'), 'Spundwand: Masskette H, T und Gesamtlänge'));
+      checks.push(check(textOf(anch).includes('T = 4.90') && textOf(anch).includes('H = 6.00') && textOf(anch).includes('10.90'), 'Spundwand: Masskette H, T und Gesamtlänge'));
       const wallSolved = solve(byId('stuetzmauer').model);
       const wall = draw(wallSolved, { width: 1000 });
       const wt = textOf(wall.svg);
@@ -333,7 +333,7 @@ export function testGroups() {
     const cover = withLanguage('en', () => solvedAll.map(({ solved }) => textOf(draw(solved, { cover: true }).svg)).join(' | '));
     const coverDe = withLanguage('de', () => solvedAll.map(({ solved }) => textOf(draw(solved, { cover: true }).svg)).join(' | '));
     checks.push(check(['GWS', 'Kippachse', 'Raumseite', 'Koten', 'verkleinert'].every((word) => de.includes(word)) && coverDe.includes('Anker'), 'Deutsch: GWS, Kippachse, Anker, Raumseite, Koten'));
-    checks.push(check(['GWL', 'axis of overturning', 'room side', 'levels', 'reduced scale'].every((word) => en.includes(word)) && cover.includes('anchor'), 'Englisch: GWL, axis of overturning, anchor, room side, levels'));
+    checks.push(check(['GWL', 'overturning axis', 'room side', 'levels', 'reduced scale'].every((word) => en.includes(word)) && cover.includes('anchor'), 'Englisch: GWL, overturning axis, anchor, room side, levels'));
     checks.push(check(!GERMAN.test(cover), 'Englisch abgedeckt ohne deutsche Wörter'));
     const out = withLanguage('en', () => drawFigure(null, null, null, null));
     checks.push(check(lang() === 'de' || lang() === 'en', 'Sprache nach dem Test wiederhergestellt'));
@@ -863,7 +863,7 @@ export function testGroups() {
   // (Bericht vom 07.12.2026; Modelle: die App-Beispiele bzw. frei gewählte Werte)
   {
     const checks = [];
-    const anchored = byId('spundwand-anker').model; // H 6, T 4, q 10, GWS 4, γ 20, φ 32.5°, verankert
+    const anchored = byId('spundwand-anker').model; // H 6, T 4.9, q 10, GWS 4, γ 20, φ 32.5°, verankert
     const variant = (change, layersOf = null) => {
       const model = clone(anchored);
       Object.assign(model, change);
@@ -959,8 +959,8 @@ export function testGroups() {
       const plates = rectsOf(svg, 'gb-plate');
       return levers.length >= 2 && levers.every((l) => !plates.some((p) => p.end === l.at));
     }), 'Hebelzeile ohne eigenes Schild (alle Stile)'));
-    checks.push(check(forceLabels(draw(example, { style: 'simple', width: 724 }).svg).length >= 2 && forceLabels(draw(example, { style: 'simple', width: 724 }).svg).every(({ plate }) => !plate),
-      'einfache Skizze am Bildschirm: Kraftbeschriftung weiter mit Saum, ohne Schild'));
+    checks.push(check(forceLabels(draw(example, { style: 'simple', width: 724 }).svg).length >= 2 && forceLabels(draw(example, { style: 'simple', width: 724 }).svg).every(({ plate }) => plate),
+      'einfache Skizze am Bildschirm: Kraftbeschriftung auf einem Schild wie in den anderen Stilen (Kanten der Druckfigur strichen sie durch)'));
 
     // GWS-Zeichen und Kote: nicht auf dem Anker (Zugglied, Verpresskörper), nicht auf der Beschriftung A
     const waterMark = (svg) => {
@@ -1112,9 +1112,9 @@ export function testGroups() {
       const text = textOf(out.svg);
       const wide = draw(example, { style: 'hatch', width: 724 });
       checks.push(check(count(out.svg, 'class="dim-line"') === 0 && count(out.svg, 'class="dim-line-color"') === 1 && /LProfil = 10\.86 m/.test(text)
-        && count(wide.svg, 'class="dim-line"') === 1 && /H = 6\.00/.test(textOf(wide.svg)) && /T = 4\.00/.test(textOf(wide.svg)),
+        && count(wide.svg, 'class="dim-line"') === 1 && /H = 6\.00/.test(textOf(wide.svg)) && /T = 4\.90/.test(textOf(wide.svg)),
       'Handy (321 px): nur die grüne Kette mit L_Profil · T_massg, keine graue Kette ohne Zahlen; breit beide Ketten mit Zahlen'));
-      checks.push(check(/Eah = 251\.16(?! kN)/.test(text) && text.includes('Kräfte in kN/m') && !textOf(wide.svg).includes('Kräfte in kN/m') && /Eah = 251\.16 kN\/m/.test(textOf(wide.svg)),
+      checks.push(check(/Eah = 289\.12(?! kN)/.test(text) && text.includes('Kräfte in kN/m') && !textOf(wide.svg).includes('Kräfte in kN/m') && /Eah = 289\.12 kN\/m/.test(textOf(wide.svg)),
         'Handy: Kräfte ohne Einheit an den Pfeilen, die Fusszeile nennt «Kräfte in kN/m»; breit steht die Einheit an der Kraft'));
       const en = withLanguage('en', () => textOf(draw(example, { style: 'hatch', width: 321 }).svg));
       checks.push(check(en.includes('forces in kN/m') && !GERMAN.test(en), 'Handy englisch: «forces in kN/m»'));
@@ -1192,6 +1192,143 @@ export function testGroups() {
     try { ok = draw(minimal).svg.includes('<svg'); } catch { ok = false; }
     checks.push(check(ok, 'Minimalfall des Prüfberichts (H 4, T 0, α_p −10°) zeichnet'));
     groups.push({ title: 'Skizze: α_p bei kleiner Einbindung (Prüfrunde 5)', checks });
+  }
+
+  // Abnahme 20.12.2026: Beschriftungen, die am Handy abgeschnitten waren, am falschen Ort standen oder die falsche Kraft nannten
+  {
+    const checks = [];
+    const texts = (svg, cls) => [...svg.matchAll(new RegExp(`<text class="[^"]*\\b${cls}\\b[^"]*"([^>]*)>(.*?)</text>`, 'g'))].map((m) => {
+      const at = (key) => Number((m[1].match(new RegExp(`(?:^| )${key}="([-0-9.]+)"`)) || [])[1]);
+      return { x: at('x'), y: at('y'), size: at('font-size') || 12, end: /text-anchor="end"/.test(m[1]), text: m[2].replace(/<[^>]*>/g, '') };
+    });
+    const start = byId('start').model;
+    // Mauer ohne Ferse: Die Last ist nur ein Streifen am rechten Bildrand, ihre Beschriftung muss ganz im Bild stehen
+    const wallBase = clone(byId('stuetzmauer').model);
+    const heavy = solve({ ...wallBase, H: 1.1, q: 45, gws: null, wall: { ...wallBase.wall, hW: 110, bWtop: 45, bW: 130, bL: 0, bR: 0, hFL: 30, hFM: 30, hFR: 30, crown: 20 } });
+    for (const width of [270, 322]) {
+      const { svg } = draw(heavy, { width });
+      const q = texts(svg, 'gb-load-text').find((t) => t.text.startsWith('q'));
+      checks.push(check(q && q.x >= 0 && q.x + q.text.length * q.size * 0.48 <= width, `Mauer ohne Ferse, ${width} px: „${q && q.text}“ steht ganz im Bild (x = ${q && q.x})`));
+    }
+    // gestapelt: Die Kraft steht in der Druckfigur, nie oben im Schnitt
+    const low = [];
+    for (const [H, T, q, gws] of [[16, 3.5, 60, 1.5], [18, 4, 75, 2], [14, 4, 60, 3], [12, 3, 80, 1]]) {
+      const { svg, frame } = draw(solve({ ...clone(byId('spundwand-anker').model), H, T, q, gws }), { width: 322 });
+      const base = Math.min(...polygonPoints(svg, 'gb-area').flat().map((p) => p[1]));
+      const force = texts(svg, 'gb-force');
+      if (!frame.stacked || force.length < 2 || !force.every((t) => t.y > base - 20)) low.push(`H ${H}: ${force.map((t) => `${t.text}@${t.y}`).join(' ')} (Figur ab ${base})`);
+    }
+    checks.push(check(!low.length, `Spundwand gestapelt: Kräfte stehen in der Druckfigur${low.length ? ` – ${low.join('; ')}` : ''}`));
+    // Ruhedruck: gezeichnet ist die waagrechte Bodenkraft E_0h (E_0 heisst im Lösungsweg die Resultierende mit Wasser)
+    const rest = { ...clone(byId('ruhedruck').model), gws: 1 };
+    const restSvg = draw(solve(rest)).svg;
+    checks.push(check(texts(restSvg, 'gb-force').some((t) => t.text.startsWith('E0h')) && !texts(restSvg, 'gb-force').some((t) => /^E0 /.test(t.text)), 'Ruhedruck: Pfeil heisst E_0h'));
+    const tilted = draw(solve({ ...rest, alpha: 10, beta: 8 })).svg;
+    checks.push(check(tilted === restSvg || texts(tilted, 'gb-angle-text').length === 0, 'Ruhedruck: ausgeblendete Werte α und β werden nicht gezeichnet'));
+    // Beiwert einer Schicht nicht definiert: keine Gesamtkraft, die nur die übrigen Schichten zählt
+    const undef = solve({ ...clone(start), beta: 28, layers: clone(start).layers.map((l, i) => (i === 0 ? { ...l, phi: 22 } : l)) });
+    checks.push(check(undef.ep.errors.some((e) => e.code === 'epKUndefined') && !texts(draw(undef).svg, 'gb-force').some((t) => t.text.startsWith('Eah'))
+      && texts(draw(solve(start)).svg, 'gb-force').some((t) => t.text.startsWith('Eah')), 'K_ah einer Schicht nicht definiert: kein Pfeil E_ah'));
+    // Stützmauer mit fallendem Gelände: β und das GWS-Zeichen übereinander
+    const wallDown = { ...clone(wallBase), H: 8.5, q: 15, wall: { ...clone(wallBase).wall, hW: 850, bWtop: 25, bW: 25, bL: 380, bR: 60, hFL: 40, hFM: 100, hFR: 60 } };
+    const over = [];
+    for (const gws of [1.5, 1.8, 2.1, 2.5]) {
+      const { svg } = draw(solve({ ...wallDown, beta: -14, gws }), { width: 322 });
+      const b = texts(svg, 'gb-angle-text')[0];
+      const w = texts(svg, 'gb-water-text')[0];
+      if (!b || !w || (Math.abs(b.y - w.y) < b.size && b.x + 40 > w.x - 14)) over.push(`GWS ${gws}: β y ${b && b.y}, GWS y ${w && w.y}`);
+    }
+    checks.push(check(!over.length, `Stützmauer, β < 0: β-Beschriftung und GWS-Zeichen getrennt${over.length ? ` – ${over.join('; ')}` : ''}`));
+    // ungültige Höhe: kein erfundenes Mass „H = 1.00“, keine Kote −1.00
+    for (const value of [-5, 0, NaN]) {
+      const raw = { ...clone(start), H: value };
+      const words = textOf(drawFigure(raw, null, {}, { width: 700, decimals: 2, pressure: 'normal', colorOf: () => 1 }).svg);
+      checks.push(check(words.includes('H = –') && !/H = 1\.00|−1\.00/.test(words), `H = ${value}: Bild ohne erfundene Höhe`));
+      // auch das Gesamtmass H + T und T der Stützmauer folgen aus H (Änderungsprüfung 20.12.2026: „3.50“ und „T = 4.00“)
+      const total = { ...clone(start), H: value, T: 2.5 };
+      const sum = textOf(drawFigure(total, null, {}, { width: 1200, decimals: 2, pressure: 'normal', colorOf: () => 1 }).svg);
+      checks.push(check(sum.includes('T = 2.50') && !sum.includes('3.50'), `H = ${value}: kein Gesamtmass aus der Ersatzhöhe`));
+      if (Number.isNaN(value)) continue; // solve() kopiert über JSON: NaN würde zur Vorgabe
+      const wall = { ...clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model), H: value };
+      const sizes = textOf(draw({ ...solve(wall), ep: null }, { width: 1200 }).svg);
+      checks.push(check(sizes.includes('H = –') && sizes.includes('T = –') && !/T = \d/.test(sizes), `Stützmauer, H = ${value}: T ohne erfundenen Wert`));
+    }
+    // Hohe verankerte Spundwand im schmalen Schnitt (Handy 320 px, Schrift 150 %): Ankerkraft und GWS ganz im Bild
+    {
+      const m = { ...clone(EXAMPLES.find((e) => e.id === 'spundwand-anker').model), H: 15, T: 3, gws: 14.4 };
+      m.sheetPile.u = 0.5; // mit Überstand rückt der Schnitt nach rechts
+      const cut = [];
+      for (const width of [264, 276, 331]) {
+        const { svg } = draw(solve(m), { width });
+        for (const t of [...texts(svg, 'gb-res-text'), ...texts(svg, 'gb-water-text')]) {
+          const w = 0.54 * t.size * t.text.length;
+          if (/^(A|GWS)/.test(t.text) && (t.end ? t.x : t.x + w) > width + 1) cut.push(`${t.text} bei ${width}`);
+        }
+      }
+      checks.push(check(!cut.length, `Hohe Spundwand am Handy: Ankerkraft und GWS im Bild${cut.length ? `, nicht ${cut.join('; ')}` : ''}`));
+    }
+    // Wand zur Luftseite geneigt und fallendes Gelände: α und β lagen am Handy aufeinander
+    {
+      const near = [];
+      for (const a of [-5, -10, -15, -20]) for (const b of [-5, -10, -15, -20]) for (const width of [276, 331, 700]) {
+        const { svg } = draw(solve({ ...clone(EXAMPLES.find((e) => e.id === 'passiv').model), alpha: a, beta: b }), { width });
+        const [p, r] = ['α', 'β'].map((name) => texts(svg, 'gb-angle-text').find((t) => t.text.startsWith(name)));
+        if (!p || !r || (Math.abs(p.y - r.y) < p.size && p.x < r.x + 0.56 * r.size * r.text.length && r.x < p.x + 0.56 * p.size * p.text.length)) near.push(`α ${a}, β ${b}, ${width}: ${p && p.y} / ${r && r.y}`);
+      }
+      checks.push(check(!near.length, `Beschriftungen von α und β getrennt${near.length ? ` – ${near.slice(0, 4).join('; ')}` : ''}`));
+    }
+    // Wasser auf der Höhe des Fundaments und kurze Ferse: Kote des GWS ganz im Bild (war rechts abgeschnitten)
+    for (const [name, change] of [['GWS −4.40', (m) => { m.gws = 4.4; }], ['Ferse 15 cm', (m) => { m.gws = 0.5; m.wall.bR = 0.15; }]]) {
+      for (const width of [276, 331, 700]) {
+        const m = clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model);
+        change(m);
+        const { svg } = draw(solve(m), { width });
+        const t = texts(svg, 'gb-water-text')[0];
+        const full = Number((svg.match(/viewBox="0 0 ([\d.]+)/) || [])[1]) || width;
+        const x1 = t ? (t.end ? t.x : t.x + 0.56 * t.size * t.text.length) : NaN;
+        checks.push(check(t && x1 <= full + 0.5, `Stützmauer, ${name}, Breite ${width}: Kote des GWS im Bild (${t && x1.toFixed(0)} von ${full})`));
+      }
+    }
+    // Kote des GWS breiter als der Schnitt (Änderungsprüfung 20.12.2026): Sie wich nach rechts unten aus und lag dort auf
+    // „α = 3°“ bzw. auf der Schichtgrenze darunter. Sie darf keinen anderen Text und keine Schichtgrenze berühren
+    const allTexts = (svg) => [...svg.matchAll(/<text([^>]*)>(.*?)<\/text>/g)].map((m) => {
+      const at = (key) => Number((m[1].match(new RegExp(`(?:^| )${key}="([-0-9.]+)"`)) || [])[1]);
+      const size = at('font-size') || 12;
+      const text = m[2].replace(/<[^>]*>/g, '').replace(/​/g, '');
+      const w = 0.5 * size * text.length;
+      const anchor = (m[1].match(/text-anchor="(\w+)"/) || [])[1] || 'start';
+      const x0 = anchor === 'end' ? at('x') - w : anchor === 'middle' ? at('x') - w / 2 : at('x');
+      return { cls: (m[1].match(/class="([^"]*)"/) || [])[1] || '', text, x0, x1: x0 + w, y0: at('y') - 0.72 * size, y1: at('y') + 0.12 * size };
+    }).filter((t) => t.text.trim() && Number.isFinite(t.x0) && Number.isFinite(t.y0));
+    const hits = (p, q) => p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1;
+    const narrowCases = [
+      ['wandneigung-gelaende, α 3°, β 5°, GWS 0.6', (m) => { m.alpha = 3; m.beta = 5; m.gws = 0.6; }, 'wandneigung-gelaende'],
+      ['Ruhedruck, GWS 1.0', (m) => { m.gws = 1; }, 'ruhedruck'],
+    ];
+    for (const [name, change, id] of narrowCases) {
+      const m = clone(byId(id).model);
+      change(m);
+      const solved = solve(m);
+      let z = 0;
+      const levels = activeLayers(solved.model).map((layer) => (z += layer.h)).filter((v) => v < solved.model.H + (solved.model.T || 0) - 1e-6);
+      for (const code of ['de', 'en']) {
+        withLanguage(code, () => {
+          for (const style of FIGURE_STYLES) {
+            for (const width of [276, 322, 331]) {
+              const { svg, frame } = draw(solved, { width, style });
+              const all = allTexts(svg);
+              const water = all.find((t) => /gb-water-text/.test(t.cls));
+              if (!water) { checks.push(check(false, `${name}, ${code}, ${style}, ${width} px: Kote des GWS fehlt`)); continue; }
+              const touched = all.filter((t) => t !== water && hits(water, t)).map((t) => t.text);
+              const line = levels.map((v) => frame.toY(v)).find((yl) => yl > water.y0 + 0.5 && yl < water.y1 - 0.5);
+              checks.push(check(!touched.length && line === undefined,
+                `${name}, ${code}, ${style}, ${width} px: Kote „${water.text}“ frei${touched.length ? ` (berührt „${touched[0]}“)` : ''}${line !== undefined ? ` (Schichtgrenze bei y = ${line.toFixed(1)})` : ''}`));
+            }
+          }
+        });
+      }
+    }
+    groups.push({ title: 'Skizze: Abnahme 20.12.2026 (Beschriftung am Rand, gestapelt, Ruhedruck)', checks });
   }
 
   return groups;

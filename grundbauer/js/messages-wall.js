@@ -9,17 +9,17 @@ const fmt = (value) => {
 };
 
 const FIELDS = {
-  bL: ['Fundament links (Sporn)', 'Left footing (toe)'],
-  bR: ['Fundament rechts (Ferse)', 'Right footing (heel)'],
-  bW: ['Wandbreite unten', 'Bottom wall width'],
-  bWtop: ['Wandbreite oben', 'Top wall width'],
-  hFL: ['Fundamenthöhe links', 'Left footing height'],
-  hFM: ['Fundamenthöhe Mitte', 'Middle footing height'],
-  hFR: ['Fundamenthöhe rechts', 'Right footing height'],
-  hW: ['Wandhöhe', 'Wall height'],
-  crown: ['Kronenüberstand', 'Top overhang'],
+  bL: ['Fundament links (Sporn)', 'Footing left (toe)'],
+  bR: ['Fundament rechts (Ferse)', 'Footing right (heel)'],
+  bW: ['Wandbreite unten', 'Wall width at the base'],
+  bWtop: ['Wandbreite oben', 'Wall width at the top'],
+  hFL: ['Fundamenthöhe links', 'Footing depth left'],
+  hFM: ['Fundamenthöhe unter der Wand', 'Footing depth below the wall'],
+  hFR: ['Fundamenthöhe rechts', 'Footing depth right'],
+  hW: ['Wandhöhe ab OK Fundament', 'Stem height above the footing'],
+  crown: ['Kronenüberstand', 'Crest projection'],
   crownDrop: ['Gefälle der Mauerkrone', 'Fall of the wall crest'],
-  soleAngle: ['Sohlenneigung α_s', 'Base inclination α_s'],
+  soleAngle: ['Sohlneigung α_s', 'Base inclination α_s'],
   keyX: ['Lage der Schubnocke', 'Position of the shear key'],
   keyB: ['Breite der Schubnocke', 'Width of the shear key'],
   keyT: ['Tiefe der Schubnocke', 'Depth of the shear key'],
@@ -37,10 +37,10 @@ const field = (key) => {
 
 // Namen wie in der Auswahl und der Zeichnung (wall-editor.js wallAxisName), dazu der Name im Desktop-Fenster
 const AXES = {
-  toeL: ['„Sporn aussen“ (Kipp L)', '“toe, outer edge” (tilt L)'],
-  wallL: ['„Wand links“ (Wand L)', '“wall, left face” (wall L)'],
-  wallR: ['„Wand rechts“ (Wand R)', '“wall, right face” (wall R)'],
-  heelR: ['„Ferse aussen“ (Kipp R)', '“heel, outer edge” (tilt R)'],
+  toeL: ['„Sporn aussen“ (Kipp L)', '“toe, outer edge”'],
+  wallL: ['„Wand links“', '“wall, left face”'],
+  wallR: ['„Wand rechts“', '“wall, right face”'],
+  heelR: ['„Ferse aussen“ (Kipp R)', '“heel, outer edge”'],
 };
 const axis = (key) => {
   const entry = AXES[key];
@@ -54,18 +54,18 @@ export const MESSAGES = {
   wallNoGeometry: () => L('Es fehlen die Masse der Stützmauer.', 'The retaining wall dimensions are missing.'),
   wallValueNegative: (p) => L(`${field(p.field)} muss eine Zahl grösser/gleich 0 cm sein.`, `${field(p.field)} must be a number greater than or equal to 0 cm.`),
   wallValueNotPositive: (p) => L(`${field(p.field)} muss eine Zahl grösser als 0 cm sein.`, `${field(p.field)} must be a number greater than 0 cm.`),
-  wallTopWiderThanBottom: () => L('Wandbreite oben darf nicht grösser als die Wandbreite unten sein.', 'Top wall width must not be greater than bottom wall width.'),
-  wallFootLeftTooHigh: () => L('Fundamenthöhe links darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Left footing height must not be greater than middle footing height.'),
-  wallFootRightTooHigh: () => L('Fundamenthöhe rechts darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Right footing height must not be greater than middle footing height.'),
+  wallTopWiderThanBottom: () => L('Wandbreite oben darf nicht grösser als die Wandbreite unten sein.', 'Wall width at the top must not be greater than wall width at the base.'),
+  wallFootLeftTooHigh: () => L('Fundamenthöhe links darf nicht grösser als die Fundamenthöhe unter der Wand sein.', 'Footing depth left must not be greater than footing depth below the wall.'),
+  wallFootRightTooHigh: () => L('Fundamenthöhe rechts darf nicht grösser als die Fundamenthöhe unter der Wand sein.', 'Footing depth right must not be greater than footing depth below the wall.'),
   wallFootWidthZero: () => L('Die gesamte Fundamentbreite muss grösser als 0 cm sein.', 'The total footing width must be greater than 0 cm.'),
   // Neue Formen: schräge Krone, geneigte Sohle, Schubnocke
   wallShapeValueInvalid: (p) => L(`${field(p.field)} muss eine Zahl sein.`, `${field(p.field)} must be a number.`),
   wallSoleAngleInvalid: (p) => L(
-    `Die Sohlenneigung α_s muss zwischen ${fmt(p.min)}° und ${fmt(p.max)}° liegen (Ferse tiefer als die Spornspitze).`,
+    `Die Sohlneigung α_s muss zwischen ${fmt(p.min)}° und ${fmt(p.max)}° liegen (Ferse tiefer als die Spornspitze).`,
     `The base inclination α_s must be between ${fmt(p.min)}° and ${fmt(p.max)}° (heel lower than the toe).`),
   wallCrownDropTooLarge: () => L(
     'Das Gefälle der Mauerkrone muss kleiner sein als Wandhöhe plus Kronenüberstand – sonst hat die Wand vorn keine Höhe mehr.',
-    'The fall of the wall crest must be smaller than the wall height plus the top overhang – otherwise the wall has no height left at the front.'),
+    'The fall of the wall crest must be smaller than the wall height plus the crest projection – otherwise the wall has no height left at the front.'),
   wallKeyWidthZero: () => L('Die Schubnocke braucht eine Breite grösser als 0 cm.', 'The shear key needs a width greater than 0 cm.'),
   wallKeyOutsideBase: () => L(
     'Die Schubnocke ragt über das Fundament hinaus: Lage plus Breite darf höchstens die Fundamentbreite sein.',
@@ -125,6 +125,15 @@ export const MESSAGES = {
   wallSettlementNoME: (p) => L(
     `Für die Setzung fehlt M_E in Schicht${layer(p)}.`,
     `M_E is missing in layer${layer(p)} for the settlement.`),
+  wallMELarge: (p) => L(
+    `M_E = ${fmt(p.value)} MN/m² in Schicht${layer(p)} ist sehr gross (üblich sind etwa 1 bis 300 MN/m²); die Setzung wird dadurch fast 0. Ist der Wert in kN/m² gemeint, ${fmt(p.value / 1000)} eingeben.`,
+    `M_E = ${fmt(p.value)} MN/m² in layer${layer(p)} is very large (usual values are about 1 to 300 MN/m²); this makes the settlement almost zero. If the value is meant in kN/m², enter ${fmt(p.value / 1000)}.`),
+  wallBaseWide: (p) => L(
+    `Das Fundament ist mit b = ${fmt(p.b)} m mehr als viermal so breit, wie die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm.`,
+    `With b = ${fmt(p.b)} m the footing is more than four times as wide as the wall is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm.`),
+  wallStemWide: (p) => L(
+    `Die Wand ist mit b_W = ${fmt(p.bW)} m dicker, als die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm.`,
+    `With b_W = ${fmt(p.bW)} m the wall is thicker than it is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm.`),
   wallSettlementProfileShort: (p) => L(
     `Die Bodenschichten reichen nicht bis zur Einflusstiefe (${fmt(p.depth)} m unter Gelände); die Setzung wird nicht gerechnet.`,
     `The soil layers do not reach the influence depth (${fmt(p.depth)} m below ground); the settlement is not calculated.`),

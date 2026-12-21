@@ -224,7 +224,7 @@ function footingCheck(computeFooting, model) {
   }
   if (!ft) return null;
   const v = ft.verdict;
-  const ok = !!(ft.ok && v && v.ok && (!ft.pressure || ft.pressure.halfOk));
+  const ok = !!(ft.ok && v && v.ok && (!ft.pressure || ft.pressure.halfOk) && !(ft.sliding && ft.sliding.ok === false) && ft.slopeValid !== false);
   return { ok, ft };
 }
 
@@ -307,7 +307,10 @@ export function suggestFooting(model, computeFooting) {
 //   weichere folgen). Gesucht wird dann Abschnitt für Abschnitt, im ersten mit einem Treffer der kleinste.
 // - linear: nach dem Treffer alle kleineren Rasterwerte der Reihe nach prüfen (Stützmauer: eine tiefere Nocke oder ein
 //   längerer Sporn kann Kippen bzw. Gleiten auch verschlechtern). Kostet höchstens so viele Rechnungen wie der Treffer weit weg ist.
-export function gridSearch(v0, step, max, test, { breaks = [], linear = false } = {}) {
+// full: jeden Rasterwert von unten prüfen, ohne Sprünge. Für Grössen, bei denen nur ein schmales Fenster erfüllt
+// (Schubnocke: tiefer hilft dem Gleiten, schadet aber dem Kippen, weil der Erdwiderstand unter der Kippachse die Mauer
+// nach vorn dreht – Entscheid 21.12.2026); die Sprünge 0, 1, 3, 7, … übersprangen das Fenster.
+export function gridSearch(v0, step, max, test, { breaks = [], linear = false, full = false } = {}) {
   if (!fin(v0) || !(step > 0) || !fin(max) || typeof test !== 'function') return null;
   const first = round6(Math.floor(v0 / step + 1e-9) * step + step);
   if (first > max + 1e-9) return null;
@@ -322,7 +325,7 @@ export function gridSearch(v0, step, max, test, { breaks = [], linear = false } 
     for (let k = 0; k + 1 < bounds.length; k++) {
       const lo = bounds[k];
       const hi = bounds[k + 1] - 1;
-      const hit = gridSearch(at(lo) - step, step, at(hi), test, { linear });
+      const hit = gridSearch(at(lo) - step, step, at(hi), test, { linear, full });
       if (hit) return hit;
     }
     return null;
@@ -336,6 +339,13 @@ export function gridSearch(v0, step, max, test, { breaks = [], linear = false } 
     }
     return r && r.ok ? r : null;
   };
+  if (full) {
+    for (let i = 0; i <= iMax; i++) {
+      const r = run(i);
+      if (r) return { value: at(i), result: r };
+    }
+    return null;
+  }
   let bad = -1;
   let good = null;
   let goodR = null;
@@ -437,7 +447,7 @@ export function suggestWall(model, evaluate) {
       return m;
     };
     const max = Math.min(cmMax, t0 + 150);
-    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)), { linear: true });
+    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)), { full: true });
     // ohne Schicht vor der Mauer gibt es keinen Erdwiderstand, über den die Nocke hält (Prüfrunde 5, O4)
     const noPassive = !(Array.isArray(model.layers) && model.layers.some((layer) => layer && layer.side === 'passive'));
     if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, noPassive, patch: null, check: null });

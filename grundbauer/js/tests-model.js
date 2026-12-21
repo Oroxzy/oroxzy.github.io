@@ -121,7 +121,7 @@ export function testGroups() {
       }
     }
     for (const [code, fn] of Object.entries(MESSAGES)) {
-      const params = { min: 1, max: 2, unit: 'm', count: 2, value: 1.5, phi: 30, layer: 1, name: 'X', fall: 2, case: 2, steel: 'S355', depth: 3 };
+      const params = { min: 1, max: 2, unit: 'm', count: 2, value: 1.5, phi: 30, layer: 1, name: 'X', fall: 2, case: 2, steel: 'S355', depth: 3, from: 1.5, to: 1.35 };
       setLanguage('de', { store: false });
       const de = fn(params);
       setLanguage('en', { store: false });

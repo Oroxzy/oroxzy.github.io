@@ -127,13 +127,13 @@ function expected(model, ft) {
   const settle = model.footing.zs !== null && model.footing.zs !== undefined && model.footing.zs !== '' && ft.loads.Vk > 0;
   const parts = ['footGeo', 'footPressure', 'footN', 'footFactors', 'footSigma', 'footProof'].concat(settle ? ['footSettle'] : []);
   const titles = [['Fundament und Lasten', 'Footing and loads'], ['Boden und Bemessungswerte', 'Soil and design values']];
-  if (ft.pressure) titles.push(['Sohlpressung', 'Contact pressure']);
+  if (ft.pressure) titles.push(['Sohldruck aus der Last', 'Base pressure from the load']);
   titles.push(['Reduzierte Fläche', 'Reduced area'], ['Beiwerte aus dem Reibungswinkel', 'Factors from the friction angle'], ['Form und Tiefe', 'Shape and depth'],
     ['Neigungen', 'Inclinations'], ['Überlagerung und Wichte', 'Overburden and unit weight'], ['Summe der drei Glieder', 'Sum of the three terms'],
     ['Widerstand und Höchstlast', 'Resistance and maximum load']);
   if (ft.verdict) titles.push(['Nachweis', 'Check']);
   if (settle) {
-    if (ft.settlement) titles.push(['Setzungsbeiwert', 'Settlement factor'], ['Pressung und Setzung', 'Pressure and settlement']);
+    if (ft.settlement) titles.push(['Setzungsbeiwert', 'Settlement coefficient'], ['Pressung und Setzung', 'Pressure and settlement']);
     else titles.push(['Setzung nicht berechnet', 'Settlement not calculated']);
   }
   return { parts, titles, settle };
@@ -291,11 +291,11 @@ function contentChecks(runs) {
     // Sohldruck
     checks.push(check(/^\\sigma_\{\\max\} = /m.test(tex('biaxCore')) && /^\\sigma_\{\\min\} = /m.test(tex('biaxCore')) && !/^\\sigma_1 = /m.test(tex('biaxCore')), 'zweiachsig im Kern: Eckpressungen σ_max, σ_min, keine Randpressungen je Richtung'));
     checks.push(check(/^\\sigma_\{\\min\} = \\sigma \\cdot \\left\(1 - \\left\(/m.test(tex('biaxCore')), 'σ_min zweiachsig: die Summe der Ausmitten steht in Klammern (Prüfrunde 10.12.2026)'));
-    checks.push(check(!/\\sigma_\{\\max\}|\\sigma_1 = /.test(tex('biaxGap')) && /\\dfrac\{1\}\{9\}/.test(tex('biaxGap')) && verdictOf(stepOf('biaxGap', 'Sohlpressung')) === 'bad' && html.biaxGap.includes('kein Maximum'),
+    checks.push(check(!/\\sigma_\{\\max\}|\\sigma_1 = /.test(tex('biaxGap')) && /\\dfrac\{1\}\{9\}/.test(tex('biaxGap')) && verdictOf(stepOf('biaxGap', 'Sohldruck aus der Last')) === 'bad' && html.biaxGap.includes('kein Maximum'),
       'zweiachsig ausserhalb des Kerns: kein σ_max, Prüfung (e_b/b)² + (e_l/l)² ≤ 1/9 ✗, gekennzeichnet'));
-    checks.push(check(/^a = \\dfrac\{b\}\{2\} - e_b = /m.test(tex('gapOk')) && /^b_\{\\text\{Druck\}\} = 3a = /m.test(tex('gapOk')) && /^\\sigma_2 = \\underline\{\\underline\{0/m.test(tex('gapOk')) && verdictOf(stepOf('gapOk', 'Sohlpressung')) === 'ok',
+    checks.push(check(/^a = \\dfrac\{b\}\{2\} - e_b = /m.test(tex('gapOk')) && /^b_\{\\text\{Druck\}\} = 3a = /m.test(tex('gapOk')) && /^\\sigma_2 = \\underline\{\\underline\{0/m.test(tex('gapOk')) && verdictOf(stepOf('gapOk', 'Sohldruck aus der Last')) === 'ok',
       'klaffende Fuge bis zur Mitte: a, 3a, σ₂ = 0, e ≤ b/3 ✓'));
-    checks.push(check(verdictOf(stepOf('gapOver', 'Sohlpressung')) === 'bad', 'klaffende Fuge über die halbe Breite: ✗ in der Sohlpressung'));
+    checks.push(check(verdictOf(stepOf('gapOver', 'Sohldruck aus der Last')) === 'bad', 'klaffende Fuge über die halbe Breite: ✗ beim Sohldruck'));
     checks.push(check(/^\\dfrac\{l\}\{6\} = /m.test(tex('dirL')) && /^\\sigma_1 = \\dfrac\{2 V_k\}\{3a \\cdot b\}/m.test(tex('dirL')), 'Ausmitte in Richtung l: l/6 und σ₁ = 2V/(3a·b)'));
     checks.push(check(/^\\sigma_1 = \\sigma \\cdot \\left\(1 \+ \\dfrac\{6 e_[bl]\}\{[bl]\}\\right\)/m.test(tex('swapped')), 'einachsig im Kern: σ₁ = σ·(1 + 6e/b)'));
     // Wasser
@@ -312,8 +312,8 @@ function contentChecks(runs) {
     checks.push(check(/^\\gamma_d = \\dfrac\{\\gamma\}\{\\gamma_\\gamma\}/m.test(tex('gammaGamma')) && /^\\gamma_2 = \\gamma'_d \+ /m.test(tex('gammaGamma')) && /\\dfrac\{20\}\{1\.1\}/.test(tex('gammaGamma')),
       'γ_γ ≠ 1: γ_d = γ/γ_γ, Wichten in σ′_t und γ₂ geteilt'));
     // ohne Last, ohne Setzung
-    checks.push(check(!html.noLoad.includes('Sohlpressung') && html.noLoad.includes('Ohne Last gelten die Faktoren bei der Höchstlast') && html.noLoad.includes('γ<sub>F</sub> = γ<sub>G</sub>') && !partsOf(html.noLoad).includes('footSettle'),
-      'ohne Last: keine Sohlpressung, kein Nachweis, keine Setzung; Faktoren bei der Höchstlast, γ_F = γ_G'));
+    checks.push(check(!html.noLoad.includes('Sohldruck aus der Last') && html.noLoad.includes('Ohne Last gelten die Faktoren bei der Höchstlast') && html.noLoad.includes('γ<sub>F</sub> = γ<sub>G</sub>') && !partsOf(html.noLoad).includes('footSettle'),
+      'ohne Last: kein Sohldruck, kein Nachweis, keine Setzung; Faktoren bei der Höchstlast, γ_F = γ_G'));
     checks.push(check(!partsOf(html.noSettle).includes('footSettle') && !html.noSettle.includes('M<sub>E</sub>'), 'ohne z_s: keine Setzung, keine Spalte M_E'));
     checks.push(check(titlesOf(html.noME).includes('Setzung nicht berechnet'), 'Setzung ohne M_E: Hinweisschritt'));
     {

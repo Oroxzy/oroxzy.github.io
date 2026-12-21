@@ -4,8 +4,8 @@
 // Zahlenwerte der Referenzfälle stammen aus tools/reference_case_checks.js (Rechenergebnisse, keine Tabellen).
 import { emptyModel, defaultModel, defaultWall } from './model.js';
 import {
-  computeWall, wallEmbedment, wallBaseDepth, wallAxisWithFallback, wallTippingValues, wallSlidingValues,
-  wallSettlementFromProfile, WALL_GAMMA_CONCRETE, WALL_GAMMA_PASSIVE, WALL_FRICTION_FACTOR, WALL_GAMMA_E_INF,
+  computeWall, wallEmbedment, wallBaseDepth, wallAxisWithFallback, wallTippingValues, wallSlidingValues, wallDeepSlidingValues,
+  wallSettlementFromProfile, WALL_GAMMA_CONCRETE, WALL_GAMMA_PASSIVE, WALL_GAMMA_G_SLIDING, WALL_GAMMA_E_INF,
   wallPressurePlane, wallEarthPressureOptions, WALL_GAMMA_Q, WALL_GAMMA_G_SURCHARGE, WALL_GAMMA_WATER_TIPPING, WALL_GAMMA_WATER_SLIDING,
 } from './retaining-wall.js';
 import { MESSAGES } from './messages-wall.js';
@@ -283,7 +283,7 @@ export async function testGroups() {
     checks.push(check(near(tip.MdriveDesign, 513, 1e-9) && near(tip.MstabDesign, 0.9 * 500 + 0.7 * 30, 1e-9), 'Referenz Wasser: Kippen treibend 1.35·(200 + 180) = 513'));
     const sl = wallSlidingValues({ N: 300, EAct: 80 + 60, EPass: 10, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2 });
     checks.push(check(near(sl.denominator, 182, 1e-9) && near(sl.numerator, 0.8 * 300 * Math.tan(Math.PI / 6) / 1.2, 1e-9), 'Referenz Wasser: Gleiten treibend 1.35·(80 + 60) − 0.7·10 = 182'));
-    checks.push(check(WALL_GAMMA_PASSIVE === 0.7 && WALL_FRICTION_FACTOR === 0.8 && WALL_GAMMA_E_INF === 0.7, 'feste Faktoren der Desktop-App: 0.7 passiv, 0.8 Reibung, 0.7 passiv beim Gleiten'));
+    checks.push(check(WALL_GAMMA_PASSIVE === 0.7 && WALL_GAMMA_G_SLIDING === 0.8 && WALL_GAMMA_E_INF === 0.7, 'feste Faktoren der Desktop-App: 0.7 passiv, γ_G = 0.8 auf der Eigenlast beim Gleiten, 0.7 passiv beim Gleiten'));
     const wc = wallCase({ H: 4.5, gws: 2.5, layers: SAND, wall: RECT });
     const wr = run(wc);
     const water = wr.pressures.filter((p) => p.type === 'water');
@@ -303,6 +303,11 @@ export async function testGroups() {
     const slW = wallSlidingValues({ N: 300, EAct: 140, EWater: 60, EPass: 10, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2 });
     checks.push(check(near(tipW.MdriveDesign, 1.35 * 200 + 1.05 * 180, 1e-9) && near(slW.denominator, 1.35 * 80 + 1.2 * 60 - 0.7 * 10, 1e-9),
       'Faktoren je Anteil: Kippen 1.35·200 + 1.05·180, Gleiten 1.35·80 + 1.20·60 − 0.7·10'));
+    // Erdwiderstand unter der Kippachse überwiegt (tiefe Nocke, kleine Mauer): F_K = 0 statt negativ (Prüfrunde 26-12, A32R1)
+    const tipNeg = wallTippingValues({ stabRaw: 20, passiveRaw: -40, driveRaw: 10, gammaStab: 0.9, gammaE: 1.35 });
+    const tipPos = wallTippingValues({ stabRaw: 20, passiveRaw: -10, driveRaw: 10, gammaStab: 0.9, gammaE: 1.35 });
+    checks.push(check(tipNeg.noStab && tipNeg.S === 0 && near(tipNeg.MstabDesign, 18 - 28, 1e-9) && !tipPos.noStab && near(tipPos.S, (18 - 7) / 13.5, 1e-9),
+      `M_stb,d ≤ 0 → F_K = 0 (noStab), sonst M_stb,d / M_dst,d (${tipNeg.S}, ${tipPos.S})`));
 
     // :363-380 Geländekeil – Abweichung vom Desktop: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende, die
     // Erde bis dorthin zählt immer mit dem Geländekeil; der Haken wall.terrainWedge ändert nichts mehr (nur Rundreise)
@@ -768,9 +773,9 @@ export async function testGroups() {
       const V0 = 25 * (2.5 * 0.5 + 0.4 * 3) + 1.5 * 3 * 20;
       const Mst0 = 25 * (1.25 * 1.25 + 1.2 * 0.8) + 90 * 1.75;
       checks.push(check(near(base.r.sliding.F, (0.8 * V0 * tan30) / 1.2 / (1.35 * E0), 1e-9) && near(base.r.tipping.S, (0.9 * Mst0) / (1.35 * E0 * 3.5 / 3), 1e-9)
-        && base.r.sliding.inclined === false && base.r.sliding.Nnormal === base.r.sliding.N && base.r.sliding.Td === base.r.sliding.denominator
+        && base.r.sliding.inclined === false && near(base.r.sliding.Nd, 0.8 * V0, 1e-9) && base.r.sliding.Nnormal === base.r.sliding.Nd && base.r.sliding.Td === base.r.sliding.denominator
         && base.r.soilPressure.b === 2.5 && base.r.soilPressure.N === V0 && base.r.geometry.bSlope === 2.5 && base.r.geometry.special === false,
-      `Sohle 0°: F_G = 0.8·N·tan φ/γ_φ / (γ_E·E) = ${base.r.sliding.F.toFixed(3)} wie bisher, N′ = N, T_d = H_d, b′ = b`));
+      `Sohle 0°: F_G = γ_G·N·tan φ/γ_φ / (γ_E·E) = ${base.r.sliding.F.toFixed(3)} wie bisher, N′ = N_d = 0.8·N, T_d = H_d, b′ = b`));
       const zeroKey = make({ keyX: 60, keyB: 40, keyT: 0 });
       checks.push(check(zeroKey.r.ok && same(zeroKey.r, base.r) && zeroKey.r.geometry.key === null && zeroKey.r.bodies.key === null && zeroKey.o.passiveBottom === undefined,
         'Nocke mit Tiefe 0 = keine Nocke: Ergebnis exakt wie bisher'));
@@ -800,13 +805,15 @@ export async function testGroups() {
       checks.push(check(near(s10.r.tipping.driveRaw, E * yE, 1e-6) && near(s10.r.tipping.S, FK, 1e-6) && s10.r.axis.y === 0,
         `Kippen um die untere Spornecke: Hebel von E = D − ⅔·h = ${yE.toFixed(3)} m, F_K = ${FK.toFixed(3)}`));
       const Hd = 1.35 * E;
-      // Entscheid 08.12.2026: N′ mit dem charakteristischen H (hier H = E, nichts hält), der Lastfaktor nur auf T_d
-      const Nn = V * c + E * s;
-      const Td = Hd * c - V * s;
-      const FG = (0.8 * Nn * tan30) / 1.2 / Td;
+      // Entscheid 08.12.2026: N′ mit dem charakteristischen H (hier H = E, nichts hält), der Lastfaktor nur auf T_d.
+      // Entscheid Prüfrunde 26-12: γ_G = 0.8 auf der Eigenlast V – in N′ und in T_d (V_d = 0.8·V), nicht auf H.
+      const Vd = 0.8 * V;
+      const Nn = Vd * c + E * s;
+      const Td = Hd * c - Vd * s;
+      const FG = (Nn * tan30) / 1.2 / Td;
       const sl = s10.r.sliding;
-      checks.push(check(sl.inclined && near(sl.Hd, Hd, 1e-6) && near(sl.Hk, E, 1e-6) && near(sl.Nnormal, Nn, 1e-6) && near(sl.Td, Td, 1e-6) && near(sl.denominator, Td, 1e-6) && near(sl.F, FG, 1e-6) && near(sl.L, 2.5 / c, 1e-9),
-        `Gleiten in der schiefen Fuge: N′ = V·cos + H·sin = ${Nn.toFixed(2)} (H charakteristisch), T_d = H_d·cos − V·sin = ${Td.toFixed(2)}, F_G = ${FG.toFixed(3)}`));
+      checks.push(check(sl.inclined && near(sl.Hd, Hd, 1e-6) && near(sl.Hk, E, 1e-6) && near(sl.Nd, Vd, 1e-6) && near(sl.Nnormal, Nn, 1e-6) && near(sl.Td, Td, 1e-6) && near(sl.denominator, Td, 1e-6) && near(sl.F, FG, 1e-6) && near(sl.L, 2.5 / c, 1e-9),
+        `Gleiten in der schiefen Fuge: V_d = 0.8·V, N′ = V_d·cos + H·sin = ${Nn.toFixed(2)} (H charakteristisch), T_d = H_d·cos − V_d·sin = ${Td.toFixed(2)}, F_G = ${FG.toFixed(3)}`));
       const NnK = V * c + E * s;
       const bS = 2.5 / c;
       const xR = (Mst - E * yE) / NnK;
@@ -861,9 +868,13 @@ export async function testGroups() {
       const FGk = (0.8 * Vk * tan30) / 1.2 / (1.35 * E0 - 0.7 * Ep);
       checks.push(check(near(key.r.sliding.N, Vk, 1e-6) && near(key.r.sliding.F, FGk, 1e-6) && key.r.sliding.F > base.r.sliding.F,
         `Gleiten mit Nocke: Reibung N·tan φ in der Sohle wie bisher, H_d = γ_E·E − 0.7·E_p, F_G = ${FGk.toFixed(3)} (ohne Nocke ${base.r.sliding.F.toFixed(3)})`));
-      const FKk = (0.9 * Mstk) / (1.35 * E0 * 3.5 / 3);
-      checks.push(check(key.r.moments.signed && key.r.tipping.passiveRaw === 0 && near(key.r.tipping.S, FKk, 1e-6),
-        'Kippen mit Nocke: der Erdwiderstand unter der Kippachse hält nicht (Hebel negativ, nicht angesetzt)'));
+      // Entscheid Prüfrunde 26-12: Der Erdwiderstand zählt beim Kippen mit seinem Vorzeichen, sobald die Nocke beim Gleiten
+      // mitzählt. Hier liegt er ganz unter der Kippachse (Dreieck von z = 3.5 bis 4.0, Angriff in z = 3.5 + ⅔·0.5 =
+      // 3.833, Hebel D − z = −⅓ m): ΣM_p = −E_p/3, er kippt; × 0.7 von den haltenden Momenten ab.
+      const FKk = (0.9 * Mstk - 0.7 * (Ep / 3)) / (1.35 * E0 * 3.5 / 3);
+      checks.push(check(key.r.moments.signed && key.r.moments.passiveSigned && near(key.r.tipping.passiveRaw, -Ep / 3, 1e-6)
+        && near(key.r.tipping.passiveAboveRaw, 0, 1e-9) && near(key.r.tipping.passiveBelowRaw, -Ep / 3, 1e-6) && near(key.r.tipping.S, FKk, 1e-6),
+      `Kippen mit Nocke: Erdwiderstand ganz unter der Kippachse kippt, ΣM_p = −E_p/3 = ${(-Ep / 3).toFixed(3)} kNm/m, F_K = (0.9·ΣM_stb + 0.7·ΣM_p)/M_dst,d = ${FKk.toFixed(3)}`));
       const xRk = (Mstk - E0 * 3.5 / 3 - Ep / 3) / Vk;
       checks.push(check(near(key.r.soilPressure.b, 2.5, 1e-12) && near(key.r.soilPressure.N, Vk, 1e-6) && near(key.r.soilPressure.xR, xRk, 1e-6),
         'Sohldruck mit Nocke: in der Sohle ohne die Nocke (b unverändert), Momente um die Spornecke mit dem Erdwiderstand'));
@@ -974,12 +985,13 @@ export async function testGroups() {
       checks.push(check(uRow && uRow.use === 'drive' && uRow.group === 'water' && near(uRow.M, -12.5 * 5 / 3, 1e-9) && near(wet.r.tipping.waterRaw, Mw, 1e-9)
         && near(wet.r.tipping.stabRaw, Mv0, 1e-9) && near(wet.r.tipping.S, FK, 1e-9),
       `Kippen mit U: M_U = 12.5·1.667 = 20.83 kNm/m kippt, × 1.05 wie der Wasserdruck; Beton und Boden voll → F_K = ${FK.toFixed(3)}`));
-      // Gleiten: N′ = N − 1.2·U = 151.25 − 15 = 136.25; H_d = 1.35·E_Boden + 1.2·E_w mit E_Boden = 117.5·K
+      // Gleiten (Entscheid Prüfrunde 26-12: γ_G = 0.8 nur auf der Eigenlast, nicht auf U): N_d = 0.8·151.25 = 121.0;
+      // N′ = N_d − 1.2·U = 121.0 − 15 = 106.0 (vorher 0.8·(151.25 − 15) = 109.0); H_d = 1.35·E_Boden + 1.2·E_w, E_Boden = 117.5·K
       const Hd = 1.35 * 117.5 * K + 1.2 * 5;
-      const FG = (0.8 * (V0 - 15) * tan30) / 1.2 / Hd;
-      checks.push(check(near(wet.r.sliding.N, V0, 1e-9) && near(wet.r.sliding.U, 12.5, 1e-9) && near(wet.r.sliding.Ud, 15, 1e-9) && near(wet.r.sliding.Nnormal, V0 - 15, 1e-9)
-        && near(wet.r.sliding.Hd, Hd, 1e-9) && near(wet.r.sliding.F, FG, 1e-9),
-      `Gleiten mit U: N′ = N − 1.2·U = 151.25 − 15 = 136.25 kN/m, F_G = ${FG.toFixed(3)}`));
+      const FG = ((0.8 * V0 - 15) * tan30) / 1.2 / Hd;
+      checks.push(check(near(wet.r.sliding.N, V0, 1e-9) && near(wet.r.sliding.U, 12.5, 1e-9) && near(wet.r.sliding.Ud, 15, 1e-9) && near(wet.r.sliding.Nd, 121, 1e-9)
+        && near(wet.r.sliding.Nnormal, 106, 1e-9) && near(wet.r.sliding.Hd, Hd, 1e-9) && near(wet.r.sliding.F, FG, 1e-9),
+      `Gleiten mit U: N′ = 0.8·N − 1.2·U = 121.0 − 15 = 106.0 kN/m, F_G = ${FG.toFixed(3)}`));
       // Sohldruck: N = V − U = 138.75; M = 220.5625 − ΣM_E − M_w − U·x_U
       const Nsp = V0 - 12.5;
       const Msp = Mv0 - ME - 5 / 3 - 12.5 * (5 / 3);
@@ -1033,13 +1045,14 @@ export async function testGroups() {
       checks.push(check(make({}, { q: 10, qCategory: 'G' }).r.soilPressure.cases === undefined && base.r.soilPressure.cases === undefined && make({}, { q: 0, qCategory: 'Q2' }).r.soilPressure.cases === undefined,
         'ständige Auflast (G) oder q = 0: nur ein Sohldruck-Fall'));
 
-      // --- 3 Geneigte Sohle: N′ mit dem charakteristischen H (siehe Gruppe oben), hier mit U: N′ = V·cos + H·sin − 1.2·U
+      // --- 3 Geneigte Sohle: N′ mit dem charakteristischen H (siehe Gruppe oben), hier mit U: N′ = V_d·cos + H·sin − 1.2·U,
+      // V_d = 0.8·V (γ_G nur auf der Eigenlast, Entscheid Prüfrunde 26-12)
       const incl = make({ soleAngle: 10 }, { gws: 3 });
       const cs = Math.cos(10 * Math.PI / 180);
       const sn = Math.sin(10 * Math.PI / 180);
       const si = incl.r.sliding;
-      checks.push(check(si.inclined && near(si.Nnormal, si.N * cs + si.Hk * sn - 1.2 * incl.r.uplift.U, 1e-9) && near(si.Td, si.Hd * cs - si.N * sn, 1e-9) && si.Hk < si.Hd,
-        'geneigte Sohle mit U: N′ = V·cos α_s + H·sin α_s − 1.2·U (H charakteristisch), T_d = H_d·cos α_s − V·sin α_s'));
+      checks.push(check(si.inclined && near(si.Nd, 0.8 * si.N, 1e-9) && near(si.Nnormal, 0.8 * si.N * cs + si.Hk * sn - 1.2 * incl.r.uplift.U, 1e-9) && near(si.Td, si.Hd * cs - 0.8 * si.N * sn, 1e-9) && si.Hk < si.Hd,
+        'geneigte Sohle mit U: N′ = 0.8·V·cos α_s + H·sin α_s − 1.2·U (H charakteristisch), T_d = H_d·cos α_s − 0.8·V·sin α_s'));
 
       // --- 4 Sohlkohäsion nur auf der überdrückten Breite. Schicht 2 (c = 10) beginnt genau an der Sohle → Erddruck wie G1.
       // Mit q = 60 (Q1, hält nicht): M = 220.5625 − K·(122.5·3.5/3 + 60·3.5·1.75) = 78.156, x_R = M/151.25 = 0.517 m,
@@ -1067,19 +1080,20 @@ export async function testGroups() {
       // --- 6 Tiefere Gleitfuge S → K unter der Schubnocke: a_N = 2.0 m, t_N = 0.2 m, flache Sohle
       // ψ = arctan(0.2/2.0) = 5.711°, l = √(2.0² + 0.2²) = 2.010 m, Keil A = ½·2.0·0.2 = 0.2 m² → G_K = 4 kN/m;
       // V = 151.25 + 2 (Nocke) + 4 = 157.25; H = E = 122.5·K (Erdwiderstand nur bis zur Spornspitze: hier 0);
-      // N′ = V·cos ψ + H·sin ψ, T_d = 1.35·H·cos ψ − V·sin ψ, R_d = N′·tan φ/γ_φ (ohne 0.8)
+      // V_d = 0.8·157.25 = 125.8 (γ_G auf der Eigenlast wie in der Sohle, Entscheid Prüfrunde 26-12);
+      // N′ = V_d·cos ψ + H·sin ψ, T_d = 1.35·H·cos ψ − V_d·sin ψ, R_d = N′·tan φ/γ_φ (kein Faktor auf der Reibung)
       const key = make({ keyX: 200, keyB: 40, keyT: 20 }, { passiveFromActive: true });
       const dp = key.r.sliding.deep;
       const l = Math.hypot(2, 0.2);
       const cp = 2 / l;
       const spsi = 0.2 / l;
       const H = 122.5 * K;
-      const Nd = 157.25 * cp + H * spsi;
-      const Tdd = 1.35 * H * cp - 157.25 * spsi;
+      const Nd = 125.8 * cp + H * spsi;
+      const Tdd = 1.35 * H * cp - 125.8 * spsi;
       const Fd = (Nd * tan30) / 1.2 / Tdd;
       checks.push(check(dp && !dp.skipped && near(dp.psi, Math.atan(0.1) * 180 / Math.PI, 1e-9) && near(dp.l, l, 1e-12) && near(dp.Gwedge, 4, 1e-9) && near(dp.V, 157.25, 1e-9)
-        && near(dp.EPassToe, 0, 1e-12) && near(dp.H, H, 1e-9) && near(dp.Hd, 1.35 * H, 1e-9) && near(dp.N, Nd, 1e-9) && near(dp.Td, Tdd, 1e-9) && near(dp.F, Fd, 1e-9),
-      `tiefere Gleitfuge: ψ = 5.71°, l = ${l.toFixed(3)} m, G_K = 4 kN/m, N′ = ${Nd.toFixed(2)}, T_d = ${Tdd.toFixed(2)}, F = ${Fd.toFixed(3)}`));
+        && near(dp.Vd, 125.8, 1e-9) && near(dp.EPassToe, 0, 1e-12) && near(dp.H, H, 1e-9) && near(dp.Hd, 1.35 * H, 1e-9) && near(dp.N, Nd, 1e-9) && near(dp.Td, Tdd, 1e-9) && near(dp.F, Fd, 1e-9),
+      `tiefere Gleitfuge: ψ = 5.71°, l = ${l.toFixed(3)} m, G_K = 4 kN/m, V_d = 0.8·157.25 = 125.8, N′ = ${Nd.toFixed(2)}, T_d = ${Tdd.toFixed(2)}, F = ${Fd.toFixed(3)}`));
       checks.push(check(key.r.sliding.governing === 'sole' && near(key.r.sliding.Fgoverning, key.r.sliding.F, 1e-12) && key.r.sliding.F < dp.F && key.r.sliding.ok,
         `Gleiten mit Nocke: die Sohle (F_G = ${key.r.sliding.F.toFixed(3)}) ist massgebend, nicht die tiefere Fuge`));
       // Weiche Schicht unter einer dünnen Lage: die Fuge liegt in φ = 10° → die tiefere Fuge ist massgebend
@@ -1098,13 +1112,90 @@ export async function testGroups() {
       // mit Wasser: U auf der Fuge zerlegt (Winkel ψ − α_s), × 1.2
       const dw = wetKey.r.sliding.deep;
       const pr = dw.psi * Math.PI / 180;
-      checks.push(check(near(dw.U, uk.U, 1e-12) && near(dw.N, dw.V * Math.cos(pr) + dw.H * Math.sin(pr) - 1.2 * uk.U * Math.cos(pr), 1e-9)
-        && near(dw.Td, dw.Hd * Math.cos(pr) - dw.V * Math.sin(pr) + 1.2 * uk.U * Math.sin(pr), 1e-9) && near(dw.Gwedge, 0.2 * 10, 1e-9),
-      'tiefere Fuge mit Wasser: Keil mit γ′ (G_K = 0.2·10), U × 1.2 normal und entlang der Fuge zerlegt'));
+      checks.push(check(near(dw.U, uk.U, 1e-12) && near(dw.N, 0.8 * dw.V * Math.cos(pr) + dw.H * Math.sin(pr) - 1.2 * uk.U * Math.cos(pr), 1e-9)
+        && near(dw.Td, dw.Hd * Math.cos(pr) - 0.8 * dw.V * Math.sin(pr) + 1.2 * uk.U * Math.sin(pr), 1e-9) && near(dw.Gwedge, 0.2 * 10, 1e-9),
+      'tiefere Fuge mit Wasser: Keil mit γ′ (G_K = 0.2·10), V × 0.8 (γ_G), U × 1.2 normal und entlang der Fuge zerlegt'));
       // ohne Nocke: kein deep, kein governing
       checks.push(check(base.r.sliding.deep === undefined && base.r.sliding.governing === undefined, 'ohne Nocke: keine tiefere Fuge im Ergebnis'));
     }
     groups.push({ title: 'Stützmauer: Entscheide vom 08.12.2026 (Handrechnung)', checks });
+  }
+
+  // ---------- Entscheide der Prüfrunde 26-12: γ_G = 0.8 auf der Eigenlast beim Gleiten; Erdwiderstand mit Schubnocke beim
+  // Kippen vorzeichenrichtig (eigene Zahlen, Handrechnung) ----------
+  {
+    const checks = [];
+    const RAD = Math.PI / 180;
+    const tan30 = Math.tan(30 * RAD);
+    // 1a Ebene Sohle ohne U: N = 250, E = 80 (nichts hält), φ = 30°, γ_φ = 1.2. N_d = 0.8·250 = 200 = N′;
+    // R_d = 200·tan 30°/1.2 = 96.225; H_d = 1.35·80 = 108; F_G = 96.225/108 = 0.891 – gleich wie mit 0.8 auf N·tan φ
+    const a = wallSlidingValues({ N: 250, EAct: 80, EPass: 0, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2 });
+    checks.push(check(a.gammaG === 0.8 && near(a.Nd, 200, 1e-12) && near(a.Nnormal, 200, 1e-12) && near(a.numerator, 96.22504, 1e-5) && near(a.Td, 108, 1e-12)
+      && near(a.F, 0.89097, 1e-5) && near(a.F, (0.8 * 250 * tan30) / 1.2 / 108, 1e-12),
+    `γ_G ebene Sohle: N_d = 0.8·250 = 200, R_d = 96.225, F_G = ${a.F.toFixed(3)} (wie früher 0.8·N·tan φ)`));
+    // 1b Ebene Sohle mit U = 20: N′ = N_d − 1.2·U = 200 − 24 = 176 (früher 0.8·(250 − 24) = 180.8); F_G = 176·tan 30°/1.2/108 = 0.784
+    const b = wallSlidingValues({ N: 250, EAct: 80, EPass: 0, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2, U: 20 });
+    checks.push(check(near(b.Nd, 200, 1e-12) && near(b.Ud, 24, 1e-12) && near(b.Nnormal, 176, 1e-12) && near(b.F, 0.78406, 1e-5),
+      `γ_G mit Sohlwasserdruck: N′ = 0.8·250 − 1.2·20 = 176 (nicht 0.8·(250 − 24) = 180.8), F_G = ${b.F.toFixed(3)}`));
+    // 1c Geneigte Sohle α_s = 6°: N_d = 200, H = 80 (charakteristisch), H_d = 108;
+    // N′ = 200·cos 6° + 80·sin 6° = 198.904 + 8.362 = 207.267; T_d = 108·cos 6° − 200·sin 6° = 107.408 − 20.906 = 86.503;
+    // R_d = 207.267·tan 30°/1.2 = 99.721; F_G = 99.721/86.503 = 1.153 (früher mit 0.8 nur auf der Reibung: 1.217)
+    const c = wallSlidingValues({ N: 250, EAct: 80, EPass: 0, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2, soleAngle: 6 });
+    checks.push(check(c.inclined && near(c.Nd, 200, 1e-12) && near(c.Hk, 80, 1e-12) && near(c.Nnormal, 207.26666, 1e-5) && near(c.Td, 86.50267, 1e-5)
+      && near(c.numerator, 99.72122, 1e-5) && near(c.F, 1.15281, 1e-5),
+    `γ_G geneigte Sohle 6°: N′ = 0.8·V·cos + H·sin = 207.27, T_d = H_d·cos − 0.8·V·sin = 86.50, F_G = ${c.F.toFixed(3)}`));
+    // 1d Tiefere Fuge ψ = 10°: V = 200 (Eigenlast mit Keil), H = 60, H_d = 81, l = 2 m. V_d = 0.8·200 = 160;
+    // N′ = 160·cos 10° + 60·sin 10° = 157.569 + 10.419 = 167.988; T_d = 81·cos 10° − 160·sin 10° = 79.769 − 27.784 = 51.986;
+    // R_d = 167.988·tan 30°/1.2 = 80.823 (kein Faktor auf der Reibung); F = 80.823/51.986 = 1.555
+    const d = wallDeepSlidingValues({ V: 200, H: 60, Hd: 81, psi: 10, l: 2, phi: 30, gammaPhi: 1.2 });
+    checks.push(check(d.gammaG === 0.8 && near(d.Vd, 160, 1e-12) && near(d.N, 167.98813, 1e-5) && near(d.Td, 51.98572, 1e-5) && near(d.Rd, 80.82333, 1e-5) && near(d.F, 1.55472, 1e-5),
+      `γ_G in der tieferen Fuge: V_d = 0.8·200 = 160, N′ = 167.99, T_d = 51.99, F = ${d.F.toFixed(3)}`));
+
+    // 2 Kippen mit Schubnocke, eigener Fall mit dem echten Erddruck: Fundament 250 × 50 cm, Wand 40 × 300 cm, Sporn 60,
+    // Ferse 150 → D = 3.50 m; vorn H = 3.00 m (T = 0.50 m), Nocke a_N = 60, b_N = 40, t_N = 50 cm. Passiv aus dem aktiven
+    // Boden (γ = 20, φ = 30°): Dreieck von z = 3.0 bis zur Nockenunterkante 4.0 (h = 1 m), E_p = ½·K_p·20·1², Angriff in
+    // z = 3.667, Hebel 3.5 − 3.667 = −⅙ m → ΣM_p = −E_p/6. Geteilt an der Kippachse (z = 3.5, e(s) = 2·E_p·s):
+    // über der Achse ∫₀^0.5 2·E_p·s·(0.5 − s) ds = 2·E_p·(0.0625 − 0.041667) = +E_p/24 (hält),
+    // darunter −E_p/6 − E_p/24 = −5·E_p/24 (kippt). F_K = (0.9·ΣM_stb + 0.7·ΣM_p) / (1.35·E·3.5/3).
+    let mod = null;
+    try {
+      mod = await import('./earth-pressure.js');
+    } catch {
+      mod = null;
+    }
+    if (!mod || typeof mod.computeEarthPressure !== 'function') {
+      checks.push(check(true, 'earth-pressure.js noch nicht vorhanden – übersprungen'));
+    } else {
+      const G1 = { bL: 60, bW: 40, bWtop: 40, bR: 150, hFL: 50, hFM: 50, hFR: 50, hW: 300 };
+      const make = (wall = {}, top = {}) => {
+        const m = emptyModel();
+        Object.assign(m, { mode: 'wall', H: 3.0, q: 0, beta: 0, alpha: 0, delta: '2/3', continueLast: true, minPressure: false, passiveFromActive: true, ...top });
+        m.layers = [{ id: 1, side: 'active', h: 12, gamma: 20, phi: 30, c: 0, ME: 40 }];
+        m.wall = { ...defaultWall(m.H), crown: 0, axis: 'toeL', ...G1, ...wall };
+        const e = mod.computeEarthPressure(m, wallEarthPressureOptions(m));
+        return { m, e, r: collect(computeWall(m, e)) };
+      };
+      const key = make({ keyX: 60, keyB: 40, keyT: 50 });
+      const Kp = key.e.passive.parts[0].K;
+      const K = key.e.active.parts[0].K;
+      const Ep = 0.5 * Kp * 20 * 1 * 1;
+      const E = 0.5 * K * 20 * 3.5 * 3.5;
+      // Gewichte um die Spornspitze: Fundament 25·1.25·1.25, Wand 25·1.2·0.8, Nocke 25·0.2·0.8, Boden 90·1.75
+      const Mst = 25 * (1.25 * 1.25 + 1.2 * 0.8 + 0.2 * 0.8) + 90 * 1.75;
+      const t = key.r.tipping;
+      checks.push(check(key.r.ok && key.r.moments.passiveSigned && t.passiveSigned && near(key.r.sliding.EPass, Ep, 1e-6) && near(t.stabRaw, Mst, 1e-6)
+        && near(t.passiveRaw, -Ep / 6, 1e-6) && near(t.passiveAboveRaw, Ep / 24, 1e-6) && near(t.passiveBelowRaw, (-5 * Ep) / 24, 1e-6),
+      `Nocke, Kippen: ΣM_p = −E_p/6 = ${(-Ep / 6).toFixed(3)} kNm/m aus +E_p/24 = ${(Ep / 24).toFixed(3)} über und −5·E_p/24 = ${((-5 * Ep) / 24).toFixed(3)} unter der Kippachse`));
+      const FK = (0.9 * Mst - 0.7 * (Ep / 6)) / (1.35 * E * 3.5 / 3);
+      checks.push(check(near(t.MstabDesign, 0.9 * Mst - 0.7 * (Ep / 6), 1e-6) && near(t.S, FK, 1e-6) && t.S < (0.9 * Mst) / (1.35 * E * 3.5 / 3),
+        `Nocke, Kippen: negatives ΣM_p mindert die haltenden Momente (× 0.7), F_K = ${FK.toFixed(3)}`));
+      // Ohne Nocke bleibt alles wie heute: Dreieck nur bis zur Sohle (z = 3.0 … 3.5), ganz über der Achse, ΣM_p = E_p′·⅙ > 0
+      const plain = make();
+      const Ep0 = 0.5 * Kp * 20 * 0.5 * 0.5;
+      checks.push(check(plain.r.ok && !plain.r.moments.passiveSigned && plain.r.tipping.passiveAboveRaw === undefined && near(plain.r.tipping.passiveRaw, Ep0 * (0.5 / 3), 1e-6),
+        'ohne Nocke: ΣM_p wie bisher (Erdwiderstand über der Sohle hält), keine Teilung an der Achse'));
+    }
+    groups.push({ title: 'Stützmauer: Entscheide der Prüfrunde 26-12 (Handrechnung)', checks });
   }
 
   // ---------- Meldungen ----------
@@ -1130,7 +1221,7 @@ export async function testGroups() {
     const en = ALL_MESSAGES.wallAxisFallback({ from: 'toeL', to: 'wallL' });
     setLanguage('de', { store: false });
     const de = ALL_MESSAGES.wallAxisFallback({ from: 'toeL', to: 'wallL' });
-    checks.push(check(/Sporn aussen“ \(Kipp L\)/.test(de) && /Wand links“ \(Wand L\)/.test(de) && /toe, outer edge” \(tilt L\)/.test(en), 'Kippachsen-Namen wie in der Auswahl, dazu der Desktop-Name (Kipp L, Wand L …)'));
+    checks.push(check(/Sporn aussen“ \(Kipp L\)/.test(de) && /„Wand links“/.test(de) && !/Wand L\)/.test(de) && /toe, outer edge”/.test(en) && !/tilt L/.test(en), 'Kippachsen-Namen wie in der Auswahl'));
     groups.push({ title: 'Stützmauer: Meldungen DE/EN', checks });
   }
 

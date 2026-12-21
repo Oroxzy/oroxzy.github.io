@@ -16,7 +16,7 @@ import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
-import { message } from './messages.js';
+import { message, fieldPathText } from './messages.js';
 import { verdictTexts, fixedUp } from './verdict.js';
 import { parseNumber, readNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
@@ -36,6 +36,7 @@ import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
 } from './wall-editor.js';
+import { expandHatches } from './print-hatch.js';
 
 export const STORAGE_KEY = 'grundbauer-web-model-v1';
 export const RECENT_KEY = 'grundbauer-web-recent';
@@ -131,15 +132,15 @@ export const UI_TEXTS = {
   task: ['Aufgabe', 'Task'],
   modeLabel: ['Berechnung wählen', 'Choose the calculation'],
   modeEarth: ['Erddruck', 'Earth pressure'],
-  modeEarthTip: ['Erddruck aktiv und – mit Einbindetiefe – passiv, Wasserdruck, Kräfteparallelogramm', 'Active and – with an embedment depth – passive earth pressure, water pressure, parallelogram of forces'],
+  modeEarthTip: ['Erddruck aktiv und – mit Einbindetiefe – passiv, Wasserdruck, Kräfteparallelogramm', 'Active and – with an embedment depth – passive earth pressure, water pressure, force parallelogram'],
   modeAtRest: ['Ruhedruck', 'At rest'],
   modeAtRestTip: ['Ruhedruck mit K₀ = 1 − sin φ, ohne passive Seite', 'Earth pressure at rest with K₀ = 1 − sin φ, without a passive side'],
   modeSheet: ['Spundwand', 'Sheet pile'],
   modeSheetTip: ['Spundwand unverankert oder einfach verankert, mit hydraulischem Grundbruch', 'Sheet pile wall, cantilever or with one anchor, with hydraulic heave'],
   modeWall: ['Stützmauer', 'Retaining wall'],
-  modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, base pressure, settlement'],
   modeSlope: ['Böschung', 'Slope'],
-  modeSlopeTip: ['Böschung: unendliche Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freie Gleitfläche nach Spencer', 'Slope: infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer'],
+  modeSlopeTip: ['Böschung: unendliche Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freie Gleitfläche nach Spencer', 'Slope: infinite slope, rigid body, slip circle (Bishop) and optionally a free slip surface (Spencer)'],
   modeFooting: ['Fundament', 'Footing'],
   modeFootingTip: ['Tragfähigkeit (Grundbruch) und Setzung eines Streifen- oder Einzelfundaments', 'Bearing capacity (bearing failure) and settlement of a strip or pad footing'],
   titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
@@ -153,13 +154,13 @@ export const UI_TEXTS = {
   sheetInput: ['Spundwand', 'Sheet pile wall'],
   coefTitle: ['Beiwerte α, β, δ', 'Coefficients α, β, δ'],
   hydTitle: ['Hydraulischer Grundbruch', 'Hydraulic heave'],
-  sigmaTitle: ['Zulässige Spannung σ je Stahlsorte', 'Permissible stress σ per steel grade'],
+  sigmaTitle: ['Zulässige Spannung σ je Stahlsorte', 'Allowable stress σ per steel grade'],
   wallInput: ['Stützmauer', 'Retaining wall'],
   wallSuggest: ['Vorschlagswerte', 'Suggested values'],
-  wallSuggestTip: ['Übliche Abmessungen aus der Wandhöhe H vorschlagen (auf 5 cm gerundet)', 'Suggest usual dimensions from the wall height H (rounded to 5 cm)'],
-  wallHelp: ['Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite). In der Zeichnung an den Griffen ziehen oder eine Masszahl anklicken.', 'Dimensions in cm. Toe on the left (open side), heel on the right (retained side). In the drawing, drag the handles or click a dimension.'],
+  wallSuggestTip: ['Übliche Abmessungen aus dem Geländesprung H vorschlagen (auf 5 cm gerundet)', 'Suggest usual dimensions from the retained height H (rounded to 5 cm)'],
+  wallHelp: ['Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite). In der Zeichnung an den Griffen ziehen oder eine Masszahl anklicken.', 'Dimensions in cm. Toe on the left (air side), heel on the right (retained side). In the drawing, drag the handles or click a dimension.'],
   wallChecks: ['Nachweise', 'Checks'],
-  wallFactors: ['Teilsicherheitsbeiwerte', 'Partial safety factors'],
+  wallFactors: ['Teilsicherheitsbeiwerte', 'Partial factors'],
   display: ['Darstellung', 'Display'],
   decimals: ['Dezimalstellen', 'Decimal places'],
   pressure: ['Druckanzeige', 'Pressure display'],
@@ -216,18 +217,18 @@ export const UI_TEXTS = {
   helpTouchMenu: ['☰ Menü: Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', '☰ Menu: new, link, save, open, print, font size, language and colour scheme'],
   epTitle: ['Erddruck', 'Earth pressure'],
   sheetTitle: ['Spundwand und hydraulischer Grundbruch', 'Sheet pile wall and hydraulic heave'],
-  wallTitle: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  wallTitle: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, base pressure, settlement'],
   slopeTitle: ['Böschung: Standsicherheit', 'Slope: stability'],
   footingTitle: ['Fundament: Tragfähigkeit und Setzung', 'Footing: bearing capacity and settlement'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
   selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Kräfte je Meter Wand in kN/m.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Forces per metre of wall in kN/m.'],
-  selfCheckHelpSlope: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst): Sicherheiten F und die Neigung θ der Gleitfuge in Grad.', 'Enter the values from your hand calculation (leave empty what you do not want to check): factors of safety F and the inclination θ of the slip plane in degrees.'],
-  selfCheckHelpFooting: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst): Bruchspannung in kN/m², Bemessungswiderstand und Höchstlast in kN (Streifen: kN/m), Setzung in cm.', 'Enter the values from your hand calculation (leave empty what you do not want to check): bearing stress in kN/m², design resistance and maximum load in kN (strip: kN/m), settlement in cm.'],
+  selfCheckHelpSlope: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst): Sicherheiten F und die Neigung θ der Gleitfuge in Grad.', 'Enter the values from your hand calculation (leave empty what you do not want to check): factors of safety F and the inclination θ of the slip surface in degrees.'],
+  selfCheckHelpFooting: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst): Bruchspannung in kN/m², Bemessungswiderstand und Höchstlast in kN (Streifen: kN/m), Setzung in cm.', 'Enter the values from your hand calculation (leave empty what you do not want to check): ultimate bearing pressure in kN/m², design resistance and maximum load in kN (strip: kN/m), settlement in cm.'],
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freier Gleitfläche nach Spencer, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement, slope with infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freier Gleitfläche nach Spencer, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, base pressure and settlement, slope with infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
   footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
@@ -248,7 +249,7 @@ const T = (key) => {
 
 const esc = escapeHtml;
 // wie esc, dazu Indizes: „E_ph“ wird E<sub>ph</sub> (für Hinweistexte mit Formelzeichen)
-export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+)/g, '$1<sub>$2</sub>');
+export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+(?:,[A-Za-z](?![A-Za-z]))?)/g, '$1<sub>$2</sub>'); // auch „E_h,i“
 // Zahl für die Ausgabe: feste Dezimalstellen, echtes Minus, „–“ wenn nicht berechenbar
 export const fx = (value, decimals = 2) => (Number.isFinite(value) ? fixed(value, decimals).replace('-', '−') : '–');
 // Mindestmass aufgerundet (verdict.js fixedUp): erforderliche Tiefen und Längen der Spundwand
@@ -391,9 +392,9 @@ export function applyModeDefaults(model) {
 export function modeDescription(mode) {
   if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
   if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
-  if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer.', 'Retaining wall: overturning, sliding, bearing pressure and settlement. The embedment depth follows from the wall geometry.');
+  if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer. Grundbruch unter der Sohle und Geländebruch sind nicht nachgewiesen.', 'Retaining wall: overturning, sliding, base pressure and settlement. The embedment depth follows from the wall geometry. Bearing failure below the base and overall stability are not checked.');
   if (mode === 'slope') return L('Standsicherheit einer Böschung: unendlich lange Böschung als Überschlag, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop (massgebend), auf Wunsch zusätzlich frei geformte Gleitflächen nach Spencer. Waagrechte Schichten ab der Krone.', 'Stability of a slope: infinite slope as a quick estimate, rigid body on a planar slip surface and slip circle by Bishop (governing), optionally also freely shaped slip surfaces by Spencer. Horizontal layers from the crest.');
-  if (mode === 'footing') return L('Streifen- oder Einzelfundament: Sohldruck, Grundbruch nach der erweiterten Tragfähigkeitsformel mit reduzierter Fläche (Nachweis E_d ≤ R_d, Höchstlast) und Setzung am kennzeichnenden Punkt. Waagrechte Schichten ab Oberkante Gelände.', 'Strip or pad footing: bearing pressure, bearing failure by the extended bearing capacity formula with the reduced area (check E_d ≤ R_d, maximum load) and settlement at the characteristic point. Horizontal layers from ground level.');
+  if (mode === 'footing') return L('Streifen- oder Einzelfundament: Sohldruck, Grundbruch nach der erweiterten Tragfähigkeitsformel mit reduzierter Fläche (Nachweis E_d ≤ R_d, Höchstlast) und Setzung am kennzeichnenden Punkt. Waagrechte Schichten ab Oberkante Gelände.', 'Strip or pad footing: base pressure, bearing failure by the extended bearing capacity formula with the reduced area (check E_d ≤ R_d, maximum load) and settlement at the characteristic point. Horizontal layers from ground level.');
   return L('Aktiver Erddruck bis zur Sohle; mit einer Einbindetiefe T > 0 zusätzlich der Erdwiderstand (passiv) und das Verhältnis E_ph / E_ah.', 'Active earth pressure down to excavation level; with an embedment depth T > 0 also the passive resistance and the ratio E_ph / E_ah.');
 }
 
@@ -455,7 +456,7 @@ export function situationLabel(key) {
     const fall = text.match(/^(?:Fall|case)\s*(\d+)$/i);
     if (fall) return L(`Fall ${fall[1]}`, `case ${fall[1]}`);
     const phi = text.match(/^phi\s*(.+)$/i);
-    if (phi) return `φ = ${phi[1].replace('-', '−')}°`;
+    if (phi) return /\d/.test(phi[1]) ? `φ = ${phi[1].replace('-', '−')}°` : L('φ fehlt', 'φ missing'); // Feld leer oder keine Zahl
     return text;
   }).filter(Boolean).join(', ');
 }
@@ -525,6 +526,13 @@ function readModelData(data) {
   if (Array.isArray(raw.layers) && raw.layers.length > LIMITS.layers) {
     warnings.push({ code: 'fileLayersTruncated', params: { count: raw.layers.length, max: LIMITS.layers } });
   }
+  // γ_G der Spundwand: alter und neuer Wert, denn aus 1.5 wird ein kleinerer (1.35)
+  const gammaG = isPlainObject(raw.sheetPile) ? raw.sheetPile.gammaG : null;
+  const at = Number.isFinite(gammaG) ? report.indexOf('sheetPile.gammaG') : -1;
+  if (at >= 0) {
+    report.splice(at, 1);
+    warnings.push({ code: 'fileGammaGReplaced', params: { from: gammaG, to: model.sheetPile.gammaG } });
+  }
   if (report.length) warnings.push({ code: 'fileValuesReplaced', params: { fields: report } });
   return { model, warnings };
 }
@@ -543,7 +551,7 @@ export function openErrorText(code, source = 'file') {
   if (code === 'readError') return L('Die Datei liess sich nicht lesen.', 'The file could not be read.');
   if (link) return L('Der Link enthält keine Grundbauer-Aufgabe.', 'The link does not contain a Grundbauer task.');
   if (code === 'notJson') {
-    return L('Die Datei ist keine Grundbauer-Aufgabe – erwartet wird eine .json-Datei.', 'The file is not a Grundbauer task – expected a .json file.');
+    return L('Die Datei ist keine Grundbauer-Aufgabe oder beschädigt – erwartet wird eine mit „Speichern“ erstellte .json-Datei.', 'The file is not a Grundbauer task or is damaged – expected a .json file created with “Save”.');
   }
   return L('Die Datei ist keine Grundbauer-Aufgabe.', 'The file is not a Grundbauer task.');
 }
@@ -899,12 +907,14 @@ export function compute(model, modules = {}) {
 
 const list = (value) => (Array.isArray(value) ? value : []);
 
-// Fehler und Warnungen der Ergebnisse als Texte: { errors: [text], warnings: [text] } (ohne Doppelte).
-// decimals: Stellen wie in Kopf und Karte (Meldungen mit Ergebniswerten runden gleich)
+// Fehler und Warnungen der Ergebnisse als Texte: { errors: [text], warnings: [text], hints: [text] } (ohne Doppelte).
+// hints: die Texte aus warnings, die reine Methodenhinweise der Böschung sind (SLOPE_HINTS, Vorschlag 2 vom 21.12.2026;
+// unter der Skizze grau ohne Kasten). decimals: Stellen wie in Kopf und Karte (Meldungen mit Ergebniswerten runden gleich)
 export function resultMessages(result, { decimals = 2 } = {}) {
   const errors = [];
   const warnings = [];
-  if (!result) return { errors, warnings };
+  const hints = [];
+  if (!result) return { errors, warnings, hints };
   const add = (target, item) => {
     const text = message(item, { decimals });
     if (text && !target.includes(text)) target.push(text);
@@ -914,11 +924,12 @@ export function resultMessages(result, { decimals = 2 } = {}) {
     // ohne aktive Schicht steht nur der Hinweis dazu da, kein roter Kasten „Eine Eingabe ist ungültig“
     if (!(result.noLayers && part === result.ep)) list(part.errors).forEach((item) => add(errors, item));
     list(part.warnings).forEach((item) => add(warnings, item));
+    if (part === result.slope) list(part.warnings).filter((item) => item && SLOPE_HINTS.includes(item.code)).forEach((item) => add(hints, item));
   }
   for (const area of list(result.crashed)) {
     errors.push(L(`Die Rechnung „${area}“ ist abgestürzt – bitte die Eingaben prüfen.`, `The calculation “${area}” crashed – please check the input.`));
   }
-  return { errors, warnings };
+  return { errors, warnings, hints };
 }
 
 const CARD_OF_FIELD = [
@@ -960,7 +971,12 @@ export function issueEntries(model, result = {}) {
     if (String(field).startsWith('layer.') && id !== undefined && id !== null) {
       const layer = model.layers.find((entry) => entry.id === id);
       const side = layer && layer.side === 'passive' ? L('passiv', 'passive') : L('aktiv', 'active');
-      shown = `${L('Schicht', 'Layer')} ${layerNumber(model, id)} (${side}), ${String(field).slice(6).replace('gamma', 'γ').replace('phi', 'φ').replace('ME', 'M_E')}: ${text}`;
+      const sided = !['slope', 'footing', 'atRest'].includes(model.mode); // diese Modi haben keine zwei Seiten
+      shown = `${L('Schicht', 'Layer')} ${layerNumber(model, id)}${sided ? ` (${side})` : ''}, ${String(field).slice(6).replace('gamma', 'γ').replace('phi', 'φ').replace('ME', 'M_E')}: ${text}`;
+    } else if (item.code === 'valueRange' || item.code === 'valueNotNumber') {
+      // Diese zwei nennen nur den erlaubten Bereich; die Liste steht am Ende der Karte, am Handy weit weg vom Feld
+      const name = fieldPathText(field).replace(': ', ', ');
+      shown = `${/^[a-z]{3}/.test(name) ? name[0].toUpperCase() + name.slice(1) : name}: ${text}`; // Satzanfang: „Berm 2, b: …“
     }
     entries.push({ level, card: cardOfField(field), field, id: id ?? null, text: shown });
   };
@@ -982,7 +998,7 @@ export function issueEntries(model, result = {}) {
 // Zustand für den Ergebniskopf: { level: 'ok' | 'warn' | 'bad' | 'hint', html }
 export function statusOf(model, result, available = {}) {
   const hint = (text) => ({ level: 'hint', html: esc(text) });
-  const bad = (text) => ({ level: 'bad', html: esc(text) });
+  const bad = (text) => ({ level: 'bad', html: escSub(text) });
   const issues = issuesOf(model);
   if (issues.length && issues.every((issue) => issue.code === 'noActiveLayer')) {
     // Fundament: es gibt nur eine Seite
@@ -1006,6 +1022,7 @@ export function statusOf(model, result, available = {}) {
       const text = L('φ ist keine Zeile der Tabelle Kap. 8: Beiwerte selbst eingeben – dann rechnet die App Länge, Moment und Profil.', 'φ is not a row of the chapter-8 table: enter the coefficients yourself – then the app calculates length, moment and section.');
       return hydFails ? bad(`${L('Hydraulischer Grundbruch nicht erfüllt.', 'Hydraulic heave check not satisfied.')} ${text}`) : hint(text);
     }
+    if (sheet.caseOutdated) return { level: 'bad', html: sheetOutdatedHtml(sheet, d) };
     const parts = [];
     if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
     if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
@@ -1030,7 +1047,7 @@ export function statusOf(model, result, available = {}) {
   }
   if (model.mode === 'atRest') {
     const E = ep.atRest && ep.atRest.E;
-    return { level, html: `E<sub>0</sub> = ${fx(E, d)} kN/m${waterActs(ep) ? ` · W = ${fx(ep.water.E, d)} kN/m` : ''}` };
+    return { level, html: `E<sub>0h</sub> = ${fx(E, d)} kN/m${waterActs(ep) ? ` · W = ${fx(ep.water.E, d)} kN/m` : ''}` };
   }
   const parts = [];
   if (ep.active) parts.push(`E<sub>ah</sub> = ${fx(ep.active.E, d)} kN/m`);
@@ -1054,11 +1071,24 @@ export function statusOf(model, result, available = {}) {
 // Ebenso „freie Fläche ganz in Boden mit φ = 0“ (slFreeCohesive): Sie bleibt zur sicheren Seite massgebend, der Hinweis
 // erklärt nur, dass der Gleitkreis dort zuverlässiger ist (unter der Skizze und im Abschnitt der freien Fläche).
 export const SLOPE_NOTES = ['slInfiniteNoCohesion', 'slShallowC0', 'slOwnCircleLower', 'slFreeNone', 'slFreeCohesive'];
+// Davon reine Methodenhinweise (Vorschlag 2, Entscheid vom 21.12.2026): Sie stehen unter der Skizze in grauer Schrift
+// ohne Kasten (li.hint) statt gelb wie eine Warnung. Die übrigen Hinweise betreffen das Ergebnis und bleiben gelb.
+export const SLOPE_HINTS = ['slInfiniteNoCohesion', 'slShallowC0'];
 
-// Name der massgebenden Methode der Böschung (sl.governs): Gleitkreis nach Bishop oder freie Gleitfläche nach Spencer
-export const slopeGovernsName = (sl) => (sl && sl.governs === 'free'
-  ? L('Freie Gleitfläche nach Spencer', 'free slip surface by Spencer')
-  : L('Gleitkreis nach Bishop', 'slip circle by Bishop'));
+// Name der massgebenden Methode der Böschung (sl.governs): Gleitkreis nach Bishop, freie Gleitfläche nach Spencer oder
+// F∞ einer Schicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9)
+export const slopeGovernsName = (sl) => {
+  if (sl && sl.governs === 'free') return L('Freie Gleitfläche nach Spencer', 'free slip surface (Spencer)');
+  if (sl && sl.governs === 'infinite') {
+    const nr = sl.infinite && sl.infinite.governing ? sl.infinite.governing.nr : '';
+    return L(`Unendlich lange Böschung, Schicht ${nr}`, `infinite slope, layer ${nr}`);
+  }
+  return L('Gleitkreis nach Bishop', 'slip circle (Bishop)');
+};
+
+// Eigener Kreis unter der Grenze, den die Suche nur auslässt, weil er tiefer oder weiter aussen liegt (nicht schmaler als
+// b_min): Das sind Grenzen der Suche, keine der Mechanik – die Kopfzeile bleibt dann nicht grün (Prüfrunde 19.12.2026)
+const ownCircleAlarm = (item, sl) => item.code === 'slOwnCircleLower' && !(item.params && item.params.narrow) && Boolean(item.params) && item.params.F < sl.Freq;
 
 // Kopfzeile im Modus Böschung: massgebend ist der Gleitkreis nach Bishop (F_min gegen F_erf), mit dem Umschalter
 // slope.freeSurface das kleinere F von Kreis und freier Gleitfläche (sl.governs nennt die Methode)
@@ -1075,13 +1105,14 @@ function slopeStatus(model, result, available = {}) {
     ? `F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} · ${esc(`${method}${L(', Bemessungswerte SIA 267', ', design values SIA 267')}`)}`
     : `F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> · ${esc(method)}`;
   // Erläuterungen zum Verfahren (stehen bei fast jeder Böschung da) machen die Kopfzeile nicht gelb – nur echte Warnungen
-  const warns = list(sl.warnings).some((item) => item && !SLOPE_NOTES.includes(item.code));
+  const warns = list(sl.warnings).some((item) => item && (!SLOPE_NOTES.includes(item.code) || ownCircleAlarm(item, sl)));
   return { level: sl.verdict.ok ? (warns ? 'warn' : 'ok') : 'bad', html };
 }
 
-// Meldungen des Fundaments, die nur das Verfahren erläutern: Setzung für die mittige Last (bei jeder Ausmitte). Sie
+// Meldungen des Fundaments, die nur das Verfahren erläutern: Setzung für die mittige Last (bei jeder Ausmitte), q neben
+// dem Fundament hält (nur ständige Last; steht auch am Feld). Sie
 // stehen unter der Skizze, färben die Kopfzeile aber nicht.
-export const FOOTING_NOTES = ['ftSettlementEccentric'];
+export const FOOTING_NOTES = ['ftSettlementEccentric', 'ftSurchargeHolding'];
 // Einheit der Kräfte: Streifen je Meter, Einzelfundament ganz
 const footingForceUnit = (ft) => (ft && ft.strip ? 'kN/m' : 'kN');
 
@@ -1092,6 +1123,16 @@ export function footingVerdictHtml(ft, decimals = 2) {
   const shown = verdictShown(v.E, v.R, v.ok, { digits: decimals, kind: 'le', limitDigits: null });
   const unit = footingForceUnit(ft);
   return `E<sub>N,d</sub> = ${shown.value} ${unit} ${v.ok ? '≤' : '&gt;'} R<sub>N,d</sub> = ${shown.limit} ${unit}`;
+}
+
+// Was den Nachweis E_N,d ≤ R_N,d entwertet, auch wenn er rechnerisch erfüllt ist: Fuge klafft über die halbe Sohle, das
+// Fundament gleitet, das Gelände ist so steil wie φ_d (Prüfrunde 19.12.2026: Die Kopfzeile zeigte dann „!“ oder „✓“)
+export function footingFaults(ft) {
+  const out = [];
+  if (ft && ft.pressure && ft.pressure.halfOk === false) out.push(L('Fuge klafft über die halbe Sohle', 'joint gapes beyond half the base'));
+  if (ft && ft.sliding && ft.sliding.ok === false) out.push(L('Fundament gleitet', 'footing slides'));
+  if (ft && ft.slopeValid === false) out.push(L('Gelände zu steil für die Formel', 'ground too steep for the formula'));
+  return out;
 }
 
 // Kopfzeile im Modus Fundament: Nachweis E_N,d ≤ R_N,d (ohne Last die Höchstlast), dazu die Setzung
@@ -1107,7 +1148,9 @@ function footingStatus(model, result, available = {}) {
   else if (ft.maxLoad && Number.isFinite(ft.maxLoad.Ed)) parts.push(`${esc(L('ohne Last: Höchstlast', 'no load: maximum load'))} E<sub>d,max</sub> = ${fx(ft.maxLoad.Ed, d)} ${unit}`);
   if (ft.settlement && Number.isFinite(ft.settlement.sCm)) parts.push(`s = ${fx(ft.settlement.sCm, d)} cm`);
   const warns = list(ft.warnings).some((item) => item && !FOOTING_NOTES.includes(item.code));
-  const ok = !ft.verdict || ft.verdict.ok;
+  const faults = footingFaults(ft);
+  parts.unshift(...faults.map((text) => esc(text))); // zuerst, was nicht stimmt; „E ≤ R“ steht dahinter
+  const ok = (!ft.verdict || ft.verdict.ok) && !faults.length;
   return { level: ok ? (warns ? 'warn' : 'ok') : 'bad', html: parts.join(' · ') || esc(L('Fundament berechnet.', 'Footing calculated.')) };
 }
 
@@ -1125,9 +1168,16 @@ export function sheetProfileGaps(sheet) {
   return { steels, all: steels.length === needed.length };
 }
 
+// Hat die Rechnung des Modus ein Ergebnis? (sonst stehen im Ergebnis nur Fehler). Bei der Spundwand stehen L und T_erf
+// auch dann da, wenn erst ihre Prüfung scheitert (Boden zu wenig tief, Wand zu kurz), und die Meldung nennt sie
+export function hasResult(model, result) {
+  const part = { sheetPile: 'sheet', wall: 'wall', slope: 'slope', footing: 'footing' }[model && model.mode] || 'ep';
+  return !!(result && result[part] && (result[part].ok !== false || (part === 'sheet' && Number.isFinite(result[part].L))));
+}
+
 // Nachweise der Stützmauer, soweit das Ergebnis sie als { ok } führt (Schema: docs/web/schema-stuetzmauer.md)
 export function wallChecks(wall) {
-  const names = { tipping: L('Kippen', 'overturning'), sliding: L('Gleiten', 'sliding'), soilPressure: L('Sohldruck', 'bearing pressure'), settlement: L('Setzung', 'settlement') };
+  const names = { tipping: L('Kippen', 'overturning'), sliding: L('Gleiten', 'sliding'), soilPressure: L('Sohldruck', 'base pressure'), settlement: L('Setzung', 'settlement') };
   const out = [];
   for (const [key, name] of Object.entries(names)) {
     const part = wall && wall[key];
@@ -1143,7 +1193,7 @@ const tag = (text, cls = '') => `<span class="gb-tag${cls ? ` ${cls}` : ''}">${e
 
 function sideTitle(kind) {
   if (kind === 'passive') return `${esc(L('Erdwiderstand (passive Seite)', 'Passive resistance'))} E<sub>ph</sub>`;
-  if (kind === 'atRest') return `${esc(L('Ruhedruck', 'Earth pressure at rest'))} E<sub>0</sub>`;
+  if (kind === 'atRest') return `${esc(L('Ruhedruck', 'Earth pressure at rest'))} E<sub>0h</sub>`;
   return `${esc(L('Aktiver Erddruck', 'Active earth pressure'))} E<sub>ah</sub>`;
 }
 
@@ -1174,10 +1224,10 @@ function sideTable(kind, side, d, colorOf) {
   const head = `<tr><th scope="col">${esc(L('Schicht', 'Layer'))}</th><th scope="col">${esc(L('Tiefe', 'Depth'))}<small>m</small></th><th scope="col">${K_SYMBOL[kind]}<small>–</small></th>`
     + `<th scope="col">e ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">e ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th>`
     + `<th scope="col">E<small>kN/m</small></th><th scope="col" title="${esc(L('Angriffspunkt: Tiefe ab Oberkante Gelände der aktiven Seite', 'Point of action: depth below ground level on the active side'))}">z<small>m</small></th></tr>`;
-  const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${sideZ}</td></tr>`;
+  const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0h</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${sideZ}</td></tr>`;
   // Bindige Schichten: e oben / e unten sind die massgebenden Ordinaten (im Lösungsweg e^netto bzw. e_min)
   const governed = list(side.parts).some((part) => part.governs === 'net' || part.governs === 'min');
-  const note = governed ? `<p class="gb-muted">${esc(L('e oben / e unten: massgebende Ordinaten – mit Kohäsion die Netto-Werte (e − e_c bzw. e + e_c), beim Mindesterddruck die Werte mit φ_min = 40°.', 'e top / e bottom: governing ordinates – with cohesion the net values (e − e_c or e + e_c), for the minimum earth pressure the values with φ_min = 40°.'))}</p>` : '';
+  const note = governed ? `<p class="gb-muted">${escSub(L('e oben / e unten: massgebende Ordinaten – mit Kohäsion die Netto-Werte (e − e_c bzw. e + e_c), beim Mindesterddruck die Werte mit φ_min = 40°.', 'e top / e bottom: governing ordinates – with cohesion the net values (e − e_c or e + e_c), for the minimum earth pressure the values with φ_min = 40°.'))}</p>` : '';
   return `<section><h3>${sideTitle(kind)}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>${note}</section>`;
 }
 
@@ -1185,7 +1235,7 @@ function waterTable(water, d) {
   const rows = list(water.parts).map((part) => `<tr><th scope="row">${fx(part.top, 2)} – ${fx(part.bottom, 2)}</th><td>${fx(part.eTop, d)}</td><td>${fx(part.eBottom, d)}</td><td>${fx(part.E, d)}</td><td>${fx(part.z, d)}</td></tr>`).join('');
   const head = `<tr><th scope="col">${esc(L('Tiefe', 'Depth'))}<small>m</small></th><th scope="col">w ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">w ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th><th scope="col">W<small>kN/m</small></th><th scope="col">z<small>m</small></th></tr>`;
   const foot = `<tr><th scope="row" colspan="3">Σ W</th><td>${fx(water.E, d)}</td><td>${fx(water.z, d)}</td></tr>`;
-  const note = Number.isFinite(water.hw) ? `<p class="gb-muted">${escSub(L(`Wasserdruck (netto), Wasserhöhe h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`, `Water pressure (net), water head h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`))}</p>` : '';
+  const note = Number.isFinite(water.hw) ? `<p class="gb-muted">${escSub(L(`Wasserdruck (netto), Wasserspiegeldifferenz h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`, `Water pressure (net), head difference h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`))}</p>` : '';
   return `<section><h3>${esc(L('Wasserdruck', 'Water pressure'))} W</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>${note}</section>`;
 }
 
@@ -1205,13 +1255,13 @@ function polygonTable(polygon, d) {
     const water = !!(p.withWater && Number.isFinite(p.Ehw) && p.Eh > 0);
     const thetaAll = water ? (Math.atan2(p.Ev, p.Eh) * 180) / Math.PI : p.theta;
     rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${p.layered ? '–' : `${fx(p.phiMean, 2)}°`}</td><td>${p.layered ? perLayer : `${fx(p.delta, 2)}°`}</td><td>${water ? `θ<sub>${esc(L('Boden', 'soil'))}</sub> = ` : ''}${fx(p.theta, 2)}°${water ? `<br><small>θ<sub>${esc(L('ges', 'tot'))}</sub> = ${fx(thetaAll, 2)}°</small>` : ''}</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
-    if (p.layered) notes.push(esc(L(`${name}: Die Schichten haben verschiedene δ_i = δ/φ · φ_i; zerlegt wird je Schicht, vertikal = Σ E_h,i · tan(δ_i − α). θ ist die Neigung ${water ? 'des Bodenanteils' : 'der Resultierenden'}.`, `${name}: the layers have different δ_i = δ/φ · φ_i; each layer is resolved on its own, vertical = Σ E_h,i · tan(δ_i − α). θ is the inclination of the ${water ? 'soil part' : 'resultant'}.`)));
+    if (p.layered) notes.push(escSub(L(`${name}: Die Schichten haben verschiedene δ_i = δ/φ · φ_i; zerlegt wird je Schicht, vertikal = Σ E_h,i · tan(δ_i − α). θ ist die Neigung ${water ? 'des Bodenanteils' : 'der Resultierenden'}.`, `${name}: the layers have different δ_i = δ/φ · φ_i; each layer is resolved on its own, vertical = Σ E_h,i · tan(δ_i − α). θ is the inclination of the ${water ? 'soil part' : 'resultant'}.`)));
     // Eh = Boden + Wasser, Ehw = nur der Boden (earth-pressure.js, Poly)
     if (p.withWater && Number.isFinite(p.Ehw)) notes.push(escSub(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil. θ_Boden = ${fx(p.theta, 2)}° ist seine Neigung; die Resultierende mit Wasserdruck ist um θ_ges = ${fx(thetaAll, 2)}° geneigt.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved. θ_soil = ${fx(p.theta, 2)}° is its inclination; the resultant including water pressure is inclined by θ_tot = ${fx(thetaAll, 2)}°.`)));
   }
   if (!rows.length) return '';
   const head = `<tr><th scope="col">${esc(L('Seite', 'Side'))}</th><th scope="col">${esc(L('horizontal', 'horizontal'))}<small>kN/m</small></th><th scope="col">φ<sub>m</sub></th><th scope="col">δ</th><th scope="col" title="${esc(L('Neigung gegen die Horizontale: ohne Wasserdruck die der Resultierenden, mit Wasserdruck die des Bodenanteils (θ_ges: Resultierende samt Wasserdruck)', 'Inclination to the horizontal: without water pressure that of the resultant, with water pressure that of the soil part (θ_tot: resultant including water pressure)'))}">θ</th><th scope="col">${esc(L('Resultierende', 'Resultant'))}<small>kN/m</small></th><th scope="col">${esc(L('vertikal', 'vertical'))}<small>kN/m</small></th></tr>`;
-  return `<section><h3>${esc(L('Kräfteparallelogramm', 'Parallelogram of forces'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table></div>${notes.map((html) => `<p class="gb-muted">${html}</p>`).join('')}</section>`;
+  return `<section><h3>${esc(L('Kräfteparallelogramm', 'Force parallelogram'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table></div>${notes.map((html) => `<p class="gb-muted">${html}</p>`).join('')}</section>`;
 }
 
 export function ratioHtml(ratio, withWater = false) {
@@ -1239,11 +1289,22 @@ export function earthHtml(ep, { decimals = 2, colorOf = null, available = true }
   return html || `<p class="gb-empty">${esc(L('Kein Erddruck: Die Schichten ergeben keine Kraft.', 'No earth pressure: the layers give no force.'))}</p>`;
 }
 
-const kvRow = (name, value, unit = '') => `<tr><th scope="row">${name}</th><td>${value}</td><td>${unit}</td></tr>`;
+// Eine Formel am Ende der Beschriftung („… R_N,d = A′·σ_f / γ_R“) rückt am Handy als Ganzes auf die nächste Zeile
+const kvFormula = (name) => name.replace(/(^|\s)(\S+ = [^()]+)$/, '$1<span class="gb-kv-f">$2</span>');
+const kvRow = (name, value, unit = '') => `<tr><th scope="row">${kvFormula(name)}</th><td>${value}</td><td>${unit}</td></tr>`;
 
 // Spundwand nach dem Ergebnis von computeSheetPile (docs/web/ARCHITEKTUR.md; fehlende Werte werden ausgelassen)
 // T: Einbindetiefe der Eingabe – weicht sie von der massgebenden ab, bietet die Karte „übernehmen“ an (wie die
 // Desktop-App, die T selbst übernimmt; hier rechnet solveSheetPileDepth und meldet einen Fallwechsel)
+// Die eingegebene Einbindetiefe reicht nicht, und mit der massgebenden gilt ein anderer Grundwasserfall (sheet.caseOutdated):
+// Länge, Moment und Profil der Rechnung gehören zum falschen Fall. Der Satz nennt die Werte nach dem Übernehmen.
+export function sheetOutdatedHtml(sheet, decimals = 2) {
+  const a = sheet.adopted;
+  const head = esc(L(`Einbindetiefe reicht nicht, tiefer gilt Fall ${sheet.caseAtTgov} statt ${sheet.case}`, `Embedment is not enough; deeper down, case ${sheet.caseAtTgov} applies instead of ${sheet.case}`));
+  if (!a) return sheet.depthBlocked ? `${head}. ${esc(L(`Mit Fall ${sheet.caseAtTgov} keine gültige Bemessung`, `No valid design with case ${sheet.caseAtTgov}`))}` : head;
+  return `${head}. ${esc(L('Nach dem Übernehmen', 'After adopting it'))}: L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(a.length, decimals)} m · M<sub>max</sub> = ${fx(a.M, decimals)} kNm/m`;
+}
+
 export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Die Bemessung der Spundwand erscheint, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The sheet pile design appears as soon as its calculation core is available. The earth pressure above is already calculated.'))}</p>`;
   if (!sheet) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
@@ -1263,11 +1324,14 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   if (has(sheet.Treq)) rows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} T<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.Treq, d), 'm'));
   if (has(sheet.M)) rows.push(kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub>`, fx(sheet.M, d), 'kNm/m'));
   if (has(sheet.A)) rows.push(kvRow(`${esc(L('Ankerkraft', 'Anchor force'))} A`, fx(sheet.A, d), 'kN/m'));
-  if (rows.length) parts.push(`<section><h3>${esc(L('Bemessung', 'Design'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table></section>`);
+  if (sheet.caseOutdated) parts.push(`<p class="gb-verdict is-bad">${sheetOutdatedHtml(sheet, d)} ✗</p>`);
+  for (const item of list(sheet.errors)) if (item.code === 'spWallTooShort') parts.push(`<p class="gb-verdict is-bad">${escSub(message(item, { decimals: d }))} ✗</p>`);
+  if (rows.length) parts.push(`<section><h3>${esc(sheet.caseOutdated ? L(`Rechnung mit Fall ${sheet.case}`, `Calculation with case ${sheet.case}`) : L('Bemessung', 'Design'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table></section>`);
 
   const W = sheet.W || {};
   const profiles = list(sheet.profiles);
-  if (STEELS.some((steel) => has(W[steel]))) {
+  // zum falschen Fall gehört kein Profilvorschlag: Er wäre zu klein
+  if (!sheet.caseOutdated && STEELS.some((steel) => has(W[steel]))) {
     const series = [...new Set(profiles.map((p) => p.series))];
     const cell = (name, steel) => {
       const p = profiles.find((item) => item.series === name && item.steel === steel);
@@ -1301,13 +1365,14 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   }
   if (has(sheet.Tgov) || has(sheet.length)) {
     const bits = [];
-    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
-    if (has(sheet.length)) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
+    // überholter Fall: Tiefe und Länge der Rechnung gelten nicht (der Satz oben nennt die richtigen), nur der Knopf bleibt
+    if (has(sheet.Tgov) && !sheet.caseOutdated) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
+    if (has(sheet.length) && !sheet.caseOutdated) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
     const Tnew = sheetDepthOffer(sheet);
     const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
-      ? `<br><button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
+      ? `${bits.length ? '<br>' : ''}<button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
       : '';
-    parts.push(`<p class="gb-verdict is-info">${bits.join(' · ')}${offer}</p>`);
+    if (bits.length || offer) parts.push(`<p class="gb-verdict is-info">${bits.join(' · ')}${offer}</p>`);
   }
   return parts.join('') || `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
 }
@@ -1325,7 +1390,9 @@ const wallRowName = (row) => {
   const nr = Number.isFinite(row.nr) ? ` ${L('Schicht', 'layer')} ${row.nr}${row.piece ? `.${row.piece}` : ''}` : '';
   return `${L('Druck', 'Pressure')} ${side}${nr}${type}`;
 };
-const wallUseName = (use, group) => {
+// below: Erdwiderstand unter der Kippachse mit Schubnocke – zählt kippend (Entscheid vom 21.12.2026, A32R1)
+const wallUseName = (use, group, below = false) => {
+  if (use === 'passive' && below) return L('kippend (passiv, unter der Achse)', 'destabilising (passive, below the axis)');
   if (use === 'drive' && group === 'surcharge') return L('treibend (Auflast)', 'destabilising (surcharge)');
   if (use === 'drive' && group === 'water') return L('treibend (Wasser)', 'destabilising (water)');
   return {
@@ -1377,20 +1444,26 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
   const inf = sl.infinite && sl.infinite.governing;
   if (inf && has(inf.F)) {
     // Fälle heissen wie im Lösungsweg; „ohne Kohäsion“, wenn die Schicht eine hat (darum oft F < 1 trotz standfester Böschung)
-    const caseText = inf.case === 'wet' ? L('Strömung parallel zum Hang', 'seepage parallel to the slope') : inf.case === 'm' ? L('Hangwasser mit Flurabstand', 'slope water below the surface') : L('trocken', 'dry');
+    const caseText = inf.case === 'wet' ? L('Strömung parallel zum Hang', 'seepage parallel to the slope') : inf.case === 'm' ? L('Hangwasser mit Flurabstand', 'seepage parallel to the slope, below the surface') : L('trocken', 'dry');
     const infRow = list(sl.infinite.rows).find((row) => row && row.nr === inf.nr);
     const noC = infRow && infRow.c > 0 ? `, ${L('ohne Kohäsion', 'without cohesion')}` : '';
     const rows = [kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>∞${di}</sub> (${esc(L('Schicht', 'layer'))} ${inf.nr}, ${esc(caseText)}${esc(noC)})`, fx(inf.F, d), '')];
-    parts.push(section(L('Unendlich lange Böschung (Überschlag)', 'Infinite slope (estimate)'), rows));
+    // Schicht ohne Kohäsion (inf.counts): F∞ zählt zum Urteil, ist er massgebend, steht die Leiste hier (Entscheid vom
+    // 21.12.2026, Frage 9); sonst bleibt er ein Überschlag
+    if (inf.counts) {
+      const infGoverns = sl.governs === 'infinite';
+      parts.push(section(infGoverns ? L('Unendlich lange Böschung (massgebend)', 'Infinite slope, governing') : L('Unendlich lange Böschung', 'Infinite slope'), rows,
+        (infGoverns ? slopeVerdictHtml(sl, dsg) : '') + `<p class="gb-muted">${esc(L('Schicht ohne Kohäsion: F∞ zählt zum Urteil.', 'Layer without cohesion: F∞ counts in the verdict.'))}</p>`));
+    } else parts.push(section(L('Unendlich lange Böschung (Überschlag)', 'Infinite slope (estimate)'), rows));
   }
   const w = sl.wedge;
   if (w && has(w.F)) {
-    const rows = [kvRow(`${esc(L('Neigung der Gleitfuge', 'Inclination of the slip plane'))} θ`, fx(w.theta, 2), '°'),
+    const rows = [kvRow(`${esc(L('Neigung der Gleitfuge', 'Inclination of the slip surface'))} θ`, fx(w.theta, 2), '°'),
       kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>${esc(L('Keil', 'wedge'))}${di}</sub> = R / T`, fx(w.F, d), '')];
     const onBerm = g && w.exit && has(w.exit.y) && w.exit.y < g.H - 1e-9 ? list(g.berms).find((b) => Math.abs(b.y - w.exit.y) <= 1e-6) : null;
-    const bermNote = onBerm ? `<p class="gb-muted">${esc(L(`Die Gleitfuge tritt auf Berme ${onBerm.nr} aus.`, `The slip plane emerges on berm ${onBerm.nr}.`))}</p>` : '';
+    const bermNote = onBerm ? `<p class="gb-muted">${esc(L(`Die Gleitfuge tritt auf Berme ${onBerm.nr} aus.`, `The slip surface emerges on berm ${onBerm.nr}.`))}</p>` : '';
     parts.push(section(L('Starrkörper, ebene Gleitfuge durch den Fuss', 'Rigid body, planar slip surface through the toe'), rows,
-      (w.atLimit ? `<p class="gb-muted">${esc(L('Das Minimum liegt am Rand: Die Gleitfuge fällt mit der Böschung zusammen (ohne Kohäsion wie die unendliche Böschung).', 'The minimum lies at the limit: the slip plane coincides with the slope face (without cohesion like the infinite slope).'))}</p>` : '') + bermNote));
+      (w.atLimit ? `<p class="gb-muted">${esc(L('Das Minimum liegt am Rand: Die Gleitfuge fällt mit der Böschung zusammen (ohne Kohäsion wie die unendliche Böschung).', 'The minimum lies at the limit: the slip surface coincides with the slope face (without cohesion like the infinite slope).'))}</p>` : '') + bermNote));
   }
   const c = sl.circle;
   if (c && has(c.F)) {
@@ -1403,13 +1476,14 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
     if (c.sums && has(c.sums.drive)) rows.push(kvRow(`${esc(L('Treibend', 'Driving'))} Σ ${withLoad ? '(W + P)' : 'W'}·sin α`, fx(c.sums.drive, d), 'kN/m'));
     if (c.sums && has(c.sums.resist)) rows.push(kvRow(`${esc(L('Haltend', 'Resisting'))} Σ ${esc(L('Widerstand', 'resistance'))} / m<sub>α</sub>`, fx(c.sums.resist, d), 'kN/m'));
     rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>${esc(L('Kreis', 'circle'))}${di}</sub>`, fx(c.F, d), ''));
-    // Mit dem Umschalter (freie Gleitfläche) steht das Urteil bei der massgebenden Fläche (sl.governs); ohne ihn wie bisher beim Kreis
-    const circleGoverns = sl.governs !== 'free';
-    parts.push(section(circleGoverns ? L('Gleitkreis nach Bishop (massgebend)', 'Slip circle by Bishop (governing)') : L('Gleitkreis nach Bishop', 'Slip circle by Bishop'), rows,
+    // Mit dem Umschalter (freie Gleitfläche) steht das Urteil bei der massgebenden Fläche (sl.governs); ohne ihn wie bisher beim Kreis,
+    // ausser F∞ einer Schicht ohne Kohäsion ist massgebend ('infinite': Leiste oben bei der unendlich langen Böschung)
+    const circleGoverns = sl.governs !== 'free' && sl.governs !== 'infinite';
+    parts.push(section(circleGoverns ? L('Gleitkreis nach Bishop (massgebend)', 'Slip circle (Bishop), governing') : L('Gleitkreis nach Bishop', 'Slip circle (Bishop)'), rows,
       circleGoverns ? slopeVerdictHtml(sl, dsg) : ''));
   }
   if ('free' in sl) parts.push(slopeFreeSection(sl, { decimals: d, design: !!dsg }, section));
-  if (sl.ownCircle) parts.push(slopeOwnSection(sl.ownCircle, { decimals: d, design: !!dsg, Fmin: has(sl.F) ? sl.F : c && has(c.F) ? c.F : null, governs: sl.ownCircle.compare && sl.ownCircle.compare.governs }, section));
+  if (sl.ownCircle) parts.push(slopeOwnSection(sl.ownCircle, { decimals: d, design: !!dsg, Fmin: has(sl.F) ? sl.F : c && has(c.F) ? c.F : null, governs: sl.ownCircle.compare && sl.ownCircle.compare.governs, layer: inf ? inf.nr : null }, section));
   // nicht erfüllt: Lösungsvorschläge (suggest = undefined: ohne Abschnitt, z. B. in Tests der Karte)
   if (suggest !== undefined) parts.push(slopeSuggestHtml(sl, suggest));
   return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
@@ -1463,7 +1537,7 @@ export function slopeSuggestHtml(sl, run) {
       const what = o.gws === null
         ? esc(L('Ohne Grundwasser (ganz abgesenkt)', 'Without groundwater (fully lowered)'))
         : parallel
-          ? `${esc(L('Hangwasser tiefer: Flurabstand', 'Slope water lower: depth below the surface'))} ${fx(o.gws, 2)} m (${esc(L('bisher', 'was'))} ${fx(o.gws0, 2)} m)`
+          ? `${esc(L('Hangwasser tiefer: Flurabstand', 'Seepage line lower: depth below the surface'))} ${fx(o.gws, 2)} m (${esc(L('bisher', 'was'))} ${fx(o.gws0, 2)} m)`
           : `${esc(L('Grundwasser tiefer', 'Groundwater lower'))}: ${fx(o.gws, 2)} m ${esc(L('unter der Krone', 'below the crest'))} (${esc(L('bisher', 'was'))} ${fx(o.gws0, 2)} m)`;
       out.push(`<p class="gb-verdict is-info" data-option="water">${what} → ${reached(o.F)}${button('water', o.gws === null ? L('Ohne Grundwasser rechnen', 'Calculate without groundwater') : L('Wasserspiegel übernehmen', 'Adopt water level'))}</p>`);
     } else if (o.kind === 'water') {
@@ -1472,8 +1546,8 @@ export function slopeSuggestHtml(sl, run) {
   }
   if (!out.length) out.push(`<p class="gb-muted">${esc(L('Kein Vorschlag gefunden.', 'No suggestion found.'))}</p>`);
   out.push(`<p class="gb-muted">${esc(L(
-    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: Berme, Auflast weiter weg, Boden verbessern oder die Böschung sichern.',
-    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: a berm, the surcharge further away, improving the soil or securing the slope.'))}</p>`);
+    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: ' + (sl && sl.governs === 'infinite' ? 'die Schicht ohne Kohäsion abdecken, verbessern oder sichern (eine Berme ändert F∞ nicht)' : 'Berme, Boden verbessern oder die Böschung sichern') + '.',
+    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: ' + (sl && sl.governs === 'infinite' ? 'cover, improve or secure the layer without cohesion (a berm does not change F∞)' : 'a berm, improving the soil or securing the slope') + '.'))}</p>`);
   return wrap(out.join(''));
 }
 
@@ -1485,8 +1559,8 @@ export function footingSuggestHtml(sug) {
   const wrap = (html) => `<section class="gb-suggest" data-suggest="footing">${head}${html}</section>`;
   if (!sug.ok) {
     return wrap(`<p class="gb-muted">${esc(L(
-      'Auch mit der grössten Breite (100 m) ist der Grundbruch nicht erfüllt – Last, Einbindetiefe oder Boden prüfen.',
-      'Even with the largest width (100 m) the bearing capacity is not satisfied – check the load, the embedment depth or the soil.'))}</p>`);
+      'Auch mit der grössten Breite (100 m) ist der Nachweis nicht erfüllt – Last, Einbindetiefe oder Boden prüfen.',
+      'Even with the largest width (100 m) the check is not satisfied – check the load, the embedment depth or the soil.'))}</p>`);
   }
   const dims = sug.strip ? `b = ${fx(sug.b, 2)} m` : `b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m`;
   const was = sug.strip ? `${fx(sug.b0, 2)} m` : `${fx(sug.b0, 2)} × ${fx(sug.l0, 2)} m`;
@@ -1513,7 +1587,7 @@ const wasText = (text) => `${esc(L('bisher', 'was'))} ${text}`;
 // Meldung nach „Übernehmen“: Tiefe unter der Krone bzw. Flurabstand, im Koten-Modus mit der Kote
 function waterAdoptedText(gws) {
   const m = state.model;
-  if (m.slope && m.slope.water === 'parallel') return L(`Flurabstand des Hangwassers ${pl(gws)} m übernommen`, `Slope water depth ${pl(gws)} m adopted`);
+  if (m.slope && m.slope.water === 'parallel') return L(`Flurabstand des Hangwassers ${pl(gws)} m übernommen`, `Seepage line ${pl(gws)} m below the surface adopted`);
   const crest = slopeLevelsOn(m) ? slopeLevels(m, slopeToeAnchor).crest : NaN;
   return Number.isFinite(crest)
     ? L(`Wasserspiegel auf Kote ${fx(crest - gws, 2)} (${pl(gws)} m unter der Krone) übernommen`, `Water level at elevation ${fx(crest - gws, 2)} (${pl(gws)} m below the crest) adopted`)
@@ -1541,7 +1615,7 @@ export function slopeSuggestItems(sl, run, H, crest = NaN) {
       const button = o.gws === null
         ? L('Ohne Grundwasser rechnen', 'Calculate without groundwater')
         : parallel
-          ? L(`Flurabstand des Hangwassers ${pl(o.gws)} m übernehmen`, `Adopt slope water depth ${pl(o.gws)} m`)
+          ? L(`Flurabstand des Hangwassers ${pl(o.gws)} m übernehmen`, `Adopt seepage line ${pl(o.gws)} m below the surface`)
           : Number.isFinite(crest)
             ? L(`Wasserspiegel auf Kote ${fx(crest - o.gws, 2)} (${pl(o.gws)} m unter der Krone) übernehmen`, `Adopt water level at elevation ${fx(crest - o.gws, 2)} (${pl(o.gws)} m below the crest)`)
             : L(`Wasserspiegel ${pl(o.gws)} m unter der Krone übernehmen`, `Adopt water level ${pl(o.gws)} m below the crest`);
@@ -1564,7 +1638,7 @@ function etaText(eta) {
 
 // Breiter und tiefer sind mit derselben Last gerechnet (Schema Fundament); das Mehrgewicht gehört in V_G
 // (Prüfrunde 10.12.2026: t 0.80 → 2.15 m gab η 0.995, mit nachgeführtem V_G 1.025)
-const FOOTING_WEIGHT_NOTE = () => esc(L(
+const FOOTING_WEIGHT_NOTE = () => escSub(L(
   'Breiter und tiefer sind mit derselben Last gerechnet: Das Mehrgewicht von Fundament und Überschüttung (etwa Δb · t · γ bzw. Δt · b · γ) in V_G nachführen und neu prüfen.',
   'Wider and deeper are calculated with the same load: add the extra weight of footing and backfill (about Δb · t · γ or Δt · b · γ) to V_G and check again.',
 ));
@@ -1601,13 +1675,15 @@ export function wallSuggestItems(sug) {
   if (!sug || !Array.isArray(sug.options)) return [];
   const has = (v) => Number.isFinite(v);
   const checkText = (c) => [
-    c && has(c.S) ? `${esc(L('Kippen', 'overturning'))} S = ${fx(c.S, 2)} ≥ 1` : '',
-    c && has(c.F) ? `${esc(L('Gleiten', 'sliding'))} F = ${fx(c.F, 2)} ≥ 1` : '',
+    c && has(c.S) ? `${esc(L('Kippen', 'overturning'))} F<sub>K</sub> = ${fx(c.S, 2)} ≥ 1.00` : '',
+    c && has(c.F) ? `${esc(L('Gleiten', 'sliding'))} F<sub>G</sub> = ${fx(c.F, 2)} ≥ 1.00` : '',
   ].filter(Boolean).join(', ');
   const gapText = (o) => (o.gaping && o.check && has(o.check.e) && has(o.check.kern)
-    ? ` · <strong>${esc(L('Sohlfuge klafft', 'base joint opens'))}</strong>: e = ${fx(o.check.e, 2)} m > b/6 = ${fx(o.check.kern, 2)} m`
+    ? ` · <strong>${esc(L('Sohlfuge klafft', 'base joint gapes'))}</strong>: e = ${fx(o.check.e, 2)} m > b/6 = ${fx(o.check.kern, 2)} m`
     : '');
-  const reached = (o) => `${checkText(o.check)}${concreteText(o.concrete)}${gapText(o)}`;
+  // Sohldruck nicht erfüllt: Der Vorschlag nennt die Ausmitte gegen b/3 (Fuge höchstens bis zur Mitte)
+  const baseText = (c) => (list(sug.failed).includes('soilPressure') && c && has(c.e) && has(c.kern) ? `, ${esc(L('Sohldruck', 'base pressure'))} e = ${fx(c.e, 2)} ≤ b/3 = ${fx(2 * c.kern, 2)} m` : '');
+  const reached = (o) => `${checkText(o.check)}${baseText(o.check)}${concreteText(o.concrete)}${gapText(o)}`;
   const items = [];
   for (const o of sug.options) {
     if (o.kind === 'key') {
@@ -1698,11 +1774,18 @@ export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, sect
   const fr = sl && sl.free;
   const di = design ? ',d' : '';
   const governs = !!(fr && sl.governs === 'free');
-  const title = governs ? L('Freie Gleitfläche nach Spencer (massgebend)', 'Free slip surface by Spencer (governing)') : L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer');
-  const about = esc(L(
-    'Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht (Zwischenkräfte parallel unter dem Winkel θ); massgebend ist das kleinere F von Gleitkreis und freier Fläche.',
-    'Not in ch. 9. Spencer satisfies force and moment equilibrium (interslice forces parallel at the angle θ); the smaller F of slip circle and free surface governs.'));
-  if (!fr) return box(L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer'), [], `<p class="gb-muted">${escSub(message({ code: 'slFreeNone', params: {} }))}</p><p class="gb-muted">${about}</p>`);
+  const title = governs ? L('Freie Gleitfläche nach Spencer (massgebend)', 'Free slip surface (Spencer), governing') : L('Freie Gleitfläche nach Spencer', 'Free slip surface (Spencer)');
+  // mit massgebendem F∞ nicht „das kleinere F von Gleitkreis und freier Fläche“ (Widerspruch zum Satz davor, A32R2)
+  const infGov = !!(sl && sl.governs === 'infinite');
+  const about = esc(infGov
+    ? L('Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht (Zwischenkräfte parallel unter dem Winkel θ); massgebend ist das kleinste F von Gleitkreis, freier Fläche und unendlich langer Böschung in Schichten ohne Kohäsion.',
+      'Not in ch. 9. Spencer satisfies force and moment equilibrium (interslice forces parallel at the angle θ); the smallest F of slip circle, free surface and infinite slope in layers without cohesion governs.')
+    : L(
+      'Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht (Zwischenkräfte parallel unter dem Winkel θ); massgebend ist das kleinere F von Gleitkreis und freier Fläche.',
+      'Not in ch. 9. Spencer satisfies force and moment equilibrium (interslice forces parallel at the angle θ); the smaller F of slip circle and free surface governs.'));
+  // F∞ einer Schicht ohne Kohäsion massgebend (Entscheid vom 21.12.2026): die Hinweise nennen sie statt des Kreises
+  const infNr = sl && sl.governs === 'infinite' && sl.infinite && sl.infinite.governing ? sl.infinite.governing.nr : null;
+  if (!fr) return box(L('Freie Gleitfläche nach Spencer', 'Free slip surface (Spencer)'), [], `<p class="gb-muted">${escSub(message({ code: 'slFreeNone', params: infNr !== null ? { layer: infNr } : {} }))}</p><p class="gb-muted">${about}</p>`);
   const point = (p) => (p && has(p.x) ? `${fx(p.x, d)} | ${fx(p.y, d)}` : '–');
   const rows = [
     kvRow(`${esc(L('Eintritt', 'Entry'))} (x | y)`, point(fr.entry), 'm'),
@@ -1710,11 +1793,11 @@ export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, sect
   ];
   if (has(fr.width)) rows.push(kvRow(`${esc(L('Breite des Gleitkörpers', 'Width of the sliding body'))} b`, fx(fr.width, d), 'm'));
   if (has(fr.thickness)) rows.push(kvRow(`${esc(L('Dicke des Gleitkörpers', 'Thickness of the sliding body'))} t`, fx(fr.thickness, d), 'm'));
-  // Zugriss am oberen Ende (zu viel Zug ohne Riss): Tiefe, Ort und Wasser im Riss
+  // Zugriss am oberen Ende: Tiefe, Ort und Wasser im Riss
   const ck = fr.crack;
   if (ck && has(ck.depth) && has(ck.x)) {
-    rows.push(kvRow(`${esc(L('Zugriss', 'Tension crack'))} z<sub>c</sub>`, `${fx(ck.depth, d)} <span class="gb-muted">(${esc(L('bei', 'at'))} x = ${fx(ck.x, d)})</span>`, 'm'));
-    if (has(ck.water) && ck.water > 0 && has(ck.Pw)) rows.push(kvRow(`${esc(L('Wasser im Riss', 'Water in the crack'))} h<sub>w</sub> · P<sub>w</sub> = ½·γ<sub>w</sub>·h<sub>w</sub>²`, `${fx(ck.water, d)} m · ${fx(ck.Pw, d)}`, 'kN/m'));
+    rows.push(kvRow(`${esc(L('Zugriss', 'Tension crack'))} z<sub>c</sub>`, `<span class="gb-rel">${fx(ck.depth, d)}</span> <span class="gb-rel gb-muted">(${esc(L('bei', 'at'))} x = ${fx(ck.x, d)})</span>`, 'm'));
+    if (has(ck.water) && ck.water > 0 && has(ck.Pw)) rows.push(kvRow(`${esc(L('Wasser im Riss', 'Water in the crack'))} h<sub>w</sub> · P<sub>w</sub> = ½·γ<sub>w</sub>·h<sub>w</sub>²`, `<span class="gb-rel">${fx(ck.water, d)} m ·</span> <span class="gb-rel">${fx(ck.Pw, d)}</span>`, 'kN/m'));
   }
   rows.push(kvRow(esc(L('Lamellen', 'Slices')), String(list(fr.slices).length), ''));
   if (has(fr.theta)) rows.push(kvRow(`${esc(L('Neigung der Zwischenkräfte', 'Inclination of the interslice forces'))} θ`, fx(fr.theta, 2), '°'));
@@ -1724,20 +1807,23 @@ export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, sect
     const n = apartDigits(fr.F, c.F, d);
     const same = fixed(fr.F, n) === fixed(c.F, n);
     const rel = same ? '≈' : fr.F < c.F ? '&lt;' : '&gt;';
-    rows.push(kvRow(esc(L('Vergleich mit dem Gleitkreis', 'Comparison with the slip circle')), `F<sub>Spencer${di}</sub> = ${fx(fr.F, n)} ${rel} ${fx(c.F, n)} = F<sub>${esc(L('Kreis', 'circle'))}${di}</sub>`, ''));
+    rows.push(kvRow(esc(L('Vergleich mit dem Gleitkreis', 'Comparison with the slip circle')), `<span class="gb-rel">F<sub>Spencer${di}</sub> = ${fx(fr.F, n)}</span> <span class="gb-rel">${rel} ${fx(c.F, n)} = F<sub>${esc(L('Kreis', 'circle'))}${di}</sub></span>`, ''));
   }
   const notes = [];
-  if (!governs) notes.push(`<p class="gb-muted">${esc(L('Der Gleitkreis nach Bishop bleibt massgebend.', 'The slip circle by Bishop remains governing.'))}</p>`);
+  if (infNr !== null) notes.push(`<p class="gb-muted">${esc(L(`Massgebend ist die unendlich lange Böschung (Schicht ${infNr}).`, `The infinite slope (layer ${infNr}) governs.`))}</p>`);
+  else if (!governs) notes.push(`<p class="gb-muted">${esc(L('Der Gleitkreis nach Bishop bleibt massgebend.', 'The slip circle (Bishop) remains governing.'))}</p>`);
+  // Vorschlag 5 (Entscheid vom 21.12.2026): massgebend und weniger als 2 % über F_erf (sl.verdict.close) – „knapp erfüllt“
+  const close = governs && sl.verdict && sl.verdict.close ? `<p class="gb-muted" data-note="slFreeClose">${escSub(message({ code: 'slFreeClose', params: {} }))}</p>` : '';
   // massgebende freie Fläche ganz in Boden mit φ = 0: Hinweis des Rechenkerns (slFreeCohesive), der Kreis ist dort zuverlässiger
   const cohesive = list(sl.warnings).find((w) => w && w.code === 'slFreeCohesive');
   if (cohesive) notes.push(`<p class="gb-muted" data-note="slFreeCohesive">${escSub(message(cohesive, { decimals: d }))}</p>`);
   if (ck && has(ck.depth)) {
     notes.push(`<p class="gb-muted" data-note="crack">${esc(L(
-      'Ohne Riss hätte die Fläche oben Zug zwischen den Lamellen. Der Gleitkörper endet deshalb an einem lotrechten Zugriss, höchstens so tief wie die Zugzone nach Rankine; Wasser im Riss reicht bis zum Wasserspiegel.',
-      'Without a crack the surface would have tension between the slices near the top. The sliding body therefore ends at a vertical tension crack, at most as deep as the Rankine tension zone; water in the crack reaches up to the water table.'))}</p>`);
+      'Bindiger Boden kann oben lotrecht aufreissen. Der Gleitkörper endet deshalb an einem Zugriss. Er steht dort, wo F am kleinsten wird, höchstens so tief wie die Zugzone nach Rankine; Wasser im Riss reicht bis zum Wasserspiegel.',
+      'Cohesive soil may crack vertically near the top. The sliding body therefore ends at a tension crack. It is placed where F becomes smallest, at most as deep as the Rankine tension zone; water in the crack reaches up to the water table.'))}</p>`);
   }
   notes.push(`<p class="gb-muted">${about}</p>`);
-  return box(title, rows, (governs ? slopeVerdictHtml(sl, design ? sl.design : null) : '') + notes.join(''));
+  return box(title, rows, (governs ? slopeVerdictHtml(sl, design ? sl.design : null) + close : '') + notes.join(''));
 }
 
 // Stellen, mit denen sich zwei Sicherheiten in der Anzeige unterscheiden (mindestens d, höchstens 6)
@@ -1752,15 +1838,16 @@ const apartDigits = (a, b, d) => {
 // Mittelpunkt, Radius, Ein- und Austritt, Breite, Lamellen, F_eigen und der Vergleich mit dem gesuchten Kreis. Ein
 // ungültiger Kreis nennt nur die Eingabe und den Grund. Das Urteil steht beim gesuchten Kreis.
 // Mit dem Umschalter (governs aus oc.compare.governs) ist Fmin das massgebende F, bei 'free' das der freien
-// Gleitfläche; die Texte nennen dann sie statt des gesuchten Kreises.
-export function slopeOwnSection(oc, { decimals = 2, design = false, Fmin = null, governs = null } = {}, section = null) {
+// Gleitfläche; die Texte nennen dann sie statt des gesuchten Kreises. Bei 'infinite' (F∞ der Schicht layer ohne
+// Kohäsion massgebend, Entscheid vom 21.12.2026) nennen sie die unendlich lange Böschung.
+export function slopeOwnSection(oc, { decimals = 2, design = false, Fmin = null, governs = null, layer = null } = {}, section = null) {
   const d = decimals;
   const has = (value) => Number.isFinite(value);
   const box = section || ((title, rows, extra = '') => `<section><h3>${esc(title)}</h3>${rows.length ? `<table class="gb-kv"><tbody>${rows.join('')}</tbody></table>` : ''}${extra}</section>`);
   const di = design ? ',d' : '';
   const own = `F<sub>${esc(L('eigen', 'own'))}${di}</sub>`;
   const min = design ? 'F<sub>d</sub>' : 'F<sub>min</sub>';
-  const title = L('Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)');
+  const title = L('Eigener Gleitkreis (Kontrolle)', 'User-defined slip circle (check)');
   const input = oc.input || {};
   const rows = [
     kvRow(`${esc(L('Mittelpunkt', 'Centre'))} M<sub>${esc(L('e', 'own'))}</sub> (x | y)`, `${fx(input.x, d)} | ${fx(input.y, d)}`, 'm'),
@@ -1784,20 +1871,29 @@ export function slopeOwnSection(oc, { decimals = 2, design = false, Fmin = null,
     const n = same ? d : apartDigits(oc.F, Fmin, d);
     const rel = lower ? '&lt;' : same ? '≈' : '&gt;';
     const freeGov = governs === 'free';
-    rows.push(kvRow(esc(freeGov ? L('Vergleich mit der freien Gleitfläche nach Spencer', 'Comparison with the free slip surface by Spencer') : L('Vergleich mit dem gesuchten Kreis', 'Comparison with the searched circle')),
+    const infGov = governs === 'infinite';
+    const nr = Number.isFinite(layer) ? ` ${layer}` : '';
+    rows.push(kvRow(esc(infGov ? L('Vergleich mit der unendlich langen Böschung', 'Comparison with the infinite slope') : freeGov ? L('Vergleich mit der freien Gleitfläche nach Spencer', 'Comparison with the free slip surface (Spencer)') : L('Vergleich mit dem gesuchten Kreis', 'Comparison with the searched circle')),
       `${own} = ${fx(oc.F, n)} ${rel} ${fx(Fmin, n)} = ${min}`, ''));
     if (lower) {
       const cmp = oc.compare;
-      notes.push(escSub(message({ code: 'slOwnCircleLower', params: { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design, governs } }, { decimals: d })));
+      const params = { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design, governs };
+      if (infGov && Number.isFinite(layer)) params.layer = layer;
+      notes.push(escSub(message({ code: 'slOwnCircleLower', params }, { decimals: d })));
     } else {
-      notes.push(esc(freeGov ? L('Die freie Gleitfläche nach Spencer bleibt massgebend.', 'The free slip surface by Spencer remains governing.') : L('Der gesuchte Kreis bleibt massgebend.', 'The searched circle remains governing.')));
+      notes.push(esc(infGov ? L(`Die unendlich lange Böschung (Schicht${nr}) bleibt massgebend.`, `The infinite slope (layer${nr}) remains governing.`)
+        : freeGov ? L('Die freie Gleitfläche nach Spencer bleibt massgebend.', 'The free slip surface (Spencer) remains governing.') : L('Der gesuchte Kreis bleibt massgebend.', 'The searched circle remains governing.')));
     }
   }
-  notes.push(esc(governs ? L(
+  if (governs === 'infinite') {
+    notes.push(esc(L(
+      'Gerechnet nach Bishop mit denselben Regeln wie die Suche, aber ohne die Mindestbreite b_min; das Urteil gilt für die unendlich lange Böschung.',
+      'Computed with Bishop’s method and the same rules as the search, but without the minimum width b_min; the verdict applies to the infinite slope.')).replace('b_min', 'b<sub>min</sub>'));
+  } else notes.push(esc(governs ? L(
     'Gerechnet nach Bishop mit denselben Regeln wie die Suche, aber ohne die Mindestbreite b_min; das Urteil gilt für die gesuchte Gleitfläche.',
-    'Computed by Bishop with the same rules as the search, but without the minimum width b_min; the verdict applies to the searched slip surface.') : L(
+    'Computed with Bishop’s method and the same rules as the search, but without the minimum width b_min; the verdict applies to the searched slip surface.') : L(
     'Gerechnet nach Bishop mit denselben Regeln wie die Suche, aber ohne die Mindestbreite b_min; das Urteil gilt für den gesuchten Kreis.',
-    'Computed by Bishop with the same rules as the search, but without the minimum width b_min; the verdict applies to the searched circle.')).replace('b_min', 'b<sub>min</sub>'));
+    'Computed with Bishop’s method and the same rules as the search, but without the minimum width b_min; the verdict applies to the searched circle.')).replace('b_min', 'b<sub>min</sub>'));
   return box(title, rows, notes.map((text) => `<p class="gb-muted">${text}</p>`).join(''));
 }
 
@@ -1809,7 +1905,7 @@ const designValue = (value, d) => (Number.isFinite(value) && Math.abs(value * 10
 // Abschnitt „Bemessungswerte nach SIA 267“ der Ergebniskarte: Teilsicherheiten, je Schicht φ → φ_d und c → c_d, die
 // Auflast q → q_d (sl.design, Schema docs/web/schema-boeschung.md)
 function slopeDesignSection(dsg, d, section) {
-  const rows = [kvRow(`${esc(L('Teilsicherheiten', 'Partial factors'))} γ<sub>φ</sub> | γ<sub>c</sub> | γ<sub>Q</sub>`, `${pl(dsg.gammaPhi)} | ${pl(dsg.gammaC)} | ${pl(dsg.gammaQ)}`, '')];
+  const rows = [kvRow(`${esc(L('Teilsicherheitsbeiwerte', 'Partial factors'))} γ<sub>φ</sub> | γ<sub>c</sub> | γ<sub>Q</sub>`, `${pl(dsg.gammaPhi)} | ${pl(dsg.gammaC)} | ${pl(dsg.gammaQ)}`, '')];
   const layers = list(dsg.layers);
   for (const l of layers) {
     const nr = layers.length > 1 ? `${esc(L('Schicht', 'Layer'))} ${l.nr}: ` : '';
@@ -1851,7 +1947,7 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       if (has(dims.bEff)) rows.push(kvRow(`${esc(L('Reduzierte Breite', 'Reduced width'))} b′ = b − 2·e<sub>b</sub>`, fx(dims.bEff, d), 'm'));
       if (!ft.strip && has(dims.lEff)) rows.push(kvRow(`${esc(L('Reduzierte Länge', 'Reduced length'))} l′ = l − 2·e<sub>l</sub>`, fx(dims.lEff, d), 'm'));
     }
-    if (reduced && !ft.strip && has(dims.AEff)) rows.push(kvRow(`${esc(L('Wirksame Fläche', 'Effective area'))} A′ = b′·l′`, fx(dims.AEff, d), 'm²'));
+    if (reduced && !ft.strip && has(dims.AEff)) rows.push(kvRow(`${esc(L('Reduzierte Fläche', 'Reduced area'))} A′ = b′·l′`, fx(dims.AEff, d), 'm²'));
     parts.push(section(ft.strip ? L('Streifenfundament (je Meter)', 'Strip footing (per metre)') : L('Einzelfundament (Rechteck)', 'Pad footing (rectangle)'), rows));
   }
   const loads = ft.loads;
@@ -1861,11 +1957,11 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       rows.push(kvRow(`${esc(L('Bemessungslast', 'Design load'))} E<sub>N,d</sub> = γ<sub>G</sub>·V<sub>G,k</sub> + γ<sub>Q</sub>·V<sub>Q,k</sub>`, fx(loads.Vd, d), unit));
       if (loads.deltaR > 0 && has(loads.Hd)) rows.push(kvRow(`${esc(L('Horizontallast', 'Horizontal load'))} H<sub>d</sub> = E<sub>N,d</sub>·tan δ<sub>R</sub>`, fx(loads.Hd, d), unit));
     }
-    parts.push(section(L('Lasten', 'Loads'), rows));
+    parts.push(section(L('Lasten', 'Loads'), rows, ft.sliding && ft.sliding.ok && ft.sliding.H > 0 ? muted(L('Gleiten unter der Horizontallast ist hier nicht nachgewiesen.', 'Sliding under the horizontal load is not checked here.')) : ''));
   }
   const pr = ft.pressure;
   if (pr && has(pr.sigma)) {
-    const rows = [kvRow(`${esc(L('Mittlerer Sohldruck', 'Mean bearing pressure'))} σ = V<sub>k</sub> / A`, fx(pr.sigma, d), 'kN/m²')];
+    const rows = [kvRow(`${esc(L('Mittlerer Sohldruck', 'Mean base pressure'))} σ = V<sub>k</sub> / A`, fx(pr.sigma, d), 'kN/m²')];
     const eccentric = list(pr.dirs).length > 0;
     if (eccentric && has(pr.sigmaEff)) rows.push(kvRow(`${esc(L('Auf der reduzierten Fläche', 'On the reduced area'))} σ′ = V<sub>k</sub> / A′`, fx(pr.sigmaEff, d), 'kN/m²'));
     const bi = pr.biaxial;
@@ -1873,9 +1969,9 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       const kernShown = verdictShown(dir.e, dir.kern, dir.inCore, { digits: d, kind: 'le', limitDigits: null });
       // je eine Zeile: Die Wertespalte ist schmal (css/grundbauer.css .gb-kv); das Urteil steht in der Beschriftung.
       // Zweiachsig ausserhalb des inneren Kerns gilt „im Kern“ nur je Richtung – sonst widerspräche es dem Hinweis darunter
-      const inCoreText = bi && bi.inCore === false ? L('für sich allein im Kern', 'on its own within the core') : L('im Kern', 'within the core');
-      rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e<sub>${dir.dir}</sub> (${esc(dir.inCore ? inCoreText : L('ausserhalb des Kerns', 'outside the core'))})`, kernShown.value, 'm'));
-      rows.push(kvRow(`${esc(L('Kernweite', 'Core limit'))} ${dir.dir}/6`, kernShown.limit, 'm'));
+      const inCoreText = bi && bi.inCore === false ? L('für sich allein im Kern', 'on its own within the kern') : L('im Kern', 'within the kern');
+      rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e<sub>${dir.dir}</sub> (${esc(dir.inCore ? inCoreText : L('ausserhalb des Kerns', 'outside the kern'))})`, kernShown.value, 'm'));
+      rows.push(kvRow(`${esc(L('Kernweite', 'Kern limit'))} ${dir.dir}/6`, kernShown.limit, 'm'));
       if (bi) continue; // zweiachsig: keine Randwerte je Richtung (siehe unten)
       if (dir.inCore) {
         rows.push(kvRow(`${esc(L('Grösste Randpressung', 'Maximum edge pressure'))} σ<sub>1</sub>`, fx(dir.sigma1, d), 'kN/m²'));
@@ -1893,7 +1989,7 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       extra = muted(L('Ausmitte in beiden Richtungen ausserhalb des inneren Kerns (6·e_b/b + 6·e_l/l > 1): Die grösste Eckpressung ist hier nicht gerechnet. Für den Grundbruch zählt die reduzierte Fläche A′.', 'Eccentricity in both directions outside the inner core (6·e_b/b + 6·e_l/l > 1): the maximum corner pressure is not calculated here. For bearing failure the reduced area A′ counts.'));
     }
     if (!pr.halfOk) extra += `<p class="gb-verdict is-bad">${esc(L('Die klaffende Fuge reicht über die halbe Fläche hinaus.', 'The gaping joint extends beyond half of the area.'))} ✗</p>`;
-    parts.push(section(L('Sohldruck (charakteristisch)', 'Bearing pressure (characteristic)'), rows, extra));
+    parts.push(section(L('Sohldruck (charakteristisch)', 'Base pressure (characteristic)'), rows, extra));
   }
   const soil = ft.soil;
   const N = ft.N;
@@ -1908,8 +2004,8 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       kvRow(`${esc(L('Kohäsionsglied', 'Cohesion term'))} c<sub>d</sub>·N<sub>c</sub>·s<sub>c</sub>·d<sub>c</sub>·i<sub>c</sub>·g<sub>c</sub>·b<sub>c</sub>`, fx(terms.c, d), 'kN/m²'),
       kvRow(`${esc(L('Tiefenglied', 'Depth term'))} σ′<sub>t</sub>·N<sub>q</sub>·s<sub>q</sub>·d<sub>q</sub>·i<sub>q</sub>·g<sub>q</sub>·b<sub>q</sub>`, fx(terms.q, d), 'kN/m²'),
       kvRow(`${esc(L('Breitenglied', 'Width term'))} ½·b′·γ<sub>2</sub>·N<sub>γ</sub>·s<sub>γ</sub>·d<sub>γ</sub>·i<sub>γ</sub>·g<sub>γ</sub>·b<sub>γ</sub>`, fx(terms.g, d), 'kN/m²'),
-      kvRow(`${esc(L('Bruchspannung', 'Bearing stress'))} σ<sub>f</sub>`, `<strong>${fx(ft.sigmaF, d)}</strong>`, 'kN/m²')];
-    parts.push(section(L('Grundbruch: Bruchspannung', 'Bearing failure: bearing stress'), rows));
+      kvRow(`${esc(L('Bruchspannung', 'Ultimate bearing pressure'))} σ<sub>f</sub>`, `<strong>${fx(ft.sigmaF, d)}</strong>`, 'kN/m²')];
+    parts.push(section(L('Grundbruch: Bruchspannung', 'Bearing failure: ultimate bearing pressure'), rows));
   }
   if (has(ft.R)) {
     const rows = [kvRow(`${esc(L('Widerstand', 'Resistance'))} R<sub>N,d</sub> = ${ft.strip ? 'b′' : 'A′'}·σ<sub>f</sub> / γ<sub>R</sub>`, fx(ft.R, d), unit)];
@@ -1924,7 +2020,10 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
       if (has(ml.Ek)) rows.push(kvRow(`${esc(L('Höchstlast charakteristisch', 'Maximum characteristic load'))} E<sub>k,max</sub> = E<sub>d,max</sub> / γ<sub>F</sub>`, fx(ml.Ek, d), unit));
     }
     let extra = '';
-    if (v && has(v.E)) extra += `<p class="gb-verdict ${v.ok ? 'is-ok' : 'is-bad'}">${footingVerdictHtml(ft, d)} ${v.ok ? '✓' : '✗'}</p>`;
+    // Gilt die Formel nicht oder gleitet das Fundament, steht kein ✓ neben „E ≤ R“
+    const void_ = v && has(v.E) && v.ok ? [ft.sliding && ft.sliding.ok === false ? L('Das Fundament gleitet: kein gültiger Nachweis.', 'The footing slides: no valid check.') : '', ft.slopeValid === false ? L('Gelände mindestens so steil wie φ_d: Die Formel gilt nicht, kein gültiger Nachweis.', 'Ground at least as steep as φ_d: the formula does not apply, no valid check.') : ''].filter(Boolean) : [];
+    if (void_.length) extra += `<p class="gb-verdict is-bad">${footingVerdictHtml(ft, d)}<br>${void_.map((text) => escSub(text)).join('<br>')} ✗</p>`;
+    else if (v && has(v.E)) extra += `<p class="gb-verdict ${v.ok ? 'is-ok' : 'is-bad'}">${footingVerdictHtml(ft, d)} ${v.ok ? '✓' : '✗'}</p>`;
     else extra += muted(L('Ohne Last: σ_f und R_N,d gelten bei der Höchstlast.', 'Without load: σ_f and R_N,d apply at the maximum load.'));
     if (ml && ml.iterated && ml.limit === 'sliding') extra += muted(L('Undrainiert mit Lastneigung: Die Höchstlast ist die Gleitgrenze E_d,max = A′ · c_d / tan δ_R; darüber gleitet das Fundament (i_c = 0).', 'Undrained with load inclination: the maximum load is the sliding limit E_d,max = A′ · c_d / tan δ_R; beyond it the footing slides (i_c = 0).'));
     else if (ml && ml.iterated) extra += muted(L('Mit Lastneigung und Kohäsion hängt R_N,d vom Betrag der Last ab: Die Höchstlast erfüllt E_d,max = R_N,d(E_d,max).', 'With load inclination and cohesion R_N,d depends on the magnitude of the load: the maximum load satisfies E_d,max = R_N,d(E_d,max).'))
@@ -1933,14 +2032,14 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
   }
   const st = ft.settlement;
   if (st) {
-    const rows = [kvRow(`${esc(L('Sohldruck mittig', 'Centric bearing pressure'))} p = V<sub>k</sub> / A`, fx(st.p, d), 'kN/m²')];
-    if (st.net) rows.push(kvRow(`${esc(L('Mit Aushubentlastung', 'With excavation relief'))} p<sub>0</sub> = p − Σγ′·h`, fx(st.p0, d), 'kN/m²'));
+    const rows = [kvRow(`${esc(L('Sohldruck mittig', 'Centric base pressure'))} p = V<sub>k</sub> / A`, fx(st.p, d), 'kN/m²')];
+    if (st.net) rows.push(kvRow(`${esc(L('Mit Aushubentlastung', 'With excavation unloading'))} p<sub>0</sub> = p − Σγ′·h`, fx(st.p0, d), 'kN/m²'));
     rows.push(kvRow(`${esc(L('Einflusstiefe unter der Sohle', 'Influence depth below the base'))} z<sub>s</sub>`, fx(st.zs, d), 'm'));
     rows.push(kvRow(`${esc(L('Setzungsbeiwert', 'Settlement coefficient'))} J<sub>s</sub> = Σ ΔJ<sub>s</sub>`, fx(st.Js, 3), ''));
     if (list(st.rows).length > 1 && has(st.MEeq)) rows.push(kvRow(`${esc(L('Mittlerer Modul', 'Mean modulus'))} M<sub>E</sub>`, fx(st.MEeq, 1), 'MN/m²'));
     else if (list(st.rows).length === 1) rows.push(kvRow(`M<sub>E</sub> (${esc(L('Schicht', 'layer'))} ${st.rows[0].nr})`, pl(st.rows[0].ME), 'MN/m²'));
     rows.push(kvRow(`${esc(L('Setzung', 'Settlement'))} s`, `<strong>${fx(st.sCm, d)}</strong>`, 'cm'));
-    parts.push(section(L('Setzung', 'Settlement'), rows, st.p0 > 0 ? '' : muted(L('Der Sohldruck nach Abzug der Aushubentlastung ist nicht positiv: keine Setzung.', 'The bearing pressure after the excavation relief is not positive: no settlement.'))));
+    parts.push(section(L('Setzung', 'Settlement'), rows, st.p0 > 0 ? '' : muted(L('Der Sohldruck nach Abzug der Aushubentlastung ist nicht positiv: keine Setzung.', 'The base pressure after the excavation unloading is not positive: no settlement.'))));
   } else if (ft.ok) {
     const askedFor = list(ft.warnings).some((item) => item && item.code === 'ftSettlementNoME');
     parts.push(section(L('Setzung', 'Settlement'), [], muted(askedFor
@@ -1979,7 +2078,11 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // Summen wie im Lösungsweg (Momente um die Kippachse): stb haltende Gewichte, p passiver Erddruck (zusätzlich
     // haltend, nicht in ΣM_stb enthalten), dst kippende Anteile, c Kohäsion (vom Kippmoment abgezogen)
     if (has(tip.stabRaw)) rows.push(kvRow(`${esc(L('Haltende Momente', 'Stabilising moments'))} ΣM<sub>stb</sub>`, fx(tip.stabRaw, d), 'kNm/m'));
-    if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('Zusätzlich haltend: passiver Erddruck', 'Also stabilising: passive earth pressure'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
+    // Schubnocke (Entscheid Prüfrunde 26-12): derselbe Erdwiderstand wie beim Gleiten, vorzeichenrichtig – über der
+    // Kippachse haltend, darunter kippend; ΣM_p kann negativ sein und mindert dann M_stb,d
+    const pSplit = Boolean(tip.passiveSigned) && has(tip.passiveRaw) && has(tip.passiveBelowRaw) && tip.passiveBelowRaw < -1e-9;
+    if (pSplit) rows.push(kvRow(`${esc(L('Erdwiderstand (über der Kippachse haltend, darunter kippend)', 'Passive resistance (stabilising above the overturning axis, overturning below it)'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
+    else if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('Zusätzlich haltend: Erdwiderstand', 'Also stabilising: passive resistance'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
     const driveRaw = has(tip.driveRaw) ? tip.driveRaw : tip.driveNetRaw;
     if (has(driveRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(driveRaw, d), 'kNm/m'));
     // Anteile mit eigenem Faktor: Erddruck aus der Auflast (γ_Q bzw. γ_G) und Wasser (γ_W)
@@ -1994,24 +2097,38 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
         const shown = verdictShown(tip.S, tip.required, tip.ok);
         return `F<sub>K</sub> = ${shown.value} ${tip.ok ? '≥' : '&lt;'} ${shown.limit}`;
       })();
-    parts.push(section(L('Kippen', 'Overturning'), rows, verdict(tip.ok, text)));
+    const sg = (value) => `${value < 0 ? '−' : '+'}${fx(Math.abs(value), d)}`;
+    // ganz unter der Achse: kein „hält über der Kippachse (+0.00)“ (A32R1)
+    const allBelow = !(tip.passiveAboveRaw > 1e-9);
+    const pNote = !pSplit ? '' : `<p class="gb-muted">${escSub(allBelow
+      ? L(`Schubnocke: Der Erdwiderstand greift ganz unter der Kippachse an und kippt (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${fx(tip.gammaPassive, 1)}).`,
+        `Shear key: the passive resistance acts entirely below the overturning axis and overturns (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${fx(tip.gammaPassive, 1)}).`)
+      : tip.passiveRaw < 0
+      ? L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${fx(tip.gammaPassive, 1)}).`,
+        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${fx(tip.gammaPassive, 1)}).`)
+      : L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m); F_K rechnet mit der Summe ΣM_p.`,
+        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m); F_K uses the sum ΣM_p.`))}</p>`;
+    parts.push(section(L('Kippen', 'Overturning'), rows, verdict(tip.ok, text) + pNote));
   }
 
   const sl = wall.sliding;
   if (sl && typeof sl.ok === 'boolean') {
     const rows = [];
     if (has(sl.N)) rows.push(kvRow(`${esc(L('Normalkraft in der Sohle', 'Normal force in the base'))} N`, fx(sl.N, d), 'kN/m'));
-    // geneigte Sohle: Nachweis in der schiefen Fuge (N′ = V·cos α_s + H·sin α_s mit dem charakteristischen H,
-    // T_d = H_d·cos α_s − V·sin α_s); Sohlwasserdruck U mindert N′ (× γ_U, Entscheid 08.12.2026)
+    // Eigenlast mit dem Lastfaktor γ_G = 0.8 beim Gleiten (Entscheid Prüfrunde 26-12): N_d = γ_G·N, geneigt V_d = γ_G·V
+    const vdSym = sl.inclined ? 'V<sub>d</sub>' : 'N<sub>d</sub>';
+    if (has(sl.Nd)) rows.push(kvRow(`${esc(L('Eigenlast beim Gleiten', 'Self-weight for sliding'))} ${vdSym} = ${fx(has(sl.gammaG) ? sl.gammaG : 0.8, 2)}·${sl.inclined ? 'V' : 'N'}`, fx(sl.Nd, d), 'kN/m'));
+    // geneigte Sohle: Nachweis in der schiefen Fuge (N′ = V_d·cos α_s + H·sin α_s mit dem charakteristischen H,
+    // T_d = H_d·cos α_s − V_d·sin α_s); Sohlwasserdruck U mindert N′ (× γ_U, Entscheid 08.12.2026)
     const upl = has(sl.U) && sl.U > 0;
     const uTerm = upl ? ` − ${fx(sl.gammaU, 2)}·U` : '';
     if (upl) rows.push(kvRow(`${esc(L('Wasserdruck auf die Sohle', 'Water pressure on the base'))} U`, fx(sl.U, d), 'kN/m'));
     if (sl.inclined) {
       rows[0] = kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} V`, fx(sl.N, d), 'kN/m');
       rows.push(kvRow(`${esc(L('Sohlneigung', 'Base inclination'))} α<sub>s</sub>`, fx(sl.soleAngle, 1), '°'));
-      if (has(sl.Nnormal)) rows.push(kvRow(`${esc(L('Normalkraft in der schiefen Fuge', 'Normal force in the inclined joint'))} N′ = V·cos α<sub>s</sub> + H·sin α<sub>s</sub>${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
+      if (has(sl.Nnormal)) rows.push(kvRow(`${esc(L('Normalkraft in der schiefen Fuge', 'Normal force in the inclined joint'))} N′ = ${vdSym}·cos α<sub>s</sub> + H·sin α<sub>s</sub>${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
     } else if (upl && has(sl.Nnormal)) {
-      rows.push(kvRow(`${esc(L('Normalkraft ohne Wasserdruck', 'Normal force without water pressure'))} N′ = N${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
+      rows.push(kvRow(`${esc(L('Normalkraft ohne Wasserdruck', 'Normal force without water pressure'))} N′ = ${has(sl.Nd) ? vdSym : 'N'}${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
     }
     const cw = sl.cohesionWidth;
     if (cw && !cw.full && sl.cohesionUsed && sl.sole && sl.sole.c > 0) rows.push(kvRow(`${esc(L('Gedrückte Breite für die Kohäsion', 'Compressed width for the cohesion'))} b<sub>c</sub> = 3·(b/2 − e)`, fx(cw.L, d), 'm'));
@@ -2022,12 +2139,12 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(sl.ESurcharge) && sl.ESurcharge > 0) rows.push(kvRow(`${esc(L(`davon aus der Auflast (× ${fx(sl.gammaQ, 2)})`, `of which from the surcharge (× ${fx(sl.gammaQ, 2)})`))} E<sub>aq</sub>`, fx(sl.ESurcharge, d), 'kN/m'));
     if (has(sl.EWater) && sl.EWater > 0) rows.push(kvRow(`${esc(L(`davon Wasser (× ${fx(sl.gammaW, 2)})`, `of which water (× ${fx(sl.gammaW, 2)})`))} E<sub>w</sub>`, fx(sl.EWater, d), 'kN/m'));
     if (has(sl.ECoh) && sl.ECoh > 0) rows.push(kvRow(`${esc(L('Kohäsion (abgezogen)', 'Cohesion (deducted)'))} E<sub>c</sub>`, fx(sl.ECoh, d), 'kN/m'));
-    if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>ph</sub>`, fx(sl.EPass, d), 'kN/m'));
+    if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Erdwiderstand', 'Passive resistance'))} E<sub>ph</sub>`, fx(sl.EPass, d), 'kN/m'));
     if (has(sl.numerator)) rows.push(kvRow(`${esc(L('Widerstand', 'Resistance'))} R<sub>d</sub>`, fx(sl.numerator, d), 'kN/m'));
     if (sl.inclined && has(sl.Hd)) rows.push(kvRow(`${esc(L('Horizontalkraft', 'Horizontal force'))} H<sub>d</sub>`, fx(sl.Hd, d), 'kN/m'));
     if (has(sl.denominator)) {
       rows.push(sl.inclined
-        ? kvRow(`${esc(L('Schub in der schiefen Fuge', 'Shear in the inclined joint'))} T<sub>d</sub> = H<sub>d</sub>·cos α<sub>s</sub> − V·sin α<sub>s</sub>`, fx(sl.denominator, d), 'kN/m')
+        ? kvRow(`${esc(L('Schub in der schiefen Fuge', 'Shear in the inclined joint'))} T<sub>d</sub> = H<sub>d</sub>·cos α<sub>s</sub> − ${vdSym}·sin α<sub>s</sub>`, fx(sl.denominator, d), 'kN/m')
         : kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
     }
     if (sl.key && has(sl.key.depth)) rows.push(kvRow(esc(L('Schubnocke: Erdwiderstand bis zur Tiefe', 'Shear key: passive resistance down to depth')), fx(sl.key.depth, d), 'm'));
@@ -2081,14 +2198,17 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // e und b/6 mit so vielen Stellen, dass sie zum Urteil „im Kern“ passen (keine „0.67“ neben „0.67“ mit e > b/6)
     const core = has(sp.e) && has(sp.kern) && sp.valid ? verdictShown(sp.e, sp.kern, sp.inCore, { digits: d, kind: 'le', limitDigits: null }) : null;
     if (has(sp.e)) rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e`, core ? core.value : fx(sp.e, d), 'm'));
-    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} ${bSym}/6`, core ? core.limit : fx(sp.kern, d), 'm'));
+    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Kern limit'))} ${bSym}/6`, core ? core.limit : fx(sp.kern, d), 'm'));
     if (has(sp.sigmaMax)) rows.push(kvRow(`σ<sub>max</sub>${sp.maxAt ? ` <small>(${esc(sp.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel'))})</small>` : ''}`, fx(sp.sigmaMax, d), 'kN/m²'));
     if (has(sp.sigmaMin)) rows.push(kvRow('σ<sub>min</sub>', fx(sp.sigmaMin, d), 'kN/m²'));
     if (sp.gaping && has(sp.bContact)) rows.push(kvRow(`${esc(L('Gedrückte Breite', 'Width in compression'))} 3a`, fx(sp.bContact, d), 'm'));
     let note = '';
-    if (sp.valid && sp.inCore) note = `<p class="gb-verdict is-ok">${esc(L('Die Resultierende liegt im Kern (e ≤ b/6): Die ganze Sohle ist gedrückt.', 'The resultant lies within the core (e ≤ b/6): the whole base is in compression.'))}</p>`;
-    else if (sp.valid) note = `<p class="gb-verdict is-warn">${esc(L('Die Resultierende liegt ausserhalb des Kerns (e > b/6): klaffende Fuge.', 'The resultant lies outside the core (e > b/6): the base joint opens.'))}</p>`;
-    else note = `<p class="gb-verdict is-bad">${esc(L('Die Resultierende liegt ausserhalb der Sohle – kein Sohldruck bestimmbar.', 'The resultant lies outside the base – no bearing pressure can be determined.'))}</p>`;
+    if (sp.valid && sp.inCore) note = `<p class="gb-verdict is-ok">${esc(L('Die Resultierende liegt im Kern (e ≤ b/6): Die ganze Sohle ist gedrückt.', 'The resultant lies within the kern (middle third, e ≤ b/6): the whole base is in compression.'))}</p>`;
+    else if (sp.valid && sp.ok === false) {
+      const half = verdictShown(sp.bContact, sp.b / 2, false, { digits: d, kind: 'ge', limitDigits: null });
+      note = `<p class="gb-verdict is-bad">${esc(L('Die Fuge klafft über mehr als die halbe Sohle', 'The joint gapes over more than half of the base'))}: 3a = ${half.value} m &lt; ${bSym}/2 = ${half.limit} m ✗</p>`;
+    } else if (sp.valid) note = `<p class="gb-verdict is-warn">${esc(L('Die Resultierende liegt ausserhalb des Kerns (e > b/6): klaffende Fuge.', 'The resultant lies outside the kern (middle third, e > b/6): the base joint gapes.'))}</p>`;
+    else note = `<p class="gb-verdict is-bad">${esc(L('Die Resultierende liegt ausserhalb der Sohle – kein Sohldruck bestimmbar.', 'The resultant lies outside the base – no base pressure can be determined.'))}</p>`;
     // veränderliche Auflast: mit und ohne q gerechnet, gezeigt ist der massgebende Fall
     if (sp.cases) {
       const other = sp.governing === 'withoutQ' ? sp.cases.withQ : sp.cases.withoutQ;
@@ -2099,13 +2219,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
         ? L(`Mit und ohne veränderliche Auflast q gerechnet; massgebend ist der Fall ohne q${eOther}.`, `Calculated with and without the variable surcharge q; the case without q governs${eOther}.`)
         : L(`Mit und ohne veränderliche Auflast q gerechnet; massgebend ist der Fall mit q${eOther}.`, `Calculated with and without the variable surcharge q; the case with q governs${eOther}.`))}</p>`;
     }
-    parts.push(section(L('Sohldruck', 'Bearing pressure'), rows, note));
+    parts.push(section(L('Sohldruck', 'Base pressure'), rows, note));
   }
 
   const st = wall.settlement;
   if (st && has(st.s)) {
     const rows = [];
-    if (has(st.p)) rows.push(kvRow(`${esc(L('Sohlpressung', 'Bearing pressure'))} p`, fx(st.p, d), 'kN/m²'));
+    if (has(st.p)) rows.push(kvRow(`${esc(L('Sohldruck', 'Base pressure'))} p`, fx(st.p, d), 'kN/m²'));
     if (has(st.B)) rows.push(kvRow(`${esc(L('Breite', 'Width'))} B`, fx(st.B, d), 'm'));
     if (has(st.MEm)) rows.push(kvRow('M<sub>E,m</sub>', fx(st.MEm, 1), 'MN/m²'));
     rows.push(kvRow(`${esc(L('Setzung', 'Settlement'))} s`, fx(st.sCm, d), 'cm'));
@@ -2116,8 +2236,8 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   if (rows && rows.length) {
     const axis = wall.axis && has(wall.axis.x) ? ` (x = ${fx(wall.axis.x, d)} m)` : '';
     const head = `<tr><th scope="col">${esc(L('Anteil', 'Component'))}</th><th scope="col">F <small>kN/m</small></th><th scope="col">${esc(L('Hebel', 'Lever'))} <small>m</small></th><th scope="col">M <small>kNm/m</small></th><th scope="col">${esc(L('Wirkung', 'Effect'))}</th></tr>`;
-    const body = rows.map((row) => `<tr><th scope="row">${esc(wallRowName(row))}</th><td>${fx(row.F, d)}</td><td>${fx(row.lever, d)}</td><td>${fx(row.M, d)}</td><td>${esc(wallUseName(row.use, row.group))}</td></tr>`).join('');
-    parts.push(`<details class="gb-more gb-details"><summary>${esc(L(`Momente um die Kippachse${axis}`, `Moments about the axis of overturning${axis}`))}</summary><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
+    const body = rows.map((row) => `<tr><th scope="row">${esc(wallRowName(row))}</th><td>${fx(row.F, d)}</td><td>${fx(row.lever, d)}</td><td>${fx(row.M, d)}</td><td>${esc(wallUseName(row.use, row.group, Boolean(wall.moments.passiveSigned) && row.M < 0))}</td></tr>`).join('');
+    parts.push(`<details class="gb-more gb-details"><summary>${esc(L(`Momente um die Kippachse${axis}`, `Moments about the overturning axis${axis}`))}</summary><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
       + `<p class="gb-muted">${esc(L('Positiv = haltend (dreht gegen das Kippen), negativ = treibend.', 'Positive = stabilising (acts against overturning), negative = destabilising.'))}</p></details>`);
   }
   return parts.join('') || `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
@@ -2128,30 +2248,197 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
 // Geländeschnitt als SVG-Text: Schichten in ihrer Farbkennung, Wand, Sohle, Grundwasserspiegel, Auflast, H und T.
 // Erdseite rechts, Luftseite links (wie Desktop). Ohne Druckflächen – die zeichnet js/figure.js. style: Stil der Skizze
 // (Klasse gb-fig-<Stil>, css/grundbauer.css): Auflast in der Farbe der Hauptskizze, Lehrbuch/Sepia/Tusche in Tinte auf Papier
-export function fallbackFigure(model, { T: givenT = null, style = null } = {}) {
-  if (model.mode === 'slope') return fallbackSlopeFigure(model, { style });
-  if (model.mode === 'footing') return fallbackFootingFigure(model, { style });
+// Mass einer vorläufigen Skizze: ohne gültigen Wert „–“ statt der Zahl, mit der gezeichnet wird
+// Breite eines Texts der vorläufigen Skizzen bei der grössten Schrift (css/grundbauer.css, 32 SVG-Einheiten bei 250 px):
+// Damit nichts über den Rand geht, rechnen Lage und Ausschnitt mit ihr
+const fbWidth = (text, size) => 0.58 * size * String(text).length;
+// genauer, mit Zeichenbreiten der Helvetica/Arial (+6 %): für Texte, die nur ausweichen sollen, wenn sie wirklich nicht passen
+// (Änderungsprüfung 21.12.2026: mit 0.58 je Zeichen rückte „V_k = …“ unnötig auf den Pfeil, „(e_b = …)“ fiel weg)
+const FB_CW = { ' ': 0.278, '.': 0.278, ',': 0.278, '/': 0.278, '(': 0.333, ')': 0.333, '=': 0.584, '−': 0.584, '-': 0.333, k: 0.5, N: 0.722, V: 0.667, m: 0.833, '²': 0.333, e: 0.556, b: 0.556, q: 0.556 };
+const fbTextW = (text, size) => 1.06 * size * [...String(text)].reduce((a, c) => a + (FB_CW[c] ?? (/\d/.test(c) ? 0.556 : 0.6)), 0);
+// Schrift der vorläufigen Skizzen in SVG-Einheiten (viewBox um 720 breit) für eine Skizze, die shown px breit erscheint: auf dem
+// Bildschirm mindestens 12 px (grau 11, in den Schichten 11.5), nie unter 12.5 Einheiten, höchstens 32 (unter rund 320 px Fenster
+// nicht gefordert); im Druck (700 px) 12.5. Mit ihr rechnen Lage und Ausweichen. Die Angaben in den Schichten und „(e_b = …)“
+// erscheinen nur bis 19 (Platz). Vorher Stufen nach der App-Breite (css/grundbauer.css): neben der Eingabe und im Breitbild zu
+// klein, und die Lage rechnete mit der grössten Handyschrift (Änderungsprüfung 20.12.2026)
+export const fbFont = (shown) => (Number.isFinite(shown) && shown > 0 ? Math.min(32, Math.max(12.5, (12 * 720) / shown)) : 12.5);
+const FB_MUTED = 0.92; // gb-fig-muted, css/grundbauer.css
+const FB_IN = 0.96; // gb-fig-in
+const FB_IN_MAX = 19;
+// Graue Texte („Sohle“, β): 0.92 der Schrift, bei der grössten (32: Skizze unter rund 270 px, etwa 320 px Fenster mit 150 % Zoom)
+// gleich gross wie die übrigen (Änderungsprüfung 21.12.2026: sonst kleiner als vorher, 9.8 statt 10.7 px)
+export const fbMuted = (F) => (F >= 32 ? F : FB_MUTED * F);
+const fbRoot = (F) => ` style="--gb-fb: ${Number(F.toFixed(2))}px; --gb-fbm: ${Number(fbMuted(F).toFixed(2))}px"`;
+// „q = …“ über der Lastlinie yq: Unterlänge von q mit 3 Abstand, wo oben Platz ist (Änderungsprüfung 21.12.2026: berührte sie bei
+// grosser Schrift)
+const fbQLift = (yq, size) => Math.max(6, Math.min(3 + 0.22 * size, yq - 0.75 * size - 2));
+const fbHit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+// Grundlinie einer Schichtangabe (x0 … x1) im Band top … bottom: in der Mitte, wenn keine der Linien (lines) durch den Text geht
+// und er keinen anderen Text (boxes) berührt; sonst so nah an der Mitte wie möglich und ganz im eigenen Band (Änderungsprüfung
+// 20.12.2026: der ausweichende Text lag auf der Schichtgrenze, auf dem Text der nächsten Schicht oder auf „T = …“). Ohne freien
+// Platz null: Die Angabe entfällt, sie steht im Formular (Änderungsprüfung 21.12.2026: in der Mitte von der Wasserlinie durchgestrichen)
+// Zahl der Linien (Höhen), die durch den Text bx gehen oder näher als m an ihm liegen (Änderungsprüfung 21.12.2026: die Wasserlinie
+// klebte an der Oberkante der Zeichen)
+const fbCross = (bx, lines, m = 2) => lines.filter((ly) => ly > bx.y0 - m && ly < bx.y1 + m).length;
+function fbBandY(top, bottom, x0, x1, lines, boxes, size, extra = null) {
+  const box = (ty) => ({ x0, x1, y0: ty - 0.75 * size - 0.5, y1: ty + 0.22 * size + 0.5 });
+  const free = (b) => !fbCross(b, lines, 1.5) && boxes.every((o) => !fbHit(b, o)) && !(extra && extra(b));
+  const mid = (top + bottom) / 2 + 4;
+  if (free(box(mid))) return mid;
+  for (let d = 1; d <= bottom - top; d += 1) {
+    for (const ty of [mid - d, mid + d]) {
+      const b = box(ty);
+      if (b.y0 >= top && b.y1 <= bottom && free(b)) return ty;
+    }
+  }
+  return null;
+}
+// Rahmen eines Texts mit Grundlinie ty bei Schrift size (rechts- oder linksbündig ab x; Oberlänge mit wenig Luft, Unterlänge nur
+// bei Zeichen, die eine haben)
+const fbBox = (x, ty, text, size, anchor = 'start') => {
+  const w = fbWidth(text, size);
+  const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
+  return { x0, x1: x0 + w, y0: ty - 0.75 * size, y1: ty + (/[gjpqyγφβμ(),;]/.test(String(text)) ? 0.22 : 0.05) * size };
+};
+// Grundlinie nahe mid, bei der der Text (boxAt) ganz unter lo beginnt, mit der Mitte nicht unter hi liegt, keine der Linien berührt
+// und keinen Text aus avoid; sonst null
+function fbSpot(mid, lo, hi, boxAt, lines, avoid = []) {
+  const reach = Math.max(0, hi - lo) + 60;
+  for (let d = 0; d <= reach; d += 1) {
+    for (const ty of d ? [mid - d, mid + d] : [mid]) {
+      const bx = boxAt(ty);
+      if (bx.y0 >= lo && (bx.y0 + bx.y1) / 2 <= hi && !fbCross(bx, lines) && avoid.every((o) => !o || !fbHit(bx, o))) return ty;
+    }
+  }
+  return null;
+}
+const knownSize = (name, value, unit = ' m') => (Number.isFinite(value) && value > 0 ? `${name} = ${pl(value)}${unit}` : `${name} = –`);
+export function fallbackFigure(model, { T: givenT = null, style = null, width: shown = null } = {}) {
+  if (model.mode === 'slope') return fallbackSlopeFigure(model, { style, width: shown });
+  if (model.mode === 'footing') return fallbackFootingFigure(model, { style, width: shown });
   const num = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
-  const H = Math.max(0.1, num(model.H, 1));
+  const F = fbFont(shown); // Schrift (fbFont)
+  const Fi = FB_IN * F;
+  const H = model.H > 0 ? Math.max(0.1, num(model.H, 1)) : 1; // ungültig (leer, 0): mit 1 m gezeichnet, Mass „–“
   const T = model.mode === 'atRest' ? 0 : Math.max(0, num(Number.isFinite(givenT) ? givenT : model.T, 0));
   const act = activeLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
   const pas = model.mode === 'atRest' ? [] : passiveLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
   const sumA = act.reduce((sum, layer) => sum + layer.h, 0);
   const depth = Math.max(H + T, H * 1.2, Math.min(sumA, (H + T) * 1.5));
   const s = Math.min(48, 300 / depth);
-  const top = 62;
   const y = (z) => top + z * s;
   const left = 24;
   const right = 696;
   const xw = 300;
   const ww = 12;
-  const height = Math.round(y(depth) + 26);
+  // steigendes Gelände hebt Auflast und Schrift mit an: so viel Platz mehr darüber
+  const beta = Math.max(-25, Math.min(25, num(model.mode === 'atRest' ? 0 : model.beta, 0)));
+  const rise = Math.max(-40, Math.min(40, Math.tan((beta * Math.PI) / 180) * (right - xw - ww)));
+  const top = 62 + Math.max(0, rise);
+  let height = Math.round(y(depth) + 26);
   const out = [];
   const band = (x0, x1, z0, z1, color, text, atLeft = false) => {
     if (z1 <= z0) return;
     out.push(`<rect class="gb-fig-layer" x="${x0}" y="${y(z0).toFixed(1)}" width="${x1 - x0}" height="${((z1 - z0) * s).toFixed(1)}" style="fill: var(--gb-layer-${color})"/>`);
-    if ((z1 - z0) * s >= 17 && text) out.push(`<text class="gb-fig-in" x="${atLeft ? x0 + 10 : x1 - 10}" y="${(y((z0 + z1) / 2) + 4).toFixed(1)}" text-anchor="${atLeft ? 'start' : 'end'}">${esc(text)}</text>`);
+    // die Kote des GWS steht rechts: Liegt sie auf gleicher Höhe, beginnt die Beschriftung der Schicht links
+    const start = atLeft || (Number.isFinite(model.gws) && Math.abs((z0 + z1) / 2 - model.gws) * s < 20);
+    if ((z1 - z0) * s >= Fi + 5 && text && F <= FB_IN_MAX) {
+      // nicht von der Wasserlinie durchgestrichen und nicht auf der GWS-Kote, „T = …“ oder „Sohle“ (fbBandY); nur, wenn sie in
+      // ihr Feld passt: links bis vor die Masslinie T, rechts nicht über die Wand (Änderungsprüfung 21.12.2026: lange Angaben der
+      // passiven Seite liefen durch „T = …“ bis an die Wand)
+      const w = fbWidth(text, Fi);
+      const tx0 = start ? x0 + 10 : x1 - 10 - w;
+      const fits = atLeft ? tx0 + w <= xd - 8 : tx0 >= x0 + 6 && tx0 + w <= x1 - 6;
+      const ty = fits ? fbBandY(y(z0), y(z1), tx0, tx0 + w, atLeft ? [] : waterLines, atLeft ? leftBoxes : rightBoxes, Fi, atLeft ? null : groundHit) : null;
+      if (ty !== null) out.push(`<text class="gb-fig-in" x="${start ? x0 + 10 : x1 - 10}" y="${ty.toFixed(1)}" text-anchor="${start ? 'start' : 'end'}">${esc(text)}</text>`);
+    }
   };
+  // Lagen der Texte, denen die Schichtangaben ausweichen (Schrift wie gezeichnet): nach möglichst wenigen Überschneidungen mit
+  // anderen Texten, Lastpfeilen, Gelände, Sohle und Schichtgrenzen (Änderungsprüfung 21.12.2026)
+  const Fm = fbMuted(F);
+  const gwsShown = model.gws !== null && Number.isFinite(model.gws) && model.gws >= 0 && model.gws <= depth;
+  // GWS am Gelände: „±0“ wie in der fertigen Skizze, nicht „−0“ (Änderungsprüfung 21.12.2026)
+  const gwsText = gwsShown ? `${L('GWS', 'GWL')} ${Math.abs(model.gws) < 0.005 ? '±' : '−'}${pl(Math.abs(model.gws))} m` : '';
+  const waterLines = gwsShown ? [y(model.gws)] : [];
+  const xd = xw - 22;
+  const tText = `T = ${pl(T)} m`;
+  const hText = knownSize('H', model.H);
+  const floorText = model.mode === 'atRest' ? L('Raumseite', 'room side') : L('Sohle', 'excavation level');
+  const cumul = (layers, from) => {
+    const ys = [];
+    let z = from;
+    for (const layer of layers) {
+      z += layer.h;
+      if (z > from && z < depth) ys.push(y(z));
+    }
+    return ys;
+  };
+  const actEdges = cumul(act, 0);
+  const pasEdges = T > 0 ? (pas.length ? cumul(pas, H) : model.passiveFromActive ? actEdges.filter((ly) => ly > y(H)) : []) : [];
+  // Gelände rechts: von (xw + ww, y(0)) bis (right, y(0) − rise); berührt es den Text bx (auf seiner ganzen Breite, Änderungsprüfung
+  // 21.12.2026: bei fallendem Gelände strich es die Kote durch, geprüft war nur die Mitte)
+  const groundAt = (x) => y(0) - (rise * (Math.min(right, Math.max(xw + ww, x)) - xw - ww)) / (right - xw - ww);
+  const groundHit = (bx) => {
+    const a = groundAt(bx.x0);
+    const b = groundAt(bx.x1);
+    return Math.max(a, b) > bx.y0 - 2 && Math.min(a, b) < bx.y1 + 2;
+  };
+  const arrows = num(model.q, 0) > 0 ? [{ x0: xw + ww + 34, x1: xw + ww + 286, y0: y(0) - Math.max(0, rise) - 32, y1: y(0) - Math.max(0, rise) - 5 }] : [];
+  // GWS-Kote rechts über ihrer Linie, sonst darunter: nicht auf Lastpfeilen, Gelände oder Schichtgrenzen, wo das geht (vorher bei
+  // GWS um 0 auf den Pfeilen)
+  let gwsY = null;
+  let gwsSide = 'r';
+  let rightBoxes = [];
+  // links: gleich rechts der Wand, wo bei fallendem Gelände die Wasserlinie noch im Boden liegt (Änderungsprüfung 21.12.2026)
+  const gxL = xw + ww + 10;
+  const gwsBox = (ty, side0) => (side0 === 'l' ? fbBox(gxL, ty, gwsText, F) : fbBox(right - 46, ty, gwsText, F, 'end'));
+  if (gwsShown) {
+    const yw = y(model.gws);
+    const cost = (ty, down, side0 = 'r') => {
+      const bx = gwsBox(ty, side0);
+      // Lastpfeile nach der Tiefe der Überdeckung: knapp an den Pfeilspitzen ist weniger schlimm als vom Gelände durchgestrichen
+      const onArrows = arrows.reduce((m, a) => (fbHit(bx, a) ? Math.max(m, Math.min(1, (Math.min(bx.y1, a.y1) - Math.max(bx.y0, a.y0)) / (0.3 * F))) : m), 0);
+      return 1000 * (bx.y0 < 2 || bx.y1 > height - 2 ? 1 : 0) + 50 * onArrows + 30 * fbCross(bx, [yw]) + 20 * (groundHit(bx) ? 1 : 0) + 10 * fbCross(bx, actEdges.concat(y(depth))) + down;
+    };
+    // dritte Lage: ganz unter dem Gelände (fallendes Gelände, Wasserlinie darüber in der Luft), rechts oder gleich neben der Wand,
+    // wo das Gelände noch höher liegt
+    const deepOf = (side0) => { const p = gwsBox(0, side0); return Math.max(groundAt(p.x0), groundAt(p.x1)) + 2 + 0.75 * F; };
+    const deep = deepOf('r');
+    const deepL = deepOf('l');
+    // nur bei fallendem Gelände und nah an der Wasserlinie (Änderungsprüfung 21.12.2026: sonst weit weg von ihr)
+    const cands = [[yw - 4, 0], [yw + 0.75 * F + 4, 1], ...(rise < 0 ? [[yw + 0.75 * F + 4, 2, 'l'], [yw - 4, 3, 'l']] : []), ...(rise < 0 && deep > yw + 0.75 * F + 4 && deep - yw <= 2.5 * F ? [[deep, 15 + 0.2 * (deep - yw)]] : []), ...(rise < 0 && deepL > yw + 0.75 * F + 4 && deepL - yw <= 2.5 * F ? [[deepL, 4 + 0.2 * (deepL - yw), 'l']] : [])];
+    const best = cands.reduce((a, c) => (cost(c[0], c[1], c[2]) < cost(a[0], a[1], a[2]) ? c : a));
+    gwsY = best[0];
+    gwsSide = best[2] || 'r';
+    rightBoxes = [gwsBox(gwsY, gwsSide)];
+  }
+  // „T = …“ an seiner Masslinie unter der Sohlenlinie: in der Mitte, sonst so nah daran wie möglich ohne Schichtgrenze, Bildrand
+  // oder Sohlenlinie im Text; „H = …“ ganz darüber (vorher bei kleinem H und T aufeinander oder von der Sohlenlinie durchgestrichen)
+  let tY = null;
+  if (T > 0) {
+    const mid = y(H + T / 2) + 4;
+    const cost = (ty) => {
+      const bx = fbBox(xd - 9, ty, tText, F, 'end');
+      // über der Sohlenlinie stünde es neben der Masslinie H (Änderungsprüfung 21.12.2026): nur, wenn sonst nichts geht
+      return 1000 * (bx.y1 > height - 2 ? 1 : 0) + 100 * (bx.y0 < y(H) + 2 ? 1 : 0) + 20 * fbCross(bx, [y(H)]) + 10 * fbCross(bx, pasEdges.concat(y(depth))) + 0.5 * Math.max(0, (bx.y0 + bx.y1) / 2 - y(H + T)) + 0.02 * Math.abs(ty - mid);
+    };
+    for (let ty = y(H) - F; ty <= y(H + T) + 2 * F; ty += 1) if (tY === null || cost(ty) < cost(tY) - 1e-9) tY = ty;
+  }
+  const tBoxW = T > 0 ? fbBox(xd - 9, tY, tText, F, 'end') : null;
+  const hY = Math.min(y(H / 2) + 4, y(H) - 2 - 0.05 * F);
+  const hBox = fbBox(xd - 9, hY, hText, F, 'end');
+  // „Sohle“ unter der Sohlenlinie, sonst darüber, sonst unter „T = …“: nicht auf „H = …“ oder „T = …“ (englisch „excavation
+  // level“ lag am Handy auf „T = …“), möglichst ohne Schichtgrenze
+  const floorAt = [y(H) + 5 + 0.9 * Fm, y(H) - 5, ...(tBoxW ? [tBoxW.y1 + 3 + 0.75 * Fm] : [])];
+  const floorCost = (ty, i) => {
+    const bx = fbBox(left + 6, ty, floorText, Fm);
+    return 1000 * ([tBoxW, hBox].filter((o) => o && fbHit(bx, o)).length + (bx.y0 < 2 ? 1 : 0)) + 20 * fbCross(bx, [y(H)]) + 10 * fbCross(bx, pasEdges) + i;
+  };
+  const floorY = floorAt.reduce((a, ty, i) => (floorCost(ty, i) < floorCost(a, floorAt.indexOf(a)) ? ty : a), floorAt[0]);
+  const leftBoxes = [fbBox(left + 6, floorY, floorText, Fm)];
+  // reicht das Bild nicht bis unter „Sohle“ (sehr kleines H, Änderungsprüfung 21.12.2026: unten abgeschnitten), wird es höher
+  height = Math.max(height, Math.ceil(leftBoxes[0].y1 + 0.3 * Fm + 2));
+  if (tBoxW) leftBoxes.push(tBoxW);
   const info = (layer) => `${layerNumber(model, layer.id)}: γ = ${pl(layer.gamma)} · φ = ${pl(layer.phi)}°${layer.c > 0 ? ` · c = ${pl(layer.c)}` : ''}`;
   // Schichtgrenzen einer Seite zwischen from und to; die letzte Schicht reicht bei „fortsetzen“ bis to
   const stack = (layers, start, from, to) => {
@@ -2175,10 +2462,8 @@ export function fallbackFigure(model, { T: givenT = null, style = null } = {}) {
     for (const item of bands) band(left, xw, item.z0, item.z1, layerColorIndex(model, item.layer.id), pas.length ? info(item.layer) : '', true);
   }
   // Gelände und Sohle
-  const beta = Math.max(-25, Math.min(25, num(model.mode === 'atRest' ? 0 : model.beta, 0)));
-  const rise = Math.tan((beta * Math.PI) / 180) * (right - xw - ww);
   if (Math.abs(rise) > 0.5) out.push(`<path class="gb-fig-layer" d="M${xw + ww} ${y(0)}L${right} ${(y(0) - rise).toFixed(1)}L${right} ${y(0)}z" style="fill: var(--gb-layer-${act.length ? layerColorIndex(model, act[0].id) : 1})"/>`);
-  out.push(`<path class="gb-fig-ground" d="M${xw + ww} ${y(0)}L${right} ${(y(0) - Math.max(-40, Math.min(40, rise))).toFixed(1)}"/>`);
+  out.push(`<path class="gb-fig-ground" d="M${xw + ww} ${y(0)}L${right} ${(y(0) - rise).toFixed(1)}"/>`);
   out.push(`<path class="gb-fig-ground" d="M${left} ${y(H).toFixed(1)}H${xw}"/>`);
   // Wand
   const u = model.mode === 'sheetPile' ? Math.max(0, num(model.sheetPile.u, 0)) : 0;
@@ -2191,25 +2476,25 @@ export function fallbackFigure(model, { T: givenT = null, style = null } = {}) {
       out.push(`<path class="gb-fig-load" d="M${x} ${yq.toFixed(1)}v18"/><path class="gb-fig-load-head" d="M${x - 4} ${(yq + 16).toFixed(1)}h8l-4 8z"/>`);
     }
     out.push(`<path class="gb-fig-load" d="M${xw + ww + 40} ${yq.toFixed(1)}H${xw + ww + 280}"/>`);
-    out.push(`<text class="gb-fig-load-text" x="${xw + ww + 290}" y="${(yq + 4).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
+    out.push(`<text class="gb-fig-load-text" x="${xw + ww + 40}" y="${(yq - 6).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
   }
   // Grundwasserspiegel
-  if (model.gws !== null && Number.isFinite(model.gws) && model.gws >= 0 && model.gws <= depth) {
+  if (gwsShown) {
     const yg = y(model.gws).toFixed(1);
-    out.push(`<path class="gb-fig-water" d="M${xw + ww} ${yg}H${right}"/><path class="gb-fig-water-mark" d="M${right - 40} ${(Number(yg) - 9).toFixed(1)}h12l-6 9z"/>`);
-    out.push(`<text class="gb-fig-blue" x="${right - 46}" y="${(Number(yg) - 4).toFixed(1)}" text-anchor="end">${esc(L('GWS', 'GWL'))} −${pl(model.gws)} m</text>`);
+    const mx = gwsSide === 'l' ? rightBoxes[0].x1 + 6 : right - 40;
+    out.push(`<path class="gb-fig-water" d="M${xw + ww} ${yg}H${right}"/><path class="gb-fig-water-mark" d="M${mx.toFixed(1)} ${(Number(yg) - 9).toFixed(1)}h12l-6 9z"/>`);
+    out.push(gwsSide === 'l' ? `<text class="gb-fig-blue" x="${gxL}" y="${gwsY.toFixed(1)}">${esc(gwsText)}</text>` : `<text class="gb-fig-blue" x="${right - 46}" y="${gwsY.toFixed(1)}" text-anchor="end">${esc(gwsText)}</text>`);
   }
   // Masse H und T links der Wand
-  const xd = xw - 22;
-  const dim = (z0, z1, text) => {
+  const dim = (z0, z1, text, ty) => {
     out.push(`<path class="gb-fig-dim" d="M${xd} ${y(z0).toFixed(1)}V${y(z1).toFixed(1)}M${xd - 5} ${y(z0).toFixed(1)}h10M${xd - 5} ${y(z1).toFixed(1)}h10"/>`);
-    out.push(`<text x="${xd - 9}" y="${(y((z0 + z1) / 2) + 4).toFixed(1)}" text-anchor="end">${esc(text)}</text>`);
+    out.push(`<text x="${xd - 9}" y="${ty.toFixed(1)}" text-anchor="end">${esc(text)}</text>`);
   };
-  dim(0, H, `H = ${pl(H)} m`);
-  if (T > 0) dim(H, H + T, `T = ${pl(T)} m`);
-  out.push(`<text class="gb-fig-muted" x="${left}" y="${(y(H) - 8).toFixed(1)}">${esc(model.mode === 'atRest' ? L('Raumseite', 'room side') : L('Sohle', 'excavation level'))}</text>`);
+  dim(0, H, hText, hY);
+  if (T > 0) dim(H, H + T, tText, tY);
+  out.push(`<text class="gb-fig-muted" x="${left + 6}" y="${floorY.toFixed(1)}">${esc(floorText)}</text>`);
   const styleClass = SKETCH_STYLES.includes(style) ? ` gb-fig-${style}` : '';
-  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 ${height}" width="720" height="${height}">${out.join('')}</svg>`;
+  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 ${height}" width="720" height="${height}"${fbRoot(F)}>${out.join('')}</svg>`;
 }
 
 // ---------------------------------------------------------------- Breitbild (rein, tests-ui.js)
@@ -2255,8 +2540,9 @@ function outlineAt(outline, y) {
 
 // Vorläufige Skizze der Böschung (ohne js/slope-figure.js oder bei ungültigen Feldern): Gelände, Schichten, Wasser,
 // Auflast und Höhe – ohne Gleitkreis. Krone rechts, Fuss links wie in der richtigen Skizze.
-export function fallbackSlopeFigure(model, { style = null } = {}) {
+export function fallbackSlopeFigure(model, { style = null, width: shown = null } = {}) {
   const num = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  const F = fbFont(shown); // Schrift (fbFont)
   const s0 = model.slope && typeof model.slope === 'object' ? model.slope : {};
   const H = Math.min(100, Math.max(0.1, num(model.H, 5)));
   const beta = Math.min(85, Math.max(5, num(s0.angle, 33.7)));
@@ -2265,11 +2551,24 @@ export function fallbackSlopeFigure(model, { style = null } = {}) {
   const xMin = -L0 - 1.2 * H;
   const xMax = 1.6 * H;
   const yMin = -0.7 * H;
-  const s = Math.min(660 / (xMax - xMin), 300 / (H - yMin));
-  const X = (x) => (30 + (x - xMin) * s).toFixed(1);
-  const Y = (y) => (40 + (H - y) * s).toFixed(1);
-  const width = Math.round(60 + (xMax - xMin) * s);
-  const height = Math.round(80 + (H - yMin) * s);
+  const sFit = Math.min(660 / (xMax - xMin), 300 / (H - yMin));
+  // links der Masslinie H (26 Einheiten vor dem Fuss) muss ihr Text Platz haben, auch mit der grössten Handyschrift
+  // (flache Böschung, kleiner Massstab: „H = 12.5 m“ war links abgeschnitten, Änderungsprüfung 20.12.2026): sonst in zwei
+  // Zeilen „H =“ und Zahl; reicht auch das nicht, kleinerer Massstab und mehr Rand links (Breite bleibt 720)
+  const hText = knownSize('H', model.H);
+  const hLines = 30 + 1.2 * H * sFit - 26 - 9 - 4 >= fbWidth(hText, F) ? [hText] : [hText.replace(/ = .*/, ' ='), hText.replace(/^.* = /, '')];
+  const need = 4 + Math.max(...hLines.map((t) => fbWidth(t, F))) + 9 + 26;
+  const s = need - 1.2 * H * sFit > 30 ? Math.min(sFit, (690 - need) / (xMax - xMin - 1.2 * H)) : sFit;
+  const padL = Math.max(30, need - 1.2 * H * s);
+  const X = (x) => (padL + (x - xMin) * s).toFixed(1);
+  // Der Text H steht über dem Gelände vor dem Fuss (Unterkante 3 darüber, Änderungsprüfung 20.12.2026: die zweite Zeile lag
+  // auf der Geländelinie) und ganz im Bild; Lagen ab der Oberkante des Bilds (head)
+  const hLast = Math.min(H * s / 2 + (hLines.length === 1 ? 4 : 1.1 * F - 2), H * s - 3 - 0.25 * F);
+  const hFirst = hLast - (hLines.length - 1) * 1.1 * F;
+  const head = Math.max(num(model.q, 0) > 0 ? 62 : 40, 3 + 0.8 * F - hFirst); // mit Auflast: Platz für Pfeile und Schrift darüber
+  const Y = (y) => (head + (H - y) * s).toFixed(1);
+  const width = Math.round(padL + 30 + (xMax - xMin) * s);
+  const height = Math.round(head + 40 + (H - yMin) * s);
   const out = [];
   const face = outline.map((pt) => `L${X(pt.x)} ${Y(pt.y)}`).join('');
   const ground = `M${X(xMin)} ${Y(0)}${face}L${X(xMax)} ${Y(H)}L${X(xMax)} ${Y(yMin)}L${X(xMin)} ${Y(yMin)}z`;
@@ -2305,23 +2604,56 @@ export function fallbackSlopeFigure(model, { style = null } = {}) {
         const x = Number(X(x1 + ((x2 - x1) * i) / 4));
         out.push(`<path class="gb-fig-load" d="M${x} ${yq}v18"/><path class="gb-fig-load-head" d="M${x - 4} ${yq + 16}h8l-4 8z"/>`);
       }
-      out.push(`<text class="gb-fig-load-text" x="${X(x1)}" y="${yq - 6}">q = ${pl(model.q)} kN/m²</text>`);
+      const qText = `q = ${pl(model.q)} kN/m²`;
+      out.push(`<text class="gb-fig-load-text" x="${Math.max(4, Math.min(Number(X(x1)), width - 4 - fbWidth(qText, F))).toFixed(1)}" y="${(yq - fbQLift(yq, F)).toFixed(1)}">${qText}</text>`);
     }
   }
   const xd = Number(X(-L0)) - 26;
   out.push(`<path class="gb-fig-dim" d="M${xd} ${Y(0)}V${Y(H)}M${xd - 5} ${Y(0)}h10M${xd - 5} ${Y(H)}h10"/>`);
-  out.push(`<text x="${xd - 9}" y="${((Number(Y(0)) + Number(Y(H))) / 2 + 4).toFixed(1)}" text-anchor="end">H = ${pl(H)} m</text>`);
-  // β links neben der Böschungsfläche auf 0,7·H: dort ist Luft, nicht Boden, und die H-Masslinie (Mitte) bleibt frei
-  out.push(`<text class="gb-fig-muted" x="${(Number(X(-0.3 * L0)) - 10).toFixed(1)}" y="${(Number(Y(0.7 * H)) - 4).toFixed(1)}" text-anchor="end">β = ${pl(beta)}°</text>`);
+  out.push(hLines.length === 1
+    ? `<text x="${xd - 9}" y="${(head + hFirst).toFixed(1)}" text-anchor="end">${esc(hText)}</text>`
+    : `<text x="${xd - 9}" y="${(head + hFirst).toFixed(1)}" text-anchor="end">${esc(hLines[0])}<tspan x="${xd - 9}" dy="1.1em">${esc(hLines[1])}</tspan></text>`);
+  // β links neben der Böschungsfläche auf 0,7·H: dort ist Luft, nicht Boden, und die H-Masslinie (Mitte) bleibt frei. Reicht
+  // der Text (grösste Schrift) bis an die Masslinie H, steht er links über der Kante (steile Böschung, Änderungsprüfung
+  // 20.12.2026: „β = 80°“ von der Masslinie durchgestrichen)
+  const bText = knownSize('β', s0.angle, '°');
+  // Punkt auf 0.7 der Höhe der untersten Böschungsfläche (ohne Berme 0.7·H; mit Berme lag der Text sonst auf der Fläche,
+  // Änderungsprüfung 21.12.2026)
+  const [bp0, bp1] = outline;
+  const bxp = bp0.x + 0.7 * (bp1.x - bp0.x);
+  const bzp = 0.7 * bp1.y;
+  // bei flacher Böschung liegt die Linie 10 links des Punkts kaum tiefer: Unterlänge von β darüber (Änderungsprüfung 21.12.2026)
+  const tanB = Math.tan((beta * Math.PI) / 180); // gezeichneter Winkel (5 … 85°), nicht der getippte
+  const Fmb = fbMuted(F);
+  const wB = fbWidth(bText, Fmb);
+  // Umriss in Bildkoordinaten; liegt der Text (Ende x1, Grundlinie yb) ganz in der Luft darüber?
+  const P = outline.map((p) => [Number(X(p.x)), Number(Y(p.y))]);
+  const lineAt = (xs) => {
+    if (xs <= P[0][0]) return P[0][1];
+    for (let i = 1; i < P.length; i++) if (xs <= P[i][0]) return P[i][0] - P[i - 1][0] < 1e-9 ? Math.min(P[i][1], P[i - 1][1]) : P[i - 1][1] + ((P[i][1] - P[i - 1][1]) * (xs - P[i - 1][0])) / (P[i][0] - P[i - 1][0]);
+    return P[P.length - 1][1];
+  };
+  const inAir = (x1, yb) => { for (let xs = x1 - wB; xs < x1 + 2; xs += 3) if (lineAt(Math.min(xs, x1)) < yb + 0.22 * Fmb + 2) return false; return true; };
+  const berm = outline.length > 2;
+  // frühere Stelle (0.7·H, 0.3·L links der Kante), in der Luft mit der Unterlänge über flacher Fläche (Änderungsprüfung 21.12.2026)
+  const xOld = Number(X(-0.3 * L0)) - 10;
+  // zuerst an der untersten Fläche, mit Berme sonst wie früher auf 0.7·H links der Böschung (in der Luft, sonst trotzdem: über der
+  // Kante stünde es auf „q = …“), sonst über der Kante
+  const cands = [[Number(X(bxp)) - 10, Math.min(Number(Y(bzp)) - 4, Number(Y(bzp)) + 10 * tanB - 2 - 0.22 * Fmb), berm], ...(berm ? [[xOld, Math.min(Number(Y(0.7 * H)) - 4, Number(Y(0.7 * H)) + 10 * tanB - 2 - 0.22 * Fmb), true], [xOld, Number(Y(0.7 * H)) - 4, false]] : [])];
+  const pick = cands.find(([x1, yb, air]) => x1 - wB >= xd + 4 && (!air || inAir(x1, yb)));
+  const [bx, bY] = pick || [Number(X(0)) - 8, Number(Y(H)) - 10];
+  out.push(`<text class="gb-fig-muted" x="${bx.toFixed(1)}" y="${bY.toFixed(1)}" text-anchor="end">${bText}</text>`);
   const styleClass = SKETCH_STYLES.includes(style) ? ` gb-fig-${style}` : '';
-  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${out.join('')}</svg>`;
+  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"${fbRoot(F)}>${out.join('')}</svg>`;
 }
 
 // Vorläufige Skizze des Fundaments (ohne js/footing-figure.js oder bei ungültigen Feldern): Schichten, Gelände,
 // Wasser, Auflast, Fundament im Schnitt mit Last V und den Massen b und t – ohne Sohldruck und Bruchkörper.
 // Ungültige Zahlen gelten mit den Standardwerten, damit die Skizze immer steht; ihr Mass steht dann ohne Zahl da
 // (nur „b“ bzw. „t“). Form wie in js/footing-figure.js: Block von der Sohle bis über das Gelände mit Stützenstummel.
-export function fallbackFootingFigure(model, { style = null } = {}) {
+export function fallbackFootingFigure(model, { style = null, width: shown = null } = {}) {
+  const F = fbFont(shown); // Schrift (fbFont)
+  const Fi = FB_IN * F;
   const f0 = model.footing && typeof model.footing === 'object' ? model.footing : {};
   const val = (value, fallback, lo, hi) => (Number.isFinite(value) && value >= lo && value <= hi ? value : fallback);
   const b = val(f0.b, 2, 0.1, 100);
@@ -2331,13 +2663,21 @@ export function fallbackFootingFigure(model, { style = null } = {}) {
   const eb = Math.min(val(f0.eb, 0, 0, 50), b / 2);
   // Ausschnitt: links und rechts je mindestens eine Breite bzw. 1.5 m Boden, unten bis 1.5·b (mind. 2 m) unter die Sohle
   const side = Math.max(b, 1.5);
-  const depth = t + Math.max(1.5 * b, 2);
+  let depth = t + Math.max(1.5 * b, 2);
   const hs = Math.max(t, Math.min(0.3 * b, 0.8)); // Höhe des Blocks ab der Sohle (wie footing-figure.js)
   const above = hs - t; // Block ragt über das Gelände (t klein)
   // Massstab aus Breite (Fundament mit je einer Seite daneben) oder Höhe; der Boden füllt dann immer die ganzen 640 px
   // (viewBox 720 wie die übrigen vorläufigen Skizzen, sonst würde die Schrift beim Einpassen riesig). Über dem Block
   // bleiben feste 90 px für Stummel, Lastpfeil und Auflast – auch bei tiefer Sohle (kleiner Massstab).
-  const s = Math.min(640 / (b + 2 * side), 230 / (depth + above));
+  let s = Math.min(640 / (b + 2 * side), 230 / (depth + above));
+  // unter der Sohle Platz für das Mass b (Masslinie 18, Zahl darunter; Änderungsprüfung 21.12.2026: sonst auf dem unteren Rand),
+  // bei Grundwasser knapp darunter auch unter der Wasserlinie
+  const gwsBelow = model.gws !== null && Number.isFinite(model.gws) ? model.gws - t : NaN;
+  const roomB = () => Math.max(31 + 1.05 * F, gwsBelow > 0 && gwsBelow * s < 33 + 1.05 * F ? gwsBelow * s + 4 + 1.05 * F : 0);
+  for (let i = 0; i < 3 && (depth - t) * s < roomB() - 0.5; i++) {
+    depth = t + roomB() / s;
+    s = Math.min(640 / (b + 2 * side), 230 / (depth + above));
+  }
   const head = above + 90 / s; // Platz über dem Gelände [m]
   const xMax = 320 / s;
   const xMin = -xMax;
@@ -2346,29 +2686,125 @@ export function fallbackFootingFigure(model, { style = null } = {}) {
   const X = (x) => (left + (x - xMin) * s).toFixed(1);
   const Y = (z) => (top + (head + z) * s).toFixed(1);
   const width = 720;
-  const height = Math.round(top + (head + depth) * s + 30);
   const out = [];
+  const act = activeLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
+  // Linien quer durchs Bild (Schichtgrenzen, Wasser): Texte darunter oder darüber, nie durchgestrichen (Änderungsprüfung
+  // 20./21.12.2026; fbCross)
+  const lines = [];
+  {
+    let zz = 0;
+    for (const layer of act) {
+      zz += layer.h;
+      if (zz > 0 && zz < depth) lines.push(Number(Y(zz)));
+    }
+  }
+  const gws = model.gws;
+  const wet = gws !== null && Number.isFinite(gws) && gws >= 0 && gws <= depth;
+  const yg = wet ? Number(Y(gws)) : null;
+  if (wet) lines.push(yg);
+  // Lagen von b, t und GWS-Kote nach möglichst wenigen Überschneidungen (Änderungsprüfung 20./21.12.2026: Kote auf „t = …“ oder
+  // den Lastpfeilen, Wasserlinie oder Schichtgrenzen durch „t = …“ und „b = …“, b auf dem unteren Bildrand): Text auf Text zählt
+  // am meisten, dann Lastpfeile, Wasserlinie, Gelände, Schichtgrenzen und Bildrand, zuletzt der Abstand von der gewohnten Lage
+  const yGround = Number(Y(0));
+  const yBottom = Number(Y(depth));
+  const layerLines = lines.filter((ly) => ly !== yg);
+  const arrows = Number.isFinite(model.q) && model.q > 0
+    ? [[xMin + 0.15 * side, -b / 2 - 0.15 * side], [b / 2 + 0.15 * side, xMax - 0.15 * side]].map(([x1, x2]) => ({ x0: Number(X(x1)) - 5, x1: Number(X(x2)) + 5, y0: yGround - 28, y1: yGround - 1 }))
+    : [];
+  const qBox = arrows.length ? fbBox(Math.max(4, Math.min(Number(X(xMin + 0.15 * side)), Number(X(-b / 2)) - 6 - fbWidth(`q = ${pl(model.q)} kN/m²`, F))), yGround - 26 - fbQLift(yGround - 26, F), `q = ${pl(model.q)} kN/m²`, F) : null;
+  // bis zur früheren Grundlinie über den Pfeilen: dort kein „t = …“ (Änderungsprüfung 21.12.2026: mit dem höheren Text passte es
+  // zwischen die Pfeile)
+  if (qBox) qBox.y1 = Math.max(qBox.y1, yGround - 32 + 0.22 * F);
+  const onArrows = (bx) => (arrows.some((a) => fbHit(bx, a)) ? 1 : 0) + (qBox && fbHit(bx, qBox) ? 20 : 0);
+  // Mass b unter der Sohle: Masslinie 18 darunter, die Zahl 7 unter ihr; liegt dort eine Linie, bis 64 tiefer, aber nur im Boden
+  const bText = bGiven ? `b = ${pl(b)} m` : 'b';
+  const bAt = (yy) => fbBox(Number(X(0)), yy + 7 + 0.8 * F, bText, F, 'middle');
+  const yb0 = Number(Y(t)) + 18;
+  let yb = yb0;
+  let bBest = Infinity;
+  for (let k = 0; k <= 32; k++) {
+    const yy = yb0 + 2 * k;
+    const bx = bAt(yy);
+    if (k > 0 && bx.y1 > yBottom - 2) break;
+    const cost = 30 * (wet ? fbCross(bx, [yg]) : 0) + 10 * fbCross(bx, layerLines.concat(yBottom)) + (lines.some((ly) => Math.abs(ly - yy) <= 4) ? 5 : 0) + 0.05 * k;
+    if (cost < bBest - 1e-9) {
+      bBest = cost;
+      yb = yy;
+    }
+  }
+  const bBase = yb + 7 + 0.8 * F;
+  const bBox = bAt(yb);
+  // t links des Fundaments an seiner Masslinie, in der Mitte oder so nah wie möglich daran
+  const tText = tGiven ? `t = ${pl(t)} m` : 't';
+  const xdT = Number(X(-b / 2)) - 18;
+  const yT = Number(Y(t));
+  const tMid = (yGround + yT) / 2 + 4;
+  const tAt = (ty) => fbBox(xdT - 8, ty, tText, F, 'end');
+  // Abstand von der Masslinie: Der Text beginnt höchstens 2 unter ihrem Ende und endet höchstens 2 über dem Gelände, sonst viel
+  // (Änderungsprüfung 21.12.2026: 17 … 19 px darunter); innerhalb davon wenig
+  const tCost = (ty) => {
+    const bx = tAt(ty);
+    return 30 * (wet ? fbCross(bx, [yg]) : 0) + 20 * fbCross(bx, [yGround]) + 10 * fbCross(bx, layerLines) + 50 * onArrows(bx) + (fbHit(bx, bBox) ? 1000 : 0)
+      + 8 * Math.max(0, bx.y0 - yT - 2) + 8 * Math.max(0, yGround - 2 - bx.y1) + 0.3 * Math.max(0, (bx.y0 + bx.y1) / 2 - yT) + 0.3 * Math.max(0, yGround + 2 - bx.y0) + 0.02 * Math.abs(ty - tMid);
+  };
+  const reach = (yT - yGround) / 2 + 2.5 * F; // bei kleinem t auch unter GWS-Kote und Wasserlinie
+  const tCands = t > 0 ? Array.from({ length: Math.floor(2 * reach) + 1 }, (_, i) => tMid - reach + i) : [null];
+  // Grundwasserspiegel (Tiefe unter OK Gelände): Kote über der Linie, sonst darunter
+  const gText = `${L('GWS', 'GWL')} ${Math.abs(gws) < 0.005 ? '±' : '−'}${pl(Math.abs(gws))} m`;
+  const gx = Number(X(xMin)) + 46;
+  // links neben „t = …“ zu eng: rechts, wie bei der Wand (Änderungsprüfung 21.12.2026)
+  const gxR = Number(X(xMax)) - 46;
+  const gAt = (ty, side0 = 'l') => (side0 === 'r' ? fbBox(gxR, ty, gText, F, 'end') : fbBox(gx, ty, gText, F));
+  let gSide = 'l';
+  let gty = null;
+  let tty = t > 0 ? tMid : null;
+  let best = Infinity;
+  for (const [g, down, side0] of wet ? [[yg - 4, 0, 'l'], [yg + 0.75 * F + 4, 1, 'l'], [yg - 4, 3, 'r'], [yg + 0.75 * F + 4, 4, 'r']] : [[null, 0, 'l']]) {
+    const gb = g === null ? null : gAt(g, side0);
+    const gCost = gb ? 20 * fbCross(gb, [yGround]) + 10 * fbCross(gb, layerLines.concat(yBottom)) + 50 * onArrows(gb) + (fbHit(gb, bBox) ? 1000 : 0) + down : 0;
+    for (const ty of tCands) {
+      // mit 3 Abstand (Änderungsprüfung 21.12.2026: „t = …“ klebte mit 1 px an der Kote)
+      const cost = gCost + (ty === null ? 0 : tCost(ty) + (gb && fbHit({ x0: gb.x0 - 3, x1: gb.x1 + 3, y0: gb.y0 - 3, y1: gb.y1 + 3 }, tAt(ty)) ? 1000 : 0));
+      if (cost < best - 1e-9) {
+        best = cost;
+        gty = g;
+        tty = ty;
+        gSide = side0;
+      }
+    }
+  }
+  const tBox = t > 0 ? tAt(tty) : null;
+  // auch die Masslinie b (Änderungsprüfung 21.12.2026: Schichtangabe auf ihrem Ende)
+  const inBoxes = [tBox, bBox, wet ? gAt(gty, gSide) : null, { x0: Number(X(-b / 2)) - 6, x1: Number(X(b / 2)) + 6, y0: yb - 7, y1: yb + 7 }, { x0: Number(X(-b / 2)) - 4, x1: Number(X(b / 2)) + 4, y0: Number(Y(t - hs)) - 25, y1: yT + 2 }].filter(Boolean); // auch Fundamentblock und Stütze
+  const height = Math.round(Math.max(top + (head + depth) * s + 30, bBase + 0.25 * F + 3));
   // Boden: Schichten ab OK Gelände, die letzte reicht bis unten
   out.push(`<rect class="gb-fig-rest" x="${X(xMin)}" y="${Y(0)}" width="${((xMax - xMin) * s).toFixed(1)}" height="${(depth * s).toFixed(1)}"/>`);
-  const act = activeLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
   let z = 0;
   act.forEach((layer, index) => {
     if (z >= depth) return;
     const z1 = index === act.length - 1 ? depth : Math.min(depth, z + layer.h);
     out.push(`<rect class="gb-fig-layer" x="${X(xMin)}" y="${Y(z)}" width="${((xMax - xMin) * s).toFixed(1)}" height="${((z1 - z) * s).toFixed(1)}" style="fill: var(--gb-layer-${layerColorIndex(model, layer.id)})"/>`);
-    if ((z1 - z) * s >= 17) {
+    if ((z1 - z) * s >= Fi + 5 && F <= FB_IN_MAX) {
+      // nicht von der Wasserlinie durchgestrichen und nicht auf der GWS-Kote, t oder b (fbBandY, Änderungsprüfung 20.12.2026)
       const info = `${layerNumber(model, layer.id)}: γ = ${pl(layer.gamma)} · φ = ${pl(layer.phi)}°${layer.c > 0 ? ` · c = ${pl(layer.c)}` : ''}`;
-      out.push(`<text class="gb-fig-in" x="${(Number(X(xMax)) - 10).toFixed(1)}" y="${(Number(Y((z + z1) / 2)) + 4).toFixed(1)}" text-anchor="end">${esc(info)}</text>`);
+      const xr = Number(X(xMax)) - 10;
+      let ty = fbBandY(Number(Y(z)), Number(Y(z1)), xr - fbWidth(info, Fi), xr, wet ? [yg] : [], inBoxes, Fi);
+      // rechts kein Platz (z. B. GWS-Kote rechts): links am Rand, nicht auf der Masslinie t (Änderungsprüfung 21.12.2026)
+      let xl = null;
+      if (ty === null) {
+        const x0 = Number(X(xMin)) + 10;
+        const tDim = t > 0 ? [{ x0: xdT - 7, x1: xdT + 7, y0: Number(Y(0)), y1: Number(Y(t)) }] : [];
+        ty = fbBandY(Number(Y(z)), Number(Y(z1)), x0, x0 + fbWidth(info, Fi), wet ? [yg] : [], inBoxes.concat(tDim), Fi);
+        if (ty !== null) xl = x0;
+      }
+      if (ty !== null) out.push(xl === null ? `<text class="gb-fig-in" x="${xr.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="end">${esc(info)}</text>` : `<text class="gb-fig-in" x="${xl.toFixed(1)}" y="${ty.toFixed(1)}">${esc(info)}</text>`);
     }
     z += layer.h;
   });
   out.push(`<path class="gb-fig-ground" d="M${X(xMin)} ${Y(0)}H${X(xMax)}"/>`);
-  // Grundwasserspiegel (Tiefe unter OK Gelände)
-  const gws = model.gws;
-  if (gws !== null && Number.isFinite(gws) && gws >= 0 && gws <= depth) {
-    const yg = Number(Y(gws));
-    out.push(`<path class="gb-fig-water" d="M${X(xMin)} ${yg.toFixed(1)}H${X(xMax)}"/><path class="gb-fig-water-mark" d="M${(Number(X(xMin)) + 28).toFixed(1)} ${(yg - 9).toFixed(1)}h12l-6 9z"/>`);
-    out.push(`<text class="gb-fig-blue" x="${(Number(X(xMin)) + 46).toFixed(1)}" y="${(yg - 4).toFixed(1)}">${esc(L('GWS', 'GWL'))} −${pl(gws)} m</text>`);
+  if (wet) {
+    out.push(`<path class="gb-fig-water" d="M${X(xMin)} ${yg.toFixed(1)}H${X(xMax)}"/><path class="gb-fig-water-mark" d="M${(gSide === 'r' ? gxR + 6 : Number(X(xMin)) + 28).toFixed(1)} ${(yg - 9).toFixed(1)}h12l-6 9z"/>`);
+    out.push(`<text class="gb-fig-blue" x="${(gSide === 'r' ? gxR : gx).toFixed(1)}" y="${gty.toFixed(1)}"${gSide === 'r' ? ' text-anchor="end"' : ''}>${esc(gText)}</text>`);
   }
   // Auflast q links und rechts des Fundaments
   if (Number.isFinite(model.q) && model.q > 0) {
@@ -2380,7 +2816,9 @@ export function fallbackFootingFigure(model, { style = null } = {}) {
         out.push(`<path class="gb-fig-load" d="M${x.toFixed(1)} ${yq.toFixed(1)}v18"/><path class="gb-fig-load-head" d="M${(x - 4).toFixed(1)} ${(yq + 16).toFixed(1)}h8l-4 8z"/>`);
       }
     }
-    out.push(`<text class="gb-fig-load-text" x="${X(xMin + 0.15 * side)}" y="${(yq - 6).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
+    // endet vor dem Fundament (Änderungsprüfung 21.12.2026: grosse Auflast am Handy reichte in den Block)
+    const qx = Math.max(4, Math.min(Number(X(xMin + 0.15 * side)), Number(X(-b / 2)) - 6 - fbWidth(`q = ${pl(model.q)} kN/m²`, F)));
+    out.push(`<text class="gb-fig-load-text" x="${qx.toFixed(1)}" y="${(yq - fbQLift(yq, F)).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
   }
   // Fundament: Block von der Sohle bis 8 px über das Gelände, darauf ein kurzer Stützenstummel
   const zTop = t - hs - 8 / s;
@@ -2392,25 +2830,37 @@ export function fallbackFootingFigure(model, { style = null } = {}) {
   const loadOk = [f0.VG, f0.VQ].every((v) => Number.isFinite(v) && v >= 0 && v <= 1e6);
   const Vk = loadOk ? f0.VG + f0.VQ : null;
   if (Vk === null || Vk > 0) {
-    const sub = (name, index) => `${name}<tspan dy="3" font-size="80%">${index}</tspan><tspan dy="-3">​</tspan>`;
+    // Index 92 % (Änderungsprüfung 21.12.2026: mit 80 % unter 11 px)
+    const sub = (name, index) => `${name}<tspan dy="3" font-size="92%">${index}</tspan><tspan dy="-3">​</tspan>`;
     const xv = Number(X(eb));
     const yv = Number(Y(eb <= col / 2 ? zCol : zTop)); // neben dem Stummel reicht der Pfeil bis auf den Block
     const yTail = Number(Y(zCol)) - 46;
     out.push(`<path class="gb-fig-load" d="M${xv.toFixed(1)} ${yTail.toFixed(1)}V${(yv - 8).toFixed(1)}"/><path class="gb-fig-load-head" d="M${(xv - 5).toFixed(1)} ${(yv - 10).toFixed(1)}h10l-5 10z"/>`);
     const value = Vk === null ? '' : ` = ${pl(Vk)} ${f0.shape === 'strip' ? 'kN/m' : 'kN'}`;
-    out.push(`<text class="gb-fig-load-text" x="${(xv + 8).toFixed(1)}" y="${(yTail + 16).toFixed(1)}">${sub('V', 'k')}${value}${eb > 0 ? ` (${sub('e', 'b')} = ${pl(eb)} m)` : ''}</text>`);
+    // ganz im Bild (Änderungsprüfung 21.12.2026: mit sehr langen Zahlen rechts abgeschnitten): sonst ohne „(e_b = …)“, sonst links
+    // des Pfeils, wenn dort „q = …“ nicht steht, sonst an den rechten Rand gerückt
+    // (nie auf den Pfeil: notfalls über seinem Ende)
+    const vw = fbTextW(`Vk${value}`, F);
+    const withMore = eb > 0 && F <= FB_IN_MAX && xv + 8 + fbTextW(`Vk${value} (eb = ${pl(eb)} m)`, F) <= width - 2;
+    let yvText = yTail + 16;
+    let vx = xv + 8;
+    let vAnchor = '';
+    if (xv + 8 + vw > width - 2) {
+      const lb = { x0: xv - 8 - vw, x1: xv - 8, y0: yvText - 0.75 * F, y1: yvText + 0.05 * F };
+      if (lb.x0 >= 4 && !(qBox && fbHit(lb, qBox))) [vx, vAnchor] = [xv - 8, ' text-anchor="end"'];
+      else [vx, yvText, vAnchor] = [Math.max(4 + vw / 2, Math.min(width - 4 - vw / 2, xv)), yTail - 6, ' text-anchor="middle"'];
+    }
+    out.push(`<text class="gb-fig-load-text" x="${vx.toFixed(1)}" y="${yvText.toFixed(1)}"${vAnchor}>${sub('V', 'k')}${value}${withMore ? `<tspan class="gb-fig-more"> (${sub('e', 'b')} = ${pl(eb)} m)</tspan>` : ''}</text>`);
   }
-  // Masse: b unter der Sohle, t links des Fundaments
-  const yb = Number(Y(t)) + 18;
+  // Masse: b unter der Sohle, t links des Fundaments (Lagen oben)
   out.push(`<path class="gb-fig-dim" d="M${X(-b / 2)} ${yb.toFixed(1)}H${X(b / 2)}M${X(-b / 2)} ${(yb - 5).toFixed(1)}v10M${X(b / 2)} ${(yb - 5).toFixed(1)}v10"/>`);
-  out.push(`<text x="${X(0)}" y="${(yb + 15).toFixed(1)}" text-anchor="middle">${bGiven ? `b = ${pl(b)} m` : 'b'}</text>`);
+  out.push(`<text x="${X(0)}" y="${bBase.toFixed(1)}" text-anchor="middle">${bText}</text>`);
   if (t > 0) {
-    const xd = Number(X(-b / 2)) - 18;
-    out.push(`<path class="gb-fig-dim" d="M${xd.toFixed(1)} ${Y(0)}V${Y(t)}M${(xd - 5).toFixed(1)} ${Y(0)}h10M${(xd - 5).toFixed(1)} ${Y(t)}h10"/>`);
-    out.push(`<text x="${(xd - 8).toFixed(1)}" y="${((Number(Y(0)) + Number(Y(t))) / 2 + 4).toFixed(1)}" text-anchor="end">${tGiven ? `t = ${pl(t)} m` : 't'}</text>`);
+    out.push(`<path class="gb-fig-dim" d="M${xdT.toFixed(1)} ${Y(0)}V${Y(t)}M${(xdT - 5).toFixed(1)} ${Y(0)}h10M${(xdT - 5).toFixed(1)} ${Y(t)}h10"/>`);
+    out.push(`<text x="${(xdT - 8).toFixed(1)}" y="${tty.toFixed(1)}" text-anchor="end">${tText}</text>`);
   }
   const styleClass = SKETCH_STYLES.includes(style) ? ` gb-fig-${style}` : '';
-  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${out.join('')}</svg>`;
+  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"${fbRoot(F)}>${out.join('')}</svg>`;
 }
 
 export function clampSplit(value) {
@@ -2448,6 +2898,7 @@ const state = {
   touched: [], // vom Nutzer selbst gesetzte Felder aus MODE_FIELDS (bleiben beim Moduswechsel stehen)
   modeInfo: null, // { applied, restored, from } vom letzten Moduswechsel (für den Hinweis)
   modeRestore: null, // { mode, applied } vom Wechsel in den aktuellen Modus (zum Zurücknehmen beim Verlassen)
+  fileNotes: null, // { key, items } aus fileNotesOf: was beim Öffnen ersetzt oder weggelassen wurde
   last: null, // { ep, sheet, wall, crashed }
 };
 
@@ -2511,7 +2962,8 @@ const otherTabText = () => L('In einem anderen Tab geändert. Dieser Tab behält
   'Changed in another tab. This tab keeps its state; the other one is under “Recent”.');
 
 function storeModel() {
-  const raw = snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched, modeRestore: state.modeRestore, tab: TAB_ID });
+  const fileNotes = fileNoteItems();
+  const raw = snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched, modeRestore: state.modeRestore, tab: TAB_ID, ...(fileNotes.length ? { fileNotes } : {}) });
   try {
     sessionStorage.setItem(STORAGE_KEY, raw);
   } catch {
@@ -2592,14 +3044,16 @@ function initialModel() {
       }
       const notes = linked.warnings.map((item) => message(item)).filter(Boolean);
       setTimeout(() => toast(linkOpenedText(remembered, notes), notes.length ? 9000 : 5000), 0);
-      return { model: linked.model, exampleId: '', touched: [...MODE_FIELDS], modeRestore: null };
+      return { model: linked.model, exampleId: '', touched: [...MODE_FIELDS], modeRestore: null, fileNotes: fileNotesOf(linked.model, linked.warnings) };
     } catch (error) {
       setTimeout(() => toast(openErrorText(error && error.message, 'link'), 5000), 0);
     }
   }
   if (stored && stored.model && typeof stored.model === 'object') {
+    const model = sanitizeModel(stored.model);
     return {
-      model: sanitizeModel(stored.model),
+      model,
+      fileNotes: fileNotesOf(model, stored.fileNotes),
       exampleId: typeof stored.exampleId === 'string' && exampleById(stored.exampleId) ? stored.exampleId : '',
       touched: cleanTouched(stored.touched),
       modeRestore: cleanModeRestore(stored.modeRestore),
@@ -2730,7 +3184,9 @@ let slopeGwsAnchor = NaN; // letzte gültige bzw. eingetippte GWS-Kote (applySlo
 const slopeHint = {
   H: (m) => (Number.isFinite(m.H) ? `· H = ${fixed(m.H, 2)} m` : ''),
   z: (z) => (Number.isFinite(z) ? L(`· ${fixed(z, 2)} m über dem Fuss`, `· ${fixed(z, 2)} m above the toe`) : ''),
-  gws: (m) => (Number.isFinite(m.gws) ? L(`· ${fixed(m.gws, 2)} m unter der Krone`, `· ${fixed(m.gws, 2)} m below the crest`) : ''),
+  gws: (m) => (Number.isFinite(m.gws) && m.gws < 0
+    ? L(`· ${fixed(-m.gws, 2)} m über der Krone`, `· ${fixed(-m.gws, 2)} m above the crest`)
+    : Number.isFinite(m.gws) ? L(`· ${fixed(m.gws, 2)} m unter der Krone`, `· ${fixed(m.gws, 2)} m below the crest`) : ''),
 };
 const LEVEL_UNIT = () => L('m ü. M.', 'm a.s.l.');
 // Feld einer Kote; data-unit m: „437.75 m“ gilt
@@ -2817,7 +3273,7 @@ function renderSlopeGeneral() {
   // Auswahl über Beschreibung und Feld hinweg: Ihr längster Text („Hangwasser parallel zum Gelände“) machte sonst die
   // Feldspalte so breit, dass die Beschreibungen vierzeilig wurden und die Karte am Handy quer rollte
   desc = L('Wasser im Hang', 'Water in the slope');
-  rows.push(slopeWideRow(esc(L('Wasser', 'Water')), selectInput('slope.water', desc, [['level', L('waagrechter GWS', 'horizontal GWL')], ['parallel', L('Hangwasser parallel zum Gelände', 'slope water parallel to the ground')]]), 'slope.water'));
+  rows.push(slopeWideRow(esc(L('Wasser', 'Water')), selectInput('slope.water', desc, [['level', L('waagrechter GWS', 'horizontal GWL')], ['parallel', L('Hangwasser parallel zum Gelände', 'seepage parallel to the ground')]]), 'slope.water'));
   if (sl.water === 'parallel') {
     desc = L('Flurabstand: Tiefe des Wasserspiegels unter dem Gelände (0 = bis OK Gelände)', 'Depth of the water table below the ground surface (0 = up to ground level)');
     rows.push(formRow('d', desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('kein Wasser', 'no water') }), { path: 'gws' }));
@@ -2834,7 +3290,7 @@ function renderSlopeGeneral() {
   if (sl.method === 'sia267') {
     // Mit Bemessungswerten zählt F_erf nicht: grau mit der festen Grenze statt des Felds (der eingegebene Wert bleibt
     // im Modell und gilt wieder, sobald Kap. 9 gewählt ist)
-    desc = L('Fest 1.00 nach SIA 267: Die Teilsicherheiten stecken in den Bemessungswerten von Boden und Auflast', 'Fixed at 1.00 to SIA 267: the partial factors are contained in the design values of soil and surcharge');
+    desc = L('Fest 1.00 nach SIA 267: Die Teilsicherheitsbeiwerte stecken in den Bemessungswerten von Boden und Auflast', 'Fixed at 1.00 to SIA 267: the partial factors are contained in the design values of soil and surcharge');
     rows.push(formRow(`F<sub>${esc(L('erf', 'req'))}</sub>`, desc, SLOPE_FIXED_FREQ, { path: 'slope.Freq' }));
   } else {
     desc = L('Erforderliche Sicherheit (Vorgabe der Norm bzw. des Projekts)', 'Required factor of safety (as set by the code or the project)');
@@ -2851,7 +3307,7 @@ export function slopeFreeRows(model) {
   const s = model && model.slope && typeof model.slope === 'object' ? model.slope : {};
   const on = s.freeSurface === true;
   const tip = L('Zusätzlich zum Gleitkreis nach Bishop frei geformte Gleitflächen suchen und nach Spencer rechnen (z. B. entlang einer weichen Schicht). Massgebend ist das kleinere F.',
-    'In addition to the slip circle by Bishop, search freely shaped slip surfaces and compute them by Spencer (e.g. along a soft layer). The smaller F governs.');
+    'In addition to the slip circle (Bishop), search freely shaped slip surfaces and compute them with Spencer’s method (e.g. along a soft layer). The smaller F governs.');
   const rows = [slopeWideRow('', `<label class="check" title="${esc(tip)}"><input type="checkbox" data-path="slope.freeSurface" data-kind="check"${on ? ' checked' : ''}> <span>${esc(L('Auch frei geformte Gleitflächen prüfen (Spencer)', 'Also check free slip surfaces (Spencer)'))}</span></label>`, 'slope.freeSurface')];
   if (on) {
     rows.push(slopeWideRow('', `<span class="gb-muted" id="slopeFreeHint">${esc(L(
@@ -2900,22 +3356,22 @@ export function slopeOwnRows(model) {
   const s = model && model.slope && typeof model.slope === 'object' ? model.slope : {};
   const oc = s.ownCircle && typeof s.ownCircle === 'object' ? s.ownCircle : null;
   const tip = L('Mittelpunkt und Radius eingeben und die Sicherheit dieses Kreises nach Bishop nachrechnen, z. B. zum Vergleich mit einem anderen Programm. Massgebend bleibt der gesuchte Kreis.',
-    'Enter centre and radius and recalculate the factor of safety of this circle by Bishop, e.g. to compare with another program. The searched circle remains governing.');
-  const rows = [slopeWideRow('', `<label class="check" title="${esc(tip)}"><input type="checkbox" data-path="slope.ownCircle" data-kind="owncircle"${oc ? ' checked' : ''}> <span>${esc(L('Eigenen Gleitkreis prüfen', 'Check own slip circle'))}</span></label>`, 'slope.ownCircle')];
+    'Enter centre and radius and recalculate the factor of safety of this circle with Bishop’s method, e.g. to compare with another program. The searched circle remains governing.');
+  const rows = [slopeWideRow('', `<label class="check" title="${esc(tip)}"><input type="checkbox" data-path="slope.ownCircle" data-kind="owncircle"${oc ? ' checked' : ''}> <span>${esc(L('Eigenen Gleitkreis prüfen', 'Check your own slip circle'))}</span></label>`, 'slope.ownCircle')];
   if (!oc) return rows;
   rows.push(slopeWideRow('', `<span class="gb-muted" id="slopeOwnHint">${esc(ownCircleHint(model))}</span>`));
-  let desc = L('Eigener Kreis: Mittelpunkt, waagrecht ab der Böschungskante', 'Own circle: centre, horizontally from the top edge');
+  let desc = L('Eigener Kreis: Mittelpunkt, waagrecht ab der Böschungskante', 'Your own circle: centre, horizontally from the top edge');
   rows.push(formRow('x<sub>M</sub>', desc, numInput('slope.ownCircle.x', 'm', desc, { signed: true, model }), { path: 'slope.ownCircle.x' }));
-  desc = L('Eigener Kreis: Mittelpunkt, Höhe über dem Fuss', 'Own circle: centre, height above the toe');
+  desc = L('Eigener Kreis: Mittelpunkt, Höhe über dem Fuss', 'Your own circle: centre, height above the toe');
   rows.push(formRow('y<sub>M</sub>', desc, numInput('slope.ownCircle.y', 'm', desc, { signed: true, model }), { path: 'slope.ownCircle.y' }));
-  desc = L('Eigener Kreis: Radius', 'Own circle: radius');
+  desc = L('Eigener Kreis: Radius', 'Your own circle: radius');
   rows.push(formRow('R', desc, numInput('slope.ownCircle.R', 'm', desc, { model }), { path: 'slope.ownCircle.R' }));
   return rows;
 }
 
 // Wahl des Nachweises der Böschung (model.slope.method)
 export const slopeMethodOptions = () => [
-  ['char', L('Kap. 9 – charakteristisch, F ≥ F_erf', 'Ch. 9 – characteristic, F ≥ F_req')],
+  ['char', L('Kap. 9 – charakteristisch, F ≥ erf. F', 'Ch. 9 – characteristic, F ≥ req. F')],
   ['sia267', L('SIA 267 – Bemessungswerte, F ≥ 1.0', 'SIA 267 – design values, F ≥ 1.0')],
 ];
 // F_erf im Weg SIA 267: grau wie T der Stützmauer (kein Feld, schreibt nichts ins Modell), zeigt die feste Grenze
@@ -3030,13 +3486,13 @@ function renderFootingGeneral() {
   desc = L('Geländeneigung neben dem Fundament', 'Ground slope next to the footing');
   rows.push(formRow('β', desc, numInput('footing.beta', '°', desc, { kind: 'numzero', placeholder: '0' }), { path: 'footing.beta' }));
   desc = L('Auflast auf dem Gelände neben dem Fundament', 'Surcharge on the ground next to the footing');
-  rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
+  rows.push(formRow('q', `${desc} · ${L('hält: nur ständige Lasten', 'it holds: permanent loads only')}`, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
   desc = L('Grundwasserspiegel: Tiefe unter Oberkante Gelände', 'Groundwater level: depth below ground level');
   rows.push(formRow(esc(L('GWS', 'GWL')), desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('keines', 'none') }), { path: 'gws' }));
   desc = L('Setzung: Einflusstiefe unter der Sohle', 'Settlement: influence depth below the base');
   rows.push(formRow('z<sub>s</sub>', `${desc} · ${L('leer = keine Setzung', 'empty = no settlement')}`, numInput('footing.zs', 'm', desc, { kind: 'numnull', placeholder: L('keine', 'none') }), { path: 'footing.zs' }));
-  rows.push(slopeWideRow('', checkInput('footing.netPressure', L('Aushubentlastung: Setzung aus p − Σγ′·h', 'Excavation relief: settlement from p − Σγ′·h'),
-    L('Für die Setzung zählt nur der Sohldruck über der ausgehobenen Überlagerung (p₀ = p − Σγ′·h bis zur Sohle).', 'Only the bearing pressure above the excavated overburden counts for the settlement (p₀ = p − Σγ′·h down to the base).')), 'footing.netPressure'));
+  rows.push(slopeWideRow('', checkInput('footing.netPressure', L('Aushubentlastung: Setzung aus p − Σγ′·h', 'Excavation unloading: settlement from p − Σγ′·h'),
+    L('Für die Setzung zählt nur der Sohldruck über der ausgehobenen Überlagerung (p₀ = p − Σγ′·h bis zur Sohle).', 'Only the base pressure above the excavated overburden counts for the settlement (p₀ = p − Σγ′·h down to the base).')), 'footing.netPressure'));
   $('generalTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
   const table = $('footingFactorTable');
   if (table) table.innerHTML = `<tbody>${footingFactorRows().map(([key, sym, text]) => formRow(sym, text, numInput(`footing.${key}`, '', text), { path: `footing.${key}` })).join('')}</tbody>`;
@@ -3050,7 +3506,7 @@ function syncFootingFactorSummary() {
   if (!summary || state.model.mode !== 'footing') return;
   const f = state.model.footing;
   const shown = footingFactorRows().map(([key, sym]) => `${sym} ${esc(pl(f[key]))}`).join(' · ');
-  setHtml(summary, `${esc(L('Teilsicherheitsbeiwerte', 'Partial safety factors'))} (${shown})`);
+  setHtml(summary, `${esc(L('Teilsicherheitsbeiwerte', 'Partial factors'))} (${shown})`);
 }
 
 function renderGeneral() {
@@ -3079,7 +3535,9 @@ function renderGeneral() {
     return;
   }
   const rows = [];
-  let desc = L('Wandhöhe: Tiefe der Sohle unter Oberkante Gelände', 'Wall height: depth of excavation level below ground level');
+  let desc = m.mode === 'wall'
+    ? L('Geländesprung: OK Gelände hinter der Mauer bis OK Gelände davor', 'Retained height: ground level behind the wall down to ground level in front')
+    : L('Wandhöhe: Tiefe der Sohle unter Oberkante Gelände', 'Wall height: depth of excavation level below ground level');
   rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
   desc = L('Auflast auf dem Gelände der Erdseite', 'Surcharge on the ground of the retained side');
   if (m.mode === 'wall') {
@@ -3088,8 +3546,8 @@ function renderGeneral() {
     rows.push(formRow('q', `${desc} · ${L('Kategorie: G und G,E (ständig) wirken auch als haltendes Gewicht', 'category: G and G,E (permanent) also act as stabilising weight')}`,
       `<div class="gb-pair">${numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' })}${cat}</div>`, { path: 'q' }));
   } else if (m.mode === 'sheetPile') {
-    const hint = L('Kap. 8: Die Beiwerte gelten für q = 10 kN/m² (dann H′ = H); sonst rechnet die App mit H′ = H − 0.5 + q/γ',
-      'chapter 8: the coefficients apply to q = 10 kN/m² (then H′ = H); otherwise the app uses H′ = H − 0.5 + q/γ');
+    const hint = L('Kap. 8: Die Beiwerte gelten für q = 10 kN/m² (dann H′ = H); sonst rechnet die App mit H′ = H − 0.5 m + q/γ',
+      'chapter 8: the coefficients apply to q = 10 kN/m² (then H′ = H); otherwise the app uses H′ = H − 0.5 m + q/γ');
     rows.push(formRow('q', `${desc} · ${hint}`, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
   } else {
     rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
@@ -3223,23 +3681,23 @@ function renderSheetInputs() {
   const rows = [formRow('', L('Statisches System', 'Structural system'), checkInput('sheetPile.anchored', L('verankert', 'anchored'), desc), { path: 'sheetPile.anchored' })];
   desc = L('Kopfüberstand über Oberkante Gelände', 'Projection of the wall head above ground level');
   rows.push(formRow('u', desc, numInput('sheetPile.u', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'sheetPile.u' }));
-  desc = L('Partialfaktor', 'Partial factor');
+  desc = L('Teilsicherheitsbeiwert', 'Partial factor');
   rows.push(formRow('γ<sub>G</sub>', desc, selectInput('sheetPile.gammaG', desc, [['1', '1.00'], ['1.35', '1.35']], { kind: 'selnum' }), { path: 'sheetPile.gammaG' }));
   $('sheetTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
 
   coefTableSig = '';
   renderCoefTable();
 
-  desc = L('Bodenart für die Mindestsicherheit', 'Soil type for the minimum safety factor');
+  desc = L('Bodenart für die Mindestsicherheit', 'Soil type for the minimum factor of safety');
   const hyd = [formRow(`F<sub>min</sub>`, desc, selectInput('sheetPile.soil', desc, [['fine', L('feinkörnig (1.78)', 'fine-grained (1.78)')], ['coarse', L('grobkörnig (1.56)', 'coarse-grained (1.56)')], ['custom', L('eigener Wert', 'own value')]]), { path: 'sheetPile.soil' })];
   if (m.sheetPile.soil === 'custom') {
-    desc = L('Eigene Mindestsicherheit', 'Own minimum safety factor');
-    hyd.push(formRow('', desc, numInput('sheetPile.Fmin', '', desc, { kind: 'numnull', placeholder: 'F_min' }), { path: 'sheetPile.Fmin' }));
+    desc = L('Eigene Mindestsicherheit', 'Own minimum factor of safety');
+    hyd.push(formRow('', desc, numInput('sheetPile.Fmin', '', desc, { kind: 'numnull', placeholder: L('z. B. 1.5', 'e.g. 1.5') }), { path: 'sheetPile.Fmin' }));
   }
   $('hydTable').innerHTML = `<tbody>${hyd.join('')}</tbody>`;
 
   $('sigmaTable').innerHTML = `<tbody>${STEELS.map((steel) => {
-    const text = L(`Zulässige Spannung ${steel}`, `Permissible stress ${steel}`);
+    const text = L(`Zulässige Spannung ${steel}`, `Allowable stress ${steel}`);
     return formRow(steel, text, numInput(`sheetPile.sigma.${steel}`, 'N/mm²', text), { path: `sheetPile.sigma.${steel}` });
   }).join('')}</tbody>`;
   renderCoefNotice();
@@ -3429,7 +3887,7 @@ function renderWallInputs() {
     + '</tbody>').join('');
   drawWallEditor();
   const rows = [];
-  let desc = L('Kippachse (Punkte auf der Sohle)', 'Axis of overturning (dots on the base)');
+  let desc = L('Kippachse (Punkte auf der Sohle)', 'Overturning axis (dots on the base)');
   rows.push(formRow('', desc, selectInput('wall.axis', desc, ['toeL', 'wallL', 'wallR', 'heelR'].map((key) => [key, wallAxisName(key)])),
     { path: 'wall.axis', tip: `${wallAxisName('heelR')}: ${wallAxisNote()}` }));
   // Ebene des Erddrucks (retaining-wall.js wallPressurePlane). Kein Haken „Geländekeil“ mehr: Mit der Ebene durch das
@@ -3446,11 +3904,11 @@ function renderWallInputs() {
   }));
   rows.push(formRow('', L('Gleiten', 'Sliding'), checkInput('wall.slidingCohesion', L('Kohäsion in der Sohle beim Gleiten ansetzen', 'Use cohesion in the base for sliding'),
     L('An: Gleitwiderstand R_d mit dem Anteil c/γ_c·b – nur auf der gedrückten Breite (klafft die Fuge, b_c = 3·(b/2 − e)). Aus: Widerstand nur aus der Reibung.', 'On: sliding resistance R_d with the share c/γ_c·b – only on the compressed width (if the joint gapes, b_c = 3·(b/2 − e)). Off: resistance from friction only.')), { path: 'wall.slidingCohesion' }));
-  desc = L('Setzung: Einflusstiefe (leer = keine Setzung)', 'Settlement: depth of influence (empty = no settlement)');
-  rows.push(formRow(`t<sub>s</sub>`, desc, numInput('wall.influenceDepth', 'm', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.influenceDepth' }));
+  desc = L('Setzung: Einflusstiefe (leer = keine Setzung)', 'Settlement: influence depth (empty = no settlement)');
+  rows.push(formRow(`t<sub>s</sub>`, L('Setzung: Einflusstiefe, leer = keine', 'Settlement: influence depth, empty = none'), numInput('wall.influenceDepth', 'm', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.influenceDepth' }));
   desc = L('Setzung: Setzungsbeiwert aus deiner Unterlage, dimensionslos (Tabellenwerte in ‰ durch 1000 teilen: 500 ‰ = 0.5)',
     'Settlement: settlement coefficient from your course notes, dimensionless (divide table values in ‰ by 1000: 500 ‰ = 0.5)');
-  rows.push(formRow('J<sub>s</sub>', desc, numInput('wall.Js', '–', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.Js' }));
+  rows.push(formRow('J<sub>s</sub>', L('Setzungsbeiwert (500 ‰ = 0.5)', 'Settlement coefficient (500 ‰ = 0.5)'), numInput('wall.Js', '', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.Js', tip: desc }));
   $('wallOptionTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
   const factors = [
     ['gammaStab', `γ<sub>${esc(L('stabil', 'stab'))}</sub>`, L('Haltende Einwirkungen', 'Stabilising actions')],
@@ -3669,7 +4127,13 @@ function renderResultHead() {
   const title = (model.title || '').trim();
   const sub = [modeName(model.mode), example ? L('Beispiel', 'Example') : '', countsText(model)].filter(Boolean).join(' · ');
   let st = statusOf(model, state.last, available());
-  if (isCovered() && (st.level === 'ok' || st.level === 'warn')) st = { level: 'hint', html: esc(L('Ergebnis verdeckt, solange „Eigene Lösung prüfen“ offen ist.', 'Result hidden while “Check your own solution” is open.')) };
+  // auch „nicht erfüllt“ verrät das Ergebnis (F = 1.40 < F_erf): verdeckt, sobald gerechnet ist; Eingabefehler bleiben
+  // (ohne Ergebnis gibt es nichts zu verdecken, z. B. Wandbreite oben grösser als unten)
+  const checking = isCovered() && !(state.last && state.last.blocked) && st.level !== 'hint';
+  const covered = checking && hasResult(model, state.last);
+  if (covered) st = { level: 'hint', html: esc(L('Ergebnis verdeckt, solange „Eigene Lösung prüfen“ offen ist.', 'Result hidden while “Check your own solution” is open.')) };
+  const fileNotes = covered ? [] : fileNotesNow();
+  if (fileNotes.length && st.level === 'ok') st = { ...st, level: 'warn' };
   const mark = st.level === 'ok' ? '✓ ' : st.level === 'warn' ? '! ' : st.level === 'hint' ? '→ ' : '✕ ';
   setHtml($('taskTitle'), `<strong title="${esc(title)}">${esc(title || L('Eigene Aufgabe', 'Your task'))}</strong><span>${esc(sub)}</span>`
     + `<span class="gb-status is-${st.level}">${mark}${st.html}</span>`);
@@ -3677,9 +4141,13 @@ function renderResultHead() {
   announceResult(`${lead}${plainText(st.html)}`);
   const exampleValue = example ? example.id : '';
   if ($('exampleSelect').value !== exampleValue) $('exampleSelect').value = exampleValue;
-  const { errors, warnings } = resultMessages(state.last, { decimals: model.view.decimals });
+  const { errors, warnings, hints = [] } = covered ? { errors: [], warnings: [] } : resultMessages(state.last, { decimals: model.view.decimals });
+  if (checking) warnings.length = 0; // Hinweise könnten den Erddruck verraten
   setHtml($('summary'), errors.map((text) => `<div class="sol-error">${escSub(text)}</div>`).join(''));
-  setHtml($('messages'), warnings.length ? `<ul class="messages">${warnings.map((text) => `<li class="warn">${escSub(text)}</li>`).join('')}</ul>` : '');
+  warnings.unshift(...fileNotes);
+  // reine Methodenhinweise der Böschung (hints) grau ohne Kasten nach den gelben Warnungen (Vorschlag 2, 21.12.2026)
+  const shown = [...warnings.filter((text) => !hints.includes(text)), ...warnings.filter((text) => hints.includes(text))];
+  setHtml($('messages'), shown.length ? `<ul class="messages">${shown.map((text) => `<li class="${hints.includes(text) ? 'hint' : 'warn'}">${escSub(text)}</li>`).join('')}</ul>` : '');
 }
 
 // „Bild speichern“: immer in der festen Breite von shared/export-image.js (EXPORT_WIDTH, 860 wie in allen Apps), auch
@@ -3692,7 +4160,18 @@ function figureWidth() {
   if (exportWidth) return exportWidth;
   const box = $('figure');
   // vergrössert: Breite des Rahmens samt Rollbalken – der Rollbalken soll keine schmalere Skizze auslösen
-  return Math.max(280, Math.round((box.classList.contains('gb-zoomed') ? box.offsetWidth : box.clientWidth) || 700));
+  // vorher immer mindestens 280: bei 320 px Fensterbreite wurde die Schrift auf 10.4 px verkleinert. Die Böschung mit
+  // Bermen braucht die 280 px weiterhin, sonst überdecken sich ihre Masse
+  return Math.max(state.model.mode === 'slope' ? 280 : 264, Math.round((box.classList.contains('gb-zoomed') ? box.offsetWidth : box.clientWidth) || 700));
+}
+
+// Breite, in der die Skizze erscheint, ohne die Mindestbreite von figureWidth: Schrift der vorläufigen Skizzen (fbFont;
+// Änderungsprüfung 21.12.2026: mit 280 statt rund 160 px bei 150 % Zoom am Handy zu klein)
+function shownWidth() {
+  if (printing) return PRINT_WIDTH;
+  if (exportWidth) return exportWidth;
+  const box = $('figure');
+  return Math.round((box.classList.contains('gb-zoomed') ? box.offsetWidth : box.clientWidth) || 700);
 }
 
 // Zeichenstil der Skizze (view.style von drawFigure) aus dem Menü „Stil“: gilt für Bildschirm, Druck und Bild-Export
@@ -3765,12 +4244,14 @@ function figureFit() {
 
 let shownFigureWidth = 0;
 let shownFigureFree = 0;
+let shownRawWidth = 0;
 function drawFigure() {
   const box = $('figure');
   // vergrösserte Skizze: Mitte des Ausschnitts merken, sie bleibt nach dem Neuzeichnen stehen
   if (box.classList.contains('gb-zoomed')) rememberZoomCenter();
   const fit = figureFit();
   shownFigureWidth = fit.width;
+  shownRawWidth = printing || exportWidth ? 0 : shownWidth();
   shownFigureFree = printing || exportWidth ? 0 : figureFree();
   let room = fit.room;
   let svg = drawFigureSvg(fit.draw, room);
@@ -3786,19 +4267,33 @@ function drawFigure() {
     room = Math.max(floor, Math.floor(Math.min(room, cap) - (height - fit.room)));
     svg = drawFigureSvg(fit.draw, room);
   }
+  // trotzdem höher als das Feld (css/grundbauer.css: max(62vh, 420px, freier Platz)): Der Browser verkleinerte das ganze
+  // Bild und damit die Schrift unter 11 px. Darum mit kleinerem Massstab neu zeichnen (view.heightLimit), die Schrift bleibt
+  let tall = 0; // etwas höher als das Feld: Masse, Koten und Sohldruck brauchen festen Platz
+  if (!printing && !exportWidth && svg && !/gb-stacked/.test(svg.slice(0, 400))) {
+    const heightOf = (text) => Number((text.match(/^<svg[^>]*?\sheight="([\d.]+)"/) || [])[1]) || 0;
+    const limit = Math.floor(Math.max(window.innerHeight * 0.62, 420, fit.room * fit.k) / fit.k);
+    let cap = limit;
+    for (let i = 0; i < 4 && heightOf(svg) > limit + 1; i++) {
+      if (i) cap -= heightOf(svg) - limit;
+      svg = drawFigureSvg(fit.draw, room, cap);
+    }
+    // passt es auch so nicht ganz, darf das Feld bis 15 % höher werden, statt das Bild zu verkleinern
+    if (heightOf(svg) > limit) tall = Math.ceil(Math.min(heightOf(svg), limit * 1.15) * fit.k);
+  }
   // das Bild darf so hoch werden wie der freie Platz (sonst gälte nur max(62vh, 420px))
-  if (fit.room > 0) box.style.setProperty('--gb-figure-room', `${Math.floor(fit.room * fit.k)}px`);
+  if (fit.room > 0 || tall) box.style.setProperty('--gb-figure-room', `${Math.max(Math.floor(fit.room * fit.k), tall)}px`);
   else box.style.removeProperty('--gb-figure-room');
   showFigureSvg(svg);
 }
 
 // SVG der Skizze für die aktuelle Aufgabe ('' = keine, dann die vorläufige Skizze)
-function drawFigureSvg(width, room) {
+function drawFigureSvg(width, room, heightLimit) {
   const model = state.model;
   const last = state.last || {};
   let svg = '';
   // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
-  const view = { width, height: room || undefined, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
+  const view = { width, height: room || undefined, heightLimit, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
   if (model.mode === 'slope') {
     if (mods.slopeFigure && !last.blocked) {
       try {
@@ -3835,8 +4330,9 @@ function showFigureSvg(drawnSvg) {
   const box = $('figure');
   let svg = drawnSvg;
   const fallback = !svg;
-  if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null, style: figureStyle(model) });
+  if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null, style: figureStyle(model), width: shownWidth() });
   setHtml(box, svg);
+  if (printing) expandHatches(box.querySelector('svg')); // im PDF echte Linien statt Pixelbild
   // mit Knöpfen in der Legende ist die Skizze eine Gruppe (Kinder von role="img" sind für Bildschirmleser nur Bild)
   box.setAttribute('role', box.querySelector('[data-sl-toggle]') ? 'group' : 'img');
   $('figureNote').textContent = !fallback ? '' : last.blocked
@@ -3844,7 +4340,7 @@ function showFigureSvg(drawnSvg) {
     : model.mode === 'slope'
       ? L('Vorläufige Skizze: Böschung, Schichten, Wasser und Auflast. Gleitfläche und Masse folgen.', 'Preliminary sketch: slope, layers, water and surcharge. Slip surface and dimensions will follow.')
       : model.mode === 'footing'
-        ? L('Vorläufige Skizze: Fundament, Schichten, Wasser und Auflast. Sohldruck und Bruchkörper folgen, sobald das Fundament berechnet ist.', 'Preliminary sketch: footing, layers, water and surcharge. Bearing pressure and failure mechanism follow as soon as the footing is calculated.')
+        ? L('Vorläufige Skizze: Fundament, Schichten, Wasser und Auflast. Sohldruck und Bruchkörper folgen, sobald das Fundament berechnet ist.', 'Preliminary sketch: footing, layers, water and surcharge. Base pressure and failure mechanism follow as soon as the footing is calculated.')
         : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
   layoutFigureZoom();
 }
@@ -4160,8 +4656,8 @@ function scheduleSolution() {
 // Was die Stufe zeigt, als graue Zeile unter dem Umschalter (am Handy gibt es den Tooltip der Knöpfe nicht)
 const SOL_MODE_HINTS = {
   overview: ['Je Schritt Titel und Ergebnis – antippen für die Rechnung.', 'Title and result per step – tap for the calculation.'],
-  exam: ['Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt.', 'Everything open, without explanations: only what you write down in the exam.'],
-  explain: ['Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt.', 'Everything open, with notes and “Why?” for each step.'],
+  exam: ['Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt.', 'Everything expanded, no explanations: just what you would write down in an exam.'],
+  explain: ['Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt.', 'Everything expanded, with notes and a “Why?” for every step.'],
 };
 function renderSolutionHint() {
   const hint = $('solModeHint');
@@ -4296,9 +4792,19 @@ function showSolutionHtml(box, html, mode, finish) {
 
 const ISSUE_LISTS = { general: 'generalIssues', passive: 'passiveIssues', layer: 'layerIssues', sheet: 'sheetIssues', wall: 'wallIssues' };
 
+// Steht in einem Feld ein brauchbarer Wert? 1 : n und die waagrechte Länge müssen grösser als 0 sein
+export function fieldReadable(text, kind = 'num') {
+  const isRatio = /^ratio/.test(kind);
+  const isLength = /^partlen/.test(kind);
+  const n = isLength ? readNumber(text, 'm').value : parseNumber(text);
+  return n !== null && Number.isFinite(n) && (!(isRatio || isLength) || n > 0);
+}
+
 function fieldElement(field, id) {
   if (String(field).startsWith('layer.')) return document.querySelector(`.inputs [data-path="${field}"][data-id="${id}"]`);
-  return document.querySelector(`.inputs [data-path="${field}"]`);
+  // mehrere Felder für denselben Wert (β, 1 : n und die waagrechte Länge): das, in dem etwas Ungültiges steht
+  const same = [...document.querySelectorAll(`.inputs [data-path="${field}"]`)];
+  return same.find((el) => el.type === 'text' && el.value.trim() !== '' && !fieldReadable(el.value, el.dataset.kind)) || same[0] || null;
 }
 
 // Kennung der Meldung in der Liste der Karte (für aria-describedby am Feld)
@@ -4464,7 +4970,7 @@ function handleAction(action, button) {
     flash(document.querySelector(`.inputs tr[data-layer="${id}"]`));
   } else if (action === 'wall-suggest') {
     if (!Number.isFinite(model.H) || model.H <= 0) {
-      toast(L('Zuerst die Wandhöhe H eingeben.', 'Enter the wall height H first.'));
+      toast(L('Zuerst den Geländesprung H eingeben.', 'Enter the retained height H first.'));
       return;
     }
     Object.assign(model.wall, wallSuggestion(model.H));
@@ -4508,7 +5014,7 @@ function footingSuggestion() {
   if (!mods.footing || state.model.mode !== 'footing') return null;
   const ft = state.last && state.last.footing;
   const outside = ft && Array.isArray(ft.errors) && ft.errors.some((e) => e && e.code === 'ftResultantOutside');
-  const failing = ft && ((ft.verdict && (!ft.verdict.ok || (ft.pressure && !ft.pressure.halfOk))) || outside);
+  const failing = ft && ((ft.verdict && (!ft.verdict.ok || footingFaults(ft).length > 0)) || outside);
   if (!failing) return null;
   const key = contentKey(state.model);
   if (!footingSuggestCache || footingSuggestCache.key !== key) footingSuggestCache = { key, value: suggestFooting(clone(state.model), mods.footing.computeFooting) };
@@ -4554,20 +5060,24 @@ function wallSuggestionNow() {
 function footingDepthSuggestion() {
   if (!mods.footing || state.model.mode !== 'footing') return null;
   const ft = state.last && state.last.footing;
-  if (!ft || !ft.verdict || (ft.verdict.ok && (!ft.pressure || ft.pressure.halfOk))) return null;
+  if (!ft || !ft.verdict || (ft.verdict.ok && !footingFaults(ft).length)) return null;
   return cachedSuggestion('footingDepth', () => suggestFootingDepth(clone(state.model), mods.footing.computeFooting));
+}
+
+// E_ph / E_ah eines Modells für die Vorschläge, oder null. Fehlt einer Schicht der Beiwert (ep.errors, z. B. β > φ), ist E_ah
+// zu klein und das Verhältnis zu gut: kein Vorschlag (Änderungsprüfung 20.12.2026)
+export function embedmentRatio(result) {
+  const ep = result && result.ep;
+  if (!ep || result.blocked || !ep.ratio || (Array.isArray(ep.errors) && ep.errors.length)) return null;
+  const { ok, value, required } = ep.ratio;
+  return { ok, value, required, withWater: Boolean(ep.polygon && ep.polygon.active && ep.polygon.active.withWater) };
 }
 
 function embedmentSuggestion() {
   if (state.model.mode !== 'earth' || !mods.earth) return null;
-  const ep = state.last && state.last.ep;
-  if (!ep || !ep.ratio || ep.ratio.ok) return null;
-  return cachedSuggestion('embedment', () => suggestEmbedment(clone(state.model), (model) => {
-    const r = compute(model, mods);
-    const ratio = r.ep && r.ep.ratio;
-    const withWater = Boolean(r.ep.polygon && r.ep.polygon.active && r.ep.polygon.active.withWater);
-    return r.blocked || !ratio ? null : { ok: ratio.ok, value: ratio.value, required: ratio.required, withWater };
-  }));
+  const now = embedmentRatio(state.last);
+  if (!now || now.ok) return null;
+  return cachedSuggestion('embedment', () => suggestEmbedment(clone(state.model), (model) => embedmentRatio(compute(model, mods))));
 }
 
 // Böschung: die Suche startet von selbst, sobald die Eingabe kurz ruht (beim Tippen nicht bei jeder Taste)
@@ -4746,7 +5256,7 @@ const DEPTH_REASON = { convergence: 'spDepthConvergence', validation: 'spDepthVa
 // Tiefe auf dem Knopf „Einbindetiefe übernehmen“: wechselt mit T_gov der Grundwasserfall, die stimmige Tiefe aus der
 // Tabelle (sheet-pile.js Tadopt), sonst T_gov auf cm aufgerundet
 export function sheetDepthOffer(sheet) {
-  if (!sheet) return NaN;
+  if (!sheet || sheet.depthBlocked) return NaN;
   if (Number.isFinite(sheet.Tadopt)) return sheet.Tadopt;
   return Number.isFinite(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
 }
@@ -4851,7 +5361,7 @@ function renderRecent() {
 
 // Liefert true, wenn die bisherige Aufgabe unter „Zuletzt“ gemerkt wurde
 // keepSteps: offene Schritte des Lösungswegs behalten (Link in derselben Seite mit derselben Aufgabe)
-function loadModel(model, { exampleId = '', remember = true, text = '', textMs = 4000, touched = [], reveal = false, keepSteps = false } = {}) {
+function loadModel(model, { exampleId = '', remember = true, text = '', textMs = 4000, touched = [], reveal = false, keepSteps = false, warnings = [] } = {}) {
   let remembered = false;
   if (remember) {
     clearSelfCheck();
@@ -4862,6 +5372,7 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
   resetImport();
   importDepth = null;
   state.model = model;
+  state.fileNotes = fileNotesOf(model, warnings);
   state.exampleId = exampleId;
   state.touched = cleanTouched(touched);
   state.modeInfo = null;
@@ -4880,6 +5391,16 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
 }
 
 // ---------- Foto-Import (Dialog: shared/photo-import.js, Übertragung: js/photo-task.js)
+
+// Was beim Öffnen einer Datei oder eines Links ersetzt oder weggelassen wurde, steht unter der Skizze, solange die
+// Aufgabe unverändert ist (Prüfrunde 19.12.2026: Nach 9 s war der Hinweis weg, und „✓“ galt einer Rechnung ohne GWS).
+// Dezimalstellen und Druckanzeige (view) ändern die Aufgabe nicht; storeModel legt die Hinweise für das Neuladen ab
+export function fileNotesOf(model, warnings) {
+  const items = list(warnings).filter((item) => item && typeof item === 'object' && typeof item.code === 'string');
+  return items.length ? { key: taskKey(model), items } : null;
+}
+const fileNoteItems = () => (state.fileNotes && state.model && state.fileNotes.key === taskKey(state.model) ? state.fileNotes.items : []);
+const fileNotesNow = () => fileNoteItems().map((item) => message(item)).filter(Boolean);
 
 // Länge des Verlaufs direkt nach dem Import: ↶ dahinter zurück blendet Hinweis und Originalfoto aus (stepHistory)
 let importDepth = null;
@@ -4929,7 +5450,7 @@ function openLink(payload) {
   const notes = linked.warnings.map((item) => message(item)).filter(Boolean);
   // Link in der offenen Seite (hashchange): Wer Stil oder Eingabe über einen neuen Link ändert, behält seine offenen
   // Schritte, solange die Aufgabe (Erddruck, Spundwand …) dieselbe bleibt
-  const remembered = loadModel(linked.model, { touched: MODE_FIELDS, keepSteps: true });
+  const remembered = loadModel(linked.model, { touched: MODE_FIELDS, keepSteps: true, warnings: linked.warnings });
   toast(linkOpenedText(remembered, notes), notes.length ? 9000 : 5000);
 }
 
@@ -4998,7 +5519,7 @@ function openFile(file) {
     if (!model.title) model.title = file.name.replace(/\.json$/i, '').slice(0, LIMITS.title);
     const notes = read.warnings.map((item) => message(item)).filter(Boolean);
     const base = L('Aufgabe geöffnet.', 'Task opened.');
-    loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' '), textMs: notes.length ? 9000 : 4000 });
+    loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' '), textMs: notes.length ? 9000 : 4000, warnings: read.warnings });
   };
   reader.readAsText(file);
 }
@@ -5112,7 +5633,7 @@ function updateStickyTop() {
 function checkFigureWidth() {
   if (!state.last || printing || exportWidth) return;
   if (!mods.figure) return;
-  if (Math.abs(figureWidth() - shownFigureWidth) > 1 || Math.abs(figureFree() - shownFigureFree) > 8) drawFigure();
+  if (Math.abs(figureWidth() - shownFigureWidth) > 1 || Math.abs(figureFree() - shownFigureFree) > 8 || Math.abs(shownWidth() - shownRawWidth) > 1) drawFigure();
 }
 
 function wideChanged() {
@@ -5250,6 +5771,7 @@ function init() {
   state.exampleId = initial.exampleId;
   state.touched = initial.touched;
   state.modeRestore = initial.modeRestore;
+  state.fileNotes = initial.fileNotes || null;
   localizeExampleTitle();
   syncWallLinks(true);
 

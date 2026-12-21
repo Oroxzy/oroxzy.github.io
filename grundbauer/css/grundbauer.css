@@ -31,8 +31,9 @@
 @container app (max-width: 980px) {
   /* H1: Die Kopfzeile ist hier nicht klebend, bildet aber (backdrop-filter) einen eigenen Stapel. Ohne diese Regel liegt
      die klebende Sprungleiste (z-index 6) über aufgeklappten Tafeln der Kopfzeile. Die Kopfzeile rollt mit, darum stört
-     der höhere Stapel beim Blättern nicht. */
-  .topbar { position: relative; z-index: 7; }
+     der höhere Stapel beim Blättern nicht. top: 0, weil „top“ bei relative wirkt: Beim Drucken aus einem breiten Fenster
+     (Seite ≤ 980 px, --topbar-hide noch vom Bildschirm) rutschte die Zeile mit Logo und Namen sonst aus dem Blatt. */
+  .topbar { position: relative; top: 0; z-index: 7; }
 }
 @container app (max-width: 640px) {
   .topbar .actions { position: relative; }
@@ -48,6 +49,7 @@
   .gb-mode { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gb-mode button:nth-child(3) { border-left: none; }
   .gb-mode button:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .gb-mode button { white-space: normal; }
 }
 /* M8: Mit dem gemeinsamen Raster ist die Eingabespalte bei 1024 px breit genug (Knopf 101 px, „Earth pressure“ 84 px).
    Knapp wird es nur noch, wenn die Karte schmaler als ein Viertel davon plus Rand ist (Fenster 421–430 px, grössere
@@ -175,7 +177,13 @@
   .inputs .gb-layers tr.gb-side > td, .inputs .gb-layers td.empty { flex: 1 0 100%; }
   .inputs .gb-layers input[type="text"] { min-width: 0; font-size: 13px; }
   .inputs .gb-layers th { padding-inline: 1px; }
-  .inputs .gb-layers th small { font-size: 10px; }
+  .inputs .gb-layers th small { font-size: 9.5px; } /* angezeigt mindestens 11.9 px (Schrift ab 125 %); „MN/m²“ war rechts abgeschnitten */
+}
+/* 320 px mit Schrift 150 %: „32.5“ war im Feld abgeschnitten */
+@container gbin (max-width: 200px) {
+  .inputs .gb-layers :is(th, td):first-child { flex: 0 0 18px; }
+  .inputs .gb-layers input[type="text"] { padding-inline: 0; font-size: 12px; text-align: center; }
+  .inputs .gb-layers th small { font-size: 8px; letter-spacing: -0.2px; } /* angezeigt 12 px; „kN/m²“ und „MN/m²“ liefen ineinander */
 }
 /* Versteckte Spaltenköpfe („Schicht“, „Aktionen“) bleiben in der Tabelle, wenn sie in der Karte rollt (shared/app.css,
    sehr schmal) – sonst stand der letzte rechts ausserhalb und machte die Seite breiter */
@@ -194,11 +202,20 @@
 .gb-coef-value { display: inline-block; padding: 4px 8px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 
 /* Bodenschichten: Farbkennung, Abschnitte „Aktive Seite“ / „Passive Seite“ */
+/* Eine einzige Tabelle, damit h, γ, φ, c und M_E über ihren Feldern stehen: shared/app.css macht bei .grid den Rumpf zur
+   eigenen Tabelle (zum Rollen) – nur diese hat einen Kopf, und der stand dann zusammengeschoben links. Schmaler als 280 px
+   teilen sich die Zellen die Zeile (oben). */
+@container gbin (min-width: 280.02px) {
+  .inputs table.gb-layers { display: table; overflow: visible; }
+  .inputs table.gb-layers > thead { display: table-header-group; }
+  .inputs table.gb-layers > tbody { display: table-row-group; }
+}
 .gb-layers th { padding: 2px 3px; color: var(--muted); font-size: 11.5px; font-weight: 600; text-align: right; white-space: nowrap; }
-.gb-layers th small { display: block; font-weight: 400; font-size: 10.5px; }
+.gb-layers th small { display: block; font-weight: 400; font-size: 11px; }
 .gb-layers tr.gb-side td { padding: 8px 2px 3px; }
 .gb-layers tr.gb-side .gb-side-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gb-layers tr.gb-side strong { font-size: 12.5px; }
+.gb-layers tr.gb-side button { flex: none; white-space: nowrap; } /* „+ Schicht“ bleibt einzeilig */
 .gb-layers tr.gb-side:not(:first-child) td { border-top: 1px solid var(--line); }
 .gb-layers td.gb-nr { width: 40px; white-space: nowrap; font-weight: 700; font-size: 12.5px; }
 .gb-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 5px; border-radius: 4px; border: 1px solid var(--gb-layer-line); vertical-align: -2px; background: var(--gb-layer-1); }
@@ -242,10 +259,10 @@
 /* Stand bzw. Hinweis ganz zeigen: umbrechen statt mit „…“ abschneiden (der Hinweis „Beiwerte … eingeben“ ist die
    wichtigste Zeile, solange noch nichts gerechnet ist) */
 .result-head .task-title > .gb-status { white-space: normal; overflow: visible; }
-/* K5: Tablet und Handy – ein langer Titel darf zwei Zeilen haben (den Tooltip mit dem ganzen Titel gibt es dort nicht) */
-@container app (max-width: 980px) {
-  .result-head .task-title > strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-}
+/* K5: ein langer Titel darf zwei Zeilen haben (Tablet und Handy kennen keinen Tooltip; bei 1024 px war „… und schräger
+   Krone“ abgeschnitten), die Zeile darunter bricht um */
+.result-head .task-title > strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.result-head .task-title > span { white-space: normal; }
 .gb-figure-notes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .gb-figure-notes:has(#summary:empty):has(#messages:empty):has(#suggestBar:empty) { display: none; }
 .gb-figure-notes #summary { display: flex; flex-direction: column; gap: 6px; }
@@ -268,6 +285,8 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-sbar-note { font-size: 12px; }
 @media print { #suggestBar { display: none; } }
 .messages li.note { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* reiner Methodenhinweis der Böschung (app.js SLOPE_HINTS, Vorschlag 2 vom 21.12.2026): grau ohne Kasten; --muted auf Karte und Grund hell ≥ 5.8 : 1, dunkel ≥ 6.6 : 1 */
+.messages li.hint { padding: 0 2px; background: none; border: 0; color: var(--muted); font-size: 12.5px; }
 .gb-note { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
 .gb-note:empty { display: none; }
 
@@ -293,7 +312,7 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-zoom button[aria-disabled="true"], .gb-zoom button[aria-disabled="true"]:hover { cursor: default; opacity: 0.45; border-color: var(--line); background: var(--card); }
 .gb-zoom-value { min-width: 46px; padding: 0 3px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; }
 /* Handy: Zoom in einer eigenen Zeile, „Stil“ und „Bild speichern“ zusammen darunter */
-@container app (max-width: 460px) { .gb-zoom { flex-basis: 100%; justify-content: flex-end; } }
+@container app (max-width: 460px) { .gb-zoom { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; min-width: 0; } .gb-figure-tools { min-width: 0; max-width: 100%; } }
 /* Vergrössert: #figure wird zum Rahmen mit Bildlauf (Höhe der eingepassten Skizze), mit der Maus verschiebbar; Touch
    rollt den Rahmen selbst */
 .gb-figure-box.gb-zoomed { overflow: auto; cursor: grab; touch-action: pan-x pan-y; border-radius: 4px; }
@@ -316,10 +335,15 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-fig .gb-fig-load { stroke: var(--accent); stroke-width: 1.6; fill: none; }
 .gb-fig .gb-fig-load-head { fill: var(--accent); }
 .gb-fig .gb-fig-dim { fill: none; stroke: var(--muted); stroke-width: 1; }
-.gb-fig text { fill: var(--text); font-size: 12.5px; }
-.gb-fig text.gb-fig-muted { fill: var(--muted); font-size: 11.5px; }
+/* Schrift: --gb-fb setzt app.js (fbFont) nach der gezeigten Breite der Skizze, mit ihr rechnet auch die Lage der Texte */
+.gb-fig text { fill: var(--text); font-size: var(--gb-fb, 12.5px); }
+.gb-fig text.gb-fig-muted { fill: var(--muted); font-size: var(--gb-fbm, 11.5px); }
 .gb-fig text.gb-fig-blue { fill: var(--gb-water); font-weight: 600; }
-.gb-fig text.gb-fig-in { fill: #2b2206; font-size: 12px; }
+.gb-fig text.gb-fig-in { fill: #2b2206; font-size: calc(var(--gb-fb, 12.5px) * 0.96); }
+/* Texte der vorläufigen Skizze (GWS-Kote, „Sohle“, Schichtangaben, Masse auf dem Boden) mit einem Saum in der Kartenfarbe wie die Texte der fertigen Skizzen
+   (figure.js, footing-figure.js: stroke paper, paint-order stroke): Kontrast sonst bis 1.4 : 1 (Änderungsprüfung 21.12.2026) */
+.gb-fig text { paint-order: stroke; stroke: var(--card); stroke-width: calc(var(--gb-fb, 12.5px) * 0.22); stroke-linejoin: round; }
+.gb-fig:is(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) text { stroke: var(--gb-fig-paper); }
 /* Stil der Hauptskizze (app.js fallbackFigure, Klasse gb-fig-<Stil>): Auflast wie figure.js COLORS.load; Lehrbuch, Sepia
    und Tusche in Tinte auf Papier (Boden ohne Farbe), Grundwasser bleibt blau */
 .gb-fig .gb-fig-load { stroke: #b45309; }
@@ -337,7 +361,12 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-result { display: flex; flex-direction: column; gap: 12px; }
 .gb-result h3 { margin: 0 0 2px; font-size: 13.5px; }
 .gb-result h3 sub { font-size: 0.75em; }
+/* Was nicht passt, rollt – mit einem Schatten am Rand, an dem es weitergeht (wie im Lösungsweg, css/solution.css) */
 .gb-table-wrap { overflow-x: auto; }
+@media screen {
+  .gb-table-wrap { background: linear-gradient(to right, var(--card, #fff) 30%, transparent) left / 24px 100% no-repeat local, linear-gradient(to left, var(--card, #fff) 30%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent) right / 10px 100% no-repeat scroll; }
+}
 .gb-table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .gb-table th, .gb-table td { padding: 5px 9px; border-bottom: 1px solid var(--soft); text-align: right; white-space: nowrap; }
 .gb-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; border-bottom: 1.5px solid var(--line); vertical-align: bottom; }
@@ -351,15 +380,21 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 /* M5: Schrift etwas dunkler (hell) bzw. heller (dunkel) als das Wasserblau, damit sie auf der Tönung 4.5 : 1 erreicht */
 .gb-tag.is-water { background: color-mix(in srgb, var(--gb-water) 14%, transparent); color: color-mix(in srgb, var(--gb-water) 78%, var(--text)); }
 .gb-tag.is-accent { background: var(--accent-soft); color: var(--accent); }
+/* hell: #2563eb auf der Tönung gibt 4.48 : 1, eine Stufe dunkler für ≥ 4.5 : 1 (wie .gb-partbar in css/solution.css) */
+html:not([data-theme="dark"]) .gb-tag.is-accent { color: #1d4ed8; }
 /* K4: alle Listen gleich breit, Zahlen und Einheiten in festen Spalten (fluchten von Liste zu Liste) */
 .gb-kv { border-collapse: collapse; width: min(100%, 470px); table-layout: fixed; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .gb-kv td { width: 6.5em; }
 .gb-kv td + td { width: 4.6em; }
 .gb-kv th { padding: 4px 14px 4px 0; text-align: left; font-weight: 400; color: var(--muted); }
 .gb-kv td { padding: 4px 0; text-align: right; font-weight: 600; white-space: nowrap; }
+/* Vergleich zweier Werte: bricht vor dem Zeichen dazwischen um (er ragte 10 px aus der Karte) */
+.gb-kv td:has(.gb-rel) { white-space: normal; }
+.gb-rel { display: inline-block; white-space: nowrap; }
 .gb-kv td + td { padding-left: 6px; text-align: left; font-weight: 400; color: var(--muted); }
 .gb-kv tr + tr :is(th, td) { border-top: 1px solid var(--soft); }
 .gb-kv sub { font-size: 0.75em; }
+.gb-kv-f { display: inline-block; }
 .gb-verdict { margin: 0; padding: 8px 12px; border-radius: 8px; font-weight: 600; font-size: 14px; }
 .gb-verdict sub { font-size: 0.75em; }
 .gb-verdict.is-ok { background: color-mix(in srgb, var(--gb-ok) 10%, var(--card)); border: 1px solid color-mix(in srgb, var(--gb-ok) 35%, transparent); color: var(--gb-ok); }
@@ -368,7 +403,9 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 /* Lösungsvorschläge (Böschung, Fundament): Knöpfe nur am Bildschirm; ohne Ergebnis der Suche druckt der Abschnitt nicht */
 @media print { .gb-suggest button { display: none; } .gb-suggest:not(:has(.gb-verdict)) { display: none; } }
 .gb-empty { margin: 2px 0; color: var(--muted); font-style: italic; }
-.gb-muted { margin: 0; color: var(--muted); font-size: 12.5px; }
+/* nicht für SVG-Text: die Skizzen setzen ihre Schrift selbst und messen damit (Fusszeile „γ in kN/m³ …“ lief sonst mit 12.5 statt
+   11 px über den Rand und in die Liste daneben, Abnahme 21.12.2026) */
+.gb-muted:not(text) { margin: 0; color: var(--muted); font-size: 12.5px; }
 #solution .sol-blocked { font-style: italic; }
 .gb-solution-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
 #solution.gb-stale { opacity: 0.5; transition: opacity 0.12s 0.05s; }
@@ -376,7 +413,7 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .self-check-actions .primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000000); border-color: var(--accent); }
 
 /* Eigene Lösung prüfen: verdeckt, solange das Feld offen und noch nichts geprüft ist */
-#selfCheckFields .self-check-row { grid-template-columns: 96px minmax(70px, 120px) 46px 1fr; }
+#selfCheckFields .self-check-row { grid-template-columns: 96px minmax(70px, 120px) 46px 1fr; align-content: start; }
 #selfCheckFields .self-check-name sub { font-size: 0.75em; }
 @container app (max-width: 640px) {
   #selfCheckFields .self-check-row { grid-template-columns: 84px minmax(0, 1fr) 46px; row-gap: 2px; }
@@ -386,6 +423,13 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
   .gb-solution-tools .d-seg { flex: 1 1 auto; }
   .gb-solution-tools .d-seg button { flex: 1 1 0; padding-left: 6px; padding-right: 6px; }
 }
+/* Sehr schmal wie shared/app.css: Name über dem Feld, Urteil über die ganze Zeile (es brach neben dem Feld nach jedem Wort um) */
+@container app (max-width: 300px) {
+  #selfCheckFields .self-check-row { grid-template-columns: minmax(0, 1fr) 46px; }
+  #selfCheckFields .self-check-verdict { grid-column: 1 / -1; }
+}
+/* 320 px mit Schrift 150 %: „Erklärt“ war rechts abgeschnitten (angezeigt immer noch 18 px) */
+@container app (max-width: 240px) { .gb-solution-tools .d-seg button { padding-inline: 2px; font-size: 12px; } }
 @media screen {
   html.sc-cover :is(#epBody, #sheetBody, #wallBody, #slopeBody, #footingBody) { filter: blur(7px); pointer-events: none; user-select: none; }
   html.sc-cover #suggestBar { display: none; }
@@ -444,6 +488,7 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
 
 /* ---------- Druck (A4) ---------- */
 @media print {
+  .results { padding-right: 1px; } /* sonst schneidet der Blattrand die rechte Linie der Kästen und Skizzenrahmen ab */
   .result-head { display: none !important; }
   #figureNote, .gb-mode-notice { display: none !important; }
   .gb-table { font-size: 11px; }
@@ -488,11 +533,14 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   html[data-theme="dark"] .gb-verdict.is-bad { background: #3a1c1c; border-color: #7f2d2d; }
   html[data-theme="dark"] .gb-fig .gb-fig-wall { fill: #9aa7b8; stroke: #cbd5e1; }
   html[data-theme="dark"] .gb-fig text.gb-fig-in { fill: #f6efd9; }
-  /* wie css/figure.css: Auflast gelb; Lehrbuch und Tusche helle Tinte auf der Karte, Sepia cremefarben auf Braun */
+  /* wie css/figure.css: Auflast gelb; die Papierstile bleiben hell (unten) */
   html[data-theme="dark"] .gb-fig:not(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) .gb-fig-load { stroke: #fbbf24; }
   html[data-theme="dark"] .gb-fig:not(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) :is(.gb-fig-load-head, text.gb-fig-load-text) { fill: #fbbf24; }
-  html[data-theme="dark"] .gb-fig:is(.gb-fig-book, .gb-fig-accent) { --gb-fig-ink: #e5e7eb; --gb-fig-muted: #a3b0c2; --gb-fig-paper: var(--card, #171d26); }
-  html[data-theme="dark"] .gb-fig.gb-fig-sepia { --gb-fig-ink: #eadcc0; --gb-fig-muted: #b5a487; --gb-fig-paper: #2a2118; }
+  /* Papierstile bleiben hell wie die fertige Skizze (css/figure.css): dunkle Tinte auf weissem bzw. Sepia-Papier */
+  html[data-theme="dark"] .gb-fig:is(.gb-fig-book, .gb-fig-accent) { --gb-fig-ink: #1f2933; --gb-fig-muted: #52606d; --gb-fig-paper: #ffffff; background: #ffffff; border-radius: 4px; }
+  html[data-theme="dark"] .gb-fig:is(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) { --gb-water: #1d6fb8; --muted: var(--gb-fig-muted); --line: var(--gb-fig-muted); }
+  html[data-theme="dark"] .gb-fig:is(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) .gb-fig-wall { fill: var(--gb-fig-ink); stroke: var(--gb-fig-ink); }
+  html[data-theme="dark"] .gb-fig:is(.gb-fig-book, .gb-fig-sepia, .gb-fig-accent) text.gb-fig-in { fill: var(--gb-fig-ink); }
   html[data-theme="dark"] .wide-split::before { background: #475569; }
   html[data-theme="dark"] .wide-split-grip { border-color: #64748b; color: #cbd5e1; background: #1e2633; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 3px var(--bg, transparent); }
   html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
@@ -512,3 +560,12 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
 /* M5 (Druck): Titel „Momente um die Kippachse“ nicht allein am Seitenende – die kurze Tabelle bleibt mit ihm zusammen */
 @media print { .gb-details { break-inside: avoid; } .gb-details > summary { list-style: none; break-after: avoid; color: var(--text); } }
 @media print { .gb-details::details-content { content-visibility: visible; } }
+
+/* Handy und Tablet: Haken, Zoomknöpfe und Aufklappzeilen mindestens 44 px hoch bzw. breit (Grenze wie shared/app.css) */
+@media screen and (max-width: 980px) {
+  :is(.gb-form, .gb-options) label.check { min-height: var(--ctl-h-touch); }
+  .gb-options { row-gap: 0; }
+  .gb-zoom button { min-width: var(--ctl-h-touch); }
+  .gb-style-menu .view-menu-panel label.check { align-items: center; }
+  .footer a { display: inline-block; padding: 14px 6px; margin: -14px -6px; }
+}

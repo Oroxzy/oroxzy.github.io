@@ -8,7 +8,7 @@ import {
 import { defaultModel, emptyModel, clone } from './model.js';
 import { MESSAGES } from './messages-earth.js';
 import { message } from './messages.js';
-import { setLanguage } from './i18n.js';
+import { setLanguage, lang } from './i18n.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
@@ -554,7 +554,7 @@ function randomGroups() {
         || poly.layered !== !same) bad.push(`${name}: Parallelogramm`);
     };
     const ratio = model.delta === '2/3' ? 2 / 3 : model.delta === '1/3' ? 1 / 3 : 0;
-    if (ep.mode === 'atRest') polyCheck(ep.polygon.atRest, ep.atRest, 0, model.alpha, waterE, 'Ruhedruck');
+    if (ep.mode === 'atRest') polyCheck(ep.polygon.atRest, ep.atRest, 0, 0, waterE, 'Ruhedruck');
     else {
       polyCheck(ep.polygon.active, ep.active, ratio, model.alpha, waterE, 'aktiv');
       if (ep.passive) polyCheck(ep.polygon.passive, ep.passive, -1 / 3, model.alphaP, 0, 'passiv');
@@ -623,6 +623,24 @@ function edgeGroups() {
     checks.push(check(empty.ok && empty.passive.parts.length === 0 && empty.passive.E === 0 && empty.polygon.passive === null && empty.ratio === null && codes(empty.warnings).includes('epNoPassiveLayers'), 'Leere passive Seite: E_ph = 0, Hinweis, kein Verhältnis'));
     const fromActive = base({ T: 2, passiveFromActive: true }, [layer(0, 'active', 7, 20, 30)]);
     checks.push(check(fromActive.passive.parts.length === 1 && fromActive.passive.source === 'active' && near(fromActive.passive.parts[0].top, 5) && fromActive.ratio !== null, 'passiveFromActive: Aktivprofil unter der Sohle als Passivprofil'));
+    // β_p > φ: K_ph wird sinnlos gross (157 statt rund 10) – Hinweis, mit β_p ≤ φ keiner
+    const steepPassive = (betaP) => codes(base({ T: 2, betaP }).warnings).includes('epPassiveSteep');
+    checks.push(check(steepPassive(40) && !steepPassive(30) && !steepPassive(-20), 'Gelände vor der Wand steiler als φ: Hinweis zu K_ph'));
+    // bindig: Die Schicht kann so steil stehen, aber nur bis zu einer gewissen Höhe – Hinweis mit eigenem Text, ohne „nichtbindig“
+    // (Änderungsprüfung 20.12.2026: φ = 0.1°, c = 20, β_p = 10° meldete „nichtbindiger Boden … viel zu gross“ bei 1.042 statt 1.004;
+    // eine Schwelle 1.5 · K_ph(eben) liess φ = 10°, c = 0.5, β_p = 15° ohne Hinweis grün)
+    const steepCohesive = (phi, c, betaP) => {
+      const m = makeModel({ H: 5, T: 2, betaP }, [layer(0, 'active', 5, 20, 30), layer(1, 'passive', 3, 20, phi)]);
+      m.layers[1].c = c;
+      return run(m).warnings.find((w) => w.code === 'epPassiveSteep');
+    };
+    const soft = steepCohesive(0.1, 20, 10);
+    const thin = steepCohesive(10, 0.5, 15);
+    const stiff = steepCohesive(30, 5, 40);
+    const stiffText = stiff ? [MESSAGES.epPassiveSteep].map((fn) => { const before = lang(); setLanguage('de', { store: false }); const de = fn(stiff.params); setLanguage('en', { store: false }); const en = fn(stiff.params); setLanguage(before, { store: false }); return de + ' ' + en; })[0] : '';
+    checks.push(check(soft && thin && stiff && !/nichtbindig|[Cc]ohesionless/.test(stiffText) && /bindige Schicht/.test(stiffText) && /cohesive layer/.test(stiffText)
+      && /bei ebenem Gelände 1\.004|level ground: 1\.004/.test(MESSAGES.epPassiveSteep(soft.params)),
+      `bindige passive Schicht mit β_p > φ: Hinweis immer, ohne „nichtbindig“, mit K_ph bei ebenem Gelände (${[soft, thin, stiff].map((w) => (w ? 'ja' : 'nein')).join(' / ')})`));
     const ignored = base({ T: 2, passiveFromActive: true });
     checks.push(check(ignored.passive.source === 'own' && codes(ignored.warnings).includes('epPassiveFromActiveIgnored'), 'passiveFromActive mit eigenen passiven Schichten: eigene gelten, Hinweis'));
     const tOpt = run(makeModel({ H: 5, T: 0, mode: 'wall' }, [layer(0, 'active', 5, 20, 30), layer(1, 'passive', 1, 20, 30)]), { T: 1.5 });
@@ -652,7 +670,7 @@ function edgeGroups() {
     checks.push(check(near(ep.water.E, 5) && ep.water.parts.length === 1 && ep.polygon.atRest && ep.polygon.atRest.theta === 0 && ep.polygon.atRest.Ev === 0 && near(ep.polygon.atRest.Eh, ep.atRest.E + 5), 'Ruhedruck: Wasserdreieck bis H, θ = 0'));
     checks.push(check(['epAtRestNoPassive', 'epAtRestCohesion'].every((code) => codes(ep.warnings).includes(code)) && !codes(ep.warnings).includes('epAtRestAngles'), 'Ruhedruck: Hinweise zu Einbindung und Kohäsion'));
     const tilted = run(makeModel({ mode: 'atRest', H: 3, alpha: 10, beta: 5 }, [layer(0, 'active', 3, 18, 30)]));
-    checks.push(check(codes(tilted.warnings).includes('epAtRestAngles') && tilted.polygon.atRest.theta === -10, 'Ruhedruck mit α, β: Hinweis, θ = −α wie Desktop'));
+    checks.push(check(codes(tilted.warnings).includes('epAtRestAngles') && Math.abs(tilted.polygon.atRest.theta) === 0 && near(tilted.polygon.atRest.E, tilted.atRest.E, 1e-12), 'Ruhedruck mit α, β (Felder ausgeblendet): Hinweis, beide wirken nicht, E_0 = E_0h'));
 
     const sp = run(makeModel({ mode: 'sheetPile', H: 4, T: 3, gws: 2, alphaP: 0, betaP: 0 }, [layer(0, 'active', 7, 20, 30)]));
     const kph = roundK(coulombKph({ phi: 30 }));
@@ -693,6 +711,24 @@ function edgeGroups() {
     checks.push(check(JSON.stringify(m) === JSON.stringify(copy), 'computeEarthPressure verändert das Modell nicht'));
     groups.push({ title: 'Erddruck: Kohäsion und Mindesterddruck', checks });
   }
+  {
+    // Prüfrunde 26-12, Fragen 6 und 7: gerechnet wird wie im Skript (der Lösungsweg zeigt dazu je einen Satz, siehe
+    // tests-solution.js). Eigene Zahlen.
+    const checks = [];
+    // Kohäsion: e_c = 2·c·√K_ah mit dem K_ah der jeweiligen Wandreibung, auch bei δ ≠ 0 kein eigener Kohäsionsbeiwert
+    const cohesive = (delta) => run(makeModel({ H: 4.5, q: 0, delta }, [layer(0, 'active', 4.5, 19, 28, 7)])).active.parts[0];
+    const parts = ['0', '1/3', '2/3'].map(cohesive);
+    checks.push(check(parts.every((p) => near(p.sigmaC, 2 * 7 * Math.sqrt(p.K), 1e-12) && near(p.Ec, p.sigmaC * 4.5, 1e-12)) && parts[0].K > parts[1].K && parts[1].K > parts[2].K,
+      `Kohäsion mit Wandreibung: e_c = 2·c·√K_ah für δ = 0, φ/3, 2φ/3 (${parts.map((p) => f(p.sigmaC, 3)).join(' / ')} kN/m²)`));
+    // Auflast bei α, β > 0: zählt mit dem K_ah des Bodengewichts, e_oben = K_ah · q und ΔE = K_ah · q · h
+    const tilted = (q) => run(makeModel({ H: 5, q, alpha: 9, beta: 14, delta: '2/3' }, [layer(0, 'active', 5, 18, 31)]));
+    const withQ = tilted(18);
+    const noQ = tilted(0);
+    const top = withQ.active.parts[0];
+    checks.push(check(withQ.ok && top.alpha === 9 && top.beta === 14 && near(top.eTop, top.K * 18, 1e-12) && near(withQ.active.E - noQ.active.E, top.K * 18 * 5, 1e-9),
+      `Auflast bei α = 9°, β = 14°: e_oben = K_ah·q = ${f(top.eTop, 3)} kN/m², Anteil K_ah·q·h = ${f(withQ.active.E - noQ.active.E, 3)} kN/m`));
+    groups.push({ title: 'Erddruck: Rechnung wie im Skript (Prüfrunde 26-12, Fragen 6 und 7)', checks });
+  }
   return groups;
 }
 
@@ -707,6 +743,7 @@ function messageGroups() {
     epKUndefined: { side: 'passive', layer: 2, phi: 25, alpha: -10, beta: -30 },
     epPolygonSingular: { side: 'active', value: 90 },
     epPassivePhiHigh: { layer: 1, phi: 37.5 },
+    epPassiveSteep: { layer: 1, phi: 32.5, beta: 40, value: 156.888 },
     epMinPressureUndefined: { layer: 1, phi: 40 },
     epMinPressurePhiHigh: { layer: 1, phi: 45 },
   };

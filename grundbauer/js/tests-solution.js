@@ -760,6 +760,169 @@ function auditGroup() {
   return { title: 'Lösungsweg Erddruck: Befunde der Prüfung vom 06.12.2026', checks };
 }
 
+// Abnahme 20.12.2026: Ruhedruck ohne die ausgeblendeten Winkel, Klammern um negative Winkel, Zeichen der passiven Seite
+function acceptanceGroup() {
+  const checks = [];
+  const byId = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
+  // Wechsel aus der Aufgabe mit geneigter Wand: Beim Ruhedruck sind α und β ausgeblendet und wirken nicht
+  const rest = { ...byId('ruhedruck'), alpha: 12, beta: 9 };
+  const plain = { ...byId('ruhedruck'), alpha: 0, beta: 0 };
+  const a = render(clone(rest), compute(clone(rest)), 'explain', 'de');
+  const b = render(clone(plain), compute(clone(plain)), 'explain', 'de');
+  checks.push(check(a === b && !/\\theta = /.test(decode(a)), 'Ruhedruck: Lösungsweg mit ausgeblendetem α = 12°, β = 9° gleich wie ohne'));
+  // cos²(−10°) trägt eine Klammer, nicht zwei; positive Winkel behalten ihre
+  const codesOf = (model) => allCodes(render(clone(model), compute(clone(model)), 'exam', 'de')).join('\n');
+  const neg = codesOf({ ...byId('start'), alpha: 10 });
+  const pos = codesOf({ ...byId('start'), alpha: -10 });
+  checks.push(check(neg.includes('\\cos^{2}\\left(-10^{\\circ}\\right)') && pos.includes('\\cos^{2}(10^{\\circ})')
+    && !/\(\\left\([^()]*\\right\)\)/.test(neg + pos), 'Coulomb: cos²(−10°) mit einer Klammer'));
+  for (const language of ['de', 'en']) {
+    const html = decode(render(byId('passiv'), compute(byId('passiv')), 'explain', language));
+    checks.push(check(/α<sub>p<\/sub> (?:und|and) β<sub>p<\/sub> (?:sind|are)/.test(html), `Erdwiderstand: α_p und β_p mit Index (${language})`));
+  }
+  // Vorlesetext der Schrittskizze: beim Erdwiderstand wird die Kohäsion dazugezählt
+  const coh = byId('passiv');
+  coh.layers = coh.layers.map((l) => ({ ...l, c: 6 }));
+  if (!coh.layers.some((l) => l.side === 'passive')) coh.passiveFromActive = true;
+  for (const [language, added, off] of [['de', 'mit Kohäsion (dazugezählt)', 'Kohäsion abgezogen'], ['en', 'with cohesion (added)', 'cohesion deducted']]) {
+    const labels = [...render(clone(coh), compute(clone(coh)), 'explain', language).matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]);
+    const passive = labels.filter((t) => /Erdwiderstand|[Pp]assive/.test(t));
+    checks.push(check(passive.some((t) => t.includes(added)) && !passive.some((t) => t.includes(off)), `Vorlesetext Erdwiderstand mit Kohäsion (${language}): „${added}“`));
+  }
+  setLanguage('de', { store: false });
+  return { title: 'Lösungsweg Erddruck: Abnahme 20.12.2026', checks };
+}
+
+// Prüfrunde 26-12, Fragen 6 und 7: Die Rechnung bleibt wie im Skript, der Lösungsweg zeigt je einen Hinweissatz
+// (given: auch in der Prüfungsansicht). Kohäsion mit Wandreibung: aktiv, c > 0 und δ ≠ 0, einmal beim ersten Abzug von
+// 2·c·√K_ah. Auflast: q > 0, α > 0 und β > 0, im Schritt der obersten Schicht. Eigene Zahlen.
+function caveatGroup() {
+  const checks = [];
+  const MARK = {
+    cohesion: {
+      de: '<p class="sol-note sol-given">Mit Wandreibung ist der Kohäsionsanteil nach DIN 4085 etwas kleiner; die App rechnet wie im Skript mit 2·c·√K<sub>ah</sub>. Der Erddruck kann dadurch einige Prozent zu tief liegen.</p>',
+      en: '<p class="sol-note sol-given">With wall friction, the cohesion term according to DIN 4085 is somewhat smaller; the app uses 2·c·√K<sub>ah</sub> as in the course notes. The earth pressure may therefore come out a few percent too low.</p>',
+    },
+    surcharge: {
+      de: '<p class="sol-note sol-given">Bei geneigter Wand und geneigtem Gelände ist der Beiwert für die Auflast genau genommen etwas grösser als K<sub>ah</sub>; die App rechnet wie im Skript mit K<sub>ah</sub>. Der Anteil der Auflast kann dadurch etwas zu tief liegen.</p>',
+      en: '<p class="sol-note sol-given">With an inclined wall and inclined ground, the coefficient for the surcharge is strictly speaking slightly larger than K<sub>ah</sub>; the app uses K<sub>ah</sub> as in the course notes. The share of the surcharge may therefore come out slightly too low.</p>',
+    },
+  };
+  const other = { de: 'en', en: 'de' };
+  // Schritttitel, in denen der Satz steht (je Vorkommen einmal); der Satz der anderen Sprache darf nirgends stehen
+  const hits = (html, which, language) => sections(html).flatMap((s) => Array(s.html.split(MARK[which][language]).length - 1).fill(s.title));
+  const foreign = (html, which, language) => html.includes(MARK[which][other[language]]);
+  const make = (changes, layers) => {
+    const model = emptyModel();
+    Object.assign(model, { minPressure: false }, changes);
+    model.layers = layers;
+    return model;
+  };
+  const title = { de: (lab) => `Erddruck, Schicht ${lab}`, en: (lab) => `Active earth pressure, layer ${lab}` };
+  // Satz `which` steht in jeder Stufe und Sprache genau in den Schritten `labels` (leer: nirgends)
+  const expect = (name, model, which, labels) => {
+    const run = compute(model);
+    const bad = [];
+    for (const language of ['de', 'en']) {
+      for (const mode of SOLUTION_MODES) {
+        const html = render(model, run, mode, language);
+        const got = hits(html, which, language);
+        const want = labels.map(title[language]);
+        if (JSON.stringify(got) !== JSON.stringify(want) || foreign(html, which, language)) bad.push(`${mode}/${language}: ${got.join(', ') || 'keiner'}`);
+      }
+    }
+    checks.push(check(run.ep.ok && !bad.length, `${name}: Satz ${which === 'cohesion' ? 'Kohäsion mit Wandreibung' : 'Auflast bei α, β > 0'} ${labels.length ? `nur in Schicht ${labels.join(', ')}` : 'nicht da'}${bad.length ? ` (${first(bad, 2)})` : ''}`));
+  };
+
+  // Englisch ohne deutsche Wörter
+  for (const which of ['cohesion', 'surcharge']) {
+    const text = plainText(MARK[which].en);
+    const hit = text.match(GERMAN);
+    checks.push(check(!hit && text.length > 80, `Satz ${which === 'cohesion' ? 'Kohäsion mit Wandreibung' : 'Auflast bei α, β > 0'} englisch ohne deutsche Wörter${hit ? ` („${hit[0]}“)` : ''}`));
+  }
+
+  // ---------- Frage 6: Kohäsion mit Wandreibung
+  const cohLayer = () => [layer(0, 'active', 5.5, 19.5, 27.5, 8)];
+  expect('c = 8, δ = 2/3·φ', make({ H: 5.5, q: 0, delta: '2/3' }, cohLayer()), 'cohesion', ['1']);
+  expect('c = 8, δ = 1/3·φ, Mindesterddruck an', make({ H: 5.5, q: 12, delta: '1/3', minPressure: true }, cohLayer()), 'cohesion', ['1']);
+  expect('c = 8, δ = 0', make({ H: 5.5, q: 0, delta: '0' }, cohLayer()), 'cohesion', []);
+  expect('c = 0, δ = 2/3·φ', make({ H: 5.5, q: 0, delta: '2/3' }, [layer(0, 'active', 5.5, 19.5, 27.5, 0)]), 'cohesion', []);
+  // zwei bindige Schichten, die untere am GWS geteilt: einmal, beim ersten Abzug
+  expect('zwei bindige Schichten mit GWS', make({ H: 6.5, q: 5, gws: 4, delta: '2/3' }, [layer(0, 'active', 2.5, 18, 30, 4), layer(1, 'active', 4, 20, 25, 9)]), 'cohesion', ['1']);
+  expect('nur die untere Schicht bindig', make({ H: 6.5, q: 5, gws: 4, delta: '2/3' }, [layer(0, 'active', 2.5, 18, 30), layer(1, 'active', 4, 20, 25, 9)]), 'cohesion', ['2.1']);
+  // Erdwiderstand (Kohäsion dazugezählt) und Ruhedruck (ohne Kohäsion): kein Satz
+  expect('nur die passive Schicht bindig', make({ H: 4, T: 2.5, q: 10, delta: '2/3' }, [layer(0, 'active', 6.5, 19, 31), layer(1, 'passive', 2.5, 19, 31, 7)]), 'cohesion', []);
+  expect('Ruhedruck mit c = 8', make({ mode: 'atRest', H: 5.5, q: 0, delta: '2/3' }, cohLayer()), 'cohesion', []);
+  // Stützmauer: die Erddruck-Schritte kommen aus solution.js, der Satz steht dort einmal
+  {
+    const wallModel = clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model);
+    wallModel.layers = wallModel.layers.map((l) => (l.side === 'active' ? { ...l, c: 6 } : l));
+    const wallRun = compute(wallModel);
+    const counts = ['de', 'en'].flatMap((language) => SOLUTION_MODES.map((mode) => {
+      const html = render(wallModel, wallRun, mode, language);
+      return `${hits(html, 'cohesion', language).length}${foreign(html, 'cohesion', language) ? '+fremd' : ''}`;
+    }));
+    checks.push(check(wallRun.extra.wall && counts.every((n) => n === '1'), `Stützmauer mit c = 6: Satz Kohäsion mit Wandreibung einmal je Stufe und Sprache (${counts.join(' ')})`));
+  }
+  // Rechnung unverändert: e_c = 2·c·√K_ah mit dem K_ah der Wandreibung
+  {
+    const model = make({ H: 5.5, q: 0, delta: '2/3' }, cohLayer());
+    const run = compute(model);
+    const part = run.ep.active.parts[0];
+    const codes = allCodes(render(model, run, 'exam', 'de'));
+    const ec = midText(2 * 8 * Math.sqrt(part.K), 2);
+    checks.push(check(Math.abs(part.sigmaC - 2 * 8 * Math.sqrt(part.K)) < 1e-12 && codes.some((t) => t.startsWith('e_{\\text{c}} = 2 \\cdot c \\cdot \\sqrt{K_{\\text{ah1}}}') && t.includes(`${ec}\\,\\text{kN/m}`)),
+      `Kohäsion mit Wandreibung: weiterhin e_c = 2·c·√K_ah1 = ${ec} kN/m²`));
+  }
+
+  // ---------- Frage 7: Auflast bei geneigter Wand und geneigtem Gelände
+  const surLayer = () => [layer(0, 'active', 4.5, 18.5, 32.5)];
+  const sur = (changes) => make({ H: 4.5, q: 15, alpha: 8, beta: 12, delta: '1/3', ...changes }, surLayer());
+  expect('q = 15, α = 8°, β = 12°', sur({}), 'surcharge', ['1']);
+  expect('q = 0', sur({ q: 0 }), 'surcharge', []);
+  expect('α = 0', sur({ alpha: 0 }), 'surcharge', []);
+  expect('β = 0', sur({ beta: 0 }), 'surcharge', []);
+  expect('α = −8°', sur({ alpha: -8 }), 'surcharge', []);
+  expect('β = −12°', sur({ beta: -12 }), 'surcharge', []);
+  expect('zwei Schichten, β in beiden', make({ H: 6, q: 15, alpha: 8, beta: 12, delta: '1/3' }, [layer(0, 'active', 2.5, 18.5, 32.5), layer(1, 'active', 3.5, 20, 35)]), 'surcharge', ['1']);
+  expect('Ruhedruck mit q, α, β > 0', sur({ mode: 'atRest' }), 'surcharge', []);
+  // beide Sätze im selben Schritt: zuerst die Auflast (bei e = K·σ_v), dann die Kohäsion (nach dem Abzug)
+  {
+    const model = make({ H: 4.5, q: 15, alpha: 8, beta: 12, delta: '1/3' }, [layer(0, 'active', 4.5, 18.5, 32.5, 5)]);
+    const run = compute(model);
+    const order = ['de', 'en'].map((language) => {
+      const step = sections(render(model, run, 'exam', language)).find((s) => s.title === title[language]('1'));
+      const a = step ? step.html.indexOf(MARK.surcharge[language]) : -1;
+      const b = step ? step.html.indexOf(MARK.cohesion[language]) : -1;
+      return a >= 0 && b > a;
+    });
+    checks.push(check(order.every(Boolean), 'q, α, β > 0 und bindige Schicht: beide Sätze im Schritt der Schicht 1, Auflast vor Kohäsion'));
+  }
+  // Rechnung unverändert: e_oben = K_ah · q
+  {
+    const run = compute(sur({}));
+    const part = run.ep.active.parts[0];
+    checks.push(check(part.alpha === 8 && part.beta === 12 && Math.abs(part.eTop - part.K * 15) < 1e-12, `Auflast bei α, β > 0: weiterhin e_oben = K_ah1 · q = ${fixed(part.eTop, 3)} kN/m²`));
+  }
+
+  // ---------- Mitgelieferte Beispiele (Erddruck, Ruhedruck, Stützmauer)
+  const shown = { cohesion: [], surcharge: [] };
+  for (const ex of EXAMPLES.filter((e) => ['earth', 'atRest', 'wall'].includes(e.model.mode))) {
+    const model = clone(ex.model);
+    const run = compute(model);
+    for (const language of ['de', 'en']) {
+      const html = render(model, run, 'exam', language);
+      for (const which of ['cohesion', 'surcharge']) {
+        if (hits(html, which, language).length && !shown[which].includes(ex.id)) shown[which].push(ex.id);
+      }
+    }
+  }
+  checks.push(check(JSON.stringify(shown.cohesion) === JSON.stringify(['start', 'kohaesion-gws', 'kohaesion-mindesterddruck']), `Beispiele mit Satz Kohäsion mit Wandreibung: ${shown.cohesion.join(', ') || 'keines'}`));
+  checks.push(check(JSON.stringify(shown.surcharge) === JSON.stringify(['wandneigung-gelaende']), `Beispiele mit Satz Auflast bei α, β > 0: ${shown.surcharge.join(', ') || 'keines'}`));
+  setLanguage('de', { store: false });
+  return { title: 'Lösungsweg Erddruck: Hinweissätze Prüfrunde 26-12 (Kohäsion mit Wandreibung, Auflast bei α, β > 0)', checks };
+}
+
 export function testGroups() {
-  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup(), auditGroup()];
+  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup(), auditGroup(), acceptanceGroup(), caveatGroup()];
 }

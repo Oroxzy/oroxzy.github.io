@@ -7,7 +7,8 @@
    setzt bindSketches); gezeigt wird nie kleiner als gezeichnet, die Schrift wächst mit dem Bild:
      neben den Formeln (breit)          --sk-side  × --sk-w, höchstens --sk-side-max und 56 % der Spalte
      Schritt mit Tabelle (breit)        mittig über der Tabelle, --sk-table × --sk-w, höchstens --sk-table-max
-     schmale Spalte und Handy           ganze Breite; ist die Spalte schmaler als gezeichnet, rollt das Bild seitlich
+     schmale Spalte und Handy           ganze Breite; ist die Spalte schmaler als gezeichnet, zeichnet
+                                        js/solution-sketch.js das Bild in der Breite des Rahmens neu (--sk-fit)
    Tabellen, „Warum“-Kästen und aufklappbare Listen beginnen unter dem Bild in voller Breite (ein Kasten mit
    Hintergrund weicht einem umflossenen Bild nicht aus, nur sein Text). */
 
@@ -19,6 +20,9 @@
 }
 #solution .sol-sk {
   --sk-w: 300px;
+  --sk-pad: 4px;
+  --sk-foot: var(--sk-pad); /* Platz unter dem Bild: ohne Einheitenzeile die Zeile für den Knopf „gross zeigen“ */
+  --sk-knob: 22px; /* Höhe dieses Knopfs */
   position: relative;
   box-sizing: content-box;
   float: right;
@@ -26,7 +30,7 @@
   width: max(var(--sk-w), min(calc(var(--sk-w) * var(--sk-side)), var(--sk-side-max), 56cqi));
   max-width: calc(100% - 10px);
   margin: 2px 0 10px 18px;
-  padding: 4px;
+  padding: var(--sk-pad) var(--sk-pad) var(--sk-foot);
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--card, #fff);
@@ -49,7 +53,8 @@
 
 /* Einheitenzeile unter dem Bild */
 #solution .sol-sk > .sol-sk-units, .gb-sk-zoom-foot { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
-#solution .sol-sk > .sol-sk-units { margin: 3px 34px 1px 4px; text-align: left; }
+/* mindestens so hoch wie der Knopf daneben: Er ragte am Handy in die Zeichnung und deckte „z = 5.00“ ab */
+#solution .sol-sk > .sol-sk-units { box-sizing: border-box; min-height: calc(var(--sk-knob) - 3px); margin: 3px 38px 1px 4px; text-align: left; }
 
 /* Knopf „gross zeigen“ in der Ecke (Tastatur und Bildschirmleser; sonst genügt ein Tipp auf das Bild) */
 #solution .sol-sk-zoom {
@@ -58,8 +63,8 @@
   bottom: 3px;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: max(26px, var(--sk-knob));
+  height: var(--sk-knob);
   min-height: 0;
   padding: 0;
   border: 1px solid transparent;
@@ -70,23 +75,27 @@
 }
 #solution .sol-sk:hover > .sol-sk-zoom, #solution .sol-sk-zoom:focus-visible { border-color: var(--line); color: var(--accent); }
 /* Ohne Einheitenzeile bekommt der Knopf eine eigene Zeile unter der Zeichnung: In der Ecke deckte er sonst
-   Beschriftungen ab („φ = 25°“, „T = 4.00“, „δ = 0.29“ am Handy; Fable-Prüfung 06.12.2026) */
-#solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 24px; }
-#solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: 22px; height: 22px; background: none; }
+   Beschriftungen ab („φ = 25°“, „T = 4.00“, „δ = 0.29“ am Handy; Fable-Prüfung 06.12.2026). Über die Variable und nicht
+   über padding-bottom: Die Regel der schmalen Spalte für Schritte mit Tabelle hob es sonst wieder auf (Prüfrunde 19.12.2026) */
+#solution .sol-sk:not(:has(> .sol-sk-units)) { --sk-foot: calc(var(--sk-knob) + 4px); }
+#solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: var(--sk-knob); background: none; }
 /* Profilvorschlag: Die Legende unter den Balken endet weit vor der Ecke, der Knopf steht in ihrer Zeile – keine leere
    Zeile unter dem Bild (Prüfung 07.12.2026, B16) */
-#solution .sol-sk[data-sk="sheetProfile"]:not(:has(> .sol-sk-units)) { padding-bottom: 4px; }
+@container steps (min-width: 640.1px) {
+  #solution .sol-sk[data-sk="sheetProfile"]:not(:has(> .sol-sk-units)) { --sk-foot: var(--sk-pad); }
+}
 /* Sepia: Knopf auf dem Papier des Blatts, nicht als weisses Kästchen (B15; Papierfarben wie css/figure.css) */
 #solution .sol-sk:has(> svg.gb-style-sepia) > .sol-sk-zoom { background: color-mix(in srgb, #f6eedb 82%, transparent); }
 @media screen {
-  html[data-theme="dark"] #solution .sol-sk:has(> svg.gb-style-sepia) > .sol-sk-zoom { background: color-mix(in srgb, #2a2118 82%, transparent); }
   /* Bodenband ohne Umriss (js/solution-sketch.js soilFill, edge false): dunkel so deckend wie .gb-layer in css/figure.css */
-  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer-fill { fill-opacity: 0.72; }
+  html[data-theme="dark"] .gb-sketch:not(.print, .gb-style-book, .gb-style-sepia, .gb-style-accent) .gb-layer-fill { fill-opacity: 0.72; }
 }
 
 /* Knopf in der Überschrift: neben dem Knopf zum Auf- und Zuklappen (shared/step-list.js lässt Knöpfe draussen) */
-#solution .sol-step > h3:has(> .sol-sk-btn) { display: flex; align-items: flex-start; gap: 8px; }
-#solution .sol-step > h3:has(> .sol-sk-btn) > .sol-toggle { flex: 1 1 auto; min-width: 0; width: auto; }
+/* Bleiben dem Titel neben dem Knopf keine neun Schriftzeichen (320 px mit grosser Schrift: 41 px), rutscht der Knopf
+   unter ihn, und der Titel behält die ganze Zeile. Zeilenabstand 8 px: Der Knopf hat oben negativen Rand */
+#solution .sol-step > h3:has(> .sol-sk-btn) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+#solution .sol-step > h3:has(> .sol-sk-btn) > .sol-toggle { flex: 1 1 9em; min-width: 0; width: auto; }
 #solution .sol-sk-btn {
   flex: none;
   display: inline-flex;
@@ -108,32 +117,42 @@
    sonst mehr Blick auf sich als die Ergebnisse, und lange Titel brachen wegen des Knopfs um. */
 @media screen {
   #solution .sol-step.sol-acc:not(.is-open) > h3:has(> .sol-sk-btn) { align-items: center; }
+  #solution .sol-step.sol-acc:not(.is-open) > h3:has(> .sol-sk-btn) > .sol-toggle { flex-basis: 7em; } /* daneben nur das Symbol */
   #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn { padding-inline: 6px; border-color: transparent; background: none; }
   #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn:hover { color: var(--accent); }
   #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-/* Schmale Spalte und Handy: über die ganze Breite, die Zeichnung wächst mit (Schrift bleibt lesbar), aber nie kleiner
-   als gezeichnet – dann rollt sie im Rahmen seitlich */
+/* Schmale Spalte und Handy: über die ganze Breite, die Zeichnung wächst mit (Schrift bleibt lesbar). Ist der Rahmen
+   schmaler als gezeichnet, zeichnet js/solution-sketch.js (fitSketch) sie neu, so breit wie der Rahmen: Seitlich rollen
+   schnitt die äusseren Beschriftungen ab, ohne dass man es sah (Prüfrunde 19.12.2026) */
 @container steps (max-width: 640px) {
   #solution .sol-sk, #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk {
     float: none;
     width: auto;
     max-width: calc(var(--sk-w) * var(--sk-table));
-    /* Fehlt Breite (Handy: Spalte 305 px, Bild 330 px), nimmt das Bild den Einzug der Rechnung (bis 24 px links) und
-       den Kartenrand (bis 10 px rechts) dazu, statt zu schrumpfen; reicht auch das nicht, rollt es im Rahmen */
+    --sk-fit: 1;
+    /* Fehlt Breite (Handy: Spalte 305 px, Bild 330 px), nimmt das Bild den Einzug der Rechnung (links bis --sk-in) und
+       den Kartenrand (bis 10 px rechts) dazu, statt schmaler zu werden */
+    --sk-in: 24px;
     --sk-need: calc(var(--sk-w) + 6px - 100%);
-    margin: 2px calc(-1 * clamp(0px, var(--sk-need) - 24px, 10px)) 12px calc(-1 * clamp(0px, var(--sk-need), 24px));
-    padding: 2px;
-    overflow-x: auto;
+    margin: 2px calc(-1 * clamp(0px, var(--sk-need) - var(--sk-in), 10px)) 12px calc(-1 * clamp(0px, var(--sk-need), var(--sk-in)));
+    --sk-pad: 2px;
   }
+  /* Stufe „Prüfung“: Die Rechnung ist 46 statt 14 px eingerückt (shared/app.css) – die Schrift der Bilder fiel bei 320 px
+     unter 10 px */
+  html[data-sol-mode="exam"] #solution .sol-sk, html[data-sol-mode="exam"] #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk { --sk-in: 56px; }
+  #solution .sol-sk > svg { min-width: 0; }
 }
 /* Fingerbedienung: grösseres Ziel */
 @media (pointer: coarse) {
-  #solution .sol-sk-btn { min-height: 32px; margin-block: -6px; padding-inline: 11px 12px; }
+  #solution .sol-sk-btn { position: relative; min-height: 32px; margin-block: -6px; padding-inline: 11px 12px; }
+  /* Trefferfläche 44 × 44 px, ohne dass die Knöpfe grösser aussehen (innen gemessen, ohne den Rand von je 1 px). Beim
+     Knopf im Bild ragt sie nach oben und links heraus, rechts und unten endet sie am Rahmen */
+  #solution .sol-sk-btn::after { content: ""; position: absolute; inset: -7px -3px; }
   #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn { min-width: 40px; justify-content: center; padding-inline: 8px; }
-  #solution .sol-sk-zoom, #solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: 32px; height: 32px; }
-  #solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 34px; }
+  #solution .sol-sk { --sk-knob: 32px; }
+  #solution .sol-sk-zoom::after { content: ""; position: absolute; inset: -11px -3px -3px -11px; }
 }
 
 /* ---------- Rechnung ↔ Skizze (js/solution-ui.js) ----------
@@ -155,8 +174,7 @@
 /* Tusche: schwarze Flächen und Signaturen brauchen mehr Schleier, um zurückzutreten */
 :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.gb-style-accent { --sk-veil: 0.86; }
 /* dunkel: weniger Kontrast im Bild, darum etwas weniger Schleier – der Zusammenhang bliebe sonst nicht erkennbar */
-html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg { --sk-veil: 0.76; }
-html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.gb-style-accent { --sk-veil: 0.82; }
+html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg:not(.gb-style-book, .gb-style-sepia, .gb-style-accent) { --sk-veil: 0.76; }
 @media screen {
   :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus > .sk-veil { opacity: var(--sk-veil); }
   /* beim ersten Mal entsteht der Schleier erst mit der Hervorhebung: auch dann einblenden */
@@ -174,9 +192,10 @@ html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.gb-st
 /* ---------- Skizze gross (js/solution-ui.js openZoom) ---------- */
 dialog.gb-sk-zoom {
   box-sizing: border-box;
-  max-width: calc(100vw - 12px);
-  max-height: calc(100vh - 12px);
-  max-height: calc(100dvh - 12px);
+  /* durch --ui-zoom: Der Schrift-Zoom rechnet vw und vh mit, das Fenster ragte sonst hinaus */
+  max-width: calc(100vw / var(--ui-zoom, 1) - 12px);
+  max-height: calc(100vh / var(--ui-zoom, 1) - 12px);
+  max-height: calc(100dvh / var(--ui-zoom, 1) - 12px);
   padding: 10px 12px 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -191,13 +210,15 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
 .gb-sk-zoom-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 6px; font-size: 14px; }
 .gb-sk-zoom-head > strong { min-width: 0; overflow-wrap: anywhere; }
 .gb-sk-zoom-head > strong { flex: 1 1 auto; }
-.gb-sk-zoom-close, .gb-sk-zoom-more { flex: none; min-width: 34px; min-height: 34px; padding: 2px 8px; }
+.gb-sk-zoom-close, .gb-sk-zoom-more { position: relative; flex: none; min-width: 34px; min-height: 34px; padding: 2px 8px; }
+/* Tippfläche 46 px, ohne dass die Kopfzeile höher wird: ein Tipp knapp daneben schloss das Fenster */
+:is(.gb-sk-zoom-close, .gb-sk-zoom-more)::after { content: ""; position: absolute; inset: -6px; }
 .gb-sk-zoom-more[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .gb-sk-zoom-pic { min-height: 0; overflow: auto; border-radius: 6px; }
 .gb-sk-zoom-pic > svg { display: block; max-width: none; margin: 0 auto; overflow: visible; }
 .gb-sk-zoom-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; margin: 6px 2px 0; }
 @media (max-width: 560px) {
-  dialog.gb-sk-zoom { max-width: 100vw; padding: 6px 6px 6px; border-radius: 10px; }
+  dialog.gb-sk-zoom { max-width: calc(100vw / var(--ui-zoom, 1)); padding: 6px 6px 6px; border-radius: 10px; }
 }
 
 /* ---------- Skizze schwebend (js/solution-ui.js, 8) ----------
@@ -242,9 +263,23 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
 
 @media print {
   #solution .sol-sk-btn, #solution .sol-sk-zoom, dialog.gb-sk-zoom, .gb-sk-peek { display: none !important; }
-  #solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 4px; }
-  #solution .sol-sk { break-inside: avoid; border-color: #cbd5e1; background: #fff; cursor: auto; }
-  /* gedruckt höchstens so breit wie am Bildschirm neben den Formeln; Tabellenschritte mittig */
+  #solution .sol-sk { --sk-knob: 0px; break-inside: avoid; border-color: #cbd5e1; background: #fff; cursor: auto; }
+  #solution .sol-sk:not(:has(> .sol-sk-units)) { --sk-foot: var(--sk-pad); }
+  /* Skizze beim Schrittanfang behalten: Ein umflossenes Bild, das unten auf der Seite keinen Platz mehr hat, wandert
+     allein auf die nächste – Titel und Rechnung blieben zurück. Ein leerer Block, so hoch wie das gedruckte Bild mit
+     seiner Einheitenzeile, steht davor und nimmt durch den negativen Rand keinen Platz weg; passt er nicht auf die
+     Seite, beginnt der ganze Schritt auf der nächsten (der Titel steht nie allein: break-after in css/grundbauer.css).
+     --sk-pw gezeichnete Breite, --sk-ph Höhe : Breite (setzt bindSketches, nur bei kurzen Schritten). Höhe als
+     Innenabstand, weil nur Abstände ihre Prozente wie die Breite des Bilds an der Spalte messen. Schritte mit Tabelle
+     brauchen das nicht: Dort steht das Bild nicht umflossen, sondern gleich nach dem Titel */
+  #solution .sol-body[style*="--sk-ph"]:has(> .sol-sk:not([hidden])):not(:has(> .gb-table-wrap, > .sol-table))::before {
+    content: "";
+    display: block;
+    padding-top: calc(var(--sk-ph, 0) * max(var(--sk-pw, 0px), min(var(--sk-pw, 0px) * 1.2, 46%)) + 30px);
+    margin-bottom: calc(var(--sk-ph, 0) * -1 * max(var(--sk-pw, 0px), min(var(--sk-pw, 0px) * 1.2, 46%)) - 30px);
+    break-inside: avoid;
+  }
+  /* gedruckt höchstens so breit wie am Bildschirm neben den Formeln (gleiche Breite oben); Tabellenschritte mittig */
   #solution .sol-sk { width: max(var(--sk-w), min(calc(var(--sk-w) * 1.2), 46%)); }
   #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk { width: min(100%, calc(var(--sk-w) * 1.5)); }
   #solution .sol-sk > svg > :is(.sk-veil, .sk-lift) { display: none !important; }
@@ -266,7 +301,7 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
   margin-right: 6px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  font-size: 0.78em;
+  font-size: max(11px, 0.78em);
   font-weight: 600;
   line-height: 1;
   vertical-align: 0.1em;

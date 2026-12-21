@@ -44,6 +44,9 @@
    nächsten. KaTeX setzt die Zeile aus .base-Stücken zusammen; etwas Luft über und unter jedem Stück trennt die Zeilen
    (in einer Zeile ohne Umbruch ändert es nichts Sichtbares) */
 #solution :is(.sol-eq, .sol-res) .katex-html > .base { margin-block: 0.22em; }
+/* Mehrere Werte in einer Zeile (shared/steps.js tex): Ein Wert, der allein breiter ist als die Zeile, bricht vor seinem „=“
+   um, statt am Handy aus dem Bild zu laufen (gleich wie Fachwerker, UM-1) */
+#solution .sol-body :is(.sol-eq, .sol-res) .tex-part { white-space: normal; }
 
 /* Stützmauer, Momententabelle (js/solution-wall.js): ↓ haltend grün, ↑ kippend rot. Die Farbe kommt nur dazu – Pfeil
    und Text in der Spalte „Wirkung“ sagen dasselbe. Die Variablen wechseln im dunklen Thema; gedruckt bleibt es hell. */
@@ -77,7 +80,7 @@
 /* ---------- Sprungziele: Schritt und Abschnittstitel nie unter Kopfzeile, Sprungleiste oder Abschnittsleiste ---------- */
 /* html trägt schon scroll-padding-top (Kopfzeile + 8 px, shared/app.css); hier nur, was dazukommt */
 #solution :is(.sol-step, .sol-part) { scroll-margin-top: 4px; }
-#solutionCard.gb-has-parts #solution :is(.sol-step, .sol-part) { scroll-margin-top: 50px; }
+#solutionCard.gb-has-parts #solution :is(.sol-step, .sol-part) { scroll-margin-top: calc(var(--gb-partbar-h, 38px) + 12px); }
 @container app (max-width: 980px) {
   #solution :is(.sol-step, .sol-part), #solutionCard.gb-has-parts #solution :is(.sol-step, .sol-part) { scroll-margin-top: var(--jump-margin); }
   .gb-partbar { scroll-margin-top: var(--jump-margin); }
@@ -88,8 +91,9 @@
 #solution .sol-part.gb-part:focus { outline: none; }
 #solution .sol-part.gb-part:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 #solution .gb-part-up { display: none; margin-left: auto; min-height: 0; padding: 0 9px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1.7; }
-.gb-partbar { position: sticky; top: var(--topbar-h, 62px); z-index: 3; display: flex; gap: 6px; margin: 0 -6px 2px; padding: 7px 6px; overflow-x: auto; scrollbar-width: none; background: var(--card, #fff); border-bottom: 1px solid var(--line); }
-.gb-partbar::-webkit-scrollbar { display: none; }
+/* Passen nicht alle Abschnitte nebeneinander (1024 px; Böschung und Fundament auch bei 1280 px), bricht die Leiste um:
+   Sie rollte vorher ohne Zeichen dafür, und „Nachweis ✓“ war nicht zu sehen. Höhe: --gb-partbar-h (js/solution-ui.js) */
+.gb-partbar { position: sticky; top: var(--topbar-h, 62px); z-index: 3; display: flex; flex-wrap: wrap; gap: 5px 6px; margin: 0 -6px 2px; padding: 7px 6px; background: var(--card, #fff); border-bottom: 1px solid var(--line); }
 .gb-partbar[hidden] { display: none; }
 .gb-partbar .gb-pb-item { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card, #fff); color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
 .gb-partbar .gb-pb-item:hover { border-color: var(--accent); color: var(--accent); }
@@ -103,9 +107,14 @@ html:not([data-theme="dark"]) .gb-partbar .gb-pb-item.on { color: #1d4ed8; }
 /* Handy und Tablet: keine zweite klebende Zeile unter der Sprungleiste – die Abschnitte stehen als Inhaltsverzeichnis
    am Anfang des Lösungswegs (umbrechend), jeder Abschnittstitel hat „↑“ zurück dorthin */
 @container app (max-width: 980px) {
-  .gb-partbar { position: static; flex-wrap: wrap; overflow: visible; margin: 0 0 6px; padding: 2px 0 8px; }
-  .gb-partbar .gb-pb-item { min-height: 36px; padding-inline: 12px; font-size: 13px; }
-  #solution .gb-part-up { display: inline-block; min-height: 32px; min-width: 40px; }
+  .gb-partbar { position: static; gap: 6px; margin: 0 0 6px; padding: 2px 0 8px; }
+  .gb-partbar .gb-pb-item { max-width: 100%; min-height: var(--ctl-h-touch, 44px); padding-inline: 12px; font-size: 13px; text-align: left; white-space: normal; }
+  .gb-partbar .gb-pb-item > span:first-child { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
+  #solution .gb-part-up { position: relative; display: inline-block; flex: none; min-height: 32px; min-width: var(--ctl-h-touch, 44px); }
+  #solution .gb-part-up::after { content: ""; position: absolute; inset: -7px 0; } /* Trefferfläche 44 px, ohne die Zeile höher zu machen */
+  /* grosse Schrift am Handy: lange Wörter („Tragfähigkeitsnachweis“, „Widerstandsbeiwerte“) trennen statt überlaufen */
+  #solution .sol-part.gb-part { hyphens: auto; overflow-wrap: anywhere; }
+  #solution details.why > summary > span { min-width: 0; hyphens: auto; overflow-wrap: anywhere; }
 }
 @media print { .gb-partbar, #solution .gb-part-up { display: none !important; } }
 
@@ -141,6 +150,9 @@ html:not([data-theme="dark"]) .gb-partbar .gb-pb-item.on { color: #1d4ed8; }
 #solution .gb-pick b { color: var(--gb-ok); font-weight: 650; }
 #solution .gb-pick.is-none { color: var(--red); }
 #solution .sol-res.gb-res-text .gb-case-what { color: var(--text); }
+/* Sohldruck mit und ohne q: je Fall eine eigene Zeile, nur in der Übersicht */
+#solution .sol-body .gb-key-case { display: none; }
+#solution .sol-key .gb-key-case { flex: 0 0 100%; font-weight: 600; }
 #solution .sol-step:not(.is-open) > .sol-key .gb-case-what { color: var(--muted); }
 /* Marken ✓/✗ in Tabellen (Spundwand: Profilwahl), Einheitenzeile unter einer Tabelle, Formel im Fliesstext */
 #solution .gb-mark { font-weight: 700; }
@@ -173,7 +185,7 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
   #solution .gb-table-wrap > .sol-table td:first-child { white-space: nowrap; }
 }
 /* Handy: engere Zellen, damit keine Spalte abgeschnitten ist („Wirkung“ der Momententabelle stand ausserhalb); was
-   trotzdem nicht passt, rollt – mit einem Schatten am rechten Rand als Zeichen dafür */
+   trotzdem nicht passt, rollt – mit einem Schatten am Rand als Zeichen dafür (css/grundbauer.css, .gb-table-wrap) */
 @container steps (max-width: 640px) {
   #solution .sol-table { font-size: 12.5px; }
   #solution .sol-table :is(th, td) { padding: 4px 3px; }
@@ -181,8 +193,6 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
   #solution .sol-table :is(th, td):first-child { padding-left: 0; }
   #solution .sol-table :is(th, td):last-child { padding-right: 0; }
   #solution .sol-table td:is(:first-child, :last-child) { hyphens: auto; }
-  #solution .gb-table-wrap { background: linear-gradient(to right, var(--card, #fff) 30%, transparent) left / 24px 100% no-repeat local, linear-gradient(to left, var(--card, #fff) 30%, transparent) right / 24px 100% no-repeat local,
-    linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent) right / 10px 100% no-repeat scroll; }
 }
 
 /* Böschung (js/solution-slope.js): Lamellentabelle mit bis zu 13 Spalten und Abtastung F(θ) – engere Zellen, Zahlen
@@ -207,7 +217,7 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
 @media print {
   /* durchgehende Linie links statt je Element unterbrochen; Ergebniszeilen gleich eingerückt wie die Formeln */
   #solution .sol-body { border-left: 2px solid #cbd5e1 !important; padding-left: 10px; }
-  #solution .sol-body > :not(.why, .d-terms) { border-left: 0; padding-left: 0; margin-left: 0; }
+  #solution .sol-body > :not(.why, .d-terms, .sol-sk) { border-left: 0; padding-left: 0; margin-left: 0; }
   html[data-sol-mode="exam"] #solution .sol-body { border-left: 0 !important; padding-left: 0; }
   #solution .sol-part { break-after: avoid; }
   #solution .gb-step-verdict { display: none; }

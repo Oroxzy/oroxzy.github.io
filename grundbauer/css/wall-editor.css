@@ -9,7 +9,7 @@
 .gb-we-grid path { fill: none; stroke: var(--muted); shape-rendering: crispEdges; }
 .gb-we-grid-fine { stroke-width: 0.5; stroke-opacity: 0.16; }
 .gb-we-grid-coarse { stroke-width: 0.8; stroke-opacity: 0.42; }
-.gb-we-note { fill: var(--muted); font-size: 10px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.gb-we-note { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
 
 /* Erde, Gelände, Beton */
 .gb-we-soil { fill: var(--gb-layer-1); opacity: 0.5; }

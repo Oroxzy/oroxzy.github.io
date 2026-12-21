@@ -27,6 +27,17 @@ const rUp = (value, o = {}) => {
   const d = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
   return fixedUp(value, d).replace('-', '−');
 };
+// Zwei Zahlen für „a ist nicht länger als b“: a als Mindestmass aufgerundet, b gerundet; passen die gezeigten Zahlen
+// nicht zum Satz (a knapp unter b), stehen beide mit mehr Stellen da
+const notAbove = (a, b, o = {}) => {
+  const ta = rUp(a, o);
+  const tb = r(b, o);
+  if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) return [ta, tb];
+  const d0 = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
+  if (Number(fixedUp(a, d0)) <= Number(fixed(b, d0))) return [ta, tb];
+  for (let d = d0 + 1; d < 6; d++) if (Number(fixed(a, d)) <= Number(fixed(b, d))) return [fixed(a, d).replace('-', '−'), fixed(b, d).replace('-', '−')];
+  return [fixed(a, 6).replace('-', '−'), fixed(b, 6).replace('-', '−')];
+};
 // F_min mit seinen eigenen Stellen (1.78, 1.781), mindestens 2 – wie Karte und Lösungsweg
 const fMin = (value) => (typeof value === 'number' && Number.isFinite(value) ? fixed(value, exactDigits(value)).replace('-', '−') : f2(value));
 const s = (value) => (value === null || value === undefined || value === '' ? '–' : String(value));
@@ -50,7 +61,7 @@ const VALUE_NAMES = {
   gws: () => L('Grundwasserspiegel', 'groundwater level'),
   q: () => L('Auflast q', 'surcharge q'),
   u: () => L('Kopfüberstand u', 'head projection u'),
-  gammaG: () => L('Partialfaktor γ_G', 'partial factor γ_G'),
+  gammaG: () => L('Teilsicherheitsbeiwert γ_G', 'partial factor γ_G'),
 };
 const valueName = (name) => (VALUE_NAMES[name] ? VALUE_NAMES[name]() : s(name));
 
@@ -63,7 +74,7 @@ export function situationText(key) {
   const anchored = parts[0] === 'verankert';
   const kase = parts[1].replace(/^Fall\s*/, '');
   const phi = parts[2].replace(/^phi\s*/, '');
-  return `${anchored ? L('einfach verankert', 'single-anchored') : L('unverankert', 'cantilever')}, ${L('Fall', 'case')} ${kase}, φ = ${phi === '?' ? '?' : `${phi}°`}`;
+  return `${anchored ? L('einfach verankert', 'single-anchored') : L('unverankert', 'cantilever')}, ${L('Fall', 'case')} ${kase}, ${/\d/.test(phi) ? `φ = ${phi}°` : L('φ fehlt', 'φ missing')}`;
 }
 
 // Regel des Grundwasserfalls (sheet-pile.js sheetPileCase)
@@ -93,8 +104,8 @@ export const MESSAGES = {
   spSigmaInvalid: (p) => L(`Die zulässige Spannung für ${s(p.steel)} muss grösser als 0 sein.`, `The allowable stress for ${s(p.steel)} must be greater than 0.`),
   // Anwendungsbereich der Tabelle Kap. 8 (Hinweise, die Rechnung läuft weiter)
   spCantileverHigh: (p) => L(
-    `Unverankerte Spundwände eignen sich nur für kleine Höhen (etwa 3 bis ${n(p.max, 0)} m). Bei H = ${n(p.H, 2)} m eine Verankerung oder Abstützung prüfen („Anker“ einschalten).`,
-    `Cantilever sheet piles only suit small heights (about 3 to ${n(p.max, 0)} m). With H = ${n(p.H, 2)} m consider an anchor or a prop (switch on “anchor”).`),
+    `Unverankerte Spundwände eignen sich nur für kleine Höhen (etwa 3 bis ${n(p.max, 0)} m). Bei H = ${n(p.H, 2)} m eine Verankerung oder Abstützung prüfen („verankert“ einschalten).`,
+    `Cantilever sheet piles only suit small heights (about 3 to ${n(p.max, 0)} m). With H = ${n(p.H, 2)} m consider an anchor or a prop (switch on “anchored”).`),
   spGammaOutside: (p) => L(
     `Die Beiwerte der Tabelle Kap. 8 gelten für Böden mit γ etwa ${n(p.min, 0)} bis ${n(p.max, 0)} kN/m³; hier ist γ = ${n(p.gamma, 2)} kN/m³. Die Werte sind dann nur eine Näherung.`,
     `The chapter-8 table coefficients apply to soils with γ of about ${n(p.min, 0)} to ${n(p.max, 0)} kN/m³; here γ = ${n(p.gamma, 2)} kN/m³. The values are then only an approximation.`),
@@ -160,8 +171,8 @@ export const MESSAGES = {
     `Gebraucht: ${coefList(p.names)} für ${anchoredText(p.anchored)} Spundwand, Fall ${s(p.case)}, φ = ${n(p.phi, 3)}°.`,
     `Needed: ${coefList(p.names)} for ${anchoredText(p.anchored)} sheet pile, case ${s(p.case)}, φ = ${n(p.phi, 3)}°.`),
   spCoefInvalid: (p) => L(
-    `Der Beiwert ${GREEK[p.name] || s(p.name)} muss eine Zahl grösser als 0 sein (δ als Zahl bis 10 oder als Tausenderwert, z. B. 111).`,
-    `Coefficient ${GREEK[p.name] || s(p.name)} must be a number greater than 0 (δ as a number up to 10 or as a per-mille value, e.g. 111).`),
+    `Der Beiwert ${GREEK[p.name] || s(p.name)} muss eine Zahl grösser als 0 sein (δ bis 1 gilt als Zahl, grössere Werte als ‰, z. B. 111 = 0.111).`,
+    `Coefficient ${GREEK[p.name] || s(p.name)} must be a number greater than 0 (δ up to 1 counts as a number, larger values as ‰, e.g. 111 = 0.111).`),
   spCoefStale: (p) => {
     const names = String(p.expected || '').startsWith('verankert') ? 'α, β und δ' : 'α und β';
     const namesEn = String(p.expected || '').startsWith('verankert') ? 'α, β and δ' : 'α and β';
@@ -172,6 +183,30 @@ export const MESSAGES = {
   spCoefUnconfirmed: (p) => L(
     `Bitte bestätigen, dass die eingegebenen Beiwerte für „${situationText(p.expected)}“ gelten.`,
     `Please confirm that the entered coefficients apply to “${situationText(p.expected)}”.`),
+
+  // T_erf = L_erf − min(H, H′) (Prüfrunde 26-12, Frage 10): Mit H′ < H (q < 10 kN/m²) ist die Grenze H′, sonst H
+  spWallTooShort: (p, o) => {
+    const de = [p.qLow ? 'mit der Auflast der Tabelle rechnen (q = 10 kN/m², dann H′ = H)' : '', p.input ? 'die Beiwerte prüfen' : ''].filter(Boolean).join(' oder ');
+    const en = [p.qLow ? 'use the surcharge of the table (q = 10 kN/m², then H′ = H)' : '', p.input ? 'check the coefficients' : ''].filter(Boolean).join(' or ');
+    const byHf = typeof p.Hfict === 'number' && typeof p.H === 'number' && p.Hfict < p.H - 1e-9;
+    // H′ < 0.5 m (und < H): fiktive Wand zu niedrig für die Tabellen (A32R1)
+    if (byHf && p.small) {
+      // so viele Stellen, dass H′ sichtbar unter 0.5 m liegt (0.4999 nicht als „0.5“)
+      const hf = Math.round(p.Hfict * 1e3) / 1e3 < 0.5 ? n(p.Hfict, 3) : Math.round(p.Hfict * 1e4) / 1e4 < 0.5 ? n(p.Hfict, 4) : n(Math.floor(p.Hfict * 1e4) / 1e4, 4);
+      return L(
+        `Keine Bemessung: Mit kleiner Auflast (q/γ unter 0.5 m) zieht die Umrechnung 0.5 m − q/γ von der Wandhöhe ab; übrig bleibt eine fiktive Wand von nur H′ = ${hf} m, niedriger als 0.5 m. Für eine so verkürzte Wand tragen die Tabellen nach Kap. 8 nicht: ${p.anchored ? 'Moment und Ankerkraft gingen' : 'Das Moment ginge'} gegen null.${de ? ` Abhilfe: ${de}.` : ''}`,
+        `No design: with a small surcharge (q/γ below 0.5 m) the conversion takes 0.5 m − q/γ off the wall height, leaving a fictitious wall of only H′ = ${hf} m, lower than 0.5 m. The chapter-8 tables do not apply to a wall shortened this much: ${p.anchored ? 'moment and anchor force would' : 'the moment would'} tend to zero.${en ? ` Remedy: ${en}.` : ''}`);
+    }
+    if (byHf) {
+      const [Lt, Ht] = notAbove(p.L, p.Hfict, o);
+      return L(
+        `Keine Bemessung: L_erf = ${Lt} m ist nicht länger als die fiktive Höhe H′ = ${Ht} m. Mit H′ kleiner als H = ${n(p.H, 3)} m gilt T_erf = L_erf − H′: Die Wand hätte keine Einbindung und am Fuss kein Auflager.${de ? ` Abhilfe: ${de}.` : ''}`,
+        `No design: L_req = ${Lt} m is not longer than the fictitious height H′ = ${Ht} m. With H′ smaller than H = ${n(p.H, 3)} m, T_req = L_req − H′: the wall would have no embedment and no support at the toe.${en ? ` Remedy: ${en}.` : ''}`);
+    }
+    return L(
+      `Keine Bemessung: L_erf = ${rUp(p.L, o)} m ist nicht länger als die Wandhöhe H = ${n(p.H, 3)} m. Die Wand hätte keine Einbindung und am Fuss kein Auflager.${de ? ` Abhilfe: ${de}.` : ''}`,
+      `No design: L_req = ${rUp(p.L, o)} m is not longer than the wall height H = ${n(p.H, 3)} m. The wall would have no embedment and no support at the toe.${en ? ` Remedy: ${en}.` : ''}`);
+  },
 
   // ---------- Fälle (für die Anzeige) ----------
   spCase1: () => L('Fall 1: kein Grundwasser oder Grundwasser unter dem Spundwandfuss', 'Case 1: no groundwater or groundwater below the toe'),
@@ -195,8 +230,18 @@ export const MESSAGES = {
     const head = L(
       `Die massgebende Einbindetiefe ${r(p.depth, o)} m gilt noch für Fall ${s(p.case)}; so tief gilt aber Fall ${s(p.caseNew)}.`,
       `The governing embedment depth of ${r(p.depth, o)} m still belongs to case ${s(p.case)}; at that depth, however, case ${s(p.caseNew)} applies.`);
+    if (p.blocked) {
+      const why = REASONS[p.blocked.reason];
+      const to = typeof p.blocked.depth === 'number' ? r(p.blocked.depth, o) : '';
+      if (p.blocked.reason === 'spProfileGap' && to) {
+        return `${head} ${L(`Mit Fall ${s(p.caseNew)} muss die Wand bis ${to} m unter Gelände reichen; so tief sind keine Bodenschichten eingegeben. Bitte die Schichten tiefer eingeben.`, `With case ${s(p.caseNew)} the wall has to reach ${to} m below ground; no soil layers are entered down to there. Please enter the layers deeper.`)}`;
+      }
+      return `${head} ${why && to
+        ? L(`Mit Fall ${s(p.caseNew)} muss die Wand bis ${to} m unter Gelände reichen; bis dorthin gilt Kap. 8 nicht (${why()}).`, `With case ${s(p.caseNew)} the wall has to reach ${to} m below ground; chapter 8 does not apply down to there (${why()}).`)
+        : L(`Mit Fall ${s(p.caseNew)} ergibt sich keine gültige Bemessung.`, `Case ${s(p.caseNew)} does not give a valid design.`)}`;
+    }
     return typeof p.adopt === 'number'
-      ? `${head} ${L(`Mit den Beiwerten für Fall ${s(p.caseNew)} aus der Tabelle Kap. 8 ergibt sich T = ${f2(p.adopt)} m – Einbindetiefe übernehmen.`, `With the case-${s(p.caseNew)} coefficients from the chapter-8 table this gives T = ${f2(p.adopt)} m – adopt the embedment depth.`)}`
+      ? `${head} ${L(`Mit den Beiwerten für Fall ${s(p.caseAdopted || p.caseNew)} aus der Tabelle Kap. 8 ergibt sich T = ${f2(p.adopt)} m${typeof p.M === 'number' ? `, L_Profil = ${rUp(p.length, o)} m und M_max = ${f2(p.M)} kNm/m` : ''} – Einbindetiefe übernehmen.`, `With the case-${s(p.caseAdopted || p.caseNew)} coefficients from the chapter-8 table this gives T = ${f2(p.adopt)} m${typeof p.M === 'number' ? `, L_section = ${rUp(p.length, o)} m and M_max = ${f2(p.M)} kNm/m` : ''} – adopt the embedment depth.`)}`
       : `${head} ${L(`Einbindetiefe übernehmen: Die App rechnet dann mit Fall ${s(p.caseNew)} weiter.`, `Adopt the embedment depth: the app then continues with case ${s(p.caseNew)}.`)}`;
   },
   spCaseNearBoundary: (p) => {
@@ -217,13 +262,19 @@ export const MESSAGES = {
       `GWS ${n(p.gws, 3)} m liegt ${where} der Fallgrenze ${name} = ${n(p.depth, 3)} m: Die App wählt Fall ${s(p.case)} (${caseRule(p.case)}). Läge der Wasserspiegel auf der anderen Seite der Grenze, gälte Fall ${s(p.caseOther)} mit anderen Beiwerten – die Lage des GWS prüfen.`,
       `GWL ${n(p.gws, 3)} m lies ${where} the case boundary ${name} = ${n(p.depth, 3)} m: the app chooses case ${s(p.case)} (${caseRule(p.case)}). If the water level were on the other side of the boundary, case ${s(p.caseOther)} would apply with different coefficients – check the groundwater level.`);
   },
-  spQNotStandard: (p, o) => (p.q === 0
-    ? L(
-      `Ohne Auflast (q = 0): Die Beiwerte aus Kap. 8 gelten für eine Auflast von 10 kN/m². Die App rechnet darum mit der fiktiven Höhe H′ = H − 0.5 m = ${r(p.Hfict, o)} m. Ist eine Auflast vorgesehen, q = 10 kN/m² eingeben (dann H′ = H).`,
-      `No surcharge (q = 0): the coefficients from chapter 8 apply to a surcharge of 10 kN/m². The app therefore uses the fictitious height H′ = H − 0.5 m = ${r(p.Hfict, o)} m. If a surcharge is intended, enter q = 10 kN/m² (then H′ = H).`)
-    : L(
-      `Auflast q = ${n(p.q, 2)} kN/m² statt 10 kN/m²: Die Beiwerte aus Kap. 8 gelten für 10 kN/m². Die App rechnet mit der fiktiven Höhe H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.${typeof p.H === 'number' && p.Hfict < p.H - 1e-9 ? ' H′ ist damit kleiner als H: Länge und Moment fallen kleiner aus als mit 10 kN/m².' : ''}`,
-      `Surcharge q = ${n(p.q, 2)} kN/m² instead of 10 kN/m²: the coefficients from chapter 8 apply to 10 kN/m². The app uses the fictitious height H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.${typeof p.H === 'number' && p.Hfict < p.H - 1e-9 ? ' H′ is therefore smaller than H: length and moment come out smaller than with 10 kN/m².' : ''}`)),
+  // H′ < H: Die Einbindetiefe zählt von H′ aus, T_erf = L_erf − min(H, H′) (Prüfrunde 26-12, Frage 10)
+  spQNotStandard: (p, o) => {
+    const below = typeof p.H === 'number' && typeof p.Hfict === 'number' && p.Hfict < p.H - 1e-9;
+    const tDe = below ? ' Die Einbindetiefe ist dann T_erf = L_erf − H′ (nicht L_erf − H).' : '';
+    const tEn = below ? ' The embedment depth is then T_req = L_req − H′ (not L_req − H).' : '';
+    return p.q === 0
+      ? L(
+        `Ohne Auflast (q = 0): Die Beiwerte aus Kap. 8 gelten für eine Auflast von 10 kN/m². Die App rechnet darum mit der fiktiven Höhe H′ = H − 0.5 m = ${r(p.Hfict, o)} m.${tDe} Ist eine Auflast vorgesehen, q = 10 kN/m² eingeben (dann H′ = H).`,
+        `No surcharge (q = 0): the coefficients from chapter 8 apply to a surcharge of 10 kN/m². The app therefore uses the fictitious height H′ = H − 0.5 m = ${r(p.Hfict, o)} m.${tEn} If a surcharge is intended, enter q = 10 kN/m² (then H′ = H).`)
+      : L(
+        `Auflast q = ${n(p.q, 2)} kN/m² statt 10 kN/m²: Die Beiwerte aus Kap. 8 gelten für 10 kN/m². Die App rechnet mit der fiktiven Höhe H′ = H − 0.5 m + q/γ = ${r(p.Hfict, o)} m.${below ? ' H′ ist damit kleiner als H: Länge und Moment fallen kleiner aus als mit 10 kN/m².' : ''}${tDe}`,
+        `Surcharge q = ${n(p.q, 2)} kN/m² instead of 10 kN/m²: the coefficients from chapter 8 apply to 10 kN/m². The app uses the fictitious height H′ = H − 0.5 m + q/γ = ${r(p.Hfict, o)} m.${below ? ' H′ is therefore smaller than H: length and moment come out smaller than with 10 kN/m².' : ''}${tEn}`);
+  },
   spTBelowGov: (p, o) => L(
     `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${rUp(p.Tgov, o)} m.`,
     `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${rUp(p.Tgov, o)} m.`),

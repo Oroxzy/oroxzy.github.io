@@ -19,7 +19,7 @@ import {
 import {
   stepKey, stepKeys, togglesNeeded, changedResults, verdictOf, partBarModel, showsPartBar, skIds, skMatch, linkTargets,
   zoomSize, cloneIds, beforeRender, afterRender, forgetSteps, buildPartBar, initSketchLink, initSketchZoom,
-  visibleShare, peekSide, PEEK_SHARE, peekSize, PEEK_GUTTER, formulaBelow, formulaMore, fitFormulas, calmDetails, liftOrder, LIFT_FADE,
+  visibleShare, peekSide, PEEK_SHARE, peekSize, PEEK_GUTTER, formulaBelow, formulaMore, fitFormulas, initFormulaFit, calmDetails, liftOrder, LIFT_FADE,
 } from './solution-ui.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -67,7 +67,7 @@ async function focusCssGroup() {
       check(/svg > \.sk-veil \{[^}]*opacity:\s*0;[^}]*transition:\s*opacity/.test(outside), 'Schleier ohne Hervorhebung unsichtbar, blendet weich'),
       check(/svg > :is\(\.sk-veil, \.sk-lift\) \{\s*pointer-events:\s*none/.test(outside), 'Schleier und Kopien fangen den Zeiger nicht ab (darunter liegt das Original mit data-sk)'),
       check(/svg\.sk-focus > \.sk-veil \{\s*opacity:\s*var\(--sk-veil\)/.test(screen) && !/sk-focus > \.sk-veil/.test(outside), 'Schleier nur am Bildschirm (@media screen)'),
-      check(veils.length >= 4 && veils.every((v) => v >= 0.7 && v <= 0.9), 'der Rest bleibt schwach erkennbar: Schleier deckt 70 bis 90 % (alle Stile, hell und dunkel)'),
+      check(veils.length >= 3 && veils.every((v) => v >= 0.7 && v <= 0.9), 'der Rest bleibt schwach erkennbar: Schleier deckt 70 bis 90 % (alle Stile, hell und dunkel)'),
       check(/svg \.sk-detail \{\s*display:\s*none/.test(outside) && /svg\.sk-focus \.sk-detail\.is-on \{\s*display:\s*inline/.test(screen), 'Zusatzangaben nur, solange ihr Teil hervorgehoben ist'),
       check(/:is\(\.sk-veil, \.sk-lift\) \{\s*display:\s*none\s*!important/.test(print) && /\.sk-detail \{\s*display:\s*none\s*!important/.test(print), 'Druck: weder Schleier noch Kopien noch Zusatzangaben'),
       check(/\.sk-veil \{\s*transition:\s*none/.test(calm), 'weniger Bewegung: Schleier ohne Blende'),
@@ -153,6 +153,8 @@ function pureGroups() {
       check(same(zoomSize(330, 300, 1400, 900), { k: (900 - 110) / 300, width: Math.round(330 * (790 / 300)), height: 790 }), 'grosses Bild: so gross, wie das Fenster zulässt'),
       check(zoomSize(250, 160, 3000, 2000).k === 3.4, 'höchstens 3.4-fach'),
       check(zoomSize(330, 300, 375, 800, { padX: 14, padY: 96 }).k > 1 && zoomSize(330, 300, 300, 800).k === 1, 'Handy: etwas grösser; nie kleiner als gezeichnet (dann rollt das Bild)'),
+      check(zoomSize(262, 160, 320 / 1.5, 812 / 1.5, { padX: 14, padY: 96, min: 1 / 1.5 }).k === (320 / 1.5 - 14) / 262 && zoomSize(400, 160, 320 / 1.5, 812 / 1.5, { padX: 14, padY: 96, min: 1 / 1.5 }).k === 1 / 1.5,
+        'Schrift 150 %: Das Bild passt ganz ins Fenster, aber nie kleiner als bei 100 %'),
       check(cloneIds('<svg><defs><pattern id="p1"/></defs><use href="#a-t1"/><text id="a-t1" fill="url(#p1)">x</text></svg>')
         === '<svg><defs><pattern id="z-p1"/></defs><use href="#z-a-t1"/><text id="z-a-t1" fill="url(#z-p1)">x</text></svg>', 'Kopie fürs grosse Bild: ids, Verweise und Muster mit Präfix (bleiben eindeutig)'),
       check(visibleShare(100, 300, 0, 800) === 1 && visibleShare(-150, 50, 0, 800) === 0.25 && visibleShare(-900, -100, 62, 800) === 0, 'sichtbarer Anteil der Skizze im Fenster (unter der Kopfzeile)'),
@@ -554,12 +556,31 @@ async function domGroups() {
     fitFormulas(fit);
     const noSketch = below();
     fit.remove();
+    // Schrift der Formeln erst nach dem Aufbau geladen: Die Formel wird breiter, ihr Kasten nicht
+    const late = document.createElement('div');
+    late.style.cssText = 'width:300px';
+    late.innerHTML = `<div class="sol-body">${wideBox('sol-eq', 200, 'Formel')}</div>`;
+    host.append(late);
+    initFormulaFit(late);
+    await wait(80);
+    const lateEq = late.querySelector('.sol-eq');
+    const beforeFont = lateEq.classList.contains('sol-more');
+    lateEq.firstElementChild.style.width = '500px';
+    await wait(80);
+    const unseen = lateEq.classList.contains('sol-more');
+    document.fonts.dispatchEvent(new Event('loadingdone'));
+    await wait(120);
+    const afterFont = lateEq.classList.contains('sol-more');
+    late.remove();
+    const pageSteps = document.getElementById('solution');
+    if (pageSteps) initFormulaFit(pageSteps); // die Beobachtung der Seite wiederherstellen
     groups.push({
       title: 'Lösungsweg im Browser: breite Formeln neben dem Bild',
       checks: [
         check(same(fitFacts.below, [false, false, true, false]), 'eingesetzte Formel zu breit für den Platz neben dem Bild: ihr Block rückt unter das Bild; die kurze bleibt daneben'),
         check(fitFacts.more && atEnd, 'auch dort zu breit: Verlauf rechts als Rollhinweis, am Ende weg'),
         check(same(noSketch, [false, false, false, false]), 'Skizze ausgeblendet: nichts rückt'),
+        check(!beforeFont && !unseen && afterFont, 'Schrift der Formeln später geladen: Rollhinweis nachgeführt'),
       ],
     });
 

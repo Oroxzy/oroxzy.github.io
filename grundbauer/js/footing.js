@@ -3,7 +3,7 @@
 //
 // Alle Beiwerte kommen aus veröffentlichten Formeln (Prandtl/Reissner, Brinch Hansen, De Beer/Vesić, Steinbrenner);
 // Tabellen gibt es hier keine. Einheiten: m, kN, kN/m², kN/m³, Grad; M_E in MN/m².
-import { GAMMA_W } from './model.js';
+import { GAMMA_W, ME_ASK } from './model.js';
 
 export const FOOTING_SHAPES = ['strip', 'rect'];
 export const FOOTING_DEFAULTS = Object.freeze({
@@ -356,6 +356,7 @@ export function computeFooting(model) {
     };
     result.soil = soil;
     if (gws !== null && gws < t - 1e-9) warn('ftWaterAboveBase', { gws, t });
+    if (q > 0) warn('ftSurchargeHolding', { value: q });
 
     // Lasten
     const Vk = input.VG + input.VQ;
@@ -439,6 +440,20 @@ export function computeFooting(model) {
     Object.assign(result.loads, { m: at.m, adhesion, dependsOnLoad, at: at.V });
     if (at.factors.icClipped && cD > 0) warn('ftIcClipped', { phiD, deltaR: input.deltaR });
     if (at.factors.slides) warn('ftUndrainedSliding', { H: at.H, Ac: AEff * cD });
+    // Gleiten unter der Horizontallast: H_d gegen V_d·tan φ_d + A′·c_d (undrainiert A′·c_d). Kein eigener Nachweis, aber
+    // ein Fundament, das gleitet, ist nicht erfüllt (Prüfrunde 19.12.2026: drainiert kam dazu gar keine Meldung).
+    // Geneigte Sohle (quer zur Last, α > 0): Kräfte in der Sohle, T = H·cos α − V·sin α, N = V·cos α + H·sin α. Ist T
+    // negativ, zieht die Vertikallast das Fundament die Sohle hinunter: Dann zählt der Betrag, auch ohne Horizontallast
+    // (Prüfrunde 20.12.2026: galt als erfüllt)
+    if (Vk > 0 && (tanD > 0 || input.alpha > 0)) {
+      const a = input.alpha * DEG;
+      const T = at.H * Math.cos(a) - at.V * Math.sin(a);
+      const N0 = at.V * Math.cos(a) + at.H * Math.sin(a);
+      const Rs = undrained ? AEff * cD : N0 * Math.tan(phiD * DEG) + AEff * cD;
+      const down = -T > Rs * (1 + 1e-12);
+      result.sliding = { H: at.H, T, N: N0, R: Rs, down, ok: !down && (undrained ? !at.factors.slides : T <= Rs * (1 + 1e-12)) };
+      if (down || (!undrained && !result.sliding.ok)) warn('ftSliding', { H: at.H, T, R: Rs, alpha: input.alpha, strip, undrained });
+    }
     if (Vk > 0) {
       const ok = Vd <= result.R * (1 + 1e-12);
       result.verdict = { E: Vd, R: result.R, ok, eta: result.R > 0 ? Vd / result.R : Infinity };
@@ -448,7 +463,10 @@ export function computeFooting(model) {
     // Gelände geneigt
     if (input.beta > 0) {
       // undrainiert (φ_d = 0) gilt g_c = 1 − β/147: kein „zu steil“ (Prüfrunde 10.12.2026)
-      if (phiD > 1e-9 && input.beta >= phiD - 1e-9) warn('ftSlopeSteep', { beta: input.beta, phiD });
+      if (phiD > 1e-9 && input.beta >= phiD - 1e-9) {
+        warn('ftSlopeSteep', { beta: input.beta, phiD });
+        result.slopeValid = false; // die Geländeneigungsfaktoren gelten nicht: kein gültiger Nachweis
+      }
       else warn('ftSlopeCheck', { beta: input.beta });
     }
 
@@ -503,6 +521,7 @@ function settlement(input, layers, ob, Vk, warn) {
     for (const nr of missing) warn('ftSettlementNoME', { layer: nr });
     return null;
   }
+  for (const row of out.rows) if (row.ME >= ME_ASK) warn('ftMELarge', { layer: row.nr, value: row.ME });
   if (input.eb > 0 || input.el > 0) warn('ftSettlementEccentric', {});
   out.MEeq = compliance > 0 ? out.Js / compliance : null;
   if (!(p0 > 0)) {

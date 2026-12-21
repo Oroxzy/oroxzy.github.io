@@ -9,7 +9,7 @@ import { computeFooting } from './footing.js';
 import { sanitizeModel, clone } from './model.js';
 import { EXAMPLES } from './examples.js';
 import {
-  slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, wallSuggestItems,
+  embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, wallSuggestItems,
   earthSuggestItems, sheetSuggestItems,
 } from './app.js';
 import { setLanguage, lang } from './i18n.js';
@@ -383,6 +383,17 @@ function depthGroup() {
     const no = withLanguage('en', () => earthSuggestItems({ ok: false, max: 5, withWater: true })[0].text);
     checks.push(check(wet.includes('E<sub>ah,ges</sub>') && !dry.includes(',ges') && no.includes('E<sub>ah,tot</sub>'), 'Vorschlag Einbindetiefe: E_ph / E_ah,ges mit Wasser, E_ph / E_ah ohne'));
   }
+  {
+    // Änderungsprüfung 20.12.2026: Ist K_ah einer Schicht nicht definiert (β > φ), fehlt ihr Anteil in E_ah – das Verhältnis
+    // sieht zu gut aus, also kein Vorschlag (vorher „T = 2.95 m, E_ph / E_ah = 1.36 ≥ 1.35“)
+    const steep = { ...exampleModel('passiv'), T: 1.25 };
+    const all = { earth: earthModule };
+    const before = embedmentRatio(compute(steep, all));
+    steep.beta = Math.max(...steep.layers.filter((layer) => layer.side === 'active').map((layer) => layer.phi)) - 1;
+    const result = compute(steep, all);
+    checks.push(check(before && !before.ok && result.ep.ratio && result.ep.errors.some((e) => e.code === 'epKUndefined') && embedmentRatio(result) === null,
+      'Erddruck mit nicht definiertem K_ah einer Schicht: kein Vorschlag für die Einbindetiefe'));
+  }
   p.T = 1.25;
   const se = suggestEmbedment(p, ev);
   const pl = clone(p);
@@ -394,7 +405,7 @@ function depthGroup() {
     setLanguage('de', { store: false });
     try {
       const bar = suggestBarHtml(footingSuggestItems({ ok: true, strip: true, b0: 1.2, b: 1.5, eta: 0.9 }, { ok: true, t0: 0.8, t: 1.2, eta: 0.95 }));
-      checks.push(check(bar.split('Mehrgewicht').length === 2 && bar.includes('V<sub>G</sub>') === false && bar.includes('V_G nachführen'), 'Fundament: Hinweis „Mehrgewicht in V_G nachführen“ einmal unter den Knöpfen'));
+      checks.push(check(bar.split('Mehrgewicht').length === 2 && bar.includes('V<sub>G</sub> nachführen') && !bar.includes('V_G'), 'Fundament: Hinweis „Mehrgewicht in V_G nachführen“ einmal unter den Knöpfen'));
       const m = exampleModel('fundament-einzel-ausmitte');
       m.layers = [{ id: 0, side: 'active', h: 20, gamma: 18, phi: 0, c: 5, ME: 10 }];
       Object.assign(m.footing, { shape: 'rect', b: 1, l: 200, t: 0.5, VG: 200000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0 });
@@ -440,7 +451,7 @@ async function barGroup() {
     const wallItems = wallSuggestItems(suggestWall(wm, wallEvaluate));
     const wallHtml = suggestBarHtml(wallItems, { concrete: true });
     checks.push(check(wallItems.length === 3 && wallHtml.includes('Ferse b<sub>R</sub> = 105 cm übernehmen') && wallHtml.includes('Schubnocke 40 × 20 cm übernehmen') && wallHtml.includes('Sporn b<sub>L</sub>')
-      && wallHtml.includes('Gleiten F = ') && wallHtml.includes('m² Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
+      && wallHtml.includes('Gleiten F<sub>G</sub> = ') && wallHtml.includes('Kippen F<sub>K</sub> = ') && wallHtml.includes('m² Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
     'Stützmauer: Ferse, Schubnocke und Sporn mit Kippen, Gleiten und zusätzlichem Beton'));
     const fm = exampleModel('fundament-streifen-kies');
     fm.footing.VG *= 3;

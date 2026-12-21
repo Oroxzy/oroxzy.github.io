@@ -18,11 +18,11 @@ export const MESSAGES = {
     : L(`Der Erddruck wird nicht gerechnet: ${num(p.count)} Eingaben sind ungültig.`, `Earth pressure is not calculated: ${num(p.count)} inputs are invalid.`)),
   epActiveProfileShort: (p) => L(
     `„Unterste Schicht fortsetzen“ ist aus: Die aktiven Schichten reichen nur bis ${num(p.value)} m, gerechnet wird bis ${num(p.depth)} m.`,
-    `“Continue lowest layer” is off: the active layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,
+    `“Continue the lowest layer” is off: the active layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,
   ),
   epPassiveProfileShort: (p) => L(
     `„Unterste Schicht fortsetzen“ ist aus: Die passiven Schichten reichen nur bis ${num(p.value)} m, gerechnet wird bis ${num(p.depth)} m.`,
-    `“Continue lowest layer” is off: the passive layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,
+    `“Continue the lowest layer” is off: the passive layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,
   ),
   epKUndefined: (p) => L(
     `Schicht ${layer(p)} (${sideDe(p)}): Für φ = ${num(p.phi)}°, α = ${num(p.alpha)}°, β = ${num(p.beta)}° ist der Erddruckbeiwert nicht definiert (z. B. Gelände steiler als φ).`,
@@ -35,9 +35,18 @@ export const MESSAGES = {
 
   // Hinweise
   epPassivePhiHigh: (p) => L(
-    `Passive Schicht ${layer(p)}: Bei φ = ${num(p.phi)}° > 35° überschätzt die Formel nach Coulomb den Erdwiderstand K_ph.`,
-    `Passive layer ${layer(p)}: with φ = ${num(p.phi)}° > 35° the Coulomb formula overestimates the passive coefficient K_ph.`,
+    `Passive Schicht ${layer(p)}: Bei φ = ${num(p.phi)}° > 35° überschätzt die Formel nach Coulomb den Erdwiderstandsbeiwert K_ph.`,
+    `Passive layer ${layer(p)}: with φ = ${num(p.phi)}° > 35° the Coulomb formula overestimates the passive earth pressure coefficient K_ph.`,
   ),
+  epPassiveSteep: (p) => (p.c > 0
+    ? L(
+      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${Number.isFinite(p.flat) && p.flat > 0 ? ` (bei ebenem Gelände ${num(p.flat)})` : ''} gilt nur, wenn die bindige Schicht so steil steht; das ist nachzuweisen, sonst liegt der Wert auf der unsicheren Seite.`,
+      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${Number.isFinite(p.flat) && p.flat > 0 ? ` (level ground: ${num(p.flat)})` : ''} only applies if the cohesive layer stands that steeply; this must be checked, otherwise the value is on the unsafe side.`,
+    )
+    : L(
+      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. So steil steht nichtbindiger Boden nicht; K_ph = ${num(p.value)} ist viel zu gross (unsichere Seite).`,
+      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. Cohesionless soil does not stand that steeply; K_ph = ${num(p.value)} is far too large (unsafe side).`,
+    )),
   epMinPressureUndefined: (p) => L(
     `Schicht ${layer(p)}: Der Mindesterddruck mit φ = 40° ist für diese Winkel nicht definiert und wird nicht angesetzt.`,
     `Layer ${layer(p)}: the minimum earth pressure with φ = 40° is not defined for these angles and is not applied.`,
@@ -59,8 +68,8 @@ export const MESSAGES = {
     'At-rest pressure: only down to the excavation level; embedment depth and passive layers are not considered.',
   ),
   epAtRestAngles: () => L(
-    'Ruhedruck: K₀ = 1 − sin φ gilt für eine senkrechte Wand und waagrechtes Gelände; α und β gehen nicht in K₀ ein.',
-    'At-rest pressure: K₀ = 1 − sin φ applies to a vertical wall and level ground; α and β do not enter K₀.',
+    'Ruhedruck: K₀ = 1 − sin φ gilt für eine senkrechte Wand und waagrechtes Gelände; α und β werden nicht angesetzt.',
+    'At-rest pressure: K₀ = 1 − sin φ applies to a vertical wall and level ground; α and β are not applied.',
   ),
   epAtRestCohesion: () => L(
     'Ruhedruck: Die Kohäsion wird nicht angesetzt.',

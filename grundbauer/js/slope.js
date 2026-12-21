@@ -1,7 +1,9 @@
 // Böschung: Standsicherheit einer einfachen Böschung mit drei Verfahren in einer Rechnung –
-//   1. unendlich lange Reibungsböschung (Überschlag),
+//   1. unendlich lange Reibungsböschung (Überschlag; für Schichten ohne Kohäsion im Urteil, Entscheid vom 21.12.2026),
 //   2. Starrkörperverfahren (ebene Gleitfuge durch den Böschungsfuss, Neigung θ gesucht),
 //   3. Lamellenverfahren nach Bishop (vereinfacht) mit Suche des massgebenden Gleitkreises (massgebend).
+// Urteil: das kleinste F aus Gleitkreis, freier Gleitfläche (nur mit dem Umschalter) und F∞ der Schichten ohne
+// Kohäsion, die in der Böschungsfläche austreten (sl.governs = 'circle' | 'free' | 'infinite').
 // Ohne DOM, in Node testbar. Schema (verbindlich): docs/web/schema-boeschung.md.
 //
 // Vorbild für Bishop ist die Desktop-App (GesamtstabilitaetBerechnung.xojo_code): Lamellengrenzen, Simpson-Gewichte
@@ -27,7 +29,8 @@
 //
 // Eigener Gleitkreis (model.slope.ownCircle = { x, y, R }, Wunsch vom 08.12.2026): computeSlope rechnet zusätzlich genau
 // diesen Kreis nach Bishop (sl.ownCircle, gleiche Regeln wie die Suche, aber ohne die Mindestbreite b_min). Er ist eine
-// Kontrolle neben der Suche: F_min, Urteil und Kopfzeile bleiben beim gesuchten Kreis. Ohne eigenen Kreis fehlt
+// Kontrolle neben der Suche: F_min, Urteil und Kopfzeile bleiben beim gesuchten Kreis. Erfüllt er alle Regeln der Suche und
+// ist trotzdem ungünstiger, verfeinert die Suche auch von ihm aus (refineFromOwn). Ohne eigenen Kreis fehlt
 // sl.ownCircle ganz, das Ergebnis bleibt Zeichen für Zeichen wie bisher.
 //
 // Freie Gleitfläche (model.slope.freeSurface = true, Entscheide vom 08.12.2026): computeSlope sucht zusätzlich eine
@@ -49,15 +52,23 @@ export const SLOPE_BERMS_MAX = 3;
 // Fixpunktiteration nach Bishop wie Desktop: Start 1.5, gedämpft (F + F_neu)/2, Toleranz relativ, höchstens 100 Schritte
 export const BISHOP = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 100 });
 // Grobes Suchraster (je gridScale = 1): Mittelpunkte nx × ny, je Mittelpunkt nr Radien; Startpunkte der Verfeinerung
-export const SEARCH = Object.freeze({ nx: 13, ny: 13, nr: 12, starts: 5, arcPoints: 81 });
+// flat*: zusätzliche Startkreise dicht unter der Böschungsfläche: Schritte je Böschungsteil, ψ in Grad, höchstens so viele;
+// bringen flatMoves Verbesserungen zusammen weniger als flatGain (relativ), endet die Verfeinerung eines solchen Kreises.
+// seam*: steilere Startkreise an einer weichen Schicht, die dünner ist als seamThick · b_min
+// seamExit: Austritt in dieser Schicht (Anteil ihrer Höhe in der Böschungsfläche), der Bogen berührt ihre Unterkante
+// toe*: weiche Schicht am Fuss: Austritt toeShift · b_min vor dem Fuss, ψ im gültigen Band (toeBand: 0 = lotrechter Eintritt,
+// 1 = Bogen durch den Fuss), am Fuss selbst toeFlat. polish: erster Schritt des Feinschliffs (in b_min und in 20°);
+// slide: erster Schritt beim waagrechten Verschieben des besten Kreises (in D)
+export const SEARCH = Object.freeze({ nx: 13, ny: 13, nr: 12, starts: 5, more: 3, arcPoints: 81, flatSteps: 4, flatPsi: Object.freeze([3, 8, 16, 30]), toePsi: Object.freeze([16, 28, 40, 52]), seamPsi: Object.freeze([40, 52, 64]), seamThick: 3, seamExit: Object.freeze([0.06, 0.14, 0.25, 0.4, 0.6, 0.8]), toeShift: Object.freeze([0.1, 0.25, 0.4, 0.55, 0.7, 0.85]), toeBand: Object.freeze([0, 0.5]), toeFlat: Object.freeze([12, 24, 40]), polish: 0.05, slide: 0.04, flatStarts: 22, flatMoves: 10, flatGain: 1e-3 });
 // Starrkörper: Abtastung der Fugenneigung θ in Grad
 export const WEDGE_STEP = 0.25;
 // Lamellen: höchstens maxArcStep [°] Mittelpunktswinkel je Lamelle (0 = aus); an steilen Kreisenden feiner, höchstens
 // steep·(90° − |α|), aber nicht unter maxArcStep·minPart (Zusatzgrenzen, siehe refineByArc)
 export const SLICE_ARC = Object.freeze({ maxArcStep: 5, steep: 0.5, minPart: 0.1 });
 // Erweiterung der Suche, wenn der beste Kreis am Rand liegt: je Runde eine Böschungshöhe tiefer (bis depth·H unter
-// den Fuss) bzw. ein um scaleStep grösserer Bereich der Mittelpunkte (bis scale); höchstens rounds Runden
-export const SEARCH_EXTEND = Object.freeze({ rounds: 5, depth: 4, scaleStep: 0.5, scale: 2 });
+// den Fuss) bzw. ein um scaleStep grösserer Bereich der Mittelpunkte (bis scale); höchstens rounds Runden. Auch für die
+// besten rim Kreise am Rand, deren F höchstens near-mal so gross ist wie das kleinste
+export const SEARCH_EXTEND = Object.freeze({ rounds: 8, depth: 4, scaleStep: 0.5, scale: 4, near: 2, rim: 4, worth: 5e-3 });
 // Eigener Kreis: kleiner als F der Suche heisst um mehr als lower kleiner (darunter Rundung: mit vier Nachkommastellen
 // sind die beiden Zahlen dann sicher verschieden)
 export const OWN_CIRCLE = Object.freeze({ lower: 1e-4 });
@@ -168,11 +179,13 @@ const niceStep = (H) => (H < 4 ? 0.25 : H < 20 ? 0.5 : 1);
 // Suchbereich der Kreismittelpunkte relativ zur Böschung: D = Länge der Böschungsfläche (mindestens 2·b_min).
 // x_c von D vor dem Fuss bis 0.5·D hinter der Kante, y_c von 0.5·H bis H + D. Die Radien folgen je Mittelpunkt
 // aus dem Abstand zum Gelände und der Suchtiefe geo.yMin (searchCircle). geo.boxScale (Standard 1) vergrössert den
-// Bereich, wenn die Suche am Rand endet: Abstände s·D, y_c ab max(0, (1 − 0.5·s)·H).
+// Bereich, wenn die Suche am Rand endet: Abstände s·D, y_c ab max(0, (1 − 0.5·s)·H). yMin gilt nur für das grobe Raster;
+// die Verfeinerung darf bis auf die Höhe des Fusses hinunter (yLow = 0): Kleine Kreise um den Fuss haben den Mittelpunkt
+// dicht über dem Gelände (Prüfrunde 19.12.2026: F = 2.22 statt 1.51).
 export function searchBox(geo) {
   const D = Math.max(Math.hypot(geo.H, geo.L), 2 * (isNum(geo.minWidth) ? geo.minWidth : 0));
   const s = isNum(geo.boxScale) && geo.boxScale >= 1 ? geo.boxScale : 1;
-  return { xMin: -geo.L - s * D, xMax: 0.5 * s * D, yMin: Math.max(0, (1 - 0.5 * s) * geo.H), yMax: geo.H + s * D, D };
+  return { xMin: -geo.L - s * D, xMax: 0.5 * s * D, yMin: Math.max(0, (1 - 0.5 * s) * geo.H), yMax: geo.H + s * D, yLow: 0, D };
 }
 
 // Geometrie der einfachen Böschung aus den (geprüften) Eingaben. ext (Erweiterung der Suche, computeSlope):
@@ -309,13 +322,15 @@ export function buildGeometry(model) {
 
 // ---------- Hilfen: Gelände, Wasser, Schichten ----------
 
-// Höhe des Geländes bei x (höchster Wert, auch an lotrechten Stücken; Desktop GelaendeY); NaN ausserhalb
+// Höhe des Geländes bei x (höchster Wert, auch an lotrechten Stücken; Desktop GelaendeY); NaN ausserhalb. Das Gelände
+// läuft von links nach rechts: Rechts von x kommt nichts mehr dazu
 export function groundY(ground, x) {
   let found = false;
   let best = 0;
   for (let i = 0; i < ground.length - 1; i++) {
     const a = ground[i];
     const b = ground[i + 1];
+    if (a.x > x + 1e-9) break;
     const dx = b.x - a.x;
     if (Math.abs(dx) <= 1e-9) {
       if (Math.abs(x - a.x) <= 1e-9) {
@@ -325,7 +340,7 @@ export function groundY(ground, x) {
       }
       continue;
     }
-    if (x < a.x - 1e-9 || x > b.x + 1e-9) continue;
+    if (x > b.x + 1e-9) continue;
     const y = a.y + ((x - a.x) / dx) * (b.y - a.y);
     if (!found || y > best) best = y;
     found = true;
@@ -372,12 +387,14 @@ function layerTable(layers) {
   const bottom = new Float64Array(n);
   const S = new Float64Array(n); // S an der Oberkante der Schicht k (k ≥ 1); S(Unterkante Schicht 0) = 0
   const gamma = new Float64Array(n);
+  const tanPhi = new Float64Array(n);
   layers.forEach((l, i) => {
     bottom[i] = l.yBottom === null ? -Infinity : l.yBottom;
     gamma[i] = l.gamma;
+    tanPhi[i] = Math.tan(l.phi * DEG);
   });
   for (let k = 2; k < n; k++) S[k] = S[k - 1] - gamma[k - 1] * (bottom[k - 2] - bottom[k - 1]);
-  t = { contiguous, n, bottom, S, gamma };
+  t = { contiguous, n, bottom, S, gamma, tanPhi };
   tables.set(layers, t);
   return t;
 }
@@ -844,6 +861,10 @@ const order = (a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0);
 //   2. Startpunkte: die lokalen Minima des Rasters (besser als alle gültigen Nachbarn), nach F geordnet, höchstens
 //      SEARCH.starts; fehlen welche, die nächstbesten Rasterpunkte mit mindestens 3 Rasterschritten Abstand. Punkte
 //      mit mehr als dem doppelten F des besten Rasterpunkts entfallen.
+//      Dazu flache Startkreise dicht unter der Böschungsfläche (SEARCH.flat…): In einer dünnen schwachen Deckschicht ist
+//      das Band der ungünstigen Radien nur Zentimeter breit, das Raster trifft es nicht (Prüfrunde 19.12.2026: 2.46
+//      statt 1.13). Sie gehen von Endpunkten auf dem Gelände aus statt von Mittelpunkten. An einer dünnen weichen Schicht
+//      kommen steilere dazu (SEARCH.seam…). Kriecht die Verfeinerung eines solchen Kreises nur noch, endet sie früher.
 //   3. Verfeinerung je Startpunkt als Mustersuche in (x_A, x_B, ψ): Austritt A und Eintritt B auf dem Gelände,
 //      ψ = halber Mittelpunktswinkel über der Sehne AB. In diesen Grössen liegen die Knicke der F-Landschaft
 //      (Kreis durch den Fuss, durch die Kante) achsenparallel, sodass die Suche ihnen folgen kann; dazu wird A bzw. B
@@ -852,15 +873,17 @@ const order = (a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0);
 //      26 Nachbarn je Schritt; besser → dorthin und Schritte
 //      wieder vergrössern (höchstens auf den Startwert), sonst halbieren, bis sie unter 5e−4·D bzw. 0.01° liegen.
 //      Der Mittelpunkt bleibt im Suchbereich, die Kreisunterkante über geo.yMin.
+//   4. Feinschliff des besten Kreises nach Nelder und Mead (nicht mit seeds), dann waagrecht verschoben.
 // options: { slices, maxArcStep } wie analyseCircle, gridScale (Feinheit des Rasters), seeds: [{ xc, yc, R }]
 // (nur Verfeinerung ab diesen Kreisen, ohne Raster; für die Erweiterung des Suchbereichs in computeSlope), collect:
 // Liste, in die das Ende jeder Verfeinerung { xc, yc, R, F, left, right } geschrieben wird (Startflächen der freien Gleitfläche;
-// ändert die Suche nicht).
+// ändert die Suche nicht), rim: ebenso für die Enden am Rand des Suchbereichs { xc, yc, R, F, edge } (searchExtended).
 // → Circle (mit search) oder null
 export function searchCircle(geo, options = {}) {
   if (!geo || !isNum(geo.H) || !isNum(geo.L) || !isNum(geo.yMin) || !Array.isArray(geo.ground) || geo.ground.length < 2) return null;
   const cut = slicing(options);
   const scale = options && isNum(options.gridScale) && options.gridScale > 0 ? options.gridScale : 1;
+  const rim = options && Array.isArray(options.rim) ? options.rim : null;
   const seeds = options && Array.isArray(options.seeds) ? options.seeds.filter((p) => p && isNum(p.xc) && isNum(p.yc) && isNum(p.R)) : null;
   const collect = options && Array.isArray(options.collect) ? options.collect : null;
   const box = searchBox(geo);
@@ -931,12 +954,36 @@ export function searchCircle(geo, options = {}) {
   }).sort(order);
   // Startpunkte mit mehr als der doppelten Sicherheit des besten Rasterpunkts lohnen die Verfeinerung nicht
   const hopeless = (p) => p.F > 2 * minima[0].F + 1e-9;
-  const starts = minima.slice(0, SEARCH.starts).filter((p) => !hopeless(p));
+  const starts = minima.length ? minima.slice(0, SEARCH.starts).filter((p) => !hopeless(p)) : [];
   if (!seeds && starts.length < SEARCH.starts) {
     const apart = (p) => starts.every((q) => Math.max(Math.abs(p.ix - q.ix), Math.abs(p.iy - q.iy), Math.abs(p.ir - q.ir)) >= 3);
     for (const p of [...coarse].sort(order)) {
       if (starts.length >= SEARCH.starts || hopeless(p)) break;
       if (apart(p)) starts.push(p);
+    }
+  }
+
+  // Noch SEARCH.more Rasterpunkte (weitere lokale Minima, dann getrennte gute Punkte), verfeinert wie die flachen Startkreise:
+  // Auch eine Mulde, die im Raster erst an sechster Stelle steht, kann die ungünstigste sein (Prüfrunde 20.12.2026: steil,
+  // drei Bermen, 1.21 statt 1.13)
+  if (!seeds) {
+    const all = [...starts.filter((p) => !p.step)];
+    const count = all.length + SEARCH.more;
+    for (const p of [...minima.slice(SEARCH.starts), ...[...coarse].sort(order)]) {
+      if (all.length >= count) break;
+      if (hopeless(p) || !all.every((q) => Math.max(Math.abs(p.ix - q.ix), Math.abs(p.iy - q.iy), Math.abs(p.ir - q.ir)) >= 3)) continue;
+      all.push(p);
+      starts.push({ ...p, step: dx / 2 });
+    }
+    // Dazu der beste Rasterpunkt an der Suchtiefe und der beste am Rand der Mittelpunkte: Nur von dort aus merkt die
+    // Erweiterung (searchExtended), dass F ausserhalb weiter sinkt (3.27 statt 2.66)
+    for (const onEdge of [(p) => p.ir === nr - 1, (p) => p.ix === 0 || p.ix === nx - 1 || p.iy === ny - 1]) {
+      let top = null;
+      for (const p of coarse) if (onEdge(p) && better(p, top)) top = p;
+      if (top && !hopeless(top) && !all.includes(top)) {
+        all.push(top);
+        starts.push({ ...top, step: dx / 2 });
+      }
     }
   }
 
@@ -961,7 +1008,7 @@ export function searchCircle(geo, options = {}) {
       const R = half / Math.sin(psi * DEG);
       const xc = (xa + xb) / 2 - (cy / (2 * half)) * d;
       const yc = (ya + yb) / 2 + (cx / (2 * half)) * d;
-      const ok = xc >= box.xMin - 1e-9 && xc <= box.xMax + 1e-9 && yc >= box.yMin - 1e-9 && yc <= box.yMax + 1e-9 && yc - R >= geo.yMin - 1e-9;
+      const ok = xc >= box.xMin - 1e-9 && xc <= box.xMax + 1e-9 && yc >= box.yLow - 1e-9 && yc <= box.yMax + 1e-9 && yc - R >= geo.yMin - 1e-9;
       if (ok) {
         const c = evaluate(xc, yc, R);
         if (c) cand = { ...c, xa, xb, psi };
@@ -970,12 +1017,20 @@ export function searchCircle(geo, options = {}) {
     seen.set(key, cand);
     return cand;
   };
+  const lift = 1e-6 * box.D;
+  // ψ des Kreises durch A und B mit lotrechtem Eintritt in B (grösstes gültiges ψ)
+  const verticalPsi = (xa, xb) => {
+    const ya = groundY(geo.ground, xa);
+    const yb = groundY(geo.ground, xb);
+    if (!(xb > xa) || Number.isNaN(ya + yb)) return NaN;
+    const half = Math.hypot(xb - xa, yb - ya) / 2;
+    return Math.atan2(half, ((yb - ya) / 2 + lift) / ((xb - xa) / (2 * half))) / DEG;
+  };
   // Besondere ψ für A und B, an denen die F-Landschaft knickt oder endet (wie die Geländeknicke für A und B):
   //   'v'  lotrechter Eintritt (Mittelpunkt knapp über B: y_c = y_B + 1e−6·D); grössere ψ ergeben keinen Gleitkörper
   //        von A bis B mehr, bei steilen Böschungen liegt das Minimum oft genau hier;
   //   'k±' Kreisunterkante berührt die Schichtgrenze k (tiefster Punkt zwischen A und B), z. B. über fester Schicht.
   // Mittelpunkt (m_x + n_x·d, m_y + n_y·d) auf der Mittelsenkrechten von AB, n = (−c_y, c_x)/|AB|, R = √(h² + d²).
-  const lift = 1e-6 * box.D;
   const levels = geo.layers.slice(1).map((l) => l.yTop).filter(isNum);
   const specialPsi = (xa, xb) => {
     const out = new Map();
@@ -1010,6 +1065,84 @@ export function searchCircle(geo, options = {}) {
     });
     return out;
   };
+  // Flache Startkreise in Gruppen, aus jeder Gruppe der beste (die besten insgesamt lägen alle in derselben Mulde):
+  //   je Böschungsteil: am Fuss, um den Fuss herum, in der Fläche, über die Oberkante; je Schichtgrenze in der Böschungsfläche: knapp darüber,
+//   an einer dünnen weichen Schicht dazu steiler.
+  // Breiten b_min, 2·b_min und 4·b_min sowie bis zu den Geländeknicken dahinter, ψ klein.
+  if (!seeds && Array.isArray(geo.parts)) {
+    const bm = isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth : 0.1 * box.D;
+    const groups = [];
+    const group = (spans, angles = SEARCH.flatPsi) => {
+      let top = null;
+      for (const [xa, xb] of spans) {
+        for (const psi of typeof angles === 'function' ? angles(xa, xb) : angles) {
+          const cand = viaEnds(xa, xb, psi);
+          if (cand && better(cand, top)) top = cand;
+        }
+      }
+      if (top) groups.push({ ...top, step: bm / 2 });
+    };
+    const widths = [1.02 * bm, 2 * bm, 4 * bm];
+    const strength = (l, h) => l.c + l.gamma * h * Math.tan(l.phi * DEG); // Scherfestigkeit in der Tiefe h, zum Vergleich zweier Schichten
+    // weiche Schicht zwischen b_min über und unter der Höhe y, mit einer festeren darüber
+    const weakNear = (y) => geo.layers.some((l, i) => i > 0 && l.yTop > y - bm && (!isNum(l.yBottom) || l.yBottom < y + bm) && strength(l, bm) < strength(geo.layers[i - 1], bm));
+    const from = (xa) => [...widths.map((w) => [xa, xa + w]), ...geo.ground.filter((g) => g.x > xa + 1.02 * bm && g.x < gx1).map((g) => [xa, g.x])];
+    for (const p of geo.parts) {
+      group(from(p.x0));
+      group([0.2, 0.5, 0.8].flatMap((s) => widths.slice(0, 2).map((w) => [p.x0 - s * bm, p.x0 - s * bm + w])), SEARCH.toePsi);
+      if (weakNear(p.y0)) {
+        // Kreise, die vor dem Fuss austreten: Der Bogen muss unter dem Fuss durch (ψ > β) und darf oben höchstens lotrecht
+        // eintreten. In steilen Böschungen ist dieses Band wenige Grad breit, feste ψ und Raster treffen es nicht (Prüfrunde
+        // 20.12.2026: F bis dreimal so hoch wie richtig)
+        const band = (xa, xb) => {
+          const v = verticalPsi(xa, xb);
+          return v > p.beta ? SEARCH.toeBand.map((t) => v + (p.beta - v) * t) : [];
+        };
+        for (const w of widths.slice(0, 2)) group([[p.x0, p.x0 + w]], SEARCH.toeFlat);
+        for (const w of widths) group(SEARCH.toeShift.map((q) => [p.x0 - q * bm, p.x0 - q * bm + w]), band);
+      }
+      const inner = [];
+      for (let k = 1; k < SEARCH.flatSteps; k++) inner.push(...from(p.x0 + (k / SEARCH.flatSteps) * (p.x1 - p.x0)));
+      group(inner);
+      group([0.1, 0.5, 0.9].flatMap((s) => widths.slice(0, 2).map((w) => [p.x1 + s * bm - w, p.x1 + s * bm])));
+      geo.layers.forEach((l, i) => {
+        if (!i || !(isNum(l.yTop) && l.yTop > p.y0 && l.yTop < p.y1)) return;
+        const xs = p.x0 + (l.yTop - p.y0) * p.n + 1e-3 * bm;
+        group(from(xs));
+        // dünne weiche Schicht an dieser Grenze: Kreise, die hier austreten und steiler stehen als die flachen, je Breite
+        // eine eigene Gruppe. Sonst fand auch ein dreimal so feines Raster das Minimum nicht (Prüfrunde 20.12.2026: F in
+        // dünnen weichen Zwischenschichten bis doppelt so hoch wie richtig, vor dem 19.12. bis neunmal)
+        const up = geo.layers[i - 1];
+        const weak = strength(up, bm) < strength(l, bm) ? i - 1 : i;
+        const below = geo.layers[weak + 1];
+        const thick = Math.min(isNum(geo.layers[weak].yTop) ? geo.layers[weak].yTop : geo.H, geo.H) - (below ? below.yTop : -Infinity);
+        if (!(thick < SEARCH.seamThick * bm)) return;
+        const ends = (xa) => [...widths.map((w) => [xa, xa + w]), ...geo.ground.filter((g) => g.x > xa + 1.02 * bm && g.x < xa + 8 * bm && g.x < gx1).map((g) => [xa, g.x])];
+        for (const span of ends(xs)) {
+          group([span], SEARCH.seamPsi);
+          group([span], (xa, xb) => [verticalPsi(xa, xb)]); // eigene Gruppe: Der beste Start führt nicht immer zum besten Kreis
+        }
+        if (below) {
+          // Austritt in der weichen Schicht, der Bogen berührt ihre Unterkante oder tritt oben lotrecht ein: Dazwischen liegt
+          // das Minimum meistens, und die Mulde ist so schmal, dass ein fester Winkel sie verfehlt
+          const y0 = Math.max(p.y0, below.yTop);
+          const y1 = Math.min(p.y1, isNum(geo.layers[weak].yTop) ? geo.layers[weak].yTop : p.y1);
+          const touching = (xa, xb) => {
+            const psi = specialPsi(xa, xb);
+            const v = psi.get('v');
+            return [...['+', '-'].map((sign) => psi.get(`${weak}${sign}`)).filter((x) => x <= v + 1e-9), v];
+          };
+          for (const w of y1 > y0 ? widths : []) group(SEARCH.seamExit.map((q) => p.x0 + (y0 + q * (y1 - y0) - p.y0) * p.n).map((xa) => [xa, xa + w]), touching);
+        }
+        const top = Math.min(p.y1, isNum(up.yTop) ? up.yTop : p.y1);
+        if (top - l.yTop < 2 * bm) group(ends(p.x0 + ((l.yTop + top) / 2 - p.y0) * p.n), SEARCH.seamPsi);
+      });
+    }
+    groups.sort(order);
+    const limit = 2 * Math.min(groups.length ? groups[0].F : Infinity, minima.length ? minima[0].F : Infinity) + 1e-9;
+    for (const p of groups.slice(0, SEARCH.flatStarts)) if (p.F <= limit) starts.push(p);
+  }
+
   // Lage eines Kreises in (x_A, x_B, ψ) aus seinem Gleitkörper
   const ends = (p) => {
     const half = Math.hypot(p.right.x - p.left.x, p.right.y - p.left.y) / 2;
@@ -1024,11 +1157,16 @@ export function searchCircle(geo, options = {}) {
     for (const k of knick) if (Math.abs(k - x) <= s && Math.abs(k - x) > 1e-12 && (best === null || Math.abs(k - x) < Math.abs(best - x))) best = k;
     return best;
   };
+  // schon gefundene Enden: Läuft ein flacher Startkreis in dieselbe Mulde, lohnt der Rest seiner Verfeinerung nicht
+  const done = [];
+  const known = (p, sa, sb, sp) => done.some((q) => q.F <= p.F + 1e-9 && Math.abs(p.xa - q.xa) <= sa && Math.abs(p.xb - q.xb) <= sb && Math.abs(p.psi - q.psi) <= sp);
   let best = null;
   for (const start of starts) {
     let cur = ends(start);
-    const s0 = [dx / 2, dx / 2, 4];
+    const s0 = start.step ? [Math.min(dx / 2, start.step), Math.min(dx / 2, start.step), 4] : [dx / 2, dx / 2, 4];
     let [sa, sb, sp] = s0;
+    let moves = 0;
+    let from = cur.F; // F vor den letzten flatMoves Schritten
     for (let it = 0; it < 400; it++) {
       let next = null;
       const consider = (cand) => {
@@ -1065,6 +1203,12 @@ export function searchCircle(geo, options = {}) {
       }
       if (next && better(next, cur)) {
         cur = next;
+        // flacher Startkreis kriecht nur noch: Rest lohnt nicht (einzelne Böschungen rechneten sonst fünfmal so lange)
+        if (start.step && ++moves >= SEARCH.flatMoves) {
+          if (from - cur.F < SEARCH.flatGain * cur.F) break;
+          from = cur.F;
+          moves = 0;
+        }
         sa = Math.min(2 * sa, s0[0]);
         sb = Math.min(2 * sb, s0[1]);
         sp = Math.min(2 * sp, s0[2]);
@@ -1073,11 +1217,64 @@ export function searchCircle(geo, options = {}) {
         sb /= 2;
         sp /= 2;
         if (sa < tol && sb < tol && sp < tolPsi) break;
+        if (start.step && known(cur, sa, sb, sp)) break;
       }
     }
+    done.push(cur);
     if (better(cur, best)) best = cur;
-    // Kreise am Ende jeder Verfeinerung (lokale Minima) als Startflächen der freien Gleitfläche; nur mit options.collect
-    if (collect) collect.push({ xc: cur.xc, yc: cur.yc, R: cur.R, F: cur.F, left: cur.left, right: cur.right });
+    if (rim) {
+      const edge = searchEdge(geo, { center: { x: cur.xc, y: cur.yc }, R: cur.R });
+      if (edge.bottom || edge.side) rim.push({ xc: cur.xc, yc: cur.yc, R: cur.R, F: cur.F, edge });
+    }
+    // Kreise am Ende jeder Verfeinerung (lokale Minima) als Startflächen der freien Gleitfläche; nur mit options.collect. Die
+    // flachen Startkreise zählen nicht: Der beste Kreis ist ohnehin dabei, weitere verdrängen nur bessere Startflächen
+    if (collect && !start.step) collect.push({ xc: cur.xc, yc: cur.yc, R: cur.R, F: cur.F, left: cur.left, right: cur.right });
+  }
+
+  // 4. Feinschliff des besten Kreises nach Nelder und Mead: In schmalen schrägen Tälern (Bogen knapp über oder unter einer
+  // Schichtgrenze) bleibt die Verfeinerung mit festen Richtungen 1 bis 2 % über dem Minimum stehen
+  if (!seeds) {
+    const b = isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth : 0.1 * box.D;
+    const unit = [b, b, 20];
+    const point = (v) => {
+      const cand = viaEnds(v[0] * unit[0], v[1] * unit[1], v[2] * unit[2]);
+      return { v, cand, F: cand ? cand.F : Infinity };
+    };
+    const v0 = [best.xa / unit[0], best.xb / unit[1], best.psi / unit[2]];
+    let sim = [v0, ...[-1, 1, 1].map((sign, k) => v0.map((x, j) => (j === k ? x + sign * SEARCH.polish : x)))].map(point);
+    for (let it = 0; it < 40; it++) {
+      sim.sort((p, q) => p.F - q.F);
+      const [p0, p1, p2, p3] = sim;
+      if (p3.F - p0.F < 1e-5 * p0.F) break;
+      const along = (t) => point(p3.v.map((x, j) => {
+        const mid = (p0.v[j] + p1.v[j] + p2.v[j]) / 3;
+        return mid + t * (x - mid);
+      }));
+      const r = along(-1);
+      if (r.F < p0.F) {
+        const far = along(-2);
+        sim[3] = far.F < r.F ? far : r;
+      } else if (r.F < p2.F) {
+        sim[3] = r;
+      } else {
+        const near = along(r.F < p3.F ? -0.5 : 0.5);
+        if (near.F < Math.min(r.F, p3.F)) sim[3] = near;
+        else sim = [p0, ...[p1, p2, p3].map((p) => point(p.v.map((x, j) => (x + p0.v[j]) / 2)))];
+      }
+    }
+    for (const p of sim) if (p.cand && better(p.cand, best)) best = p.cand;
+  }
+  // Berührt der Kreis eine Schichtgrenze und tritt er zugleich lotrecht ein, so liegt er auf einer Kante, die keiner der
+  // Schritte oben entlangführt: waagrecht verschieben (gleiche Höhe, gleicher Radius) hält beides ein
+  for (let step = SEARCH.slide * box.D; step >= tol;) {
+    let next = null;
+    for (const xc of [best.xc - step, best.xc + step]) {
+      if (xc < box.xMin - 1e-9 || xc > box.xMax + 1e-9) continue;
+      const cand = evaluate(xc, best.yc, best.R);
+      if (cand && better(cand, next)) next = cand;
+    }
+    if (next && better(next, best)) best = next;
+    else step /= 2;
   }
 
   const circle = circleCore(geo, best.xc, best.yc, best.R, cut, true);
@@ -1094,10 +1291,16 @@ export function searchCircle(geo, options = {}) {
 
 // Je Schicht, die die Böschungsfläche schneidet (0 < y < H): F = tan φ / tan β trocken, mit Wasser bis OK Gelände
 // (1 − γ_w/γ)·tan φ / tan β; bei Hangwasser ('parallel') für die oberste Schicht über einer weiteren mit dem Anteil
-// m = (h₁ − d)/h₁ (Gleitfläche an ihrer Unterkante). Massgebend ist die kleinste Zeile. Kohäsion bleibt
+// m = (h₁ − d)/h₁ (Gleitfläche an ihrer Unterkante). Massgebend ist die kleinste Zeile. Die übrigen Schichten rechnen bei
+// Hangwasser mit F_w (Wasser bis OK Gelände), auch mit Flurabstand: Eine Dicke je Schicht (A32R2) machte F∞ von der
+// Teilung desselben Bodens in Schichten abhängig (A33R, unsichere Seite) – offene Frage an den Nutzer. Kohäsion bleibt
 // unberücksichtigt (Überschlag). Waagrechter Spiegel: Wasser zählt für eine Schicht, wenn er ihren Teil der
 // Böschungsfläche erreicht (y_w > Unterkante des Teils; bei einer Schicht: y_w > 0 wie im Schema).
 // Mit Bermen gilt je Schicht der steilste Böschungsteil, den sie schneidet (row.beta); Inf.beta ist der steilste Teil.
+// Schichten ohne Kohäsion (c = 0) zählen zum Urteil (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12): Eine
+// solche Schicht kann dicht unter der Oberfläche abrutschen, die Kreissuche beginnt aber erst bei b_min. Ihre Zeilen
+// tragen counts = true; massgebend (governing) ist dann die kleinste dieser Zeilen (governing.counts = true). Ohne
+// solche Schicht bleibt es beim Überschlag ohne Kohäsion: die kleinste Zeile überhaupt (counts = false, nicht im Urteil).
 export function infiniteSlope(geo) {
   if (!geo || !isNum(geo.beta) || !isNum(geo.H) || !Array.isArray(geo.layers)) return null;
   const parts = Array.isArray(geo.parts) && geo.parts.length ? geo.parts : [{ y0: 0, y1: geo.H, beta: geo.beta }];
@@ -1111,7 +1314,6 @@ export function infiniteSlope(geo) {
   const kind = water ? water.kind : null;
   const yw = kind === 'level' && isNum(water.depth) ? geo.H - water.depth : null;
   const rows = [];
-  let governing = null;
   geo.layers.forEach((l, i) => {
     if (!(i === 0 || l.yTop > 0)) return;
     if (l.yBottom !== null && l.yBottom >= geo.H) return;
@@ -1129,9 +1331,15 @@ export function infiniteSlope(geo) {
     else if (kind === 'level' && yw !== null && yw > Math.max(0, l.yBottom === null ? 0 : l.yBottom)) use = 'wet';
     row.case = use;
     row.F = use === 'm' ? row.Fm : use === 'wet' ? row.Fwet : row.Fdry;
+    row.counts = !(l.c > 0);
     rows.push(row);
-    if (!governing || row.F < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: use, F: row.F };
   });
+  // massgebend: kleinste Zeile ohne Kohäsion; gibt es keine, die kleinste überhaupt (gleich → die obere Schicht)
+  const pool = rows.some((r) => r.counts) ? rows.filter((r) => r.counts) : rows;
+  let governing = null;
+  for (const row of pool) {
+    if (!governing || row.F < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: row.case, F: row.F, counts: row.counts };
+  }
   return { rows, beta: Math.max(...parts.map((p) => p.beta)), governing };
 }
 
@@ -1350,39 +1558,63 @@ export function planarWedge(geo) {
 // Die Suche bewertet grob mit Janbu (vereinfacht, korrigiert mit f0; schnell, nur intern) und verfeinert die besten
 // Flächen mit Spencer als Zielfunktion.
 
-// Regeln der freien Fläche: steilster Abschnitt [°]
-export const FREE_SURFACE = Object.freeze({ maxAlpha: 85 });
+// Regeln der freien Fläche: steilster Abschnitt [°]; kleinste Tiefe unter dem Gelände im Verhältnis zum Abstand vom
+// näheren Ende (stripOk, nur in der Suche)
+export const FREE_SURFACE = Object.freeze({ maxAlpha: 85, strip: 0.02 });
 // Hinweis slFreeCohesive: massgebende freie Fläche mit φ (mit SIA 267 φ_d) höchstens so gross [°] an allen
 // Lamellenbasen, d. h. Boden mit fast nur Kohäsion (φ = 0 ist in der App nicht eingebbar, LIMITS.phi ab 0.1°)
 export const FREE_COHESIVE_PHI = 5;
+// „Knapp erfüllt“ (Vorschlag 5, Entscheid vom 21.12.2026): massgebende freie Fläche mit F_erf ≤ F < FREE_CLOSE · F_erf;
+// die Suche ist auf rund 1 % genau (sl.verdict.close, Text slFreeClose)
+export const FREE_CLOSE = 1.02;
 // Spencer: Toleranz für F_f = F_m (relativ; in der Suche searchTolerance); höchstens maxIterations Schritte für θ;
 // |θ| ≤ maxTheta [°]; Nenner m_θ grösser als minDen; scan: Schrittweite [°] beim Abtasten von θ, wenn die Sekante
-// nicht zum Ziel führt; Zug (nur Suche und analysePolyline ohne anyWidth; Prüfung wie Duncan & Wright, SLOPE/W):
-// Σ negative / Σ positive effektive Basis-Normalkräfte N′ höchstens tensionN, −E_min / E_max höchstens tensionE; bei
-// θ < 0 oder zu viel Zug gilt die zulässige Lösung mit dem kleinsten Zug (spencerSolve). Gemessen an Spencer am
-// Bishop-Kreis (83 Kreise, β 20–60°, c 3–30, φ 0.1–30°): Lösung mit θ > 0 N ≤ 0.036, E ≤ 0.45; mit θ < 0 N ≥ 0.075,
-// E ≥ 0.73 – die Grenzen lassen alle Kreise zu. Fachlich zu bestätigende Annahme (08.12.2026).
+// nicht zum Ziel führt. Nur Suche und analysePolyline ohne anyWidth:
+//   Zug (Prüfung wie Duncan & Wright, SLOPE/W): Σ negative / Σ positive effektive Basis-Normalkräfte N′ höchstens
+//   tensionN, −E_min / E_max höchstens tensionE. Bei Wasser im Zugriss ohne dessen Anteil −P_w·sin α am N′ der letzten
+//   Lamelle: Der Anteil hängt an ihrer Breite, F sprang mit der Lamellenzahl (0.56 mit 20, 1.53 mit 90 Lamellen), und zieht
+//   das Wasser dort an der Basis, reisst der Boden nur weiter auf. Gemessen an Spencer am Bishop-Kreis (83 Kreise, β 20–60°, c 3–30,
+//   φ 0.1–30°): Lösung mit θ > 0 N ≤ 0.036, E ≤ 0.45; mit θ < 0 N ≥ 0.075, E ≥ 0.73 – die Grenzen lassen alle Kreise zu.
+//   Fachlich zu bestätigende Annahme (08.12.2026).
+//   Oberer Ast: F_f(θ) und F_m(θ) schneiden sich meist zweimal. Es gilt nur der Schnittpunkt, in dem F_f mit θ steigend
+//   durch F_m geht (so das Bild bei Spencer 1967). Im anderen, unteren liegt θ tiefer, oft weit unter 0: Die Kräfte
+//   zwischen den Lamellen treiben dann das Rutschen an, F ist viel zu klein. θ mindestens minTheta [°]; leicht negative
+//   Werte kommen in fast reinem Ton vor. Kleinstes m_θ mindestens minM: Nahe am Pol einer Lamelle (m_θ → 0) wird ihre
+//   Kraft Q beliebig gross. Fachlich zu bestätigende Annahme (20.12.2026).
 export const SPENCER = Object.freeze({
   tolerance: 1e-9, searchTolerance: 1e-7, maxIterations: 60, maxTheta: 60, minDen: 1e-9, scan: 5,
-  tensionN: 0.05, tensionE: 0.5,
+  tensionN: 0.05, tensionE: 0.5, minTheta: -10, minM: 0.05,
 });
-// Zugriss (Duncan & Wright): Hat eine freie Fläche zu viel Zug (Grenzen oben), entsteht am oberen Ende ein lotrechter
-// Riss, statt dass die Fläche sofort wegfällt. Er liegt dort, wo die Zwischenkraft E der Lösung (nächst θ0, ohne
-// Prüfung) zum Eintritt hin negativ wird (Nulldurchgang), höchstens aber so tief, wie die Zugzone nach Rankine reicht
-// (σ′_v·K_a − 2·c·√K_a ≤ 0 bis zum Rissgrund, bei einer Schicht z ≤ z_0 = 2·c / (γ·tan(45° − φ/2))); der Gleitkörper
-// endet am Riss und wird neu gerechnet, mit derselben Zugprüfung, höchstens rounds Mal (der Riss wandert dabei nur zum
-// Austritt hin). Ein Riss flacher als minDepth [m] zählt nicht. Wasser im Riss bis zum Wasserspiegel: waagrechte Kraft
-// P_w = ½·γ_w·h_w² auf die letzte Lamelle, Angriff h_w / 3 über dem Rissgrund. Fachlich zu bestätigende Annahme
-// (09.12.2026).
-export const CRACK = Object.freeze({ rounds: 3, minDepth: 0.01 });
+// Zugriss: Bindiger Boden kann oben lotrecht aufreissen. Der Gleitkörper endet dann am Riss, die Kohäsion darüber fehlt. Der
+// Riss reicht vom Gelände höchstens so tief wie die Zugzone nach Rankine (σ′_v·K_a − 2·c·√K_a ≤ 0 bis zum Rissgrund, bei
+// einer Schicht z ≤ z_0 = 2·c / (γ·tan(45° − φ/2))) und steht dort, wo F am kleinsten ist. Es gilt das kleinere F, mit oder
+// ohne Riss, je mit denselben Prüfungen. Orte je Fläche: Zugzone vom Eintritt aus in steps Schritten abgetastet, je Bereich
+// places Orte, der beste auf tol des Bereichs genau. Ein Riss flacher als minDepth [m] zählt nicht. Wasser im Riss bis zum
+// Wasserspiegel: waagrechte Kraft P_w = ½·γ_w·h_w² auf die letzte Lamelle, Angriff h_w / 3 über dem Rissgrund. Fachlich zu
+// bestätigende Annahme (09.12.2026). Bis 20.12.2026 gab es den Riss nur bei zu viel Zug und nur am Nulldurchgang der
+// Zwischenkraft E bzw. am Ende der Zugzone: F lag bei steilen bindigen Böschungen bis 43 % zu hoch.
+export const CRACK = Object.freeze({ minDepth: 0.01, steps: 24, places: 6, tol: 1e-3 });
 // Suche: Abschnitte der Startflächen (segments) und nach der Verfeinerung (refine); Startflächen aus Kreisen (circles:
-// die besten so vielen); Grobsuche mit Janbu ab step·D bis unter roughTol·D; dann mit Spencer: die spencer besten
-// Enden der Grobsuche, dazu der gesuchte Kreis und die Flächen entlang der Schichtgrenzen (als Startflächen), ab
-// spencerStep·D bis unter spencerTol·D; die besten refineBest davon verfeinert (refine Abschnitte) und ab
-// refineStep·D bis unter tol·D weiter; höchstens maxSweeps Durchgänge je Mustersuche
+// die besten so vielen); Grobsuche mit Janbu ab step·D bis unter roughTol·D. Dann mit Spencer, je ab spencerStep·D:
+// zuerst ohne gemeinsame Bewegungen von den spencer besten Enden der Grobsuche und den Startflächen (ausser weiteren
+// Kreisen des Rasters) aus bis unter spencerTol·D, mit Zugriss zuerst nur bis unter spencerCut·D und die singleKeep besten
+// weiter; danach mit gemeinsamen Bewegungen von den spencer besten Enden der Grobsuche und den jointFrom besten Flächen aus
+// bis unter spencerCut·D, die spencerKeep besten bis unter spencerTol·D. Feiner geht es nur mit F höchstens
+// (1 + spencerMargin)-mal so gross wie das kleinste; die übrigen laufen unverfeinert zusätzlich mit (extra). Mit Zugriss beginnt die Suche je Fläche an zwei Orten des Risses, im
+// zweiten Teil nur, wenn F am zweiten höchstens (1 + startMargin)-mal so gross ist. Im ersten Teil zählen die Enden aus
+// Startpunkten mit noch grösserem F nicht auf singleKeep, jointFrom, spencerKeep und refineJoint: Sie kommen dazu, wenn
+// sie selbst unter den besten sind (pick). Die refineJoint besten werden verfeinert (refine Abschnitte) und ab
+// refineStep·D bis unter tol·D weiter gesucht; höchstens maxSweeps Durchgänge je Mustersuche, mit gemeinsamen Bewegungen
+// und beim Verfeinern halber Schritt auch dann, wenn ein Durchgang F um weniger als minGain (bezogen) senkt; zuletzt von
+// der besten Fläche aus höchstens again-mal nochmals ab againStep·D, dazu von höchstens zwei weiteren mit F höchstens
+// (1 + againMargin)-mal so gross, zuerst nur bis unter againRough·D. Danach getrennt dasselbe von den planes besten ebenen
+// Flächen aus, in drei Gruppen je für sich (planeStarts, Neigung in Schritten von planeStep [°]), mit den Enden, deren F höchstens (1 + planeMargin)-mal so
+// gross ist wie das bisher kleinste
 export const FREE_SEARCH = Object.freeze({
-  segments: 6, refine: 12, circles: 2, refineBest: 2, step: 0.1, roughTol: 0.01, spencer: 2, spencerStep: 0.05,
-  spencerTol: 0.004, refineStep: 0.02, tol: 1e-3, maxSweeps: 300,
+  segments: 6, refine: 12, circles: 2, step: 0.1, roughTol: 0.01, spencer: 3, spencerStep: 0.05, startMargin: 0.2,
+  spencerCut: 0.02, singleKeep: 2, spencerKeep: 4, spencerMargin: 0.3, spencerTol: 0.004, jointFrom: 4, refineJoint: 1,
+  minGain: 3e-5, refineStep: 0.005, tol: 1e-3, maxSweeps: 300, again: 2, againMargin: 0.02, againRough: 0.02, againStep: 0.1,
+  planes: 6, planeStep: 2.5, planeMargin: 0.3,
 });
 // Grobbewertung nach Janbu (nur in der Suche): Iteration wie Bishop; b1 des Korrekturfaktors f0 (Janbu 1973)
 const JANBU = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 100, b1: Object.freeze({ c: 0.69, phi: 0.31, cphi: 0.5 }) });
@@ -1407,10 +1639,9 @@ function layerLevels(layers) {
 function polyBounds(geo, nodes, n) {
   const x0 = nodes[0].x;
   const x1 = nodes[nodes.length - 1].x;
-  const xs = [];
-  for (let i = 0; i <= n; i++) xs.push(x0 + ((x1 - x0) * i) / n);
+  const extra = [];
   const inner = (x) => {
-    if (isNum(x) && x > x0 + 1e-9 && x < x1 - 1e-9) xs.push(x);
+    if (isNum(x) && x > x0 + 1e-9 && x < x1 - 1e-9) extra.push(x);
   };
   for (const p of nodes) inner(p.x);
   for (const p of geo.ground) inner(p.x);
@@ -1425,9 +1656,19 @@ function polyBounds(geo, nodes, n) {
     inner(geo.load.x1);
     inner(geo.load.x2);
   }
-  xs.sort((a, b) => a - b);
+  // die gleich breiten Grenzen sind schon geordnet: die wenigen übrigen einmischen (die Suche ruft das sehr oft auf)
+  extra.sort((a, b) => a - b);
   const out = [];
-  for (const x of xs) if (!out.length || Math.abs(x - out[out.length - 1]) > 1e-9) out.push(x);
+  const push = (x) => {
+    if (!out.length || Math.abs(x - out[out.length - 1]) > 1e-9) out.push(x);
+  };
+  let e = 0;
+  for (let i = 0; i <= n; i++) {
+    const x = x0 + ((x1 - x0) * i) / n;
+    while (e < extra.length && extra[e] <= x) push(extra[e++]);
+    push(x);
+  }
+  while (e < extra.length) push(extra[e++]);
   return out;
 }
 
@@ -1458,13 +1699,13 @@ function polyThickness(geo, nodes) {
   return t;
 }
 
-// Regeln der Suche für die freie Fläche: b_min, t_min und die Grenzwinkel nach Rankine
-const searchRules = (geo) => ({ minWidth: geo.minWidth, minThickness: freeMinThickness(geo), rankine: true });
+// Regeln der Suche für die freie Fläche: b_min, t_min, die Grenzwinkel nach Rankine und kein Streifen entlang des Geländes
+const searchRules = (geo) => ({ minWidth: geo.minWidth, minThickness: freeMinThickness(geo), rankine: true, strip: FREE_SURFACE.strip });
 
 // Ist der Polygonzug zulässig (ohne die Lamellen)? Immer: Enden auf dem Gelände, x streng steigend, |α| ≤ 85°, α nimmt
 // nach rechts nie ab, im Bild. rules (null = nur diese): minWidth (b_min), minThickness (t_min), rankine (jeder
 // Abschnitt zwischen −(45° − φ/2) und 45° + φ/2, φ der Schicht in seiner Mitte: nicht steiler als der passive bzw.
-// aktive Bruchkeil nach Rankine)
+// aktive Bruchkeil nach Rankine), strip (stripOk)
 function polyAdmissible(geo, nodes, rules = null) {
   const k = nodes.length;
   if (k < 2) return false;
@@ -1491,6 +1732,30 @@ function polyAdmissible(geo, nodes, rules = null) {
   if (isNum(rules.minWidth) && nodes[k - 1].x - nodes[0].x < rules.minWidth - 1e-9) return false;
   if (isNum(rules.minThickness) && rules.minThickness > 0 && polyThickness(geo, nodes) < rules.minThickness - 1e-9) return false;
   if (rules.rankine && !rankineOk(geo, nodes)) return false;
+  if (isNum(rules.strip) && !stripOk(geo, nodes, rules.strip)) return false;
+  return true;
+}
+
+// Kein Streifen entlang des Geländes: An jedem inneren Knoten und jedem Geländeknick liegt die Fläche mindestens ratio-mal
+// so tief unter dem Gelände, wie das nähere Ende waagrecht entfernt ist. Ohne Kohäsion trägt ein Streifen ohne Dicke nichts
+// bei; die Suche zog ihn sonst bis 40 m vor den Fuss (Prüfrunde 20.12.2026), und für den Gleitkörper blieben wenige Lamellen
+function stripOk(geo, nodes, ratio) {
+  const x0 = nodes[0].x;
+  const x1 = nodes[nodes.length - 1].x;
+  // über dem Gelände: kein Streifen, sondern ungültig (polySlices, Grund „above“)
+  const deep = (x, y) => {
+    const t = groundY(geo.ground, x) - y;
+    return t < 0 || t >= ratio * Math.min(x - x0, x1 - x) - 1e-9;
+  };
+  for (let i = 1; i < nodes.length - 1; i++) if (!deep(nodes[i].x, nodes[i].y)) return false;
+  let i = 1;
+  for (const p of geo.ground) {
+    if (p.x <= x0 || p.x >= x1) continue;
+    while (nodes[i].x < p.x) i++;
+    const a = nodes[i - 1];
+    const b = nodes[i];
+    if (!deep(p.x, a.y + ((p.x - a.x) / (b.x - a.x)) * (b.y - a.y))) return false;
+  }
   return true;
 }
 
@@ -1536,29 +1801,47 @@ function polySlices(geo, nodes, n, detail, why = null) {
     sumDrive: 0, sumW: 0, sumP: 0, sumU: 0, shear: false, hasC: false, hasPhi: false,
     rows: detail ? [] : null,
   };
-  let j = 0;
+  // Gelände bei x wie groundY; x nimmt zu, darum genügt der laufende Abschnitt (die Suche ruft das am häufigsten auf)
+  let seg = 0;
+  const top = (x) => {
+    while (seg < ground.length - 2 && ground[seg + 1].x < x - 1e-9) seg++;
+    const a = ground[seg];
+    const b = ground[seg + 1];
+    return x > a.x + 1e-9 && x < b.x - 1e-9 ? a.y + ((x - a.x) / (b.x - a.x)) * (b.y - a.y) : groundY(ground, x);
+  };
+  // Abschnitt j des Polygonzugs (mit sin α und cos α), je Abschnitt nur einmal gerechnet
+  let j = -1;
+  let A = null;
+  let dx = 0;
+  let dy = 0;
+  let s = 0;
+  let c = 0;
+  const baseY = (x) => A.y + ((x - A.x) * dy) / dx;
+  const segment = (k) => {
+    j = k;
+    A = nodes[j];
+    const B = nodes[j + 1];
+    dx = B.x - A.x;
+    dy = B.y - A.y;
+    const len = Math.hypot(dx, dy);
+    s = dy / len;
+    c = dx / len;
+  };
+  segment(0);
   for (let i = 0; i < m; i++) {
     const xL = xs[i];
     const xR = xs[i + 1];
     const b = xR - xL;
     if (b <= 1e-9) continue;
     const xM = (xL + xR) / 2;
-    while (j < nodes.length - 2 && nodes[j + 1].x <= xM) j++;
-    const A = nodes[j];
-    const B = nodes[j + 1];
-    const dx = B.x - A.x;
-    const dy = B.y - A.y;
-    const len = Math.hypot(dx, dy);
-    const s = dy / len;
-    const c = dx / len;
+    while (j < nodes.length - 2 && nodes[j + 1].x <= xM) segment(j + 1);
     if (b / c <= sliver) continue;
-    const baseY = (x) => A.y + ((x - A.x) * dy) / dx;
     const e = Math.min(1e-7, b * 1e-6);
     const xa = xL + e;
     const xb = xR - e;
-    const gL = groundY(ground, xa);
-    const gM = groundY(ground, xM);
-    const gR = groundY(ground, xb);
+    const gL = top(xa);
+    const gM = top(xM);
+    const gR = top(xb);
     const bL = baseY(xa);
     const bM = baseY(xM);
     const bR = baseY(xb);
@@ -1590,7 +1873,7 @@ function polySlices(geo, nodes, n, detail, why = null) {
     eff = Math.max(0, eff);
 
     const lay = layers[k];
-    const tp = Math.tan(lay.phi * DEG);
+    const tp = tab.tanPhi[k];
     const q = d.count;
     d.b[q] = b;
     d.V[q] = V;
@@ -1696,9 +1979,10 @@ function momentPoint(nodes) {
 // als Start (Suche).
 // → { F, theta [rad], Ff, Fm, point, iterations: [{ theta [rad], Ff, Fm }] (in Rechenreihenfolge, die letzte Zeile ist
 // die Lösung), tension: { N, E, ok } } oder null (why.reason 'mAlpha' | 'iteration' | 'tension'). Gibt es mehrere
-// Lösungen, gilt die mit θ am nächsten beim Start (θ0 = 0 bzw. guess.theta); mit check (Zug, tensionAt): verletzt diese die
-// Grenzen oder ist θ < 0, gilt die zulässige mit dem kleinsten Zug, sonst keine ('tension').
-function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.tolerance, check = false) {
+// Lösungen, gilt die mit θ am nächsten beim Start (θ0 = 0 bzw. guess.theta). bounded: nur Lösungen auf dem oberen Ast mit
+// θ ≥ SPENCER.minTheta. check (Zug und m_θ, tensionAt): Verletzt die Lösung die Grenzen, gilt unter den übrigen die
+// zulässige mit dem kleinsten Zug, sonst keine ('tension').
+function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.tolerance, check = false, bounded = check) {
   const n = d.count;
   const { sinA, cosA, tanP, b, V, u, c } = d;
   // Zähler ohne 1/F und Antrieb: A_i = c·l + (V·cos α − u·l)·tan φ, D_i = V·sin α (l = b / cos α)
@@ -1754,16 +2038,37 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     return rLo < rHi;
   };
   // Σ w_i·Q_i und Ableitung nach r = 1/F; Q_i = (A_i·r − D_i) / (C_i + T_i·r)
+  // (Ableitung in slopeAt; valueAt ohne sie, weil das Einschachteln nur das Vorzeichen braucht: zwei Drittel der Aufrufe)
+  let slopeAt = 0;
   const sumAt = (r, moment) => {
     let s = 0;
     let ds = 0;
-    for (let i = 0; i < n; i++) {
-      const den = C[i] + T[i] * r;
-      const w = moment ? arm[i] : 1;
-      s += (w * (A[i] * r - D[i])) / den;
-      ds += (w * (A[i] * C[i] + D[i] * T[i])) / (den * den);
+    if (moment) {
+      for (let i = 0; i < n; i++) {
+        const den = C[i] + T[i] * r;
+        const w = arm[i];
+        s += (w * (A[i] * r - D[i])) / den;
+        ds += (w * (A[i] * C[i] + D[i] * T[i])) / (den * den);
+      }
+      s += M0;
+    } else {
+      for (let i = 0; i < n; i++) {
+        const den = C[i] + T[i] * r;
+        s += (A[i] * r - D[i]) / den;
+        ds += (A[i] * C[i] + D[i] * T[i]) / (den * den);
+      }
     }
-    return [moment ? s + M0 : s, ds];
+    slopeAt = ds;
+    return s;
+  };
+  const valueAt = (r, moment) => {
+    let s = 0;
+    if (moment) {
+      for (let i = 0; i < n; i++) s += (arm[i] * (A[i] * r - D[i])) / (C[i] + T[i] * r);
+      return s + M0;
+    }
+    for (let i = 0; i < n; i++) s += (A[i] * r - D[i]) / (C[i] + T[i] * r);
+    return s;
   };
   // Nullstelle in r im zulässigen Bereich, nahe bei r0: Vorzeichenwechsel auf einem log. Raster suchen (der nächste zu
   // r0), dann Newton mit Einschachteln
@@ -1774,36 +2079,59 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     let a = null;
     let bb = null;
     const start = Math.min(hi, Math.max(lo, r0));
-    const [f0] = sumAt(start, moment);
+    const f0 = sumAt(start, moment);
+    const df0 = slopeAt;
     if (!Number.isFinite(f0)) return null;
     if (f0 === 0) return start;
-    // vom Start aus nach beiden Seiten in Faktoren 1.5 gehen, bis das Vorzeichen wechselt
     let up = start;
     let dn = start;
     let fUp = f0;
     let fDn = f0;
-    for (let k = 0; k < 60 && a === null; k++) {
-      if (up < hi) {
+    if (moment) {
+      // vom Start aus nach beiden Seiten in Faktoren 1.5 gehen, bis das Vorzeichen wechselt
+      for (let k = 0; k < 60 && a === null; k++) {
+        if (up < hi) {
+          const nx = Math.min(hi, up * 1.5);
+          const fn = valueAt(nx, moment);
+          if (Number.isFinite(fn) && fn * fUp <= 0) [a, bb] = [up, nx];
+          up = nx;
+          fUp = fn;
+        }
+        if (a === null && dn > lo) {
+          const nx = Math.max(lo, dn / 1.5);
+          const fn = valueAt(nx, moment);
+          if (Number.isFinite(fn) && fn * fDn <= 0) [a, bb] = [nx, dn];
+          dn = nx;
+          fDn = fn;
+        }
+        if (up >= hi && dn <= lo) break;
+      }
+    } else {
+      // ΣQ steigt mit r vom Antrieb (negativ) zum Widerstand (positiv). Nahe am Pol einer Lamelle (m_θ → 0, r → rHi) fällt
+      // es oft wieder; diese zweite Nullstelle bedeutet nichts. Darum bei ΣQ < 0 zuerst nach oben, sonst nach unten
+      for (let k = 0; k < 60 && a === null && f0 < 0 && up < hi; k++) {
         const nx = Math.min(hi, up * 1.5);
-        const [fn] = sumAt(nx, moment);
-        if (Number.isFinite(fn) && fn * fUp <= 0) [a, bb] = [up, nx];
+        const fn = valueAt(nx, moment);
+        if (Number.isFinite(fn) && fn >= 0) [a, bb] = [up, nx];
         up = nx;
         fUp = fn;
       }
-      if (a === null && dn > lo) {
+      for (let k = 0; k < 60 && a === null && dn > lo; k++) {
         const nx = Math.max(lo, dn / 1.5);
-        const [fn] = sumAt(nx, moment);
-        if (Number.isFinite(fn) && fn * fDn <= 0) [a, bb] = [nx, dn];
+        const fn = valueAt(nx, moment);
+        if (fDn > 0 && Number.isFinite(fn) && fn <= 0) [a, bb] = [nx, dn];
         dn = nx;
         fDn = fn;
       }
-      if (up >= hi && dn <= lo) break;
     }
     if (a === null) return null;
-    let [fa] = sumAt(a, moment);
-    let r = (a + bb) / 2;
+    let fa = a === start ? f0 : valueAt(a, moment);
+    // Grenzt der Bereich an den Start, beginnt Newton dort (spart in der Suche ein paar Schritte), sonst in der Mitte
+    let r = a === start || bb === start ? start - f0 / df0 : NaN;
+    if (!(r > a && r < bb)) r = (a + bb) / 2;
     for (let it = 0; it < 100; it++) {
-      const [f, df] = sumAt(r, moment);
+      const f = sumAt(r, moment);
+      const df = slopeAt;
       if (!Number.isFinite(f)) return null;
       if (f === 0) return r;
       if (f * fa < 0) bb = r;
@@ -1812,8 +2140,10 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
         fa = f;
       }
       let next = r - f / df;
-      if (!(next > Math.min(a, bb) && next < Math.max(a, bb)) || !Number.isFinite(next)) next = (a + bb) / 2;
-      if (Math.abs(next - r) <= 1e-14 * Math.max(1, r)) return next;
+      const newton = next > Math.min(a, bb) && next < Math.max(a, bb) && Number.isFinite(next);
+      if (!newton) next = (a + bb) / 2;
+      // Newton verdoppelt die gültigen Stellen je Schritt: nach einem Schritt von 1e−8 ist next auf Rundungsfehler genau
+      if (Math.abs(next - r) <= (newton ? 1e-8 : 1e-14) * Math.max(1, r)) return next;
       r = next;
     }
     return r;
@@ -1833,8 +2163,9 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     return p;
   };
   // Zug in einer Lösung p (Duncan & Wright): N′ = V·cos α − Q·sin(α − θ) − u·l je Basis, E = Z·cos θ an den inneren
-  // Grenzen. N = Σ (negative N′) / Σ (positive N′), E = −E_min / E_max (0 ohne negative E); ok: N ≤ SPENCER.tensionN und
-  // E ≤ SPENCER.tensionE
+  // Grenzen. N = Σ (negative N′) / Σ (positive N′), beide ohne den Anteil des Wassers im Zugriss (siehe SPENCER),
+  // E = −E_min / E_max (0 ohne negative E); ok: N ≤ SPENCER.tensionN,
+  // E ≤ SPENCER.tensionE und alle m_θ ≥ SPENCER.minM
   const tensionAt = (p) => {
     setTheta(p.theta);
     const r = 1 / p.Ff;
@@ -1845,11 +2176,14 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     let pos = 0;
     let Emin = Infinity;
     let Emax = -Infinity;
+    let m = Infinity;
     for (let i = 0; i < n; i++) {
+      m = Math.min(m, C[i] + T[i] * r);
       const Q = (A[i] * r - D[i]) / (C[i] + T[i] * r);
       const Ne = V[i] * cosA[i] - Q * (sinA[i] * ct - cosA[i] * st) - hExt(i) * sinA[i] - (u[i] * b[i]) / cosA[i];
-      if (Ne < 0) neg -= Ne;
-      else pos += Ne;
+      const Nt = Ne + hExt(i) * sinA[i];
+      if (Nt < 0) neg -= Nt;
+      else pos += Nt;
       Z += Q;
       if (i < n - 1) {
         Emin = Math.min(Emin, Z * ct);
@@ -1858,12 +2192,18 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     }
     const N = pos > 0 ? neg / pos : neg > 0 ? Infinity : 0;
     const E = !(Emin < 0) ? 0 : Emax > 0 ? -Emin / Emax : Infinity;
-    return { N, E, ok: N <= SPENCER.tensionN && E <= SPENCER.tensionE };
+    // Schlussrechnung (engere Toleranz als in der Suche): Die Suche endet oft genau an einer Grenze, die Fläche läge sonst
+    // knapp darüber
+    const slack = tolerance < SPENCER.searchTolerance ? 1.001 : 1;
+    return { N, E, ok: N <= slack * SPENCER.tensionN && E <= slack * SPENCER.tensionE && m >= SPENCER.minM / slack };
   };
   const tMax = SPENCER.maxTheta * DEG;
-  const done = (p) => Math.abs(p.g) <= tolerance * Math.max(1, Math.abs(p.Ff));
+  const tMin = bounded ? SPENCER.minTheta * DEG : -tMax;
+  const done = (p) => Math.abs(p.g) <= tolerance * Math.abs(p.Ff);
+  // θ lässt sich nicht mehr feiner teilen: Lösung, wenn F_f und F_m bis auf Rundungsfehler gleich sind
+  const level = (p) => Math.abs(p.g) <= 1e-6 * Math.max(1, Math.abs(p.Ff));
   const F0 = guess && isNum(guess.F) && guess.F > 0 ? guess.F : 1.5;
-  const th0 = guess && isNum(guess.theta) ? Math.max(-tMax, Math.min(tMax, guess.theta)) : 0;
+  const th0 = guess && isNum(guess.theta) ? Math.max(tMin, Math.min(tMax, guess.theta)) : Math.max(tMin, 0);
   // 1. Sekante ab θ0 und θ0 + 2°; Einschachteln, sobald das Vorzeichen von g wechselt
   let p = at(th0, F0);
   let found = p && done(p) ? p : null;
@@ -1881,9 +2221,9 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     }
     let th = q.theta - (q.g * (q.theta - p.theta)) / (q.g - p.g);
     if (lo && !(th > lo.theta && th < hi.theta)) th = (lo.theta + hi.theta) / 2;
-    if (!Number.isFinite(th) || Math.abs(th) > tMax) break;
+    if (!Number.isFinite(th) || th > tMax || th < tMin) break;
     if (Math.abs(th - q.theta) <= 1e-12) {
-      found = q;
+      if (level(q)) found = q; // sonst ein Sprung: F_f und F_m treffen sich dort nicht
       break;
     }
     const r = at(th, q.Ff);
@@ -1895,10 +2235,11 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
       else lo = r;
     } else bracket(p, q);
   }
-  // θ abtasten (Schritt SPENCER.scan): alle Vorzeichenwechsel von F_m − F_f, nach dem Abstand zu θ0 geordnet
+  // θ abtasten (Schritt SPENCER.scan): alle Vorzeichenwechsel von F_m − F_f (bounded: nur die des oberen Asts), nach dem
+  // Abstand zu θ0 geordnet
   const scanPairs = () => {
     const pts = [];
-    for (let th = -SPENCER.maxTheta; th <= SPENCER.maxTheta + 1e-9; th += SPENCER.scan) {
+    for (let th = tMin / DEG; th <= SPENCER.maxTheta + 1e-9; th += SPENCER.scan) {
       const r = at(th * DEG, F0);
       if (r) pts.push(r);
     }
@@ -1906,44 +2247,76 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     for (let k = 1; k < pts.length; k++) {
       const x = pts[k - 1];
       const y = pts[k];
+      if (bounded && !(x.g > 0)) continue;
       if (x.g * y.g <= 0 && Math.abs(y.theta - x.theta) <= SPENCER.scan * DEG * 1.01) {
         pairs.push({ x, y, dist: Math.min(Math.abs(x.theta - th0), Math.abs(y.theta - th0)) });
       }
     }
     return pairs.sort((u1, u2) => u1.dist - u2.dist || u1.x.theta - u2.x.theta);
   };
-  // Lösung im Intervall eines Vorzeichenwechsels (Illinois-ähnlich: Sekante im Intervall, sonst Mitte)
+  // Lösung im Intervall eines Vorzeichenwechsels nach Illinois: Sekante; bleibt ein Ende zweimal stehen, zählt sein g nur
+  // halb (ohne das rückte die Sekante nur von einer Seite und gab nach 60 Schritten oft auf). Springt F_f oder F_m,
+  // statt sich zu treffen, ist das keine Lösung (null)
   const refine = (pair) => {
     let a1 = pair.x;
     let b1 = pair.y;
     if (done(a1)) return a1;
     if (done(b1)) return b1;
+    let ga = a1.g;
+    let gb = b1.g;
+    let last = 0;
     for (let it = 0; it < SPENCER.maxIterations; it++) {
-      let th = a1.theta - (a1.g * (b1.theta - a1.theta)) / (b1.g - a1.g);
+      const width = b1.theta - a1.theta;
+      if (width <= 1e-6 && Math.min(Math.abs(a1.g), Math.abs(b1.g)) > 1e-3) return null;
+      let th = a1.theta - (ga * width) / (gb - ga);
       if (!(th > a1.theta && th < b1.theta)) th = (a1.theta + b1.theta) / 2;
       const r = at(th, (a1.Ff + b1.Ff) / 2);
       if (!r) return null;
-      if (done(r) || b1.theta - a1.theta <= 1e-12) return r;
-      if (r.g * a1.g < 0) b1 = r;
-      else a1 = r;
+      if (done(r)) return r;
+      if (width <= 1e-12) return level(r) ? r : null;
+      if (r.g * a1.g < 0) {
+        b1 = r;
+        gb = r.g;
+        if (last === 1) ga /= 2;
+        last = 1;
+      } else {
+        a1 = r;
+        ga = r.g;
+        if (last === -1) gb /= 2;
+        last = -1;
+      }
     }
     return null;
   };
-  // 2. sonst den Vorzeichenwechsel nächst θ0 einschachteln
+  const usable = (q0) => q0 && q0.Ff > 0 && Number.isFinite(q0.Ff);
+  // Oberer Ast (siehe SPENCER): g = F_m − F_f wechselt in der Lösung r mit θ von + nach −. x: Nachbarpunkt von r aus der
+  // Sekante; liegt er zu nahe, einer 0.1° daneben
+  const upper = (r, x) => {
+    let y = x;
+    if (!y || Math.abs(y.theta - r.theta) < 1e-7 || Math.abs(y.g) < 10 * Math.abs(r.g) || Math.abs(y.g) < 1e-9) {
+      const rows = iterations.length;
+      y = at(r.theta + 0.1 * DEG, r.Ff) || at(r.theta - 0.1 * DEG, r.Ff);
+      iterations.length = rows;
+    }
+    return !y || (y.g - r.g) * (y.theta - r.theta) < 0;
+  };
+  if (found && bounded && !upper(found, found === p ? null : p)) found = null;
+  // 2. sonst die Vorzeichenwechsel einschachteln, beginnend nächst θ0
   let pairs = null;
   if (!found) {
     pairs = scanPairs();
-    if (pairs.length) found = refine(pairs[0]);
+    for (let k = 0; k < pairs.length && !found; k++) {
+      const r = refine(pairs[k]);
+      if (usable(r)) found = r;
+    }
   }
-  const usable = (q0) => q0 && q0.Ff > 0 && Number.isFinite(q0.Ff);
   if (!usable(found)) return fail(why, iterations.length ? 'iteration' : 'mAlpha');
-  // 3. mit Zugprüfung (check): verletzt die Lösung die Grenzen oder ist θ < 0, gilt unter allen Lösungen (Abtasten) die
-  // zulässige mit dem kleinsten Zug (Mass: max(N / tensionN, E / tensionE)), sonst keine. Am Bishop-Kreis hat Spencer oft
-  // zwei Lösungen; die mit θ < 0 hat stets viel Zug (N′ 8–14 %, E 73–134 %), die mit θ > 0 wenig (Messung 08.12.2026).
+  // 3. mit Zugprüfung (check): verletzt die Lösung die Grenzen, gilt unter allen Lösungen (Abtasten) die zulässige mit dem
+  // kleinsten Zug (Mass: max(N / tensionN, E / tensionE)), sonst keine
   let tension = tensionAt(found);
-  if (check && (!tension.ok || found.theta < 0)) {
+  if (check && !tension.ok) {
     const measure = (t) => Math.max(t.N / SPENCER.tensionN, t.E / SPENCER.tensionE);
-    let best = tension.ok ? { r: found, t: tension } : null;
+    let best = null;
     for (const pair of pairs || scanPairs()) {
       const r = refine(pair);
       if (!usable(r) || Math.abs(r.theta - found.theta) <= 1e-6) continue;
@@ -1960,27 +2333,6 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
   // Lösung: θ und F = F_f(θ) (F_m stimmt bis auf die Toleranz überein)
   setTheta(found.theta);
   return { F: found.Ff, theta: found.theta, Ff: found.Ff, Fm: found.Fm, point, iterations, A, D, C, T, arm, tension, M0 };
-}
-
-// Ort des Zugrisses aus einer Lösung sol (ohne Prüfung) auf den Lamellen d: Nulldurchgang von E an den Grenzen, ab dem E
-// bis zum Eintritt nicht mehr positiv wird. null, wenn E oben nicht negativ ist oder nirgends positiv.
-function crackX(d, sol) {
-  const n = d.count;
-  const r = 1 / sol.F;
-  const ct = Math.cos(sol.theta);
-  let Z = 0;
-  const E = [];
-  const X = [];
-  for (let i = 0; i < n - 1; i++) {
-    Z += (sol.A[i] * r - sol.D[i]) / (sol.C[i] + sol.T[i] * r);
-    E.push(Z * ct);
-    X.push(d.x[i] + d.b[i] / 2);
-  }
-  let k = E.length - 1;
-  if (k < 0 || !(E[k] < 0)) return null;
-  while (k >= 0 && !(E[k] > 0)) k--;
-  if (k < 0) return null;
-  return X[k] + (E[k] / (E[k] - E[k + 1])) * (X[k + 1] - X[k]);
 }
 
 // Polygonzug bis x (lotrecht darunter auf dem Zug geschnitten); null, wenn weniger als zwei Knoten bleiben
@@ -2003,34 +2355,30 @@ function cutNodes(nodes, x) {
 // Liegt der Riss bei x von yTop (Gelände) bis yBottom ganz in der Zugzone nach Rankine? σ′_v·K_a − 2·c·√K_a ≤ 0 am
 // Rissgrund und an jeder Schichtgrenze dazwischen (je mit der Schicht darüber; σ′_v = Bodengewicht + Auflast − u).
 function crackInTension(geo, x, yTop, yBottom) {
+  return tensionReserve(geo, x, yTop, yBottom) >= -1e-9;
+}
+// Kleinster Wert von 2·c − σ′_v·tan(45° − φ/2) in der Tiefe des Risses (≥ 0: Zugzone), −∞ ausserhalb des Bodens
+function tensionReserve(geo, x, yTop, yBottom) {
   const tab = layerTable(geo.layers);
   const load = geo.load && isNum(geo.load.q) && geo.load.q > 0 && x >= geo.load.x1 - 1e-9 && x <= geo.load.x2 + 1e-9 ? geo.load.q : 0;
   const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
   const yw = line ? lineY(line, x) : NaN;
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
-  const ys = [yBottom, ...layerLevels(geo.layers).filter((y) => y > yBottom + 1e-9 && y < yTop - 1e-9)];
-  for (const y of ys) {
+  const at = (y) => {
     const k = layerAt(geo.layers, y + 1e-7, tab);
-    if (k < 0) return false;
+    if (k < 0) return -Infinity;
     const lay = geo.layers[k];
     const sv = soilColumn(geo.layers, y, yTop, tab) + load - (isNum(yw) ? gw * Math.max(0, Math.min(yw, yTop) - y) : 0);
-    if (!Number.isFinite(sv)) return false;
-    if (sv * Math.tan((45 - lay.phi / 2) * DEG) > 2 * lay.c + 1e-9) return false;
-  }
-  return true;
+    return Number.isFinite(sv) ? 2 * lay.c - sv * Math.tan((45 - lay.phi / 2) * DEG) : -Infinity;
+  };
+  let least = at(yBottom);
+  for (const y of layerLevels(geo.layers)) if (least >= -1e-9 && y > yBottom + 1e-9 && y < yTop - 1e-9) least = Math.min(least, at(y));
+  return least;
 }
 
-// Gleitkörper mit Zugriss (polyBody mit Prüfung, die Fläche hat zu viel Zug): Riss nach crackX, Körper bis zum Riss,
-// neu nach Spencer mit Prüfung, höchstens CRACK.rounds Mal. → { d, nodes, sol, crack } oder null
-function withCrack(geo, nodes, n, detail, d0, guess, tolerance) {
-  const rules = { ...searchRules(geo), crack: true };
-  const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
-  const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
-  let d = d0;
-  let cur = nodes;
-  let g = guess;
-  let last = Infinity;
-  const entryX = nodes[nodes.length - 1].x;
+// Zugzone entlang einer Fläche (Polygonzug nodes bis zum Gelände): inZone(x) – reicht ein Riss bei x vom Gelände bis zur
+// Fläche höchstens so tief wie die Zugzone nach Rankine? edge(out, at, tol) – Grenze zwischen out (ausserhalb) und at (innerhalb)
+function tensionZone(geo, nodes) {
   const surfaceY = (x) => {
     for (let i = 1; i < nodes.length; i++) {
       const a = nodes[i - 1];
@@ -2039,68 +2387,113 @@ function withCrack(geo, nodes, n, detail, d0, guess, tolerance) {
     }
     return nodes[nodes.length - 1].y;
   };
-  const inZone = (x) => crackInTension(geo, x, groundY(geo.ground, x), surfaceY(x));
-  for (let round = 1; round <= CRACK.rounds; round++) {
-    const free = spencerSolve(d, cur, g, null, tolerance, false);
-    if (!free) return null;
-    let x = crackX(d, free);
-    if (!isNum(x)) return null;
-    // reicht der Riss bis zum Nulldurchgang tiefer als die Zugzone nach Rankine: nur so tief, wie sie reicht
-    if (!inZone(x)) {
-      let lo = x;
-      let hi = Math.min(last, entryX) - 1e-6;
-      if (!(hi > lo) || !inZone(hi)) return null;
-      for (let it = 0; it < 40 && hi - lo > 1e-6; it++) {
-        const mid = (lo + hi) / 2;
-        if (inZone(mid)) hi = mid;
-        else lo = mid;
+  const reserve = (x) => tensionReserve(geo, x, groundY(geo.ground, x), surfaceY(x));
+  const inZone = (x) => reserve(x) >= -1e-9;
+  // Sekante, abwechselnd mit Halbierung: Die Reserve ist stetig bis auf Sprünge an Schichtgrenzen und am Rand der Auflast
+  const edge = (out, at, tol = 1e-6) => {
+    let lo = out;
+    let hi = at;
+    let rLo = reserve(lo);
+    let rHi = reserve(hi);
+    for (let it = 0; it < 60 && hi - lo > tol; it++) {
+      const cut = it % 2 === 0 && Number.isFinite(rLo) && rHi > rLo ? hi - ((hi - lo) * rHi) / (rHi - rLo) + tol / 4 : NaN;
+      const mid = cut > lo && cut < hi ? cut : (lo + hi) / 2;
+      const r = reserve(mid);
+      if (r >= -1e-9) {
+        hi = mid;
+        rHi = r;
+        if (rHi <= 1e-6) break;
+      } else {
+        lo = mid;
+        rLo = r;
       }
-      x = hi;
     }
-    if (!(x < last - 1e-6)) return null;
-    const cut = cutNodes(nodes, x);
-    if (!cut || !polyAdmissible(geo, cut, rules)) return null;
-    const bottom = cut[cut.length - 1].y;
-    const top = groundY(geo.ground, x);
-    if (!(top - bottom > CRACK.minDepth) || !crackInTension(geo, x, top, bottom)) return null;
-    const dc = polySlices(geo, cut, n, detail);
-    if (!dc || !dc.shear) return null;
-    const yw = line ? lineY(line, x) : NaN;
-    const hw = isNum(yw) ? Math.max(0, Math.min(yw, top) - bottom) : 0;
-    const Pw = 0.5 * gw * hw * hw;
-    if (Pw > 0) dc.ext = { i: dc.count - 1, H: Pw, yH: bottom + hw / 3 };
-    // Start wie bei der Fläche ohne Riss (θ0 = 0 bzw. guess.theta): die Iteration im Lösungsweg beginnt dort
-    g = { F: free.F, theta: guess && isNum(guess.theta) ? guess.theta : 0 };
-    const why = { reason: null };
-    const sol = spencerSolve(dc, cut, g, why, tolerance, true);
-    const crack = { x, yTop: top, yBottom: bottom, depth: top - bottom, water: hw, Pw, yH: bottom + hw / 3, rounds: round };
-    if (sol) return { d: dc, nodes: cut, sol, crack };
-    if (why.reason !== 'tension') return null;
-    d = dc;
-    cur = cut;
-    last = x;
+    return hi;
+  };
+  return { inZone, edge };
+}
+
+// Gleitkörper mit einem lotrechten Zugriss bei x (nodes: ganze Fläche bis zum Gelände), nach Spencer mit Prüfung.
+// → { d, nodes, sol, crack } oder null
+function crackAt(geo, nodes, x, n, detail, guess, tolerance) {
+  const cut = cutNodes(nodes, x);
+  if (!cut || !polyAdmissible(geo, cut, { ...searchRules(geo), crack: true })) return null;
+  const bottom = cut[cut.length - 1].y;
+  const top = groundY(geo.ground, x);
+  if (!(top - bottom > CRACK.minDepth) || !crackInTension(geo, x, top, bottom)) return null;
+  const d = polySlices(geo, cut, n, detail);
+  if (!d || !d.shear) return null;
+  const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
+  const yw = line ? lineY(line, x) : NaN;
+  const hw = isNum(yw) ? Math.max(0, Math.min(yw, top) - bottom) : 0;
+  const Pw = 0.5 * (isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W) * hw * hw;
+  if (Pw > 0) d.ext = { i: d.count - 1, H: Pw, yH: bottom + hw / 3 };
+  const sol = spencerSolve(d, cut, guess, null, tolerance, true);
+  return sol ? { d, nodes: cut, sol, crack: { x, yTop: top, yBottom: bottom, depth: top - bottom, water: hw, Pw, yH: bottom + hw / 3 } } : null;
+}
+
+// Ungünstigster Ort des Zugrisses auf einer Fläche: In jedem Bereich der Zugzone (mit einer Auflast auf einem Teil der
+// Krone, weichen Schichten oder Bermen gibt es mehrere) CRACK.places gleichmässig verteilte Orte bis zu seinem Ende. Es
+// gilt der mit dem kleinsten F, mit fine auf CRACK.tol des Bereichs genau. → crackAt mit zone { at, out }, ohne fine auch deep
+// (der erste Ort mit Lösung vom Ende der Zugzone her, wenn er nicht der ungünstigste ist), oder null
+function placeCrack(geo, nodes, n, detail, guess, tolerance, fine) {
+  const { inZone, edge } = tensionZone(geo, nodes);
+  const entryX = nodes[nodes.length - 1].x - 1e-6;
+  const step = (entryX - nodes[0].x) / CRACK.steps;
+  let best = null;
+  let deep = null;
+  // Start wie bei der Fläche ohne Riss (θ0 = 0 bzw. guess.theta): die Iteration im Lösungsweg beginnt dort
+  const g = { F: guess && isNum(guess.F) ? guess.F : 1.5, theta: guess && isNum(guess.theta) ? guess.theta : 0 };
+  const attempt = (x, zone) => {
+    const r = crackAt(geo, nodes, x, n, detail, g, tolerance);
+    if (!r) return false;
+    g.F = r.sol.F;
+    if (best && !(r.sol.F < best.sol.F - 1e-12)) return false;
+    best = { ...r, zone };
+    return true;
+  };
+  let at = null; // rechtes Ende des laufenden Bereichs
+  for (let k = 0; k <= CRACK.steps; k++) {
+    const x = entryX - k * step;
+    const now = k < CRACK.steps && inZone(x);
+    if (now && at === null) at = x;
+    if (now || at === null) continue;
+    const zone = { at, out: edge(x, x + step) };
+    at = null;
+    for (let i = CRACK.places; i > 0; i--) {
+      attempt(zone.at - ((zone.at - zone.out) * i) / CRACK.places, zone);
+      if (!deep) deep = best;
+    }
   }
-  return null;
+  if (!best) return null;
+  if (!fine) return deep && deep !== best ? { ...best, deep } : best;
+  const { zone } = best;
+  for (let w = (zone.at - zone.out) / CRACK.places / 2; w > CRACK.tol * (zone.at - zone.out); w /= 2) {
+    const { x } = best.crack;
+    if (!attempt(Math.max(zone.out, x - w), zone)) attempt(Math.min(zone.at, x + w), zone);
+  }
+  return best;
 }
 
 // Gleitkörper über dem Polygonzug nach Spencer: Schema Free (ohne start, search und design). null = ungültig
-// (why.reason wie OWN_CIRCLE_REASONS). guess wie spencerSolve.
-function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = false) {
-  let d = polySlices(geo, nodes0, n, detail, why);
-  if (!d) return null;
-  if (!d.shear) return fail(why, 'drive');
-  const tolerance = detail ? SPENCER.tolerance : SPENCER.searchTolerance;
+// (why.reason wie OWN_CIRCLE_REASONS). guess wie spencerSolve. crackPlace: x des Zugrisses, null = ohne Riss, sonst der
+// ungünstigste Ort, wenn F damit kleiner ist als ohne Riss (nur mit Prüfung)
+function polyBody(geo, nodes0, n, guess = null, why = null, check = false, tolerance = SPENCER.tolerance, crackPlace = undefined) {
   const whySol = { reason: null };
-  let sol = spencerSolve(d, nodes0, guess, whySol, tolerance, check);
-  let nodes = nodes0;
-  let crack = null;
-  // zu viel Zug (mit Prüfung): mit Zugriss am oberen Ende statt verwerfen
-  if (!sol && check && whySol.reason === 'tension') {
-    const cracked = withCrack(geo, nodes0, n, detail, d, guess, tolerance);
-    if (cracked) ({ d, nodes, sol, crack } = cracked);
+  let body = null; // { d, nodes, sol, crack }
+  // mit festem Zugriss zählt nur der Körper bis zum Riss; die ganze Fläche muss dann nicht rechenbar sein
+  if (!isNum(crackPlace)) {
+    const d = polySlices(geo, nodes0, n, true, whySol);
+    if (d && !d.shear) whySol.reason = 'drive';
+    const sol = d && d.shear ? spencerSolve(d, nodes0, guess, whySol, tolerance, check) : null;
+    if (sol) body = { d, nodes: nodes0, sol, crack: null };
   }
-  if (!sol) return fail(why, whySol.reason);
-  if (!detail) return { F: sol.F, theta: sol.theta, crack };
+  if (check && crackPlace !== null) {
+    const cracked = isNum(crackPlace) ? crackAt(geo, nodes0, crackPlace, n, true, guess, tolerance) : placeCrack(geo, nodes0, n, true, guess, tolerance, true);
+    if (cracked && (!body || cracked.sol.F < body.sol.F)) body = cracked;
+  }
+  if (!body) return fail(why, whySol.reason);
+  const { d, nodes, sol, crack } = body;
   const { F, theta } = sol;
   const hLast = crack && crack.Pw > 0 ? crack.Pw : 0;
   const r = 1 / F;
@@ -2131,8 +2524,9 @@ function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = fals
     const N = d.V[i] * row.cosA - Q * sinAT - H * row.sinA;
     const S = d.V[i] * row.sinA + Q * sol.C[i] + H * row.cosA;
     const Neff = N - row.u * l;
-    if (Neff < 0) neg -= Neff;
-    else pos += Neff;
+    const Nt = Neff + H * row.sinA;
+    if (Nt < 0) neg -= Nt;
+    else pos += Nt;
     return {
       i: i + 1, xL: row.xL, xR: row.xR, xM: row.xM, b: row.b, yG: row.yG, yB: row.yB, h: row.h,
       xB: row.xM,
@@ -2142,7 +2536,7 @@ function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = fals
       l, resist: sol.A[i], drive: sol.D[i], den, Q, N, S, Neff,
     };
   });
-  // Zug: Σ negative und positive N′ der Basen, kleinstes und grösstes E an den inneren Grenzen (wie tensionAt)
+  // Zug: Σ negative und positive N′ der Basen (ohne den Anteil des Wassers im Zugriss), kleinstes und grösstes E an den inneren Grenzen (wie tensionAt)
   const inner = interslice.slice(1, -1).map((z) => z.E);
   const Emin = inner.length ? Math.min(...inner) : 0;
   const Emax = inner.length ? Math.max(...inner) : 0;
@@ -2150,7 +2544,7 @@ function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = fals
   const tE = !(Emin < 0) ? 0 : Emax > 0 ? -Emin / Emax : Infinity;
   const tension = {
     negN: neg, posN: pos, N: tN, Emin, Emax, E: tE, limitN: SPENCER.tensionN, limitE: SPENCER.tensionE,
-    ok: tN <= SPENCER.tensionN && tE <= SPENCER.tensionE,
+    ok: sol.tension.ok,
   };
   // Restsummen: Kräfte Σ Q (= Z am Eintritt bzw. am Riss) und Momente um den Bezugspunkt (mit dem Wasser im Riss)
   return {
@@ -2170,7 +2564,7 @@ function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = fals
 
 // Spencer für einen gegebenen Polygonzug (Knoten von links nach rechts, Enden auf dem Gelände): Schema Free ohne start,
 // search und design, null wenn unzulässig oder ungültig. options: { slices, anyWidth (ohne die Regeln der Suche: b_min,
-// t_min, Grenzwinkel nach Rankine, Zug), why ({ reason }) }
+// t_min, Streifenregel, Grenzwinkel nach Rankine, Zug), why ({ reason }) }
 export function analysePolyline(geo, nodes, options = {}) {
   const o = options && typeof options === 'object' ? options : {};
   if (!geo || !Array.isArray(geo.ground) || !Array.isArray(geo.layers) || !geo.layers.length || !Array.isArray(nodes)) return null;
@@ -2178,7 +2572,7 @@ export function analysePolyline(geo, nodes, options = {}) {
   const why = o.why && typeof o.why === 'object' ? o.why : null;
   if (why) why.reason = null;
   if (!polyAdmissible(geo, pts, o.anyWidth ? null : searchRules(geo))) return fail(why, 'input');
-  return polyBody(geo, pts, slicing(o).n, true, null, why, !o.anyWidth);
+  return polyBody(geo, pts, slicing(o).n, null, why, !o.anyWidth, SPENCER.tolerance, o.crack);
 }
 
 // Kreisbogen (Mittelpunkt, R) zwischen den Geländepunkten left und right als Polygonzug mit segs gleichen Winkelteilen
@@ -2310,6 +2704,76 @@ function layerStarts(geo, evaluate, segs) {
   return out;
 }
 
+// Ebene Flächen als Startflächen der Feinsuche (kind 'plane'): vom Fuss, vom unteren und vom mittleren Viertelspunkt der
+// Böschung, von jedem Geländeknick und jeder Schichtgrenze auf ihr aus, Neigung ab planeStep bis 80° in Schritten. Je Austritt zählt
+// die beste, gleich mit Spencer und dem Zugriss bewertet (startsOn); davon die keep besten. Drei Gruppen, je für sich weiter
+// gesucht: alle zusammen, nur die geraden ab 10° bis zum Gelände und nur die übrigen (flacher als 10° oder geknickt). Zusammen
+// verdrängte eine neue die gerade, von der aus die Suche vorher tiefer kam (1.62 statt 1.592), nur die beiden getrennt fanden
+// in anderen Fällen eine höhere (0.882 statt 0.485; Änderungsprüfung 20.12.2026). Gleiche Gruppen kommen nur einmal. Steht Wasser im Riss, gilt ein
+// ebener Keil oft nur in einem schmalen Bereich der Neigung, und ohne Riss hat er keine brauchbare Lösung: Die Grobsuche nach
+// Janbu kennt den Riss nicht und führte daran vorbei (0.964 statt 0.846, Änderungsprüfung 20.12.2026). Eine flache Ebene, die das
+// Gelände im Bild nicht mehr erreicht, steigt ab dort, wo der Riss bis zu ihr reicht, unter dem aktiven Winkel 45° + φ/2 an
+// (weiche Schicht am Fuss einer steilen Wand)
+function planeStarts(geo, startsOn, shape, step, keep) {
+  const crest = geo.ground.find((p) => p.y >= geo.H - 1e-9);
+  if (!crest || !(crest.x > geo.toe.x)) return [];
+  const onFace = (x) => ({ x, y: groundY(geo.ground, x) });
+  const exits = [onFace(geo.toe.x), ...[0.25, 0.5].map((q) => onFace(geo.toe.x + q * (crest.x - geo.toe.x)))];
+  for (const p of geo.ground) if (p.x > geo.toe.x + 1e-6 && p.x < crest.x - 1e-6) exits.push({ x: p.x, y: p.y });
+  for (const y of layerLevels(geo.layers)) {
+    if (!(y > geo.toe.y + 1e-6 && y < geo.H - 1e-6)) continue;
+    const k = geo.ground.findIndex((a, i) => i < geo.ground.length - 1 && a.x >= geo.toe.x - 1e-6 && a.y <= y && geo.ground[i + 1].y > y);
+    if (k < 0) continue;
+    const [a, b] = [geo.ground[k], geo.ground[k + 1]];
+    exits.push({ x: a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x), y });
+  }
+  const bent = (p, t) => {
+    const end = { x: geo.xMax, y: p.y + (geo.xMax - p.x) * t };
+    const { inZone, edge } = tensionZone(geo, [p, end]);
+    const dx = (end.x - p.x) / 40;
+    for (let k = 1; k < 40; k++) {
+      const x = p.x + k * dx;
+      if (!inZone(x)) continue;
+      const knee = k > 1 ? edge(x - dx, x) : x;
+      const y = p.y + (knee - p.x) * t;
+      const top = rayToGround(geo, knee, y, Math.tan(Math.min(80, 45 + phiRange(geo.layers, y, geo.H)[0] / 2) * DEG), 1);
+      return top && [p, { x: knee, y }, top];
+    }
+    return null;
+  };
+  const mixed = [];
+  const straight = [];
+  const other = [];
+  exits.forEach((p, order) => {
+    let best = null;
+    let more = null;
+    let all = null;
+    for (let a = step; a <= 80; a += step) {
+      // knapp neben dem Austritt beginnen: rayToGround braucht einen Punkt im Boden
+      const t = Math.tan(a * DEG);
+      const top = rayToGround(geo, p.x + 1e-6, p.y + 1e-6 * t, t, 1);
+      const nodes = top ? [p, top] : bent(p, t);
+      const c = nodes && startsOn(shape(nodes))[0];
+      if (!c) continue;
+      if (!all || c.F < all.F) all = { ...c, kind: 'plane', order };
+      if (top && a >= 10 - 1e-9) {
+        if (!best || c.F < best.F) best = { ...c, kind: 'plane', order };
+      } else if (!more || c.F < more.F) more = { ...c, kind: 'plane', order, bent: !top };
+    }
+    if (best) straight.push(best);
+    if (more) other.push(more);
+    if (all) mixed.push(all);
+  });
+  const pick = (list) => list.sort((a, b) => a.F - b.F || a.order - b.order).slice(0, keep);
+  const seen = new Set();
+  return [pick(mixed), pick(straight), pick(other)].filter((group) => {
+    const key = group.map((c) => `${c.order}:${c.F}`).join(' ');
+    if (!group.length || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 // Suche der massgebenden freien Gleitfläche (deterministisch):
 //   1. Startflächen: der gesuchte Bishop-Kreis als Polygonzug (circle), die Enden der übrigen Verfeinerungen der
 //      Kreissuche (grid; von beiden zusammen die besten FREE_SEARCH.circles), je Schichtgrenze eine zusammengesetzte
@@ -2319,13 +2783,25 @@ function layerStarts(geo, evaluate, segs) {
 //      die eine Regel verletzen (z. B. ein steiler Kreis über die Grenzwinkel nach Rankine), fallen weg.
 //   2. Grobsuche je Startfläche mit Janbu (schnell): Mustersuche – Aus- und Eintritt entlang des Geländes (dazu
 //      probeweise auf den nächsten Geländeknick), innere Knoten lotrecht und waagrecht (dazu probeweise auf eine
-//      Schichtgrenze), alle inneren Knoten zusammen lotrecht; je Schritt ± s (Start step·D), besser → übernehmen, sonst
-//      s halbieren bis unter roughTol·D.
-//   3. Feinsuche mit Spencer: die FREE_SEARCH.spencer besten Enden der Grobsuche, dazu der gesuchte Kreis und die
-//      Flächen entlang der Schichtgrenzen (layer; als Startflächen); Mustersuche wie oben ab spencerStep·D bis unter
-//      spencerTol·D mit F nach Spencer (Toleranz SPENCER.searchTolerance).
-//   4. Die besten FREE_SEARCH.refineBest Flächen verfeinern (jeden Abschnitt halbieren, bis es mindestens refine
-//      Abschnitte sind) und ab refineStep·D bis unter tol·D weiter suchen.
+//      Schichtgrenze), alle inneren Knoten zusammen lotrecht, dann die gemeinsamen Bewegungen (ein Ende samt den inneren
+//      Knoten, Bauch, seitliches Neigen); je Schritt ± s (Start step·D), besser → übernehmen, sonst s halbieren bis
+//      unter roughTol·D. Das Ganze einmal mit und einmal ohne die gemeinsamen Bewegungen.
+//   3. Feinsuche mit Spencer (Toleranz SPENCER.searchTolerance), Mustersuche wie oben ab spencerStep·D: zuerst ohne
+//      gemeinsame Bewegungen von den FREE_SEARCH.spencer besten Enden der Grobsuche ohne sie, dem gesuchten Kreis, den
+//      Flächen entlang der Schichtgrenzen (layer), unter den Rankine-Grenzwinkeln (rankine) und der ebenen Gleitfuge
+//      (wedge; alle als Startflächen) aus bis unter spencerTol·D; danach mit gemeinsamen
+//      Bewegungen von den spencer besten Enden der Grobsuche mit ihnen und den jointFrom besten Flächen von vorher aus bis
+//      unter spencerCut·D, die besten spencerKeep weiter bis unter spencerTol·D. Es zählen nur Lösungen auf dem oberen Ast
+//      mit wenig Zug (siehe SPENCER). Der Ort des Zugrisses (siehe CRACK) gehört zur Fläche: Die Suche beginnt ohne Riss, am
+//      ungünstigsten und am tiefsten Ort (startsOn), setzt ihn bei jeder Bewegung neu (places) und verschiebt ihn auch allein.
+//   4. Die besten refineJoint Flächen mit gemeinsamen Bewegungen, dazu die beste mit Zugriss, verfeinern (jeden Abschnitt
+//      halbieren, bis es mindestens refine Abschnitte sind) und ab refineStep·D bis unter tol·D weiter suchen.
+//   5. Von der besten Fläche aus nochmals ab againStep·D, höchstens again-mal, solange F sinkt; ist sie eine zusätzlich
+//      mitlaufende (extra), ebenso von der besten anderen. Dazu grob (bis unter
+//      againRough·D) von der besten nicht verfeinerten Fläche und der besten anderer Herkunft aus, wenn ihr F höchstens
+//      againMargin über dem kleinsten liegt; fein nur, wenn F dabei darunter sinkt.
+//   6. Getrennt davon die Schritte 3 (zweiter Teil) bis 5 von den planes besten ebenen Flächen mit Zugriss aus, je Gruppe für sich (plane,
+//      planeStarts), mit den Enden, deren F höchstens planeMargin über dem bisher kleinsten liegt; es gilt das kleinere F.
 //   Massgebend ist die kleinste Sicherheit F nach Spencer; gleiche F → die frühere Fläche.
 // options: { slices, circle (Circle der Suche), circles ([{ xc, yc, R, left, right }]), wedge (Wedge), search (Werte
 // von FREE_SEARCH ersetzen, nur für Tests) }
@@ -2367,22 +2843,71 @@ export function searchFreeSurface(geo, options = {}) {
     rough.set(key, cand);
     return cand;
   };
-  // Bewertung nach Spencer (guess: F und θ der Fläche, von der aus gesucht wird)
-  const fine = new Map();
-  const evaluateSpencer = (nodes, guess = null) => {
+  // Bewertung nach Spencer ohne Riss: → { F, theta, nodes, guess, crack: null } oder null
+  const wholes = new Map();
+  const solved = (r) => {
+    if (r) count.spencerValid++;
+    return r;
+  };
+  const whole = (nodes, guess) => {
     const key = keyOf(nodes);
-    if (fine.has(key)) return fine.get(key);
+    if (wholes.has(key)) return wholes.get(key);
     count.spencerTested++;
-    let cand = null;
-    if (polyAdmissible(geo, nodes, rules)) {
-      const body = polyBody(geo, nodes, n, false, guess, null, true);
-      if (body) {
-        count.spencerValid++;
-        cand = { F: body.F, theta: body.theta, nodes };
+    const d = polyAdmissible(geo, nodes, rules) ? polySlices(geo, nodes, n, false) : null;
+    const sol = d && d.shear ? spencerSolve(d, nodes, guess, null, SPENCER.searchTolerance, true) : null;
+    const r = sol ? { F: sol.F, theta: sol.theta, nodes, guess, crack: null } : null;
+    wholes.set(key, r);
+    return solved(r);
+  };
+  // Orte für den Riss auf einer Fläche, ausgehend von dem auf der vorigen (at: { w, far }, waagrechte Abstände vom Eintritt
+  // zum Riss und zum Ende seiner Zugzone): das Ende der Zugzone und, wenn es dazwischen liegt, gleich weit vom Eintritt. F
+  // ist meist am einen oder am anderen Ende des Bereichs am kleinsten, in dem es brauchbare Lösungen gibt
+  const places = (nodes, at) => {
+    const { inZone, edge } = tensionZone(geo, nodes);
+    const entryX = nodes[nodes.length - 1].x;
+    const room = entryX - nodes[0].x;
+    const inside = (w) => w < room && inZone(entryX - w);
+    let a = at.far; // in der Zugzone
+    let b = at.far; // ausserhalb
+    if (inside(a)) for (let k = 0; k < 6 && b < room && inside(b); k++) b = Math.min(room, 1.15 * b + quantum);
+    else for (let k = 0; k < 4 && !inside(a); k++) a *= 0.8;
+    if (!inside(a)) return [];
+    const far = entryX - (b < room ? edge(entryX - b, entryX - a, 1e-5 * D) : entryX - a);
+    const out = [{ w: far, far }];
+    if (at.w < far - 1e-4 * D && inside(at.w)) out.push({ w: at.w, far });
+    return out;
+  };
+  // guess: F und θ der Fläche, von der aus gesucht wird; at: ihr Zugriss { w, far } oder null (ohne Riss)
+  const fine = new Map();
+  const cracked = (r, guess, w, far, nodes) => (r ? { F: r.sol.F, theta: r.sol.theta, nodes, guess, crack: { x: r.crack.x, w, far } } : null);
+  const evaluateSpencer = (nodes, guess = null, at = null) => {
+    if (!at) return whole(nodes, guess);
+    // der Körper bis zum Riss muss zulässig sein (crackAt), die ganze Fläche nicht
+    const key = keyOf(nodes);
+    const entryX = nodes[nodes.length - 1].x;
+    let c = null;
+    for (const p of places(nodes, at)) {
+      const id = `${key}|${Math.round(p.w / quantum)}`;
+      if (!fine.has(id)) {
+        count.spencerTested++;
+        fine.set(id, solved(cracked(crackAt(geo, nodes, entryX - p.w, n, false, guess, SPENCER.searchTolerance), guess, p.w, p.far, nodes)));
       }
+      const r = fine.get(id);
+      if (r && (!c || r.F < c.F)) c = r;
+      if (c && guess && c.F < guess.F - 1e-12) break;
     }
-    fine.set(key, cand);
-    return cand;
+    return c;
+  };
+  // Startpunkte der Feinsuche auf einer Fläche: ohne Riss, mit dem ungünstigsten und mit dem tiefsten; höchstens zwei, der
+  // zweite nur mit F höchstens (1 + margin)-mal so gross
+  const startsOn = (nodes, guess = null, margin = cfg.startMargin) => {
+    if (!polyAdmissible(geo, nodes, rules)) return [];
+    const entryX = nodes[nodes.length - 1].x;
+    const b = placeCrack(geo, nodes, n, false, guess, SPENCER.searchTolerance, false);
+    const of = (z) => cracked(z, guess, entryX - z.crack.x, entryX - z.zone.out, nodes);
+    const list = [whole(nodes, guess), b && of(b)].filter(Boolean).sort((p, q) => p.F - q.F);
+    if (b && b.deep && list[0].crack) list[1] = of(b.deep);
+    return list.slice(0, 2).filter((c) => c.F <= list[0].F * (1 + margin));
   };
 
   // 1. Startflächen; zu dünne (z. B. flache Kreise oder die Gleitfuge bei c = 0 an der Grenze θ → β): innere Knoten
@@ -2421,12 +2946,35 @@ export function searchFreeSurface(geo, options = {}) {
   const knick = geo.ground.map((p) => p.x);
   const levels = layerLevels(geo.layers);
   const onGround = (x) => ({ x, y: groundY(geo.ground, x) });
-  const descend = (start, s0, stop, value) => {
+  // Gemeinsame Bewegungen um s: ein Ende entlang des Geländes, die inneren Knoten anteilig mit; die inneren Knoten als Bauch
+  // (m Halbwellen) lotrecht oder waagrecht. Weil die Neigung zum Eintritt hin nie abnehmen darf, kann ein einzelner Knoten
+  // oft nicht ausweichen, und die Suche blieb in einer Nebenmulde stehen (Prüfrunde 20.12.2026; wie genau die Suche heute
+  // ist, steht in docs/web/schema-boeschung.md)
+  const along = (nodes) => nodes.map((q) => (q.x - nodes[0].x) / (nodes[nodes.length - 1].x - nodes[0].x));
+  const pullEnd = (nodes, s, first) => {
+    const t = along(nodes);
+    const fixed = first ? nodes.length - 1 : 0;
+    const end = nodes[nodes.length - 1 - fixed];
+    const g = onGround(end.x + s);
+    return nodes.map((q, k) => {
+      if (q === end) return g;
+      const w = first ? 1 - t[k] : t[k];
+      return k === fixed ? q : { x: q.x + s * w, y: q.y + (g.y - end.y) * w };
+    });
+  };
+  const inner = (nodes, move) => {
+    const t = along(nodes);
+    return nodes.map((q, k) => (k === 0 || k === nodes.length - 1 ? q : move(q, t[k])));
+  };
+  const bow = (nodes, s, m) => inner(nodes, (q, t) => ({ x: q.x, y: q.y + s * Math.sin(m * Math.PI * t) }));
+  const lean = (nodes, s) => inner(nodes, (q, t) => ({ x: q.x + s * Math.sin(Math.PI * t), y: q.y }));
+  // joint: false → ohne die gemeinsamen Bewegungen. minGain: senkt ein Durchgang F um weniger (bezogen), Schritt halbieren
+  const descend = (start, s0, stop, value, joint = true, minGain = joint ? cfg.minGain : 0) => {
     let cur = start;
     let s = s0;
     let improved = false;
-    const attempt = (nodes) => {
-      const c = value(nodes, cur);
+    const attempt = (nodes, at) => {
+      const c = value(nodes, cur, at);
       if (c && c.F < cur.F - 1e-12) {
         cur = { ...cur, ...c };
         improved = true;
@@ -2437,9 +2985,12 @@ export function searchFreeSurface(geo, options = {}) {
     const replace = (i, p) => cur.nodes.map((q, k) => (k === i ? p : q));
     for (let sweep = 0; sweep < cfg.maxSweeps; sweep++) {
       improved = false;
+      const before = cur.F;
       const last = cur.nodes.length - 1;
       for (let i = 0; i <= last; i++) {
         const p = cur.nodes[i];
+        // mit Zugriss: Die Knoten rechts davon ändern den Gleitkörper nicht
+        if (cur.crack && i > 1 && i < last && cur.nodes[i - 1].x >= cur.crack.x) continue;
         if (i === 0 || i === last) {
           if (!attempt(replace(i, onGround(p.x + s)))) attempt(replace(i, onGround(p.x - s)));
           const px = cur.nodes[i].x;
@@ -2456,48 +3007,92 @@ export function searchFreeSurface(geo, options = {}) {
       }
       const shift = (dy) => cur.nodes.map((q, k) => (k === 0 || k === cur.nodes.length - 1 ? q : { x: q.x, y: q.y + dy }));
       if (!attempt(shift(-s))) attempt(shift(s));
-      if (improved) continue;
+      if (joint) {
+        if (!attempt(pullEnd(cur.nodes, s, true))) attempt(pullEnd(cur.nodes, -s, true));
+        if (!attempt(pullEnd(cur.nodes, s, false))) attempt(pullEnd(cur.nodes, -s, false));
+        for (const m of [1, 2]) if (!attempt(bow(cur.nodes, -s, m))) attempt(bow(cur.nodes, s, m));
+        if (!attempt(lean(cur.nodes, s))) attempt(lean(cur.nodes, -s));
+      }
+      // Zugriss vom Eintritt weg und zu ihm hin
+      if (cur.crack && !attempt(cur.nodes, { w: cur.crack.w + s, far: cur.crack.far }) && cur.crack.w > s) attempt(cur.nodes, { w: cur.crack.w - s, far: cur.crack.far });
+      if (improved && before - cur.F > minGain * before) continue;
       s /= 2;
       if (s < stop) break;
     }
     return cur;
   };
   const byJanbu = (nodes) => evaluate(nodes);
-  const bySpencer = (nodes, cur) => evaluateSpencer(nodes, { F: cur.F, theta: cur.theta });
+  const bySpencer = (nodes, cur, at = cur.crack) => evaluateSpencer(nodes, { F: cur.F, theta: cur.theta }, at || null);
 
-  // 2. Grobsuche mit Janbu
-  const ends = starts.map((start, order) => ({ ...descend(start, cfg.step * D, cfg.roughTol * D, byJanbu), kind: start.kind, order }));
-  ends.sort((a, b) => a.F - b.F || a.order - b.order);
+  // 2. Grobsuche mit Janbu, mit und ohne gemeinsame Bewegungen: Janbu zieht die Fläche mit ihnen manchmal in eine andere
+  // Mulde als Spencer
+  const roughEnds = (joint) => starts.map((start, order) => ({ ...descend(start, cfg.step * D, cfg.roughTol * D, byJanbu, joint), kind: start.kind, order }))
+    .sort((a, b) => a.F - b.F || a.order - b.order);
+  const ends = roughEnds(true);
+  const plain = roughEnds(false);
 
-  // 3. Feinsuche mit Spencer: beste Enden der Grobsuche und die Startflächen ausser weiteren Kreisen des Rasters
-  // (gesuchter Kreis, Schichtgrenzen, Rankine-Grenzwinkel, ebene Gleitfuge). Prüfrunde 10.12.2026: ohne Rankine und Keil fand die Feinsuche bei steilen
-  // bindigen Böschungen oft keine Fläche (slFreeNone) oder ein bis 16 % zu hohes F; kostet im Mittel etwa die Hälfte
-  // mehr Rechenzeit
-  const candidates = [];
-  const seen = new Set();
-  const take = (c) => {
-    const key = keyOf(c.nodes);
-    if (seen.has(key)) return;
-    seen.add(key);
-    candidates.push(c);
+  // 3. Feinsuche mit Spencer, zuerst ohne gemeinsame Bewegungen: beste Enden der Grobsuche und die Startflächen ausser
+  // weiteren Kreisen des Rasters (gesuchter Kreis, Schichtgrenzen, Rankine-Grenzwinkel, ebene Gleitfuge). Prüfrunde
+  // 10.12.2026: ohne Rankine und Keil fand die Feinsuche bei steilen bindigen Böschungen oft keine Fläche (slFreeNone) oder
+  // ein bis 16 % zu hohes F. Danach mit gemeinsamen Bewegungen von den Enden der Grobsuche und den besten Flächen aus. Nur
+  // mit ihnen endete die Suche in 2 % der Böschungen in einer höheren Mulde (Prüfrunde 20.12.2026)
+  const byF = (a, b) => a.F - b.F || a.order - b.order;
+  let order = 0;
+  // Enden von Startpunkten mit anfangs viel grösserem F (far) kommen nur dazu: Die keep besten übrigen bleiben immer dabei,
+  // sonst verdrängen sie eine Fläche, die am Ende tiefer liegt (1.803 statt 1.763, Änderungsprüfung 20.12.2026)
+  // Ebenso Flächen mit extra (siehe deepen): Sie zählen in keiner Auswahl mit
+  const pick = (list, keep) => {
+    let near = 0;
+    let own = 0;
+    return list.filter((c, i) => {
+      if (c.extra) return i < keep;
+      const first = !c.far && near++ < keep;
+      return own++ < keep || first;
+    });
   };
-  ends.slice(0, Math.round(cfg.spencer)).forEach(take);
-  starts.forEach((s, order) => {
-    if (s.kind !== 'grid') take({ ...s, order });
-  });
-  const tuned = [];
-  candidates.forEach((c, k) => {
-    const first = evaluateSpencer(c.nodes);
-    if (!first) return;
-    const end = descend({ ...c, ...first }, cfg.spencerStep * D, cfg.spencerTol * D, bySpencer);
-    tuned.push({ ...end, kind: c.kind, order: k });
-  });
-  if (!tuned.length) return null;
-  tuned.sort((a, b) => a.F - b.F || a.order - b.order);
+  const descendAll = (list, joint) => {
+    const seen = new Map();
+    const out = [];
+    for (const c of list) {
+      const key = keyOf(c.nodes);
+      const twins = seen.get(key);
+      if (twins) {
+        if (!c.far) for (const t of twins) t.far = t.second;
+        if (!c.extra) for (const t of twins) t.extra = false;
+        continue;
+      }
+      const own = [];
+      seen.set(key, own);
+      candidates++;
+      // mit Zugriss auch vom tiefsten Ort aus: Beim Verschieben der Fläche wächst die Zugzone, und F sinkt oft weiter
+      // Im ersten Teil ohne Grenze für das F des zweiten: Von dort führte der Weg manchmal als einziger in die tiefste Mulde
+      // (bindige Schicht über Sand: 1.58 statt 0.75, Änderungsprüfung 20.12.2026)
+      const from = startsOn(c.nodes, null, joint ? cfg.startMargin : Infinity);
+      for (const f of from) {
+        const stop = joint || f.crack ? cfg.spencerCut : cfg.spencerTol;
+        const second = f.F > from[0].F * (1 + cfg.startMargin);
+        own.push({ ...descend({ ...c, ...f }, cfg.spencerStep * D, stop * D, bySpencer, joint), kind: c.kind, order: order++, second, far: second || Boolean(c.far) });
+      }
+      out.push(...own);
+    }
+    return out.sort(byF);
+  };
+  let candidates = 0;
+  // weiter bis unter spencerTol·D, wenn F höchstens spencerMargin über dem kleinsten liegt. Die übrigen bleiben, wie sie sind,
+  // als extra: Mit den gemeinsamen Bewegungen führt manchmal gerade von ihnen der Weg in die tiefste Mulde (1.002 statt 0.632,
+  // Änderungsprüfung 20.12.2026)
+  const deepen = (list, joint) => {
+    const least = list.find((c) => !c.extra) || list[0];
+    return list.map((c) => (c.F <= least.F * (1 + cfg.spencerMargin)
+      ? { ...c, ...descend(c, (cfg.spencerCut * D) / 2, cfg.spencerTol * D, bySpencer, joint) } : { ...c, extra: true })).sort(byF);
+  };
+  const alone = descendAll([...plain.slice(0, Math.round(cfg.spencer)), ...starts.filter((p) => p.kind !== 'grid')], false);
+  const front = pick(alone, Math.round(cfg.singleKeep));
+  const single = [...deepen(front, false), ...alone.filter((c) => !front.includes(c))].sort(byF);
+  const coarse = descendAll([...ends.slice(0, Math.round(cfg.spencer)), ...pick(single, Math.round(cfg.jointFrom))], true);
 
-  // 4. Die besten Flächen verfeinern und weiter suchen
-  let best = tuned[0];
-  for (const end of tuned.slice(0, Math.max(1, Math.round(cfg.refineBest)))) {
+  // 4. Die besten Flächen verfeinern und weiter suchen, dazu die beste mit Zugriss: Ihr F sinkt beim Verfeinern oft stärker
+  const refineFrom = (end) => {
     let cur = end;
     while (cur.nodes.length - 1 < cfg.refine) {
       const finer = [cur.nodes[0]];
@@ -2510,22 +3105,89 @@ export function searchFreeSurface(geo, options = {}) {
       if (!c) break;
       cur = { ...cur, ...c };
     }
-    cur = descend(cur, cfg.refineStep * D, cfg.tol * D, bySpencer);
-    if (cur.F < best.F - 1e-12 || (Math.abs(cur.F - best.F) <= 1e-12 && cur.order < best.order)) best = cur;
+    return descend(cur, cfg.refineStep * D, cfg.tol * D, bySpencer);
+  };
+  const keep = Math.max(1, Math.round(cfg.refineJoint));
+  // 5. Von der besten Fläche aus nochmals mit grossem Schritt, höchstens again-mal: Die Suche bleibt sonst oft in einer
+  // Nebenmulde stehen (Prüfrunde 20.12.2026). Ohne Riss zuerst prüfen, ob einer F senkt
+  const again = (cur, stop) => {
+    const from = cur.crack ? cur : { ...cur, ...startsOn(cur.nodes, { F: cur.F, theta: cur.theta })[0] };
+    return descend(from.F < cur.F ? from : cur, cfg.againStep * D, stop * D, bySpencer);
+  };
+  const widen = (start) => {
+    let cur = start;
+    for (let k = 0; k < Math.round(cfg.again); k++) {
+      const end = again(cur, cfg.tol);
+      if (!(end.F < cur.F * (1 - 1e-4))) break;
+      cur = end;
+    }
+    return cur;
+  };
+  // Ist die beste eine mit extra, dazu von der besten ohne aus. Und von zwei weiteren, wenn ihr F fast gleich klein ist: der
+  // besten nicht verfeinerten (verfeinert sitzt die Suche manchmal fest: 1.002 statt 0.632, Änderungsprüfung 20.12.2026) und
+  // der besten anderer Herkunft. Von ihnen zuerst nur grob, fein nur, wenn F dabei unter das kleinste sinkt
+  const finish = (firsts, joint) => {
+    const joined = deepen(pick(joint, Math.round(cfg.spencerKeep)), true);
+    const found = [...firsts, ...joined];
+    const refined = [...(joined.some((c) => !c.extra) ? [] : pick(firsts, keep)), ...pick(joined, keep)];
+    const torn = refined.some((c) => c.crack && !c.extra) ? null : joined.find((c) => c.crack && !c.extra);
+    for (const end of torn ? [...refined, torn] : refined) found.push({ ...refineFrom(end), fine: true });
+    found.sort(byF);
+    const lead = found[0];
+    const own = found.find((c) => !c.extra);
+    const close = found.filter((c) => c !== lead && c !== own && c.F <= lead.F * (1 + cfg.againMargin));
+    let least = [lead, ...(own && own !== lead ? [own] : [])].map(widen).sort(byF)[0];
+    for (const c of new Set([lead.fine && close.find((x) => !x.fine), close.find((x) => x.kind !== lead.kind)])) {
+      const other = c && again(c, cfg.againRough);
+      if (other && other.F < least.F) least = widen(other);
+    }
+    return least;
+  };
+  let best = single.length || coarse.length ? finish(single, coarse) : null;
+  // 6. Getrennt davon dasselbe von den ebenen Flächen aus. Zusammen mit den übrigen verdrängten sie in einzelnen Fällen eine
+  // Fläche, die am Ende tiefer liegt (1.020 statt 0.993, Änderungsprüfung 20.12.2026)
+  // (je Gruppe aus planeStarts für sich, siehe dort)
+  if (cfg.planes > 0) {
+    const main = best;
+    for (const group of planeStarts(geo, startsOn, (nodes) => thicken(resample(nodes, segs)), cfg.planeStep, Math.round(cfg.planes))) {
+      const planes = descendAll(group, true).filter((c) => !main || c.F <= main.F * (1 + cfg.planeMargin));
+      const other = planes.length ? finish([], planes) : null;
+      if (other && (!best || other.F < best.F)) best = other;
+    }
   }
+  if (!best) return null;
   // Ergebnis mit Iteration ab θ = 0 (für den Lösungsweg); führt das zu einer anderen Lösung, ab θ der Suche
-  let result = polyBody(geo, best.nodes, n, true, { F: best.F, theta: 0 }, null, true);
-  if (!result || Math.abs(result.F - best.F) > 1e-6 * best.F) result = polyBody(geo, best.nodes, n, true, { F: best.F, theta: best.theta }, null, true);
+  const fits = (r) => Boolean(r) && Math.abs(r.F - best.F) <= 1e-5 * best.F;
+  const body = (guess, tolerance) => polyBody(geo, best.nodes, n, guess, null, true, tolerance, best.crack ? best.crack.x : null);
+  let result = body({ F: best.F, theta: 0 });
+  if (!fits(result)) result = body({ F: best.F, theta: best.theta });
+  // Passt beides nicht (z. B. weil ein Riss mit der engeren Toleranz anders liegt), gilt die Rechnung der Suche selbst; sonst
+  // würde ein höheres F massgebend
+  if (!fits(result)) result = body(best.guess, SPENCER.searchTolerance) || result;
   if (!result) return null;
   result.start = best.kind;
   result.search = {
     starts: starts.length, kinds: starts.map((p) => p.kind), tested: count.tested, valid: count.valid,
-    candidates: candidates.length, spencerTested: count.spencerTested, spencerValid: count.spencerValid,
+    candidates, spencerTested: count.spencerTested, spencerValid: count.spencerValid,
   };
   return result;
 }
 
 // ---------- Gesamtrechnung ----------
+
+// Eigener Kreis ungünstiger als der gesuchte, obwohl er alle Regeln der Suche erfüllt (b_min, Suchtiefe, Suchbereich): Die
+// Suche hat ihn verfehlt. Sie verfeinert dann auch von ihm aus, und das Ergebnis ist der gesuchte Kreis (search.own).
+function refineFromOwn(geo, found, own, options) {
+  if (!found || !(isNum(own.x) && isNum(own.y) && isNum(own.R) && own.R > 0)) return found;
+  const box = searchBox(geo);
+  if (own.x < box.xMin || own.x > box.xMax || own.y < box.yLow || own.y > box.yMax || own.y - own.R < geo.yMin) return found;
+  const c = circleCore(geo, own.x, own.y, own.R, slicing(options), false);
+  if (!c || !(c.F < found.F - OWN_CIRCLE.lower)) return found;
+  const again = searchCircle(geo, { ...options, seeds: [{ xc: own.x, yc: own.y, R: own.R }] });
+  if (!again || !(again.F < found.F)) return found;
+  again.search = { ...found.search, tested: found.search.tested + again.search.tested, valid: found.search.valid + again.search.valid, own: true };
+  return again;
+}
 
 // Liegt der Kreis am Rand der Suche? bottom: Kreisunterkante an der Suchtiefe geo.yMin; side: Mittelpunkt am Rand
 // des Suchbereichs (searchBox). Toleranz 1 % von D.
@@ -2536,7 +3198,7 @@ export function searchEdge(geo, circle) {
   const { x, y } = circle.center;
   return {
     bottom: y - circle.R <= geo.yMin + tol,
-    side: x <= box.xMin + tol || x >= box.xMax - tol || y <= box.yMin + tol || y >= box.yMax - tol,
+    side: x <= box.xMin + tol || x >= box.xMax - tol || y <= box.yLow + tol || y >= box.yMax - tol,
   };
 }
 
@@ -2548,7 +3210,8 @@ export function searchEdge(geo, circle) {
 // Warnung verdient?)
 function searchExtended(input, geo0, options) {
   let geo = geo0;
-  let circle = searchCircle(geo, options);
+  let rim = [];
+  let circle = searchCircle(geo, { ...options, rim });
   if (!circle) return { geo, circle: null, edge: null, ext: {} };
   const first = circle.search;
   let tested = first.tested;
@@ -2556,15 +3219,38 @@ function searchExtended(input, geo0, options) {
   let rounds = 1;
   let deeper = 0;
   let boxScale = 1;
-  const frictional = (c) => c.slices.every((sl) => !(sl.c > 0));
+  // Rein reibend ist ein Kreis nur, wenn er auch keine bindige Schicht berührt: Ob er sie mit der letzten Lamelle streift oder
+  // knapp darüber austritt, darf nicht entscheiden, wie weit gesucht wird
+  const frictional = (c) => {
+    if (c.slices.some((sl) => sl.c > 0)) return false;
+    const low = c.center.x > c.exit.x && c.center.x < c.entry.x ? c.center.y - c.R : Math.min(c.exit.y, c.entry.y);
+    const tol = 0.01 * searchBox(geo0).D;
+    return !geo0.layers.some((l) => l.c > 0 && isNum(l.yTop) && Math.abs(l.yTop - low) <= tol);
+  };
+  // Auch ein fast gleich ungünstiger Kreis am Rand zählt: Sonst genügte es, dass der Feinschliff oder ein anderer Startkreis
+  // den besten um Zentimeter vom Rand wegrückt, und der kleinere Wert jenseits des Rands blieb unentdeckt (Prüfrunde
+  // 20.12.2026: F = 1.306 statt 1.287). Bringt ein solcher Kreis nichts, gilt der Stand vor seiner Erweiterung (kept).
+  let kept = { geo, circle, rounds, deeper, boxScale };
+  let gain = 0; // Abnahme von F in der letzten Runde
+  let last = null; // kleinstes F der anderen Kreise am Rand in der Runde davor
   for (let r = 0; r < SEARCH_EXTEND.rounds; r++) {
-    const edge = searchEdge(geo, circle);
-    const deep = edge.bottom && geo.yMin > -SEARCH_EXTEND.depth * geo.H + 1e-9;
-    const limit = frictional(circle) ? 1 + SEARCH_EXTEND.scaleStep : SEARCH_EXTEND.scale;
-    const wide = edge.side && boxScale < limit - 1e-9;
+    const own = searchEdge(geo, circle);
+    const near = rim.filter((p) => p.F <= SEARCH_EXTEND.near * circle.F).sort((p, q) => p.F - q.F).slice(0, SEARCH_EXTEND.rim);
+    // Rein reibend: weiter als eine Runde nur, solange F noch spürbar sinkt (steile Böschungen)
+    const limit = frictional(circle) && !(gain > SEARCH_EXTEND.worth) ? 1 + SEARCH_EXTEND.scaleStep : SEARCH_EXTEND.scale;
+    const canDeep = geo.yMin > -SEARCH_EXTEND.depth * geo.H + 1e-9;
+    const canWide = boxScale < limit - 1e-9;
+    const deep = canDeep && (own.bottom || near.some((p) => p.edge.bottom));
+    const wide = canWide && (own.side || near.some((p) => p.edge.side));
     if (!deep && !wide) break;
+    const atEdge = (canDeep && own.bottom) || (canWide && own.side);
+    // Nur noch ein anderer Kreis liegt am Rand: Sinkt sein F zu langsam, um den besten in den übrigen Runden zu erreichen, ist Schluss
+    const low = near.length ? near[0].F : Infinity;
+    if (!atEdge && isNum(last) && low - (last - low) * (SEARCH_EXTEND.rounds - r) > circle.F) break;
+    last = low;
     const next = geometryFromInput(input, { deeper: deeper + (deep ? 1 : 0), boxScale: boxScale + (wide ? SEARCH_EXTEND.scaleStep : 0) });
-    const found = searchCircle(next, { ...options, seeds: [{ xc: circle.center.x, yc: circle.center.y, R: circle.R }] });
+    rim = [];
+    const found = searchCircle(next, { ...options, rim, seeds: [{ xc: circle.center.x, yc: circle.center.y, R: circle.R }, ...near] });
     if (!found) break;
     if (deep) deeper += 1;
     if (wide) boxScale += SEARCH_EXTEND.scaleStep;
@@ -2572,13 +3258,16 @@ function searchExtended(input, geo0, options) {
     valid += found.search.valid;
     rounds++;
     geo = next;
+    gain = 1 - found.F / circle.F;
     circle = found;
+    if (atEdge || circle.F < kept.circle.F * (1 - 1e-6)) kept = { geo, circle, rounds, deeper, boxScale };
   }
+  ({ geo, circle, rounds, deeper, boxScale } = kept);
   const edge = searchEdge(geo, circle);
   const box = searchBox(geo);
   circle.search = {
     tested, valid,
-    grid: { xMin: box.xMin, xMax: box.xMax, yMin: box.yMin, yMax: box.yMax, rMin: first.grid.rMin, rMax: Math.max(first.grid.rMax, circle.R) },
+    grid: { xMin: box.xMin, xMax: box.xMax, yMin: Math.min(box.yMin, circle.center.y), yMax: box.yMax, rMin: first.grid.rMin, rMax: Math.max(first.grid.rMax, circle.R) },
     starts: first.starts,
     rounds,
     edge: edge.bottom ? 'bottom' : edge.side ? 'side' : null,
@@ -2631,15 +3320,17 @@ function ownCircleResult(input, geo, ext, own, options, Fmin, governs = null) {
       lower: c.F < Fmin - OWN_CIRCLE.lower,
       narrow: width < minWidth - 1e-9,
       deep: own.y - own.R < geo.yMin - 1e-9,
-      outside: own.x < box.xMin - 1e-9 || own.x > box.xMax + 1e-9 || own.y < box.yMin - 1e-9 || own.y > box.yMax + 1e-9,
+      outside: own.x < box.xMin - 1e-9 || own.x > box.xMax + 1e-9 || own.y < box.yLow - 1e-9 || own.y > box.yMax + 1e-9,
     };
-    // mit freier Fläche: womit verglichen wird ('circle' | 'free'); ohne Umschalter fehlt das Feld
+    // mit freier Fläche: womit verglichen wird ('circle' | 'free' | 'infinite'); ohne Umschalter fehlt das Feld, ausser F∞
+    // einer Schicht ohne Kohäsion ist massgebend ('infinite')
     if (governs) compare.governs = governs;
   }
   return Object.assign({ valid: true, input: entered, reason: null }, c, { width, minWidth, compare });
 }
 
-// Böschung nach Schema SL. options: { slices: 30, maxArcStep: 5, gridScale: 1 } (Lamellenzahl, grösster
+// Böschung nach Schema SL (massgebend das kleinste F aus Kreis, freier Fläche und F∞ der Schichten ohne Kohäsion,
+// sl.governs). options: { slices: 30, maxArcStep: 5, gridScale: 1 } (Lamellenzahl, grösster
 // Mittelpunktswinkel je Lamelle, Feinheit der Suche; für Tests). Mit model.slope.method = 'sia267' zusätzlich
 // sl.design (Bemessungswerte, Schema Design), Freq = 1.0 und die Warnung slFdBelowOne statt slFBelowOne/slFBelowReq.
 export function computeSlope(model, options = {}) {
@@ -2670,6 +3361,8 @@ export function computeSlope(model, options = {}) {
     const found = searchExtended(input, result.geometry, searchOptions);
     const geo = found.geo;
     result.geometry = geo;
+    const ownIn = ownCircleInput(model);
+    if (ownIn) found.circle = refineFromOwn(geo, found.circle, ownIn, searchOptions);
     result.infinite = infiniteSlope(geo);
     result.wedge = planarWedge(geo);
     result.circle = found.circle;
@@ -2689,22 +3382,32 @@ export function computeSlope(model, options = {}) {
     if (freeOn) {
       result.free = found.circle ? searchFreeSurface(geo, { slices: opts.slices, circle: found.circle, circles: collect, wedge: result.wedge }) : null;
       if (result.free) result.free.design = design;
-      if (found.circle && !result.free) warn('slFreeNone');
       if (result.free && found.circle && result.free.F < found.circle.F) {
         Fgov = result.free.F;
         governs = 'free';
-        // Hinweis: ganz in Boden mit φ ≤ FREE_COHESIVE_PHI (mit SIA 267 φ_d) – freie Flächen geben dort oft ein zu kleines F
-        // (fachlich zu bestätigende Annahme, Entscheid vom 08.12.2026: massgebend bleibt die freie Fläche)
-        if (result.free.slices.every((x) => !(x.phi > FREE_COHESIVE_PHI + 1e-9))) {
-          warn('slFreeCohesive', { F: result.free.F, Fcircle: found.circle.F, design, phiMax: FREE_COHESIVE_PHI });
-        }
       }
+    }
+    // Unendlich lange Böschung (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12): F∞ einer Schicht ohne Kohäsion,
+    // die in der Böschungsfläche austritt, zählt zum Urteil (infinite.governing.counts). Massgebend ist das kleinste F aus
+    // Kreis, freier Fläche und diesen F∞; gleich → Kreis bzw. freie Fläche. Nur mit gesuchtem Kreis (sonst kein Urteil).
+    const infGov = result.infinite && result.infinite.governing;
+    if (found.circle && infGov && infGov.counts && isNum(infGov.F) && infGov.F < Fgov) {
+      Fgov = infGov.F;
+      governs = 'infinite';
+    }
+    // keine zulässige freie Fläche: massgebend bleibt der Kreis bzw. F∞ (dann mit der Schicht)
+    if (freeOn && found.circle && !result.free) warn('slFreeNone', governs === 'infinite' ? { layer: infGov.nr } : {});
+    // Hinweis: massgebende freie Fläche ganz in Boden mit φ ≤ FREE_COHESIVE_PHI (mit SIA 267 φ_d) – freie Flächen geben
+    // dort oft ein zu kleines F (fachlich zu bestätigende Annahme, Entscheid vom 08.12.2026: massgebend bleibt die freie Fläche)
+    if (governs === 'free' && result.free.slices.every((x) => !(x.phi > FREE_COHESIVE_PHI + 1e-9))) {
+      warn('slFreeCohesive', { F: result.free.F, Fcircle: found.circle.F, design, phiMax: FREE_COHESIVE_PHI });
     }
 
     // Eigener Kreis: zusätzlich, unabhängig von der Suche (auch ohne gesuchten Kreis); seine Meldungen stehen am Schluss.
-    // Verglichen wird mit dem massgebenden F (mit dem Umschalter auch mit der freien Fläche, dann mit compare.governs)
-    const ownIn = ownCircleInput(model);
-    if (ownIn) result.ownCircle = ownCircleResult(input, geo, found.ext, ownIn, opts, Fgov, freeOn ? governs : null);
+    // Verglichen wird mit dem massgebenden F (mit dem Umschalter auch mit der freien Fläche, dann mit compare.governs;
+    // ist F∞ massgebend, steht compare.governs = 'infinite' auch ohne Umschalter)
+    const cmpGoverns = freeOn || governs === 'infinite' ? governs : null;
+    if (ownIn) result.ownCircle = ownCircleResult(input, geo, found.ext, ownIn, opts, Fgov, cmpGoverns);
     const ownWarnings = () => {
       const oc = result.ownCircle;
       if (!oc) return;
@@ -2713,7 +3416,9 @@ export function computeSlope(model, options = {}) {
       } else if (oc.compare && oc.compare.lower) {
         const cmp = oc.compare;
         const params = { F: oc.F, Fmin: cmp.F, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design };
-        if (freeOn) params.governs = governs;
+        if (cmpGoverns) params.governs = governs;
+        // F∞ massgebend: Nummer der Schicht für den Text
+        if (governs === 'infinite') params.layer = infGov.nr;
         warn('slOwnCircleLower', params);
       }
     };
@@ -2727,6 +3432,9 @@ export function computeSlope(model, options = {}) {
     result.F = F;
     result.governs = governs;
     result.verdict = { F, Freq: input.Freq, ok: F >= input.Freq };
+    // Vorschlag 5 (Entscheid vom 21.12.2026): freie Gleitfläche massgebend und F_erf ≤ F < 1.02 · F_erf – „knapp
+    // erfüllt“, die Suche ist auf rund 1 % genau (Karte und Lösungsweg, Text slFreeClose). Nur mit dem Umschalter.
+    if (freeOn) result.verdict.close = governs === 'free' && F >= input.Freq && F < FREE_CLOSE * input.Freq;
     if (design) {
       // F_d < 1 heisst: Nachweis nicht erfüllt (nicht „instabil“ – mit charakteristischen Werten wäre F grösser)
       if (F < input.Freq) warn('slFdBelowOne', { F });
@@ -2734,8 +3442,8 @@ export function computeSlope(model, options = {}) {
       if (F < 1) warn('slFBelowOne', { F });
       if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
     }
-    // Urteil, F_min und Kopfzeile bleiben bei der Suche (Kreis bzw. mit Umschalter die massgebende Fläche); der eigene Kreis
-    // ist eine Kontrolle daneben
+    // Urteil, F_min und Kopfzeile bleiben beim massgebenden F (Kreis, mit Umschalter auch die freie Fläche, oder F∞ einer
+    // Schicht ohne Kohäsion); der eigene Kreis ist eine Kontrolle daneben
     ownWarnings();
     result.ok = true;
   } catch (error) {

@@ -79,20 +79,22 @@ export const EXAMPLES = [
       layer(1, 'active', 3.5, 20, 27.5, 5),
     ]),
   },
+  // T auf 0.05 m über T_massg aufgerundet: Die Einbindetiefe reicht (Prüfrunde 26-12, Vorschlag 1); die Schicht reicht
+  // wie zuvor genau bis zum Wandfuss H + T
   {
     id: 'spundwand-frei', ...SHEET,
     title: 'Spundwand unverankert, ohne Grundwasser',
     titleEn: 'Cantilever sheet pile wall, no groundwater',
-    model: make({ mode: 'sheetPile', H: 3.5, q: 10, T: 3, delta: '1/3' }, [
-      layer(0, 'active', 6.5, 19, 30, 0),
+    model: make({ mode: 'sheetPile', H: 3.5, q: 10, T: 3.75, delta: '1/3' }, [
+      layer(0, 'active', 7.25, 19, 30, 0),
     ], { sheetPile: { anchored: false } }),
   },
   {
     id: 'spundwand-anker', ...SHEET,
     title: 'Spundwand verankert, mit Grundwasser',
     titleEn: 'Anchored sheet pile wall with groundwater',
-    model: make({ mode: 'sheetPile', H: 6, q: 10, gws: 4, T: 4, delta: '1/3' }, [
-      layer(0, 'active', 10, 20, 32.5, 0),
+    model: make({ mode: 'sheetPile', H: 6, q: 10, gws: 4, T: 4.9, delta: '1/3' }, [
+      layer(0, 'active', 10.9, 20, 32.5, 0),
     ], { sheetPile: { anchored: true } }),
   },
   // Fall 2 (GWS zwischen Sohle und Fuss): kein Grundbruch-Nachweis nötig, T schon so tief wie verlangt
@@ -126,7 +128,7 @@ export const EXAMPLES = [
   {
     id: 'stuetzmauer-sohle-nocke', ...WALL,
     title: 'Stützmauer mit geneigter Sohle, Schubnocke und schräger Krone',
-    titleEn: 'Retaining wall with inclined base, shear key and sloped crown',
+    titleEn: 'Retaining wall with inclined base, shear key and sloping crest',
     model: make({ mode: 'wall', H: 5, q: 10, qCategory: 'Q1', delta: '2/3' }, [
       layer(0, 'active', 5, 19, 32.5, 0, 35),
       layer(1, 'active', 4, 20, 30, 0, 50),
@@ -237,7 +239,7 @@ export const EXAMPLES = [
   {
     id: 'fundament-baugrube', ...FOOTING,
     title: 'Fundament in der Baugrube: Aushubentlastung, Grundwasser unter der Sohle',
-    titleEn: 'Footing in an excavation: excavation relief, groundwater below the base',
+    titleEn: 'Footing in an excavation: excavation unloading, groundwater below the base',
     model: make({ mode: 'footing', H: 5, q: 0, gws: 3.5 }, [
       layer(0, 'active', 2, 19, 30, 0, 20),
       layer(1, 'active', 12, 20, 32.5, 0, 45),

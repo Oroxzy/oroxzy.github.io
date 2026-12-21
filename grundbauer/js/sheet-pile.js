@@ -18,6 +18,9 @@
 //   aufgeführte Profil der Serie (Desktop: zufällige Reihenfolge des Dictionary).
 // - Die Einbindetiefe wird nicht still überschrieben: computeSheetPile rechnet mit model.T und meldet T_gov;
 //   solveSheetPileDepth macht die automatische Übernahme der Desktop-App nach (höchstens 3 Schritte).
+// - Einbindetiefe T_erf = L − min(H, H′) (Entscheid des Nutzers, Prüfrunde 26-12, Frage 10; Desktop: L − H): Bei
+//   q < 10 kN/m² ist H′ < H, und L = γ_G·α·H′ gilt für eine Wand der Höhe H′ – mit L − H fehlten 0.5 m − q/γ. Bei
+//   q ≥ 10 kN/m² bleibt T_erf = L − H (H′ ≥ H, sichere Seite).
 
 import { GAMMA_W, STEELS, activeLayers, passiveLayers } from './model.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
@@ -29,6 +32,8 @@ const ANGLE_FIELDS = ['alpha', 'beta', 'alphaP', 'betaP'];
 export const FMIN = { fine: 1.78, coarse: 1.56 }; // hydraulischer Grundbruch: feinkörnig (siltig) / grobkörnig (kiesig)
 export const ANCHOR_RATIO = 0.2; // einfach verankert: Anker auf 0.2·H unter OK Gelände
 export const SIGMA_DEFAULT = { S240: 160, S270: 180, S355: 240 }; // N/mm²
+// kleinste fiktive Höhe H′ (bei H′ < H), mit der die Tabellen nach Kap. 8 noch bemessen (A32R1): die 0.5 m Boden der Auflast
+export const SHEET_HFICT_MIN = 0.5;
 export const SHEET_Q_STANDARD = 10; // kN/m²: Auflast, für die die Beiwerte aus Kap. 8 gelten (dann H′ = H)
 export const CASE_NEAR = 0.1; // m: GWS so nah an einer Fallgrenze → Hinweis spCaseNearBoundary
 
@@ -375,11 +380,13 @@ function emptyResult(model) {
     profile: null, soil: null, phi: null, gamma: null,
     case: null, situation: null, need: Boolean(sp.anchored) ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'],
     coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false, source: null, table: null },
-    Hfict: null, qStandard: false, surcharge: false, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
+    Hfict: null, qStandard: false, surcharge: false, Hmin: null, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
     anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
     W: null, profiles: [],
     hydraulic: null,
     Tgov: null, TgovBy: null, length: null, caseAtTgov: null, Tdelta: null, Tadopt: null,
+    caseOutdated: false, adopted: null, // T reicht nicht und mit T_gov gilt ein anderer Fall; Ergebnis nach dem Übernehmen
+    depthBlocked: null, // tiefer gibt es keine gültige Bemessung: { reason, depth } (Boden zu wenig tief eingegeben, …)
   };
 }
 
@@ -510,6 +517,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
 
   // Bemessung: H', L, T, M, A, W, Profile
   const kap8ok = soil.ok && !angles.length && gammaGok;
+  let noEmbedment = false;
   if (kap8ok) {
     const gamma = soil.gamma;
     // Die Beiwerte aus Kap. 8 gelten für die Auflast 10 kN/m²: dann H′ = H. Sonst rechnet die App die Auflast in eine
@@ -518,12 +526,29 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
     r.Hfict = r.qStandard ? H : Math.max(0, H - 0.5 + q / gamma);
     r.surcharge = Math.abs(r.Hfict - H) > 1e-9;
     if (!r.qStandard) warn('spQNotStandard', { q, Hfict: r.Hfict, H, field: 'q' });
-    if (finite(r.coef.alpha)) {
-      r.L = gammaG * r.coef.alpha * r.Hfict;
-      r.Treq = Math.max(0, r.L - H);
-      r.reserve = r.Lexisting - r.L;
+    // Einbindetiefe T_erf = L − min(H, H′) (Prüfrunde 26-12, Frage 10): Bei q < 10 kN/m² gilt L für die fiktive Wand der
+    // Höhe H′ < H, abgezogen wird H′; bei q ≥ 10 kN/m² bleibt es bei L − H (H′ ≥ H, sichere Seite)
+    r.Hmin = Math.min(H, r.Hfict);
+    // H′ = 0 (kleine Höhe ohne Auflast): L_erf = 0, gleich mit welchem α
+    if (finite(r.coef.alpha) || r.Hfict <= EPS) {
+      r.L = r.Hfict <= EPS ? 0 : gammaG * r.coef.alpha * r.Hfict;
+      // L_erf ≤ min(H, H′), also T_erf ≤ 0: Die Wand hätte keine Einbindung und damit kein Auflager am Fuss. Das tritt
+      // bei H′ = 0 (kleine Höhe ohne Auflast) und bei zu kleinem eigenem α (γ_G·α ≤ 1) auf; Kap. 8 gibt dann keine
+      // Bemessung (Prüfrunde 19.12.2026: vorher „T = 0.00 m übernehmen“). Abhilfe q = 10 kN/m² hilft nur bei H′ = 0.
+      // Dazu (Prüfrunde 26-12, A32R1): Mit H′ < H und H′ < 0.5 m ist die fiktive Wand niedriger als die 0.5 m Boden, für
+      // die die Tabellen die Auflast von 10 kN/m² ansetzen (ohne Auflast: H < 1 m). Dann tragen die Tabellen nicht mehr:
+      // M und A der fiktiven Wand gingen gegen null (H = 0.6 m: M = 0.00). Vor T_erf = L − min(H, H′) gab es hier keine
+      // Bemessung (L ≤ H); so bleibt es.
+      const small = r.Hfict < H - 1e-9 && r.Hfict < SHEET_HFICT_MIN - 1e-9 && r.L > r.Hmin + 1e-9;
+      if (r.L <= r.Hmin + 1e-9 || small) {
+        noEmbedment = true;
+        err('spWallTooShort', { L: r.L, H, Hfict: r.Hfict, Hmin: r.Hmin, q, small, min: SHEET_HFICT_MIN, anchored: Boolean(r.anchored), qLow: !r.qStandard && (r.Hfict <= EPS || small), input: !small && r.coef.source === 'input' && finite(r.coef.alpha) });
+      } else {
+        r.Treq = r.L - r.Hmin;
+        r.reserve = T - r.Treq; // eingegebene minus erforderliche Einbindetiefe (bei H′ ≥ H gleich H + T − L)
+      }
     }
-    if (finite(r.coef.beta)) {
+    if (finite(r.coef.beta) && !noEmbedment) {
       r.M = gammaG * r.coef.beta * gamma * r.Hfict ** 3 / 6;
       r.W = {};
       for (const steel of STEELS) {
@@ -537,7 +562,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
       }
       r.profiles = suggestProfiles(r.W);
     }
-    if (r.anchored && finite(r.coef.delta)) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
+    if (r.anchored && finite(r.coef.delta) && !noEmbedment) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
     // Anwendungsbereich (Hinweise, keine Fehler): unverankert nur für kleine Höhen; Beiwerte für γ etwa 19 … 21 kN/m³
     if (!r.anchored && H > CANTILEVER_MAX_H + 1e-9) warn('spCantileverHigh', { H, max: CANTILEVER_MAX_H });
     if (gamma < KAP8_GAMMA[0] - 1e-9 || gamma > KAP8_GAMMA[1] + 1e-9) warn('spGammaOutside', { gamma, min: KAP8_GAMMA[0], max: KAP8_GAMMA[1] });
@@ -572,11 +597,25 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
           const fromTable = r.coef.source === 'table';
           if (fromTable && !opts.nested) {
             const adopt = solveSheetPileDepth(model);
-            if (adopt.ok && adopt.changed && finite(adopt.T)) r.Tadopt = adopt.T;
+            if (adopt.ok && adopt.changed && finite(adopt.T)) {
+              r.Tadopt = adopt.T;
+              const a = adopt.result;
+              if (finite(a.length) && finite(a.M)) r.adopted = { T: adopt.T, case: a.case, L: a.L, Treq: a.Treq, Tgov: a.Tgov, length: a.length, M: a.M, A: a.A, W: a.W };
+            } else if (!adopt.ok) {
+              // der Knopf „übernehmen“ würde scheitern: sagen, warum (Prüfrunde 19.12.2026)
+              const e = adopt.failed ? adopt.failed.errors.find((item) => item.code === 'spTargetInvalid') : null;
+              r.depthBlocked = { reason: e ? e.params.reason : adopt.reason, depth: e ? e.params.depth : null };
+            }
           }
-          warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov, table: fromTable, adopt: finite(r.Tadopt) ? r.Tadopt : null });
+          // Reicht die eingegebene Tiefe nicht, gilt der Fall der Rechnung gerade nicht: Länge, Moment und Profil sind dann
+          // keine Bemessung (Prüfrunde 19.12.2026: 8.24 m statt 10.00 m, M 26 % zu klein). Ist T tief genug, stimmt sein Fall.
+          r.caseOutdated = T < r.Tgov - 1e-6;
+          const a = r.adopted;
+          warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov, table: fromTable, adopt: finite(r.Tadopt) ? r.Tadopt : null, ...(a ? { length: a.length, M: a.M, caseAdopted: a.case } : {}), ...(r.depthBlocked ? { blocked: r.depthBlocked } : {}) });
         }
-        if (T < r.Tgov - 1e-6) warn('spTBelowGov', { T, Tgov: r.Tgov });
+        // mit der Tiefe nach dem Übernehmen wäre der Satz „kleiner als 4.24 m“ neben „T = 6.00 m“ ein Widerspruch, ebenso neben
+        // „mit Fall 2 muss die Wand bis 13.75 m reichen“
+        if (T < r.Tgov - 1e-6 && !r.adopted && !r.depthBlocked) warn('spTBelowGov', { T, Tgov: r.Tgov });
       }
     }
   }
@@ -609,7 +648,7 @@ export function solveSheetPileDepth(model, { step = 0.01, maxSteps = 3 } = {}) {
     if (i > 0 && result.case !== startCase && result.coef.source !== 'table') return stop('caseChanged', computeSheetPile(model, null, { nested: true }), { caseNew: result.case });
     if (!result.ok || !finite(result.Tgov)) {
       if (i === 0) return stop(result.ok ? 'undetermined' : 'invalid', result);
-      return stop('validation', computeSheetPile(model, null, { nested: true }));
+      return stop('validation', computeSheetPile(model, null, { nested: true }), { failed: result });
     }
     const next = ceilTo(result.Tgov, step);
     if (Math.abs(next - T) <= 1e-9) {

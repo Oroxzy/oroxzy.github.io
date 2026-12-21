@@ -25,6 +25,10 @@ const MODULES = [
   './tests-suggest.js', // Lösungsvorschläge: Böschung flacher / Grundwasser tiefer, Fundament breiter, Abschnitte der Karten
   './tests-photo.js', // Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js), Hinweise DE/EN
   './tests-terms.js', // Stufe „Erklärt“: Box „Begriffe“ je Schritt und Erklärung beim Überfahren (terms.js, shared/term-tips.js)
+  './tests-verdicts.js', // Urteile: Kopfzeile, Karte, Meldung und Lösungsweg sagen dasselbe
+  './tests-drawing.js', // Zeichnungsregeln für alle Bilder: Schrift ab 11 px, Linienstärken wie auf einem Bauplan
+  './tests-figure-labels.js', // Beschriftung der grossen Skizzen in engen Fällen: nichts fehlt, nichts halb, nichts durchgestrichen
+  './tests-sketch-fit.js', // Schrittskizzen am Handy und im Druck: Schrift, Breite, freie Namen, Knöpfe, Richtung der Kräfte
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

@@ -20,7 +20,8 @@ const FIELD_NAMES = {
   layers: () => L('Schichten', 'layers'), gamma: () => 'γ', phi: () => 'φ', ME: () => 'M_E', side: () => L('Seite', 'side'),
   sheetPile: () => L('Spundwand', 'sheet pile'), u: () => 'u', gammaG: () => 'γ_G', coefAlpha: () => L('Beiwert α', 'coefficient α'),
   coefBeta: () => L('Beiwert β', 'coefficient β'), coefDelta: () => L('Beiwert δ', 'coefficient δ'), sigma: () => 'σ', soil: () => L('Bodenart', 'soil type'),
-  Fmin: () => 'F_min', wall: () => L('Stützmauer', 'retaining wall'), hW: () => 'h_W', bWtop: () => 'b_Wo', bW: () => 'b_W', bL: () => 'b_L', bR: () => 'b_R',
+  Fmin: () => 'F_min', wall: () => L('Stützmauer', 'retaining wall'), hW: () => 'h_W', bWtop: () => L('b_Wo', 'b_Wt'), bW: () => 'b_W', bL: () => 'b_L', bR: () => 'b_R',
+  crownDrop: () => 'Δh_K', soleAngle: () => 'α_s', keyX: () => 'a_N', keyB: () => 'b_N', keyT: () => 't_N',
   hFL: () => 'h_FL', hFM: () => 'h_FM', hFR: () => 'h_FR', crown: () => L('ü', 'h_c'), axis: () => L('Kippachse', 'overturning axis'),
   terrainWedge: () => L('Geländekeil', 'ground wedge'), slidingCohesion: () => L('Kohäsion beim Gleiten', 'cohesion for sliding'),
   pressureOn: () => L('Erddruck auf', 'earth pressure on'),
@@ -30,6 +31,7 @@ const FIELD_NAMES = {
   footing: () => L('Fundament', 'footing'), shape: () => L('Fundamentform', 'footing shape'), b: () => 'b', l: () => 'l', t: () => 't',
   VG: () => 'V_G,k', VQ: () => 'V_Q,k', eb: () => 'e_b', el: () => 'e_l', deltaR: () => 'δ_R', gammaQ: () => 'γ_Q',
   gammaGamma: () => 'γ_γ', gammaR: () => 'γ_R', zs: () => 'z_s', netPressure: () => L('Aushubentlastung', 'excavation unloading'),
+  angle: () => 'β', qDist: () => 'a', qWidth: () => 'b', Freq: () => L('F_erf', 'F_req'),
   method: () => L('Nachweis der Böschung', 'slope check'),
   freeSurface: () => L('Freie Gleitfläche (Spencer)', 'Free slip surface (Spencer)'),
   heights: () => L('Eingabe der Höhen', 'height input'), toeLevel: () => L('BUK', 'toe level'),
@@ -50,7 +52,7 @@ export function fieldPathText(path) {
   }
   // Eigener Gleitkreis der Böschung: 'slope.ownCircle.x' → „Eigener Kreis: x_M“
   if (parts[0] === 'slope' && parts[1] === 'ownCircle') {
-    const name = L('Eigener Kreis', 'Own circle');
+    const name = L('Eigener Kreis', 'Your own circle');
     const names = { x: 'x_M', y: 'y_M', R: 'R' };
     return parts[2] ? `${name}: ${names[parts[2]] || parts[2]}` : name;
   }
@@ -61,6 +63,7 @@ export function fieldPathText(path) {
 const countWord = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // Bermen: „Berme 2: “ nur mit Nummer; Zahlen nur, wenn vorhanden („ = 6 m“ bzw. „ (z > 3 m)“)
 const bermNr = (p, word) => (Number.isFinite(p.berm) ? `${word} ${p.berm}: ` : `${word}: `);
+const valueText = (v) => (Number.isFinite(v) ? ` ${fmt(v)}` : ''); // „Wert 5 ausserhalb …“
 const numIs = (v, unit) => (Number.isFinite(v) ? ` = ${fmt(v)}${unit}` : '');
 const numIn = (v, pre, unit) => (Number.isFinite(v) ? ` (${pre}${fmt(v)}${unit})` : '');
 // Kote wie im Plan mit zwei Stellen (432.00), feinere Eingaben ungekürzt (437.755)
@@ -74,7 +77,7 @@ const unitText = (u) => (u === 'm ü. M.' ? L('m ü. M.', 'm a.s.l.') : u ?? '')
 
 // Eingabeprüfung (model.inputIssues) und Öffnen von Datei oder Link
 export const MODEL_MESSAGES = {
-  valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim()),
+  valueRange: (p) => L(`Wert${valueText(p.value)} ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim(), `Value${valueText(p.value)} outside ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim()),
   valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim()),
   // Böschung und Fundament haben keine Seiten (sideless)
   noActiveLayer: (p) => (p && p.sideless ? L('Noch keine Bodenschicht.', 'No soil layer yet.') : L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.')),
@@ -91,14 +94,17 @@ export const MODEL_MESSAGES = {
     ? L(`BOK muss über der BUK liegen (BOK − BUK = ${fmt(p.H)} m)`, `The top of the slope must lie above its toe (top − toe = ${fmt(p.H)} m)`)
     : L(`Böschungshöhe BOK − BUK${numIs(p.H, ' m')}: erlaubt ${fmt(p.min)} … ${fmt(p.max)} m`, `Slope height top − toe${numIs(p.H, ' m')}: allowed ${fmt(p.min)} … ${fmt(p.max)} m`)),
   slopeGwsLevel: (p) => (Number.isFinite(p.gws) && p.gws < 0
-    ? L(`Kote GWS muss unter der BOK liegen${koteIn(p.crest, '≤ ')}`, `Groundwater level must lie below the top of the slope${koteIn(p.crest, '≤ ')}`)
+    ? L(`Kote GWS darf nicht über der BOK liegen${koteIn(p.crest, '≤ ')}`, `Groundwater level must not lie above the top of the slope${koteIn(p.crest, '≤ ')}`)
     : L(`GWS höchstens ${fmt(p.max)} m unter der BOK`, `Groundwater at most ${fmt(p.max)} m below the top of the slope`)),
   fileValuesReplaced: (p) => {
     const list = (Array.isArray(p.fields) ? p.fields : []).map(fieldPathText);
     const shown = [...new Set(list)];
     const text = shown.slice(0, 8).join(', ') + (shown.length > 8 ? ' …' : '');
-    return L(`Unbrauchbare Angaben durch Standardwerte ersetzt oder weggelassen: ${text}.`, `Unusable entries replaced by default values or left out: ${text}.`);
+    return L(`Unbrauchbare Angaben durch zulässige Werte ersetzt oder weggelassen: ${text}.`, `Unusable entries replaced by permitted values or left out: ${text}.`);
   },
+  fileGammaGReplaced: (p) => L(
+    `Spundwand: γ_G = ${fmt(p.from)} ist in der App nicht wählbar (nur 1.0 oder 1.35); gerechnet ist mit γ_G = ${fmt(p.to)}.`,
+    `Sheet pile wall: γ_G = ${fmt(p.from)} cannot be selected in the app (only 1.0 or 1.35); γ_G = ${fmt(p.to)} is used.`),
   fileLayersTruncated: (p) => L(
     `Die Aufgabe hat ${countWord(p.count, 'Bodenschicht', 'Bodenschichten')}; übernommen werden die ersten ${p.max}.`,
     `The task has ${countWord(p.count, 'soil layer', 'soil layers')}; the first ${p.max} are used.`),

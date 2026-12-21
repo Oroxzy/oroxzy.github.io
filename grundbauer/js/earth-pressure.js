@@ -434,7 +434,8 @@ export function computeEarthPressure(model, options = {}) {
   }
 
   // Beiwerte je Bodenschicht (einmal je Schicht, Fehler einmal je Schicht)
-  const alpha = planeIn && Number.isFinite(planeIn.alpha) ? planeIn.alpha : Number(model.alpha) || 0;
+  // Ruhedruck: senkrechte Wand. Das Feld α ist dort ausgeblendet, ein Wert aus einer anderen Berechnung zählt nicht
+  const alpha = atRest ? 0 : planeIn && Number.isFinite(planeIn.alpha) ? planeIn.alpha : Number(model.alpha) || 0;
   ep.alpha = alpha;
   const beta = Number(model.beta) || 0;
   // β in allen aktiven Schichten (Standard, wie das Skript Kap. 10) oder nur in der obersten (model.betaAllLayers aus)
@@ -467,6 +468,15 @@ export function computeEarthPressure(model, options = {}) {
       const Kexact = coulombKph({ alpha: alphaP, beta: betaP, phi, deltaRatio: PASSIVE_RATIO });
       coef = { K: roundK(Kexact), Kexact, alpha: alphaP, beta: betaP, deltaRatio: -PASSIVE_RATIO, delta: -PASSIVE_RATIO * phi, Kmin: null };
       if (phi > PASSIVE_PHI_WARN) warnings.push({ code: 'epPassivePhiHigh', params: { layer: piece.nr, phi } });
+      // Gelände vor der Wand steiler als φ: Die Formel bleibt rechenbar, K_ph wächst aber ins Unsinnige (φ = 32.5°, β_p = 40°: 157).
+      // Bindiger Boden kann so steil stehen, aber nur bis zu einer gewissen Höhe: Hinweis mit eigenem Text und K_ph bei ebenem
+      // Gelände zum Vergleich (Änderungsprüfung 20.12.2026: „nichtbindig“ war bei c > 0 falsch; ohne Hinweis stand φ = 10°,
+      // c = 0.5, β_p = 15° grün mit E_ph/E_ah 1.81, eben wären es 1.32)
+      if (betaP > phi && coef.K > 0) {
+        const c = Number(piece.layer.c) || 0;
+        const flat = roundK(coulombKph({ alpha: alphaP, beta: 0, phi, deltaRatio: PASSIVE_RATIO }));
+        warnings.push({ code: 'epPassiveSteep', params: { layer: piece.nr, phi, beta: betaP, value: coef.K, c, flat } });
+      }
     }
     if (!(coef.K > 0)) {
       coef = null;

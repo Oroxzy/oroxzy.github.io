@@ -6,7 +6,7 @@ import {
   computeSlope, buildGeometry, analyseCircle, circleSafety, searchCircle, searchBox, groundY,
   infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
   OWN_CIRCLE, OWN_CIRCLE_REASONS, ownCircleInput,
-  FREE_SURFACE, SPENCER, CRACK, FREE_SEARCH, FREE_COHESIVE_PHI, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
+  FREE_SURFACE, SPENCER, CRACK, FREE_SEARCH, FREE_COHESIVE_PHI, FREE_CLOSE, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
 } from './slope.js';
 import { MESSAGES } from './messages-slope.js';
 import { MESSAGES as ALL_MESSAGES, message, fieldPathText } from './messages.js';
@@ -174,7 +174,8 @@ function infiniteGroup() {
     `F = tan φ / tan β = ${f4(row.Fdry)}, mit Wasser (1 − γ_w/γ)·tan φ / tan β = ${f4(row.Fwet)}`));
   checks.push(check(one.governing.case === 'dry' && near(one.governing.F, 1.212795, 1e-6) && one.beta === 30, 'ohne Wasser massgebend: trocken'));
   // Hangwasser, zwei Schichten: h₁ = 4, d = 1 → m = 3/4; F_m = (1 − 0.75·10/20)·1.212795 = 0.757997
-  // Schicht 2: F = 0.531709 / 0.577350 = 0.920948, nass (1 − 10/19)·0.920948 = 0.436238
+  // Schicht 2: F = 0.531709 / 0.577350 = 0.920948, nass (1 − 10/19)·0.920948 = 0.436238. Mit Flurabstand bleibt es bei
+  // F_nass: Eine Dicke je Schicht (Prüfrunde 26-12, A32R2) machte F∞ von der Teilung des Bodens abhängig (A33R)
   const par = infiniteSlope(buildGeometry(slopeModel({
     H: 6, gws: 1, layers: [layer(0, 4, 20, 35, 0), layer(1, 3, 19, 28, 0)], slope: { angle: 30, water: 'parallel' },
   })));
@@ -763,8 +764,13 @@ function siaGroup() {
     `F_d = ${f4(lowD.F)} < 1: Warnung slFdBelowOne, keine slFBelowOne/slFBelowReq`));
   checks.push(check(lowK.ok && lowK.F >= 1 && codesOf(lowK).includes('slFBelowReq') && !codesOf(lowK).includes('slFdBelowOne'),
     `charakteristisch F = ${f4(lowK.F)} < F_erf 1.3: wie bisher slFBelowReq, kein slFdBelowOne`));
-  const okD = computeSlope(sia(SIA_PLAIN[2][1]()));
-  checks.push(check(okD.ok && okD.F >= 1 && okD.verdict.ok && !codesOf(okD).some((c) => /^slF/.test(c)), `F_d = ${f4(okD.F)} ≥ 1: Nachweis erfüllt, keine Warnung zu F`));
+  // Hangwasser ohne Kohäsion: Seit dem Entscheid vom 21.12.2026 (Frage 9) zählt F∞,d im Urteil (vorher F_d = F_Kreis,d
+  // = 1.16 erfüllt); mit c = 1 zählt F∞,d nicht, der Kreis bleibt massgebend und erfüllt
+  const infD = computeSlope(sia(SIA_PLAIN[2][1]()));
+  checks.push(check(infD.governs === 'infinite' && infD.F === infD.infinite.governing.F && infD.F < 1 && infD.circle.F >= 1 && codesOf(infD).includes('slFdBelowOne'),
+    `Hangwasser, c = 0: F_d = F_∞,d = ${f4(infD.F)} < 1 (F_Kreis,d = ${f4(infD.circle.F)}), slFdBelowOne`));
+  const okD = computeSlope(sia(slopeModel({ H: 5, gws: 1, layers: [layer(0, 10, 21, 32, 1)], slope: { angle: 22, water: 'parallel' } })));
+  checks.push(check(okD.ok && okD.F >= 1 && okD.verdict.ok && okD.governs === 'circle' && !codesOf(okD).some((c) => /^slF/.test(c)), `Hangwasser, c = 1: F_d = ${f4(okD.F)} ≥ 1: Nachweis erfüllt, keine Warnung zu F`));
 
   // mit c und q: am selben Kreis F_d < F, die Suche findet mit Bemessungswerten höchstens dieses F_d
   const fullK = computeSlope(SIA_FULL());
@@ -815,9 +821,12 @@ const withoutOwn = (sl) => {
   delete copy.ownCircle;
   return JSON.stringify(copy);
 };
-// dünne weiche Deckschicht ohne Kohäsion: schmale Kreise darin sind ungünstiger als jeder Kreis ab b_min
+// dünne weiche Deckschicht ohne Kohäsion: schmale Kreise darin sind ungünstiger als jeder Kreis ab b_min. Seit dem
+// Entscheid vom 21.12.2026 (Frage 9) zählt dafür F∞ der Deckschicht im Urteil; SOFT_TOP_C hat darum etwas Kohäsion
+// (c = 0.2, F∞ zählt nicht), damit der schmale eigene Kreis dort weiter ungünstiger als F_min bleibt
 const SOFT_TOP = () => slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } });
-const SOFT_TOP_OWN = { x: -0.16, y: 7.24, R: 1.84 };
+const SOFT_TOP_C = () => slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0.2), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } });
+const SOFT_TOP_OWN = { x: -1.46, y: 10.38, R: 5.05 };
 // Sand ohne Kohäsion: ein sehr flacher Kreis mit fernem Mittelpunkt kommt der unendlichen Böschung näher als die Suche
 const SAND = () => slopeModel({ H: 6, layers: [layer(0, 10, 18, 32, 0)], slope: { angle: 33.69 } });
 const SAND_FAR = { x: -59.97, y: 86.21, R: 100.15 };
@@ -889,9 +898,9 @@ function ownCircleGroup() {
     && sd.F === computeSlope(sia(plain)).F && sd.verdict.Freq === 1,
   `SIA 267, c = 0, q = 0: F_eigen,d = ${f4(sd.ownCircle.F)} = F_eigen/1.2 = ${f4(ownK.F)}/1.2; Nachweis unverändert`));
 
-  // ungünstiger als die Suche: Hinweis, Urteil und F_min bleiben
-  const softBase = computeSlope(SOFT_TOP());
-  const soft = computeSlope(withOwn(SOFT_TOP(), SOFT_TOP_OWN));
+  // ungünstiger als die Suche: Hinweis, Urteil und F_min bleiben (Deckschicht mit c = 0.2: F∞ zählt nicht, siehe SOFT_TOP_C)
+  const softBase = computeSlope(SOFT_TOP_C());
+  const soft = computeSlope(withOwn(SOFT_TOP_C(), SOFT_TOP_OWN));
   const st = soft.ownCircle;
   const lowerWarn = soft.warnings.find((w) => w.code === 'slOwnCircleLower');
   checks.push(check(st && st.valid && st.compare.lower && st.compare.narrow && !st.compare.deep && !st.compare.outside && st.F < soft.F - 0.1
@@ -900,11 +909,22 @@ function ownCircleGroup() {
   `weiche Deckschicht: F_eigen = ${f4(st && st.F)} < F_min = ${f4(soft.F)} (schmaler als b_min) – Hinweis slOwnCircleLower, Urteil und F_min unverändert`));
   checks.push(check(st && rel(st.F, bishopByHand(st.slices)) < 1e-5 && st.slices.every((s) => s.id === 0),
     'weiche Deckschicht: Bishop von Hand, alle Lamellen in der Deckschicht'));
+  // Deckschicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9): F∞ der Deckschicht ist massgebend und kleiner als der
+  // schmale eigene Kreis – kein Widerspruch mehr, kein Hinweis (vorher F_eigen 1.24 < F_min rund 1.7 mit slOwnCircleLower)
+  const soft0 = computeSlope(withOwn(SOFT_TOP(), SOFT_TOP_OWN));
+  const st0 = soft0.ownCircle;
+  checks.push(check(soft0.governs === 'infinite' && soft0.F === soft0.infinite.governing.F && near(soft0.F, tan(21) / tan(34), 1e-12)
+    && st0 && st0.valid && st0.compare.narrow && !st0.compare.lower && st0.compare.governs === 'infinite' && st0.F > soft0.F && st0.F < soft0.circle.F
+    && !soft0.warnings.some((w) => w.code === 'slOwnCircleLower'),
+  `Deckschicht c = 0: F_min = F_∞ = ${f4(soft0.F)} < F_eigen = ${f4(st0 && st0.F)} < F_Kreis = ${f4(soft0.circle.F)} – kein Hinweis slOwnCircleLower`));
+  // Sand: F∞ ist massgebend und liegt unter dem flachen fernen Kreis (vorher F_eigen 0.9389 < F_min = F_Kreis 0.9400 mit
+  // slOwnCircleLower); die Gründe (ausserhalb, unter der Suchtiefe) stehen weiter in compare
   const far = computeSlope(withOwn(SAND(), SAND_FAR));
   const fo = far.ownCircle;
-  checks.push(check(fo && fo.valid && fo.compare.lower && fo.compare.deep && fo.compare.outside && !fo.compare.narrow && fo.F < far.F && fo.F > far.infinite.governing.F - 1e-3
-    && far.warnings.some((w) => w.code === 'slOwnCircleLower' && w.params.outside && w.params.deep),
-  `Sand, ferner Mittelpunkt: F_eigen = ${f4(fo && fo.F)} < F_min = ${f4(far.F)} (Mittelpunkt ausserhalb, unter der Suchtiefe), nahe F_∞ = ${f4(far.infinite.governing.F)}`));
+  checks.push(check(fo && fo.valid && !fo.compare.lower && fo.compare.deep && fo.compare.outside && !fo.compare.narrow && fo.compare.governs === 'infinite'
+    && far.governs === 'infinite' && far.F === far.infinite.governing.F && fo.F > far.F && fo.F < far.circle.F && fo.F < far.F + 2e-3
+    && !far.warnings.some((w) => w.code === 'slOwnCircleLower'),
+  `Sand, ferner Mittelpunkt: F_min = F_∞ = ${f4(far.F)} < F_eigen = ${f4(fo && fo.F)} < F_Kreis = ${f4(far.circle.F)} (Mittelpunkt ausserhalb, unter der Suchtiefe), kein Hinweis`));
 
   // ungültige Kreise: Grund und Meldung am Feld, die übrige Rechnung läuft weiter
   const bad = [
@@ -937,7 +957,7 @@ function ownCircleGroup() {
     setLanguage('en', { store: false });
     const en = message({ code: 'slOwnCircleInvalid', params: { reason, x: -3.5, y: 9, R: 11.25 } });
     setLanguage('de', { store: false });
-    checks.push(check(de.includes('−3.5 | 9') && de.includes('R = 11.25 m') && de.includes('Suche und Nachweis gelten unverändert') && en.includes('Own slip circle') && de !== en
+    checks.push(check(de.includes('−3.5 | 9') && de.includes('R = 11.25 m') && de.includes('Suche und Nachweis gelten unverändert') && en.includes('Your own slip circle') && de !== en
       && !/undefined|NaN|\[object/.test(de + en), `slOwnCircleInvalid (${reason}): „${de}“`));
   }
   setLanguage('de', { store: false });
@@ -954,7 +974,30 @@ function ownCircleGroup() {
 }
 
 // ---------- Freie Gleitfläche nach Spencer ----------
+// Ebener Keil durch den Böschungsfuss unter alpha, oben begrenzt durch einen lotrechten Riss im Abstand d vom Fuss, eine
+// Schicht, waagrechter Wasserspiegel in der Tiefe gws unter der Krone, Wasser im Riss: F aus dem Gleichgewicht längs und quer
+// zur Gleitfläche, Porenwasserdruck auf der Basis von Hand aufsummiert. Unabhängig vom Code der App
+function crackedWedge({ H, beta, gamma, phi, c, gws, alpha, d }) {
+  const rad = Math.PI / 180;
+  const [sin, cos, tan] = [Math.sin(alpha * rad), Math.cos(alpha * rad), Math.tan(alpha * rad)];
+  const face = H / Math.tan(beta * rad);
+  const yw = H - gws;
+  const W = gamma * (H * d - (H * face) / 2 - (d * d * tan) / 2);
+  const hw = Math.max(0, yw - d * tan);
+  const Pw = (10 * hw * hw) / 2;
+  let U = 0;
+  const n = 2000;
+  for (let i = 0; i < n; i++) {
+    const x = ((i + 0.5) * d) / n;
+    U += (10 * Math.max(0, Math.min(yw, x * Math.tan(beta * rad)) - x * tan) * d) / n / cos;
+  }
+  return ((c * d) / cos + (W * cos - U - Pw * sin) * Math.tan(phi * rad)) / (W * sin + Pw * cos);
+}
 const withFree = (model, on = true) => ({ ...model, slope: { ...model.slope, freeSurface: on } });
+// Freie Fläche unter dem Kreis massgebend – oder, seit dem Entscheid vom 21.12.2026 (Frage 9), F∞ einer Schicht ohne
+// Kohäsion an der Böschungsfläche noch kleiner. Die Tests der Suche prüfen dann F_Spencer selbst (sl.free.F).
+const freeOrInf = (sl) => Boolean(sl.free) && (sl.governs === 'free' ? sl.F === sl.free.F
+  : sl.governs === 'infinite' && sl.infinite.governing.counts && sl.F === sl.infinite.governing.F && sl.F < sl.free.F && sl.free.F < sl.circle.F);
 // dünne weiche Schicht knapp unter dem Fuss (frei gewählt): eine Fläche darin ist deutlich ungünstiger als jeder Kreis
 const WEAK_LAYER = () => slopeModel({ H: 6, layers: [layer(0, 6.5, 19, 31, 6), layer(1, 0.5, 18.5, 13, 2), layer(2, 10, 20.5, 34, 15)], slope: { angle: 30 } });
 // φ der Schicht auf Höhe y (Oberkante gehört zur Schicht darüber, wie layerAt knapp über y)
@@ -1033,10 +1076,11 @@ function freeChecks(f, geo, name) {
       || !near(z[k].E, z[k].Z * Math.cos(th), 1e-9 * Math.max(1, Math.abs(z[k].Z))) || !near(z[k].X, z[k].Z * Math.sin(th), 1e-9 * Math.max(1, Math.abs(z[k].Z)))) zOk = false;
   }
   const zMax = Math.max(...z.map((q) => Math.abs(q.Z)));
-  out.push(check(zOk && Math.abs(z[z.length - 1].Z) <= 1e-6 * V && zMax > 0 && near(z[z.length - 1].x, f.entry.x, 1e-9),
+  out.push(check(zOk && Math.abs(z[z.length - 1].Z) <= 1e-6 * V && zMax > 0 && near(z[z.length - 1].x, f.entry.x, 1.01e-5 * f.width), // Splitterlamellen fallen weg
     `${name}: Zwischenkräfte Z = 0 am Austritt, kumulativ, Z = ${z[z.length - 1].Z.toExponential(1)} am Eintritt (grösstes |Z| = ${f4(zMax)} kN/m), E = Z·cos θ, X = Z·sin θ`));
+  // an einer Zuggrenze gilt die Rechnung der Suche mit ihrer Toleranz
   const last = f.iterations[f.iterations.length - 1];
-  out.push(check(f.method === 'spencer' && f.iterations.length >= 1 && last && near(last.theta, f.theta, 1e-9) && near(last.Ff, f.F, 1e-12) && rel(last.Fm, last.Ff) <= 1e-8
+  out.push(check(f.method === 'spencer' && f.iterations.length >= 1 && last && near(last.theta, f.theta, 1e-9) && near(last.Ff, f.F, 1e-12) && rel(last.Fm, last.Ff) <= 1.01 * SPENCER.searchTolerance
     && Math.abs(f.theta) <= SPENCER.maxTheta && f.F > 0,
   `${name}: Iteration (θ | F_f | F_m) endet bei θ = ${f.theta.toFixed(2)}° mit F_f = F_m = F = ${f4(f.F)} (${f.iterations.length} Schritte)`));
   // Lage und Zulässigkeit
@@ -1069,14 +1113,15 @@ function freeChecks(f, geo, name) {
   for (let k = 1; k < f.slices.length; k++) if (f.slices[k].xL - f.slices[k - 1].xR > 1e-5 * f.width + 1e-12) gaps = false;
   out.push(check(shape && rankine && inside && gaps && Math.abs(width - f.width) <= 1e-4 * f.width && near(f.width, f.entry.x - f.exit.x, 1e-12) && f.width >= geo.minWidth - 1e-9,
     `${name}: Enden auf dem Gelände, Neigung nimmt zum Eintritt nie ab, |α| ≤ 85° und innerhalb der Grenzwinkel nach Rankine, unter dem Gelände, Basis in ihrer Schicht, Lamellen lückenlos (bis auf Splitter), Breite ≥ b_min`));
-  // Zug von Hand: N′ = N − u·l je Basis, Σ negative / Σ positive N′, −E_min / E_max an den inneren Grenzen
+  // Zug von Hand: N′ = N − u·l je Basis, an der letzten ohne den Anteil −P_w·sin α des Wassers im Riss, Σ negative / Σ positive N′, −E_min / E_max an den inneren Grenzen
   let neg = 0;
   let pos = 0;
   let nOk = true;
   for (const s of f.slices) {
     if (!near(s.Neff, s.N - s.u * s.l, 1e-9 * Math.max(1, Math.abs(s.N)))) nOk = false;
-    if (s.Neff < 0) neg -= s.Neff;
-    else pos += s.Neff;
+    const Nt = s.Neff + (f.crack && s === f.slices[f.slices.length - 1] ? f.crack.Pw * s.sinA : 0);
+    if (Nt < 0) neg -= Nt;
+    else pos += Nt;
   }
   const innerE = f.interslice.slice(1, -1).map((q) => q.E);
   const Emin = Math.min(...innerE);
@@ -1123,11 +1168,12 @@ function circlePolygon(sl, options = {}) {
 
 function freeGroup() {
   const checks = [];
-  checks.push(check(Object.isFrozen(FREE_SURFACE) && Object.isFrozen(SPENCER) && Object.isFrozen(FREE_SEARCH) && FREE_SURFACE.maxAlpha === 85
+  checks.push(check(Object.isFrozen(FREE_SURFACE) && Object.isFrozen(SPENCER) && Object.isFrozen(FREE_SEARCH) && FREE_SURFACE.maxAlpha === 85 && FREE_SURFACE.strip === 0.02
     && SPENCER.tolerance === 1e-9 && SPENCER.searchTolerance === 1e-7 && SPENCER.maxTheta === 60 && SPENCER.minDen === 1e-9 && SPENCER.scan === 5 && SPENCER.maxIterations === 60
-    && SPENCER.tensionN === 0.05 && SPENCER.tensionE === 0.5 && FREE_COHESIVE_PHI === 5
-    && FREE_SEARCH.segments === 6 && FREE_SEARCH.refine === 12 && FREE_SEARCH.spencer === 2 && FREE_SEARCH.roughTol > FREE_SEARCH.spencerTol && FREE_SEARCH.spencerTol > FREE_SEARCH.tol,
-  'Konstanten: steilster Abschnitt 85°; Spencer Toleranz 1e−9 (Suche 1e−7), |θ| ≤ 60°, Nenner > 1e−9 (wie m_α bei Bishop), Abtasten in 5°; Zug N′ ≤ 5 %, E ≥ −50 %; Hinweis slFreeCohesive bis φ = 5°; Suche 6 → 12 Abschnitte, 2 Kandidaten aus der Grobsuche'));
+    && SPENCER.tensionN === 0.05 && SPENCER.tensionE === 0.5 && SPENCER.minTheta === -10 && SPENCER.minM === 0.05 && FREE_COHESIVE_PHI === 5
+    && FREE_SEARCH.segments === 6 && FREE_SEARCH.refine === 12 && FREE_SEARCH.spencer === 3 && FREE_SEARCH.roughTol > FREE_SEARCH.spencerTol && FREE_SEARCH.spencerTol > FREE_SEARCH.tol
+    && FREE_SEARCH.spencerCut > FREE_SEARCH.spencerTol && FREE_SEARCH.spencerKeep >= FREE_SEARCH.refineJoint && FREE_SEARCH.jointFrom >= 1 && FREE_SEARCH.minGain < 1e-4,
+  'Konstanten: steilster Abschnitt 85°, Tiefe ≥ 2 % des Abstands zum näheren Ende; Spencer Toleranz 1e−9 (Suche 1e−7), |θ| ≤ 60°, Nenner > 1e−9 (wie m_α bei Bishop), Abtasten in 5°; Zug N′ ≤ 5 %, E ≥ −50 %, θ ≥ −10°, m_θ ≥ 0.05; Hinweis slFreeCohesive bis φ = 5°; Suche 6 → 12 Abschnitte, 3 Kandidaten aus der Grobsuche'));
 
   // Umschalter aus: kein Feld, Ergebnis Zeichen für Zeichen gleich (auch ohne das Feld und mit Unsinn)
   const base = computeSlope(TYPICAL());
@@ -1145,8 +1191,10 @@ function freeGroup() {
     && on.F === Math.min(j.F, on.circle.F) && on.governs === (j.F < on.circle.F ? 'free' : 'circle') && on.verdict.F === on.F && on.verdict.ok === (on.F >= on.Freq) && j.design === false,
   `zwei Schichten, GWS, Auflast: F_Kreis = ${f4(on.circle.F)}, F_Spencer = ${f4(j && j.F)} (θ = ${j && j.theta.toFixed(2)}°) → massgebend ${on.governs}`));
   checks.push(...freeChecks(j, on.geometry, 'zwei Schichten, GWS, Auflast'));
-  checks.push(check(j.crack === null && j.tension.ok, 'ohne zu viel Zug kein Zugriss (crack: null), die Fläche endet oben auf dem Gelände'));
-  const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge'];
+  // ohne Kohäsion gibt es keine Zugzone: kein Riss, die Fläche endet oben auf dem Gelände
+  const dry = computeSlope(withFree(slopeModel({ H: 6, layers: [layer(0, 15, 19, 33, 0)], slope: { angle: 30 } })));
+  checks.push(check(j.tension.ok && dry.free && dry.free.crack === null && near(dry.free.nodes[dry.free.nodes.length - 1].y, groundY(dry.geometry.ground, dry.free.entry.x), 1e-9), `c = 0: kein Zugriss (crack: null), die Fläche endet oben auf dem Gelände (F = ${f4(dry.free && dry.free.F)})`));
+  const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge', 'plane'];
   checks.push(check(j.sums.U > 0 && j.sums.P > 0 && near(j.sums.V, j.sums.W + j.sums.P, 1e-9) && j.slices.some((x) => x.u > 0) && j.slices.some((x) => x.P > 0) && KINDS.includes(j.start)
     && j.search.starts === j.search.kinds.length && j.search.kinds.every((k) => KINDS.includes(k)) && j.search.valid <= j.search.tested && j.search.spencerValid <= j.search.spencerTested
     && j.search.candidates >= 1 && j.search.kinds.includes('layer') && j.search.kinds.includes('wedge') && j.search.kinds.includes('rankine'),
@@ -1157,7 +1205,7 @@ function freeGroup() {
   // ebene Fläche durch den Fuss: Spencer = Starrkörper (homogen; θ = Neigung der Fläche)
   const plane = slopeModel({ H: 7, q: 12, layers: [layer(0, 12, 19.5, 29, 7)], slope: { angle: 38, qDist: 1.5 } });
   const ps = computeSlope(plane);
-  const pj = analysePolyline(ps.geometry, [ps.geometry.toe, ps.wedge.exit]);
+  const pj = analysePolyline(ps.geometry, [ps.geometry.toe, ps.wedge.exit], { crack: null });
   checks.push(check(pj && rel(pj.F, ps.wedge.F) < 1e-6 && near(pj.theta, ps.wedge.theta, 1e-6) && near(pj.sums.P, ps.wedge.P, 1e-9),
     `ebene Gleitfuge durch den Fuss: F_Spencer = ${f4(pj && pj.F)} = F_Keil = ${f4(ps.wedge.F)}, θ = ${pj && pj.theta.toFixed(4)}° = Neigung der Fuge (homogen mit Auflast)`));
   checks.push(...freeChecks(pj, ps.geometry, 'ebene Gleitfuge'));
@@ -1178,9 +1226,9 @@ function freeGroup() {
   checks.push(check(circlePolygon(taylor, { anyWidth: true, why: whyT0 }) === null && whyT0.reason === 'iteration',
     'Taylor (φ = 0, β = 60°): Spencer hat am Bishop-Kreis keine Lösung → null (Grund „iteration“)'));
 
-  // Zug (Duncan & Wright): Spencer hat oft mehrere Lösungen (θ, F); die mit θ < 0 hat viel Zug. Mit Prüfung (Suche,
-  // analysePolyline ohne anyWidth) gilt bei θ < 0 oder zu viel Zug die zulässige Lösung mit dem kleinsten Zug, ohne
-  // zulässige keine (Grund „tension“). Steile Böschung β = 45°, H = 5 m, c = 20, φ = 5° (Fuss bei x = −5, Krone bei 0)
+  // Spencer hat meist zwei Lösungen (θ, F); im unteren Ast liegt θ oft weit unter 0. Mit Prüfung (Suche, analysePolyline
+  // ohne anyWidth) gilt die auf dem oberen Ast (F_f steigt mit θ durch F_m), mit zu viel Zug (Duncan & Wright) keine (Grund
+  // „tension“). Steile Böschung β = 45°, H = 5 m, c = 20, φ = 5° (Fuss bei x = −5, Krone bei 0)
   const stiff = slopeModel({ H: 5, layers: [layer(0, 10, 18, 5, 20)], slope: { angle: 45 } });
   const sgeo = computeSlope(stiff).geometry;
   const poly = (pts) => pts.map(([x, y]) => ({ x, y: y === null ? groundY(sgeo.ground, x) : y }));
@@ -1193,36 +1241,82 @@ function freeGroup() {
     `Polygonzug ${JSON.stringify(pts)}: ohne Prüfung (anyWidth) ${tz(any)} – ${why}; mit Prüfung die andere Lösung ${tz(chk)}`));
     if (chk) checks.push(...freeChecks(chk, sgeo, `Polygonzug ${JSON.stringify(pts)}`).slice(0, 4));
   }
-  // Zugriss (CRACK): Dieselbe Fläche hat ohne Riss nur eine Lösung, mit zu viel Zug zwischen den Lamellen (E < 0 zum
-  // Eintritt hin). Mit Prüfung bekommt sie einen lotrechten Riss am Nulldurchgang von E (aus der Lösung ohne Riss, nächst
-  // θ = 0), höchstens so tief wie die Zugzone nach Rankine (eine Schicht, trocken: z_0 = 2·c / (γ·tan(45° − φ/2))); der
-  // Gleitkörper endet am Riss.
-  checks.push(check(Object.isFrozen(CRACK) && CRACK.rounds === 3 && CRACK.minDepth === 0.01, 'Zugriss: höchstens 3 Runden, Riss ab 1 cm Tiefe'));
+  // Oberer Ast in der Suche: Bis zur Prüfrunde 20.12.2026 nutzte sie Flächen aus, deren untere Lösung mit θ ≪ 0 knapp in den
+  // Zuggrenzen lag (hier F_d rund 12 % unter dem Kreis), und F stieg nicht mehr mit c. Die Schlussrechnung hält das
+  // Gleichgewicht auch bei grossen Kräften und kleinem F ein, und nahe am Pol einer Lamelle (m_θ → 0) gibt es keine Lösung
+  const byC = (c) => computeSlope(withFree(slopeModel({ H: 7, gws: 3.5, layers: [layer(0, 10, 19.5, 39, c)], slope: { angle: 51, method: 'sia267' } })));
+  const rowC = [10, 12, 14, 16, 18].map(byC);
+  checks.push(check(rowC.every((z, k) => z.free && z.free.theta > 0 && z.F > 0.95 * z.circle.F && (k === 0 || z.F > rowC[k - 1].F + 0.02)),
+    `H 7, β = 51°, φ 39°, GWS 3.5, SIA 267: F_d steigt mit c = 10 … 18 (${rowC.map((z) => `${f4(z.F)} bei θ ${z.free ? z.free.theta.toFixed(0) : '…'}°`).join(' | ')}), nie mehr als 5 % unter dem Kreis`));
+  for (const [name, z] of [
+    ['H 70, β = 72°, Hangwasser', computeSlope(withFree(slopeModel({ H: 70, gws: 10, layers: [layer(0, 10, 28, 30, 6)], slope: { angle: 72, water: 'parallel', method: 'sia267' } })))],
+    ['H 1.2, β = 68°, dünne Schicht über φ 56°', computeSlope(withFree(slopeModel({ H: 1.2, layers: [layer(0, 0.2, 11, 38, 14), layer(1, 10, 18, 56, 8)], slope: { angle: 68 } })))],
+  ]) {
+    const j = z.free;
+    const size = j ? j.slices.reduce((t, q) => t + Math.abs(q.Q) * Math.hypot(q.xM - j.point.x, q.yB - j.point.y), 0) : NaN;
+    checks.push(check(j && Math.abs(j.residuals.force) < 1e-6 && Math.abs(j.residuals.moment) < 1e-7 * size && Math.min(...j.slices.map((q) => q.den)) > 0.049,
+      `${name}: Gleichgewicht ΣQ = ${j ? j.residuals.force.toExponential(1) : '…'}, ΣQ·a = ${j ? j.residuals.moment.toExponential(1) : '…'} (Σ|Q·a| ${size.toExponential(1)}), kleinstes m_θ ${j ? Math.min(...j.slices.map((q) => q.den)).toFixed(3) : '…'}`));
+  }
+  // Zugriss (CRACK): Der Gleitkörper darf oben an einem lotrechten Riss enden, höchstens so tief wie die Zugzone nach Rankine
+  // (eine Schicht, trocken: z_0 = 2·c / (γ·tan(45° − φ/2))). Es gilt der Ort mit dem kleinsten F, und nur, wenn F damit
+  // kleiner ist als ohne Riss. Vergleich: dieselbe Fläche mit 400 vorgegebenen Rissorten
+  checks.push(check(Object.isFrozen(CRACK) && CRACK.minDepth === 0.01 && CRACK.steps === 24 && CRACK.places === 6 && CRACK.tol === 1e-3, 'Zugriss: Riss ab 1 cm Tiefe, Zugzone in 24 Schritten abgetastet, je Bereich 6 Orte, der beste auf 1/1000 genau'));
   const z0 = (c, gamma, phi) => (2 * c) / (gamma * Math.tan((45 - phi / 2) * DEG));
-  const zeroE = (f) => {
-    const z = f.interslice.slice(1, -1);
-    let k = z.length - 1;
-    if (!(z[k].E < 0)) return NaN;
-    while (k >= 0 && !(z[k].E > 0)) k--;
-    return k < 0 ? NaN : z[k].x + (z[k].E / (z[k].E - z[k + 1].E)) * (z[k + 1].x - z[k].x);
+  const scanCracks = (geo, nodes) => {
+    const x0 = nodes[0].x;
+    const x1 = nodes[nodes.length - 1].x;
+    const rows = Array.from({ length: 400 }, (_, k) => analysePolyline(geo, nodes, { crack: x1 - ((x1 - x0) * (k + 0.5)) / 400 })).filter(Boolean);
+    return { n: rows.length, best: rows.reduce((a, b) => (a && a.F <= b.F ? a : b), null), deepest: Math.max(0, ...rows.map((r) => r.crack.depth)) };
   };
-  const zPts = [[-5, null], [-4, 0], [3, null]];
+  // höchstens so gross wie der beste vorgegebene Ort (und kaum kleiner: zwischen zwei Orten liegt der Riss nur genauer)
+  const worst = (f, scan) => f && f.crack && scan.n > 5 && f.F <= scan.best.F * (1 + 1e-6) && f.F > scan.best.F * 0.99;
+  const zPts = [[-5, null], [-4, 0.5], [3, null]];
   const zAny = analysePolyline(sgeo, poly(zPts), { anyWidth: true });
+  const zNone = analysePolyline(sgeo, poly(zPts), { crack: null });
   const zCr = analysePolyline(sgeo, poly(zPts));
   const zc = zCr && zCr.crack;
-  checks.push(check(zAny && !zAny.tension.ok && zAny.tension.E > SPENCER.tensionE && !zAny.crack && zc && zc.rounds === 1 && near(zc.x, zeroE(zAny), 1e-6)
-    && zc.depth < z0(20, 18, 5) && zc.water === 0 && zc.Pw === 0 && zCr.tension.ok && near(zCr.entry.x, zc.x, 0) && zCr.width < zAny.width,
-  `Polygonzug [[−5, Gelände], [−4, 0], [3, Gelände]]: ohne Riss ${tz(zAny)} (zu viel Zug); mit Prüfung Zugriss bei x = ${zc ? zc.x.toFixed(3) : '…'} (Nulldurchgang von E), ${zc ? zc.depth.toFixed(3) : '…'} m tief (≤ z_0 = ${z0(20, 18, 5).toFixed(3)} m), trocken → ${tz(zCr)}`));
+  const zScan = scanCracks(sgeo, poly(zPts));
+  checks.push(check(zAny && !zAny.tension.ok && zAny.tension.E > SPENCER.tensionE && !zAny.crack && zNone === null && worst(zCr, zScan)
+    && zc.depth <= z0(20, 18, 5) + 1e-9 && zScan.deepest <= z0(20, 18, 5) + 1e-9 && zc.water === 0 && zc.Pw === 0 && zCr.tension.ok && near(zCr.entry.x, zc.x, 0) && zCr.width < zAny.width,
+  `Polygonzug [[−5, Gelände], [−4, 0.5], [3, Gelände]]: ohne Riss ${tz(zAny)} (zu viel Zug); mit Zugriss bei x = ${zc ? zc.x.toFixed(3) : '…'}, ${zc ? zc.depth.toFixed(3) : '…'} m tief (≤ z_0 = ${z0(20, 18, 5).toFixed(3)} m) → ${tz(zCr)}, kleinstes F von ${zScan.n} Rissorten ${f4(zScan.best && zScan.best.F)}`));
   checks.push(...freeChecks(zCr, sgeo, 'Polygonzug mit Zugriss'));
-  // reicht der Nulldurchgang tiefer als z_0, liegt der Riss dort, wo er genau z_0 tief ist (c = 10: z_0 = 1.213 m)
   const soft = computeSlope(slopeModel({ H: 5, layers: [layer(0, 10, 18, 5, 10)], slope: { angle: 45 } })).geometry;
   const softPoly = zPts.map(([x, y]) => ({ x, y: y === null ? groundY(soft.ground, x) : y }));
-  const sAny = analysePolyline(soft, softPoly, { anyWidth: true });
   const sCr = analysePolyline(soft, softPoly);
-  const sc = sCr && sCr.crack;
-  checks.push(check(sAny && !sAny.tension.ok && sc && near(sc.depth, z0(10, 18, 5), 1e-4) && sc.x > zeroE(sAny) + 0.1 && sCr.tension.ok,
-    `c = 10: Nulldurchgang von E bei x = ${sAny ? zeroE(sAny).toFixed(3) : '…'} läge tiefer als die Zugzone – Riss bei x = ${sc ? sc.x.toFixed(3) : '…'}, ${sc ? sc.depth.toFixed(4) : '…'} m = z_0 = ${z0(10, 18, 5).toFixed(4)} m → ${tz(sCr)}`));
-  checks.push(...freeChecks(sCr, soft, 'Zugriss bis z_0'));
+  const softScan = scanCracks(soft, softPoly);
+  checks.push(check(worst(sCr, softScan) && sCr.crack.depth <= z0(10, 18, 5) + 1e-9 && softScan.deepest <= z0(10, 18, 5) + 1e-9 && softScan.deepest > 0.9 * z0(10, 18, 5) && sCr.tension.ok,
+    `c = 10: Riss ${sCr && sCr.crack ? sCr.crack.depth.toFixed(4) : '…'} m, höchstens z_0 = ${z0(10, 18, 5).toFixed(4)} m (tiefster Ort ${softScan.deepest.toFixed(4)} m) → ${tz(sCr)}`));
+  checks.push(...freeChecks(sCr, soft, 'Zugriss, c = 10'));
+  // Ohne Riss gibt es an dieser Fläche keine Lösung. Die Zugzone reicht bis in die zweite Schicht, σ′_v·tan(45° − φ/2) = 2·c →
+  // z = 2 + (2·16 / tan 36° − 2·19) / 20 m
+  const two = computeSlope(slopeModel({ H: 5.5, layers: [layer(0, 2, 19, 36, 25), layer(1, 10, 20, 18, 16)], slope: { angle: 56 } })).geometry;
+  const twoPoly = [[-3.7, null], [-2, 0.3], [2.5, null]].map(([x, y]) => ({ x, y: y === null ? groundY(two.ground, x) : y }));
+  const whyTwo = {};
+  const tAny = analysePolyline(two, twoPoly, { anyWidth: true, why: whyTwo });
+  const tCr = analysePolyline(two, twoPoly);
+  const twoScan = scanCracks(two, twoPoly);
+  const depth2 = 2 + (32 / Math.tan(36 * DEG) - 38) / 20;
+  checks.push(check(tAny === null && whyTwo.reason === 'iteration' && worst(tCr, twoScan) && tCr.crack.depth <= depth2 + 1e-9 && twoScan.deepest <= depth2 + 1e-9 && twoScan.deepest > 0.98 * depth2 && tCr.tension.ok,
+    `ohne Riss keine Lösung (Grund „${whyTwo.reason}“): Riss ${tCr && tCr.crack ? tCr.crack.depth.toFixed(4) : '…'} m, Zugzone ${depth2.toFixed(4)} m → ${tCr ? tz(tCr) : '…'}`));
+  checks.push(...freeChecks(tCr, two, 'Zugriss ohne Lösung am ganzen Körper'));
+  // Auflast nur auf 1 m der Krone: Die Zugzone nach Rankine hat zwei Bereiche, einen hinter der Auflast und einen weiter links
+  // in der festen Deckschicht. Alle zählen
+  const part = computeSlope(slopeModel({ H: 0.5, q: 50, layers: [layer(0, 0.17, 18, 40, 100), layer(1, 0.15, 18, 30, 20), layer(2, 0.115, 18, 30, 10), layer(3, 0.6, 16, 1, 10)], slope: { angle: 10, qDist: 0, qWidth: 1 } })).geometry;
+  const partPoly = [[-1.675, null], [-0.868, -0.271], [-0.27, -0.606], [-0.007, -0.75], [0.624, -0.125], [1.248, null]].map(([x, y]) => ({ x, y: y === null ? groundY(part.ground, x) : y }));
+  const stCr = analysePolyline(part, partPoly);
+  const partScan = scanCracks(part, partPoly);
+  checks.push(check(worst(stCr, partScan) && stCr.F < 1 && stCr.tension.ok,
+    `Auflast auf 1 m der Krone: Riss bei x = ${stCr && stCr.crack ? stCr.crack.x.toFixed(3) : '…'} m, ${stCr && stCr.crack ? stCr.crack.depth.toFixed(3) : '…'} m tief → ${stCr ? tz(stCr) : '…'}`));
+  checks.push(...freeChecks(stCr, part, 'Zugriss bei zwei Bereichen der Zugzone'));
+  // Der Riss kann auch unter der Berme liegen
+  const bench = computeSlope(withFree(slopeModel({ H: 7, layers: [layer(0, 2, 17, 9, 8), layer(1, 2, 19, 24, 30), layer(2, 4, 20, 30, 12)], slope: { angle: 80, berms: [{ z: 5.5, b: 4.5, angle: null }] } })));
+  checks.push(check(bench.free && bench.free.crack && bench.free.crack.x < 0 && bench.governs === 'free' && bench.F < 1 && bench.circle.F > 1.1,
+    `Berme z 5.5, β 80°: F_Spencer = ${f4(bench.free && bench.free.F)} mit Riss unter der Berme bei x = ${bench.free && bench.free.crack ? bench.free.crack.x.toFixed(2) : '…'} m (Kreis ${f4(bench.circle.F)})`));
+  // Fast lotrechte Böschung in Ton (φ = 0): Mit Zugriss hält sie höchstens rund 2.67·c/γ = 4.2 m (Terzaghi), bei 5 m also
+  // F < 1. Der Kreis kennt keinen Riss (1.29); vorher fand die Suche hier keine freie Fläche und meldete F = 1.29
+  const cut = computeSlope(withFree(slopeModel({ H: 5, layers: [layer(0, 20, 19, 0, 30)], slope: { angle: 85 } })));
+  checks.push(check(cut.free && cut.free.crack && cut.free.crack.depth <= 60 / 19 + 1e-9 && cut.free.crack.depth > 2.5 && cut.F === cut.free.F && cut.F < 0.95 && cut.F > 0.8 && cut.circle.F > 1.2,
+    `β = 85°, φ = 0, c 30, H 5: F_Spencer = ${f4(cut.free && cut.free.F)} mit Riss ${cut.free && cut.free.crack ? cut.free.crack.depth.toFixed(3) : '…'} m ≤ 2·c/γ = 3.158 m (Kreis ohne Riss ${f4(cut.circle.F)})`));
   // Wasser im Riss (β = 50°, c = 15, φ = 25°, GWS 1.5 m unter der Krone): die Suche findet eine Fläche mit Riss bis unter
   // den Wasserspiegel; P_w = ½·γ_w·h_w², h_w vom Rissgrund bis zum Wasserspiegel, Rissgrund in der Zugzone mit σ′_v
   const wetSl = computeSlope(withFree(slopeModel({ H: 5, gws: 1.5, layers: [layer(0, 10, 18, 25, 15)], slope: { angle: 50 } })));
@@ -1233,6 +1327,104 @@ function freeGroup() {
     && svEff * Math.tan((45 - 25 / 2) * DEG) <= 2 * 15 + 1e-6 && wetSl.free.tension.ok && wetSl.F === Math.min(wetSl.free.F, wetSl.circle.F),
   `Wasser im Riss: Riss ${wc ? wc.depth.toFixed(3) : '…'} m tief, h_w = ${f4(hw)} m bis zum Wasserspiegel, P_w = ½·γ_w·h_w² = ${wc ? f4(wc.Pw) : '…'} kN/m; σ′_v·tan(45° − φ/2) = ${f4(svEff * Math.tan(32.5 * DEG))} ≤ 2·c = 30 → F_Spencer = ${f4(wetSl.free && wetSl.free.F)}, F_Kreis = ${f4(wetSl.circle.F)}`));
   checks.push(...freeChecks(wetSl.free, wetSl.geometry, 'Zugriss mit Wasser'));
+  // Der Riss zählt auch, wenn die Fläche ohne ihn eine brauchbare Lösung hat: es gilt das kleinere F (vorher nur ohne Riss)
+  const both = computeSlope(slopeModel({ H: 6, layers: [layer(0, 20, 19, 25, 10)], slope: { angle: 45 } })).geometry;
+  const bothPoly = [[-6, null], [-2, 1.6], [3.5, null]].map(([x, y]) => ({ x, y: y === null ? groundY(both.ground, x) : y }));
+  const bNone = analysePolyline(both, bothPoly, { crack: null });
+  const bMin = analysePolyline(both, bothPoly);
+  const bScan = scanCracks(both, bothPoly);
+  checks.push(check(bNone && bNone.tension.ok && !bNone.crack && worst(bMin, bScan) && bMin.F < bNone.F,
+    `ohne Riss brauchbar (${bNone ? tz(bNone) : '…'}), mit Riss ${bMin && bMin.crack ? bMin.crack.depth.toFixed(3) : '…'} m kleiner: ${bMin ? tz(bMin) : '…'}; kleinstes F von ${bScan.n} Rissorten ${f4(bScan.best && bScan.best.F)}`));
+  // Prüfrunde 20.12.2026: steile bindige Böschungen mit Wasser. Der Riss stand zu tief oder fehlte, F_frei lag über dem Kreis,
+  // und der höhere Kreis galt (frei vorher). Frei gewählte Werte
+  for (const [name, values, limit, old, circle] of [
+    ['β 70°, GWS 3.2', { H: 6.5, gws: 3.2, layers: [layer(0, 20, 19, 24, 24)], slope: { angle: 70, water: 'level' } }, 1.0551, 1.3508, 1.2081],
+    ['β 75°, GWS 2.8, Auflast', { H: 5.5, q: 5, gws: 2.8, layers: [layer(0, 20, 18.5, 22, 24)], slope: { angle: 75, water: 'level' } }, 1.0597, 1.3641, 1.2368],
+    ['β 80°, GWS 3.5 parallel', { H: 7.5, gws: 3.5, layers: [layer(0, 20, 19.5, 26, 35)], slope: { angle: 80, water: 'parallel' } }, 1.1122, 1.5956, 1.2908],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(values)));
+    checks.push(check(z.free && z.free.crack && z.governs === 'free' && z.F <= limit * 1.002 && near(z.circle.F, circle, 1e-4),
+      `steil, bindig, ${name}: F_Spencer = ${f4(z.free && z.free.F)} mit Riss ${z.free && z.free.crack ? z.free.crack.depth.toFixed(2) : '…'} m, Soll ${f4(limit)} (vorher ${f4(old)}), Kreis ${f4(z.circle.F)}`));
+    checks.push(...freeChecks(z.free, z.geometry, `steil, bindig, ${name}`));
+  }
+  // Die Schlussrechnung verwarf eine gefundene Fläche, wenn sie nur mit Riss rechenbar war: Dann galt eine mit höherem F
+  // (hier unter der Berme, F vorher 0.9472)
+  const bench2 = computeSlope(withFree(slopeModel({ H: 8, layers: [layer(0, 2.5, 18, 12, 14), layer(1, 2, 19, 22, 28), layer(2, 10, 20, 31, 10)], slope: { angle: 78, berms: [{ z: 5, b: 3.5, angle: null }] } })));
+  checks.push(check(bench2.free && bench2.free.crack && bench2.governs === 'free' && bench2.F <= 0.8737 * 1.002, `Berme z 5, β 78°: F_Spencer = ${f4(bench2.free && bench2.free.F)}, Soll 0.8737 (vorher 0.9472), Kreis ${f4(bench2.circle.F)}`));
+  checks.push(...freeChecks(bench2.free, bench2.geometry, 'Berme z 5, β 78°'));
+  // Bindige Schicht über Sand: Nur von einem Startpunkt mit anfangs viel grösserem F führt der Weg in die tiefste Mulde. Die
+  // Suche liess ihn weg, und F = 1.58 galt als „erfüllt“ (Änderungsprüfung 20.12.2026)
+  const crust = computeSlope(withFree(slopeModel({ H: 4.5, gws: 3.6, layers: [layer(0, 1.25, 17.5, 0.1, 34), layer(1, 3, 19, 16, 22), layer(2, 13.5, 17, 28.5, 0)], slope: { angle: 22 } })));
+  // (Frage 9: der Sand tritt am Fuss 0.25 m hoch in der Böschungsfläche aus, F∞ nass = 0.553 ist massgebend)
+  checks.push(check(freeOrInf(crust) && crust.free.F <= 0.746 * 1.005, `bindige Schicht über Sand, β 22°: F_Spencer = ${f4(crust.free && crust.free.F)}, Soll 0.746 (vorher 1.58), Kreis ${f4(crust.circle.F)}; massgebend ${crust.governs} ${f4(crust.F)}`));
+  checks.push(...freeChecks(crust.free, crust.geometry, 'bindige Schicht über Sand'));
+  // Solche Startpunkte dürfen keine andere Fläche verdrängen (gleicher Tag: 1.803 statt 1.763 und 0.973 statt 0.919)
+  for (const [name, limit, old, model] of [
+    ['Lehm über Sand mit Auflast, β 50°', 1.7627, 1.803, { H: 2.5, q: 28, layers: [layer(0, 2.5, 19.5, 24, 37), layer(1, 3.5, 17.5, 25, 0), layer(2, 5, 19, 27, 12)], slope: { angle: 50, qDist: 2, qWidth: 5 } }],
+    ['Lehm über Sand mit Wasser, β 33°', 0.9193, 0.973, { H: 2.5, q: 5, gws: 2.2, layers: [layer(0, 2.25, 19, 25, 24), layer(1, 1, 19.5, 36, 0)], slope: { angle: 33, qDist: 2 } }],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(model)));
+    // mit Wasser: Der Sand tritt unten in der Böschungsfläche aus, F∞ nass ist massgebend (Frage 9)
+    checks.push(check(freeOrInf(z) && z.free.F <= limit * 1.005, `${name}: F_Spencer = ${f4(z.free && z.free.F)}, Soll ${f4(limit)} (verdrängt: ${f4(old)}); massgebend ${z.governs} ${f4(z.F)}`));
+  }
+  // Änderungsprüfung 20.12.2026: Verfeinert sass die Suche fest, oder eine Fläche ging bei der Auswahl verloren (erste zwei Fälle);
+  // zusätzlich mitlaufende Flächen dürfen dabei keine bessere verdrängen (dritter)
+  const stiffClay = (H, gws, angle, [phi0, c0], [phi1, c1], c2) => ({ H, gws, layers: [layer(0, 4.25, 20.5, phi0, c0), layer(1, 1.25, 19, phi1, c1), layer(2, 6.5, 18, 20, c2)], slope: { angle, method: 'sia267' } });
+  const softSeam = (H, angle) => ({ H, gws: 0.8, layers: [layer(0, 2.8, 21, 30, 60), layer(1, 0.55, 18, 11, 6.5), layer(2, 8, 18, 27, 48)], slope: { angle, method: 'sia267' } });
+  for (const [name, limit, old, ok, model] of [
+    ['Lehm über weicher Schicht, β 61°', 0.333, 0.3884, false, softSeam(3.05, 61)],
+    ['Lehm über dünner schwacher Schicht, β 83°', 0.3156, 0.5196, false, stiffClay(4.85, 1.3, 83, [26, 29], [28, 2], 27)],
+    // ohne Kohäsion bei β 85°: F∞ = tan 60° / tan 85° = 0.15 ist massgebend, nicht erfüllt (Frage 9; vorher F_Spencer erfüllt)
+    ['Reibungsboden, H 0.5 m, β 85°', 1.5349, 1.5806, false, { H: 0.5, layers: [layer(0, 5, 20, 60, 0)], slope: { angle: 85 } }],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(model)));
+    checks.push(check(freeOrInf(z) && z.free.F <= limit * 1.005 && z.verdict.ok === ok, `${name}: F_Spencer = ${f4(z.free && z.free.F)}, Soll ${f4(limit)} (mit der früheren Auswahl ${f4(old)}); massgebend ${z.governs} ${f4(z.F)}, ${ok ? '' : 'nicht '}erfüllt`));
+    checks.push(...freeChecks(z.free, z.geometry, name));
+  }
+  // Wasser im Riss zählt bei der Zugprüfung nicht mit: Mit seinem Anteil am N′ der letzten Lamelle hing es an der Lamellenzahl, ob
+  // eine Fläche galt (F mit 20, 30, 60 Lamellen: 0.546, 0.632, 1.174 und 0.555, 0.951, 1.476; Änderungsprüfung 20.12.2026)
+  for (const [name, limit, model] of [
+    ['steifer Lehm über dünner schwacher Schicht, β 82°', 0.406, stiffClay(4.75, 1.1, 82, [27, 76], [27, 4.5], 48)],
+    ['Lehm über weicher Schicht, β 60°', 0.264, softSeam(3.25, 60)],
+  ]) {
+    const [few, mid, many] = [20, 30, 60].map((slices) => computeSlope(withFree(slopeModel(model)), { slices }));
+    const Fs = [few, mid, many].map((z) => z.F);
+    checks.push(check(mid.free && mid.free.crack && mid.free.crack.Pw > 0 && !mid.verdict.ok && Fs.every((F) => Math.abs(F / limit - 1) <= 0.03),
+      `${name}, Wasser im Riss: F mit 20, 30, 60 Lamellen = ${Fs.map(f4).join(', ')} (Soll ${f4(limit)} ± 3 %), nicht erfüllt`));
+    checks.push(...freeChecks(mid.free, mid.geometry, name));
+  }
+  // Ebener Keil durch den Fuss mit Wasser im Riss, geschlossen gerechnet (F hängt dort nicht von der Neigung der Zwischenkraft
+  // ab): Die Suche darf nicht darüber liegen. Sie fand ihn nicht und gab 0.847 und 1.071 (Änderungsprüfung 20.12.2026)
+  for (const p of [
+    { H: 4, beta: 85, gamma: 18, phi: 24, c: 16, gws: 1, alpha: 41, d: 2 },
+    { H: 4.5, beta: 85, gamma: 17.5, phi: 12, c: 26, gws: 1.5, alpha: 34, d: 2.25 },
+    { H: 5.5, beta: 80, gamma: 19.5, phi: 14, c: 28, gws: 1.5, alpha: 34, d: 2.75 },
+  ]) {
+    const F = crackedWedge(p);
+    const z = computeSlope(withFree(slopeModel({ H: p.H, gws: p.gws, layers: [layer(0, 30, p.gamma, p.phi, p.c)], slope: { angle: p.beta } })));
+    const label = `Keil mit Wasser im Riss, H ${p.H} m, β ${p.beta}°, φ ${p.phi}°, c ${p.c}`;
+    checks.push(check(z.free && z.free.crack && z.free.crack.Pw > 0 && z.F <= F * 1.001 && z.F > 0.95 * F, `${label}: F = ${f4(z.F)} ≤ ebener Keil ${f4(F)}`));
+    checks.push(...freeChecks(z.free, z.geometry, label));
+  }
+  // Die ebenen Startflächen laufen getrennt von den übrigen: Zusammen mit ihnen verdrängten sie in einzelnen Fällen die am Ende
+  // tiefste Fläche, einmal bis „erfüllt“ (1.0195 statt 0.9926). Und eine flache Ebene in einer weichen Schicht am Fuss einer steilen
+  // Wand, die das Gelände im Bild nicht mehr erreicht, fehlte (1.660 statt höchstens 0.958; von Hand gerechneter Keil unter 8°, 2.45 m
+  // bis zum Riss). Sollwerte: unabhängige Spencer-Rechnung derselben Flächen (Änderungsprüfung 20.12.2026)
+  for (const [name, limit, model] of [
+    ['eine Schicht, SIA 267', 0.9935, { H: 7.6, gws: 0.6, layers: [layer(0, 30, 19.4, 25, 69.5)], slope: { angle: 75, method: 'sia267' } }],
+    ['weiche Schicht unter der Mitte', 0.5295, { H: 6.8, gws: 1.77, q: 16, layers: [layer(0, 5.24, 19.3, 32, 38), layer(1, 0.7, 18, 17, 2), layer(2, 10, 21, 34, 15)], slope: { angle: 78 } }],
+    ['weiche Schicht am Fuss', 0.958, { H: 4.4, gws: 2.16, layers: [layer(0, 4.05, 18.5, 29, 33), layer(1, 0.4, 18, 13, 5), layer(2, 10, 21, 34, 15)], slope: { angle: 84 } }],
+    // dünne Naht unter fester Schicht: Eine flache Ebene verdrängte die gerade, von der aus die Suche entlang der Naht 1.592
+    // fand – 1.62, „erfüllt“ bei F_erf 1.6 (Änderungsprüfung 20.12.2026)
+    ['dünne Naht', 1.5930, { H: 5.5, q: 0, gws: null, layers: [layer(0, 4.75, 20, 32, 39), layer(1, 0.3, 17.5, 18, 8), layer(2, 30, 20, 28.5, 27)], slope: { angle: 73.5, Freq: 1.6 } }],
+    // nur gerade und übrige Ebenen getrennt (ohne die Gruppe aller zusammen) fanden hier 0.882 statt 0.485
+    ['Sandschicht unter Lehm', 0.4860, { H: 4.25, q: 36, gws: 4, layers: [layer(0, 3.4, 20, 20, 13), layer(1, 3.15, 18, 30, 0), layer(2, 6.5, 18, 21, 28)], slope: { angle: 58, qDist: 2.5 } }],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(model)));
+    // Sandschicht unter Lehm: F∞ nass der Sandschicht ist massgebend (Frage 9)
+    checks.push(check(freeOrInf(z) && z.free.F <= limit && z.verdict && !z.verdict.ok, `Ebene Startflächen, ${name}: F_Spencer = ${f4(z.free && z.free.F)} ≤ ${f4(limit)}, massgebend ${z.governs} ${f4(z.F)}, nicht erfüllt`));
+    checks.push(...freeChecks(z.free, z.geometry, `ebene Startflächen, ${name}`));
+  }
   // Suche (Nachrechnung 08.12.2026): vorher F = 1.005 mit θ = −47.9° (N′ −271 kN/m, E −399 kN/m), jetzt zulässig
   const stiffOn = computeSlope(withFree(stiff));
   const stj = stiffOn.free;
@@ -1253,7 +1445,8 @@ function freeGroup() {
   const cohesive = (sl) => sl.warnings.some((w) => w.code === 'slFreeCohesive');
   const clayOnSand = slopeModel({ H: 5, layers: [layer(0, 3, 18, 0, 26), layer(1, 10, 20, 30, 5)], slope: { angle: 30 } });
   const mixed = computeSlope(withFree(clayOnSand));
-  checks.push(check(!cohesive(weak) && !cohesive(computeSlope(withFree(SAND()))) && computeSlope(withFree(SAND())).governs === 'circle'
+  // Sand: massgebend ist seit Frage 9 F∞ (vorher der Kreis), die freie Fläche liegt darüber
+  checks.push(check(!cohesive(weak) && !cohesive(computeSlope(withFree(SAND()))) && computeSlope(withFree(SAND())).governs === 'infinite'
     && mixed.free && (mixed.free.slices.some((x) => x.phi > FREE_COHESIVE_PHI) || mixed.governs === 'circle') && !cohesive(mixed) && !cohesive(computeSlope(clay(30))),
   `kein Hinweis slFreeCohesive: weiche Schicht, Sand (Kreis massgebend), Ton auf Reibungsboden (Basis teils mit φ > 5°; massgebend ${mixed.governs}), Ton ohne Umschalter`));
   // Warnungen mit dem massgebenden F: F_erf zwischen beiden Werten
@@ -1322,7 +1515,8 @@ function freeGroup() {
   const sj0 = sandOn.free;
   const Finf = sandOn.infinite.governing.F;
   checks.push(check(sj0 && sj0.thickness >= sj0.minThickness - 1e-9 && sj0.minThickness === 0.6 && sj0.F > Finf && sj0.F < 1.05 * Finf
-    && sj0.sums.W > 10 && sandOn.F === Math.min(sandOn.circle.F, sj0.F),
+    // F∞ zählt seit Frage 9 im Urteil mit (vorher min(F_Kreis, F_Spencer))
+    && sj0.sums.W > 10 && sandOn.F === Math.min(sandOn.circle.F, sj0.F, Finf) && sandOn.governs === 'infinite',
   `Sand (c = 0): F_Spencer = ${f4(sj0 && sj0.F)} knapp über F_∞ = ${f4(Finf)} (unter +5 %), t = ${f4(sj0 && sj0.thickness)} m ≥ t_min = 0.6 m, ΣW = ${f4(sj0 && sj0.sums.W)} kN/m; massgebend ${sandOn.governs}`));
   checks.push(...freeChecks(sj0, sandOn.geometry, 'Sand (c = 0)'));
 
@@ -1342,11 +1536,12 @@ function freeGroup() {
     checks.push(...freeChecks(cj, cs.geometry, `Ton φ = 0, β = ${angle}°`));
   }
   // Prüfrunde 10.12.2026: mit den Startflächen nach Rankine und der ebenen Gleitfuge in der Feinsuche findet Spencer hier
-  // eine Fläche mit Zugriss z₀ = 2c/γ (unabhängig im Gleichgewicht nachgerechnet); vorher slFreeNone und F_Kreis massgebend
+  // eine Fläche mit Zugriss z₀ = 2c/γ und F = 1.295 (unabhängig im Gleichgewicht nachgerechnet); vorher slFreeNone und
+  // F_Kreis massgebend. Seit dem 20.12.2026 eine tiefere wie bei β = 30° und 45°, ohne Riss und mit kleinem Zug
   const c60 = computeSlope(withFree(clay(60)));
-  checks.push(check(c60.ok && c60.free && c60.governs === 'free' && c60.free.F < 0.9 * c60.circle.F && c60.free.crack && Math.abs(c60.free.crack.depth - (2 * 26) / 18) < 0.02
+  checks.push(check(c60.ok && c60.free && c60.governs === 'free' && c60.free.F <= 1.295 && c60.free.F > 0.75 * c60.circle.F && Math.abs(c60.free.theta) < 10
     && !c60.warnings.some((w) => w.code === 'slFreeNone') && c60.warnings.some((w) => w.code === 'slFreeCohesive'),
-  `Ton φ = 0, β = 60°: freie Fläche mit Zugriss ${f4(c60.free && c60.free.crack && c60.free.crack.depth)} m ≈ 2c/γ, F_Spencer = ${f4(c60.free && c60.free.F)} < F_Kreis = ${f4(c60.circle.F)}, Hinweis slFreeCohesive`));
+  `Ton φ = 0, β = 60°: freie Fläche mit θ = ${c60.free && c60.free.theta.toFixed(2)}°, F_Spencer = ${f4(c60.free && c60.free.F)} ≤ 1.295 (Fläche mit Zugriss) < F_Kreis = ${f4(c60.circle.F)}, Hinweis slFreeCohesive`));
   // γ = γ_w unter Wasser: Kreise fallen nicht mehr als „Auftrieb grösser als Gewicht“ weg, F stetig gegenüber γ = 10.05
   // (Prüfrunde 10.12.2026: vorher F = 4.08 „erfüllt“ bzw. slNoCircle)
   const wet = (gamma, gws) => computeSlope(slopeModel({ H: 6, gws, layers: [layer(0, 30, gamma, 30, 8)], slope: { angle: 30 } }));
@@ -1375,11 +1570,58 @@ function freeGroup() {
     }
   }
 
-  // Beispiele mit freier Fläche (Stand 08.12.2026, 4 Stellen)
+  // Beispiele mit freier Fläche (Stand 20.12.2026 mit Riss am ungünstigsten Ort, 4 Stellen; vorher 1.5846 | 1.2221,
+  // 1.3750 | 1.0606, 1.8769 | 1.4953, 1.2982 | 1.0128, 1.4335 | 1.1342)
   const WANT = {
-    'boeschung-lehm': [1.5847, 1.2220], 'boeschung-gws-auflast': [1.3752, 1.0608], 'boeschung-hangwasser': [1.8770, 1.4957],
-    'boeschung-berme': [1.2972, 1.0129], 'boeschung-weiche-schicht': [1.4338, 1.1343],
+    'boeschung-lehm': [1.5693, 1.2118], 'boeschung-gws-auflast': [1.3745, 1.0602], 'boeschung-hangwasser': [1.8730, 1.4913],
+    'boeschung-berme': [1.2873, 1.0061], 'boeschung-weiche-schicht': [1.4255, 1.1306],
   };
+  // Nebenmulden: Mit Schritten nur je Knoten blieb die Suche höher stehen (alt: F vorher). Frei gewählte Werte
+  for (const [name, values, best, old] of [
+    ['steil, drei bindige Schichten', { H: 4, layers: [layer(0, 2, 18, 25, 20), layer(1, 2, 18, 22, 8), layer(2, 10, 18, 20, 15)], slope: { angle: 50 } }, 1.3162, 1.3932],
+    ['Krone bindig, darunter weich, GWS', { H: 6, gws: 3, layers: [layer(0, 4, 20, 20, 20), layer(1, 10, 18, 22, 5)], slope: { angle: 35, water: 'level' } }, 0.8693, 0.9432],
+    ['weichere Schicht in der Mitte', { H: 8, layers: [layer(0, 4, 18, 25, 12), layer(1, 4, 19, 22, 5), layer(2, 10, 20, 30, 12)], slope: { angle: 40 } }, 1.0138, 1.0519],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(values)));
+    checks.push(check(z.free && z.governs === 'free' && z.F <= best * 1.005, `Nebenmulde, ${name}: F_Spencer = ${f4(z.free && z.free.F)}, Soll ${f4(best)} (vorher ${f4(old)}), Kreis ${f4(z.circle.F)}`));
+    checks.push(...freeChecks(z.free, z.geometry, `Nebenmulde, ${name}`));
+  }
+  // Prüfrunde 20.12.2026: Nur mit gemeinsamen Bewegungen blieb die Suche hier höher stehen (F vorher > Soll, Urteil gekippt)
+  for (const [name, values, best, old] of [
+    ['steil, zwei bindige Schichten', { H: 5.5, layers: [layer(0, 2, 18.5, 30, 20), layer(1, 10, 19.5, 32.5, 15)], slope: { angle: 70 } }, 1.2745, 1.3777],
+    ['dünne weiche Schicht', { H: 5.5, layers: [layer(0, 4.6, 17.5, 28, 12), layer(1, 0.3, 17, 9, 4), layer(2, 10, 22, 39, 8)], slope: { angle: 57 } }, 0.9871, 1.2154],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(values)));
+    checks.push(check(z.free && z.governs === 'free' && z.F <= best * 1.001, `${name}: F_Spencer = ${f4(z.free && z.free.F)}, Soll ${f4(best)} (zwischenzeitlich ${f4(old)}), Kreis ${f4(z.circle.F)}`));
+    checks.push(...freeChecks(z.free, z.geometry, name));
+  }
+  // Prüfrunde 20.12.2026: Die Suche endet hier genau an der Zuggrenze. Die Schlussrechnung fand keine Lösung, die freie
+  // Fläche fiel weg (slFreeNone), und der höhere Kreis galt: F_d = 1.027 „erfüllt“ bzw. F = 1.059 ohne slFBelowOne
+  for (const [name, m, limit] of [
+    ['H 4, φ 3°, c 18, SIA 267', sia(slopeModel({ H: 4, layers: [layer(0, 15, 19, 3, 18)], slope: { angle: 45 } })), 0.96],
+    ['H 6, φ 2°, c 19', slopeModel({ H: 6, layers: [layer(0, 15, 19, 2, 19)], slope: { angle: 45 } }), 0.97],
+  ]) {
+    const z = computeSlope(withFree(m));
+    checks.push(check(z.free && z.governs === 'free' && z.F <= limit && !z.warnings.some((w) => w.code === 'slFreeNone') && z.warnings.some((w) => w.code === (z.design ? 'slFdBelowOne' : 'slFBelowOne')),
+      `${name}: freie Fläche F = ${f4(z.free && z.free.F)} ≤ ${limit} massgebend (Kreis ${f4(z.circle.F)}), Hinweis F < 1`));
+  }
+  // Dasselbe, aber die Schlussrechnung setzte an der gefundenen Fläche einen Riss und gab dafür ein höheres F aus (1.5156)
+  const edge = computeSlope(withFree(slopeModel({ H: 3.5, layers: [layer(0, 20, 20, 5, 18)], slope: { angle: 50 } })));
+  checks.push(check(edge.free && edge.governs === 'free' && edge.F <= 1.425 && edge.free.tension.ok,
+    `H 3.5, β 50°, φ 5°, c 18: F_Spencer = ${f4(edge.free && edge.free.F)} ≤ 1.425 wie in der Suche (Kreis ${f4(edge.circle.F)})`));
+  checks.push(...freeChecks(edge.free, edge.geometry, 'Fläche an der Zuggrenze'));
+  // Streifenregel: Ohne Kohäsion lief die Fläche als dünner Keil weit vor den Fuss. Jetzt an jedem Knoten tief genug
+  const strip = computeSlope(withFree(slopeModel({ H: 6, layers: [layer(0, 20, 20, 32, 0)], slope: { angle: 50 } })));
+  const deepEnough = (z) => z.free.nodes.every((p) => groundY(z.geometry.ground, p.x) - p.y >= FREE_SURFACE.strip * Math.min(p.x - z.free.nodes[0].x, z.free.nodes[z.free.nodes.length - 1].x - p.x) - 1e-6);
+  checks.push(check(strip.free && deepEnough(strip) && strip.free.F > strip.circle.F,
+    `H 6, β 50°, φ 32°, c 0: freie Fläche F = ${f4(strip.free && strip.free.F)} tritt bei x = ${f4(strip.free && strip.free.nodes[0].x)} m aus (vorher Streifen bis weit vor den Fuss), Kreis ${f4(strip.circle.F)}`));
+  const gs = strip.geometry;
+  const nearGround = [{ x: -12, y: groundY(gs.ground, -12) }, { x: -5, y: -0.1 }, { x: 2, y: groundY(gs.ground, 2) }];
+  const whyS = {};
+  const whyAny = {};
+  analysePolyline(gs, nearGround, { anyWidth: true, why: whyAny });
+  checks.push(check(analysePolyline(gs, nearGround, { why: whyS }) === null && whyS.reason === 'input' && whyAny.reason !== 'input',
+    'Streifen 0.1 m tief ab 7 m vor dem Fuss: für die Suche unzulässig (Grund „input“), mit anyWidth nicht'));
   const slopeExamples = EXAMPLES.filter((e) => e.group === 'slope');
   for (const ex of slopeExamples) {
     const want = WANT[ex.id];
@@ -1431,14 +1673,19 @@ function freeGroup() {
   checks.push(check(ownOn.ownCircle.compare.governs === 'free' && ownOn.ownCircle.compare.F === ownOn.free.F && !ownOn.ownCircle.compare.lower
     && !('governs' in ownOff.ownCircle.compare) && ownOff.ownCircle.compare.F === oc.F,
   'eigener Kreis mit freier Fläche: Vergleich mit dem massgebenden F (compare.governs = „free“); ohne Umschalter kein Feld governs'));
-  // weiche Deckschicht (c = 0): der schmale eigene Kreis darin (schmaler als b_min) bleibt ungünstiger als die freie
-  // Fläche; slOwnCircleLower nennt sie
-  const softOn = computeSlope(withOwn(withFree(SOFT_TOP()), SOFT_TOP_OWN));
+  // weiche Deckschicht (c = 0.2): der schmale eigene Kreis darin (schmaler als b_min) bleibt ungünstiger als die freie
+  // Fläche; slOwnCircleLower nennt sie. Mit c = 0 ist seit Frage 9 (21.12.2026) F∞ der Deckschicht massgebend und der
+  // eigene Kreis liegt darüber (compare.governs „infinite“, kein Hinweis)
+  const softOn = computeSlope(withOwn(withFree(SOFT_TOP_C()), SOFT_TOP_OWN));
   const sj = softOn.free;
   const softWarn = softOn.warnings.find((w) => w.code === 'slOwnCircleLower');
   checks.push(check(sj && softOn.governs === 'free' && sj.F < softOn.circle.F && softOn.ownCircle.compare.F === sj.F && softOn.ownCircle.compare.lower && softOn.ownCircle.compare.narrow
     && softWarn && softWarn.params.governs === 'free' && softWarn.params.Fmin === sj.F,
-  `weiche Deckschicht: F_Spencer = ${f4(sj && sj.F)} < F_Kreis = ${f4(softOn.circle.F)}; der schmale eigene Kreis (F_eigen = ${f4(softOn.ownCircle.F)}) bleibt ungünstiger – slOwnCircleLower mit governs „free“`));
+  `weiche Deckschicht (c = 0.2): F_Spencer = ${f4(sj && sj.F)} < F_Kreis = ${f4(softOn.circle.F)}; der schmale eigene Kreis (F_eigen = ${f4(softOn.ownCircle.F)}) bleibt ungünstiger – slOwnCircleLower mit governs „free“`));
+  const softOn0 = computeSlope(withOwn(withFree(SOFT_TOP()), SOFT_TOP_OWN));
+  checks.push(check(softOn0.governs === 'infinite' && freeOrInf(softOn0) && softOn0.ownCircle.compare.governs === 'infinite' && softOn0.ownCircle.compare.F === softOn0.F
+    && !softOn0.ownCircle.compare.lower && !softOn0.warnings.some((w) => w.code === 'slOwnCircleLower'),
+  `weiche Deckschicht (c = 0): F_min = F_∞ = ${f4(softOn0.F)} < F_Spencer = ${f4(softOn0.free && softOn0.free.F)} < F_Kreis = ${f4(softOn0.circle.F)}; eigener Kreis ${f4(softOn0.ownCircle.F)} darüber, kein Hinweis`));
   setLanguage('de', { store: false });
   const mj = message({ code: 'slOwnCircleLower', params: { F: 1.2312, Fmin: 1.2348, minWidth: 2.5, design: false, narrow: true, governs: 'free' } }, { decimals: 2 });
   const mn = message({ code: 'slFreeNone', params: {} });
@@ -1471,10 +1718,165 @@ function freeGroup() {
     extra.push(now() - t1 - (t1 - t0));
   }
   extra.sort((x, y) => x - y);
-  checks.push(check(extra[1] < 250, `Laufzeit der Suche (zwei Schichten, Wasser, Auflast): +${extra[1].toFixed(0)} ms < 250 ms`));
+  // Grenze 400 ms (Entscheid 21.12.2026, Frage 8): Die getrennte Suche von den ebenen Flächen aus behebt drei Fälle auf der
+  // unsicheren Seite und kostet dafür rund 40 % Rechenzeit (Zuschlag 190 … 440 ms); ein zu hohes F wiegt schwerer.
+  checks.push(check(extra[1] < 400, `Laufzeit der Suche (zwei Schichten, Wasser, Auflast): +${extra[1].toFixed(0)} ms < 400 ms`));
   return { title: 'Böschung: freie Gleitfläche nach Spencer', checks };
 }
 
+// ---------- Dünne schwache Deckschicht und Kreise am Fuss (Prüfrunde 19.12.2026) ----------
+// Das grobe Raster trifft die schmale Mulde solcher Kreise nicht. Sollwerte: Suche mit dreifach feinem Raster und eigener
+// Bishop des Prüfers; das Ergebnis darf höchstens 1 % darüber liegen. alt: was die Suche vorher gab.
+const MISSED = [
+  ['zwei Bermen, 1 m Deckschicht', { H: 9, layers: [layer(0, 1, 19, 28, 1), layer(1, 30, 20, 30, 25)], slope: { angle: 35, berms: [{ z: 3, b: 2, angle: null }, { z: 6, b: 3, angle: 65 }] } }, 1.1296, 2.4633],
+  ['eine Berme, kohäsionslose Deckschicht, Auflast', { H: 9.5, q: 20, layers: [layer(0, 1, 21, 29, 0), layer(1, 3.5, 20, 38, 27), layer(2, 30, 20, 24, 29)], slope: { angle: 24, berms: [{ z: 5, b: 1.5, angle: null }] } }, 1.0944, 2.5852],
+  ['Kreis um den Fuss, Mittelpunkt unter H/2', { H: 3, q: 15, layers: [layer(0, 1, 19, 37, 15), layer(1, 1.5, 20, 30, 6), layer(2, 30, 21, 38, 0)], slope: { angle: 30, berms: [{ z: 1.5, b: 2.5, angle: 25 }] } }, 1.5131, 2.2168],
+  ['Kreis um den Fuss des oberen Teils', { H: 5.5, q: 10, layers: [layer(0, 1.5, 20, 28, 20), layer(1, 30, 18, 37, 0)], slope: { angle: 30, berms: [{ z: 3, b: 3, angle: 50 }] } }, 0.9656, 1.3057],
+  ['ohne Berme, Grundwasser', { H: 9, q: 20, gws: 7, layers: [layer(0, 1, 19, 24, 2), layer(1, 30, 19, 38, 0)], slope: { angle: 40 } }, 0.3619, 0.4504],
+  // dünne weiche Zwischenschicht (20.12.2026): Der Kreis tritt in ihr aus; auch ein dreimal so feines Raster fand ihn nicht.
+  // Soll: eigene Bishop-Rechnung mit 1500 Lamellen und örtlicher Nachsuche, beim letzten Fall (Auflast) dichte Suche
+  ['weiche Zwischenschicht 0.8 m, zwei Bermen', { H: 10.5, layers: [layer(0, 3, 21, 33, 18), layer(1, 0.8, 18, 14, 0), layer(2, 30, 20, 36, 8)], slope: { angle: 36, berms: [{ z: 3.2, b: 3, angle: null }, { z: 5.8, b: 1.2, angle: 42 }] } }, 0.7147, 1.2342],
+  ['weiche Zwischenschicht 0.6 m am Fuss', { H: 11.5, layers: [layer(0, 9.5, 21, 29, 8), layer(1, 0.6, 18, 14, 0), layer(2, 30, 19, 36, 10)], slope: { angle: 25, berms: [{ z: 2.8, b: 1.5, angle: 35 }] } }, 0.8743, 1.1264],
+  ['weiche Zwischenschicht 0.6 m, Kreis kleiner als 1 m', { H: 8, layers: [layer(0, 4.6, 20, 34, 16), layer(1, 0.6, 18, 12, 0), layer(2, 30, 21, 32, 8)], slope: { angle: 35, berms: [{ z: 2.2, b: 2.5, angle: 40 }, { z: 5.2, b: 1.8, angle: 38 }] } }, 0.7763, 1.2904],
+  ['weiche Zwischenschicht 0.4 m, drei Bermen, Streifenlast', { H: 4.2, q: 10, layers: [layer(0, 3.3, 20, 32, 8), layer(1, 0.4, 18, 10, 2.5), layer(2, 20, 21, 34, 20)], slope: { angle: 34, qWidth: 2, Freq: 1.5, berms: [{ z: 1.8, b: 0.6, angle: null }, { z: 2.2, b: 3.7, angle: 33 }, { z: 3.2, b: 1.3, angle: 60 }] } }, 1.7437, 2.0147],
+  // steile Böschung, weiche Schicht am Fuss (20.12.2026): Der Kreis tritt vor dem Fuss aus, geht unter ihm durch und oben fast
+  // lotrecht hinein. Soll: eigene Suche mit zufälligen Startkreisen
+  ['steil, weiche Schicht 2 m am Fuss', { H: 7, layers: [layer(0, 5.4, 20, 34, 20), layer(1, 2, 18, 12, 0), layer(2, 30, 20, 33, 8)], slope: { angle: 54 } }, 0.5210, 0.6826],
+  // bester Kreis am Rand des Suchbereichs (20.12.2026): Ein Kreis Zentimeter daneben verhinderte die Erweiterung. Soll: Suche im
+  // erweiterten Bereich, Kreis mit eigener Bishop-Rechnung bestätigt
+  ['steil, zwei Bermen, Kreis am Rand des Suchbereichs', { H: 3.4, layers: [layer(0, 0.34, 18.6, 22.3, 0), layer(1, 0.69, 18.9, 0, 34.6), layer(2, 1.2, 18.6, 24.9, 24.3)], slope: { angle: 77.5, berms: [{ z: 0.33, b: 2, angle: 22.3 }, { z: 1.12, b: 0.4, angle: null }] } }, 1.2337, 1.3064],
+  ['Berme, weiche Schichten, Auflast, Kreis am Rand', { H: 2.4, q: 56, gws: 2.54, layers: [layer(0, 1.64, 19.3, 0, 16.6), layer(1, 1.78, 10, 20.5, 11.8), layer(2, 0.97, 10, 18.1, 0), layer(3, 2.14, 10, 22.4, 22.5), layer(4, 0.71, 19.2, 0, 29.6)], slope: { angle: 27.9, qDist: 4.4, berms: [{ z: 1.38, b: 3.7, angle: null }] } }, 1.2906, 1.3097],
+  ['steil, Kreis nur in der kohäsionslosen Deckschicht, am Rand', { H: 3.6, layers: [layer(0, 3.06, 21.5, 64.7, 0), layer(1, 0.87, 17.5, 43, 13.9), layer(2, 10, 17.3, 74, 23.1)], slope: { angle: 68.4 } }, 1.2424, 1.3162],
+  // die ungünstigste Mulde steht im Raster erst weiter hinten (20.12.2026)
+  ['steil, drei Bermen, Hangwasser, Auflast', { H: 12, q: 45, gws: 1, layers: [layer(0, 4.5, 18.5, 20, 14), layer(1, 11.5, 19.5, 37, 34)], slope: { angle: 71, water: 'parallel', qDist: 1.5, qWidth: 17, berms: [{ z: 3, b: 3, angle: null }, { z: 5.5, b: 4, angle: null }, { z: 10, b: 3, angle: null }] } }, 1.1944, 1.2656],
+  // ein anderer Kreis am Rand des Suchbereichs wird erst mit der Erweiterung ungünstiger als der beste (20.12.2026)
+  ['vier Schichten, drei Bermen, tiefer Kreis', { H: 10, q: 60, layers: [layer(0, 6.5, 21, 3, 55), layer(1, 9, 19, 28, 18), layer(2, 9.5, 22, 34, 5), layer(3, 10, 17, 2, 28)], slope: { angle: 42, berms: [{ z: 3, b: 4.5, angle: null }, { z: 7, b: 4, angle: null }, { z: 8, b: 3, angle: null }] } }, 1.7670, 1.9548],
+  // rein reibend und steil: F sinkt auch bei Faktor 2 bis 4 noch
+  ['rein reibend, steil, zwei Schichten', { H: 4.5, layers: [layer(0, 2, 19, 23, 0), layer(1, 30, 21, 36, 0)], slope: { angle: 63 } }, 0.2998, 0.3500],
+  ['steil, eine Berme, weiche Schicht am Fuss', { H: 8.5, layers: [layer(0, 6.2, 20, 31, 16), layer(1, 4.5, 18, 16, 0), layer(2, 30, 21, 35, 10)], slope: { angle: 52, berms: [{ z: 4.5, b: 2.5, angle: null }] } }, 0.3388, 0.5410],
+];
+function missedGroup() {
+  const checks = [];
+  for (const [name, values, best, old] of MISSED) {
+    const s = computeSlope(slopeModel(values));
+    // 2e−5: Bei F um 0.3 ändert sich F je Iterationsschritt kaum noch, der Rest der Gleichung ist rund fünfmal kleiner
+    checks.push(check(s.ok && s.F <= best * 1.01 && rel(s.circle.F, bishopByHand(s.circle.slices)) < 2e-5 && s.circle.entry.x - s.circle.exit.x >= s.geometry.minWidth - 1e-9,
+      `${name}: F = ${f4(s.F)}, Soll ${f4(best)} (früher ${f4(old)}), Breite ≥ b_min`));
+  }
+  // Der Kreis berührt eine Schichtgrenze und tritt lotrecht ein: waagrechtes Verschieben findet den Rest (vorher 0.25 % höher)
+  const edgeSlide = computeSlope(slopeModel({ H: 2.4, gws: 2.58, layers: [layer(0, 1.61, 19.1, 30, 22), layer(1, 0.44, 18.8, 18.6, 3), layer(2, 10, 19.8, 30.3, 15)], slope: { angle: 52.2 } }));
+  checks.push(check(edgeSlide.F <= 2.2394, `Kreis auf zwei Grenzen zugleich: F = ${f4(edgeSlide.F)}, Soll 2.2393 (vorher 2.2450)`));
+  // Hinweis zum Rand des Suchbereichs bleibt, wenn der beste Kreis trotz Erweiterung am Rand liegt
+  const rimmed = computeSlope(slopeModel({ H: 3.6, layers: [layer(0, 3.06, 21.5, 64.7, 0), layer(1, 0.87, 17.5, 43, 13.9), layer(2, 10, 17.3, 74, 23.1)], slope: { angle: 68.4 } }));
+  checks.push(check(near(rimmed.geometry.boxScale, SEARCH_EXTEND.scale) && rimmed.circle.search.edge === 'side' && rimmed.warnings.some((w) => w.code === 'slSearchEdge'), `Kreis am Rand trotz Erweiterung: ${rimmed.circle.search.rounds} Runden, Hinweis steht`));
+  // Kohäsionslose Deckschicht über bindigem Boden: Der Bereich wächst, bis der Kreis nicht mehr am Rand liegt; kein Hinweis nötig
+  const cover = computeSlope(slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } }));
+  checks.push(check(cover.F <= 1.6801 && cover.circle.search.edge === null && cover.geometry.boxScale < SEARCH_EXTEND.scale && !cover.warnings.some((w) => w.code === 'slSearchEdge'),
+    `Deckschicht ohne Kohäsion: F = ${f4(cover.F)} (mit Faktor 2 noch 1.6964), Faktor ${cover.geometry.boxScale}, kein Hinweis`));
+  // Eigener Kreis, der alle Regeln erfüllt und ungünstiger ist: Die Suche verfeinert auch von ihm aus, F_min liegt nie darüber
+  const hard = slopeModel({ H: 5.5, layers: [layer(0, 3.7, 20, 29, 14), layer(1, 0.4, 18, 12, 0), layer(2, 30, 20, 32, 10)], slope: { angle: 39, berms: [{ z: 2.3, b: 1.1, angle: null }] } });
+  const without = computeSlope(hard);
+  const oc = { x: -5.689, y: 2.3, R: 0.9 };
+  const own = computeSlope(withOwn(hard, oc));
+  // Die 0.4 m dicke Schicht ohne Kohäsion tritt in der Böschungsfläche aus: Seit Frage 9 (21.12.2026) ist F∞ = 0.26
+  // massgebend; geprüft wird darum F_Kreis (vorher F_min = F_Kreis)
+  checks.push(check(without.circle.F > own.ownCircle.F + OWN_CIRCLE.lower && own.circle.search.own === true && own.circle.F <= own.ownCircle.F + 1e-9 && !own.ownCircle.compare.lower
+    && own.governs === 'infinite' && own.F === own.infinite.governing.F && without.F === own.F
+    && !own.warnings.some((w) => w.code === 'slOwnCircleLower'), `eigener Kreis innerhalb der Regeln: F_Kreis ${f4(without.circle.F)} → ${f4(own.circle.F)} ≤ F_eigen = ${f4(own.ownCircle.F)}, kein Widerspruch mehr (F_min = F_∞ = ${f4(own.F)})`));
+  return { title: 'Böschung: schmale Mulden der Kreissuche', checks };
+}
+
+// ---------- F∞ im Urteil und „knapp erfüllt“ (Entscheide vom 21.12.2026: Frage 9, Vorschlag 5) ----------
+// Für jede Schicht ohne Kohäsion, die in der Böschungsfläche austritt, zählt F∞ zum Urteil; massgebend ist das kleinste F
+// aus Kreis (freier Fläche) und diesen F∞. Alle Zahlen frei gewählt, F∞ von Hand mit tan φ / tan β.
+function infiniteVerdictGroup() {
+  const checks = [];
+  const codes = (sl) => sl.warnings.map((w) => w.code);
+  const warnF = (sl, code) => (sl.warnings.find((w) => w.code === code) || { params: {} }).params.F;
+  // 1.5 m Kies (c = 0) über Lehm: F∞ = tan 34° / tan 40° der Kiesschicht ist massgebend; der Lehm hat ein kleineres F∞,
+  // das als Überschlag ohne Kohäsion nicht zählt
+  const gravel = () => slopeModel({ H: 8, layers: [layer(0, 1.5, 19, 34, 0), layer(1, 20, 20, 28, 30)], slope: { angle: 40 } });
+  const g = computeSlope(gravel());
+  const gi = g.infinite;
+  const Fg = tan(34) / tan(40);
+  checks.push(check(gi.rows.length === 2 && gi.rows[0].counts === true && gi.rows[1].counts === false && gi.rows[1].F < gi.rows[0].F
+    && gi.governing.nr === 1 && gi.governing.counts === true && near(gi.governing.F, Fg, 1e-12),
+  `Kies über Lehm: Zeilen zählen nur ohne Kohäsion (Schicht 1 ja, Schicht 2 nein); massgebende Zeile Schicht 1, F∞ = tan 34° / tan 40° = ${f4(gi.governing.F)}`));
+  checks.push(check(g.ok && g.governs === 'infinite' && g.F === gi.governing.F && g.F < g.circle.F && g.verdict.F === g.F && g.verdict.ok === false
+    && !('close' in g.verdict) && codes(g).includes('slFBelowOne') && codes(g).includes('slFBelowReq') && warnF(g, 'slFBelowReq') === g.F && warnF(g, 'slFBelowOne') === g.F
+    && codes(g).includes('slShallowC0') && codes(g).includes('slInfiniteNoCohesion'),
+  `Kies über Lehm: F_min = F∞ = ${f4(g.F)} < F_Kreis = ${f4(g.circle.F)}, governs „infinite“, nicht erfüllt; slFBelowOne/slFBelowReq mit F∞`));
+  // SIA 267: F∞,d = tan φ_d / tan β mit tan φ_d = tan φ / 1.2
+  const gd = computeSlope(sia(gravel()));
+  checks.push(check(gd.governs === 'infinite' && near(gd.F, Fg / 1.2, 1e-12) && gd.verdict.Freq === 1 && !gd.verdict.ok && codes(gd).includes('slFdBelowOne') && warnF(gd, 'slFdBelowOne') === gd.F,
+    `Kies über Lehm, SIA 267: F_d = F∞,d = ${f4(gd.F)} = F∞ / 1.2, slFdBelowOne`));
+  // F∞ der Schicht ohne Kohäsion zählt, auch wenn das Urteil erfüllt ist (Sand oben, F∞ 1.45 knapp unter dem Kreis)
+  const top = computeSlope(slopeModel({ H: 6, layers: [layer(0, 1, 18.5, 36, 0), layer(1, 20, 19.5, 20, 8)], slope: { angle: 26.57 } }));
+  checks.push(check(top.governs === 'infinite' && near(top.F, tan(36) / tan(26.57), 1e-12) && top.F < top.circle.F && top.verdict.ok && !codes(top).includes('slFBelowReq'),
+    `Sand über Ton, 1 : 2: F_min = F∞ = ${f4(top.F)} < F_Kreis = ${f4(top.circle.F)}, erfüllt`));
+  // Kreis kleiner als F∞ (waagrechter GWS im Sand): der Kreis bleibt massgebend, die Zeile zählt trotzdem
+  const lvl = computeSlope(slopeModel({ H: 6, gws: 4, layers: [layer(0, 10, 19, 33, 0)], slope: { angle: 25 } }));
+  checks.push(check(lvl.governs === 'circle' && lvl.F === lvl.circle.F && lvl.infinite.governing.counts && lvl.infinite.governing.F > lvl.F,
+    `Sand mit GWS: F_Kreis = ${f4(lvl.F)} < F∞ = ${f4(lvl.infinite.governing.F)} – der Kreis bleibt massgebend`));
+  // nur Schichten mit Kohäsion: F∞ bleibt Überschlag und zählt nicht, auch wenn er viel kleiner ist
+  const coh = computeSlope(TYPICAL());
+  checks.push(check(coh.governs === 'circle' && coh.F === coh.circle.F && coh.infinite.governing.counts === false && coh.infinite.governing.F < coh.F
+    && coh.infinite.rows.every((r) => r.counts === false),
+  `nur Schichten mit Kohäsion: F∞ = ${f4(coh.infinite.governing.F)} zählt nicht, F_min = F_Kreis = ${f4(coh.F)}`));
+  // Ton (φ 5°, c 20) über Sand: Die kleinste zählende Zeile ist massgebend, nicht die kleinste überhaupt
+  const ts = computeSlope(slopeModel({ H: 5, layers: [layer(0, 2, 18, 5, 20), layer(1, 20, 19, 30, 0)], slope: { angle: 30 } }));
+  checks.push(check(ts.infinite.governing.nr === 2 && ts.infinite.rows[0].F < ts.infinite.governing.F && near(ts.F, 1, 1e-12) && ts.governs === 'infinite',
+    `Ton über Sand: massgebend Schicht 2 (F∞ = tan 30° / tan 30° = ${f4(ts.F)}), nicht Schicht 1 mit Kohäsion (${f4(ts.infinite.rows[0].F)})`));
+  // zwei Schichten ohne Kohäsion mit gleichem F∞: die obere ist massgebend
+  const two = computeSlope(slopeModel({ H: 5, layers: [layer(0, 2, 18, 31, 0), layer(1, 20, 20, 31, 0)], slope: { angle: 30 } }));
+  checks.push(check(two.infinite.rows.every((r) => r.counts) && two.infinite.governing.nr === 1 && two.governs === 'infinite' && near(two.F, tan(31) / tan(30), 1e-12),
+    `zwei Sandschichten, gleiches F∞ = ${f4(two.F)}: Schicht 1 massgebend`));
+  // Hangwasser: zählt mit dem Wert, den der Überschlag ohnehin rechnet (oberste Schicht mit m: F_m)
+  const hang = computeSlope(slopeModel({ H: 5, gws: 1, layers: [layer(0, 2, 19.5, 33, 0), layer(1, 20, 20.5, 24, 15)], slope: { angle: 22, water: 'parallel' } }));
+  const hr = hang.infinite.rows[0];
+  checks.push(check(hr.case === 'm' && hr.counts && hang.governs === 'infinite' && hang.F === hr.Fm && near(hr.Fm, (1 - hr.m * GAMMA_W / 19.5) * tan(33) / tan(22), 1e-9),
+    `Hangwasser: F_min = F_m = (1 − m·γ_w/γ)·tan φ / tan β = ${f4(hang.F)} (m = ${f4(hr.m)})`));
+  // eigener Kreis bei massgebendem F∞: Vergleich mit F∞ (compare.governs „infinite“), Hinweis mit der Schicht
+  const ownG = computeSlope(withOwn(gravel(), { x: g.circle.center.x, y: g.circle.center.y, R: g.circle.R }));
+  checks.push(check(ownG.ownCircle.compare.governs === 'infinite' && ownG.ownCircle.compare.F === ownG.F && !ownG.ownCircle.compare.lower && ownG.F === g.F,
+    `eigener Kreis (= gesuchter Kreis): Vergleich mit F∞ = ${f4(ownG.F)} (compare.governs „infinite“), nicht ungünstiger`));
+  // freie Fläche bei massgebendem F∞: governs „infinite“, F_Spencer bleibt im Ergebnis
+  const gf = computeSlope(withFree(gravel()));
+  checks.push(check(gf.governs === 'infinite' && gf.F === g.F && (gf.free === null || gf.free.F > gf.F) && gf.verdict.close === false,
+    `Kies über Lehm mit freier Fläche: F_min = F∞ = ${f4(gf.F)}, F_Spencer = ${f4(gf.free && gf.free.F)}, close = false`));
+  // „knapp erfüllt“ (Vorschlag 5): weiche Schicht, freie Fläche massgebend mit F = 1.286
+  const weakReq = (Freq) => computeSlope(withFree({ ...WEAK_LAYER(), slope: { ...WEAK_LAYER().slope, Freq } }));
+  const w128 = weakReq(1.28);
+  const w125 = weakReq(1.25);
+  const w13 = weakReq(1.3);
+  const wOff = computeSlope({ ...WEAK_LAYER(), slope: { ...WEAK_LAYER().slope, Freq: 1.28 } });
+  checks.push(check(w128.governs === 'free' && w128.verdict.ok && w128.verdict.close === true && w128.F < FREE_CLOSE * 1.28
+    && w125.verdict.ok && w125.verdict.close === false && w125.F >= FREE_CLOSE * 1.25 && !w13.verdict.ok && w13.verdict.close === false
+    && !('close' in wOff.verdict) && !w128.warnings.some((w) => w.code === 'slFreeClose'),
+  `knapp erfüllt: F_Spencer = ${f4(w128.F)}: F_erf 1.28 → close, 1.25 → nicht (F ≥ 1.02·F_erf), 1.30 → nicht erfüllt; ohne Umschalter kein Feld close, keine Warnung`));
+  checks.push(check(FREE_CLOSE === 1.02, `FREE_CLOSE = ${FREE_CLOSE}`));
+  // Meldungen DE/EN
+  setLanguage('de', { store: false });
+  const close = message({ code: 'slFreeClose', params: {} });
+  const none = message({ code: 'slFreeNone', params: { layer: 2 } });
+  const lower = message({ code: 'slOwnCircleLower', params: { F: 0.7123, Fmin: 0.7345, minWidth: 4, design: false, narrow: true, governs: 'infinite', layer: 1 } }, { decimals: 2 });
+  const shallow = message({ code: 'slShallowC0', params: { minWidth: 3 } });
+  const shallowP = message({ code: 'slShallowC0', params: { minWidth: 3, parallel: true } });
+  setLanguage('en', { store: false });
+  const closeEn = message({ code: 'slFreeClose', params: {} });
+  const noneEn = message({ code: 'slFreeNone', params: { layer: 2 } });
+  const lowerEn = message({ code: 'slOwnCircleLower', params: { F: 0.7123, Fmin: 0.7345, minWidth: 4, design: false, narrow: true, governs: 'infinite', layer: 1 } }, { decimals: 2 });
+  const shallowEn = message({ code: 'slShallowC0', params: { minWidth: 3 } });
+  setLanguage('de', { store: false });
+  checks.push(check(close === 'Knapp erfüllt – die Suche ist auf rund 1 % genau.' && closeEn === 'Only just satisfied – the search is accurate to about 1 %.'
+    && none.endsWith('Massgebend ist die unendlich lange Böschung (Schicht 2).') && noneEn.endsWith('The infinite slope (layer 2) governs.')
+    && lower.includes('F_eigen = 0.71 < F_min = 0.73 der unendlich langen Böschung (Schicht 1).') && lower.endsWith('Das Urteil bleibt bei der unendlich langen Böschung.')
+    && lowerEn.includes('of the infinite slope (layer 1).') && lowerEn.endsWith('The verdict stays with the infinite slope.')
+    && shallow.endsWith('F∞ dieser Schichten zählt darum im Urteil mit.') && shallowP.endsWith('F∞ dieser Schichten zählt im Urteil mit.') && shallowEn.endsWith('F∞ of these layers therefore counts in the verdict.'),
+  `Meldungen: slFreeClose („${close}“), slFreeNone mit Schicht, slOwnCircleLower bei F∞, slShallowC0 mit dem Satz zum Urteil – DE und EN`));
+  return { title: 'Böschung: F∞ im Urteil (Schichten ohne Kohäsion) und „knapp erfüllt“', checks };
+}
+
 export function testGroups() {
-  return [referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup()];
+  return [missedGroup(), referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup(), infiniteVerdictGroup()];
 }

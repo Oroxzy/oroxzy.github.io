@@ -115,7 +115,7 @@ function words() {
     p: L('Druck', 'press'),
     tot: L('ges', 'tot'),
     soil: L('Boden', 'soil'),
-    sole: L('Sohle', 'base'),
+    sole: L('Sohle', 'exc'),
     gws: L('GWS', 'GWL'),
   };
 }
@@ -214,10 +214,11 @@ function coulombSubstituted(ctx, passive, phi, aF, beta, delta) {
   const A = Math.abs(aF) > EPS ? dop(at(ctx, aF)) : dop('0');
   const B = dop(it(beta));
   const D = dop(at(ctx, delta));
+  const inA = A.startsWith('\\left(') ? A : `(${A})`; // negative Winkel tragen ihre Klammer schon
   if (passive) {
-    return `\\dfrac{\\cos^{2}(${P} + ${A})}{\\cos^{2}(${A}) \\cdot \\left(1 - \\sqrt{\\dfrac{\\sin(${P} + ${D}) \\cdot \\sin(${P} + ${B})}{\\cos(${D} - ${A}) \\cdot \\cos(${B} - ${A})}}\\right)^{2}}`;
+    return `\\dfrac{\\cos^{2}(${P} + ${A})}{\\cos^{2}${inA} \\cdot \\left(1 - \\sqrt{\\dfrac{\\sin(${P} + ${D}) \\cdot \\sin(${P} + ${B})}{\\cos(${D} - ${A}) \\cdot \\cos(${B} - ${A})}}\\right)^{2}}`;
   }
-  return `\\dfrac{\\cos^{2}(${P} - ${A})}{\\cos^{2}(${A}) \\cdot \\left(1 + \\sqrt{\\dfrac{\\sin(${P} + ${D}) \\cdot \\sin(${P} - ${B})}{\\cos(${D} + ${A}) \\cdot \\cos(${A} - ${B})}}\\right)^{2}}`;
+  return `\\dfrac{\\cos^{2}(${P} - ${A})}{\\cos^{2}${inA} \\cdot \\left(1 + \\sqrt{\\dfrac{\\sin(${P} + ${D}) \\cdot \\sin(${P} - ${B})}{\\cos(${D} + ${A}) \\cdot \\cos(${A} - ${B})}}\\right)^{2}}`;
 }
 
 // Ergebniszeile K = Z / (cos²α · (1 ± √w)²) mit den Zwischenwerten (4 Stellen)
@@ -269,9 +270,7 @@ function activeCoefBody(ctx, part, side) {
     const raise = Math.abs(plane.raise) > EPS;
     const dh = htmlNum(lt(ctx, plane.raise));
     const z0 = htmlNum(lt(ctx, -plane.raise));
-    // mit geneigter Sohle heisst die Geländestrecke b_β (b′ ist dann die schiefe Sohlenlänge) – wie Skizze und Abmessungen
-    const sole = ctx.model && ctx.model.wall && Number(ctx.model.wall.soleAngle) > 0;
-    const run = sole ? 'b<sub>β</sub>' : 'b′';
+    const run = 'b<sub>β</sub>'; // die Strecke auf dem Gelände; b′ ist die Länge der Sohle
     body += given(raise
       ? L(`Stützmauer: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende (α = 0°). Sie reicht bis zum Gelände, Δh = ${run}·tan β = ${dh} m über OK Gelände an der Wand; Schicht ${nr} beginnt deshalb bei z = ${z0} m.`,
         `Retaining wall: the earth pressure acts on the vertical plane through the heel end (α = 0°). It reaches up to the ground surface, Δh = ${run}·tan β = ${dh} m above ground level at the wall; layer ${nr} therefore starts at z = ${z0} m.`)
@@ -286,7 +285,7 @@ function activeCoefBody(ctx, part, side) {
   body += given(`φ = ${htmlNum(it(phi))}°, α = ${htmlNum(it(alpha))}°, β = ${htmlNum(it(beta))}°, δ/φ = ${ratioHtml(ratio)}`);
   if (nr > 1 && Math.abs(Number(model.beta) || 0) > EPS) {
     body += note(model.betaAllLayers === false
-      ? L('Die Geländeneigung β gilt nur für die oberste Schicht (Haken „Geländeneigung auch in tieferen Schichten“ aus); darunter wird mit β = 0° gerechnet.', 'The ground slope β applies to the top layer only (option “ground slope in deeper layers too” off); below it β = 0° is used.')
+      ? L('Die Geländeneigung β gilt nur für die oberste Schicht (Haken „Geländeneigung β auch in tieferen Schichten“ aus); darunter wird mit β = 0° gerechnet.', 'The ground slope β applies to the top layer only (option “Ground slope β in deeper layers too” off); below it β = 0° is used.')
       : L('Die Geländeneigung β gilt auch für diese tiefere Schicht.', 'The ground slope β also applies to this deeper layer.'));
   }
   const tilted = Math.abs(alpha) > EPS;
@@ -389,7 +388,7 @@ function passiveCoefBody(ctx, part, side, isFirst) {
     body += why(L('Warum ist K<sub>ph</sub> so gross?', 'Why is K<sub>ph</sub> so large?'), [
       L('Beim Erdwiderstand drückt die Wand gegen den Boden. Der Boden muss dafür einen grossen Erdkeil nach oben schieben – deshalb ist K<sub>ph</sub> viel grösser als 1.',
         'For passive resistance the wall pushes against the soil. The soil has to push a large wedge upwards – this is why K<sub>ph</sub> is much larger than 1.'),
-      L('Die Wandreibung wirkt hier in die andere Richtung: δ<sub>p</sub> = −φ/3. In die Formel kommt ihr Betrag δ<sub>p</sub>*; α und β sind die Neigungen der passiven Seite.',
+      L('Die Wandreibung wirkt hier in die andere Richtung: δ<sub>p</sub> = −φ/3. In die Formel kommt ihr Betrag δ<sub>p</sub>*; α<sub>p</sub> und β<sub>p</sub> sind die Neigungen der passiven Seite.',
         'Wall friction acts in the other direction here: δ<sub>p</sub> = −φ/3. The formula uses its magnitude δ<sub>p</sub>*; α<sub>p</sub> and β<sub>p</sub> are the inclinations of the passive side.'),
     ]);
   }
@@ -478,7 +477,7 @@ function trapezDepth(ctx, { tag, depthTop, top, bottom, topSym, bottomSym, h, z 
 
 function partTitle(kind, part) {
   const lab = partLabel(part);
-  if (kind === 'passive') return L(`Erdwiderstand, Schicht ${lab}`, `Passive earth resistance, layer ${lab}`);
+  if (kind === 'passive') return L(`Erdwiderstand, Schicht ${lab}`, `Passive resistance, layer ${lab}`);
   if (kind === 'atRest') return L(`Ruhedruck, Schicht ${lab}`, `Earth pressure at rest, layer ${lab}`);
   return L(`Erddruck, Schicht ${lab}`, `Active earth pressure, layer ${lab}`);
 }
@@ -489,6 +488,20 @@ function partHint(ctx, part) {
   else if (part.wet) bits.push(L('unter GWS', 'below GWL'));
   if (part.continued) bits.push(L('unterste Schicht fortgesetzt', 'lowest layer continued'));
   return bits.join(' · ');
+}
+
+// Hinweissätze zu Vereinfachungen, die wie im Skript gerechnet werden (Prüfrunde 26-12, Entscheide zu Frage 6 und 7:
+// Rechnung lassen, im Lösungsweg einen Satz zeigen). given(): auch in der Prüfungsansicht sichtbar.
+// Kohäsion mit Wandreibung: aktiv, c > 0 und δ ≠ 0, nur beim ersten Abzug von 2·c·√K_ah (die Schritte danach
+// rechnen gleich)
+function cohesionCaveat(ctx, kind, part) {
+  if (kind !== 'active' || !(Number(part.c) > 0) || !(Math.abs(Number(part.delta) || 0) > EPS)) return false;
+  return !first(ctx, 'caveat:cohesion-friction');
+}
+// Auflast bei geneigter Wand und geneigtem Gelände: aktiv, q > 0, α > 0 und β > 0 im Beiwert der obersten Teilschicht
+// (dort beginnt σ_v mit der Auflast)
+function surchargeCaveat(ctx, kind, part, prev) {
+  return kind === 'active' && !prev && finite(ctx.ep.q) && ctx.ep.q > EPS && Number(part.alpha) > EPS && Number(part.beta) > EPS;
 }
 
 function partStep(ctx, kind, part, prev, side) {
@@ -549,6 +562,10 @@ function partStep(ctx, kind, part, prev, side) {
   const eBottomSym = eSym(tag, W.bottom);
   body += sk('e', eq(chain(eTopSym, [`${Ks} \\cdot ${svTopSym}`, `${K} \\cdot ${op(svTop)}`], nn(K) * nn(svTop), eT, UP))
     + eq(chain(eBottomSym, [`${Ks} \\cdot ${svBottomSym}`, `${K} \\cdot ${op(svBottom)}`], nn(K) * nn(svBottom), eB, UP)));
+  if (surchargeCaveat(ctx, kind, part, prev)) {
+    body += given(L('Bei geneigter Wand und geneigtem Gelände ist der Beiwert für die Auflast genau genommen etwas grösser als K<sub>ah</sub>; die App rechnet wie im Skript mit K<sub>ah</sub>. Der Anteil der Auflast kann dadurch etwas zu tief liegen.',
+      'With an inclined wall and inclined ground, the coefficient for the surcharge is strictly speaking slightly larger than K<sub>ah</sub>; the app uses K<sub>ah</sub> as in the course notes. The share of the surcharge may therefore come out slightly too low.'));
+  }
 
   // „Warum“: jeder Absatz mit Schlüssel; ganz steht er nur beim ersten Vorkommen (siehe unten)
   const whyParts = [];
@@ -567,6 +584,10 @@ function partStep(ctx, kind, part, prev, side) {
     const nBottomSym = eNetSym(W, tag, W.bottom);
     body += sk('net', eq(chain(nTopSym, [`${eTopSym} ${sign} e_{\\text{c}}`, `${eT} ${sign} ${ec}`], apply(nn(eT), nn(ec)), nT, UP))
       + eq(chain(nBottomSym, [`${eBottomSym} ${sign} e_{\\text{c}}`, `${eB} ${sign} ${ec}`], apply(nn(eB), nn(ec)), nB, UP)));
+    if (cohesionCaveat(ctx, kind, part)) {
+      body += given(L('Mit Wandreibung ist der Kohäsionsanteil nach DIN 4085 etwas kleiner; die App rechnet wie im Skript mit 2·c·√K<sub>ah</sub>. Der Erddruck kann dadurch einige Prozent zu tief liegen.',
+        'With wall friction, the cohesion term according to DIN 4085 is somewhat smaller; the app uses 2·c·√K<sub>ah</sub> as in the course notes. The earth pressure may therefore come out a few percent too low.'));
+    }
     const hasMin = kind === 'active' && part.min;
     const netFinal = !hasMin; // ohne Mindesterddruck ist die Netto-Kraft das Ergebnis der Schicht
     const netSym = netFinal ? ESym(tag) : ENetSym(W, tag);
@@ -721,7 +742,7 @@ function totalStep(ctx, kind, side) {
         'The depth of the total force follows from the moment theorem: total force times its depth equals the sum of the partial forces times their depths (all depths from ground level).'),
     ]);
   }
-  const title = kind === 'passive' ? L('Erdwiderstand gesamt', 'Total passive earth resistance')
+  const title = kind === 'passive' ? L('Erdwiderstand gesamt', 'Total passive resistance')
     : kind === 'atRest' ? L('Ruhedruck gesamt', 'Total earth pressure at rest')
       : L('Erddruck gesamt', 'Total active earth pressure');
   const html = step(++ctx.n, title, L('Summe und Lage der Resultierenden', 'sum and position of the resultant'), body);
@@ -793,17 +814,18 @@ function waterStep(ctx, water) {
       const eo = st(ctx, part.eTop);
       const eu = st(ctx, part.eBottom);
       const h = nn(zu) - nn(zo);
-      let html = eq(chain('e_{o}', [`\\gamma_{w} \\cdot (z_{o} - ${gw})`, `10 \\cdot (${zo} - ${op(gws)})`], 10 * (nn(zo) - nn(gws)), eo, U.p()));
-      html += eq(chain('e_{u}', [`\\gamma_{w} \\cdot (z_{u} - ${gw})`, `10 \\cdot (${zu} - ${op(gws)})`], 10 * (nn(zu) - nn(gws)), eu, U.p()));
-      const line = chain(Wsym, ['\\dfrac{e_{o} + e_{u}}{2} \\cdot (z_{u} - z_{o})', `\\dfrac{${eo} + ${eu}}{2} \\cdot (${zu} - ${zo})`], ((nn(eo) + nn(eu)) / 2) * h, Wt, UF, final);
+      const [o, u] = L('o u', 't b').split(' '); // oben/unten, top/bottom
+      let html = eq(chain(`e_{${o}}`, [`\\gamma_{w} \\cdot (z_{${o}} - ${gw})`, `10 \\cdot (${zo} - ${op(gws)})`], 10 * (nn(zo) - nn(gws)), eo, U.p()));
+      html += eq(chain(`e_{${u}}`, [`\\gamma_{w} \\cdot (z_{${u}} - ${gw})`, `10 \\cdot (${zu} - ${op(gws)})`], 10 * (nn(zu) - nn(gws)), eu, U.p()));
+      const line = chain(Wsym, [`\\dfrac{e_{${o}} + e_{${u}}}{2} \\cdot (z_{${u}} - z_{${o}})`, `\\dfrac{${eo} + ${eu}}{2} \\cdot (${zu} - ${zo})`], ((nn(eo) + nn(eu)) / 2) * h, Wt, UF, final);
       const sumE = nn(eo) + nn(eu);
       const zCalc = sumE > 0 ? nn(zo) + (h * (nn(eo) + 2 * nn(eu))) / (3 * sumE) : nn(zo) + h / 2;
-      const zl = chain(zSym, ['z_{o} + \\dfrac{(z_{u} - z_{o}) \\cdot (e_{o} + 2 e_{u})}{3 \\cdot (e_{o} + e_{u})}', `${zo} + \\dfrac{(${zu} - ${zo}) \\cdot (${eo} + 2 \\cdot ${eu})}{3 \\cdot (${eo} + ${eu})}`], zCalc, zt, U.m(), final);
+      const zl = chain(zSym, [`z_{${o}} + \\dfrac{(z_{${u}} - z_{${o}}) \\cdot (e_{${o}} + 2 e_{${u}})}{3 \\cdot (e_{${o}} + e_{${u}})}`, `${zo} + \\dfrac{(${zu} - ${zo}) \\cdot (${eo} + 2 \\cdot ${eu})}{3 \\cdot (${eo} + ${eu})}`], zCalc, zt, U.m(), final);
       html += final ? res(line) + res(zl) : eq(line) + eq(zl);
       body += sk(id, html);
       body += note(L(
-        `z_o = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'Grundwasserspiegel' : 'Tiefe der Spornspitze'}, z_u = ${zu} m: Tiefe der Fersenunterkante.`,
-        `z_o = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'groundwater level' : 'depth of the toe tip'}, z_u = ${zu} m: depth of the heel underside.`,
+        `z<sub>${o}</sub> = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'Grundwasserspiegel' : 'Tiefe der Spornspitze'}, z<sub>${u}</sub> = ${zu} m: Tiefe der Fersenunterkante.`,
+        `z<sub>${o}</sub> = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'groundwater level' : 'depth of the toe tip'}, z<sub>${u}</sub> = ${zu} m: depth of the heel underside.`,
       ));
     } else if (part !== netRect) {
       // Dreieck vom GWS bis zur Sohle
@@ -1058,7 +1080,7 @@ function ratioStep(ctx, ratio) {
         `The passive resistance is fully mobilised only after a large displacement of the wall. For the wall to stay put it must clearly exceed the active earth pressure: required is E<sub>ph</sub> / ${denHtml} ≥ ${req}.`),
     ]);
   }
-  const html = step(++ctx.n, L('Nachweis Erdwiderstand', 'Check of passive earth resistance'), `E<sub>ph</sub> / ${denHtml} ≥ ${req}`, body);
+  const html = step(++ctx.n, L('Nachweis Erdwiderstand', 'Check of passive resistance'), `E<sub>ph</sub> / ${denHtml} ≥ ${req}`, body);
   return withSketch(html, ctx.sketch, 'ratio', { ep: ctx.ep, model: ctx.model, decimals: ctx.d, shown: { value, req } });
 }
 

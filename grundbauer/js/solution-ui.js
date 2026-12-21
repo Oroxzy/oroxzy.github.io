@@ -298,6 +298,13 @@ export function buildPartBar(box, nav, { mode = '', steps = null } = {}) {
     });
     window.addEventListener('scroll', queueSpy, { passive: true });
     window.addEventListener('resize', queueSpy, { passive: true });
+    // Höhe der Leiste (ein- oder zweizeilig): so weit darunter halten die Sprungziele (css/solution.css)
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        const host = nav.closest('.card');
+        if (host && nav.offsetHeight) host.style.setProperty('--gb-partbar-h', `${nav.offsetHeight}px`);
+      }).observe(nav);
+    }
   }
   if (!box.__partUp) {
     box.__partUp = true;
@@ -679,12 +686,15 @@ const isLinkTap = (event) => byFinger() && !!(event.target.closest && event.targ
 
 // ---------------------------------------------------------------- 6 Skizze gross zeigen
 
-// Grösse der grossen Skizze: so gross wie möglich, höchstens max-fach, nie kleiner als gezeichnet (dann rollt sie).
-// w/h: gezeichnete Grösse (viewBox), viewW/viewH: Fenster, padX/padY: was der Dialog rundherum braucht
-export function zoomSize(w, h, viewW, viewH, { padX = 40, padY = 110, max = 3.4 } = {}) {
+// Grösse der grossen Skizze: so gross wie möglich, höchstens max-fach, mindestens min-fach (dann rollt sie).
+// w/h: gezeichnete Grösse (viewBox), viewW/viewH: Fenster, padX/padY: was der Dialog rundherum braucht; min: wie
+// gezeichnet, bei vergrösserter Schrift so gross wie bei 100 %
+export function zoomSize(w, h, viewW, viewH, { padX = 40, padY = 110, max = 3.4, min = 1 } = {}) {
   if (!(w > 0 && h > 0)) return { k: 1, width: 0, height: 0 };
-  const k = Math.max(1, Math.min(max, (viewW - padX) / w, (viewH - padY) / h));
-  return { k, width: Math.round(w * k), height: Math.round(h * k) };
+  const k = Math.max(min, Math.min(max, (viewW - padX) / w, (viewH - padY) / h));
+  // passt es ins Fenster, abrunden: Aufgerundet war das Bild 1 px breiter als sein Rahmen und rollte
+  const fit = k > min ? Math.floor : Math.round;
+  return { k, width: fit(w * k + 1e-6), height: fit(h * k + 1e-6) };
 }
 
 // ids im Bild eindeutig halten (Muster, Saum der Beschriftungen): die Kopie bekommt ein Präfix
@@ -703,8 +713,8 @@ function openZoom(figure, { byKey = false } = {}) {
   const w = (box && box.width) || Number(svg.getAttribute('width')) || 300;
   const h = (box && box.height) || Number(svg.getAttribute('height')) || 200;
   const z = zoomFactor();
-  const narrow = window.innerWidth / z < 560;
-  const size = zoomSize(w, h, window.innerWidth / z, window.innerHeight / z, narrow ? { padX: 14, padY: 96 } : {});
+  const narrow = window.innerWidth <= 560; // wie @media in solution-sketch.css, das den Schrift-Zoom nicht mitrechnet
+  const size = zoomSize(w, h, window.innerWidth / z, window.innerHeight / z, { ...(narrow ? { padX: 14, padY: 96 } : {}), min: Math.min(1, 1 / z) });
   const step = figure.closest('section.sol-step');
   const number = step ? clean((step.querySelector('.sol-num') || {}).textContent) : '';
   const title = step ? titleOf(step) : '';
@@ -816,7 +826,7 @@ export function fitFormulas(root) {
 // Einmal je Wurzel: Breite der Schritte beobachten (Aufklappen, Fenster, Zoom) und den Rollhinweis beim Rollen nachführen
 const fitWidths = new WeakMap();
 let fitObserver = null;
-function initFormulaFit(root) {
+export function initFormulaFit(root) {
   if (!hasDom || !root) return;
   if (!root.__fitFormulas) {
     root.__fitFormulas = true;
@@ -828,6 +838,11 @@ function initFormulaFit(root) {
       const section = button && button.closest('.sol-step');
       if (section) requestAnimationFrame(() => section.querySelectorAll('.sol-body').forEach((body) => fitFormulas(body)));
     });
+    // Beim Öffnen mit gespeicherter Eingabe stehen die Formeln, bevor ihre Schrift geladen ist: Mit ihr werden sie breiter,
+    // der Kasten nicht. Der Rollhinweis fehlte dann (Änderungsprüfung 20.12.2026)
+    if (document.fonts && document.fonts.addEventListener) {
+      document.fonts.addEventListener('loadingdone', () => { if (root.isConnected) requestAnimationFrame(() => fitFormulas(root)); });
+    }
   }
   if (typeof ResizeObserver === 'undefined') { fitFormulas(root); return; }
   if (!fitObserver) {

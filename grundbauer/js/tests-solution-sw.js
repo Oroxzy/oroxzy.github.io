@@ -397,7 +397,7 @@ function sheetGroups() {
     content.push(check(html.includes('\\delta = \\dfrac{137}{1000} = 0.137'), 'Spundwand: δ als Tausenderwert umgerechnet'));
     setLanguage('en', { store: false });
     const en = anchor.render('exam', 1).html;
-    content.push(check(en.includes('entered yourself for') && en.includes('Coefficients entered yourself'), 'Spundwand EN: „entered yourself“'));
+    content.push(check(en.includes('entered by you for') && en.includes('User-defined coefficients'), 'Spundwand EN: „User-defined coefficients“'));
     setLanguage('de', { store: false });
   }
   {
@@ -435,8 +435,13 @@ function sheetGroups() {
     content.push(check(texLines(uu, 'sol-res').some((t) => t.startsWith('L_{\\text{Profil}} = u + H + T_{\\text{massg}}')), 'Spundwand: Profillänge mit Kopfüberstand u'));
     // Fable-Prüfung 06.12.2026: Kopfüberstand nur erwähnen, wenn es ihn gibt; ohne Auflast kein „p = 0 kN/m² wiegt so viel wie …“
     const fe = free.render('explain', 1).html;
-    content.push(check(/Kopfüberstand u plus/.test(uu) && !/Kopfüberstand/.test(fe) && /Die Profillänge ist die freie Höhe H plus diese Tiefe/.test(fe),
+    content.push(check(/Kopfüberstand u plus/.test(uu) && !/Kopfüberstand/.test(fe) && /Die Profillänge ist die freie Höhe H plus die Einbindetiefe\./.test(fe) && !/Beide Einbindetiefen/.test(fe),
       'Spundwand: Text zur Profillänge nennt u nur mit Kopfüberstand'));
+    // Änderungsprüfung 20.12.2026: Ohne Nachweis des Grundbruchs gibt es nur eine Tiefe, also auch keinen Vergleich
+    const larger = /Warum die grössere Tiefe\?/;
+    const heave = sheetRun(sheetModel('spundwand-fall4', {})).render('explain', 1).html;
+    content.push(check(!larger.test(fe) && larger.test(heave) && /Beide Einbindetiefen/.test(heave),
+      'Spundwand: „Warum die grössere Tiefe?“ steht nur mit Nachweis des Grundbruchs'));
     const noQh = sheetRun(sheetModel('spundwand-frei', { q: 0 })).render('explain', 1).html;
     content.push(check(!/wiegt so viel wie/.test(noQh) && /keine Auflast \(p = 0\)/.test(noQh) && /wiegt so viel wie/.test(q15.render('explain', 1).html),
       'Spundwand ohne Auflast: „Warum“ ohne „Eine Auflast p = 0 kN/m² wiegt so viel wie …“'));
@@ -519,7 +524,15 @@ function sheetGroups() {
     audit.push(check(html0.startsWith(sheetRoundingNote(0)) && !free.render('exam', 1).html.includes('sol-rounding') && /drei gültigen Ziffern/.test(sheetRoundingNote(1)), '0/1 Stellen: Rundungshinweis über dem Lösungsweg'));
     // A6: keine „Reserve“ aus ungerundeten Zahlen
     const fr = free.render('exam', 1).html;
-    audit.push(check(!/Reserve/.test(fr) && texLines(fr, 'sol-eq').some((t) => t.startsWith(`T = 3.00\\,\\text{m} \\ge T_{\\text{erf}} = ${fixed(free.sheet.Treq, 2)}\\,\\text{m}`)), 'Länge: Vergleich T ≥ T_erf mit den gezeigten Zahlen statt „Reserve“'));
+    audit.push(check(!/Reserve/.test(fr) && texLines(fr, 'sol-eq').some((t) => t.startsWith(`T = ${fixed(free.sheet.T, 2)}\\,\\text{m} \\ge T_{\\text{erf}} = ${fixed(free.sheet.Treq, 2)}\\,\\text{m}`)), 'Länge: Vergleich T ≥ T_erf mit den gezeigten Zahlen statt „Reserve“'));
+    // Prüfrunde 26-12, Frage 10: T_erf = L_erf − min(H, H′) mit beiden Zahlen, wenn H′ ≠ H (q = 0: H′ abgezogen, q = 15: H)
+    const tLine = (r) => texLines(r.render('exam', 1).html, 'sol-res').map(unhold).find((t) => t.startsWith('T_{\\text{erf}} ='));
+    const [lq0, lq15, lq10] = [q0, q15, free].map(tLine);
+    const minLine = (r, sub) => `T_{\\text{erf}} = L_{\\text{erf}} - \\min(H,\\ H') = ${fixed(r.sheet.L, 2)} - \\min(${fixed(r.sheet.H, 2)},\\ ${fixed(r.sheet.Hfict, 2)}) = ${fixed(r.sheet.L, 2)} - ${fixed(sub, 2)} = \\underline{\\underline{${fixed(r.sheet.Treq, 2)}`;
+    audit.push(check(q0.sheet.Hfict < q0.sheet.H && Math.abs(q0.sheet.Treq - (q0.sheet.L - q0.sheet.Hfict)) < 1e-9 && lq0 && lq0.startsWith(minLine(q0, q0.sheet.Hfict))
+      && q15.sheet.Hfict > q15.sheet.H && Math.abs(q15.sheet.Treq - (q15.sheet.L - q15.sheet.H)) < 1e-9 && lq15 && lq15.startsWith(minLine(q15, q15.sheet.H))
+      && lq10 && lq10.startsWith('T_{\\text{erf}} = L_{\\text{erf}} - H = ') && !/\\min/.test(lq10),
+    `Länge: T_erf = L_erf − min(H, H′) mit den Zahlen (q = 0: ${lq0}; q = 15: ${lq15}), mit q = 10 wie bisher L_erf − H`));
   }
   {
     // A5: ein Boden unter der Sohle → einfache Formel, auch wenn die Schicht nach unten fortgesetzt wird
@@ -571,7 +584,26 @@ function sheetGroups() {
     // B11: H′ = 0 – Hinweis statt einer Kette aus Nullen
     const zero = sheetRun(sheetModel('spundwand-frei', { H: 0.4, T: 1, q: 0 }));
     const zh = zero.render('exam', 1).html;
-    audit.push(check(zero.sheet.Hfict === 0 && /H′ = 0: Auflast und Wandhöhe ergeben keine fiktive Höhe/.test(givenText(zh)) && !/0\.00\^3/.test(zh) && !titles(zh).some((t) => t.title === 'Profilvorschlag'), 'H′ = 0: Hinweis-Schritt, keine Bemessung aus Nullen'));
+    audit.push(check(zero.sheet.Hfict === 0 && /Keine Bemessung: L_?erf = 0\.00 m ist nicht länger als die fiktive Höhe H′ = 0\.00 m\. Mit H′ kleiner als H = 0\.4 m gilt T_?erf = L_?erf − H′/.test(givenText(zh).replace(/<[^>]*>/g, '')) && !/0\.00\^3/.test(zh) && !titles(zh).some((t) => t.title === 'Profilvorschlag'), `H′ = 0: Satz „Keine Bemessung“ statt einer Kette aus Nullen (${givenText(zh).replace(/<[^>]*>/g, '').slice(-200)})`));
+    // fiktive Wand unter 0.5 m (Prüfrunde 26-12, A33R): eigener Schritt „Fiktive Wand zu niedrig“ mit H′ < 0.5 m, keine
+    // falsche Zeile „L_erf ≤ H′“
+    const low = sheetRun(sheetModel('spundwand-frei', { H: 0.6, T: 1, q: 0 }));
+    const lh = low.render('exam', 1).html;
+    audit.push(check(Math.abs(low.sheet.Hfict - 0.1) < 1e-9 && /Fiktive Wand zu niedrig/.test(lh) && !/Länge reicht nicht unter die Sohle/.test(lh) && texLines(lh).some((t) => /^H' = 0\.10/.test(t) && /0\.5/.test(t))
+      && !texLines(lh).some((t) => /\\le/.test(t) && /H'/.test(t)) && /fiktive Wand von nur H′ = 0\.1 m/.test(givenText(lh).replace(/<[^>]*>/g, '')),
+      'H = 0.6 m, q = 0: Schritt „Fiktive Wand zu niedrig“ mit H′ = 0.10 m < 0.5 m'));
+    // L_erf bleibt hergeleitet (Karte, eigene Lösung); H′ knapp unter 0.5 m mit so vielen Stellen, dass es sichtbar darunter liegt (A34R)
+    audit.push(check(texLines(lh).some((t) => /^L_\{\\text\{/.test(t) && /\\alpha/.test(t)), 'H′ < 0.5 m: L_erf = γ_G · α · H′ bleibt im Schritt'));
+    const edge = sheetRun(sheetModel('spundwand-frei', { H: 0.9, T: 1, q: 1.898 }));
+    const eh = edge.render('exam', 1).html;
+    audit.push(check(edge.sheet.Hfict < 0.5 && /Fiktive Wand zu niedrig/.test(eh) && texLines(eh).some((t) => /^H' = 0\.4999/.test(t)), `H′ = ${edge.sheet.Hfict}: im Schritt als 0.4999 < 0.5`));
+    // 0 Stellen: H′ = 0.1 statt „0“; H′ knapp unter 0.5 (0.49996): abgeschnitten 0.4999 statt „0.5000“ (A35R)
+    const d0 = sheetRun(sheetModel('spundwand-frei', { H: 0.6, T: 1, q: 0 }), { decimals: 0 }).render('exam', 1).html;
+    audit.push(check(texLines(d0).some((t) => /^H' = 0\.1\b/.test(t)) && !texLines(d0).some((t) => /^H' = 0\\/.test(t) || /^H' = 0 /.test(t)), '0 Stellen: H′ = 0.1 m < 0.5 m'));
+    const tight = sheetRun(sheetModel('spundwand-frei', { H: 0.9, T: 1, q: 1.8993 }));
+    const th = tight.render('exam', 1).html;
+    audit.push(check(tight.sheet.Hfict < 0.5 && tight.sheet.Hfict > 0.49995 && texLines(th).some((t) => /^H' = 0\.4999/.test(t)) && /H′ = 0\.4999 m, niedriger als 0\.5 m/.test(givenText(th).replace(/<[^>]*>/g, '')),
+      `H′ = ${tight.sheet.Hfict}: Schritt und Meldung 0.4999`));
     // B4: kein Profil reicht
     const big = sheetRun(sheetModel('spundwand-anker', { H: 14, T: 10 }, { coefBeta: 0.9 }));
     const bh = stepHtml(big.render('exam', 1).html, 'Profilvorschlag');
@@ -587,8 +619,8 @@ function sheetGroups() {
   {
     setLanguage('en', { store: false });
     const en = anchor.render('explain', 1).html;
-    audit.push(check(en.includes('<b class="gb-case-tag">Case 3</b>') &&en.includes('\\sigma_{\\text{allow}}') && !en.includes('\\sigma_{\\text{lim}}') && /(stick-up u above ground plus )?the retained height H plus this depth/.test(en) && /α gives the required wall length/.test(en)
-      && /the base heaves and fails/.test(en) && /p = q = 10 kN\/m² \(surcharge on the ground\)/.test(en) && en.includes('z_{\\text{GWL}}'), 'englisch: Case 3, σ_allow, z_GWL, stick-up, „α gives …“'));
+    audit.push(check(en.includes('<b class="gb-case-tag">Case 3</b>') &&en.includes('\\sigma_{\\text{allow}}') && !en.includes('\\sigma_{\\text{lim}}') && /(head projection u above ground plus )?the retained height H plus this depth/.test(en) && /α gives the required wall length/.test(en)
+      && /the base heaves and fails/.test(en) && /p = q = 10 kN\/m² \(surcharge on the ground\)/.test(en) && en.includes('z_{\\text{GWL}}'), 'englisch: Case 3, σ_allow, z_GWL, head projection, „α gives …“'));
     setLanguage('de', { store: false });
   }
   {
@@ -742,12 +774,14 @@ function wallValues(wall, d = 2) {
     if (s) {
       if (s.inclined) {
         add('V (Gleiten)', 'V', s.N, d, nx('V'));
+        add('V_d (Gleiten)', 'V_d', s.Nd, d, nx('V_d')); // γ_G = 0.8 auf der Eigenlast (Prüfrunde 26-12)
         add('H_d', 'H_d', s.Hd, d, nx('H_d'));
         add('H (Gleiten)', 'H', s.Hk, d, nx('H'));
         add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
         add('T_d', 'T_d', s.Td, d, nx('T_d'));
       } else {
         add('N (Gleiten)', 'N', s.N, d, nx('N'));
+        add('N_d (Gleiten)', 'N_d', s.Nd, d, nx('N_d')); // γ_G = 0.8 auf der Eigenlast (Prüfrunde 26-12)
         if (s.U > 0) add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
         add('H_d', 'H_d', s.denominator, d, nx('H_d'));
       }
@@ -768,6 +802,7 @@ function wallValues(wall, d = 2) {
       const k = s.deep;
       if (k && !k.skipped) {
         add('V (Fuge)', 'V', k.V, d, nx('V'));
+        add('V_d (Fuge)', 'V_d', k.Vd, d, nx('V_d'));
         add('H (Fuge)', 'H', k.H, d, nx('H'));
         add('H_d (Fuge)', 'H_d', k.Hd, d, nx('H_d'));
         add("N' (Fuge)", "N'", k.N, d, nx("N'"));
@@ -867,11 +902,14 @@ function newShapeGroup(cases) {
       && text.includes('α<sub>s</sub> = 8°') && ['drop', 'D_R'].every((id) => text.includes(`data-sk="${id}"`)), 'geneigte Sohle: Δh_s, D_R und b′ in Schritt 1 hergeleitet'));
     const wedge = (text.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Sohlkeil, Dreieck[\s\S]*?<\/tr>/) || [''])[0];
     checks.push(check(wedge.includes('−') && text.includes('Der Sohlkeil liegt unter y = 0'), 'geneigte Sohle: Sohlkeil als Dreieck mit negativem y_i'));
-    checks.push(check(s.inclined && !s.trivial && eqs.some((t) => t.startsWith('V = G_{\\text{Mauer}}')) && eqs.some((t) => t.startsWith("N' = V \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s"))
+    // Prüfrunde 26-12: γ_G = 0.8 auf der Eigenlast (V_d = γ_G·V in N′ und T_d), kein Faktor mehr vor N′·tan φ
+    checks.push(check(s.inclined && !s.trivial && eqs.some((t) => t.startsWith('V = G_{\\text{Mauer}}')) && eqs.some((t) => t.startsWith('V_d = \\gamma_G \\cdot V = 0.8 \\cdot '))
+      && eqs.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s"))
       && eqs.some((t) => t.startsWith('H = H_{\\text{dst}}')) && text.includes('N′ rechnet mit dem charakteristischen H: Der Lastfaktor erhöht nur die treibende Kraft')
-      && eqs.some((t) => t.startsWith('T_d = H_d \\cdot \\cos \\alpha_s - V \\cdot \\sin \\alpha_s')) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'"))
+      && eqs.some((t) => t.startsWith('T_d = H_d \\cdot \\cos \\alpha_s - V_d \\cdot \\sin \\alpha_s')) && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}"))
+      && !eqs.some((t) => t.startsWith("R_d = 0.8")) && text.includes('Fester Faktor: γ<sub>G</sub> = 0.8 auf der Eigenlast (Gleiten)')
       && eqs.some((t) => t.startsWith('F_G = \\dfrac{R_d}{T_d}')) && !eqs.some((t) => t.startsWith('N = ')) && ['V', 'T_d', 'N', 'H_d', 'R_d'].every((id) => new RegExp(`data-sk="[^"]*\\b${id}\\b`).test(text)),
-    'geneigte Sohle: Gleiten mit V, H → N′ (H charakteristisch, Satz zum Lastfaktor), H_d → T_d und F_G = R_d / T_d'));
+    'geneigte Sohle: Gleiten mit V, V_d = γ_G·V, H → N′ (H charakteristisch, Satz zum Lastfaktor), H_d → T_d und F_G = R_d / T_d'));
     const order = ['H_d =', 'H =', "N' =", 'T_d =', 'R_d ='].map((p) => eqs.findIndex((t) => t.startsWith(p)));
     checks.push(check(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'geneigte Sohle: Reihenfolge H_d → H → N′ → T_d → R_d'));
     checks.push(check(eqs.some((t) => t.startsWith("N' = V \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s")) && eqs.some((t) => t.startsWith("x'_R = \\dfrac{M_V + M_H}{N'}"))
@@ -880,8 +918,9 @@ function newShapeGroup(cases) {
     const bad = runOf('geneigte Sohle, Gleiten nicht erfüllt');
     checks.push(check(!bad.wall.sliding.ok && html('geneigte Sohle, Gleiten nicht erfüllt').includes('Der Widerstand in der geneigten Sohle reicht nicht') && bad.wall.soilPressure.gaping
       && eqsOf(html('geneigte Sohle, Gleiten nicht erfüllt')).some((t) => t.startsWith("a = \\dfrac{b'}{2} - e")), 'geneigte Sohle: Gleiten nicht erfüllt, klaffende Fuge mit b′'));
-    const all = runOf('alle neuen Formen');
-    const allText = html('alle neuen Formen');
+    // Prüfrunde 26-12: mit V_d = 0.8·V in T_d bleibt bei α_s = 8° ein kleiner Schub (T_d > 0); T_d ≤ 0 hier mit α_s = 10°
+    const all = runOf('alle neuen Formen, Sohle 10°');
+    const allText = html('alle neuen Formen, Sohle 10°');
     checks.push(check(all.wall.sliding.trivial && all.wall.sliding.Td <= 0 && allText.includes('T<sub>d</sub> ≤ 0') && eqsOf(allText).some((t) => t.startsWith('F_G = ') && t.includes('\\infty')),
       'geneigte Sohle: T_d ≤ 0 → F_G = ∞ mit Begründung'));
     const coh = eqsOf(html('geneigte Sohle, Sohlkohäsion'));
@@ -923,8 +962,19 @@ function newShapeGroup(cases) {
         `${name}: ${contrary.length} Anteil(e) unter der Kippachse mit negativem Hebel, Drehsinn und Minus in der Summe`));
     }
     const all = html('alle neuen Formen');
-    checks.push(check(runOf('alle neuen Formen').wall.tipping.passiveRaw === 0 && eqsOf(all).some((t) => t.startsWith('\\Sigma M_{\\text{p}} = \\max(0,')) && all.includes('Beim Kippen hält er nicht'),
-      'Erdwiderstand unter der Kippachse: ΣM_p = max(0, …) = 0 mit Erklärung'));
+    // Prüfrunde 26-12: mit Schubnocke zählt der Erdwiderstand beim Kippen mit seinem Vorzeichen (kein max(0, …)); der Text sagt,
+    // welcher Teil hält und welcher kippt, und F_K rechnet mit ΣM_p
+    const allTip = runOf('alle neuen Formen').wall.tipping;
+    const pas = fixed(allTip.passiveRaw, 2);
+    const mstb = eqsOf(all).find((t) => t.startsWith('M_{\\text{stb},d} = ')) || '';
+    const splitText = allTip.passiveAboveRaw > 1e-9 && allTip.passiveBelowRaw < -1e-9
+      ? all.includes('Der Teil über der Achse hält (↻, +') && all.includes('der Teil darunter dreht die Mauer nach vorn (↺, −')
+      : allTip.passiveBelowRaw < -1e-9 && all.includes('Der Erdwiderstand greift ganz unter der Kippachse an');
+    checks.push(check(allTip.passiveSigned && Math.abs(allTip.passiveRaw - (allTip.passiveAboveRaw + allTip.passiveBelowRaw)) < 1e-9 && allTip.passiveBelowRaw < 0
+      && !eqsOf(all).some((t) => t.startsWith('\\Sigma M_{\\text{p}} = \\max(0,')) && !all.includes('Beim Kippen hält er nicht') && splitText
+      && (Math.abs(allTip.passiveRaw) < 1e-9 || mstb.includes(`0.7 \\cdot ${allTip.passiveRaw < 0 ? `(${pas})` : pas}`))
+      && (allTip.passiveRaw >= 0 || all.includes('F<sub>K</sub> enthält das')),
+    `Schubnocke: ΣM_p = ${pas} vorzeichenrichtig (über der Achse ${fixed(allTip.passiveAboveRaw, 2)}, darunter ${fixed(allTip.passiveBelowRaw, 2)}), × 0.7 in M_stb,d`));
     checks.push(check(!html('Beispiel').includes('unter der Kippachse') && html('Beispiel').includes('h = D − z mit D ='), 'gewöhnliche Form: Momententabelle und Hebeltext unverändert'));
   }
   {
@@ -999,6 +1049,7 @@ function wallGroups() {
   add('Schubnocke', wallRun(wallModel({ keyX: 40, keyB: 80, keyT: 50 })));
   add('Schubnocke vorn, H = 5', wallRun(wallModel({ keyX: 0, keyB: 60, keyT: 40 }, { H: 5 })));
   add('alle neuen Formen', wallRun(wallModel(ALL)));
+  add('alle neuen Formen, Sohle 10°', wallRun(wallModel({ ...ALL, soleAngle: 10 })));
   add('alle neuen Formen, Wandneigung α = 10°', wallRun(wallModel(ALL, { alpha: 10 })));
   add('alle neuen Formen, Grundwasser', wallRun(wallModel(ALL, { gws: 2 })));
   add('alle neuen Formen, Kippachse Ferse', wallRun(wallModel({ ...ALL, axis: 'heelR' })));
@@ -1096,8 +1147,10 @@ function wallGroups() {
       content.push(check(eqs.some((t) => t.startsWith('\\Sigma M_{\\text{w}} = ') && t.includes(fx(-w.uplift.M)))
         && eqs.some((t) => t.startsWith('M_{\\text{dst},d} = ') && t.includes(`1.05 \\cdot ${fx(w.tipping.waterRaw)}`)),
       'Grundwasser, Kippen: M_U steht in ΣM_w und zählt × 1.05'));
-      content.push(check(eqs.some((t) => t.startsWith("N' = N - \\gamma_U \\cdot U = ") && t.includes(`1.2 \\cdot ${fx(w.uplift.U)}`)) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'")),
-        'Grundwasser, Gleiten: N′ = N − γ_U·U, R_d mit N′'));
+      // Prüfrunde 26-12: γ_G nur auf der Eigenlast – N′ = N_d − γ_U·U mit N_d = 0.8·N
+      content.push(check(eqs.some((t) => t.startsWith(`N_d = \\gamma_G \\cdot N = 0.8 \\cdot ${fx(w.sliding.N)}`)) && eqs.some((t) => t.startsWith("N' = N_d - \\gamma_U \\cdot U = ") && t.includes(`1.2 \\cdot ${fx(w.uplift.U)}`))
+        && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}")),
+        'Grundwasser, Gleiten: N_d = 0.8·N, N′ = N_d − γ_U·U, R_d mit N′'));
       content.push(check(eqs.filter((t) => t.startsWith('N = V - U = ')).length === 2 && eqs.some((t) => t.startsWith('M_U = U \\cdot s_U') && t.includes(MU))
         && eqs.some((t) => t.startsWith('x_R = \\dfrac{M_V + M_H - M_U}{N}')),
       'Grundwasser, Sohldruck: N = V − U und M_U (mit und ohne q)'));
@@ -1146,14 +1199,15 @@ function wallGroups() {
       const w = wallOf('tiefere Fuge massgebend');
       const eqs = tex('tiefere Fuge massgebend');
       content.push(check(w.sliding.governing === 'deep' && iK === iG + 1 && eqs.some((t) => t.startsWith('\\psi = \\arctan')) && eqs.some((t) => t.startsWith('F_G = \\min(F_{G,\\text{Sohle}},\\ F_{G,N})'))
-        && html('tiefere Fuge massgebend').includes('Massgebend ist die tiefere Fuge unter der Schubnocke') && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}")),
-      'tiefere Fuge: eigener Schritt nach dem Gleiten, ψ, R_d ohne 0.8, F_G = min(…), massgebend genannt'));
+        && html('tiefere Fuge massgebend').includes('Massgebend ist die tiefere Fuge unter der Schubnocke') && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}"))
+        && eqs.some((t) => t.startsWith(`V_d = \\gamma_G \\cdot V = 0.8 \\cdot ${fx(w.sliding.deep.V)}`)) && eqs.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H \\cdot \\sin \\psi")),
+      'tiefere Fuge: eigener Schritt nach dem Gleiten, ψ, V_d = γ_G·V, R_d ohne Faktor auf der Reibung, F_G = min(…), massgebend genannt'));
       content.push(check(wallOf('Schubnocke').sliding.governing === 'sole' && html('Schubnocke').includes('Massgebend bleibt das Gleiten in der Sohle'), 'Schubnocke: Sohle bleibt massgebend (genannt)'));
       const toe = html('Schubnocke vorn, H = 5');
       content.push(check(wallOf('Schubnocke vorn, H = 5').sliding.deep.skipped && toe.includes('es gibt keine tiefere Fuge, der Nachweis entfällt') && !texLines(toe).some((t) => t.startsWith('\\psi =')),
         'Nocke an der Spornspitze: ein Satz, kein Nachweis'));
       const wet = tex('tiefere Fuge mit Wasser, 0 Dezimalstellen');
-      content.push(check(wet.some((t) => t.startsWith("N' = V \\cdot \\cos \\psi + H \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith("G_K = \\gamma' \\cdot A_K")),
+      content.push(check(wet.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith("G_K = \\gamma' \\cdot A_K")),
         'tiefere Fuge mit Wasser: U auf der Fuge und Keil mit γ′'));
       // keine Nocke: kein Schritt
       content.push(check(!stepNames('Beispiel').some((t) => t.startsWith('Gleiten in der tieferen Fuge')), 'ohne Nocke: kein Schritt „tiefere Fuge“'));
@@ -1223,7 +1277,7 @@ function wallGroups() {
   content.push(check(!wallOf('Kippachse Ferse aussen').tipping.ok && html('Kippachse Ferse aussen').includes('Kippen ist nicht erfüllt') && shownValues(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}').length === 1 && shownValues(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}')[0].startsWith('-'), 'Stützmauer Kippachse Ferse: Hebel a = x − x_K, Kippen nicht erfüllt'));
   content.push(check(html('Setzung').includes('Setzung') && results(html('Setzung'), 's').length === 1, 'Stützmauer: Setzung gerechnet'));
   content.push(check(texLines(html('Setzung mit klaffender Fuge'), 'sol-eq').some((t) => t.includes('B = b_{\\text{Druck}}')), 'Stützmauer: Setzung mit Druckbreite bei klaffender Fuge'));
-  content.push(check(html('Setzung: J_s fehlt').includes('Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J_s.'), 'Stützmauer: fehlendes J_s gemeldet'));
+  content.push(check(html('Setzung: J_s fehlt').includes('Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J<sub>s</sub>.'), 'Stützmauer: fehlendes J_s mit Index gemeldet'));
   content.push(check(html('Fundament über der Sohle').includes('liegt höher als die Sohle') && texLines(html('Fundament über der Sohle'), 'sol-res').some((t) => t.startsWith('T = \\max(0,\\ D - H)')), 'Stützmauer: Fundament über der Sohle gemeldet, T = max(0, D − H)'));
   {
     const out = cases.find((c) => c[0] === 'ohne Erddruck')[1].render('overview', 1);

@@ -2,7 +2,8 @@
 // gespeichert, danach funktioniert sie auch ohne Internet (ausser der Besucherstatistik).
 // Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
 // die Module tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher, Dateien ohne Nummer aus dem
-// Speicher dieser Version oder aus dem Netz; Skripte ohne Nummer (nur der Selbsttest lädt solche) immer aus dem Netz.
+// Speicher dieser Version oder aus dem Netz; Skripte ohne Nummer aus der Liste (KaTeX) aus dem Speicher dieser Version,
+// die übrigen (nur der Selbsttest lädt solche) immer aus dem Netz.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen. Angemeldet wird er nur auf der
 // Website (js/app.js über shared/sw-update.js).
 //
@@ -14,65 +15,67 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612122100';
+const VERSION = '202612211912';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612122100",
-  "./css/figure.css?v=202612122100",
-  "./css/grundbauer.css?v=202612122100",
-  "./css/solution-sketch.css?v=202612122100",
-  "./css/solution.css?v=202612122100",
-  "./css/wall-editor.css?v=202612122100",
-  "./js/app.js?v=202612122100",
-  "./js/earth-pressure.js?v=202612122100",
-  "./js/examples.js?v=202612122100",
-  "./js/figure.js?v=202612122100",
-  "./js/footing-figure.js?v=202612122100",
-  "./js/footing.js?v=202612122100",
-  "./js/i18n.js?v=202612122100",
-  "./js/kap8-table.js?v=202612122100",
-  "./js/messages-earth.js?v=202612122100",
-  "./js/messages-footing.js?v=202612122100",
-  "./js/messages-sheet.js?v=202612122100",
-  "./js/messages-slope.js?v=202612122100",
-  "./js/messages-wall.js?v=202612122100",
-  "./js/messages.js?v=202612122100",
-  "./js/model.js?v=202612122100",
-  "./js/photo-task.js?v=202612122100",
-  "./js/profiles.js?v=202612122100",
-  "./js/retaining-wall.js?v=202612122100",
-  "./js/self-check.js?v=202612122100",
-  "./js/shared-lang.js?v=202612122100",
-  "./js/sheet-pile.js?v=202612122100",
-  "./js/slope-figure.js?v=202612122100",
-  "./js/slope.js?v=202612122100",
-  "./js/solution-footing.js?v=202612122100",
-  "./js/solution-parts.js?v=202612122100",
-  "./js/solution-sheet.js?v=202612122100",
-  "./js/solution-sketch.js?v=202612122100",
-  "./js/solution-slope.js?v=202612122100",
-  "./js/solution-ui.js?v=202612122100",
-  "./js/solution-wall.js?v=202612122100",
-  "./js/solution.js?v=202612122100",
-  "./js/suggest.js?v=202612122100",
-  "./js/terms.js?v=202612122100",
-  "./js/verdict.js?v=202612122100",
-  "./js/wall-editor.js?v=202612122100",
-  "./shared/design-terms.js?v=202612122100",
-  "./shared/dimension.js?v=202612122100",
-  "./shared/export-image.js?v=202612122100",
-  "./shared/flash.js?v=202612122100",
-  "./shared/format.js?v=202612122100",
-  "./shared/header.js?v=202612122100",
-  "./shared/i18n-en.js?v=202612122100",
-  "./shared/i18n.js?v=202612122100",
-  "./shared/photo-import.js?v=202612122100",
-  "./shared/sources.js?v=202612122100",
-  "./shared/step-list.js?v=202612122100",
-  "./shared/steps.js?v=202612122100",
-  "./shared/sw-update.js?v=202612122100",
-  "./shared/term-tips.js?v=202612122100",
-  "./shared/ui-prefs.js?v=202612122100",
+  "./shared/app.css?v=202612211912",
+  "./css/figure.css?v=202612211912",
+  "./css/grundbauer.css?v=202612211912",
+  "./css/solution-sketch.css?v=202612211912",
+  "./css/solution.css?v=202612211912",
+  "./css/wall-editor.css?v=202612211912",
+  "./js/app.js?v=202612211912",
+  "./js/earth-pressure.js?v=202612211912",
+  "./js/examples.js?v=202612211912",
+  "./js/figure.js?v=202612211912",
+  "./js/footing-figure.js?v=202612211912",
+  "./js/footing.js?v=202612211912",
+  "./js/i18n.js?v=202612211912",
+  "./js/kap8-table.js?v=202612211912",
+  "./js/messages-earth.js?v=202612211912",
+  "./js/messages-footing.js?v=202612211912",
+  "./js/messages-sheet.js?v=202612211912",
+  "./js/messages-slope.js?v=202612211912",
+  "./js/messages-wall.js?v=202612211912",
+  "./js/messages.js?v=202612211912",
+  "./js/model.js?v=202612211912",
+  "./js/photo-task.js?v=202612211912",
+  "./js/print-hatch.js?v=202612211912",
+  "./js/profiles.js?v=202612211912",
+  "./js/retaining-wall.js?v=202612211912",
+  "./js/self-check.js?v=202612211912",
+  "./js/shared-lang.js?v=202612211912",
+  "./js/sheet-pile.js?v=202612211912",
+  "./js/slope-figure.js?v=202612211912",
+  "./js/slope.js?v=202612211912",
+  "./js/solution-footing.js?v=202612211912",
+  "./js/solution-parts.js?v=202612211912",
+  "./js/solution-sheet.js?v=202612211912",
+  "./js/solution-sketch.js?v=202612211912",
+  "./js/solution-slope.js?v=202612211912",
+  "./js/solution-ui.js?v=202612211912",
+  "./js/solution-wall.js?v=202612211912",
+  "./js/solution.js?v=202612211912",
+  "./js/suggest.js?v=202612211912",
+  "./js/terms.js?v=202612211912",
+  "./js/verdict.js?v=202612211912",
+  "./js/wall-editor.js?v=202612211912",
+  "./shared/design-terms.js?v=202612211912",
+  "./shared/dimension.js?v=202612211912",
+  "./shared/export-image.js?v=202612211912",
+  "./shared/flash.js?v=202612211912",
+  "./shared/format.js?v=202612211912",
+  "./shared/header.js?v=202612211912",
+  "./shared/i18n-en.js?v=202612211912",
+  "./shared/i18n.js?v=202612211912",
+  "./shared/photo-import.js?v=202612211912",
+  "./shared/self-check.js?v=202612211912",
+  "./shared/sources.js?v=202612211912",
+  "./shared/step-list.js?v=202612211912",
+  "./shared/steps.js?v=202612211912",
+  "./shared/sw-update.js?v=202612211912",
+  "./shared/term-tips.js?v=202612211912",
+  "./shared/ui-prefs.js?v=202612211912",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -99,6 +102,10 @@ const PREFIX = 'grundbauer-';
 const CACHE = `${PREFIX}${VERSION}`;
 // Adresse der App (Ordner des Service Workers), z. B. /grundbauer/
 const SCOPE = new URL(self.registration.scope).pathname;
+// so lange wartet die Seite auf das Netz, danach kommt sie aus dem Speicher. 2.5 s, damit sie samt Start nach höchstens
+// 3 s da ist (mit 3000 ms kam sie nach 3.04 s, das Ergebnis nach 3.3 s; Leistungsprüfung 21.12.2026). Bei Slow 4G
+// braucht die Seite aus dem Netz rund 0.7 s.
+const NAV_TIMEOUT = 2500;
 
 // Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
 const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
@@ -133,6 +140,8 @@ const fromCache = (request, options) => fromCurrent(request, options).then((hit)
 // sie im Speicher dieser Version, kommen sie aus dem Netz und nur offline aus einem älteren Speicher – sonst bekam
 // tests.html nach einem Update die Testdateien der vorigen Version (Live-Selbsttest vom 07.12.2026).
 const versioned = (url) => url.searchParams.has('v');
+// Adressen der Liste oben (zum Vergleich mit url.href)
+const LISTED = new Set(FILES.map((path) => new URL(path, self.registration.scope).href));
 
 // kurze Seite, wenn offline etwas anderes als die App aufgerufen wird; in beiden Sprachen (die Wahl liegt im
 // Speicher der Seite, den der Service Worker nicht lesen kann). Aufbau wie in StatiCulator und Fachwerker.
@@ -161,16 +170,34 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
     const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
-    event.respondWith(fetch(request)
-      .then((response) => {
-        if (isApp && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
-        }
-        return response;
-      })
-      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
-        .then((hit) => hit || offlinePage(url))));
+    // Gespeichert wird nur eine Seite dieser Version (ihre Adressen tragen ?v=VERSION): Eine Seite einer neueren Version
+    // gehört in deren eigenen Speicher, den ihr Service Worker beim Installieren füllt. Im Speicher dieser Version fehlten
+    // ihr die Module – kam sie nach NAV_TIMEOUT (die alte Seite war schon gezeigt) und riss das Netz danach ab, startete
+    // die App offline leer (Änderungsprüfung 21.12.2026).
+    const network = fetch(request).then((response) => {
+      if (isApp && response.ok) {
+        const copy = response.clone();
+        return response.clone().text()
+          .then((html) => (html.includes(`?v=${VERSION}`) ? caches.open(CACHE).then((cache) => cache.put('./', copy)) : null))
+          .then(() => response, () => response);
+      }
+      return response;
+    });
+    const stored = () => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null));
+    // Hängt das Netz (Funkloch, Anmeldeseite eines WLAN: Verbindung ohne Antwort), kommt die App nach NAV_TIMEOUT ms aus
+    // dem Speicher statt nach rund 30 s. Eine spätere Antwort aus dem Netz wird trotzdem gespeichert (waitUntil), wenn sie
+    // zu dieser Version gehört.
+    event.respondWith(new Promise((resolve) => {
+      let done = false;
+      const finish = (response) => {
+        if (done || !response) return;
+        done = true;
+        resolve(response);
+      };
+      network.then(finish, () => stored().then((hit) => finish(hit || offlinePage(url)), () => finish(offlinePage(url))));
+      if (isApp) setTimeout(() => { if (!done) stored().then(finish, () => {}); }, NAV_TIMEOUT);
+    }));
+    event.waitUntil(network.catch(() => null));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)
@@ -189,8 +216,12 @@ self.addEventListener('fetch', (event) => {
   // frisch aus dem Netz, nie gemerkt. Gemerkt lieferte sie nach einem Update der noch aktive Service Worker der
   // vorigen Version aus seinem eigenen Speicher – der Selbsttest zeigte beim ersten Laden die alten Tests (zweiter
   // Live-Selbsttest vom 07.12.2026). Offline gibt es den Selbsttest ohnehin nicht (offlinePage).
+  // Ausnahme KaTeX: index.html lädt es ohne Nummer, es steht aber in der Liste und kommt aus dem Speicher dieser Version.
+  // Aus dem Netz fehlten offline alle Formeln, und bei hängendem Netz blieb die App rund 50 s leer, weil js/app.js erst
+  // nach diesem defer-Skript läuft (Leistungsprüfung 21.12.2026).
   if (url.pathname.endsWith('.js')) {
-    event.respondWith(fetch(request, { cache: 'no-cache' }));
+    const fresh = () => fetch(request, { cache: 'no-cache' });
+    event.respondWith(LISTED.has(url.href) ? fromCurrent(request).then((hit) => hit || fresh()) : fresh());
     return;
   }
   event.respondWith(fromCurrent(request).then((hit) => hit || network()

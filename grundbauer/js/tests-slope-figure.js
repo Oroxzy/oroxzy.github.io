@@ -338,6 +338,9 @@ function bermIssues(out, geo) {
   const texts = textsOf(svg);
   const all = texts.map((t) => t.text);
   const [terrain] = polylines(svg, 'gb-terrain');
+  // Handy: nur H und L als Masslinien, die Einzelmasse als Textzeilen (Prüfrunde 19.12.2026)
+  const compact = frame.width < 520;
+  const inText = compact ? all.join(' ') : '';
   for (const bm of geo.berms) {
     const y = frame.toY(bm.y);
     const xa = frame.toX(bm.xL);
@@ -347,6 +350,10 @@ function bermIssues(out, geo) {
     // Breite b in der Masskette unter dem Schnitt: Massstriche bei xL und xR unter dem Fuss
     const ticks = linesOf(svg, /<line class="dim-tick"([^>]*)>/g).map((l) => [(l[0] + l[2]) / 2, (l[1] + l[3]) / 2]);
     const atB = (px) => ticks.some((t) => Math.abs(t[0] - px) < 0.6 && t[1] > frame.toe.y + 5);
+    if (compact) {
+      if (!inText.includes(`z${bm.nr} = ${fixed(bm.y, 2)}, b${bm.nr} = ${fixed(bm.b, 2)}`)) errors.push(`Textzeile der Berme ${bm.nr} fehlt`);
+      continue;
+    }
     if (!atB(xa) || !atB(xb)) errors.push(`Massstriche der Breite b${bm.nr} fehlen`);
     if (!all.some((t) => t === `b${bm.nr} = ${fixed(bm.b, 2)}` || t === fixed(bm.b, 2))) errors.push(`Mass b${bm.nr} fehlt`);
     if (!all.some((t) => t === `z${bm.nr} = ${fixed(bm.y, 2)}` || t === fixed(bm.y, 2))) errors.push(`Mass z${bm.nr} fehlt`);
@@ -354,7 +361,12 @@ function bermIssues(out, geo) {
   // senkrechte Masslinien links vom Fuss: H und je Berme eine, alle in eigenen Spalten
   const vertical = linesOf(svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[0] - l[2]) < 0.1 && l[0] < frame.toe.x);
   const columns = new Set(vertical.map((l) => Math.round(l[0])));
-  if (vertical.length !== 1 + geo.berms.length || columns.size !== vertical.length) errors.push(`${vertical.length} senkrechte Masslinien in ${columns.size} Spalten statt ${1 + geo.berms.length}`);
+  const wanted = compact ? 1 : 1 + geo.berms.length;
+  if (vertical.length !== wanted || columns.size !== vertical.length) errors.push(`${vertical.length} senkrechte Masslinien in ${columns.size} Spalten statt ${wanted}`);
+  if (compact) {
+    geo.parts.forEach((p) => { if (!inText.includes(`${p.nr}: ${fixed(p.y1 - p.y0, 2)} × ${fixed(p.x1 - p.x0, 2)}`)) errors.push(`Textzeile von Teil ${p.nr} fehlt`); });
+    if (!all.some((t) => /^L = /.test(t))) errors.push('Gesamtmass L fehlt');
+  }
   // je Teil Neigung 1 : n (Dreieck in der Skizze oder Zeile der Legende) und β bzw. β_k
   const triangles = (svg.match(/<path class="gb-sl-ratio"/g) || []).length;
   const inLegend = texts.filter((t) => /gb-sl-legend-text/.test(t.cls) && /1 : /.test(t.text)).length;
@@ -468,6 +480,26 @@ export async function testGroups() {
           }
         }
       } else checks.push(check(true, 'Sand c = 0: kein Kreis vom Rechenkern (übersprungen)'));
+      // F∞ im Urteil (Entscheid vom 21.12.2026, Frage 9): Legende nennt die Schicht, „massgebend“ (fett) bei F∞, „ohne
+      // Kohäsion“ (schmal „ohne c“), wenn F∞ nur Überschlag ist; der Kreis ist dann nicht „massgebend“. Eigene Zahlen.
+      const slopeOf = (layers, angle) => sanitizeModel({ v: 1, mode: 'slope', H: 8, q: 0, gws: null, layers: layers.map(([h, gamma, phi, c], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })), slope: { angle, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 } });
+      const gravel = slopeOf([[1.5, 19, 34, 0], [20, 20, 28, 30]], 40);
+      const loam = slopeOf([[1.5, 19, 34, 5], [20, 20, 28, 30]], 40);
+      const slG = core.computeSlope(gravel);
+      const slL = core.computeSlope(loam);
+      for (const width of WIDTHS) {
+        const outG = drawSlopeFigure(gravel, slG, { width, decimals: 2, colorOf: colorOfFor(gravel), style: 'hatch' });
+        const outL = drawSlopeFigure(loam, slL, { width, decimals: 2, colorOf: colorOfFor(loam), style: 'hatch' });
+        const tG = textsOf(outG.svg).map((t) => t.text).join(' | ');
+        const tL = textsOf(outL.svg).map((t) => t.text).join(' | ');
+        // schmal (< 520 px) ohne das Wort „massgebend“, wie beim Kreis: dort zeigt es nur die fette Schrift
+        const narrow = width < 520;
+        const okG = slG.governs === 'infinite' && new RegExp(`∞ = 0\\.80 · Schicht 1${narrow ? '(?! · massgebend)' : ' · massgebend'}`).test(tG)
+          && /font-weight="700"><tspan font-style="italic">F<\/tspan><tspan[^>]*>∞<\/tspan>/.test(outG.svg) && !/Kreis = [\d.]+ · massgebend/.test(tG);
+        const okL = slL.governs === 'circle' && new RegExp(`∞ = [\\d.]+ · Schicht 2, ${narrow ? 'ohne c' : 'ohne Kohäsion'}`).test(tL) && !/∞[^|]*massgebend/.test(tL);
+        const errors = inspect(outG).concat(inspect(outL));
+        checks.push(check(okG && okL && !errors.length, `Legende F∞ (${width} px): „${(tG.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“ bzw. „${(tL.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“${report(errors)}`));
+      }
       // Bemessungswerte nach SIA 267: Sicherheiten mit Index d und eine Zeile in der Legende; die Schichten zeigen
       // die Eingabe (φ, c, q charakteristisch)
       for (const ex of examples) {
@@ -563,7 +595,7 @@ export async function testGroups() {
       withLanguage('en', () => {
         const lvl = textsOf(drawSlopeFigure(HAND_MODEL, HAND_CASES[1].sl, { width: 700, decimals: 2, style: 'hatch' }).svg);
         const dd = textsOf(drawSlopeFigure(HAND_MODEL, HAND_CASES[2].sl, { width: 700, decimals: 2, style: 'hatch' }).svg);
-        checks.push(check(lvl.some((t) => t.text === 'zGWL = 4.00') && dd.some((t) => t.text === 'slope water'), 'Englisch: Mass z_GWL, Hangwasser heisst „slope water“ wie im Formular'));
+        checks.push(check(lvl.some((t) => t.text === 'zGWL = 4.00') && dd.some((t) => t.text === 'seepage'), 'Englisch: Mass z_GWL, Hangwasser heisst „seepage“ wie im Formular'));
       });
       // Hinweise ohne die Klasse gb-muted (CSS setzt dort 12.5 px, der Text liefe über sein Schild): nur die Fusszeile trägt sie
       const muted = textsOf(deep.svg).filter((t) => /(^|\s)gb-muted(\s|$)/.test(t.cls));
@@ -1222,6 +1254,18 @@ export async function testGroups() {
     checks.push(check(tall.frame.height > base.frame.height * 1.3 && tall.frame.height <= 900 + 2 && !errors.length,
       `900 px frei: Skizze höher (${base.frame.height} → ${tall.frame.height} px), Bild vollständig, Schrift frei${report(errors)}`));
     checks.push(check(printTall.svg === print.svg, 'Druck: freie Höhe ohne Wirkung'));
+    // lange Zeile der Koten am Handy: umbrochen statt rechts abgeschnitten (Abnahme 20.12.2026)
+    for (const code of core && typeof core.computeSlope === 'function' ? ['de', 'en'] : []) {
+      withLanguage(code, () => {
+        const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'boeschung-berme').model));
+        m.H = 42;
+        Object.assign(m.slope, { angle: 9, heights: 'levels', toeLevel: 1210.4, berms: [{ z: 9, b: 30, angle: 11 }, { z: 22, b: 6, angle: 7 }, { z: 37, b: 12, angle: 18 }] });
+        const { svg } = drawSlopeFigure(m, core.computeSlope(m), { width: 280, decimals: 2, colorOf: colorOfFor(m) });
+        const lines = textsOf(svg).filter((t) => t.cls.includes('gb-sl-note'));
+        const wide = lines.filter((t) => t.x + textWidth(t.text, t.size || 11) > 281);
+        checks.push(check(lines.length > 1 && /^(Koten|Levels): /.test(lines[0].text) && !wide.length, `Flache Böschung mit Koten (${code}), 280 px: Koten auf ${lines.length} Zeilen, ${wide.length} zu breit`));
+      });
+    }
     groups.push({ title: 'Skizze der Böschung: freie Fensterhöhe (view.height) auf grossen Bildschirmen', checks });
   }
   return groups;

@@ -7,6 +7,7 @@
 // Böschung F je Verfahren (dazu die freie Gleitfläche und der eigene Kreis, wenn eingeschaltet) und θ; beim Fundament σ_f, R_N,d,
 // E_d,max und die Setzung s.
 import { parseNumber, fixed, escapeHtml } from '../shared/format.js';
+import { keepEntries } from '../shared/self-check.js';
 import { L } from './i18n.js';
 
 // Bewertung eines eingetragenen Werts: 'good' (stimmt), 'near' (fast – Rundung?), 'flip' (Betrag stimmt, Vorzeichen
@@ -28,8 +29,9 @@ export function judgeValue(entered, value, decimals = 2) {
 // extra = { sheetPile, wall }: Ergebnisse von computeSheetPile bzw. computeWall (wie drawFigure/renderSolution)
 export function selfCheckTargets(model, ep, extra = {}) {
   const list = [];
-  const add = (key, group, label, unit, value) => {
-    if (Number.isFinite(value)) list.push({ key, group, label, unit, value });
+  // other = { value, text }: Wert eines anderen Falls, den die Eingabe treffen kann, mit der Erklärung dazu
+  const add = (key, group, label, unit, value, other = null) => {
+    if (Number.isFinite(value)) list.push({ key, group, label, unit, value, ...(other && Number.isFinite(other.value) ? { other } : {}) });
   };
   // Böschung (kein Erddruck): F je Verfahren aus computeSlope (docs/web/schema-boeschung.md)
   if (model && model.mode === 'slope') {
@@ -65,14 +67,19 @@ export function selfCheckTargets(model, ep, extra = {}) {
   if (!model || !ep || !ep.ok) return [];
   // Spundwand nach Kap. 8: Der geschichtete Erddruck spielt dort keine Rolle, darum nur ihre eigenen Werte
   if (model.mode === 'sheetPile') {
-    const sp = extra && extra.sheetPile;
-    if (!sp) return list;
+    const calc = extra && extra.sheetPile;
+    if (!calc) return list;
+    // überholter Grundwasserfall: geprüft wird gegen die gültigen Werte (tieferer Fall), die auch der Kopf nennt. Wer mit dem
+    // Fall der eingegebenen Tiefe richtig gerechnet hat, bekommt das gesagt statt nur „daneben“
+    const outdated = calc.caseOutdated && calc.adopted;
+    const sp = outdated ? { ...calc, ...calc.adopted } : calc;
+    const old = (value) => (outdated ? { value, text: L(`✕ Wert für Fall ${calc.case}: T reicht nicht, tiefer gilt Fall ${calc.adopted.case}`, `✕ value for case ${calc.case}: T is not enough, deeper down case ${calc.adopted.case} applies`) } : null);
     add('spHf', 'sheet', 'H′ =', 'm', sp.Hfict);
-    add('spL', 'sheet', `L<sub>${L('erf', 'req')}</sub> =`, 'm', sp.L);
-    add('spT', 'sheet', `T<sub>${L('erf', 'req')}</sub> =`, 'm', sp.Treq);
-    add('spM', 'sheet', 'M<sub>max</sub> =', 'kNm/m', sp.M);
-    if (sp.anchored) add('spA', 'sheet', 'A =', 'kN/m', sp.A);
-    if (sp.W) add('spW', 'sheet', `W<sub>${L('erf', 'req')}</sub> (S355) =`, 'cm³/m', sp.W.S355);
+    add('spL', 'sheet', `L<sub>${L('erf', 'req')}</sub> =`, 'm', sp.L, old(calc.L));
+    add('spT', 'sheet', `T<sub>${L('erf', 'req')}</sub> =`, 'm', sp.Treq, old(calc.Treq));
+    add('spM', 'sheet', 'M<sub>max</sub> =', 'kNm/m', sp.M, old(calc.M));
+    if (sp.anchored) add('spA', 'sheet', 'A =', 'kN/m', sp.A, old(calc.A));
+    if (sp.W) add('spW', 'sheet', `W<sub>${L('erf', 'req')}</sub> (S355) =`, 'cm³/m', sp.W.S355, old(calc.W && calc.W.S355));
     const hyd = sp.hydraulic;
     if (hyd && hyd.needed) {
       add('hydG', 'hydraulic', 'G′ =', 'kN/m²', hyd.Gp);
@@ -87,7 +94,7 @@ export function selfCheckTargets(model, ep, extra = {}) {
   };
   side(ep.active, 'a', 'E<sub>ah</sub>', 'earth');
   side(ep.passive, 'p', 'E<sub>ph</sub>', 'earth');
-  side(ep.atRest, 'r', 'E<sub>0</sub>', 'earth');
+  side(ep.atRest, 'r', 'E<sub>0h</sub>', 'earth');
   side(ep.water, 'w', 'W', 'water');
   if (ep.ratio && ep.mode !== 'wall' && model.mode !== 'wall' && Number.isFinite(ep.ratio.value)) list.push({ key: 'ratio', group: 'check', label: 'E<sub>ph</sub> / E<sub>ah</sub> =', unit: '', value: ep.ratio.value });
   // Schlüssel mit m… (Mauer): w… ist schon der Wasserdruck
@@ -118,7 +125,7 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
   let filled = 0;
   let right = 0;
   for (const t of targets) {
-    const unit = t.unit ? ` ${t.unit}` : '';
+    const unit = t.unit === '°' ? '°' : t.unit ? ` ${t.unit}` : ''; // „23.37°“ wie im Lösungsweg
     const solution = `${fixed(t.value, d)}${unit}`;
     const entered = parseNumber(values[t.key] ?? '');
     let text = '';
@@ -131,7 +138,10 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
     } else {
       filled++;
       const { state: verdict, diff } = judgeValue(entered, t.value, d);
-      if (verdict === 'flip') {
+      if (verdict !== 'good' && t.other && judgeValue(entered, t.other.value, d).state === 'good') {
+        text = t.other.text;
+        state = 'bad';
+      } else if (verdict === 'flip') {
         text = L('✕ Betrag stimmt, Vorzeichen falsch', '✕ magnitude right, sign wrong');
         state = 'bad';
       } else if (verdict === 'good') {
@@ -162,7 +172,7 @@ export function groupTitle(group) {
   if (group === 'water') return L('Wasserdruck', 'Water pressure');
   if (group === 'sheet') return L('Spundwand (Kap. 8)', 'Sheet pile wall (chapter 8)');
   if (group === 'hydraulic') return L('Hydraulischer Grundbruch', 'Hydraulic heave');
-  if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement');
+  if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, base pressure, settlement');
   if (group === 'check') return L('Nachweis', 'Check');
   if (group === 'slope') return L('Böschung: Sicherheit F je Verfahren', 'Slope: factor of safety F per method');
   if (group === 'footing') return L('Fundament: Grundbruch und Setzung', 'Footing: bearing failure and settlement');
@@ -237,6 +247,7 @@ function targets() {
 
 export function updateSelfCheck(force = false) {
   if (!ctx) return;
+  keepEntries(values); // beim Sprachwechsel behält eine Eingabe ihren Wert („1,500“ ist auf Deutsch 1.5, auf Englisch 1500)
   const list = targets();
   $('selfCheck').hidden = !list.length;
   const keys = list.map((t) => `${t.key}:${t.label}`).join('|');

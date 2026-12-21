@@ -124,13 +124,14 @@ export const MESSAGES = {
   slInfiniteNoCohesion: () => L(
     'Unendlich lange Böschung: Der Überschlag gilt für Reibungsböden, die Kohäsion bleibt dort unberücksichtigt.',
     'Infinite slope: the estimate applies to frictional soils; cohesion is not taken into account there.'),
+  // F∞ der Schichten ohne Kohäsion zählt zum Urteil (Entscheid vom 21.12.2026, Frage 9): der letzte Satz sagt das
   slShallowC0: (p) => (p.parallel
     ? L(
-      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche einem Grenzwert unter F∞ der unendlich langen Böschung: Die Lamellen setzen den Porenwasserdruck mit der lotrechten Wasserhöhe an (sichere Seite), F∞ rechnet mit γ′/γ. Gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m.`,
-      `Without cohesion (c = 0), shallow slip circles just below the surface approach a limit below F∞ of the infinite slope: the slices take the pore water pressure from the vertical water height (safe side), F∞ uses γ′/γ. The search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m.`)
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche einem Grenzwert unter F∞ der unendlich langen Böschung: Die Lamellen setzen den Porenwasserdruck mit der lotrechten Wasserhöhe an (sichere Seite), F∞ rechnet mit γ′/γ. Gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m. F∞ dieser Schichten zählt im Urteil mit.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach a limit below F∞ of the infinite slope: the slices take the pore water pressure from the vertical water height (safe side), F∞ uses γ′/γ. The search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m. F∞ of these layers counts in the verdict.`)
     : L(
-      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m.`,
-      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m.`)),
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m. F∞ dieser Schichten zählt darum im Urteil mit.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m. F∞ of these layers therefore counts in the verdict.`)),
   slSearchEdge: (p) => (p.bottom
     ? L(
       `Der kritische Kreis liegt am Rand des Suchbereichs (Kreisunterkante an der Suchtiefe y = ${fmt(p.yMin, 2)} m); tiefere Kreise können ungünstiger sein.`,
@@ -155,7 +156,7 @@ export const MESSAGES = {
     const at = `M (${fmt(p.x)} | ${fmt(p.y)}), R = ${fmt(p.R)} m`;
     return L(
       `Eigener Gleitkreis ${at}: ${de}. Er wird nicht gerechnet; Suche und Nachweis gelten unverändert.`,
-      `Own slip circle ${at}: ${en}. It is not computed; the search and the check remain unchanged.`);
+      `Your own slip circle ${at}: ${en}. It is not computed; the search and the check remain unchanged.`);
   },
   slOwnCircleLower: (p, opts) => {
     const d = pairDigits(p.F, p.Fmin, opts);
@@ -170,20 +171,37 @@ export const MESSAGES = {
       ? [`${upper(reasons.map((r) => r[0]).join('; '))} – solche Kreise lässt die Suche aus.`, `${upper(reasons.map((r) => r[1]).join('; '))} – the search leaves such circles out.`]
       : ['Er erfüllt die Regeln der Suche, wurde von ihr aber nicht gefunden – bitte als möglichen massgebenden Kreis prüfen.',
         'It meets the rules of the search but was not found by it – please check it as a possibly critical circle.'];
+    // massgebend ist F∞ einer Schicht ohne Kohäsion (p.governs = 'infinite', p.layer; Entscheid vom 21.12.2026)
+    if (p.governs === 'infinite') {
+      const nr = Number.isFinite(p.layer) ? ` ${p.layer}` : '';
+      return L(
+        `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} der unendlich langen Böschung (Schicht${nr}). ${why[0]} Das Urteil bleibt bei der unendlich langen Böschung.`,
+        `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the infinite slope (layer${nr}). ${why[1]} The verdict stays with the infinite slope.`);
+    }
     // mit freier Fläche (p.governs): verglichen wird mit der massgebenden Fläche, die auch die freie Gleitfläche sein kann
     if (p.governs === 'free') {
       return L(
         `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} der freien Gleitfläche nach Spencer. ${why[0]} Das Urteil bleibt bei der gesuchten Gleitfläche.`,
-        `Own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the free slip surface (Spencer). ${why[1]} The verdict stays with the searched slip surface.`);
+        `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the free slip surface (Spencer). ${why[1]} The verdict stays with the searched slip surface.`);
     }
     return L(
       `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} des gesuchten Kreises. ${why[0]} Das Urteil bleibt beim gesuchten Kreis.`,
-      `Own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the searched circle. ${why[1]} The verdict stays with the searched circle.`);
+      `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the searched circle. ${why[1]} The verdict stays with the searched circle.`);
   },
   // Freie Gleitfläche (model.slope.freeSurface): keine zulässige Fläche gefunden – massgebend bleibt der Kreis
-  slFreeNone: () => L(
-    'Freie Gleitfläche nach Spencer: Es wurde keine zulässige Gleitfläche gefunden. Massgebend bleibt der Gleitkreis nach Bishop.',
-    'Free slip surface (Spencer): no admissible slip surface was found. The slip circle (Bishop) remains governing.'),
+  // p.layer: F∞ dieser Schicht ohne Kohäsion ist massgebend (Entscheid vom 21.12.2026), sonst der Kreis
+  slFreeNone: (p) => (p && Number.isFinite(p.layer)
+    ? L(
+      `Freie Gleitfläche nach Spencer: Es wurde keine zulässige Gleitfläche gefunden. Massgebend ist die unendlich lange Böschung (Schicht ${p.layer}).`,
+      `Free slip surface (Spencer): no admissible slip surface was found. The infinite slope (layer ${p.layer}) governs.`)
+    : L(
+      'Freie Gleitfläche nach Spencer: Es wurde keine zulässige Gleitfläche gefunden. Massgebend bleibt der Gleitkreis nach Bishop.',
+      'Free slip surface (Spencer): no admissible slip surface was found. The slip circle (Bishop) remains governing.')),
+  // Freie Fläche massgebend und F_erf ≤ F < 1.02 · F_erf (sl.verdict.close; Vorschlag 5, Entscheid vom 21.12.2026): nur
+  // in der Karte und im Lösungsweg beim Urteil, keine Warnung unter der Skizze
+  slFreeClose: () => L(
+    'Knapp erfüllt – die Suche ist auf rund 1 % genau.',
+    'Only just satisfied – the search is accurate to about 1 %.'),
   // Freie Fläche massgebend und ganz in Boden mit φ = 0 (Hinweis): Verfahren mit freier Gleitfläche geben dort bei tiefen,
   // geknickten Körpern oft ein zu kleines F; massgebend bleibt sie trotzdem (zur sicheren Seite). Fcircle mit so vielen
   // Stellen, dass es sich vom F der freien Fläche unterscheidet; mit SIA 267 F_d

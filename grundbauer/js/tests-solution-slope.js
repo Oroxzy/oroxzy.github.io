@@ -23,6 +23,7 @@ import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone, emptyModel } from './model.js';
 import { slopeSolution, SLOPE_PARTS } from './solution-slope.js';
+import { FREE_SURFACE } from './slope.js';
 import { partTitle, PART_KEYS } from './solution-parts.js';
 import { verdictOf } from './solution-ui.js';
 import { verdictTexts } from './verdict.js';
@@ -58,7 +59,8 @@ const digitsOf = (text) => (String(text).split('.')[1] || '').length;
 // „F_{d} = F_{\text{…},d} = …“
 function proofValue(html) {
   for (const { tex } of texLines(html)) {
-    const m = tex.match(/^F_\{(?:\\min|d)\} = F_\{\\text\{[^}]*\}(?:,d)?\} = \\underline\{\\underline\{(-?[\d.]+)\}\}/);
+    // auch F_{\infty}: F∞ einer Schicht ohne Kohäsion kann massgebend sein (Entscheid vom 21.12.2026, Frage 9)
+    const m = tex.match(/^F_\{(?:\\min|d)\} = F_\{(?:\\text\{[^}]*\}|\\infty)(?:,d)?\} = \\underline\{\\underline\{(-?[\d.]+)\}\}/);
     if (m) return m[1];
   }
   return null;
@@ -312,7 +314,7 @@ function caseChecks(name, model, sl) {
           // Σ resist / Σ drive des Kreises: passt zu F_Kreis; ist der Kreis massgebend (immer ohne Umschalter), steht dort
           // dieselbe Zahl wie im Nachweis, sonst mindestens so viele Stellen wie üblich
           const Fc = sl.circle.F;
-          const circleGoverns = sl.governs !== 'free';
+          const circleGoverns = sl.governs !== 'free' && sl.governs !== 'infinite'; // 'infinite': Frage 9 (21.12.2026)
           const ratio = sumRatio(html);
           let ratioOk = false;
           if (ratio) {
@@ -403,7 +405,7 @@ function contentChecks() {
     }
     checks.push(check(crash && crash.html.includes('liess sich nicht erstellen') && crash.steps >= 2, 'Kaputtes Teilergebnis: Hinweis statt Ausnahme, die Schritte davor bleiben'));
     // Abschnittstitel
-    const titles = { slopeGeo: ['Böschung und Boden', 'Slope and soil'], slopeInf: ['Unendlich lange Böschung', 'Infinite slope'], slopeWedge: ['Starrkörper', 'Rigid body'], slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle by Bishop'], slopeProof: ['Nachweis', 'Check'] };
+    const titles = { slopeGeo: ['Böschung und Boden', 'Slope and soil'], slopeInf: ['Unendlich lange Böschung', 'Infinite slope'], slopeWedge: ['Starrkörper', 'Rigid body'], slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle (Bishop)'], slopeProof: ['Nachweis', 'Check'] };
     const de = SLOPE_PARTS.every((k) => partTitle(k) === titles[k][0]);
     setLanguage('en', { store: false });
     const en = SLOPE_PARTS.every((k) => partTitle(k) === titles[k][1]);
@@ -631,7 +633,7 @@ function designChecks(name, model, sl) {
     const dt = texLines(sec).map((l) => l.tex);
     checks.push(check(dt.includes('\\gamma_\\varphi = 1.2,\\qquad \\gamma_c = 1.5') && dt.includes('\\tan\\varphi_d = \\dfrac{\\tan\\varphi}{\\gamma_\\varphi},\\qquad c_d = \\dfrac{c}{\\gamma_c}'),
       `${name}: γ_φ = 1.2, γ_c = 1.5 und die Regeln tan φ_d = tan φ / γ_φ, c_d = c / γ_c`));
-    checks.push(check(dt.includes('\\gamma_Q = 1.3') && sec.includes('SIA 260'), `${name}: γ_Q = 1.3 als eigene Zeile (SIA 260, Typ 2)`));
+    checks.push(check(dt.includes('\\gamma_Q = 1.3') && sec.includes('SIA 260, Grenzzustand Typ 3'), `${name}: γ_Q = 1.3 als eigene Zeile (SIA 260, Grenzzustand Typ 3)`));
     // je Schicht φ_d und c_d mit eingesetzten Zahlen, gezeigter Wert passt zum genauen
     const multi = D.layers.length > 1;
     let layersOk = D.layers.length === sl.geometry.layers.length;
@@ -680,9 +682,11 @@ function designChecks(name, model, sl) {
     const last = secs[secs.length - 1] || '';
     const lt = texLines(last).map((l) => l.tex);
     const ok = sl.verdict.ok;
-    // massgebend: der Kreis bzw. mit dem Umschalter die freie Fläche nach Spencer, wenn sie das kleinere F hat
-    const gov = sl.governs === 'free' ? 'Spencer' : 'Kreis';
-    const proof = lt.find((t) => t.startsWith(`F_{d} = F_{\\text{${gov}},d} = `));
+    // massgebend: der Kreis bzw. mit dem Umschalter die freie Fläche nach Spencer, wenn sie das kleinere F hat; seit dem
+    // Entscheid vom 21.12.2026 (Frage 9) F∞,d einer Schicht ohne Kohäsion, wenn er noch kleiner ist (hier c = 0: vorher Kreis)
+    const gov = sl.governs === 'free' ? 'Spencer' : sl.governs === 'infinite' ? '∞' : 'Kreis';
+    const govTex = sl.governs === 'infinite' ? '\\infty' : `\\text{${gov}}`;
+    const proof = lt.find((t) => t.startsWith(`F_{d} = F_{${govTex},d} = `));
     checks.push(check(proof && proof.includes(ok ? '\\ge' : '<') && proof.includes('1.00') && !proof.includes('erf') && verdictOf(last) === (ok ? 'ok' : 'bad')
       && last.includes(ok ? 'Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt' : 'F<sub>d</sub> &lt; 1.00') && !last.includes('rechnerisch nicht standsicher'),
     `${name}: Nachweis F_d = F_${gov},d ${ok ? '≥' : '<'} 1.00 (${ok ? '✓' : '✗'})`));
@@ -729,6 +733,29 @@ function sameOutputs(model, slA, slB, modelB = model, full = true) {
   return diff;
 }
 
+// Hangwasser mit Flurabstand, eine Schicht: F_w mit Begründung; d = 0 bei mehreren Schichten: m = 1 (Prüfrunde 26-12, A34R)
+function seepageTextChecks(core) {
+  const checks = [];
+  const keep = lang();
+  setLanguage('de', { store: false });
+  try {
+    const base = exampleModel('boeschung-hangwasser');
+    const one = sanitizeModel({ ...clone(base), gws: 2, layers: [{ ...clone(base.layers[0]), c: 0 }] });
+    const s1 = core.computeSlope(one);
+    const h1 = slopeSolution(one, s1, { mode: 'explain', decimals: 2 }).html;
+    checks.push(check(s1.infinite && s1.infinite.governing.case === 'wet' && /aber nur eine Schicht: Es zählt F(?:_w|<sub>w<\/sub>)/.test(h1) && !/Das Wasser erreicht die Böschung: massgebend/.test(h1), 'Hangwasser mit Flurabstand, eine Schicht: Satz, warum F_w zählt'));
+    const two = sanitizeModel({ ...clone(base), gws: 0 });
+    const h2 = slopeSolution(two, core.computeSlope(two), { mode: 'explain', decimals: 2 }).html;
+    checks.push(check(/Bei Hangwasser bis OK Gelände \(d = 0\) ist m = 1/.test(h2) && !/der Fall mit Flurabstand \(Anteil m\)/.test(h2), 'Hangwasser bis OK Gelände, zwei Schichten: Regelsatz mit m = 1'));
+    const deep = sanitizeModel({ ...clone(base), gws: 1 });
+    const h3 = slopeSolution(deep, core.computeSlope(deep), { mode: 'explain', decimals: 2 }).html;
+    checks.push(check(/der Fall mit Flurabstand \(Anteil m\)/.test(h3) && !/ist m = 1/.test(h3), 'Hangwasser mit Flurabstand, zwei Schichten: Regelsatz mit Anteil m'));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
 function charSameChecks(core, examples) {
   const checks = [];
   for (const ex of examples) {
@@ -763,7 +790,7 @@ function charSameChecks(core, examples) {
 // Prüfung und Erklärt, F_eigen mit Σ/Σ, Vergleich mit F_min bzw. F_d (<, ≈, >) und der passende Satz, „Wozu …?“ nur in
 // Erklärt; ein ungültiger Kreis zeigt nur die Eingabe und den Grund. Alle übrigen Schritte bleiben Zeichen für Zeichen
 // wie ohne eigenen Kreis (bis auf die Nummer des Nachweises).
-const OWN_TITLE = /<h3><span class="sol-num">\d+<\/span>(?:Eigener Gleitkreis \(Kontrolle\)|Own slip circle \(check\))<\/h3>/;
+const OWN_TITLE = /<h3><span class="sol-num">\d+<\/span>(?:Eigener Gleitkreis \(Kontrolle\)|User-defined slip circle \(check\))<\/h3>/;
 const ownSections = (html) => sectionsOf(html).filter((s) => OWN_TITLE.test(s));
 const noNums = (html) => html.replace(/<span class="sol-num">\d+<\/span>/g, '');
 const signed = (text) => Number(String(text).replace('−', '-'));
@@ -771,7 +798,9 @@ const exampleModel = (id, sia = false) => {
   const ex = EXAMPLES.find((e) => e.id === id);
   return sia ? siaModel(ex.model) : sanitizeModel(clone(ex.model));
 };
-const softTop = (method = 'char') => bermModel({ H: 6 }, [bermLayer(0, 0.7, 18, 21, 0), bermLayer(1, 10, 20, 37, 12)], { angle: 34, method });
+// Deckschicht ohne Kohäsion: Seit dem Entscheid vom 21.12.2026 (Frage 9) ist F∞ der Deckschicht massgebend; mit c = 0.2
+// (softTop(m, 0.2)) zählt F∞ nicht und der schmale eigene Kreis bleibt ungünstiger als der gesuchte
+const softTop = (method = 'char', c = 0) => bermModel({ H: 6 }, [bermLayer(0, 0.7, 18, 21, c), bermLayer(1, 10, 20, 37, 12)], { angle: 34, method });
 const looseSand = () => bermModel({ H: 6 }, [bermLayer(0, 10, 18, 32, 0)], { angle: 33.69 });
 // own: Kreis { x, y, R } oder 'prefill' (Vorbelegung der Oberfläche: gesuchter Kreis auf 0.01 m gerundet)
 // expect: rel '<' | '>' | '≈' (fehlt: '≈' oder '>'), narrow/deep/outside, entry/exit (Lage, deutsch), reason (ungültig)
@@ -781,14 +810,17 @@ const OWN_SOL_CASES = [
   { name: 'Eigener Kreis: boeschung-gws-auflast, Kreis mit Austritt in der Böschung (−2 | 10 | 12.5)', model: () => exampleModel('boeschung-gws-auflast'), own: { x: -2, y: 10, R: 12.5 }, expect: { rel: '>', entry: 'auf der Krone', exit: 'auf der Böschung' } },
   { name: 'Eigener Kreis: boeschung-gws-auflast, Vorbelegung', model: () => exampleModel('boeschung-gws-auflast'), own: 'prefill', expect: { rel: '≈' } },
   { name: 'Eigener Kreis: boeschung-hangwasser, tiefer Kreis (−4.5 | 7.5 | 9)', model: () => exampleModel('boeschung-hangwasser'), own: { x: -4.5, y: 7.5, R: 9 }, expect: { rel: '>' } },
-  { name: 'Eigener Kreis: boeschung-berme, Vorbelegung (Austritt knapp über der Berme)', model: () => exampleModel('boeschung-berme'), own: 'prefill', expect: { rel: '>', exit: 'auf der Böschung' } },
+  { name: 'Eigener Kreis: boeschung-berme, Vorbelegung (Austritt knapp über der Berme)', model: () => exampleModel('boeschung-berme'), own: 'prefill', expect: { exit: 'auf der Böschung' } },
   { name: 'Eigener Kreis: boeschung-berme, Austritt auf der Berme (−4.2 | 9.5 | 6.6)', model: () => exampleModel('boeschung-berme'), own: { x: -4.2, y: 9.5, R: 6.6 }, expect: { rel: '>', entry: 'auf der Krone', exit: 'auf der Berme 1' } },
   { name: 'Eigener Kreis: boeschung-berme, tiefer Kreis über die Berme (−3 | 9 | 11)', model: () => exampleModel('boeschung-berme'), own: { x: -3, y: 9, R: 11 }, expect: { rel: '>', exit: 'vor dem Fuss' } },
   { name: 'Eigener Kreis: boeschung-gws-auflast (SIA 267), (−2 | 10 | 12.5)', model: () => exampleModel('boeschung-gws-auflast', true), own: { x: -2, y: 10, R: 12.5 }, expect: { rel: '>' } },
   { name: 'Eigener Kreis: boeschung-hangwasser (SIA 267), Vorbelegung', model: () => exampleModel('boeschung-hangwasser', true), own: 'prefill', expect: { rel: '≈' } },
-  { name: 'Eigener Kreis: weiche Deckschicht, schmaler Kreis (−0.16 | 7.24 | 1.84) ungünstiger', model: () => softTop(), own: { x: -0.16, y: 7.24, R: 1.84 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
-  { name: 'Eigener Kreis: weiche Deckschicht (SIA 267), schmaler Kreis ungünstiger', model: () => softTop('sia267'), own: { x: -0.16, y: 7.24, R: 1.84 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
-  { name: 'Eigener Kreis: Sand, ferner Mittelpunkt (−59.97 | 86.21 | 100.15) ungünstiger', model: () => looseSand(), own: { x: -59.97, y: 86.21, R: 100.15 }, expect: { rel: '<', narrow: false, deep: true, outside: true } },
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2), schmaler Kreis (−1.46 | 10.38 | 5.05) ungünstiger', model: () => softTop('char', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0.2, SIA 267), schmaler Kreis ungünstiger', model: () => softTop('sia267', 0.2), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '<', narrow: true, deep: false, outside: false } },
+  // Frage 9 (21.12.2026): F∞ der Schicht ohne Kohäsion ist massgebend, der eigene Kreis liegt darüber (vorher je „<“)
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0), F∞ massgebend, schmaler Kreis darüber', model: () => softTop(), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: weiche Deckschicht (c = 0, SIA 267), F∞,d massgebend', model: () => softTop('sia267'), own: { x: -1.46, y: 10.38, R: 5.05 }, expect: { rel: '>', narrow: true, deep: false, outside: false } },
+  { name: 'Eigener Kreis: Sand, ferner Mittelpunkt (−59.97 | 86.21 | 100.15), F∞ massgebend', model: () => looseSand(), own: { x: -59.97, y: 86.21, R: 100.15 }, expect: { rel: '>', narrow: false, deep: true, outside: true } },
   { name: 'Eigener Kreis: boeschung-gws-auflast, ungültig (−4.5 | 7.5 | 9) – schneidet das Gelände nicht zweimal', model: () => exampleModel('boeschung-gws-auflast'), own: { x: -4.5, y: 7.5, R: 9 }, expect: { reason: 'cuts' } },
   { name: 'Eigener Kreis: Kreis auf der Krone (12 | 7 | 6) – treibt nicht zum Fuss', model: () => bermModel({ H: 6 }, [bermLayer(0, 10, 19, 28, 6)], { angle: 40 }), own: { x: 12, y: 7, R: 6 }, expect: { reason: 'drive' } },
 ];
@@ -805,7 +837,10 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
   const oc = sl.ownCircle;
   const valid = Boolean(oc && oc.valid);
   const design = Boolean(sl.design);
-  const Fmin = sl.circle.F;
+  // verglichen wird mit dem massgebenden F: Kreis oder F∞ einer Schicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9)
+  const infGov = sl.governs === 'infinite';
+  const infNr = infGov ? sl.infinite.governing.nr : null;
+  const Fmin = infGov ? sl.F : sl.circle.F;
   const cmp = oc && oc.compare;
   const rel = !valid ? null : cmp && cmp.lower ? '<' : Math.abs(oc.F - Fmin) <= 1e-4 ? '≈' : '>';
   // Rechnung: der eigene Kreis ändert nichts am Rest (SL ohne ownCircle und ohne seine Meldungen gleich wie base)
@@ -837,8 +872,8 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
           const found = ownSections(html);
           const sec = found[0] || '';
           const at = secs.indexOf(sec);
-          checks.push(check(found.length === 1 && at === secs.length - 2 && out.steps === ref.steps + 1 && sec.includes(de ? 'Eigener Gleitkreis (Kontrolle)' : 'Own slip circle (check)'),
-            `${tag}: ein Schritt „${de ? 'Eigener Gleitkreis (Kontrolle)' : 'Own slip circle (check)'}“ direkt vor dem Nachweis (${at + 1} von ${secs.length})`));
+          checks.push(check(found.length === 1 && at === secs.length - 2 && out.steps === ref.steps + 1 && sec.includes(de ? 'Eigener Gleitkreis (Kontrolle)' : 'User-defined slip circle (check)'),
+            `${tag}: ein Schritt „${de ? 'Eigener Gleitkreis (Kontrolle)' : 'User-defined slip circle (check)'}“ direkt vor dem Nachweis (${at + 1} von ${secs.length})`));
           // alle übrigen Schritte Zeichen für Zeichen wie ohne eigenen Kreis
           checks.push(check(sec && noNums(html.replace(sec, '')) === noNums(ref.html), `${tag}: ohne diesen Schritt dasselbe HTML wie ohne eigenen Kreis`));
           const bad = sec.match(/NaN|undefined|\bnull\b|\[object|Infinity/);
@@ -850,7 +885,7 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
           const inp = oc.input || {};
           checks.push(check(mm && shownNear(mm[1], inp.x) && shownNear(mm[2], inp.y) && shownNear(mm[3], inp.R),
             `${tag}: M_${e} (${mm ? `${mm[1]} | ${mm[2]}` : '?'}), R_${e} = ${mm ? mm[3] : '?'} wie eingegeben (${inp.x} | ${inp.y}), ${inp.R}`));
-          const why = sec.includes(de ? 'Wozu einen eigenen Kreis prüfen?' : 'Why check an own circle?');
+          const why = sec.includes(de ? 'Wozu einen eigenen Kreis prüfen?' : 'Why check your own circle?');
           if (!valid) {
             const text = OWN_REASON_TEXT[expect.reason] || ['', ''];
             checks.push(check(sec.includes(de ? 'Er wird nicht gerechnet; Suche und Nachweis gelten unverändert.' : 'It is not computed; the search and the check remain unchanged.') && sec.includes(text[de ? 0 : 1]),
@@ -869,7 +904,7 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
           // b_min gilt nicht; schmaler als b_min eigens gesagt
           const narrow = oc.width < oc.minWidth - 1e-9;
           const bText = de ? (narrow ? 'Der Gleitkörper ist schmaler als b<sub>min</sub>' : 'Für den eigenen Kreis gilt b<sub>min</sub>')
-            : (narrow ? 'The sliding body is narrower than b<sub>min</sub>' : 'For the own circle b<sub>min</sub>');
+            : (narrow ? 'The sliding body is narrower than b<sub>min</sub>' : 'For your own circle b<sub>min</sub>');
           checks.push(check(sec.includes(bText) && sec.includes(de ? 'Die Mindestbreite begrenzt nur die Suche.' : 'the minimum width only limits the search.'),
             `${tag}: Satz zu b_min (${narrow ? 'schmaler' : 'nicht schmaler'} als b_min = ${fixed(oc.minWidth, 2)} m)`));
           // Lamellen: Anzahl im Satz und in der Tabelle, Übersicht zugeklappt
@@ -904,13 +939,17 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
               [cmp.deep, de ? 'reicht unter die Suchtiefe' : 'reaches below the search depth'],
               [cmp.outside, de ? 'ausserhalb des Suchbereichs' : 'outside the search range'],
             ];
-            const textOk = sec.includes(de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.')
+            const stays = infGov ? (de ? 'Das Urteil bleibt bei der unendlich langen Böschung.' : 'The verdict stays with the infinite slope.')
+              : (de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.');
+            const textOk = sec.includes(stays)
               && sec.includes(de ? 'solche Kreise lässt die Suche aus.' : 'the search leaves such circles out.')
-              && reasons.every(([on, text]) => on === sec.split(de ? 'Eigener Gleitkreis:' : 'Own slip circle:').slice(1).join('').includes(text));
+              && reasons.every(([on, text]) => on === sec.split(de ? 'Eigener Gleitkreis:' : 'Your own slip circle:').slice(1).join('').includes(text));
             checks.push(check(textOk, `${tag}: Satz „ungünstiger als der gesuchte Kreis“ mit den Gründen, Urteil beim gesuchten Kreis`));
           } else {
-            checks.push(check(sec.includes(de ? 'Der gesuchte Kreis bleibt massgebend; das Urteil gilt für ihn.' : 'The searched circle remains governing; the verdict applies to it.')
-              && !sec.includes(de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.'), `${tag}: „Der gesuchte Kreis bleibt massgebend“`));
+            const remains = infGov ? (de ? `Die unendlich lange Böschung (Schicht ${infNr}) bleibt massgebend; das Urteil gilt für sie.` : `The infinite slope (layer ${infNr}) remains governing; the verdict applies to it.`)
+              : (de ? 'Der gesuchte Kreis bleibt massgebend; das Urteil gilt für ihn.' : 'The searched circle remains governing; the verdict applies to it.');
+            checks.push(check(sec.includes(remains)
+              && !sec.includes(de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.'), `${tag}: „${remains.split(';')[0]}“`));
           }
           checks.push(check(why === (mode === 'explain') && verdictOf(sec) === '', `${tag}: „Wozu …?“ nur in Erklärt, kein Urteil im Schritt`));
           if (design) {
@@ -947,8 +986,8 @@ function ownAbsentChecks(core, models) {
     try {
       for (const lng of LANGS) {
         setLanguage(lng, { store: false });
-        for (const [mode, decimals] of CHAR_STAGES) if (/Eigener Gleitkreis|Own slip circle|data-own-slice|text\{eigen\}|text\{own\}/.test(slopeSolution(model, slNull, { mode, decimals }).html)) quiet = false;
-        if (/Eigener Gleitkreis|Own slip circle/.test(slopeHtml(slNull, { decimals: 2 }))) quiet = false;
+        for (const [mode, decimals] of CHAR_STAGES) if (/Eigener Gleitkreis|Your own slip circle|data-own-slice|text\{eigen\}|text\{own\}/.test(slopeSolution(model, slNull, { mode, decimals }).html)) quiet = false;
+        if (/Eigener Gleitkreis|Your own slip circle/.test(slopeHtml(slNull, { decimals: 2 }))) quiet = false;
       }
     } finally {
       setLanguage(keep, { store: false });
@@ -970,17 +1009,17 @@ const titleOf = (sec) => (sec.match(/<h3><span class="sol-num">\d+<\/span>([^<]*
 const freeModel = (model, extra = {}) => sanitizeModel({ ...clone(model), slope: { ...clone(model.slope), freeSurface: true, ...extra } });
 const FREE_TITLES = {
   de: ['Ungünstigste freie Gleitfläche', 'Lamellen nach Spencer', 'Kräfte- und Momentengleichgewicht'],
-  en: ['Least favourable free slip surface', 'Slices by Spencer', 'Equilibrium of forces and moments'],
+  en: ['Least favourable free slip surface', 'Slices (Spencer)', 'Equilibrium of forces and moments'],
 };
 // Schritte, die mit der freien Fläche anders sein dürfen: Iteration des Kreises (Stellen) und eigener Kreis (Vergleich)
-const FREE_OPEN = ['Iteration und Sicherheit', 'Iteration and factor of safety', 'Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)'];
+const FREE_OPEN = ['Iteration und Sicherheit', 'Iteration and factor of safety', 'Eigener Gleitkreis (Kontrolle)', 'User-defined slip circle (check)'];
 const minus = (text) => String(text).replace(/^-/, '−');
 // Ton mit φ = 0 (nur Kohäsion), frei gewählt: β = 30° gibt eine massgebende freie Fläche mit Hinweis slFreeCohesive.
-// Ohne zulässige Fläche (sl.free = null, slFreeNone): sehr steile Böschung β = 80°, φ 10°, c 40 (bis zur Prüfrunde
-// 10.12.2026 Ton β = 60° – mit den Startflächen nach Rankine und der ebenen Gleitfuge hat er jetzt eine Fläche)
+// Ohne zulässige Fläche (sl.free = null, slFreeNone): fast lotrechter Schlamm (β = 85°, φ = 0, c 0.5). Bei β 80°, φ 5°,
+// c 60 (bis 20.12.2026) und Ton β = 60° (bis 10.12.2026) findet die Suche jetzt eine
 const clayModel = (angle) => bermModel({ H: 5 }, [bermLayer(0, 10, 18, 0, 26)], { angle, freeSurface: true });
-const noFreeModel = () => bermModel({ H: 6 }, [bermLayer(0, 50, 19, 10, 40)], { angle: 80, freeSurface: true });
-// expect: governs ('free' | 'circle'), cohesive (Hinweis slFreeCohesive), own (eigener Kreis dabei)
+const noFreeModel = () => bermModel({ H: 3 }, [bermLayer(0, 50, 19, 0, 0.5)], { angle: 85, freeSurface: true });
+// expect: governs ('free' | 'circle' | 'infinite'), cohesive (Hinweis slFreeCohesive), own (eigener Kreis dabei)
 const FREE_SOL_CASES = [
   { name: 'Spencer: boeschung-lehm', model: () => freeModel(exampleModel('boeschung-lehm')), expect: { cohesive: false } },
   { name: 'Spencer: boeschung-gws-auflast', model: () => freeModel(exampleModel('boeschung-gws-auflast')), expect: { cohesive: false } },
@@ -994,14 +1033,23 @@ const FREE_SOL_CASES = [
     model: () => bermModel({ H: 6 }, [bermLayer(0, 6.5, 19, 31, 6), bermLayer(1, 0.5, 18.5, 13, 2), bermLayer(2, 10, 20.5, 34, 15)], { angle: 30, freeSurface: true }),
     expect: { governs: 'free', cohesive: false },
   },
-  { name: 'Spencer: Sand ohne Kohäsion (nur Reibung)', model: () => freeModel(looseSand()), expect: { governs: 'circle', cohesive: false } },
+  // Frage 9 (21.12.2026): F∞ des Sands ist massgebend (vorher der Kreis); der Sand mit GWS behält den Kreis als massgebend
+  { name: 'Spencer: Sand ohne Kohäsion (nur Reibung)', model: () => freeModel(looseSand()), expect: { governs: 'infinite', cohesive: false } },
+  { name: 'Spencer: Sand mit GWS 4 m unter der Krone (H 6, φ 33°, γ 19, β 25°), Kreis unter F∞', model: () => bermModel({ H: 6, gws: 4 }, [bermLayer(0, 10, 19, 33, 0)], { angle: 25, freeSurface: true }), expect: { governs: 'circle', cohesive: false } },
+  { name: 'Spencer mit eigenem Kreis: Sand, F∞ massgebend', model: () => freeModel(looseSand(), { ownCircle: { x: -59.97, y: 86.21, R: 100.15 } }), expect: { governs: 'infinite', own: true } },
   { name: 'Spencer: Ton mit φ = 0 (H 5, c 26, γ 18, β 30°)', model: () => clayModel(30), expect: { governs: 'free', cohesive: true } },
   { name: 'Spencer mit eigenem Kreis: boeschung-lehm (−3 | 9 | 11)', model: () => freeModel(exampleModel('boeschung-lehm'), { ownCircle: { x: -3, y: 9, R: 11 } }), expect: { own: true } },
-  // Zugriss (frei gewählt, GWS 1.5 m unter der Krone): trocken bis z_0 (Kreis massgebend) bzw. mit Wasser im Riss (frei massgebend)
+  // Zugriss (frei gewählt, GWS 1.5 m unter der Krone): trocken und mit Wasser im Riss. Beim ersten gibt es ohne Riss keine
+  // brauchbare Lösung: Bis zum 20.12.2026 fiel die Fläche weg
+  {
+    name: 'Spencer mit Zugriss, trocken, ohne Riss unlösbar, Kreis massgebend (H 6, c 40, φ 10°, γ 19, β 80°)',
+    model: () => bermModel({ H: 6 }, [bermLayer(0, 50, 19, 10, 40)], { angle: 80, freeSurface: true }),
+    expect: { crack: true, water: false },
+  },
   {
     name: 'Spencer mit Zugriss, trocken (H 5, c 6, φ 20°, γ 18, β 60°, GWS 1.5)',
     model: () => bermModel({ H: 5, gws: 1.5 }, [bermLayer(0, 10, 18, 20, 6)], { angle: 60, freeSurface: true }),
-    expect: { governs: 'circle', crack: true, water: false },
+    expect: { governs: 'free', crack: true, water: false },
   },
   {
     name: 'Spencer mit Zugriss und Wasser im Riss (H 5, c 15, φ 25°, γ 18, β 50°, GWS 1.5)',
@@ -1022,18 +1070,31 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
   const j = sl.free;
   const design = Boolean(sl.design);
   const governs = sl.governs === 'free';
+  // F∞ einer Schicht ohne Kohäsion zählt im Urteil (Entscheid vom 21.12.2026, Frage 9) und kann massgebend sein
+  const infGov = sl.governs === 'infinite';
+  const ig = sl.infinite && sl.infinite.governing;
+  const Finf = ig && ig.counts ? ig.F : Infinity;
   const idx = design ? ',d' : '';
   const cohesive = (sl.warnings || []).some((w) => w.code === 'slFreeCohesive');
-  // Rechnung: Kreis, Starrkörper und Überschlag wie ohne Umschalter; F = min(F_Kreis, F_Spencer)
+  // Rechnung: Kreis, Starrkörper und Überschlag wie ohne Umschalter; F = min(F_Kreis, F_Spencer, F∞ ohne Kohäsion)
   const sameRest = JSON.stringify(sl.circle) === JSON.stringify(base.circle) && JSON.stringify(sl.wedge) === JSON.stringify(base.wedge)
     && JSON.stringify(sl.infinite) === JSON.stringify(base.infinite);
-  checks.push(check(j && j.method === 'spencer' && sameRest && nearly(sl.F, Math.min(sl.circle.F, j.F), 1e-12) && governs === (j.F < sl.circle.F)
+  checks.push(check(j && j.method === 'spencer' && sameRest && nearly(sl.F, Math.min(sl.circle.F, j.F, Finf), 1e-12) && governs === (j.F < sl.circle.F && !infGov)
+    && infGov === (Finf < Math.min(sl.circle.F, j.F))
     && (!expect.governs || sl.governs === expect.governs) && (expect.cohesive === undefined || cohesive === expect.cohesive) && (!cohesive || governs),
   `${name}: F_Spencer = ${j ? fixed(j.F, 4) : '?'} (θ = ${j ? fixed(j.theta, 2) : '?'}°), F_Kreis = ${fixed(sl.circle.F, 4)}, massgebend ${sl.governs}${cohesive ? ', Hinweis φ = 0' : ''}`));
   if (!j) return checks;
   const ck = j.crack || null;
   const wet = ck && ck.Pw > 0 ? ck : null;
   if (expect.crack !== undefined) {
+    // Die Regel steht im Lösungsweg und auf der Karte: Ort mit dem kleinsten F, höchstens so tief wie die Zugzone
+    for (const code of ck ? ['de', 'en'] : []) {
+      setLanguage(code);
+      const [step, card] = [slopeSolution(model, sl, { mode: 'exam', decimals: 2 }).html, slopeHtml(sl, {})];
+      const want = code === 'de' ? ['kann oben lotrecht aufreissen', 'wo F am kleinsten wird, höchstens so tief wie die Zugzone'] : ['may crack vertically near the top', 'where F becomes smallest, at most as deep as the'];
+      checks.push(check([step, card].every((html) => want.every((t) => html.replace(/&nbsp;|\u00a0/g, ' ').includes(t))), `${name} [${code}]: Regel des Zugrisses im Lösungsweg und auf der Karte`));
+    }
+    setLanguage(keep);
     checks.push(check(Boolean(ck) === expect.crack && (expect.water === undefined || Boolean(wet) === expect.water)
       && (!ck || (nearly(j.entry.x, ck.x, 1e-12) && nearly(j.entry.y, ck.yTop, 1e-12) && nearly(j.nodes[j.nodes.length - 1].y, ck.yBottom, 1e-9))),
     `${name}: ${ck ? `Zugriss ${fixed(ck.depth, 3)} m bei x = ${fixed(ck.x, 3)}${wet ? `, Wasser h_w = ${fixed(ck.water, 3)} m, P_w = ${fixed(ck.Pw, 3)} kN/m` : ', trocken'}` : 'kein Zugriss'} (erwartet ${expect.crack ? 'Riss' : 'kein Riss'})`));
@@ -1042,8 +1103,8 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
   const zs = j.interslice || [];
   checks.push(check(Math.abs(j.residuals.force) < 1e-3 && Math.abs(j.residuals.moment) < 1e-2 && zs.length === j.slices.length + 1
     && zs[0].Z === 0 && Math.abs(zs[zs.length - 1].Z) < 1e-3 && nearly(zs[0].x, j.exit.x, 1e-6) && nearly(zs[zs.length - 1].x, j.entry.x, 1e-6)
-    && j.iterations.length >= 2 && j.iterations[0].theta === 0 && nearly(j.iterations[j.iterations.length - 1].theta, j.theta, 1e-9),
-  `${name}: ΣQ = ${j.residuals.force.toExponential(1)}, ΣM = ${j.residuals.moment.toExponential(1)}, ${zs.length} Zwischenkräfte (Z = 0 an beiden Enden), ${j.iterations.length} Iterationszeilen ab θ = 0`));
+    && j.iterations.length >= 2 && Number.isFinite(j.iterations[0].theta) && nearly(j.iterations[j.iterations.length - 1].theta, j.theta, 1e-9),
+  `${name}: ΣQ = ${j.residuals.force.toExponential(1)}, ΣM = ${j.residuals.moment.toExponential(1)}, ${zs.length} Zwischenkräfte (Z = 0 an beiden Enden), ${j.iterations.length} Iterationszeilen ab θ = ${fixed(j.iterations[0].theta, 3)}`));
   try {
     for (const lng of LANGS) {
       setLanguage(lng, { store: false });
@@ -1059,7 +1120,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           const html = out.html;
           const iF = html.indexOf(FREE_PART);
           const iP = html.indexOf(PROOF_PART);
-          const head = de ? 'Freie Gleitfläche nach Spencer' : 'Free slip surface by Spencer';
+          const head = de ? 'Freie Gleitfläche nach Spencer' : 'Free slip surface (Spencer)';
           const secs = iF >= 0 && iP > iF ? sectionsOf(html.slice(iF, iP)) : [];
           checks.push(check(html.split(FREE_PART).length === 2 && html.includes(`${FREE_PART}>${head}</h3>`) && secs.length === 3 && secs.every((s, k) => titleOf(s) === titles[k])
             && out.steps === ref.steps + 3, `${tag}: Abschnitt „${head}“ mit drei Schritten vor dem Nachweis (${secs.map(titleOf).join(' · ')}), ${out.steps} = ${ref.steps} + 3 Schritte`));
@@ -1086,8 +1147,9 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(bmm && tmm && ttm && shownNear(bmm[1], sl.geometry.minWidth) && nearly(j.minThickness, sl.geometry.minWidth / 5, 1e-12)
             && shownNear(tmm[1], j.minThickness) && shownNear(ttm[1], j.thickness) && j.thickness >= j.minThickness - 1e-9
             && s1.includes(de ? 'Ein dünnerer Streifen an der Oberfläche ist kein Gleitkörper' : 'A thinner strip at the surface is no sliding body')
-            && s1.includes(de ? 'kein Abschnitt steiler als 85° ist' : 'no segment is steeper than 85°'),
-          `${tag}: Regeln b_min = ${bmm ? bmm[1] : '?'} m, t_min = b_min / 5 = ${tmm ? tmm[1] : '?'} m, Dicke t = ${ttm ? ttm[1] : '?'} m ≥ t_min, 85°`));
+            && s1.includes(de ? 'kein Abschnitt steiler als 85° ist' : 'no segment is steeper than 85°')
+            && s1.includes(de ? `mindestens ${FREE_SURFACE.strip * 100}\u00a0% des waagrechten Abstands zum näheren Ende` : `at least ${FREE_SURFACE.strip * 100}\u00a0% of the horizontal distance to the nearer end`),
+          `${tag}: Regeln b_min = ${bmm ? bmm[1] : '?'} m, t_min = b_min / 5 = ${tmm ? tmm[1] : '?'} m, Dicke t = ${ttm ? ttm[1] : '?'} m ≥ t_min, 85°, kein Streifen (2 %)`));
           // Grenzwinkel nach Rankine: je Schicht der Fläche 45° + φ/2 und −(45° − φ/2), passend zu φ (mit SIA 267 φ_d)
           const rk = [...s1.matchAll(/([\d.]+)° → ([\d.]+)° \/ −([\d.]+)°/g)];
           const used = new Set(j.slices.map((s) => s.nr));
@@ -1120,10 +1182,14 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           const t1 = texLines(s1).map((l) => l.tex);
           const crm = s1.match(de ? /Zugriss: [^<]*?bei x = (−?[\d.]+) m, z<sub>c<\/sub> = ([\d.]+) m tief/ : /Tension crack: [^<]*?at x = (−?[\d.]+) m, z<sub>c<\/sub> = ([\d.]+) m deep/);
           const pwm = t1.map((x) => x.match(/^P_w = \\tfrac\{1\}\{2\} \\cdot \\gamma_w \\cdot h_w\^2 = .* (=|\\approx) ([\d.]+)\\,\\text\{kN\/m\}$/)).find(Boolean);
-          const z0Line = t1.some((x) => x.includes('z_c \\le z_0 = \\dfrac{2 \\cdot'));
+          // eine Formel ohne Text darin: Mit Text ist sie am Handy bei grosser Schrift breiter als ihr Kasten, und ab drei
+          // Formeln zeigt der zugeklappte Schritt nur die letzte. z_0 nur in einer Schicht und ohne Wasser im Riss
+          const rankine = t1.filter((x) => x.startsWith("\\sigma'_v \\cdot K_a - 2 \\cdot") && x.includes('\\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ') && !x.includes('\\text'));
+          const lone = Boolean(ck) && sl.geometry.layers.some((l) => ck.yTop <= l.yTop + 1e-6 && (l.yBottom === null || ck.yBottom >= l.yBottom - 1e-6));
+          const z0Line = rankine.length === 1 && rankine[0].includes(',\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot') === (lone && !wet) && !t1.some((x) => x !== rankine[0] && x.includes('z_0'));
           checks.push(check(ck ? crm && shownNear(signed(crm[1]), ck.x) && shownNear(crm[2], ck.depth) && z0Line && (wet ? pwm && shownNear(pwm[2], wet.Pw) : !pwm)
-            : !crm && !z0Line && !pwm && !s1.includes(de ? 'Zugriss' : 'Tension crack'),
-          `${tag}: ${ck ? `Zugriss bei x = ${crm ? crm[1] : '?'} m, z_c = ${crm ? crm[2] : '?'} m, Grenze z_0${wet ? `, P_w = ${pwm ? pwm[2] : '?'} kN/m` : ''}` : 'kein Zugriss im Text'}`));
+            : !crm && !rankine.length && !pwm && !s1.includes(de ? 'Zugriss' : 'Tension crack'),
+          `${tag}: ${ck ? `Zugriss bei x = ${crm ? crm[1] : '?'} m, z_c = ${crm ? crm[2] : '?'} m, Grenze nach Rankine${lone && !wet ? ' mit z_0' : ''}${wet ? `, P_w = ${pwm ? pwm[2] : '?'} kN/m` : ''}` : 'kein Zugriss im Text'}`));
 
           // Schritt 2: Formel, Lamellentabelle bei der Lösung F und θ, Beispiel-Lamelle
           const t2 = texLines(s2).map((l) => l.tex);
@@ -1149,7 +1215,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             `${tag}: ${rows.length} Zeilen data-free-slice = ${j.slices.length} (α, m_θ, R, T, Q passen), ΣQ = ${sumCells[sumCells.length - 1]}, mit F und θ der Lösung, ${mode === 'overview' ? 'zugeklappt' : 'offen'}`));
           const ex = j.slices.reduce((b, s) => (!b || s.drive > b.drive ? s : b), null);
           const exHead = s2.includes(de ? `Beispiel: Lamelle ${ex.i} (grösster Antrieb T)` : `Example: slice ${ex.i} (largest driving force T)`);
-          const qm = t2.map((t) => t.match(new RegExp(`^Q_\\{${ex.i}\\} = \\\\dfrac\\{([\\d.]+) / ([\\d.]+) - (\\(?-?[\\d.]+\\)?)\\}\\{([\\d.]+)\\} (=|\\\\approx) (-?[\\d.]+)\\\\,\\\\text\\{kN/m\\}$`))).find(Boolean);
+          const qm = t2.map((t) => t.match(new RegExp(`^Q_\\{${ex.i}\\} = \\\\dfrac\\{(-?[\\d.]+) / ([\\d.]+) - (\\(?-?[\\d.]+\\)?)\\}\\{([\\d.]+)\\} (=|\\\\approx) (-?[\\d.]+)\\\\,\\\\text\\{kN/m\\}$`))).find(Boolean);
           let qOk = false;
           if (qm) {
             const calc = (Number(qm[1]) / Number(qm[2]) - Number(qm[3].replace(/[()]/g, ''))) / Number(qm[4]);
@@ -1166,7 +1232,8 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           const its = rowsOf(s3, 'data-free-iter');
           const lastIt = its[its.length - 1];
           const itOk = mode === 'overview' ? its.length === 0 && !s3.includes('gb-sol-free-iter')
-            : its.length === (j.iterations.length > 12 ? 10 : j.iterations.length) && its[0].cells[1] === '0.000'
+            : its.length === (j.iterations.length > 12 ? 10 : j.iterations.length) && its[0].cells[1] === minus(fixed(j.iterations[0].theta, 3))
+              && s3.includes(de ? 'aus der Suche: Ab θ = 0' : 'from the search: starting at θ = 0') === (j.iterations[0].theta !== 0) && !/Start (?:mit|with) θ = -/.test(s3) && s3.includes(de ? 'Bei waagrechten Zwischenkräften' : 'with horizontal interslice forces') === (j.iterations[0].theta === 0)
               && lastIt.k === j.iterations.length - 1 && lastIt.cells[1] === minus(fixed(j.theta, 3)) && shownNear(lastIt.cells[2], j.F) && shownNear(lastIt.cells[3], j.F)
               && s3.includes(de ? `${j.iterations.length - 1} Schritt` : `${j.iterations.length - 1} step`);
           checks.push(check(itOk, `${tag}: Iteration θ | F_f | F_m ${mode === 'overview' ? 'nicht gezeigt' : `mit ${its.length} Zeilen, letzte θ = ${lastIt ? lastIt.cells[1] : '?'}`}`));
@@ -1177,8 +1244,8 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(thm && thm[1] === fixed(j.theta, 2) && Fm && shownNear(Fm[1], j.F) && digitsOf(Fm[1]) >= mid && (!governs || Fm[1] === pv),
             `${tag}: θ = ${thm ? thm[1] : '?'}°, F_Spencer${idx} = ${Fm ? Fm[1] : '?'}${governs ? ` = F im Nachweis (${pv})` : ''}`));
           const p0 = s3.match(/P<sub>0<\/sub> = \(x<sub>0<\/sub> \| y<sub>0<\/sub>\) = \((−?[\d.]+) \| (−?[\d.]+)\) m/);
-          // mit Wasser im Riss: Zusatzglied P_w · (y_w − y_n) im Moment
-          const pwTerm = wet ? ' + P_w \\cdot (y_w - y_n)' : '';
+          // mit Wasser im Riss: Zusatzglied P_w · (y_Pw − y_n) im Moment
+          const pwTerm = wet ? ' + P_w \\cdot (y_{Pw} - y_n)' : '';
           const rm = t3.map((t) => {
             const pre = `\\sum Q_i = `;
             const mid = `\\,\\text{kN/m},\\qquad \\sum Q_i \\cdot a_i${pwTerm} = `;
@@ -1188,10 +1255,10 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             return /^-?[\d.]+$/.test(a) && /^-?[\d.]+$/.test(b) ? [t, a, b] : null;
           }).find(Boolean);
           const zText = s3.includes(ck ? (de ? 'Am Riss ist Z wieder 0' : 'At the crack Z is 0 again') : (de ? 'Am Eintritt ist Z wieder 0' : 'At the entry Z is 0 again'));
-          const yw = s3.includes(de ? 'auf y<sub>w</sub> = ' : 'at y<sub>w</sub> = ') === Boolean(wet);
+          const yw = s3.includes(de ? 'auf y<sub>Pw</sub> = ' : 'at y<sub>Pw</sub> = ') === Boolean(wet);
           checks.push(check(p0 && shownNear(signed(p0[1]), j.point.x) && shownNear(signed(p0[2]), j.point.y) && rm && zeroShown(rm[1]) && zeroShown(rm[2]) && zText && yw
             && t3.some((t) => t.startsWith(`\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i${pwTerm} = 0`)),
-          `${tag}: Bezugspunkt P_0 = (${p0 ? `${p0[1]} | ${p0[2]}` : '?'}), Kontrolle ΣQ = ${rm ? rm[1] : '?'}, ΣQ·a${wet ? ' + P_w·(y_w − y_n)' : ''} = ${rm ? rm[2] : '?'}, Z = 0 ${ck ? 'am Riss' : 'am Eintritt'}`));
+          `${tag}: Bezugspunkt P_0 = (${p0 ? `${p0[1]} | ${p0[2]}` : '?'}), Kontrolle ΣQ = ${rm ? rm[1] : '?'}, ΣQ·a${wet ? ' + P_w·(y_Pw − y_n)' : ''} = ${rm ? rm[2] : '?'}, Z = 0 ${ck ? 'am Riss' : 'am Eintritt'}`));
           const zr = rowsOf(s3, 'data-free-z');
           const zBoxed = /<details class="sol-details gb-sol-forces-box">[\s\S]*?<tr data-free-z=/.test(s3);
           const zOk = zr.length === zs.length && zeroShown(zr[0].cells[2]) && zeroShown(zr[zr.length - 1].cells[2])
@@ -1199,9 +1266,11 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(zOk && zBoxed === (mode === 'overview') && t3.includes('Z_k = Z_{k-1} + Q_k,\\qquad Z_0 = 0,\\qquad E_k = Z_k \\cdot \\cos\\theta,\\qquad X_k = Z_k \\cdot \\sin\\theta'),
             `${tag}: ${zr.length} Zwischenkräfte Z, E, X = ${zs.length}, Z = 0 am Austritt und am Eintritt, ${mode === 'overview' ? 'zugeklappt' : 'offen'}`));
           const cm = find(new RegExp(`^F_\\{\\\\text\\{Spencer\\}${idx}\\} = ([\\d.]+) (<|=|>) ([\\d.]+) = F_\\{\\\\text\\{(?:Kreis|circle)\\}${idx}\\}$`));
-          const relWant = governs ? '<' : j.F > sl.circle.F ? '>' : '=';
+          const relWant = governs || j.F < sl.circle.F ? '<' : j.F > sl.circle.F ? '>' : '=';
+          const govText = infGov ? (de ? 'Massgebend ist aber die unendlich lange Böschung (Nachweis).' : 'The infinite slope governs, however (check).')
+            : governs ? (de ? 'Sie ist massgebend.' : 'it governs.') : (de ? 'Er bleibt massgebend.' : 'it remains governing.');
           checks.push(check(cm && cm[2] === relWant && shownNear(cm[1], j.F) && shownNear(cm[3], sl.circle.F) && (relWant === '=' || cm[1] !== cm[3])
-            && s3.includes(governs ? (de ? 'Sie ist massgebend.' : 'it governs.') : (de ? 'Er bleibt massgebend.' : 'it remains governing.')),
+            && s3.includes(govText),
           `${tag}: Vergleich ${cm ? `${cm[1]} ${cm[2]} ${cm[3]}` : '(fehlt)'} mit dem Kreis (erwartet ${relWant})`));
           checks.push(check(s3.includes(cohesiveText(de)) === cohesive, `${tag}: Hinweis φ = 0 (slFreeCohesive) ${cohesive ? 'gezeigt' : 'nicht gezeigt'}`));
           const whyBox = s3.includes(de ? 'Bishop, Janbu, Spencer – was ist der Unterschied?' : 'Bishop, Janbu, Spencer – what is the difference?');
@@ -1210,19 +1279,22 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
 
           // Nachweis: beide Werte, die massgebende Methode benannt
           const tp = texLines(proof).map((l) => l.tex);
-          const vm = tp.map((t) => t.match(/^F_\{(?:\\min|d)\} = F_\{\\text\{([^}]*)\}(?:,d)?\} = /)).find(Boolean);
-          const method = vm ? vm[1] : null;
+          const vm = tp.map((t) => t.match(/^F_\{(?:\\min|d)\} = F_\{(?:\\text\{([^}]*)\}|(\\infty))(?:,d)?\} = /)).find(Boolean);
+          const method = vm ? vm[1] || 'infinite' : null;
           const both = tp.map((t) => t.match(new RegExp(`F_\\{\\\\text\\{(?:Kreis|circle)\\}${idx}\\} = ([\\d.]+),\\\\qquad F_\\{\\\\text\\{Spencer\\}${idx}\\} = ([\\d.]+)$`))).find(Boolean);
-          checks.push(check(both && shownNear(both[1], sl.circle.F) && shownNear(both[2], j.F) && method === (governs ? 'Spencer' : de ? 'Kreis' : 'circle')
-            && proof.includes(governs ? (de ? 'Massgebend ist die freie Gleitfläche nach Spencer.' : 'The free slip surface by Spencer governs.') : (de ? 'Massgebend ist der Gleitkreis nach Bishop.' : 'The slip circle by Bishop governs.'))
-            && proof.includes(de ? 'freier Gleitfläche nach Spencer' : 'free slip surface by Spencer') && !/Janbu/.test(proof),
+          const proofGov = infGov ? (de ? `Massgebend ist die unendlich lange Böschung in Schicht ${ig.nr} (ohne Kohäsion)` : `The infinite slope in layer ${ig.nr} (without cohesion) governs`)
+            : governs ? (de ? 'Massgebend ist die freie Gleitfläche nach Spencer.' : 'The free slip surface (Spencer) governs.') : (de ? 'Massgebend ist der Gleitkreis nach Bishop.' : 'The slip circle (Bishop) governs.');
+          checks.push(check(both && shownNear(both[1], sl.circle.F) && shownNear(both[2], j.F) && method === (infGov ? 'infinite' : governs ? 'Spencer' : de ? 'Kreis' : 'circle')
+            && proof.includes(proofGov)
+            && proof.includes(de ? 'freier Gleitfläche nach Spencer' : 'free slip surface (Spencer)') && !/Janbu/.test(proof),
           `${tag}: Nachweis mit F_Kreis = ${both ? both[1] : '?'} und F_Spencer = ${both ? both[2] : '?'}, massgebend ${method}`));
           // eigener Kreis: verglichen mit dem massgebenden F
           if (expect.own && sl.ownCircle && sl.ownCircle.valid) {
             const own = sectionsOf(html).find((s) => OWN_TITLE.test(s)) || '';
             const ot = texLines(own).map((l) => l.tex);
             const om = ot.map((t) => t.match(new RegExp(`^F_\\{\\\\text\\{(?:eigen|own)\\}${idx}\\} = ([\\d.]+) (<|\\\\approx|>) ([\\d.]+) = F_\\{${design ? 'd' : '\\\\min'}\\}$`))).find(Boolean);
-            const text = governs ? (de ? 'Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend' : 'The free slip surface by Spencer (next section) remains governing')
+            const text = infGov ? (de ? `Die unendlich lange Böschung (Schicht ${ig.nr}) bleibt massgebend` : `The infinite slope (layer ${ig.nr}) remains governing`)
+              : governs ? (de ? 'Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend' : 'The free slip surface (Spencer, next section) remains governing')
               : (de ? 'Der gesuchte Kreis bleibt massgebend' : 'The searched circle remains governing');
             checks.push(check(om && shownNear(om[3], sl.F) && sl.ownCircle.compare.governs === sl.governs && (sl.ownCircle.compare.lower || own.includes(text)),
               `${tag}: eigener Kreis vergleicht mit dem massgebenden F = ${om ? om[3] : '?'} (${sl.governs})`));
@@ -1266,9 +1338,9 @@ function freeNoneChecks(name, model, sl, hand = false) {
         const secs = iF >= 0 && iP > iF ? sectionsOf(html.slice(iF, iP)) : [];
         const text = de ? 'Es wurde keine zulässige Gleitfläche gefunden.' : 'no admissible slip surface was found.';
         const proof = sectionsOf(html.slice(iP))[0] || '';
-        checks.push(check(secs.length === 1 && titleOf(secs[0]) === (de ? 'Freie Gleitfläche nach Spencer' : 'Free slip surface by Spencer') && secs[0].includes(text)
+        checks.push(check(secs.length === 1 && titleOf(secs[0]) === (de ? 'Freie Gleitfläche nach Spencer' : 'Free slip surface (Spencer)') && secs[0].includes(text)
           && !/data-free-slice|data-free-node|data-free-iter|data-free-z/.test(html) && proof.includes(text) && !/text\{Spencer\}/.test(proof)
-          && proof.includes(de ? 'Massgebend ist der Gleitkreis nach Bishop.' : 'The slip circle by Bishop governs.'),
+          && proof.includes(de ? 'Massgebend ist der Gleitkreis nach Bishop.' : 'The slip circle (Bishop) governs.'),
         `${tag0} [${lng}, ${mode}]: keine freie Fläche – ein Hinweisschritt, im Nachweis der Kreis und kein F_Spencer`));
       }
     }
@@ -1369,6 +1441,7 @@ export async function testGroups() {
   siaGroup.push(check(below > 0 && below < siaRuns.length, `SIA 267: Fälle mit F_d ≥ 1 und mit F_d < 1 (${below} von ${siaRuns.length} nicht erfüllt)`));
   groups.push({ title: 'Lösungsweg Böschung – Bemessungswerte nach SIA 267', checks: siaGroup });
   groups.push({ title: 'Lösungsweg Böschung – Kap. 9 unverändert (ohne Umschalter)', checks: charSameChecks(core, examples) });
+  groups.push({ title: 'Lösungsweg Böschung – Sätze zum Hangwasser (A34R)', checks: seepageTextChecks(core) });
 
   // eigener Gleitkreis: Schritt im Lösungsweg und ohne eigenen Kreis unverändert
   const ownGroup = [];
@@ -1418,15 +1491,100 @@ export async function testGroups() {
       handDone = true;
     }
   }
-  // echte Rechnung ohne zulässige Fläche: β = 80°, φ 10°, c 40
+  // echte Rechnung ohne zulässige Fläche: H 3, β = 85°, φ = 0, c 0.5 (Schlamm)
   const noneModel = noFreeModel();
   const noneSl = core.computeSlope(noneModel);
   const noneReal = Boolean(noneSl && noneSl.ok && noneSl.circle && noneSl.free === null);
-  freeGroup.push(check(noneReal, `Spencer: β = 80°, φ 10°, c 40 – keine zulässige freie Fläche (sl.free = ${noneSl ? JSON.stringify(noneSl.free === null ? null : typeof noneSl.free) : '?'})`));
-  if (noneReal) freeGroup.push(...freeNoneChecks('Spencer: β = 80° (H 6, φ 10°, c 40, γ 19)', noneModel, noneSl));
+  freeGroup.push(check(noneReal, `Spencer: β = 85°, φ = 0, c 0.5 – keine zulässige freie Fläche (sl.free = ${noneSl ? JSON.stringify(noneSl.free === null ? null : typeof noneSl.free) : '?'})`));
+  if (noneReal) freeGroup.push(...freeNoneChecks('Spencer: β = 80° (H 5, φ 5°, c 60, γ 19)', noneModel, noneSl));
   freeGroup.push(check(governsSeen.has('free') && governsSeen.has('circle') && cohesiveSeen && handDone && noneReal,
     `Spencer: Fälle mit massgebender Fläche und massgebendem Kreis (${[...governsSeen].join(', ')}), mit Hinweis φ = 0, ohne Fläche (von Hand und gerechnet)`));
+  // Startfläche „plane“ umfasst auch die flachen Ebenen, die ab dem Zugriss zum Gelände abknicken: Der Satz zur Herkunft
+  // nannte nur „eine andere ebene Fläche“ (Änderungsprüfung 20.12.2026; steile Wand H 10 m, β 79.5°, GWS am Fuss)
+  {
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;
+    const m = sanitizeModel({
+      ...clone(ex), H: 10, q: 0, gws: 10,
+      layers: [[1.25, 19, 18.5, 18], [1.2, 17.5, 16, 3], [30, 20, 27, 20]].map(([h, gamma, phi, c], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })),
+      slope: { ...clone(ex.slope), angle: 79.5, Freq: 1.3, berms: [], water: 'level', freeSurface: true, ownCircle: null },
+    });
+    const sl = core.computeSlope(m);
+    const start = sl && sl.free ? sl.free.start : null;
+    const before = lang();
+    const said = ['de', 'en'].map((lng) => {
+      setLanguage(lng, { store: false });
+      return slopeSolution(m, sl, { mode: 'explain', decimals: 2, lang: lng }).html;
+    });
+    setLanguage(before, { store: false });
+    freeGroup.push(check(start === 'plane' && said[0].includes('mit einem Knick, ab dem sie unter 45° + φ/2 zum Gelände ansteigt') && said[1].includes('with a kink from which it rises to the ground at 45° + φ/2'),
+      `Herkunft der Fläche „plane“: auch die ab dem Zugriss geknickte Ebene genannt (Start ${start})`));
+    // mit SIA 267 heisst der Winkel 45° + φ_d/2 wie sonst im Schritt (Änderungsprüfung 20.12.2026)
+    const md = sanitizeModel({ ...clone(m), slope: { ...clone(m.slope), method: 'sia267' } });
+    const sd = core.computeSlope(md);
+    setLanguage('de', { store: false });
+    const saidD = slopeSolution(md, sd, { mode: 'explain', decimals: 2, lang: 'de' }).html;
+    setLanguage(before, { store: false });
+    freeGroup.push(check(sd && sd.design && sd.free && sd.free.start === 'plane' && /ansteigt\)/.test(saidD) && !saidD.includes('45° + φ/2') && /45° \+ φ<sub>d<\/sub>\/2/.test(saidD),
+      `Herkunft der Fläche „plane“ mit SIA 267: 45° + φ_d/2 (Start ${sd && sd.free && sd.free.start})`));
+  }
   groups.push({ title: 'Lösungsweg Böschung – freie Gleitfläche nach Spencer', checks: freeGroup });
   groups.push({ title: 'Lösungsweg Böschung – ohne Umschalter Spencer unverändert', checks: freeOffChecks(core, examples.map((ex) => ({ name: ex.id, model: sanitizeModel(clone(ex.model)) }))) });
+  groups.push({ title: 'Lösungsweg Böschung – F∞ im Urteil, „knapp erfüllt“, Taylor (21.12.2026)', checks: decisionChecks(core) });
   return groups;
+}
+
+// Entscheide vom 21.12.2026: F∞ der Schichten ohne Kohäsion im Urteil (Frage 9), „knapp erfüllt“ bei der freien Fläche
+// (Vorschlag 5) und der Satz zu Taylor-Aufgaben (Vorschlag 3). Eigene Zahlen.
+function decisionChecks(core) {
+  const checks = [];
+  const keep = lang();
+  const gravel = (method = 'char') => bermModel({ H: 8 }, [bermLayer(0, 1.5, 19, 34, 0), bermLayer(1, 20, 20, 28, 30)], { angle: 40, method });
+  const weak = (Freq) => bermModel({ H: 6 }, [bermLayer(0, 6.5, 19, 31, 6), bermLayer(1, 0.5, 18.5, 13, 2), bermLayer(2, 10, 20.5, 34, 15)], { angle: 30, Freq, freeSurface: true });
+  const taylor = { de: 'Zu Taylor-Aufgaben: Das F der App gilt für tan φ und c gemeinsam', en: 'On Taylor problems: the app’s F applies to tan φ and c together' };
+  const counted = { de: 'Für Schichten ohne Kohäsion (c = 0) zählt F∞ zum Urteil', en: 'For layers without cohesion (c = 0) F∞ counts in the verdict' };
+  const closeText = { de: 'Knapp erfüllt – die Suche ist auf rund 1 % genau.', en: 'Only just satisfied – the search is accurate to about 1 %.' };
+  try {
+    for (const lng of LANGS) {
+      setLanguage(lng, { store: false });
+      const de = lng === 'de';
+      for (const mode of MODES) {
+        const tag = `[${lng}, ${mode}]`;
+        const opts = { mode, decimals: 2, start: 1, lang: lng };
+        // Kies über Lehm: F∞ der Kiesschicht massgebend, im Nachweis F_min = F_∞ = 0.80
+        for (const method of ['char', 'sia267']) {
+          const m = gravel(method);
+          const sl = core.computeSlope(m);
+          const html = slopeSolution(m, sl, opts).html;
+          const proof = sectionsOf(html.slice(html.indexOf(PROOF_PART))).join('');
+          const want = method === 'sia267' ? `F_{d} = F_{\\infty,d} = \\underline{\\underline{${fixed(sl.F, 2)}}}` : `F_{\\min} = F_{\\infty} = \\underline{\\underline{${fixed(sl.F, 2)}}}`;
+          checks.push(check(sl.governs === 'infinite' && texLines(proof).some((l) => l.tex.startsWith(want)) && proofValue(proof) === fixed(sl.F, 2)
+            && proof.includes(de ? 'Massgebend ist die unendlich lange Böschung in Schicht 1 (ohne Kohäsion)' : 'The infinite slope in layer 1 (without cohesion) governs')
+            && html.includes(counted[lng]) && proof.includes(taylor[lng]) && verdictOf(proof) === 'bad'
+            && proof.includes(de ? 'Warum zählt hier die unendlich lange Böschung?' : 'Why does the infinite slope count here?') === (mode === 'explain'),
+          `Kies über Lehm (${method}) ${tag}: Nachweis „${want}“, Satz zur Schicht 1, F∞ zählt im Überschlag, Taylor-Satz, ✗`));
+        }
+        // nur Sand (keine Schicht mit Kohäsion): kein Taylor-Satz; Lehm-Beispiel (Kreis massgebend): Taylor-Satz, F∞ zählt nicht
+        const sand = looseSand();
+        const sandHtml = slopeSolution(sand, core.computeSlope(sand), opts).html;
+        const lehm = exampleModel('boeschung-lehm');
+        const lehmSl = core.computeSlope(lehm);
+        const lehmHtml = slopeSolution(lehm, lehmSl, opts).html;
+        checks.push(check(!sandHtml.includes(taylor[lng]) && sandHtml.includes(counted[lng]) && lehmSl.governs === 'circle' && lehmHtml.includes(taylor[lng]) && !lehmHtml.includes(counted[lng]),
+          `Taylor-Satz ${tag}: nicht bei reinem Sand, beim Lehm-Beispiel ja; „F∞ zählt“ nur mit Schicht ohne Kohäsion`));
+        // „knapp erfüllt“: weiche Schicht mit freier Fläche, F = 1.286 bei F_erf 1.28 (close) bzw. 1.25 (nicht)
+        const near = weak(1.28);
+        const nearSl = core.computeSlope(near);
+        const nearProof = sectionsOf(slopeSolution(near, nearSl, opts).html.split(PROOF_PART)[1] || '').join('');
+        const far = weak(1.25);
+        const farProof = sectionsOf(slopeSolution(far, core.computeSlope(far), opts).html.split(PROOF_PART)[1] || '').join('');
+        checks.push(check(nearSl.verdict.close === true && nearProof.includes(closeText[lng]) && verdictOf(nearProof) === 'ok' && !farProof.includes(closeText[lng]),
+          `knapp erfüllt ${tag}: Satz „${closeText[lng]}“ bei F_erf 1.28, nicht bei 1.25`));
+      }
+    }
+  } catch (error) {
+    checks.push(check(false, `Entscheide 21.12.2026: Ausnahme ${error && error.stack ? error.stack : error}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
 }

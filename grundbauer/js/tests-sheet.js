@@ -115,7 +115,7 @@ function cantileverGroup() {
   r = run(withCoef(sheetModel({ q: 20 }), 2.08, 0.72));
   checks.push(check(near(r.Hfict, 4.1, 1e-12), `H' mit q = 20 kN/m²: 4.1 m (${f(r.Hfict)})`));
   r = run(withCoef(sheetModel({ H: 0.3, q: 0 }), 2.08, 0.72));
-  checks.push(check(r.Hfict === 0 && r.L === 0 && r.Treq === 0, "H' nie negativ (H = 0.3 m, q = 0 → 0)"));
+  checks.push(check(r.Hfict === 0 && r.L === 0 && r.Treq === null && r.errors.some((e) => e.code === 'spWallTooShort'), "H' nie negativ (H = 0.3 m, q = 0 → 0); L_erf = 0 ist keine Bemessung"));
   // q = 10 kN/m²: Die Beiwerte gelten für diese Auflast, H′ = H auch bei γ ≠ 20 (eigene Werte: γ = 17.5, H = 4.2)
   const g175 = [layer(0, 'active', 20, 17.5, 31)];
   r = run(withCoef(sheetModel({ H: 4.2, q: 10 }, { gammaG: 1 }, g175), 1.83, 0.37));
@@ -129,6 +129,87 @@ function cantileverGroup() {
   checks.push(check(near(r.Hfict, 3.7, 1e-12) && hasCode(r.warnings, 'spQNotStandard') && /Ohne Auflast/.test(message(r.warnings.find((w) => w.code === 'spQNotStandard'))),
     `q = 0, γ = 17.5: H' = H − 0.5 = 3.7 m, sichtbarer Hinweis „Ohne Auflast“ (${f(r.Hfict)})`));
   return { title: 'Spundwand Kap. 8: unverankert (Referenzfälle)', checks };
+}
+
+// Einbindetiefe T_erf = L − min(H, H′) (Entscheid des Nutzers, Prüfrunde 26-12, Frage 10). Eigene Zahlen: H = 3.6 m,
+// γ = 20, φ = 31 (zwischen den Tabellenzeilen, Beiwerte eingegeben), α = 2.08, β = 0.72, γ_G = 1
+function embedmentGroup() {
+  const checks = [];
+  const one = { gammaG: 1 };
+  // q = 0: H′ = 3.1 < H, abgezogen wird H′: T_erf = 2.08·3.1 − 3.1 = 3.348 m (mit L − H wären es 2.848 m)
+  let r = run(withCoef(sheetModel({ q: 0 }, one), 2.08, 0.72));
+  checks.push(check(r.ok && near(r.Hmin, 3.1, 1e-12) && near(r.L, 6.448) && near(r.Treq, 3.348) && near(r.Tgov, 3.348) && r.TgovBy === 'sheetPile'
+    && near(r.length, 3.6 + 3.348) && near(r.reserve, 4 - 3.348) && near(r.Tdelta, 4 - 3.348) && !hasCode(r.warnings, 'spTBelowGov'),
+  `q = 0: T_erf = L − H′ = 6.448 − 3.1 = 3.348 m, L_Profil = H + T = 6.948 m, Reserve T − T_erf (${f(r.Treq)}, ${f(r.length)}, ${f(r.reserve)})`));
+  // q = 5: H′ = 3.35, T_erf um 0.5 − q/γ = 0.25 m grösser als L − H
+  r = run(withCoef(sheetModel({ q: 5 }, one), 2.08, 0.72));
+  checks.push(check(near(r.Hfict, 3.35, 1e-12) && near(r.Hmin, 3.35, 1e-12) && near(r.Treq, 2.08 * 3.35 - 3.35, 1e-9) && near(r.Treq - (r.L - 3.6), 0.25, 1e-9),
+    `q = 5: T_erf = L − H′ = ${f(r.Treq)} m, 0.25 m mehr als L − H`));
+  // q = 10: H′ = H, wie bisher L − H
+  r = run(withCoef(sheetModel({}, one), 2.08, 0.72));
+  checks.push(check(near(r.Hmin, 3.6, 1e-12) && near(r.Treq, 7.488 - 3.6) && near(r.length, 7.488), 'q = 10: H′ = H, T_erf = L − H wie bisher'));
+  // q = 20: H′ = 4.1 > H, abgezogen wird H (sichere Seite, grösser als L − H′)
+  r = run(withCoef(sheetModel({ q: 20 }, one), 2.08, 0.72));
+  checks.push(check(near(r.Hmin, 3.6, 1e-12) && near(r.L, 2.08 * 4.1, 1e-9) && near(r.Treq, 2.08 * 4.1 - 3.6, 1e-9) && r.Treq > r.L - r.Hfict + 0.4 && near(r.length, 2.08 * 4.1, 1e-9),
+    `q = 20: H′ = 4.1 > H, T_erf = L − H = ${f(r.Treq)} m (nicht L − H′)`));
+  // γ_G = 1.35, q = 0: T_erf = 1.35·2.08·3.1 − 3.1
+  r = run(withCoef(sheetModel({ q: 0 }, { gammaG: 1.35 }), 2.08, 0.72));
+  checks.push(check(near(r.Treq, 1.35 * 2.08 * 3.1 - 3.1, 1e-9), `γ_G = 1.35, q = 0: T_erf = γ_G·α·H′ − H′ = ${f(r.Treq)} m`));
+  // kleine Höhe ohne Auflast: H = 1 m → H′ = 0.5 m, T_erf = 2.08·0.5 − 0.5 = 0.54 m (mit L − H nur 0.04 m)
+  r = run(withCoef(sheetModel({ H: 1, q: 0 }, one), 2.08, 0.72));
+  checks.push(check(r.ok && near(r.Treq, 0.54) && near(r.Tgov, 0.54) && near(r.length, 1.54) && !hasCode(r.errors, 'spWallTooShort'), `H = 1 m, q = 0: T_erf = 0.54 m, L_Profil = 1.54 m (${f(r.Treq)}, ${f(r.length)})`));
+  // L_erf kürzer als H, aber länger als H′: jetzt eine Bemessung (α = 1.1: L = 3.41 m < H = 3.6 m, T_erf = 0.31 m)
+  r = run(withCoef(sheetModel({ q: 0 }, one), 1.1, 0.72));
+  checks.push(check(r.ok && r.L < 3.6 && near(r.Treq, 1.1 * 3.1 - 3.1, 1e-9) && !hasCode(r.errors, 'spWallTooShort') && Number.isFinite(r.M) && r.profiles.length === 30,
+    `α = 1.1, q = 0: L_erf = ${f(r.L)} m < H, T_erf = L − H′ = ${f(r.Treq)} m, Moment und Profil gerechnet`));
+  // γ_G·α ≤ 1 bei q = 0: L ≤ H′, keine Einbindung; die Meldung nennt H′ und die Beiwerte, nicht q = 10
+  r = run(withCoef(sheetModel({ q: 0 }, one), 0.9, 0.72));
+  let item = r.errors.find((e) => e.code === 'spWallTooShort');
+  checks.push(check(item && r.Treq === null && r.Tgov === null && r.M === null && near(item.params.Hmin, 3.1, 1e-12) && !item.params.qLow && item.params.input
+    && /L_erf = 2\.79 m ist nicht länger als die fiktive Höhe H′ = 3\.10 m/.test(message(item)) && /T_erf = L_erf − H′/.test(message(item)) && /Beiwerte prüfen/.test(message(item)) && !/q = 10/.test(message(item)),
+  `α = 0.9, q = 0: L ≤ H′ → keine Bemessung (${item ? message(item) : '–'})`));
+  // H′ = 0 (H = 0.3 m, q = 0): L_erf = 0, Abhilfe q = 10 kN/m²
+  r = run(withCoef(sheetModel({ H: 0.3, q: 0 }), 2.08, 0.72));
+  item = r.errors.find((e) => e.code === 'spWallTooShort');
+  checks.push(check(item && item.params.qLow && item.params.Hmin === 0 && /fiktive Höhe H′ = 0\.00 m/.test(message(item)) && /q = 10 kN\/m², dann H′ = H/.test(message(item)),
+    `H′ = 0: keine Bemessung, Abhilfe q = 10 (${item ? message(item) : '–'})`));
+  // q = 10 mit eigenem α < 1: Grenze ist wie bisher H
+  r = run(withCoef(sheetModel({}, one), 0.9, 0.72));
+  item = r.errors.find((e) => e.code === 'spWallTooShort');
+  checks.push(check(item && near(item.params.Hmin, 3.6, 1e-12) && /ist nicht länger als die Wandhöhe H = 3\.6 m/.test(message(item)) && !/H′/.test(message(item)), 'q = 10, α = 0.9: Grenze H wie bisher'));
+  // Englisch
+  setLanguage('en', { store: false });
+  const en = message(run(withCoef(sheetModel({ q: 0 }, one), 0.9, 0.72)).errors.find((e) => e.code === 'spWallTooShort'));
+  const qEn = message(run(withCoef(sheetModel({ q: 0 }, one), 2.08, 0.72)).warnings.find((w) => w.code === 'spQNotStandard'));
+  setLanguage('de', { store: false });
+  checks.push(check(/not longer than the fictitious height H′ = 3\.10 m/.test(en) && /T_req = L_req − H′/.test(en) && /T_req = L_req − H′ \(not L_req − H\)/.test(qEn), `englische Meldungen (${en} | ${qEn})`));
+  // Hinweis q ≠ 10 nennt die Einbindetiefe nur bei H′ < H
+  const qText = (q) => message(run(withCoef(sheetModel({ q }, one), 2.08, 0.72)).warnings.find((w) => w.code === 'spQNotStandard'));
+  checks.push(check(/T_erf = L_erf − H′ \(nicht L_erf − H\)/.test(qText(0)) && /T_erf = L_erf − H′/.test(qText(5)) && !/T_erf/.test(qText(20)), 'Hinweis zur Auflast: T_erf = L_erf − H′ bei q < 10, nicht bei q > 10'));
+  // Einbindetiefe übernehmen mit q = 0: 3.348 → 3.35 m, danach kein Hinweis mehr
+  const s = solveSheetPileDepth(withCoef(sheetModel({ q: 0, T: 1 }, one), 2.08, 0.72));
+  checks.push(check(s.ok && s.changed && near(s.T, 3.35, 1e-12) && s.result && near(s.result.length, 3.6 + 3.348) && !hasCode(s.result.warnings, 'spTBelowGov'),
+    `Übernehmen mit q = 0: T = ${f(s.T, 2)} m (L − H′ aufgerundet)`));
+  // Grundwasserfall bei T_gov: Der Fuss liegt mit L − H′ tiefer (6.948 m statt 6.448 m), GWS 6.8 m → Fall 2
+  r = run(withCoef(sheetModel({ q: 0, T: 1, gws: 6.8 }, one), 2.08, 0.72));
+  checks.push(check(r.case === 1 && r.caseAtTgov === 2 && near(r.Tgov, 3.348) && hasCode(r.warnings, 'spCaseChangesAtTgov'), `GWS 6.8 m, q = 0: Fuss mit T_gov auf 6.948 m, dort Fall 2 (${r.caseAtTgov})`));
+  // hydraulischer Grundbruch: T_gov = max(L − H′, t_hyd) (GWS 3 m: t_hyd = 1.78·10·0.6/10 = 1.068 m < 3.348 m)
+  r = run(withCoef(sheetModel({ q: 0, gws: 3 }, one), 2.08, 0.72));
+  checks.push(check(r.hydraulic.needed && r.hydraulic.treq < r.Treq && near(r.Tgov, r.Treq, 1e-12) && r.TgovBy === 'sheetPile' && r.case === 3,
+    `GWS 3 m, q = 0: Kap. 8 massgebend mit T_erf = L − H′ (${f(r.Tgov)} m)`));
+  // Tabelle Kap. 8 (φ = 30, Fall 1), q = 0: T_erf = (α − 1)·H′ mit α aus dem Modul
+  const aTab = KAP8.cantilever.alpha[KAP8.phi.indexOf(30)][0];
+  r = run(sheetModel({ q: 0 }, {}, [layer(0, 'active', 20, 20, 30)]));
+  checks.push(check(r.coef.source === 'table' && near(r.Treq, (aTab - 1) * 3.1, 1e-9), `Tabelle, q = 0: T_erf = (α − 1)·H′ = ${f(r.Treq)} m`));
+  // fiktive Wand niedriger als 0.5 m (A32R1): H = 0.6 m, q = 0 → H′ = 0.1 m, keine Bemessung statt M = 0.00; H = 1.2 m bemisst
+  r = run(withCoef(sheetModel({ H: 0.6, q: 0 }, one), 2.08, 0.72));
+  item = r.errors.find((e) => e.code === 'spWallTooShort');
+  checks.push(check(item && item.params.small && item.params.qLow && r.M === null && r.Treq === null && /fiktive Wand von nur H′ = 0\.1 m, niedriger als 0\.5 m/.test(message(item)) && /zieht die Umrechnung 0\.5 m − q\/γ von der Wandhöhe ab/.test(message(item)) && /Das Moment ginge gegen null/.test(message(item)) && !/Ankerkraft/.test(message(item)) && /q = 10 kN\/m², dann H′ = H/.test(message(item)),
+    `H = 0.6 m, q = 0: H′ = 0.1 m < 0.5 m – keine Bemessung (${item ? message(item) : '–'})`));
+  r = run(withCoef(sheetModel({ H: 1.2, q: 0 }, one), 2.08, 0.72));
+  checks.push(check(!r.errors.some((e) => e.code === 'spWallTooShort') && near(r.Hfict, 0.7) && r.M > 0 && near(r.Treq, 2.08 * 0.7 - 0.7),
+    `H = 1.2 m, q = 0: H′ = 0.7 m – Bemessung, T_erf = L − H′ (${f(r.Treq)} m)`));
+  return { title: 'Spundwand: Einbindetiefe T = L − min(H, H′) (Prüfrunde 26-12)', checks };
 }
 
 function anchoredGroup() {
@@ -331,6 +412,7 @@ function messageGroup() {
     spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },
     spCoefImplausible: { name: 'alpha', value: 2.4, lo: 1.83, hi: 2.06, phiLo: 30, phiHi: 32.5, between: true, perMille: false },
     spCantileverHigh: { H: 6.5, max: 5 }, spGammaOutside: { gamma: 17, min: 19, max: 21 },
+    spWallTooShort: { L: 2.79, H: 3.6, Hfict: 3.1, Hmin: 3.1, q: 0, qLow: false, input: true },
   };
   const texts = {};
   for (const [code, fn] of Object.entries(MESSAGES)) {
@@ -480,7 +562,7 @@ function hintGroup() {
 }
 
 export function testGroups() {
-  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup()];
+  const groups = [caseGroup(), cantileverGroup(), embedmentGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup()];
   groups.push(messageGroup());
   return groups;
 }

@@ -21,6 +21,9 @@
 // Pfeilen von a bis a + b (ohne Breite bis zum Rand), Masse H, Neigungsdreieck 1 : n, Winkel β am Fuss, a und b der
 // Auflast; als Ergebnis der massgebende Gleitkreis (Bogen, Lamellen, Mittelpunkt M, Radius R, getönte Gleitmasse,
 // Bewegungspfeil), die ebene Gleitfuge des Starrkörperverfahrens gestrichelt mit θ und eine Legende der Sicherheiten.
+// Legendenzeile F∞ (Entscheid vom 21.12.2026): mit „Schicht n“, wenn mehrere Schichten die Böschungsfläche schneiden,
+// „ohne Kohäsion“ (am Handy „ohne c“), wenn er nur Überschlag ist (keine Schicht ohne Kohäsion), fett mit „massgebend“,
+// wenn er das Urteil trägt (sl.governs = 'infinite'; der Kreis bleibt dann mit Lamellen und Tönung gezeichnet).
 //
 // Bermen (geo.parts, geo.berms): Das Gelände kommt mit den Absätzen aus geo.ground. Je Böschungsteil ein
 // Neigungsdreieck 1 : n und der Winkel am Fuss des Teils (unten β, über Berme k β_k wie im Formular); je Berme die
@@ -28,8 +31,8 @@
 // das niedrigste z: keine Hilfslinie kreuzt eine Masslinie), in derselben Spalte als Kette darüber die Höhe des Teils
 // über der Berme (bis zur nächsten Berme bzw. zur Krone, nur die Zahl). Unter dem Schnitt eine waagrechte Masskette
 // mit den Längen der Teile (l unten, l_k über Berme k, wie im Formular) und den Breiten b_k der Bermen, darunter das
-// Gesamtmass L vom Fuss bis zur Kante; die Hilfslinien kommen von Fuss, Bermenecken und Kante herunter. Die
-// Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
+// Gesamtmass L vom Fuss bis zur Kante; die Hilfslinien kommen von Fuss, Bermenecken und Kante herunter. Am Handy
+// (unter 520 px) sind nur H und L vermasst, die Einzelmasse stehen als Textzeilen unter dem Schnitt. Die Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
 //
 // Schichten: Liegt mindestens eine Schichtgrenze im Ausschnitt, steht die Dicke der Schichten ab der Krone als Kette im
 // Boden am rechten Rand des Schnitts (Enden auf dem Gelände und den Schichtgrenzen, ohne Hilfslinien; die Zahl
@@ -78,10 +81,11 @@
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { verdictDigits } from './verdict.js';
-import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import {
   COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
   lineSvg, polySvg, arrowSvg,
+  LINE_WEIGHTS, dimLine, extLine,
 } from './figure.js';
 
 const DEG = Math.PI / 180;
@@ -192,9 +196,11 @@ function readWedge(w, geo) {
   return { theta: w.theta, F: fin(w.F) ? w.F : null, exit: { x: w.exit.x, y: w.exit.y } };
 }
 
+// F∞ mit Schicht: counts = Schicht ohne Kohäsion (zählt zum Urteil), many = mehr als eine Schicht an der Böschungsfläche
 function readInf(inf) {
   const g = inf && typeof inf === 'object' ? inf.governing : null;
-  return g && fin(g.F) ? { F: g.F, nr: g.nr, case: g.case } : null;
+  const many = Array.isArray(inf && inf.rows) && inf.rows.length > 1;
+  return g && fin(g.F) ? { F: g.F, nr: g.nr, case: g.case, counts: g.counts !== false, many } : null;
 }
 
 // ---------------------------------------------------------------- Geometrie in Metern
@@ -292,8 +298,8 @@ function build(model, sl, geo, view, width) {
   const print = !!view.print;
   const colorOf = typeof view.colorOf === 'function' ? view.colorOf : () => 1;
   const narrow = width < 520;
-  const fs = narrow ? 10 : 11.5; // Beschriftung
-  const fsS = narrow ? 9.5 : 10.5; // Nebentexte
+  const fs = narrow ? 11 : 11.5; // Beschriftung
+  const fsS = 11; // Nebentexte
   const S = typeof view.style === 'string' && Object.prototype.hasOwnProperty.call(FIGURE_STYLE_DEFS, view.style) ? FIGURE_STYLE_DEFS[view.style] : null;
   const tb = !!S; // Stile mit Signatur (Schraffur, Lehrbuch, Sepia, Tusche)
   const P = S ? { ...COLORS, ...S.colors } : COLORS;
@@ -412,7 +418,11 @@ function build(model, sl, geo, view, width) {
   // ------------------------------------------------------------ Massstab und Ränder in px
   const padX = narrow ? 5 : 8;
   const colL = narrow ? 26 : 32; // Masskette H
-  const colZ = narrow ? 16 : 18; // je Berme eine Spalte für die Höhe z über dem Fuss (zwischen H und dem Schnitt)
+  // Bermen am Handy: Bis zu sieben Teilmasse neben- und vier Höhenspalten übereinander passen dort nicht – Zahlen standen
+  // neben ihrem Abschnitt und wurden von Hilfslinien gekreuzt, die Zeichnung blieb rund 200 px breit. Darum nur die
+  // Gesamtmasse H und L als Masslinien, die Einzelmasse als Textzeilen darunter (Prüfrunde 19.12.2026)
+  const compact = narrow && berms.length > 0;
+  const colZ = compact ? 0 : 18; // je Berme eine Spalte für die Höhe z über dem Fuss (zwischen H und dem Schnitt)
   const colR = waterDim ? (narrow ? 24 : 30) : 6; // Masskette Wasserspiegel
   const left = padX + colL + berms.length * colZ;
   const right = width - padX - colR;
@@ -422,15 +432,17 @@ function build(model, sl, geo, view, width) {
   const chainRow = 17; // Masslinie der Kette unter dem Schnitt
   // Abstand Kette – Gesamtmass: Platz für eine Reihe Masszahlen unter der Kette (für Teile, deren Zahl nicht zwischen
   // die Striche passt) und darunter die Zahl des Gesamtmasses
-  const chainGapPx = 30;
-  const chainRoom = berms.length ? chainRow + chainGapPx + 4 : 0;
+  const chainGapPx = 36;
+  const chainRoom = compact ? chainRow + 12 : berms.length ? chainRow + chainGapPx + 4 : 0;
   const lenA = 20; // Lastpfeile
   const loadRoom = load ? 3 + lenA + 5 + fs + 4 + (ab.length ? 10 + fsS + 8 : 0) : 0;
   let topRoom = Math.max(loadRoom, 18);
   // view.height (App: freie Fensterhöhe): auf grossen Bildschirmen darf die Skizze höher werden als 520 bzw. 700 px
   const room = !print && num(view.height, 0) > 520 ? num(view.height, 0) : 0;
-  const heightTarget = print ? 430 : clamp(width * 0.58, 230, Math.max(520, room));
-  const heightMax = print ? 600 : clamp(width * 0.82, 300, Math.max(700, room));
+  const limit = Math.max(300, num(view.heightLimit, Infinity)); // so hoch ist das Feld (app.js drawFigure)
+  // compact: höher, damit die Zeichnung die Breite ausnutzt (das Bild zählt als gestapelt, siehe Klasse gb-stacked unten)
+  const heightTarget = print ? 430 : compact ? 400 : Math.min(clamp(width * 0.58, 230, Math.max(520, room)), limit);
+  const heightMax = print ? 600 : compact ? 440 : Math.min(clamp(width * 0.82, 300, Math.max(700, room)), limit);
   const grow = Math.max(1, heightTarget / 520);
   const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom - chainRoom) / (H - wy0), 160 * grow);
   let s = fit();
@@ -447,7 +459,8 @@ function build(model, sl, geo, view, width) {
   }));
   const busyRight = Math.max(crest.x, circle ? circle.arc[circle.arc.length - 1].x : -Infinity, wedge ? wedge.exit.x : -Infinity,
     own ? own.arc[own.arc.length - 1].x : -Infinity, freeSurf ? freeSurf.nodes[freeSurf.nodes.length - 1].x : -Infinity);
-  if (geo.layers.length && (circle || wedge || own || freeSurf)) {
+  // compact: kein Streifen eigens für die Kennwerte – sie stehen unten im Boden oder in der Liste, die Böschung wird grösser
+  if (!compact && geo.layers.length && (circle || wedge || own || freeSurf)) {
     for (let k = 0; k < 3; k++) {
       const need = stackW + 18;
       if ((wx1 - busyRight) * s >= need) break;
@@ -479,7 +492,7 @@ function build(model, sl, geo, view, width) {
     const chord = Math.hypot(circle.entry.x - circle.exit.x, circle.entry.y - circle.exit.y);
     const growY = (b.yTop - wy0) / (H + topRoom / s - wy0);
     const growX = (b.x1 - b.x0) / (wx1 - wx0);
-    if (circle.R <= 2.2 * Math.max(chord, 1e-9) && growY <= 2.4 && growX <= 1.7 && sM >= 0.6 * s) {
+    if (circle.R <= 2.2 * Math.max(chord, 1e-9) && growY <= 2.4 && growX <= 1.7 && sM >= (compact ? 0.95 : 0.6) * s) {
       mIn = true;
       s = sM;
       wx0 = b.x0;
@@ -766,7 +779,7 @@ function build(model, sl, geo, view, width) {
   const toePx = [X(toe.x), Y(toe.y)];
   const rB = narrow ? 28 : 38; // Winkelbogen β am Fuss
   const rT = rB + (narrow ? 18 : 24); // Winkelbogen θ
-  mid.push(`<polyline class="gb-terrain" points="${ptsText(groundPts)}" fill="none" stroke="${P.layerLine}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+  mid.push(`<polyline class="gb-terrain" points="${ptsText(groundPts)}" fill="none" stroke="${P.layerLine}" stroke-width="${r1(LINE_WEIGHTS.ground * (narrow ? 0.86 : 1))}" stroke-linejoin="round" stroke-linecap="round"/>`);
   const groundSegs = segsOf(groundPts);
   hard.push(...groundSegs);
   if (tb) {
@@ -971,7 +984,7 @@ function build(model, sl, geo, view, width) {
   // ------------------------------------------------------------ Auflast
   let loadInfo = null;
   const notes = [];
-  if (ownBad) notes.push(L('Eigener Gleitkreis ungültig – siehe Meldungen', 'Own slip circle invalid – see messages'));
+  if (ownBad) notes.push(L('Eigener Gleitkreis ungültig – siehe Meldungen', 'Your own slip circle invalid – see messages'));
   if (freeNone) notes.push(L('Keine freie Gleitfläche gefunden – siehe Meldungen', 'No free slip surface found – see messages'));
   // Texte für die Legende, die in der Skizze keinen Platz finden: { R, theta, beta: [], n: [], q, water }; schon hier
   // angelegt, denn q und R kommen vor der Legende an die Reihe
@@ -986,11 +999,11 @@ function build(model, sl, geo, view, width) {
       for (let i = 0; i <= count; i++) {
         const x = pa + ((pb - pa) * i) / count;
         const yg = Y(gY(Wx(x))) - 3;
-        parts.push(arrowSvg('gb-load-arrow', x, yg - lenA, x, yg, P.load, { width: 1.3, head: 6 }));
+        parts.push(arrowSvg('gb-load-arrow', x, yg - lenA, x, yg, P.load, { width: 1, head: 6 }));
         hard.push([x, yg - lenA, x, yg]);
         tops.push(yg - lenA);
       }
-      parts.push(lineSvg('gb-load-line', pa, tops[0], pb, tops[tops.length - 1], P.load, { width: 1.3 }));
+      parts.push(lineSvg('gb-load-line', pa, tops[0], pb, tops[tops.length - 1], P.load, { width: 1.8 }));
       hard.push([pa, tops[0], pb, tops[tops.length - 1]]);
       mid.push(`<g class="gb-load">${parts.join('')}</g>`);
       placer.add(pa - 2, Math.min(...tops) - 1, pb + 2, Math.max(...tops) + lenA + 3);
@@ -1002,6 +1015,7 @@ function build(model, sl, geo, view, width) {
 
   // ------------------------------------------------------------ Masse: H links, Wasserspiegel rechts, a und b oben
   const dims = [];
+  const extLevels = []; // waagrechte Hilfslinien der Höhenmasse (H, z_k)
   const vLabel = (x, ya, yb, options, color = DIM_STYLE.text, ceiling = 2, { below = true } = {}) => {
     // gedreht längs der Masslinie (links davon). options: Fassungen von lang (mit Namen) nach kurz, je Text oder
     // { svg, plain }. Jede Fassung der Reihe nach: auf der Masslinie, sonst in ihrer Verlängerung unter dem unteren
@@ -1016,8 +1030,9 @@ function build(model, sl, geo, view, width) {
     for (const o of opts) {
       const w = textWidth(o.plain, fsS);
       if (w + 8 <= len) ym = (ya + yb) / 2;
-      else if (below && lo + 6 + w + 2 < yBot + 6) ym = lo + 6 + w / 2;
+      else if (below && lo + 6 + w + 2 < yBot + (berms.length ? 12 : 6)) ym = lo + 6 + w / 2;
       else if (hi - 6 - w > ceiling) ym = hi - 6 - w / 2;
+      else if (below && (berms.length === 1 || berms.length === 2) && lo + 6 + w + 2 < yBot + 26) ym = lo + 6 + w / 2; // ein Stück unter den Boden hinaus (bei drei Bermen steht dort die Kette der Längen)
       else continue;
       chosen = o;
       break;
@@ -1038,6 +1053,7 @@ function build(model, sl, geo, view, width) {
     dims.push(dimSlash(xd, yH, true), dimSlash(xd, y0, true));
     hard.push([xd, yH - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
     soft.push([xd - DIM_STYLE.extOver, yH, X(crest.x) - DIM_STYLE.gap, yH]);
+    extLevels.push(soft[soft.length - 1]);
     placer.add(xd - 2, yH - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
     vLabel(xd, yH, y0, [`H = ${fixed(H, 2)}`, fixed(H, 2)]);
   }
@@ -1046,7 +1062,7 @@ function build(model, sl, geo, view, width) {
   // Masslinie. In derselben Spalte als Kette darüber die Höhe des Böschungsteils über der Berme (bis zur nächsten
   // Berme bzw. zur Krone): Ihr oberes Ende liegt auf der Hilfslinie der nächsten Berme bzw. der Krone, die von aussen
   // kommt – so sind alle Teilhöhen vermasst, ohne dass eine Hilfslinie eine Masslinie kreuzt.
-  berms.forEach((bm, i) => {
+  if (!compact) berms.forEach((bm, i) => {
     const xd = padX + colL - 11 + (berms.length - i) * colZ;
     const y0 = Y(toe.y);
     const yz = Y(bm.y);
@@ -1057,6 +1073,7 @@ function build(model, sl, geo, view, width) {
     if (xe > xd + DIM_STYLE.extOver) {
       dims.push(extLine(xd - DIM_STYLE.extOver, yz, xe, yz));
       soft.push([xd - DIM_STYLE.extOver, yz, xe, yz]);
+      extLevels.push(soft[soft.length - 1]);
     }
     dims.push(dimSlash(xd, yN, true), dimSlash(xd, yz, true), dimSlash(xd, y0, true));
     hard.push([xd, yN - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
@@ -1071,7 +1088,22 @@ function build(model, sl, geo, view, width) {
   // Bermen: waagrechte Masskette unter dem Schnitt (siehe Kopf) – je Böschungsteil die Länge l (unterster Teil) bzw.
   // l_k (Teil über Berme k), dazwischen die Breiten b_k der Bermen; darunter das Gesamtmass L vom Fuss bis zur Kante.
   // Die Hilfslinien kommen von Fuss, Bermenecken und Kante senkrecht herunter.
-  if (berms.length) {
+  if (compact) {
+    const yC = yBot + chainRow + 4;
+    const value = fixed(crest.x - toe.x, 2);
+    for (const p of [toe, crest]) {
+      const px = X(p.x);
+      dims.push(extLine(px, Y(p.y) + DIM_STYLE.gap, px, yC + DIM_STYLE.extOver), dimSlash(px, yC, false));
+      soft.push([px, Y(p.y) + DIM_STYLE.gap, px, yC + DIM_STYLE.extOver]);
+    }
+    const ends = [X(toe.x) - DIM_STYLE.lineOver, yC, X(crest.x) + DIM_STYLE.lineOver, yC];
+    dims.push(dimLine(...ends));
+    const spot = cand((X(toe.x) + X(crest.x)) / 2, yC - DIM_STYLE.textGap, `L = ${value}`, fsS, 'middle');
+    dims.push(textSvg(spot.x, spot.y, ital(esc(`L = ${value}`)), { size: fsS, anchor: 'middle', color: DIM_STYLE.text, cls: 'dim-text' }));
+    placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+    placer.add(ends[0], yC - 5, ends[2], yC + 5);
+    hard.push(ends);
+  } else if (berms.length) {
     const yC1 = yBot + chainRow;
     const yC2 = yC1 + chainGapPx;
     const segs = [];
@@ -1102,7 +1134,11 @@ function build(model, sl, geo, view, width) {
     // Zahl steht knapp darüber), die des Gesamtmasses vor den Zahlen der Kette.
     const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
     const placeDim = (cands) => {
-      const spot = cands.find((c) => free(c) && hitCount(soft, c.box) === 0) || cands.find(free) || pick(cands, 60);
+      // zuerst beim eigenen Teil (auch über einer Hilfslinie), erst dann eine Zahlbreite daneben (rank ab 50): dort liest
+      // man die Zahl leicht als Mass des Nachbarteils
+      const clean = (c) => free(c) && hitCount(soft, c.box) === 0;
+      const near = cands.filter((c) => c.rank < 50);
+      const spot = near.find(clean) || near.find(free) || cands.find(clean) || cands.find(free) || pick(cands, 60);
       placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
       dims.push(textSvg(spot.x, spot.y, spot.label.svg, { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
     };
@@ -1123,7 +1159,7 @@ function build(model, sl, geo, view, width) {
       const named = sym(sg.base, sg.sub, ` = ${value}`);
       const plainV = { svg: esc(value), plain: value };
       const yy = yC1 - DIM_STYLE.textGap;
-      const yUnder = yC1 + fsS + 1;
+      const yUnder = yC1 + fsS + 4.5; // unter den Enden der Hilfslinien
       const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
       const cands = [];
       if (fits(named.plain)) cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 0) });
@@ -1169,6 +1205,8 @@ function build(model, sl, geo, view, width) {
         const ya = ysP[i];
         const yb = ysP[i + 1];
         const cands = [0.5, 0.3, 0.7, 0.15, 0.85].map((f, fi) => cand(xd - 5, ya + (yb - ya) * f + fsS * 0.35, value, fsS, 'end', fi * 3));
+        // dünne Schicht mit Wasserlinie: weiter links, wo die Linie die Zahl nicht mehr streift
+        [14, 28, 42].forEach((dx, k) => [0.5, 0.3, 0.7, 0.1, 0.9].forEach((f, fi) => cands.push(cand(xd - 5 - dx, ya + (yb - ya) * f + fsS * 0.35, value, fsS, 'end', 16 + k * 4 + fi))));
         const spot = pick(cands, 30);
         if (!put(spot, esc(value), { size: fsS, color: DIM_STYLE.text, cls: 'dim-text' }) && spot) {
           // kein freier Platz: trotzdem an die Linie, mit Schild
@@ -1211,7 +1249,9 @@ function build(model, sl, geo, view, width) {
       dims.push(dimSlash(px, yC, false));
     }
     placer.add(first - DIM_STYLE.lineOver, yC - 5, last + DIM_STYLE.lineOver, yC + 5);
-    for (const part of ab) {
+    // zuerst das Mass, dessen Text zwischen seine Massstriche passt, dann das andere mit dem übrigen Platz
+    const roomy = (part) => (textWidth(`${part.name} = ${fixed(part.x1 - part.x0, 2)}`, fsS) + 6 <= X(part.x1) - X(part.x0) ? 0 : 1);
+    for (const part of [...ab].sort((p, q) => roomy(p) - roomy(q))) {
       const pa = X(part.x0);
       const pb = X(part.x1);
       const full = `${part.name} = ${fixed(part.x1 - part.x0, 2)}`;
@@ -1222,12 +1262,17 @@ function build(model, sl, geo, view, width) {
       const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
       const centred = (t, rank = 0) => ({ text: t, ...cand((pa + pb) / 2, yy, t, fsS, 'middle', rank) });
       const beside = { text: full, ...cand(part.name === 'a' ? pa - DIM_STYLE.lineOver - 3 : pb + DIM_STYLE.lineOver + 3, yC + fsS * 0.35, full, fsS, part.name === 'a' ? 'end' : 'start') };
-      const besideFree = beside.box.x0 >= padX && beside.box.x1 <= width - padX && placer.cost(beside.box) === 0 && hitCount(hard, beside.box) === 0;
+      // Auch die Radiuslinien (R, eigener Kreis R_e) zählen: Sie liefen je nach Lage von M quer durch „a = 1.00“
+      const radii = [radiusSeg, ownRadius].filter(Boolean);
+      const besideFree = beside.box.x0 >= padX && beside.box.x1 <= width - padX && placer.cost(beside.box) === 0 && hitCount(hard, beside.box) === 0 && hitCount(radii, beside.box) === 0;
+      // mit Namen eine oder zwei Reihen höher über dem eigenen Abschnitt (über den Enden der Hilfslinien)
+      const above = [0, 1].flatMap((k) => [[(pa + pb) / 2, 'middle'], [pa, 'start'], [pb, 'end'], [pa + 10, 'start'], [pb - 10, 'end']]
+        .map(([x, anchor], i) => ({ text: full, ...cand(x, yC - DIM_STYLE.extOver - 3 - k * (fsS + 2), full, fsS, anchor, 20 + 12 * k + i) })));
       let spot;
       if (fits(full)) spot = centred(full);
       else if (besideFree) spot = beside;
       else if (fits(shortText)) spot = centred(shortText);
-      else spot = pick([beside, centred(shortText, 50)]);
+      else spot = pick([beside, ...above, centred(shortText, 50)].map((c) => (hitCount(radii, c.box) ? { ...c, rank: c.rank + 200 } : c)));
       placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
       dims.push(textSvg(spot.x, spot.y, ital(esc(spot.text)), { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
     }
@@ -1339,6 +1384,38 @@ function build(model, sl, geo, view, width) {
     return box;
   };
 
+  // Bermen am Handy: Einzelmasse als Textzeilen unter der Masslinie von L – je Teil Höhe × Länge (Nummern wie bei
+  // „Neigung … (Teil k)“), je Berme Höhe z_k über dem Fuss und Breite b_k. Umbruch nur zwischen zwei Angaben
+  if (compact) {
+    const maxW = right - left;
+    const dimsOf = [
+      { lead: L('Teile (Höhe × Länge): ', 'Parts (height × length): '), items: slopeParts.map((p) => {
+        const t = `${p.nr}: ${fixed(p.y1 - p.y0, 2)} × ${fixed(p.x1 - p.x0, 2)}`;
+        return { svg: esc(t), plain: t };
+      }) },
+      { lead: berms.length > 1 ? L('Bermen: ', 'Berms: ') : L('Berme: ', 'Berm: '), items: berms.map((bm) => {
+        const z = sym('z', String(bm.nr), ` = ${fixed(bm.y, 2)}, `);
+        const b = sym('b', String(bm.nr), ` = ${fixed(bm.b, 2)}`);
+        return { svg: z.svg + b.svg, plain: z.plain + b.plain };
+      }) },
+    ];
+    const rows = [];
+    for (const { lead, items } of dimsOf) {
+      let row = { svg: esc(lead), plain: lead };
+      items.forEach((item, i) => {
+        const dot = i && row.plain ? ' · ' : '';
+        if (i && textWidth(row.plain + dot + item.plain, fsS) > maxW) {
+          rows.push(row);
+          row = item;
+        } else row = { svg: row.svg + dot + item.svg, plain: row.plain + dot + item.plain };
+      });
+      rows.push(row);
+    }
+    const lineH = fsS + 5;
+    const box = reserveBelow(maxW, rows.length * lineH);
+    labels.push(`<g class="gb-sl-berm-dims">${rows.map((row, i) => textSvg(box.x0, box.y0 + i * lineH + fsS * 0.82, row.svg, { size: fsS, color: DIM_STYLE.text, cls: 'dim-text' })).join('')}</g>`);
+  }
+
   // ------------------------------------------------------------ Legende der Sicherheiten
   // Gezeichnet erst nach allen Beschriftungen im Schnitt (drawLegend unten): Was dort keinen Platz ohne Überdeckung
   // findet (R, θ, β, 1 : n, q, Name des Wassers), steht dann in der Legende.
@@ -1354,16 +1431,35 @@ function build(model, sl, geo, view, width) {
     // die massgebende Zeile mit den Stellen des Urteils (1.297 statt 1.30 bei F_erf = 1.30; Prüfrunde 10.12.2026)
     const v = sl && sl.verdict;
     const fxGov = (F) => (v && Number.isFinite(v.Freq) && Number.isFinite(F) ? fixed(F, verdictDigits(F, v.Freq, v.ok, decimals, 'ge', 'exact')) : fx(F));
+    // F∞ massgebend: F_Kreis und F∞ mit so vielen Stellen, dass sie sich unterscheiden (sonst „0.94“ neben „0.94“;
+    // Prüfrunde 26-12, A32T/A32R2); null: die üblichen Stellen reichen
+    let apart = null;
+    if (sl && sl.governs === 'infinite' && inf && circle && Number.isFinite(inf.F) && Number.isFinite(circle.F)) {
+      let n = Math.max(0, Math.round(decimals));
+      while (n < 6 && fixed(circle.F, n) === fixed(inf.F, n)) n++;
+      if (n > decimals) apart = n;
+    }
+    const fxInfGov = (F) => (apart === null ? fxGov(F) : fixed(F, Math.max(apart, v && Number.isFinite(v.Freq) ? verdictDigits(F, v.Freq, v.ok, decimals, 'ge', 'exact') : apart)));
     const say = (what, F, gv = false) => `${what}, F${di ? ' d' : ''} = ${gv ? fxGov(F) : fx(F)}`;
-    if (toggleable.arc) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${governs ? fxGov(circle.F) : fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '', group: 'arc', toggle: true, name: say(L('Gleitkreis nach Bishop', 'slip circle (Bishop)'), circle.F, governs) });
+    if (toggleable.arc) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${governs ? fxGov(circle.F) : apart !== null ? fixed(circle.F, apart) : fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '', group: 'arc', toggle: true, name: say(L('Gleitkreis nach Bishop', 'slip circle (Bishop)'), circle.F, governs) });
     if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '', group: 'arc' });
     // freie Gleitfläche nach Spencer (strichpunktiert); „massgebend“, wenn sie es ist
     if (toggleable.free) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${freeGov ? fxGov(freeSurf.F) : fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '', group: 'free', toggle: true, name: say(L('Freie Gleitfläche nach Spencer', 'free slip surface (Spencer)'), freeSurf.F, freeGov) });
     // eigener Gleitkreis: F_eigen (Bogen gestrichelt violett), dazu M_e und R_e, wenn sie im Bild keinen Platz haben
-    if (toggleable.own) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '', group: 'own', toggle: true, name: say(L('Eigener Gleitkreis', 'own slip circle'), own.F) });
+    if (toggleable.own) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '', group: 'own', toggle: true, name: say(L('Eigener Gleitkreis', 'your own slip circle'), own.F) });
     if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '', group: 'own' });
     if (toggleable.wedge) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result, group: 'wedge', toggle: true, name: say(L('Gleitfuge (Starrkörper)', 'slip plane (rigid body)'), wedge.F) });
-    if (inf) lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
+    // F∞ (Entscheid vom 21.12.2026): mit der Schicht, wenn mehrere die Böschungsfläche schneiden; „ohne Kohäsion“, wenn er
+    // nur der Überschlag ist (keine Schicht ohne Kohäsion, zählt nicht zum Urteil); „massgebend“ und die Stellen des
+    // Urteils, wenn F∞ das Urteil trägt (sl.governs = 'infinite')
+    if (inf) {
+      const infGov = !!sl && sl.governs === 'infinite';
+      const what = [];
+      if (inf.many) what.push(`${L('Schicht', 'layer')} ${inf.nr}`);
+      if (!inf.counts) what.push(narrow ? L('ohne c', 'without c') : L('ohne Kohäsion', 'without cohesion'));
+      const tail = `${what.length ? ` · ${what.join(', ')}` : ''}${infGov ? gov : ''}`;
+      lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${infGov ? fxInfGov(inf.F) : fx(inf.F)}`), color: P.ink, weight: infGov ? 700 : 400, gov: tail });
+    }
     if (di && (circle || wedge || inf)) {
       const text = L('Bemessungswerte SIA 267', 'design values SIA 267');
       lines.push({ key: 'design', label: { svg: esc(text), plain: text }, color: P.muted, weight: 400, gov: '' });
@@ -1469,7 +1565,8 @@ function build(model, sl, geo, view, width) {
       }
       cands.push({ A, B, C, one, nn, legs, frame, cost: cost + rank++ * 4 });
     }
-    const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
+    // Hilfslinien der Masse: Mit Bermen liefen sie durch die „1“ bzw. n (das Schild deckt sie nicht: gleiche Höhe)
+    const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0 && (!berms.length || hitCount(extLevels, c.box) === 0);
     const apart = (c) => !berms.length || !(c.one.box.x1 > c.nn.box.x0 && c.one.box.x0 < c.nn.box.x1 && c.one.box.y1 > c.nn.box.y0 && c.one.box.y0 < c.nn.box.y1);
     const best = cands.filter((c) => free(c.one) && free(c.nn) && apart(c)).reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
     if (best) {
@@ -1564,7 +1661,7 @@ function build(model, sl, geo, view, width) {
   if (water) {
     // mit Koten (siehe Kopf) steht beim waagrechten GWS seine Kote: „GWS 436.25“
     const gwsKote = levelsOn && water.kind === 'level' && fin(water.depth) ? ` ${koteOf(H - water.depth)}` : '';
-    const name = water.kind === 'parallel' ? L('Hangwasser', 'slope water') : L('GWS', 'GWL') + gwsKote;
+    const name = water.kind === 'parallel' ? L('Hangwasser', 'seepage') : L('GWS', 'GWL') + gwsKote;
     if (waterSegs.length) {
       const cands = [];
       let rank = 0;
@@ -1731,6 +1828,18 @@ function build(model, sl, geo, view, width) {
 
   // ------------------------------------------------------------ Hinweise und Fusszeile
   notes.forEach((text, i) => {
+    if (textWidth(text, fsS) > right - left - 4) {
+      // breiter als das Bild (alle Koten am Handy): auf mehrere Zeilen unter dem Schnitt, umbrochen an „ · “
+      const lines = [''];
+      for (const item of text.split(' · ')) {
+        const longer = lines[lines.length - 1] ? `${lines[lines.length - 1]} · ${item}` : item;
+        if (lines[lines.length - 1] && textWidth(longer, fsS) > right - left - 4) lines.push(item);
+        else lines[lines.length - 1] = longer;
+      }
+      const box = reserveBelow(Math.ceil(Math.max(...lines.map((t) => textWidth(t, fsS)))), lines.length * (fsS + 4));
+      lines.forEach((t, k) => labels.push(textSvg(box.x0, box.y0 + k * (fsS + 4) + fsS * 0.82 + 1, esc(t), { size: fsS, color: P.muted, cls: 'gb-sl-note' })));
+      return;
+    }
     const yy = yBot - 6 - i * (fsS + 5);
     const spot = cand(left + 4, yy, text, fsS, 'start');
     if (placer.cost(spot.box) === 0) put(spot, esc(text), { size: fsS, color: P.muted, cls: 'gb-sl-note' });
@@ -1753,6 +1862,8 @@ function build(model, sl, geo, view, width) {
   if (print) classes.push('print');
   if (cover) classes.push('gb-cover');
   if (narrow) classes.push('gb-narrow');
+  // Bermen am Handy: Masse als Text und Legende stehen unter dem Schnitt, das Bild darf höher als 62vh werden
+  if (compact) classes.push('gb-stacked');
   if (tb) classes.push('gb-textbook', `gb-style-${view.style}`);
   const paperBg = tb && S.bg ? `<rect class="gb-paper-bg" width="${width}" height="${height}" fill="${P.paper}"/>` : '';
   const defs = pats.size ? `<defs>${[...pats.values()].join('')}</defs>` : '';

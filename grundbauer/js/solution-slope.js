@@ -1,5 +1,6 @@
 // Lösungsweg Böschung (Standsicherheit), Schema docs/web/schema-boeschung.md, Abschnitt „Lösungsweg“. Drei Verfahren
-// in einer Rechnung, massgebend ist der Gleitkreis nach Bishop:
+// in einer Rechnung, massgebend ist der Gleitkreis nach Bishop – oder F∞ einer Schicht ohne Kohäsion, wenn er kleiner
+// ist (sl.governs = 'infinite', Entscheid vom 21.12.2026):
 //   slopeGeo     Böschung und Auflast (H, β, n, L, q mit a und b, F_erf) · Boden und Wasser (Schichten, GWS/Hangwasser)
 //   slopeInf     unendlich lange Böschung (Überschlag): F trocken, mit Strömung parallel zum Hang, Fall m
 //   slopeWedge   Starrkörper mit ebener Gleitfuge durch den Fuss: Lasten und Kräfte · Widerstand und Sicherheit
@@ -12,7 +13,9 @@
 //                Lösung F, θ, Beispiel) · Kräfte- und Momentengleichgewicht (Iteration θ | F_f | F_m nur Prüfung/
 //                Erklärt, θ und F_Spencer, Kontrolle ΣQ und ΣM, Zwischenkräfte Z, E, X, Vergleich mit dem Kreis,
 //                Hinweis slFreeCohesive); sl.free = null: ein Hinweisschritt (slFreeNone)
-//   slopeProof   Nachweis F_min ≥ F_erf (Urteil beim gesuchten Kreis; mit Spencer beim kleineren F von Kreis und Fläche)
+//   slopeProof   Nachweis F_min ≥ F_erf (Urteil beim kleinsten F aus gesuchtem Kreis, mit Spencer der Fläche und F∞ der
+//                Schichten ohne Kohäsion; „knapp erfüllt“ bei massgebender freier Fläche unter 1.02 · F_erf; Hinweis zu
+//                Taylor-Aufgaben, wenn eine Schicht Reibung und Kohäsion hat)
 // Bausteine aus shared/steps.js, Hilfen aus solution-sheet.js, Abschnittstitel aus solution-parts.js. Läuft ohne DOM
 // (Node-Tests: tests-solution-slope.js).
 //
@@ -48,8 +51,9 @@ import { message } from './messages.js';
 import { verdictTexts } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { eq, res, tex, note, given, why, underlined, unit, relation, checkMark } from '../shared/steps.js';
-import { tx, hold, plainNum, factorText, solutionContext, addStep, finish, stepText } from './solution-sheet.js';
+import { tx, hold, plainNum, factorText, solutionContext, addStep, finish, stepText, subscripts } from './solution-sheet.js';
 import { withTerms, termsFor } from './terms.js';
+import { SPENCER } from './slope.js';
 
 // Abschnitte des Lösungswegs (Schlüssel in solution-parts.js)
 export const SLOPE_PARTS = ['slopeGeo', 'slopeInf', 'slopeWedge', 'slopeCircle', 'slopeProof'];
@@ -71,7 +75,25 @@ const verdictRow = (html, ok) => `<div data-verdict="${ok ? 'ok' : 'bad'}">${htm
 const tagLine = (tag, what = '') => `<div class="sol-res gb-res-text"><b class="gb-case-tag">${escapeHtml(tag)}</b>${what ? ` <span class="gb-case-what">${escapeHtml(what)}</span>` : ''}</div>`;
 // Werte, die man abliest (Kreis, Mittelpunkt), als Ergebnis in Textfarbe
 const givenRes = (source) => `<div class="sol-res gb-res-given">${tex(source)}</div>`;
-const msgList = (items, decimals) => items.map((item) => escapeHtml(message(item, { decimals }))).join('<br>');
+// Was gegen eine zu kleine Sicherheit hilft: Auflast und Wasser nur, wenn die Aufgabe sie hat. inf: F∞ einer Schicht
+// ohne Kohäsion ist massgebend – dann helfen Berme, Auflast und Stützkörper am Fuss nicht (F∞ hängt nur von φ, β und
+// dem Wasser ab; Prüfrunde 26-12, A32R2)
+function remedies(ctx, inf = false) {
+  const m = ctx.model || {};
+  const load = finite(m.q) && m.q > 0;
+  const water = finite(m.gws);
+  if (inf) {
+    return {
+      de: `Abhilfe: Böschung flacher${water ? ', Wasser absenken' : ''} oder die Schicht ohne Kohäsion abdecken, verbessern oder sichern. Berme und Auflast ändern F∞ nicht.`,
+      en: `Remedies: flatter slope${water ? ', lower the water' : ''} or cover, improve or secure the layer without cohesion. A berm or the surcharge does not change F∞.`,
+    };
+  }
+  return {
+    de: `Abhilfe: Böschung flacher, Berme, ${load ? 'Auflast weiter weg oder kleiner, ' : ''}${water ? 'Wasser absenken, ' : ''}Stützkörper am Fuss.`,
+    en: `Remedies: flatter slope, a berm, ${load ? 'surcharge further away or smaller, ' : ''}${water ? 'lower the water, ' : ''}a supporting fill at the toe.`,
+  };
+}
+const msgList = (items, decimals) => items.map((item) => subscripts(escapeHtml(message(item, { decimals })))).join('<br>');
 
 // ---------- Tabellen ----------
 const th = (html, num = true) => `<th${num ? ' class="num"' : ''}>${html}</th>`;
@@ -406,9 +428,9 @@ function soilStep(ctx, sl, model) {
     const dd = f.input(w.depth);
     body += given(tx(
       `Hangwasser parallel zum Gelände mit Flurabstand d = ${dd} m (überall gleich, auch an der Böschung und vor dem Fuss).`,
-      `Slope water parallel to the ground surface at a depth d = ${dd} m below it (the same everywhere, also on the slope face and in front of the toe).`,
+      `Seepage parallel to the ground surface at a depth d = ${dd} m below it (the same everywhere, also on the slope face and in front of the toe).`,
     ));
-    what = L(`Hangwasser, Flurabstand ${dd} m`, `slope water, ${dd} m below the surface`);
+    what = L(`Hangwasser, Flurabstand ${dd} m`, `seepage parallel to the slope, ${dd} m below the surface`);
   } else {
     body += given(tx('Kein Grundwasser.', 'No groundwater.'));
   }
@@ -470,8 +492,8 @@ function designStep(ctx, sl) {
   }
   body += eq(`\\gamma_Q = ${gq}`);
   body += given(tx(
-    `Die Auflast ist eine veränderliche Einwirkung: γ_Q = ${gq} (SIA 260, Bemessungssituation Typ 2). Bodengewicht und Wasser zählen mit 1.0.`,
-    `The surcharge is a variable action: γ_Q = ${gq} (SIA 260, design situation type 2). Soil weight and water count with 1.0.`,
+    `Die Auflast ist eine veränderliche Einwirkung: γ_Q = ${gq} (SIA 260, Grenzzustand Typ 3). Bodengewicht und Wasser zählen mit 1.0.`,
+    `The surcharge is a variable action: γ_Q = ${gq} (SIA 260, limit state type 3). Soil weight and water count with 1.0.`,
   ));
   if (finite(D.qK) && D.qK > 0) {
     const qk = plainNum(D.qK);
@@ -502,7 +524,7 @@ function designStep(ctx, sl) {
 const CASE_TEXT = {
   dry: () => L('trocken', 'dry'),
   wet: () => L('Strömung parallel zum Hang', 'seepage parallel to the slope'),
-  m: () => L('Hangwasser mit Flurabstand', 'slope water below the surface'),
+  m: () => L('Hangwasser mit Flurabstand', 'seepage parallel to the slope, below the surface'),
 };
 
 // h₁ (Dicke der obersten Schicht) und d für den Fall m – nur, wenn sie zum m der Rechnung passen
@@ -545,7 +567,7 @@ function infiniteStep(ctx, sl) {
   if (water) {
     body += note(tx(
       `F_w gilt für Wasser bis OK Gelände, das parallel zum Hang strömt (γ_w = ${gw} kN/m³).${anyM ? ' F_m gilt für Hangwasser mit Flurabstand d: Die Gleitfläche liegt an der Unterkante der obersten Schicht (Tiefe h_1), m ist der Anteil darüber, der im Wasser liegt.' : ''}`,
-      `F_w applies to water up to ground level flowing parallel to the slope (γ_w = ${gw} kN/m³).${anyM ? ' F_m applies to slope water at a depth d: the slip surface lies at the bottom of the top layer (depth h_1), m is the part above it that lies in water.' : ''}`,
+      `F_w applies to water up to ground level flowing parallel to the slope (γ_w = ${gw} kN/m³).${anyM ? ' F_m applies to a seepage line at a depth d: the slip surface lies at the bottom of the top layer (depth h_1), m is the part above it that lies in water.' : ''}`,
     ));
   }
   // Mit Bermen: je Schicht der steilste Böschungsteil, den sie schneidet (row.beta)
@@ -604,20 +626,41 @@ function infiniteStep(ctx, sl) {
   const Fi = `F_{\\infty${S.fd}}`;
   body += res(ref ? `${Fi} = ${ref[0]} = ${underlined(Finf)}` : `${Fi} = ${underlined(Finf)}`);
   const caseText = (CASE_TEXT[gov.case] || CASE_TEXT.dry)();
+  // Schichten ohne Kohäsion (c = 0) zählen zum Urteil (Entscheid vom 21.12.2026); mixed: dazu Schichten mit Kohäsion,
+  // deren F∞ nur Überschlag bleibt
+  const counted = rows.filter((r) => !(finite(r.c) && r.c > 0));
+  const mixed = counted.length > 0 && counted.length < rows.length;
   let reason;
   if (multi) {
     // je Schicht steht oben, welcher Fall zählt; hier nur, wie er gewählt wird und welche Schicht massgebend ist
     let rule = '';
-    if (water && water.kind === 'level') rule = tx('Wasser zählt für eine Schicht, wenn der Spiegel ihren Teil der Böschungsfläche erreicht. ', 'Water counts for a layer if the water level reaches its part of the slope face. ');
-    else if (water && water.kind === 'parallel') rule = tx('Bei Hangwasser zählt F_w, für die oberste Schicht über einer weiteren F_m. ', 'With slope water F_w counts, for the top layer above another one F_m. ');
-    reason = `${rule}${tx(`Massgebend ist die Schicht mit dem kleinsten F: Schicht ${gov.nr} (${caseText}).`, `The layer with the smallest F governs: layer ${gov.nr} (${caseText}).`)}`;
-  } else if (gov.case === 'm') reason = tx('Hangwasser mit Flurabstand: massgebend ist die Gleitfläche an der Unterkante der obersten Schicht (F_m).', 'Slope water below the surface: the slip surface at the bottom of the top layer governs (F_m).');
+    if (water && g.water.kind === 'level') rule = tx('Wasser zählt für eine Schicht, wenn der Spiegel ihren Teil der Böschungsfläche erreicht. ', 'Water counts for a layer if the water level reaches its part of the slope face. ');
+    else if (water && g.water.kind === 'parallel') rule = finite(g.water.depth) && g.water.depth > EPS
+      ? tx('Bei Hangwasser zählt F_w, für die oberste Schicht über einer weiteren der Fall mit Flurabstand (Anteil m). ', 'With seepage parallel to the slope F_w counts, for the top layer above another one the case with the seepage line below the surface (share m). ')
+      : tx('Bei Hangwasser bis OK Gelände (d = 0) ist m = 1: Für die oberste Schicht über einer weiteren gibt auch der Fall mit Flurabstand F mit Wasser bis OK Gelände, für die übrigen zählt F_w. ', 'With seepage up to the ground surface (d = 0) m = 1: for the top layer above another one the case with the seepage line below the surface also gives F with water up to the surface, for the others F_w counts. ');
+    if (mixed) {
+      const nrs = counted.map((r) => r.nr);
+      const de = nrs.length > 1 ? `die Schichten ${nrs.slice(0, -1).join(', ')} und ${nrs[nrs.length - 1]}` : `Schicht ${nrs[0]}`;
+      const en = nrs.length > 1 ? `layers ${nrs.slice(0, -1).join(', ')} and ${nrs[nrs.length - 1]}` : `layer ${nrs[0]}`;
+      reason = `${rule}${tx(`Ohne Kohäsion ${nrs.length > 1 ? 'sind' : 'ist'} hier ${de}. Massgebend ist die Schicht ohne Kohäsion mit dem kleinsten F: Schicht ${gov.nr} (${caseText}).`,
+        `Without cohesion here: ${en}. The layer without cohesion with the smallest F governs: layer ${gov.nr} (${caseText}).`)}`;
+    } else {
+      reason = `${rule}${tx(`Massgebend ist die Schicht mit dem kleinsten F: Schicht ${gov.nr} (${caseText}).`, `The layer with the smallest F governs: layer ${gov.nr} (${caseText}).`)}`;
+    }
+  } else if (gov.case === 'm') reason = tx('Hangwasser mit Flurabstand: massgebend ist die Gleitfläche an der Unterkante der obersten Schicht (F_m).', 'Seepage line below the surface: the slip surface at the bottom of the top layer governs (F_m).');
+  else if (gov.case === 'wet' && g.water && g.water.kind === 'parallel' && finite(g.water.depth) && g.water.depth > EPS) reason = tx('Hangwasser mit Flurabstand d, aber nur eine Schicht: Es zählt F_w (Wasser bis OK Gelände). Den Anteil m bekommt nur die oberste Schicht über einer weiteren (Gleitfläche an ihrer Unterkante); mit nur einer Schicht ist die Tiefe der Gleitfläche offen, F_w liegt auf der sicheren Seite.', 'Seepage line at a depth d, but only one layer: F_w (water up to the ground surface) counts. Only the top layer above another one gets the share m (slip surface at its bottom); with a single layer the depth of the slip surface is open, F_w is on the safe side.');
   else if (gov.case === 'wet') reason = tx('Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (F_w).', 'The water reaches the slope face: F with seepage parallel to the slope governs (F_w).');
   else if (water) reason = tx('Das Wasser erreicht die Böschung nicht: massgebend ist F trocken.', 'The water does not reach the slope face: the dry F governs.');
   else reason = tx('Ohne Wasser gilt F trocken.', 'Without water the dry F applies.');
   body += given(reason);
   const anyC = rows.some((r) => finite(r.c) && r.c > 0);
-  if (anyC) {
+  if (gov.counts) {
+    // F∞ einer Schicht ohne Kohäsion zählt zum Urteil (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12)
+    body += given(tx(
+      `Für Schichten ohne Kohäsion (c = 0) zählt F∞ zum Urteil: Eine solche Schicht kann dicht unter der Oberfläche abrutschen, und die Gleitkreise werden erst ab der Breite b_min gesucht.${mixed ? ' Die Kohäsion bleibt im Überschlag unberücksichtigt; F∞ einer Schicht mit Kohäsion zählt darum nicht.' : ''}`,
+      `For layers without cohesion (c = 0) F∞ counts in the verdict: such a layer can slide just below the surface, and the slip circles are only searched from the width b_min.${mixed ? ' Cohesion is ignored in this estimate; F∞ of a layer with cohesion therefore does not count.' : ''}`,
+    ));
+  } else if (anyC) {
     const low = finite(gov.F) && gov.F < 1;
     body += given(tx(
       `Die Kohäsion bleibt im Überschlag unberücksichtigt (auf der sicheren Seite). Starrkörper und Gleitkreis rechnen mit ihr.${low ? ' Darum kann der Überschlag unter 1 liegen, obwohl die Böschung hält.' : ''}`,
@@ -898,7 +941,7 @@ function wedgeSteps(ctx, sl) {
   if (ctx.explain) {
     body2 += why(tx('Warum noch ein Gleitkreis?', 'Why a slip circle as well?'), [
       tx('Eine Ebene ist eine grobe Annahme für die Bruchfläche. Ein gekrümmter Gleitkreis findet meist einen ungünstigeren Weg durch den Boden; darum folgt das Verfahren nach Bishop.',
-        'A plane is a rough assumption for the failure surface. A curved slip circle usually finds a less favourable path through the soil; that is why the method by Bishop follows.'),
+        'A plane is a rough assumption for the failure surface. A curved slip circle usually finds a less favourable path through the soil; that is why Bishop’s method follows.'),
     ]);
   }
   addStep(ctx, L('Ebene Gleitfuge: Widerstand und Sicherheit', 'Planar slip surface: resistance and factor of safety'), body2);
@@ -997,7 +1040,7 @@ function circleStep(ctx, sl) {
   const pt = (p) => `(${htmlNum(f.len(p.x))} | ${htmlNum(f.len(p.y))})`;
   let body = note(tx(
     'Gesucht ist der Kreis mit der kleinsten Sicherheit. Die Suche legt ein Raster über Mittelpunkt und Radius, rechnet jeden gültigen Kreis nach Bishop und verfeinert um die besten Kandidaten.',
-    'We look for the circle with the smallest factor of safety. The search lays a grid over centre and radius, calculates each valid circle by Bishop and refines around the best candidates.',
+    'We look for the circle with the smallest factor of safety. The search lays a grid over centre and radius, calculates each valid circle with Bishop’s method and refines around the best candidates.',
   ));
   const search = c.search || {};
   if (finite(search.tested)) {
@@ -1007,10 +1050,16 @@ function circleStep(ctx, sl) {
       `Examined: ${search.tested} circles${valid !== null ? `, ${valid} of them valid` : ''}.`,
     ));
   }
+  if (search.own) {
+    body += note(tx(
+      'Dein eigener Gleitkreis war ungünstiger als der zuerst gefundene; die Suche hat darum auch von ihm aus verfeinert.',
+      'Your own slip circle was more critical than the one found first; the search was therefore also refined from it.',
+    ));
+  }
   if (finite(search.rounds) && search.rounds > 1) {
     body += note(tx(
-      'Der beste Kreis lag zuerst am Rand des Suchbereichs; die Suche wurde darum tiefer bzw. weiter wiederholt.',
-      'The best circle first lay at the edge of the search area; the search was therefore repeated deeper or wider.',
+      'Am Rand des Suchbereichs lag zuerst ein ungünstiger Kreis; die Suche wurde darum tiefer bzw. weiter wiederholt.',
+      'A critical circle first lay at the edge of the search area; the search was therefore repeated deeper or wider.',
     ));
   }
   const berms = bermsOf(g);
@@ -1127,7 +1176,7 @@ function slicesStep(ctx, sl) {
         'Slices left of the centre have a negative α: their weight acts against sliding, their driving force is negative.'),
     ]);
   }
-  addStep(ctx, L('Lamellen nach Bishop', 'Slices by Bishop'), body);
+  addStep(ctx, L('Lamellen nach Bishop', 'Slices (Bishop)'), body);
 }
 
 // Auflast P und Wasserdruck U in den Lamellen eines Kreises (Spalten der Tabelle, Glieder der Formeln)
@@ -1279,14 +1328,14 @@ function ownCircleStep(ctx, sl) {
   const g = sl.geometry;
   const f = ctx.f;
   const S = ctx.S;
-  const title = L('Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)');
+  const title = L('Eigener Gleitkreis (Kontrolle)', 'User-defined slip circle (check)');
   const e = L('e', 'own');
   const Fown = `F_{\\text{${L('eigen', 'own')}}${S.fd}}`;
   const input = oc.input && typeof oc.input === 'object' ? oc.input : {};
   const num = (v) => (finite(v) ? f.len(v) : '\\text{–}');
   let body = note(tx(
     'Zur Kontrolle wird ein vorgegebener Kreis nach Bishop nachgerechnet, z. B. ein Kreis aus einem anderen Programm. Es gelten dieselben Regeln wie bei der Suche (Lamellen, Schichten, Wasser, Auflast), nur die Mindestbreite b_min nicht.',
-    'As a check, a given circle is recalculated by Bishop, e.g. a circle from another program. The same rules apply as in the search (slices, layers, water, surcharge), only the minimum width b_min does not.',
+    'As a check, a given circle is recalculated with Bishop’s method, e.g. a circle from another program. The same rules apply as in the search (slices, layers, water, surcharge), only the minimum width b_min does not.',
   ));
   body += givenRes(`M_{\\text{${e}}}\\,(x \\mid y) = (${num(input.x)} \\mid ${num(input.y)})${unit('m')},\\qquad R_{\\text{${e}}} = ${num(input.R)}${unit('m')}`);
   if (!oc.valid || !Array.isArray(oc.slices) || !oc.slices.length || !oc.entry || !oc.exit || !finite(oc.F)) {
@@ -1311,9 +1360,9 @@ function ownCircleStep(ctx, sl) {
   const bmin = finite(minWidth) ? ` = ${f.len(minWidth)} m` : '';
   body += given(finite(minWidth) && width < minWidth - 1e-9
     ? tx(`Der Gleitkörper ist schmaler als b_min${bmin}. Für den eigenen Kreis gilt b_min nicht: Die Mindestbreite begrenzt nur die Suche.`,
-      `The sliding body is narrower than b_min${bmin}. For the own circle b_min does not apply: the minimum width only limits the search.`)
+      `The sliding body is narrower than b_min${bmin}. For your own circle b_min does not apply: the minimum width only limits the search.`)
     : tx(`Für den eigenen Kreis gilt b_min${bmin} nicht: Die Mindestbreite begrenzt nur die Suche.`,
-      `For the own circle b_min${bmin} does not apply: the minimum width only limits the search.`));
+      `For your own circle b_min${bmin} does not apply: the minimum width only limits the search.`));
   const ma = 'm_{\\alpha,i}';
   const { hasP, hasU } = sliceLoads(sl, oc.slices);
   body += note(tx(
@@ -1340,20 +1389,25 @@ function ownCircleStep(ctx, sl) {
       const cmp = oc.compare;
       const params = { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth, design: Boolean(ctx.design) };
       if (gov) params.governs = gov;
+      if (gov === 'infinite' && sl.infinite && sl.infinite.governing) params.layer = sl.infinite.governing.nr;
       const text = message({ code: 'slOwnCircleLower', params }, { decimals: ctx.d });
       body += given(tx(text, text));
+    } else if (gov === 'infinite') {
+      // F∞ einer Schicht ohne Kohäsion ist massgebend (Entscheid vom 21.12.2026)
+      const nr = sl.infinite && sl.infinite.governing ? sl.infinite.governing.nr : '';
+      body += given(tx(`Die unendlich lange Böschung (Schicht ${nr}) bleibt massgebend; das Urteil gilt für sie.`, `The infinite slope (layer ${nr}) remains governing; the verdict applies to it.`));
     } else if (gov === 'free') {
-      body += given(tx('Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend; das Urteil gilt für sie.', 'The free slip surface by Spencer (next section) remains governing; the verdict applies to it.'));
+      body += given(tx('Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend; das Urteil gilt für sie.', 'The free slip surface (Spencer, next section) remains governing; the verdict applies to it.'));
     } else {
       body += given(tx('Der gesuchte Kreis bleibt massgebend; das Urteil gilt für ihn.', 'The searched circle remains governing; the verdict applies to it.'));
     }
   }
   if (ctx.explain) {
-    body += why(tx('Wozu einen eigenen Kreis prüfen?', 'Why check an own circle?'), [
+    body += why(tx('Wozu einen eigenen Kreis prüfen?', 'Why check your own circle?'), [
       tx('So lässt sich ein Kreis aus einem anderen Programm oder aus einer Handrechnung mit denselben Annahmen nachrechnen. Weichen die Sicherheiten ab, liegt es oft an der Einteilung der Lamellen, an Wasser und Auflast oder am Verfahren.',
         'This way a circle from another program or from a hand calculation can be recalculated with the same assumptions. If the factors of safety differ, the reason is often the division into slices, water and surcharge or the method.'),
       tx('b_min hält die Suche von sehr kleinen Kreisen dicht unter der Oberfläche fern. Massgebend bleibt der gesuchte Kreis; ist ein eigener Kreis ungünstiger, lohnt sich ein genauerer Blick auf ihn.',
-        'b_min keeps the search away from very small circles just below the surface. The searched circle remains governing; if an own circle is less favourable, it deserves a closer look.'),
+        'b_min keeps the search away from very small circles just below the surface. The searched circle remains governing; if your own circle is less favourable, it deserves a closer look.'),
     ]);
   }
   addStep(ctx, title, body);
@@ -1434,12 +1488,18 @@ function freeCrackHtml(ctx, sl, j) {
   const f = ctx.f;
   const S = S_PHI(ctx);
   const c = ctx.design ? 'c_d' : 'c';
+  const at = [`x = ${htmlNum(f.len(ck.x))} m, z_c = ${htmlNum(f.len(ck.depth))} m`, `y = ${htmlNum(f.len(ck.yTop))}`, `${htmlNum(f.len(ck.yBottom))} m`];
   let out = given(tx(
-    `Zugriss: Ohne Riss hätte die Lösung oben Zug zwischen den Lamellen (E < 0) – Boden nimmt aber kaum Zug auf, er reisst dort auf. Der Gleitkörper endet deshalb an einem lotrechten Riss bei x = ${htmlNum(f.len(ck.x))} m, z_c = ${htmlNum(f.len(ck.depth))} m tief (von y = ${htmlNum(f.len(ck.yTop))} bis ${htmlNum(f.len(ck.yBottom))} m). Der Riss liegt dort, wo E zum Eintritt hin negativ wird, höchstens so tief wie die Zugzone nach Rankine.`,
-    `Tension crack: without a crack the solution would have tension between the slices near the top (E < 0) – but soil can hardly take tension, it cracks there. The sliding body therefore ends at a vertical crack at x = ${htmlNum(f.len(ck.x))} m, z_c = ${htmlNum(f.len(ck.depth))} m deep (from y = ${htmlNum(f.len(ck.yTop))} to ${htmlNum(f.len(ck.yBottom))} m). The crack lies where E becomes negative towards the entry, at most as deep as the tension zone by Rankine.`,
+    `Zugriss: Bindiger Boden nimmt kaum Zug auf und kann oben lotrecht aufreissen. Der Gleitkörper endet deshalb an einem Riss bei ${at[0]} tief (von ${at[1]} bis ${at[2]}); am Riss wirkt keine Kohäsion. Der Riss steht dort, wo F am kleinsten wird, höchstens so tief wie die Zugzone nach Rankine.`,
+    `Tension crack: cohesive soil can hardly take tension and may crack vertically near the top. The sliding body therefore ends at a crack at ${at[0]} deep (from ${at[1]} to ${at[2]}); no cohesion acts at the crack. The crack is placed where F becomes smallest, at most as deep as the tension zone by Rankine.`,
   ));
-  out += eq(`\\sigma'_v \\cdot K_a - 2 \\cdot ${c} \\cdot \\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ${S}/2),\\qquad \\text{${L('eine Schicht', 'one layer')}: } z_c \\le z_0 = \\dfrac{2 \\cdot ${c}}{\\gamma \\cdot \\tan(45^\\circ - ${S}/2)}`);
+  // z_0 nur, wo es gilt: Riss in einer Schicht und ohne Wasser (mit Auflast reicht die Zugzone weniger tief als z_0). Eine
+  // Formel, damit der zugeklappte Schritt sie ganz zeigt
   const w = crackWater(j);
+  const layers = sl.geometry && Array.isArray(sl.geometry.layers) ? sl.geometry.layers : [];
+  const oneLayer = layers.some((l) => ck.yTop <= l.yTop + 1e-6 && (!finite(l.yBottom) || ck.yBottom >= l.yBottom - 1e-6));
+  const z0 = !w && oneLayer ? `,\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot ${c}}{\\gamma \\cdot \\tan(45^\\circ - ${S}/2)}` : '';
+  out += eq(`\\sigma'_v \\cdot K_a - 2 \\cdot ${c} \\cdot \\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ${S}/2)${z0}`);
   if (w) {
     const gw = sl.geometry && finite(sl.geometry.gammaW) ? sl.geometry.gammaW : 10;
     const hw = f.len(w.water);
@@ -1459,8 +1519,8 @@ function freeSurfaceStep(ctx, sl) {
   const f = ctx.f;
   const pt = (p) => `(${htmlNum(f.len(p.x))} | ${htmlNum(f.len(p.y))})`;
   let body = note(tx(
-    'Gesucht ist die frei geformte Gleitfläche (ein Polygonzug mit Knickpunkten) mit der kleinsten Sicherheit nach Spencer. Die Suche beginnt bei den besten Kreisen der Kreissuche, bei Flächen entlang der Schichtgrenzen, bei Flächen unter den Grenzwinkeln nach Rankine und bei der ebenen Gleitfuge. Eine schnelle Grobsuche (Janbu vereinfacht, nur zum Vorsortieren) verschiebt Ein- und Austritt und die Knickpunkte; die besten Flächen rechnet die Feinsuche mit Spencer weiter, solange F kleiner wird.',
-    'We look for the freely shaped slip surface (a polyline with kinks) with the smallest factor of safety by Spencer. The search starts from the best circles of the circle search, from surfaces along the layer boundaries, from surfaces at the limit angles by Rankine and from the planar slip surface. A fast rough search (simplified Janbu, only for pre-sorting) moves the entry, the exit and the kinks; the fine search continues the best surfaces with Spencer as long as F decreases.',
+    'Gesucht ist die frei geformte Gleitfläche (ein Polygonzug mit Knickpunkten) mit der kleinsten Sicherheit nach Spencer. Die Suche beginnt bei den besten Kreisen der Kreissuche, bei Flächen entlang der Schichtgrenzen, bei Flächen unter den Grenzwinkeln nach Rankine, bei der ebenen Gleitfuge und bei anderen ebenen Flächen. Eine schnelle Grobsuche (Janbu vereinfacht, nur zum Vorsortieren) verschiebt Ein- und Austritt und die Knickpunkte; die besten Flächen rechnet die Feinsuche mit Spencer weiter, solange F kleiner wird.',
+    'We look for the freely shaped slip surface (a polyline with kinks) with the smallest factor of safety by Spencer’s method. The search starts from the best circles of the circle search, from surfaces along the layer boundaries, from surfaces at the limit angles by Rankine, from the planar slip surface and from other planar surfaces. A fast rough search (simplified Janbu, only for pre-sorting) moves the entry, the exit and the kinks; the fine search continues the best surfaces with Spencer as long as F decreases.',
   ));
   const search = j.search || {};
   if (finite(search.tested)) {
@@ -1475,8 +1535,8 @@ function freeSurfaceStep(ctx, sl) {
   const bmin = finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : '';
   const tmin = finite(j.minThickness) && j.minThickness > 0 ? ` = b_min / 5 = ${f.len(j.minThickness)} m` : ' = b_min / 5';
   body += note(tx(
-    `Zulässig ist eine Fläche, wenn ihre Neigung vom Austritt zum Eintritt hin nie abnimmt (keine Kante, die in den Gleitkörper hineinragt), kein Abschnitt steiler als 85° ist, sie ganz unter dem Gelände liegt, der Gleitkörper mindestens b_min${bmin} breit ist wie bei den Kreisen und mindestens t_min${tmin} dick (Dicke t = grösster lotrechter Abstand zwischen Gelände und Gleitfläche). Ein dünnerer Streifen an der Oberfläche ist kein Gleitkörper; das oberflächliche Abrutschen deckt die unendlich lange Böschung ab.`,
-    `A surface is admissible if its inclination never decreases from the exit towards the entry (no edge pointing into the sliding body), no segment is steeper than 85°, it lies entirely below the ground surface, the sliding body is at least b_min${bmin} wide as for the circles and at least t_min${tmin} thick (thickness t = largest vertical distance between the ground surface and the slip surface). A thinner strip at the surface is no sliding body; shallow sliding is covered by the infinite slope.`,
+    `Zulässig ist eine Fläche, wenn ihre Neigung vom Austritt zum Eintritt hin nie abnimmt (keine Kante, die in den Gleitkörper hineinragt), kein Abschnitt steiler als 85° ist, sie ganz unter dem Gelände liegt, der Gleitkörper mindestens b_min${bmin} breit ist wie bei den Kreisen und mindestens t_min${tmin} dick (Dicke t = grösster lotrechter Abstand zwischen Gelände und Gleitfläche). An jeder Ecke der Fläche und an jedem Knick des Geländes muss die Tiefe unter dem Gelände zudem mindestens 2\u00a0% des waagrechten Abstands zum näheren Ende betragen. Ein dünnerer Streifen an der Oberfläche ist kein Gleitkörper; das oberflächliche Abrutschen deckt die unendlich lange Böschung ab.`,
+    `A surface is admissible if its inclination never decreases from the exit towards the entry (no edge pointing into the sliding body), no segment is steeper than 85°, it lies entirely below the ground surface, the sliding body is at least b_min${bmin} wide as for the circles and at least t_min${tmin} thick (thickness t = largest vertical distance between the ground surface and the slip surface). At every corner of the surface and every kink of the ground, the depth below the ground surface must also be at least 2\u00a0% of the horizontal distance to the nearer end. A thinner strip at the surface is no sliding body; shallow sliding is covered by the infinite slope.`,
   ));
   const rk = rankineText(ctx, sl, j);
   body += note(tx(
@@ -1498,6 +1558,9 @@ function freeSurfaceStep(ctx, sl) {
       layer: ['einer Fläche entlang einer Schichtgrenze', 'a surface along a layer boundary'],
       rankine: ['einer Fläche unter den Grenzwinkeln nach Rankine', 'a surface at the limit angles by Rankine'],
       wedge: ['der ebenen Gleitfuge des Starrkörpers', 'the planar slip surface of the rigid body'],
+      // auch die flachen Ebenen, die ab dem Zugriss unter 45° + φ/2 zum Gelände abknicken (Änderungsprüfung 20.12.2026). Das Wort
+      // „Zugriss“ steht hier nicht: Ohne Riss in der Lösung kommt es im Text nicht vor
+      plane: [`einer anderen ebenen Fläche (eine flache auch mit einem Knick, ab dem sie unter 45° + ${ctx.S.phiT}/2 zum Gelände ansteigt)`, `another planar surface (a flat one possibly with a kink from which it rises to the ground at 45° + ${ctx.S.phiT}/2)`],
     };
     const from = START[j.start];
     if (from) {
@@ -1648,7 +1711,7 @@ function freeSlicesStep(ctx, sl) {
         'Then two unknowns remain for the whole sliding body, F and θ – exactly as many as the two conditions: the forces cancel out and the moments cancel out. Bishop and Janbu instead set θ = 0 (horizontal interslice forces) and satisfy only one of the two.'),
     ]);
   }
-  addStep(ctx, L('Lamellen nach Spencer', 'Slices by Spencer'), body);
+  addStep(ctx, L('Lamellen nach Spencer', 'Slices (Spencer)'), body);
 }
 
 // Folge der Iteration (θ, F_f, F_m); lange Folgen gekürzt
@@ -1656,9 +1719,13 @@ function freeIterationHtml(ctx, j) {
   const f = ctx.f;
   const its = Array.isArray(j.iterations) ? j.iterations.filter((r) => r && finite(r.theta) && finite(r.Ff) && finite(r.Fm)) : [];
   if (!its.length) return '';
-  let body = given(tx(
-    `Start mit θ = ${f.theta(its[0].theta)}°: Bei waagrechten Zwischenkräften ist F_f das F von Janbu vereinfacht (ohne Korrekturfaktor), F_m beim Kreis das F nach Bishop. Danach wird θ verändert (Sekantenverfahren, notfalls Abtasten in Schritten und Einschachteln), bis F_f = F_m.`,
-    `Start with θ = ${f.theta(its[0].theta)}°: with horizontal interslice forces F_f is the F of simplified Janbu (without correction factor), F_m for a circle the F by Bishop. Then θ is changed (secant method, if necessary scanning in steps and bracketing) until F_f = F_m.`,
+  // rund jede zehnte Fläche: ab θ = 0 keine oder eine andere Lösung, dann beginnt die Iteration bei θ der Suche
+  let body = given(its[0].theta !== 0 ? tx(
+    `Start mit θ = ${htmlNum(f.theta(its[0].theta))}° aus der Suche: Ab θ = 0 findet die Iteration für diese Fläche keine oder eine andere Lösung. Danach wird θ verändert (Sekantenverfahren, notfalls Abtasten in Schritten und Einschachteln), bis F_f = F_m.`,
+    `Start with θ = ${htmlNum(f.theta(its[0].theta))}° from the search: starting at θ = 0, the iteration finds no solution or a different one for this surface. Then θ is changed (secant method, if necessary scanning in steps and bracketing) until F_f = F_m.`,
+  ) : tx(
+    `Start mit θ = ${htmlNum(f.theta(its[0].theta))}°: Bei waagrechten Zwischenkräften ist F_f das F von Janbu vereinfacht (ohne Korrekturfaktor), F_m beim Kreis das F nach Bishop. Danach wird θ verändert (Sekantenverfahren, notfalls Abtasten in Schritten und Einschachteln), bis F_f = F_m.`,
+    `Start with θ = ${htmlNum(f.theta(its[0].theta))}°: with horizontal interslice forces F_f is the F of simplified Janbu (without correction factor), F_m for a circle the F of Bishop’s method. Then θ is changed (secant method, if necessary scanning in steps and bracketing) until F_f = F_m.`,
   ));
   const head = [th('k', false), th('θ'), th('F<sub>f</sub>'), th('F<sub>m</sub>')];
   const row = (r, k) => `<tr data-free-iter="${k}">${[td(k, false), td(htmlNum(fixed(r.theta, 3))), td(f.iter(r.Ff)), td(f.iter(r.Fm))].join('')}</tr>`;
@@ -1672,6 +1739,13 @@ function freeIterationHtml(ctx, j) {
   body += unitsLine(tx('θ in °; die letzte Zeile ist die Lösung', 'θ in °; the last row is the solution'));
   const steps = its.length - 1;
   body += note(tx(`${steps} ${steps === 1 ? 'Schritt' : 'Schritte'} bis F_f = F_m.`, `${steps} ${steps === 1 ? 'step' : 'steps'} to F_f = F_m.`));
+  // welche Lösung gilt (SPENCER in slope.js: oberer Ast, minTheta, minM, tensionN, tensionE)
+  const pct = (v) => Math.round(100 * v);
+  const wet = !!(j.crack && j.crack.Pw > 0);
+  body += note(tx(
+    `F_f und F_m schneiden sich meist zweimal. Es gilt der Schnittpunkt, in dem F_f mit wachsendem θ von unten durch F_m geht, mit θ ≥ ${htmlNum(SPENCER.minTheta)}° und m_θ ≥ ${htmlNum(SPENCER.minM)} an jeder Lamelle. Im anderen treiben die Zwischenkräfte das Rutschen meist an, und F ist viel zu klein. Lösungen mit viel Zug zählen nicht (an der Basis mehr als ${pct(SPENCER.tensionN)}\u00a0% des Drucks, zwischen den Lamellen mehr als ${pct(SPENCER.tensionE)}\u00a0% der grössten Druckkraft).${wet ? ' Der Anteil des Wassers im Riss an der letzten Lamelle zählt dabei nicht als Zug.' : ''}`,
+    `F_f and F_m usually intersect twice. The intersection that counts is the one where F_f passes through F_m from below as θ increases, with θ ≥ ${htmlNum(SPENCER.minTheta)}° and m_θ ≥ ${htmlNum(SPENCER.minM)} at every slice. At the other one the interslice forces usually drive the sliding, and F is far too small. Solutions with much tension do not count (at the base more than ${pct(SPENCER.tensionN)}\u00a0% of the compression, between the slices more than ${pct(SPENCER.tensionE)}\u00a0% of the largest compressive force).${wet ? ' The share of the water in the crack at the last slice does not count as tension here.' : ''}`,
+  ));
   return body;
 }
 
@@ -1700,15 +1774,15 @@ function freeEquilibriumStep(ctx, sl) {
     'Für ein festes θ hat jede Bedingung ihr eigenes F: F_f aus dem Gleichgewicht der Kräfte (die Q_i heben sich auf) und F_m aus dem Gleichgewicht der Momente um einen festen Punkt P_0. Gesucht ist das θ, bei dem beide gleich sind; dann ist der Gleitkörper im Gleichgewicht der Kräfte und der Momente.',
     'For a fixed θ each condition has its own F: F_f from the equilibrium of forces (the Q_i cancel out) and F_m from the equilibrium of moments about a fixed point P_0. We look for the θ at which both are equal; then the sliding body is in equilibrium of forces and of moments.',
   ));
-  // Wasser im Zugriss: greift am Riss an (Höhe y_w), nicht in der Mitte der letzten Basis (y_n) – Zusatzglied im Moment
+  // Wasser im Zugriss: greift am Riss an (Höhe y_Pw), nicht in der Mitte der letzten Basis (y_n) – Zusatzglied im Moment
   const wet = crackWater(j);
-  const pwM = wet ? ' + P_w \\cdot (y_w - y_n)' : '';
+  const pwM = wet ? ' + P_w \\cdot (y_{Pw} - y_n)' : '';
   body += eq(`\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i${pwM} = 0,\\qquad a_i = (x_i - x_0) \\cdot \\sin\\theta - (y_i - y_0) \\cdot \\cos\\theta`);
   if (wet) {
     const last = j.slices[j.slices.length - 1];
     body += given(tx(
-      `Das Wasser im Riss ist in R_n und T_n der letzten Lamelle enthalten; es greift aber am Riss an, auf y_w = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 über dem Rissgrund), nicht in der Mitte der Basis (y_n = ${htmlNum(ctx.f.len(last.yB))} m). Das Glied P_w · (y_w − y_n) gleicht das im Moment aus.`,
-      `The water in the crack is contained in R_n and T_n of the last slice; but it acts at the crack, at y_w = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 above the bottom of the crack), not at the middle of the base (y_n = ${htmlNum(ctx.f.len(last.yB))} m). The term P_w · (y_w − y_n) corrects this in the moment.`,
+      `Das Wasser im Riss ist in R_n und T_n der letzten Lamelle enthalten; es greift aber am Riss an, auf y_Pw = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 über dem Rissgrund), nicht in der Mitte der Basis (y_n = ${htmlNum(ctx.f.len(last.yB))} m). Das Glied P_w · (y_Pw − y_n) gleicht das im Moment aus.`,
+      `The water in the crack is contained in R_n and T_n of the last slice; but it acts at the crack, at y_Pw = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 above the bottom of the crack), not at the middle of the base (y_n = ${htmlNum(ctx.f.len(last.yB))} m). The term P_w · (y_Pw − y_n) corrects this in the moment.`,
     ));
   }
   const P0 = j.point && finite(j.point.x) && finite(j.point.y) ? j.point : null;
@@ -1741,15 +1815,24 @@ function freeEquilibriumStep(ctx, sl) {
   ));
   body += eq('Z_k = Z_{k-1} + Q_k,\\qquad Z_0 = 0,\\qquad E_k = Z_k \\cdot \\cos\\theta,\\qquad X_k = Z_k \\cdot \\sin\\theta');
   body += freeForcesHtml(ctx, j);
+  if (ctx.explain) body += note(tx('T_i ist derselbe Antrieb wie A_i beim Gleitkreis. Z_k ist hier die Kraft zwischen den Lamellen, nicht der Widerstand Z_i des Gleitkreises.', 'T_i is the same driving force as D_i for the slip circle. Z_k is the force between the slices.'));
 
   if (Fc !== null) {
     const nc = Math.max(nF, apartDigits(j.F, Fc, ctx.mid));
     const same = fixed(j.F, nc) === fixed(Fc, nc);
-    const rel = governs ? '<' : same ? '=' : '>';
+    // kleiner wie in computeSlope (free.F < circle.F); massgebend kann trotzdem F∞ einer Schicht ohne Kohäsion sein
+    const lower = j.F < Fc;
+    const rel = governs || lower ? '<' : same ? '=' : '>';
     body += eq(`${FS} = ${fixed(j.F, nc)} ${rel} ${fixed(Fc, nc)} = F_{\\text{${S.circle}}${S.fd}}`);
-    body += given(governs
-      ? tx('Die freie Gleitfläche ist ungünstiger als der Gleitkreis: Sie ist massgebend.', 'The free slip surface is less favourable than the slip circle: it governs.')
-      : tx('Der Gleitkreis ist nicht günstiger als die freie Gleitfläche: Er bleibt massgebend.', 'The slip circle is not more favourable than the free slip surface: it remains governing.'));
+    if (sl.governs === 'infinite') {
+      body += given(lower
+        ? tx('Die freie Gleitfläche ist ungünstiger als der Gleitkreis. Massgebend ist aber die unendlich lange Böschung (Nachweis).', 'The free slip surface is less favourable than the slip circle. The infinite slope governs, however (check).')
+        : tx('Der Gleitkreis ist nicht günstiger als die freie Gleitfläche. Massgebend ist aber die unendlich lange Böschung (Nachweis).', 'The slip circle is not more favourable than the free slip surface. The infinite slope governs, however (check).'));
+    } else {
+      body += given(governs
+        ? tx('Die freie Gleitfläche ist ungünstiger als der Gleitkreis: Sie ist massgebend.', 'The free slip surface is less favourable than the slip circle: it governs.')
+        : tx('Der Gleitkreis ist nicht günstiger als die freie Gleitfläche: Er bleibt massgebend.', 'The slip circle is not more favourable than the free slip surface: it remains governing.'));
+    }
   }
   // Hinweis bei reinem Kohäsionsboden (vom Rechenkern, nur wenn die freie Fläche massgebend ist)
   const cohesive = (Array.isArray(sl.warnings) ? sl.warnings : []).find((w) => w && w.code === 'slFreeCohesive');
@@ -1768,7 +1851,7 @@ function freeEquilibriumStep(ctx, sl) {
       tx('Spencer (1967): beliebige Form; Gleichgewicht der Kräfte und der Momente, Zwischenkräfte parallel unter dem Winkel θ, der mitgerechnet wird. Ein Korrekturfaktor ist nicht nötig; von Hand ist die Rechnung mit zwei Unbekannten aber mühsam.',
         'Spencer (1967): any shape; equilibrium of forces and of moments, interslice forces parallel at the angle θ, which is calculated as well. No correction factor is needed; by hand, however, the calculation with two unknowns is laborious.'),
       tx('Nicht in Kap. 9: Das Skript rechnet mit dem Gleitkreis nach Bishop; ohne den Umschalter zählt nur er.',
-        'Not in chapter 9: the course notes use the slip circle by Bishop; without the switch only it counts.'),
+        'Not in chapter 9: the course notes use the slip circle (Bishop); without the switch only it counts.'),
     ]);
   }
   addStep(ctx, L('Kräfte- und Momentengleichgewicht', 'Equilibrium of forces and moments'), body);
@@ -1777,8 +1860,10 @@ function freeEquilibriumStep(ctx, sl) {
 // Abschnitt „Freie Gleitfläche nach Spencer“: drei Schritte; ohne zulässige Fläche nur ein Hinweis (slFreeNone)
 function freeSteps(ctx, sl) {
   if (!freeValid(sl.free)) {
-    const text = message({ code: 'slFreeNone', params: {} }, { decimals: ctx.d });
-    addStep(ctx, L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer'), given(tx(text, text)));
+    // ist F∞ einer Schicht ohne Kohäsion massgebend, nennt der Hinweis sie statt des Kreises
+    const inf = sl.governs === 'infinite' && sl.infinite && sl.infinite.governing ? { layer: sl.infinite.governing.nr } : {};
+    const text = message({ code: 'slFreeNone', params: inf }, { decimals: ctx.d });
+    addStep(ctx, L('Freie Gleitfläche nach Spencer', 'Free slip surface (Spencer)'), given(tx(text, text)));
     return;
   }
   freeSurfaceStep(ctx, sl);
@@ -1787,6 +1872,39 @@ function freeSteps(ctx, sl) {
 }
 
 // ---------- Nachweis ----------
+
+// Was die unendlich lange Böschung zum Urteil beiträgt (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12): F∞ der
+// massgebenden Schicht, counts = sie hat keine Kohäsion (zählt zum Urteil), governs = F∞ trägt das Urteil
+function infVerdict(sl) {
+  const g = sl.infinite && sl.infinite.governing;
+  const F = g && finite(g.F) ? g.F : null;
+  const counts = Boolean(g && g.counts && F !== null);
+  return { g, F, counts, governs: counts && sl.governs === 'infinite' };
+}
+
+// Vorschlag 3 (Entscheid vom 21.12.2026): Hinweis zu Taylor-Aufgaben – nur, wenn eine Schicht Reibung und Kohäsion hat
+// (ohne Kohäsion gibt es kein Taylor-Diagramm, mit φ = 0 ist F auf c dasselbe)
+function taylorNote(sl) {
+  const layers = sl.geometry && Array.isArray(sl.geometry.layers) ? sl.geometry.layers : [];
+  if (!layers.some((l) => finite(l.c) && l.c > 0 && finite(l.phi) && l.phi > 0)) return '';
+  return given(tx(
+    'Zu Taylor-Aufgaben: Das F der App gilt für tan φ und c gemeinsam (beide durch F geteilt); Taylor-Diagramme rechnen F meist nur auf c, ihr F ist darum nicht direkt vergleichbar.',
+    'On Taylor problems: the app’s F applies to tan φ and c together (both divided by F); Taylor charts usually apply F to c only, so their F is not directly comparable.',
+  ));
+}
+
+// Satz, wer massgebend ist, wenn F∞ einer Schicht ohne Kohäsion mitzählt (iv aus infVerdict); other: Name des
+// massgebenden Lamellenverfahrens ('circle' | 'free'), wenn nicht F∞
+function infGovernsText(ctx, iv, other) {
+  const fd = ctx.design ? ',d' : '';
+  if (iv.governs) {
+    return given(tx(
+      `Massgebend ist die unendlich lange Böschung in Schicht ${iv.g.nr} (ohne Kohäsion): F∞${fd} ist kleiner als ${other === 'free' ? 'Gleitkreis und freie Gleitfläche' : `F_Kreis${fd}`}.`,
+      `The infinite slope in layer ${iv.g.nr} (without cohesion) governs: F∞${fd} is smaller than ${other === 'free' ? 'the slip circle and the free slip surface' : `F_circle${fd}`}.`,
+    ));
+  }
+  return '';
+}
 
 function proofStep(ctx, sl) {
   const f = ctx.f;
@@ -1804,47 +1922,73 @@ function proofStep(ctx, sl) {
     freeProofStep(ctx, sl, title);
     return;
   }
-  let body = design
-    ? note(tx(
-      'Massgebend ist der Gleitkreis nach Bishop mit den Bemessungswerten φ_d, c_d und q_d. F_d ist die kleinste Sicherheit aller untersuchten Kreise; sie muss mindestens 1.00 erreichen (SIA 267).',
-      'The slip circle by Bishop with the design values φ_d, c_d and q_d governs. F_d is the smallest factor of safety of all circles examined; it must reach at least 1.00 (SIA 267).',
-    ))
-    : note(tx(
-      'Massgebend ist der Gleitkreis nach Bishop: Er berücksichtigt Kohäsion, Schichten, Wasser und Auflast. F_min ist die kleinste Sicherheit aller untersuchten Kreise; sie muss mindestens F_erf erreichen.',
-      'The slip circle by Bishop governs: it accounts for cohesion, layers, water and surcharge. F_min is the smallest factor of safety of all circles examined; it must reach at least F_req.',
-    ));
-  const inf = sl.infinite && sl.infinite.governing && finite(sl.infinite.governing.F) ? sl.infinite.governing.F : null;
+  // F∞ einer Schicht ohne Kohäsion zählt mit (Entscheid vom 21.12.2026): dann nennt der Text beide Verfahren
+  const iv = infVerdict(sl);
+  let body;
+  if (iv.counts) {
+    body = design
+      ? note(tx(
+        'Massgebend ist die kleinste Sicherheit aus dem Gleitkreis nach Bishop und der unendlich langen Böschung der Schichten ohne Kohäsion, die in der Böschungsfläche austreten, alle mit den Bemessungswerten φ_d, c_d und q_d. Sie muss mindestens 1.00 erreichen (SIA 267).',
+        'The smallest factor of safety of the slip circle (Bishop) and the infinite slope of the layers without cohesion that emerge at the slope face governs, all with the design values φ_d, c_d and q_d. It must reach at least 1.00 (SIA 267).',
+      ))
+      : note(tx(
+        'Massgebend ist die kleinste Sicherheit aus dem Gleitkreis nach Bishop und der unendlich langen Böschung der Schichten ohne Kohäsion, die in der Böschungsfläche austreten. Der Kreis berücksichtigt Kohäsion, Schichten, Wasser und Auflast; F∞ erfasst das flache Abrutschen einer Schicht ohne Kohäsion, schmaler als b_min. F_min muss mindestens F_erf erreichen.',
+        'The smallest factor of safety of the slip circle (Bishop) and the infinite slope of the layers without cohesion that emerge at the slope face governs. The circle accounts for cohesion, layers, water and surcharge; F∞ covers the shallow sliding of a layer without cohesion, narrower than b_min. F_min must reach at least F_req.',
+      ));
+  } else {
+    body = design
+      ? note(tx(
+        'Massgebend ist der Gleitkreis nach Bishop mit den Bemessungswerten φ_d, c_d und q_d. F_d ist die kleinste Sicherheit aller untersuchten Kreise; sie muss mindestens 1.00 erreichen (SIA 267).',
+        'The slip circle (Bishop) with the design values φ_d, c_d and q_d governs. F_d is the smallest factor of safety of all circles examined; it must reach at least 1.00 (SIA 267).',
+      ))
+      : note(tx(
+        'Massgebend ist der Gleitkreis nach Bishop: Er berücksichtigt Kohäsion, Schichten, Wasser und Auflast. F_min ist die kleinste Sicherheit aller untersuchten Kreise; sie muss mindestens F_erf erreichen.',
+        'The slip circle (Bishop) governs: it accounts for cohesion, layers, water and surcharge. F_min is the smallest factor of safety of all circles examined; it must reach at least F_req.',
+      ));
+  }
+  const inf = iv.F;
   const wedge = sl.wedge && finite(sl.wedge.F) ? sl.wedge.F : null;
+  // F des Kreises: ist F∞ massgebend, mit so vielen Stellen, dass er sich von F∞ unterscheidet (ctx.FdigitsCircle)
+  const Fc = sl.circle && finite(sl.circle.F) ? sl.circle.F : v.F;
   const compare = [];
-  if (inf !== null) compare.push(`F_{\\infty${S.fd}} = ${f.safe(inf)}`);
+  if (inf !== null) compare.push(`F_{\\infty${S.fd}} = ${iv.governs ? fixed(inf, Math.max(ctx.Fdigits, ctx.FdigitsCircle)) : f.safe(inf)}`);
   if (wedge !== null) compare.push(`F_{\\text{${S.wedge}}${S.fd}} = ${f.safe(wedge)}`);
-  compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(v.F, ctx.Fdigits)}`);
+  compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(Fc, iv.governs ? ctx.FdigitsCircle : ctx.Fdigits)}`);
   body += eq(compare.join(',\\qquad '));
   const t = verdictTexts(v.F, v.Freq, ok, ctx.mid, 'ge', 'exact');
+  const govSym = iv.governs ? `F_{\\infty${S.fd}}` : `F_{\\text{${S.circle}}${S.fd}}`;
   body += design
-    ? verdictRow(res(`F_{d} = F_{\\text{${S.circle}},d} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
-    : verdictRow(res(`F_{\\min} = F_{\\text{${S.circle}}} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
+    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+  if (iv.counts) {
+    const fd = design ? ',d' : '';
+    body += iv.governs
+      ? infGovernsText(ctx, iv, 'circle')
+      : given(tx(`Massgebend ist der Gleitkreis nach Bishop: F_Kreis${fd} ist nicht grösser als F∞${fd}.`, `The slip circle (Bishop) governs: F_circle${fd} is not greater than F∞${fd}.`));
+  }
   if (design && !ok) {
     body += given(tx(
-      'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken, Stützkörper am Fuss.',
-      'F_d < 1.00: the check with design values to SIA 267 is not satisfied. Remedies: flatter slope, surcharge further away or smaller, lower the water, berm at the toe.',
+      'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. ' + remedies(ctx, iv && iv.governs).de,
+      'F_d < 1.00: the check with design values to SIA 267 is not satisfied. ' + remedies(ctx, iv && iv.governs).en,
     ));
   } else if (design) {
     body += note(tx('Der Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt.', 'The check with design values to SIA 267 is satisfied.'));
   } else if (v.F < 1) {
     body += given(tx(
-      'F < 1: Die Böschung ist rechnerisch nicht standsicher – die treibenden Kräfte überwiegen. Sie muss flacher werden, entlastet oder gestützt werden (z. B. Auflast weiter weg, Wasser absenken, Stützkörper am Fuss).',
-      'F < 1: the slope is not stable by calculation – the driving forces prevail. It has to be flattened, unloaded or supported (e.g. surcharge further away, lower the water, berm at the toe).',
+      'F < 1: Die Böschung ist rechnerisch nicht standsicher – die treibenden Kräfte überwiegen. ' + remedies(ctx, iv && iv.governs).de,
+      'F < 1: the slope is not stable by calculation – the driving forces prevail. ' + remedies(ctx, iv && iv.governs).en,
     ));
   } else if (!ok) {
     body += given(tx(
-      `Die erforderliche Sicherheit F_${S.erf} = ${plainNum(v.Freq)} ist nicht erreicht. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken.`,
-      `The required factor of safety F_${S.erf} = ${plainNum(v.Freq)} is not reached. Remedies: flatter slope, surcharge further away or smaller, lower the water.`,
+      `Die erforderliche Sicherheit F_${S.erf} = ${plainNum(v.Freq)} ist nicht erreicht. ${remedies(ctx, iv && iv.governs).de}`,
+      `The required factor of safety F_${S.erf} = ${plainNum(v.Freq)} is not reached. ${remedies(ctx, iv && iv.governs).en}`,
     ));
   } else {
     body += note(tx('Die Böschung ist mit der geforderten Sicherheit standsicher.', 'The slope is stable with the required factor of safety.'));
   }
-  if (inf !== null && inf < v.F - 1e-9) {
+  // nur Überschlag (Schicht mit Kohäsion): F∞ kleiner als das Urteil wird erklärt; zählt F∞ mit, ist er nie kleiner
+  const infG = sl.infinite && sl.infinite.governing && finite(sl.infinite.governing.F) ? sl.infinite.governing.F : null;
+  if (!iv.counts && infG !== null && infG < v.F - 1e-9) {
     const gov = sl.infinite.governing;
     const row = (sl.infinite.rows || []).find((r) => r.nr === gov.nr) || {};
     const cohesion = finite(row.c) && row.c > 0;
@@ -1857,28 +2001,37 @@ function proofStep(ctx, sl) {
       `The infinite slope gives a smaller F here. It is only an estimate for a very long, uniform slope${why1.length ? ` and ${why1.join(' and ')}` : ''}.${!cohesion ? ' Without cohesion shallow circles close to the surface approach this value.' : ''}`,
     ));
   }
-  if (wedge !== null && wedge < v.F - 1e-9) {
+  // ebene Gleitfuge kleiner als der Kreis (mit F∞ massgebend weiterhin gegen den Kreis verglichen)
+  if (wedge !== null && wedge < Fc - 1e-9) {
     body += note(tx(
       'Die ebene Gleitfuge gibt hier ein kleineres F als der Kreis: Auch dieser Bruchmechanismus verdient Beachtung.',
       'The planar slip surface gives a smaller F than the circle here: this failure mechanism also deserves attention.',
     ));
   }
+  body += taylorNote(sl);
   if (ctx.explain) {
-    body += why(tx('Warum ist der Kreis massgebend?', 'Why does the circle govern?'), [
-      tx('Die unendlich lange Böschung kennt weder Höhe noch Kohäsion, die ebene Gleitfuge nur eine Form der Bruchfläche. Der Gleitkreis rechnet Lamelle für Lamelle mit Boden, Wasser und Auflast und probiert sehr viele Kreise durch – er findet die ungünstigste Bruchfläche dieser Form.',
-        'The infinite slope knows neither height nor cohesion, the planar surface only one shape of failure surface. The slip circle calculates slice by slice with soil, water and surcharge and tries very many circles – it finds the least favourable failure surface of this shape.'),
-      design
-        ? tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F_d = 1 heisst: mit den Bemessungswerten gerade noch im Gleichgewicht. Die Reserve steckt schon in φ_d, c_d und q_d.',
-          'F is the ratio of resisting to driving forces along the failure surface. F_d = 1 means: just in equilibrium with the design values. The reserve is already contained in φ_d, c_d and q_d.')
-        : tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F = 1 heisst: gerade noch im Gleichgewicht. F_erf verlangt eine Reserve dazu.',
-          'F is the ratio of resisting to driving forces along the failure surface. F = 1 means: just in equilibrium. F_req demands a reserve on top.'),
-    ]);
+    const fExplain = design
+      ? tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F_d = 1 heisst: mit den Bemessungswerten gerade noch im Gleichgewicht. Die Reserve steckt schon in φ_d, c_d und q_d.',
+        'F is the ratio of resisting to driving forces along the failure surface. F_d = 1 means: just in equilibrium with the design values. The reserve is already contained in φ_d, c_d and q_d.')
+      : tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F = 1 heisst: gerade noch im Gleichgewicht. F_erf verlangt eine Reserve dazu.',
+        'F is the ratio of resisting to driving forces along the failure surface. F = 1 means: just in equilibrium. F_req demands a reserve on top.');
+    body += iv.governs
+      ? why(tx('Warum zählt hier die unendlich lange Böschung?', 'Why does the infinite slope count here?'), [
+        tx('In einer Schicht ohne Kohäsion hält nur die Reibung. Ein flacher Gleitkörper dicht unter der Oberfläche hat dann die Sicherheit F∞ = tan φ / tan β, gleich wie dünn er ist. Die Gleitkreise werden erst ab der Breite b_min gesucht; F∞ erfasst die schmaleren.',
+          'In a layer without cohesion only friction holds. A shallow sliding body just below the surface then has the factor of safety F∞ = tan φ / tan β, however thin it is. The slip circles are only searched from the width b_min; F∞ covers the narrower ones.'),
+        fExplain,
+      ])
+      : why(tx('Warum ist der Kreis massgebend?', 'Why does the circle govern?'), [
+        tx('Die unendlich lange Böschung kennt weder Höhe noch Kohäsion, die ebene Gleitfuge nur eine Form der Bruchfläche. Der Gleitkreis rechnet Lamelle für Lamelle mit Boden, Wasser und Auflast und probiert sehr viele Kreise durch – er findet die ungünstigste Bruchfläche dieser Form.',
+          'The infinite slope knows neither height nor cohesion, the planar surface only one shape of failure surface. The slip circle calculates slice by slice with soil, water and surcharge and tries very many circles – it finds the least favourable failure surface of this shape.'),
+        fExplain,
+      ]);
   }
   addStep(ctx, title, body);
 }
 
 // Nachweis mit dem Umschalter: Kreis nach Bishop und freie Fläche nach Spencer nebeneinander, das kleinere F ist
-// massgebend und wird benannt
+// massgebend und wird benannt; zählt F∞ einer Schicht ohne Kohäsion mit, das kleinste der drei
 function freeProofStep(ctx, sl, title) {
   const f = ctx.f;
   const S = ctx.S;
@@ -1887,59 +2040,85 @@ function freeProofStep(ctx, sl, title) {
   const design = Boolean(ctx.design);
   const j = freeValid(sl.free) ? sl.free : null;
   const governs = j && sl.governs === 'free';
+  const iv = infVerdict(sl);
   const Fc = sl.circle && finite(sl.circle.F) ? sl.circle.F : v.F;
-  let body = design
-    ? note(tx(
-      'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer, beide mit den Bemessungswerten φ_d, c_d und q_d. Sie muss mindestens 1.00 erreichen (SIA 267).',
-      'The smaller factor of safety of the slip circle by Bishop and the free slip surface by Spencer governs, both with the design values φ_d, c_d and q_d. It must reach at least 1.00 (SIA 267).',
-    ))
-    : note(tx(
-      'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer: Beide berücksichtigen Kohäsion, Schichten, Wasser und Auflast. F_min ist die kleinste Sicherheit aller untersuchten Kreise und Flächen; sie muss mindestens F_erf erreichen.',
-      'The smaller factor of safety of the slip circle by Bishop and the free slip surface by Spencer governs: both account for cohesion, layers, water and surcharge. F_min is the smallest factor of safety of all circles and surfaces examined; it must reach at least F_req.',
-    ));
+  let body;
+  if (iv.counts) {
+    body = design
+      ? note(tx(
+        'Massgebend ist die kleinste Sicherheit aus Gleitkreis nach Bishop, freier Gleitfläche nach Spencer und unendlich langer Böschung der Schichten ohne Kohäsion, die in der Böschungsfläche austreten, alle mit den Bemessungswerten φ_d, c_d und q_d. Sie muss mindestens 1.00 erreichen (SIA 267).',
+        'The smallest factor of safety of the slip circle (Bishop), the free slip surface (Spencer) and the infinite slope of the layers without cohesion that emerge at the slope face governs, all with the design values φ_d, c_d and q_d. It must reach at least 1.00 (SIA 267).',
+      ))
+      : note(tx(
+        'Massgebend ist die kleinste Sicherheit aus Gleitkreis nach Bishop, freier Gleitfläche nach Spencer und unendlich langer Böschung der Schichten ohne Kohäsion, die in der Böschungsfläche austreten. Kreis und Fläche berücksichtigen Kohäsion, Schichten, Wasser und Auflast; F∞ erfasst das flache Abrutschen einer Schicht ohne Kohäsion, schmaler als b_min. F_min muss mindestens F_erf erreichen.',
+        'The smallest factor of safety of the slip circle (Bishop), the free slip surface (Spencer) and the infinite slope of the layers without cohesion that emerge at the slope face governs. Circle and surface account for cohesion, layers, water and surcharge; F∞ covers the shallow sliding of a layer without cohesion, narrower than b_min. F_min must reach at least F_req.',
+      ));
+  } else {
+    body = design
+      ? note(tx(
+        'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer, beide mit den Bemessungswerten φ_d, c_d und q_d. Sie muss mindestens 1.00 erreichen (SIA 267).',
+        'The smaller factor of safety of the slip circle (Bishop) and the free slip surface (Spencer) governs, both with the design values φ_d, c_d and q_d. It must reach at least 1.00 (SIA 267).',
+      ))
+      : note(tx(
+        'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer: Beide berücksichtigen Kohäsion, Schichten, Wasser und Auflast. F_min ist die kleinste Sicherheit aller untersuchten Kreise und Flächen; sie muss mindestens F_erf erreichen.',
+        'The smaller factor of safety of the slip circle (Bishop) and the free slip surface (Spencer) governs: both account for cohesion, layers, water and surcharge. F_min is the smallest factor of safety of all circles and surfaces examined; it must reach at least F_req.',
+      ));
+  }
   if (!j) {
-    const text = message({ code: 'slFreeNone', params: {} }, { decimals: ctx.d });
+    const text = message({ code: 'slFreeNone', params: iv.governs ? { layer: iv.g.nr } : {} }, { decimals: ctx.d });
     body += given(tx(text, text));
   }
-  const inf = sl.infinite && sl.infinite.governing && finite(sl.infinite.governing.F) ? sl.infinite.governing.F : null;
+  const inf = iv.F;
   const wedge = sl.wedge && finite(sl.wedge.F) ? sl.wedge.F : null;
   // Kreis und Fläche mit so vielen Stellen, dass sie sich unterscheiden (mindestens wie das Urteil)
   const n = j ? Math.max(ctx.Fdigits, apartDigits(Fc, j.F, ctx.mid)) : ctx.Fdigits;
+  // ist F∞ massgebend: Kreis und Fläche zusätzlich so genau, dass sie sich von F∞ unterscheiden
+  const nLam = iv.governs ? Math.max(n, apartDigits(Fc, inf, ctx.mid), j ? apartDigits(j.F, inf, ctx.mid) : 0) : n;
   const compare = [];
-  if (inf !== null) compare.push(`F_{\\infty${S.fd}} = ${f.safe(inf)}`);
+  if (inf !== null) compare.push(`F_{\\infty${S.fd}} = ${iv.governs ? fixed(inf, Math.max(ctx.Fdigits, ctx.FdigitsCircle)) : f.safe(inf)}`);
   if (wedge !== null) compare.push(`F_{\\text{${S.wedge}}${S.fd}} = ${f.safe(wedge)}`);
-  compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(Fc, n)}`);
-  if (j) compare.push(`F_{\\text{Spencer}${S.fd}} = ${fixed(j.F, n)}`);
+  compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(Fc, nLam)}`);
+  if (j) compare.push(`F_{\\text{Spencer}${S.fd}} = ${fixed(j.F, nLam)}`);
   body += eq(compare.join(',\\qquad '));
   const t = verdictTexts(v.F, v.Freq, ok, ctx.mid, 'ge', 'exact');
-  const govName = governs ? 'Spencer' : S.circle;
+  const govSym = iv.governs ? `F_{\\infty${S.fd}}` : `F_{\\text{${governs ? 'Spencer' : S.circle}}${S.fd}}`;
   body += design
-    ? verdictRow(res(`F_{d} = F_{\\text{${govName}},d} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
-    : verdictRow(res(`F_{\\min} = F_{\\text{${govName}}} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
-  body += given(governs
-    ? tx('Massgebend ist die freie Gleitfläche nach Spencer.', 'The free slip surface by Spencer governs.')
-    : tx('Massgebend ist der Gleitkreis nach Bishop.', 'The slip circle by Bishop governs.'));
+    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
+    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+  // Vorschlag 5 (Entscheid vom 21.12.2026): freie Fläche massgebend und weniger als 2 % über F_erf (sl.verdict.close)
+  if (governs && v.close) {
+    const text = message({ code: 'slFreeClose', params: {} }, { decimals: ctx.d });
+    body += given(tx(text, text));
+  }
+  if (iv.governs) body += infGovernsText(ctx, iv, j ? 'free' : 'circle');
+  else {
+    body += given(governs
+      ? tx('Massgebend ist die freie Gleitfläche nach Spencer.', 'The free slip surface (Spencer) governs.')
+      : tx('Massgebend ist der Gleitkreis nach Bishop.', 'The slip circle (Bishop) governs.'));
+  }
   if (design && !ok) {
     body += given(tx(
-      'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken, Stützkörper am Fuss.',
-      'F_d < 1.00: the check with design values to SIA 267 is not satisfied. Remedies: flatter slope, surcharge further away or smaller, lower the water, berm at the toe.',
+      'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. ' + remedies(ctx, iv && iv.governs).de,
+      'F_d < 1.00: the check with design values to SIA 267 is not satisfied. ' + remedies(ctx, iv && iv.governs).en,
     ));
   } else if (design) {
     body += note(tx('Der Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt.', 'The check with design values to SIA 267 is satisfied.'));
   } else if (v.F < 1) {
     body += given(tx(
-      'F < 1: Die Böschung ist rechnerisch nicht standsicher – die treibenden Kräfte überwiegen. Sie muss flacher werden, entlastet oder gestützt werden (z. B. Auflast weiter weg, Wasser absenken, Stützkörper am Fuss).',
-      'F < 1: the slope is not stable by calculation – the driving forces prevail. It has to be flattened, unloaded or supported (e.g. surcharge further away, lower the water, berm at the toe).',
+      'F < 1: Die Böschung ist rechnerisch nicht standsicher – die treibenden Kräfte überwiegen. ' + remedies(ctx, iv && iv.governs).de,
+      'F < 1: the slope is not stable by calculation – the driving forces prevail. ' + remedies(ctx, iv && iv.governs).en,
     ));
   } else if (!ok) {
     body += given(tx(
-      `Die erforderliche Sicherheit F_${S.erf} = ${plainNum(v.Freq)} ist nicht erreicht. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken.`,
-      `The required factor of safety F_${S.erf} = ${plainNum(v.Freq)} is not reached. Remedies: flatter slope, surcharge further away or smaller, lower the water.`,
+      `Die erforderliche Sicherheit F_${S.erf} = ${plainNum(v.Freq)} ist nicht erreicht. ${remedies(ctx, iv && iv.governs).de}`,
+      `The required factor of safety F_${S.erf} = ${plainNum(v.Freq)} is not reached. ${remedies(ctx, iv && iv.governs).en}`,
     ));
   } else {
     body += note(tx('Die Böschung ist mit der geforderten Sicherheit standsicher.', 'The slope is stable with the required factor of safety.'));
   }
-  if (inf !== null && inf < v.F - 1e-9) {
+  // nur Überschlag (Schicht mit Kohäsion): F∞ kleiner als das Urteil wird erklärt; zählt F∞ mit, ist er nie kleiner
+  const infG = sl.infinite && sl.infinite.governing && finite(sl.infinite.governing.F) ? sl.infinite.governing.F : null;
+  if (!iv.counts && infG !== null && infG < v.F - 1e-9) {
     const gov = sl.infinite.governing;
     const row = (sl.infinite.rows || []).find((r) => r.nr === gov.nr) || {};
     const cohesion = finite(row.c) && row.c > 0;
@@ -1952,16 +2131,22 @@ function freeProofStep(ctx, sl, title) {
       `The infinite slope gives a smaller F here. It is only an estimate for a very long, uniform slope${why1.length ? ` and ${why1.join(' and ')}` : ''}.${!cohesion ? ' Without cohesion shallow slip surfaces close to the surface approach this value.' : ''}`,
     ));
   }
-  if (wedge !== null && wedge < v.F - 1e-9) {
+  // ebene Gleitfuge kleiner als Kreis und freie Fläche (mit F∞ massgebend weiterhin gegen diese beiden verglichen)
+  const Flam = j ? Math.min(Fc, j.F) : Fc;
+  if (wedge !== null && wedge < Flam - 1e-9) {
     body += note(tx(
       'Die ebene Gleitfuge gibt hier ein kleineres F als Kreis und freie Fläche: Auch dieser Bruchmechanismus verdient Beachtung.',
       'The planar slip surface gives a smaller F than the circle and the free surface here: this failure mechanism also deserves attention.',
     ));
   }
+  body += taylorNote(sl);
   if (ctx.explain) {
     body += why(tx('Warum zählt die kleinere Sicherheit?', 'Why does the smaller factor of safety count?'), [
-      tx('Kreis und freie Fläche sind zwei Formen der Bruchfläche, beide Lamelle für Lamelle mit Boden, Wasser und Auflast gerechnet. Der Boden bricht dort, wo er am schwächsten ist: massgebend ist darum die kleinere Sicherheit. Die unendlich lange Böschung und die ebene Gleitfuge bleiben Überschläge.',
-        'The circle and the free surface are two shapes of failure surface, both calculated slice by slice with soil, water and surcharge. The soil fails where it is weakest: the smaller factor of safety therefore governs. The infinite slope and the planar slip surface remain estimates.'),
+      iv.counts
+        ? tx('Kreis und freie Fläche sind zwei Formen der Bruchfläche, beide Lamelle für Lamelle mit Boden, Wasser und Auflast gerechnet; F∞ ist das flache Abrutschen einer Schicht ohne Kohäsion dicht unter der Oberfläche. Der Boden bricht dort, wo er am schwächsten ist: massgebend ist darum die kleinste Sicherheit. Die ebene Gleitfuge bleibt ein Überschlag.',
+          'The circle and the free surface are two shapes of failure surface, both calculated slice by slice with soil, water and surcharge; F∞ is the shallow sliding of a layer without cohesion just below the surface. The soil fails where it is weakest: the smallest factor of safety therefore governs. The planar slip surface remains an estimate.')
+        : tx('Kreis und freie Fläche sind zwei Formen der Bruchfläche, beide Lamelle für Lamelle mit Boden, Wasser und Auflast gerechnet. Der Boden bricht dort, wo er am schwächsten ist: massgebend ist darum die kleinere Sicherheit. Die unendlich lange Böschung und die ebene Gleitfuge bleiben Überschläge.',
+          'The circle and the free surface are two shapes of failure surface, both calculated slice by slice with soil, water and surcharge. The soil fails where it is weakest: the smaller factor of safety therefore governs. The infinite slope and the planar slip surface remain estimates.'),
       design
         ? tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F_d = 1 heisst: mit den Bemessungswerten gerade noch im Gleichgewicht. Die Reserve steckt schon in φ_d, c_d und q_d.',
           'F is the ratio of resisting to driving forces along the failure surface. F_d = 1 means: just in equilibrium with the design values. The reserve is already contained in φ_d, c_d and q_d.')
@@ -2013,8 +2198,11 @@ function slopeSolutionSteps(model, sl, opts = {}) {
     // Stellen der Sicherheit des Kreises: wie im Nachweis (Zahl passt zum Urteil)
     ctx.Fdigits = v && finite(v.F) && finite(v.Freq) ? verdictTexts(v.F, v.Freq, Boolean(v.ok), ctx.mid, 'ge', 'exact').digits : ctx.mid;
     // Stellen von F_Kreis: wie im Nachweis; ist die freie Fläche massgebend, so viele, dass sich beide unterscheiden
+    // ist F∞ einer Schicht ohne Kohäsion massgebend, so viele, dass sich F_Kreis von F∞ unterscheidet
+    const infF = sl.infinite && sl.infinite.governing ? sl.infinite.governing.F : null;
     ctx.FdigitsCircle = freeShown(sl) && sl.governs === 'free' && freeValid(sl.free) && finite(sl.circle.F)
-      ? apartDigits(sl.circle.F, sl.free.F, ctx.mid) : ctx.Fdigits;
+      ? apartDigits(sl.circle.F, sl.free.F, ctx.mid)
+      : sl.governs === 'infinite' && finite(infF) && finite(sl.circle.F) ? apartDigits(sl.circle.F, infF, ctx.mid) : ctx.Fdigits;
     if (ctx.d < 2) ctx.blocks.push(roundingLine(ctx.d));
 
     ctx.part = 'slopeGeo';

@@ -6,21 +6,23 @@ import {
   snapshotText, reviveSnapshot, agoText, exampleMenu, exampleModel, exampleTitle, contentKey, getPath, setPath,
   modeAssumptions, modeDeviations, switchMode, applyModeDefaults, modeNoticeHtml, modeDescription, modeName, fieldText,
   sheetCaseLocal, sheetCaseText, situationKey, situationLabel, compute, resultMessages, issueEntries, cardOfField, statusOf, sheetField,
-  earthHtml, sheetHtml, wallHtml, ratioHtml, fallbackFigure, countsText, layerColorIndex, LAYER_COLORS, fx,
+  earthHtml, sheetHtml, wallHtml, ratioHtml, fallbackFigure, fbFont, fbMuted, countsText, layerColorIndex, LAYER_COLORS, fx,
   clampSplit, splitAt, stepSplit, splitColumns, stickyTop, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT,
   STORAGE_KEY, RECENT_KEY, NAME_KEY, OLD_THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS, EXPORT_WIDTH, THEME_COLORS, themeColorFor, savedText,
-  openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
+  escSub, openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
-  slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
+  slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, SLOPE_HINTS, resizeBerms, slopeOutline,
   slopePartHeight, slopeLengthShown, slopeAngleOfLength, applySlopeLevel, slopeLevels, slopeLevelShown, slopeLevelsOn, typeSlopeLevel,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
-  slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
+  slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList, fieldReadable,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES, figureFitFor,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
+import { keepEntries } from '../shared/self-check.js';
+import { parseNumber } from '../shared/format.js';
 import { EXAMPLES } from './examples.js';
 import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES, DEFAULT_SKETCH_STYLE } from './model.js';
 import { FIGURE_STYLE_DEFS } from './figure.js';
@@ -300,10 +302,285 @@ async function exampleGroup() {
     'Unbekannter oder fehlender Stil zeichnet die Skizze im Standard-Stil „Schraffur“'));
   const figures = EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model))));
   checks.push(check(figures.every((svg) => svg.startsWith('<svg') && svg.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(svg)), 'Vorläufige Skizze für alle Beispiele ohne NaN/undefined'));
+  {
+    // Vorläufige Skizzen (Änderungsprüfung 20.12.2026, Runden 15 bis 18): Die Schrift richtet sich nach der gezeigten Breite der
+    // Skizze (fbFont), und mit ihr rechnen Lage und Ausweichen. Jede Skizze wird bei mehreren Breiten gezeichnet und mit genau
+    // ihrer Schrift gemessen (Textbreite 0.5 · Schrift je Zeichen, Grössen aus --gb-fb und --gb-fbm): ganz im Bild; kein Text auf
+    // einem anderen; Schichtangaben nicht auf Schichtgrenzen oder der Wasserlinie und links nicht über die Masslinie T; H über
+    // dem Gelände vor dem Fuss und am Bildschirm einzeilig; β nicht auf der Masslinie H; b an der Sohle, nur an Stellen
+    // verschoben, wo die Zahl frei ist, nie auf ihrer Masslinie; „t = …“ nicht von Linien durchgestrichen (Runde 19)
+    const SHOWN = [266, 300, 340, 400, 455, 520, 600, 720, 900, 1366];
+    const boxesOf = (svg, F) => [...svg.matchAll(/<text([^>]*)>(.*?)<\/text>/g)].flatMap((m) => {
+      const at = (key) => Number((m[1].match(new RegExp(`(?:^| )${key}="([-0-9.]+)"`)) || [])[1]);
+      const cls = (m[1].match(/class="([^"]*)"/) || [])[1] || '';
+      const Fm = Number((svg.match(/--gb-fbm: ([\d.]+)px/) || [])[1]);
+      const fs = /gb-fig-muted/.test(cls) ? Fm : /gb-fig-in/.test(cls) ? 0.96 * F : F;
+      const anchor = (m[1].match(/text-anchor="(\w+)"/) || [])[1] || 'start';
+      const dy = Number((m[1].match(/ dy="([\d.]+)em"/) || [])[1] || 0) * fs;
+      return m[2].split(/<tspan(?=[^>]* x=)/).map((part, k) => {
+        const text = part.replace(/^[^>]*>/, '').replace(/<[^>]*>/g, '').replace(/​/g, '');
+        const w = 0.5 * fs * text.length;
+        const x0 = anchor === 'end' ? at('x') - w : anchor === 'middle' ? at('x') - w / 2 : at('x');
+        const base = at('y') + dy + k * 1.1 * fs;
+        // Unterlänge nur bei Zeichen, die eine haben (g, j, p, q, y, γ, φ, β, μ, Klammern, Komma)
+        return { cls, text, base, x0, x1: x0 + w, y0: base - 0.72 * fs, y1: base + (/[gjpqyγφβμ(),;]/.test(text) ? 0.2 : 0.03) * fs };
+      });
+    });
+    const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const crossed = (t, ly) => ly > t.y0 + 0.5 && ly < t.y1 - 0.5;
+    const edgesOf = (svg) => [...svg.matchAll(/<rect class="gb-fig-layer" x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"/g)]
+      .flatMap((m) => [Number(m[2]), Number(m[2]) + Number(m[4])].map((y) => ({ y, x0: Number(m[1]), x1: Number(m[1]) + Number(m[3]) })));
+    const waterOf = (svg) => [...svg.matchAll(/class="gb-fig-water" d="M[-\d.]+ ([-\d.]+)H/g)].map((m) => Number(m[1]));
+    const bad = [];
+    const ex = (id) => sanitizeModel(clone(EXAMPLES.find((e) => e.id === id).model));
+    const layersOf = (rows) => rows.map(([side, h, gamma, phi, c], id) => ({ id, side, h, gamma, phi, c, ME: null }));
+    const inImage = (name, svg, F) => {
+      const [W, Hh] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/).slice(1).map(Number);
+      for (const t of boxesOf(svg, F)) if (t.x0 < 0 || t.x1 > W || t.y0 < 0 || t.y1 > Hh) bad.push(`${name}, Schrift ${F.toFixed(1)}: „${t.text}“ ragt hinaus`);
+    };
+    checks.push(check(fbFont(266) === 32 && fbFont(720) === 12.5 && fbFont(null) === 12.5 && fbFont(432) === 20 && fbFont(150) === 32
+      && fbMuted(32) === 32 && Math.abs(fbMuted(20) - 18.4) < 1e-9
+      && SHOWN.every((w) => /--gb-fb: [\d.]+px; --gb-fbm: [\d.]+px/.test(fallbackFigure(ex('spundwand-anker'), { width: w }))), 'Vorläufige Skizze: Schrift aus der gezeigten Breite (fbFont), grau bei der grössten gleich gross (fbMuted)'));
+    for (const code of ['de', 'en']) {
+      const before = lang();
+      setLanguage(code, { store: false });
+      try {
+        const wall = (extra) => sanitizeModel({ ...ex('spundwand-anker'), ...extra });
+        const walls = [
+          ['dünne Schichten', wall({ H: 6, T: 4, gws: 2.5, layers: layersOf(Array.from({ length: 10 }, () => ['active', 1, 19.5, 27.5, 12.5])) })],
+          ['GWS in dünner Schicht', wall({ H: 14.25, T: 5.5, gws: 5.4, layers: layersOf([['active', 4.5, 20.5, 22.5, 0], ['active', 1.3, 18, 30, 0], ['active', 1.5, 19, 35, 22.5], ['passive', 0.6, 19.5, 40, 0]]) })],
+          ['passive Schicht neben T', wall({ H: 6.25, T: 4.25, q: 120, gws: 0.2, layers: layersOf([['active', 5.7, 22, 22.5, 10], ['active', 1.5, 21, 27.5, 5], ['passive', 1.7, 17, 25, 2.5]]) })],
+          ['passive Schicht 3 m', wall({ H: 7, T: 1.5, gws: null, layers: layersOf([['active', 10, 20, 30, 0], ['passive', 3, 19, 27.5, 10]]) })],
+          ['GWS in 0.8-m-Schicht', wall({ H: 3, T: 1, gws: 0.4, layers: layersOf([['active', 0.8, 18, 30, 0], ['active', 8, 20, 32.5, 0]]) })],
+          ['GWS in 0.6-m-Schicht', wall({ gws: 1.1, layers: layersOf([['active', 0.4, 18, 30, 0], ['active', 0.4, 19, 32.5, 0], ['active', 0.6, 20, 27.5, 0], ['active', 7, 20, 32.5, 0]]) })],
+          ['passive Schichten 2 und 4 m', wall({ H: 6, T: 4, gws: 6, layers: layersOf([['active', 12, 20, 30, 0], ['passive', 2, 19, 27.5, 0], ['passive', 4, 20, 32.5, 0]]) })],
+          ['tief mit c', wall({ H: 30, T: 25, gws: null, layers: layersOf([['active', 60, 20, 30, 0], ['passive', 30, 19.5, 27.5, 12.5]]) })],
+          // Runde 20: hohe Wand mit kleinem T (englisch „excavation level“ auf „T = …“), GWS unter der Sohle, kleines H und T, GWS 0 mit Auflast
+          ['hoch, T klein', wall({ H: 25, T: 0.5, gws: 0, beta: 10, layers: layersOf([['active', 1, 19.5, 37.5, 0], ['active', 15, 21, 30, 12.5], ['active', 20, 18, 30, 12.5], ['passive', 0.2, 21, 30, 0], ['passive', 3, 20, 30, 0]]) })],
+          ['GWS unter der Sohle', wall({ H: 4, T: 4, q: 5, gws: 6, layers: layersOf([['active', 4, 19.5, 30, 0], ['active', 4, 20.5, 27.5, 10], ['passive', 1, 19.5, 27.5, 15.5], ['passive', 1, 20.5, 22.5, 20], ['passive', 2, 21, 35, 0]]) })],
+          ['H und T klein', wall({ H: 2, T: 0.5, q: 0, gws: 0.2, layers: layersOf([['active', 0.3, 19, 30, 0], ['active', 3, 20, 25, 8], ['passive', 0.5, 20, 30, 0]]) })],
+          ['GWS 0 mit Auflast', wall({ H: 5, T: 2.5, q: 10, gws: 0, layers: layersOf([['active', 3, 19, 30, 0], ['active', 4.5, 20, 32.5, 0], ['passive', 2.5, 20, 32.5, 0]]) })],
+          // Runde 21: fallendes Gelände mit GWS nahe OK Gelände, kleines T mit passiven Schichten, sehr kleines H
+          ['fallendes Gelände', wall({ H: 6, T: 3, beta: -25, q: 10, gws: 0.4, layers: layersOf([['active', 0.5, 19, 30, 0], ['active', 10, 20, 32.5, 0], ['passive', 3, 20, 32.5, 0]]) })],
+          ['T klein, passive Schichten', wall({ H: 4.5, T: 0.5, q: 0, gws: null, layers: layersOf([['active', 2, 19, 30, 0], ['active', 8, 20, 32.5, 0], ['passive', 0.2, 20, 30, 0], ['passive', 3, 21, 35, 0]]) })],
+          ['H sehr klein', wall({ H: 0.5, T: 0.5, q: 2.5, gws: 0.25, layers: layersOf([['active', 0.3, 19, 30, 0], ['active', 3, 20, 32.5, 0]]) })],
+          // Runde 22: Kote weit weg von ihrer Linie (steigendes Gelände), Gelände durch die Kote (fallendes Gelände, grosse Auflast)
+          ['steigendes Gelände, GWS tief', wall({ H: 3, T: 0.5, beta: 20, q: 10, gws: 3.3, layers: layersOf([0.3, 0.3, 0.3, 0.4, 0.5, 0.6, 10].map((h) => ['active', h, 19, 30, 0]).concat([['passive', 3, 20, 32.5, 0]])) })],
+          ['fallendes Gelände, grosse Auflast', wall({ H: 0.3, T: 0.5, beta: -15, q: 1234.5, gws: 0.15, layers: layersOf([['active', 0.2, 19, 30, 0], ['active', 5, 20, 32.5, 0], ['passive', 3, 20, 32.5, 0]]) })],
+        ];
+        const sm = ex('stuetzmauer');
+        sm.wall.bR = 1e9;
+        sm.gws = 2;
+        walls.push(['Stützmauer GWS 2', sm]);
+        const sm2 = ex('stuetzmauer');
+        sm2.wall.bR = 1e9;
+        Object.assign(sm2, { H: 2, gws: 0.3, layers: layersOf([['active', 0.6, 18, 30, 0], ['active', 8, 20, 32.5, 0]]) });
+        walls.push(['Stützmauer GWS 0.3', sanitizeModel(sm2)]);
+        for (const [name, m] of walls) {
+          for (const shown of SHOWN) {
+            const F = fbFont(shown);
+            const svg = fallbackFigure(m, { T: m.mode === 'wall' ? null : m.T, width: shown });
+            inImage(`Wand ${name}, ${code}`, svg, F);
+            const all = boxesOf(svg, F);
+            const edges = edgesOf(svg);
+            all.forEach((t, i) => { const o = all.find((x, j) => j > i && overlap(t, x)); if (o) bad.push(`Wand ${name}, ${code}, ${shown} px: „${t.text}“ auf „${o.text}“`); });
+            // GWS am Gelände heisst „±0 m“ wie in der fertigen Skizze (Änderungsprüfung 21.12.2026: „−0 m“)
+            if (/[−-]0 m</.test(svg)) bad.push(`Wand ${name}, ${code}, ${shown} px: Kote „−0 m“`);
+            for (const t of all.filter((x) => /gb-fig-in/.test(x.cls))) {
+              const edge = edges.find((e) => crossed(t, e.y) && e.x0 < t.x1 && t.x0 < e.x1);
+              if (edge) bad.push(`Wand ${name}, ${code}, ${shown} px: Schichtgrenze durch „${t.text}“`);
+              if (waterOf(svg).some((ly) => crossed(t, ly))) bad.push(`Wand ${name}, ${code}, ${shown} px: Wasserlinie durch „${t.text}“`);
+              if (t.x1 < 300 && t.x1 > 270) bad.push(`Wand ${name}, ${code}, ${shown} px: „${t.text}“ über der Masslinie T`);
+            }
+            // „T = …“ nicht von der Sohlenlinie durchgestrichen, GWS-Kote nicht auf den Lastpfeilen (Runde 20)
+            const sole = Number((svg.match(/class="gb-fig-ground" d="M24 ([-\d.]+)H/) || [])[1]);
+            const tt = all.find((x) => /^T = /.test(x.text));
+            if (tt && crossed(tt, sole)) bad.push(`Wand ${name}, ${code}, ${shown} px: Sohlenlinie durch „${tt.text}“`);
+            if (tt && tt.y0 < sole - 0.5) bad.push(`Wand ${name}, ${code}, ${shown} px: „${tt.text}“ über der Sohlenlinie`);
+            // GWS-Kote und Schichtangaben rechts nicht vom (schrägen) Gelände durchgestrichen
+            const gp = svg.match(/class="gb-fig-ground" d="M([-\d.]+) ([-\d.]+)L([-\d.]+) ([-\d.]+)"/).slice(1).map(Number);
+            const gAt = (x) => gp[1] + ((gp[3] - gp[1]) * (Math.min(gp[2], Math.max(gp[0], x)) - gp[0])) / (gp[2] - gp[0]);
+            for (const x of all.filter((o) => o.x0 > gp[0] && /^(GWS|GWL) |^\d+:/.test(o.text))) {
+              const [a, b] = [gAt(x.x0), gAt(x.x1)];
+              if (Math.max(a, b) > x.y0 + 0.5 && Math.min(a, b) < x.y1 - 0.5) bad.push(`Wand ${name}, ${code}, ${shown} px: Gelände durch „${x.text}“`);
+            }
+            const heads = [...svg.matchAll(/class="gb-fig-load" d="M([-\d.]+) ([-\d.]+)v18"/g)].map((h) => ({ x0: Number(h[1]) - 4, x1: Number(h[1]) + 4, y0: Number(h[2]), y1: Number(h[2]) + 24 }));
+            const kw = all.find((x) => /^(GWS|GWL) /.test(x.text));
+            // Kote an ihrer Wasserlinie; bei fallendem Gelände darf sie unter das Gelände ausweichen, höchstens 2.5 Schriften tief
+            const wy = (svg.match(/class="gb-fig-water" d="M[-\d.]+ ([-\d.]+)/) || [])[1];
+            if (kw && wy !== undefined && Math.max(0, kw.y0 - Number(wy), Number(wy) - kw.y1) > (gp[3] > gp[1] + 0.5 ? 2.5 * F : 0.6 * F + 6)) bad.push(`Wand ${name}, ${code}, ${shown} px: GWS-Kote weit weg von ihrer Wasserlinie`);
+            if (kw && heads.some((h) => overlap(kw, h))) bad.push(`Wand ${name}, ${code}, ${shown} px: GWS-Kote auf den Lastpfeilen`);
+          }
+        }
+        const slope = (H, angle, extra = {}) => { const m = ex('boeschung-gws-auflast'); Object.assign(m, { H, ...extra }); Object.assign(m.slope, { angle, Freq: 0, berms: [] }); return sanitizeModel(m); };
+        for (const [name, m] of [['sehr flach', slope(12.5, 5, { q: 123.5, gws: 8 })], ['Hang', slope(22.75, 14, { q: 0, gws: 1 })], ['flach ohne H', slope(NaN, 5)],
+          ['flach', slope(12.5, 10, { q: 20, gws: 8 })], ['flach mit Auflast', slope(12.5, 11.3, { q: 100 })], ['steil', slope(3, 80, { q: 123.5, gws: null })], ['5° ohne Auflast', slope(6, 5, { q: 0, gws: null })], ['β 95 (ungültig)', slope(6, 95, { q: 20, gws: null })],
+          ['Berme, β 120 (ungültig)', slope(6, 120, { q: 0, gws: null, berms: [{ z: 2, b: 3, angle: 120 }] })], ['Berme, β 85', slope(5, 85, { q: 0, gws: null, berms: [{ z: 2, b: 2, angle: 85 }] })]]) {
+          for (const shown of SHOWN) {
+            const F = fbFont(shown);
+            const svg = fallbackSlopeFigure(m, { width: shown });
+            inImage(`Böschung ${name}, ${code}`, svg, F);
+            const foot = Number(svg.match(/class="gb-fig-ground" d="M[-\d.]+ ([-\d.]+)/)[1]);
+            const dimm = svg.match(/class="gb-fig-dim" d="M([-\d.]+) ([-\d.]+)V([-\d.]+)/).slice(1).map(Number);
+            const all = boxesOf(svg, F);
+            const hs = all.filter((t) => /^H =|^[-–\d.]+ m$|^–$/.test(t.text) && t.x1 <= dimm[0]);
+            if (hs.some((t) => t.y1 > foot - 1)) bad.push(`Böschung ${name}, ${code}, ${shown} px: Text H auf dem Gelände vor dem Fuss`);
+            if (shown >= 900 && name === 'flach' && !(hs.length === 1 && hs[0].text === 'H = 12.5 m')) bad.push(`Böschung flach, ${code}, ${shown} px: „H = 12.5 m“ nicht in einer Zeile`);
+            const beta = all.find((t) => t.text.startsWith('β = '));
+            // β nicht auf der Böschungslinie (Runde 23: bei 5° lag die Unterlänge von β darauf)
+            const gpts = (svg.match(/class="gb-fig-ground" d="M([^"]+)"/) || [0, ''])[1].split('L').map((p) => p.trim().split(/\s+/).map(Number));
+            if (beta) for (let i = 1; i < gpts.length; i++) {
+              const [[ax, ay], [bx2, by]] = [gpts[i - 1], gpts[i]];
+              if (bx2 - ax < 0.5 || beta.x1 < ax || beta.x0 > bx2) continue;
+              const at = (x) => ay + ((by - ay) * (Math.min(bx2, Math.max(ax, x)) - ax)) / (bx2 - ax);
+              const [u, v] = [at(Math.max(ax, beta.x0)), at(Math.min(bx2, beta.x1))];
+              if (Math.max(u, v) > beta.y0 + 0.5 && Math.min(u, v) < beta.y1 - 0.5) bad.push(`Böschung ${name}, ${code}, ${shown} px: Böschungslinie durch „${beta.text}“`);
+            }
+            if (beta && beta.x0 < dimm[0] + 2 && beta.x1 > dimm[0] - 2 && beta.y1 > dimm[2] && beta.y0 < dimm[1]) bad.push(`Böschung ${name}, ${code}, ${shown} px: „${beta.text}“ auf der Masslinie H`);
+          }
+        }
+        const footing = (id, top, f0) => { const m = ex(id); Object.assign(m, top); Object.assign(m.footing, f0); return sanitizeModel(m); };
+        const ausmitte = 'fundament-einzel-ausmitte';
+        const three = layersOf([['active', 1, 19, 30, 0], ['active', 1.5, 20, 32.5, 0], ['active', 6, 20, 32.5, 0]]);
+        const foots = [
+          ['dünne Schichten', footing(ausmitte, { gws: 0.9, layers: layersOf(Array.from({ length: 8 }, () => ['active', 0.4, 19.5, 27.5, 12.5])) }, { b: 2.2, t: 0.8 })],
+          ['GWS unter der Sohle', footing(ausmitte, { gws: 6.2, q: 217.5, layers: layersOf([['active', 3, 17.5, 32.5, 25], ['active', 1.6, 19, 17.5, 7.5], ['active', 3.3, 21.5, 32.5, 2.5]]) }, { b: 7.2, t: 1.4 })],
+          ['GWS knapp unter Gelände', footing(ausmitte, { gws: 0.4, q: 0, layers: layersOf([['active', 0.3, 21, 22.5, 0]]) }, { b: 2.4, t: 2.8 })],
+          ['GWS 2 unter b', footing(ausmitte, { gws: 2, layers: three }, { b: 2, t: 1.5, l: NaN })],
+          ['GWS 1 neben t', footing(ausmitte, { gws: 1 }, { b: 4, t: 1.5, l: NaN })],
+          ['GWS 0.6', footing(ausmitte, { gws: 0.6, layers: three }, { b: 2, t: 0.8, l: NaN })],
+          ['schmal', footing(ausmitte, {}, { b: 1, t: 2, l: NaN })],
+          ['GWS 1.6', footing(ausmitte, { gws: 1.6 }, { l: 0 })],
+          ['GWS 2', footing(ausmitte, { gws: 2 }, { l: 0 })],
+          ['Baugrube ohne b', footing('fundament-baugrube', {}, { b: NaN })],
+          ['GWS t/2', footing(ausmitte, { gws: 1.4 }, { b: 5, t: 2.8, l: NaN })],
+          ['GWS unter dünnen Schichten', footing(ausmitte, { gws: 1.7, layers: layersOf([0.3, 0.5, 0.4, 0.6, 0.3, 0.5, 0.4, 6].map((h) => ['active', h, 19, 30, 0])) }, { b: 1.5, t: 1.25, l: NaN })],
+          ...['fundament-baugrube', ausmitte].map((id) => [`${id} GWS t/2`, footing(id, { gws: ex(id).footing.t / 2 }, { l: NaN })]),
+          // Runde 20: breites flaches Fundament mit GWS an der Sohle, tiefes schmales, breites mit dünnen Schichten, GWS knapp unter der Sohle
+          ['breit, GWS an der Sohle', footing(ausmitte, { q: 10, gws: 1, layers: layersOf([0.2, 0.5, 0.3, 8, 2].map((h) => ['active', h, 19, 30, 0])) }, { b: 20, t: 1, l: NaN })],
+          ['breit, t 0.5', footing(ausmitte, { q: 0, gws: 0.5, layers: layersOf([['active', 0.5, 18, 30, 0], ['active', 30, 20, 35, 0]]) }, { b: 20, t: 0.5, l: NaN })],
+          ['schmal und tief', footing(ausmitte, { q: 0, gws: 2.5, layers: layersOf([0.2, 4, 2].map((h) => ['active', h, 19.5, 30, 0])) }, { b: 1, t: 5, l: NaN })],
+          ['breit, Schichten', footing(ausmitte, { q: 0, gws: null, layers: layersOf([4, 1, 2, 1].map((h) => ['active', h, 21, 22.5, 0])) }, { b: 12, t: 0.5, l: NaN })],
+          ['GWS knapp unter der Sohle', footing(ausmitte, { q: 5, gws: 1.3, layers: layersOf([0.2, 0.2, 0.2, 0.9, 10].map((h) => ['active', h, 19, 30, 0])) }, { b: 2, t: 1, l: NaN })],
+          // Runde 21: „t = …“ blieb weit unter seiner Masslinie
+          ['sehr breit, GWS unter der Sohle', footing(ausmitte, { q: 10, gws: 12.5 }, { b: 100, t: 10.25, l: NaN })],
+          // Runde 22: b auf dem unteren Rand, Schichtangabe auf der Masslinie b, „q = …“ im Fundament, t an der Wasserlinie
+          ['schmal und sehr tief, GWS am Bodenrand', footing(ausmitte, { q: 0, gws: 14 }, { b: 1.2, t: 12, l: NaN })],
+          ['sehr breit, Schichten mit c', footing(ausmitte, { q: 10, gws: null, layers: layersOf([['active', 0.5, 19.5, 35, 12.5], ['active', 0.7, 20, 30, 5], ['active', 1, 21, 32.5, 10], ['active', 10, 19, 30, 0]]) }, { b: 40, t: 0.8, l: NaN })],
+          ['grosse Auflast, t 0', footing(ausmitte, { q: 1234.5, gws: null }, { b: 3.5, t: 0, l: NaN })],
+          ['t 0.8 mit GWS 0.8', footing(ausmitte, { q: 10, gws: 0.8 }, { b: 6, t: 0.8, l: NaN })],
+          // Runde 23: „t = …“ klebte an der Kote, „V_k = …“ mit sehr langen Zahlen rechts abgeschnitten
+          ['t 4 mit GWS 4.4', footing(ausmitte, { q: 20, gws: 4.4 }, { b: 8, t: 4, l: NaN })],
+          ['lange Last mit Ausmitte', footing(ausmitte, { q: 10, gws: null }, { shape: 'strip', b: 6, t: 0.4, eb: 2.995, VG: 999999.5, VQ: 999999.25, l: NaN })],
+          // Runde 24: „V_k = …“ unnötig auf den Pfeil bzw. auf „q = …“ gerückt, „(e_b = …)“ und Schichtangabe 1 ohne Not weggelassen
+          ['Last 12345.6 mit Ausmitte', footing(ausmitte, { q: 20, gws: null }, { shape: 'strip', b: 2, t: 1, eb: 0.9, VG: 10000, VQ: 2345.6, l: NaN })],
+          ['breit, lange Last', footing(ausmitte, { q: 5, gws: 0 }, { shape: 'strip', b: 20, t: 0.4, eb: 6.667, VG: 999999.5, VQ: 999999.25, l: NaN })],
+          ['e_b knapp', footing(ausmitte, { q: 0, gws: 2 }, { b: 8, t: 1, eb: 3.995, VG: 1234.5, VQ: 2345.25, l: NaN })],
+          // Runde 25: „t = …“ zwischen den Lastpfeilen bzw. von der Geländelinie gestrichen
+          ['breit, grosse Auflast, dünne Schichten', footing(ausmitte, { q: 250, gws: 0.8, layers: layersOf([0.5, 0.6, 0.8, 8].map((h) => ['active', h, 19, 30, 0])) }, { b: 12, t: 0.5, l: NaN })],
+          ['t 1.5 mit GWS 1.6', footing(ausmitte, { q: 10, gws: 1.6, layers: layersOf([['active', 1, 19, 30, 0], ['active', 10, 20, 32.5, 0]]) }, { b: 8, t: 1.5, l: NaN })],
+          // Runde 26/27: Kote neben dünnen Schichten knapp unter der Sohle (Schichtangabe 1 darf hier fehlen: Zielkonflikt mit „t“)
+          ['schmal, GWS knapp unter t, dünne Schichten', footing(ausmitte, { q: 0, gws: 0.35, layers: layersOf([0.5, 0.6, 0.8, 8].map((h) => ['active', h, 19, 30, 0])) }, { b: 2, t: 0.3, l: NaN })],
+          ['GWS 0.6 neben dünnem t', footing(ausmitte, { q: 20, gws: 0.6, layers: layersOf([['active', 2, 19, 30, 0], ['active', 10, 20, 32.5, 0]]) }, { b: 6, t: 0.2, l: NaN })],
+          ['lange Zahlen', footing(ausmitte, { q: 123.45, gws: 1.255 }, { b: 12.345, t: 1.255, l: NaN })],
+          ['t 0.2 mit GWS 0.2', footing(ausmitte, { q: 10, gws: 0.2 }, { b: 4, t: 0.2, l: NaN })],
+        ];
+        for (const [name, m] of foots) {
+          for (const shown of SHOWN) {
+            const F = fbFont(shown);
+            const svg = fallbackFootingFigure(m, { width: shown });
+            inImage(`Fundament ${name}, ${code}`, svg, F);
+            const walls2 = [...svg.matchAll(/<rect class="gb-fig-wall" x="[-\d.]+" y="([-\d.]+)" width="[-\d.]+" height="([-\d.]+)"/g)];
+            const yb0 = Number(walls2[1][1]) + Number(walls2[1][2]) + 18;
+            const yb = Number(svg.match(/class="gb-fig-dim" d="M[-\d.]+ ([-\d.]+)H/)[1]);
+            const lines = edgesOf(svg).map((e) => e.y).filter((y, i, a) => a.indexOf(y) === i).concat(waterOf(svg));
+            const all = boxesOf(svg, F);
+            const bt = all.find((t) => /^b( = |$)/.test(t.text));
+            const kote = all.find((t) => /^(GWS|GWL) /.test(t.text));
+            const tt = all.find((t) => /^t( = |$)/.test(t.text));
+            if (bt.y0 < yb + 5.5) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${bt.text}“ an der eigenen Masslinie`);
+            // verschoben nur, wo weniger Linien durch die Zahl gehen und die Masslinie auf keiner liegt
+            const bt0 = { ...bt, y0: bt.y0 - (yb - yb0), y1: bt.y1 - (yb - yb0) };
+            if (yb > yb0 + 0.5 && (lines.some((ly) => Math.abs(ly - yb) <= 4) || lines.filter((ly) => crossed(bt, ly)).length >= Math.max(1, lines.filter((ly) => crossed(bt0, ly)).length))) bad.push(`Fundament ${name}, ${code}, ${shown} px: b verschoben und trotzdem auf einer Linie`);
+            if (kote && tt && overlap(kote, tt)) bad.push(`Fundament ${name}, ${code}, ${shown} px: GWS-Kote auf „${tt.text}“`);
+            if (kote && overlap(kote, bt)) bad.push(`Fundament ${name}, ${code}, ${shown} px: GWS-Kote auf „${bt.text}“`);
+            all.forEach((x, i) => { const o = all.find((z, j) => j > i && overlap(x, z)); if (o && !/gb-fig-load-text/.test(x.cls + o.cls)) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${x.text}“ auf „${o.text}“`); });
+            if (waterOf(svg).some((ly) => crossed(bt, ly))) bad.push(`Fundament ${name}, ${code}, ${shown} px: Wasserlinie durch „${bt.text}“`);
+            // b verschoben nur im Boden (Runde 20: „b = 1 m“ auf dem unteren Rand)
+            const bottom = Number(svg.match(/<rect class="gb-fig-rest" x="[-\d.]+" y="([-\d.]+)" width="[-\d.]+" height="([-\d.]+)"/).slice(1).reduce((a, v) => a + Number(v), 0));
+            if (yb > yb0 + 0.5 && bt.y1 > bottom) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${bt.text}“ auf dem unteren Rand`);
+            const vt = all.find((o) => /^Vk/.test(o.text.replace(/\u200b/g, '')));
+            const shaft = svg.match(/class="gb-fig-load" d="M([-\d.]+) ([-\d.]+)V([-\d.]+)"/);
+            if (vt && shaft && vt.x0 < Number(shaft[1]) + 1 && vt.x1 > Number(shaft[1]) - 1 && vt.y1 > Number(shaft[2]) && vt.y0 < Number(shaft[3])) bad.push(`Fundament ${name}, ${code}, ${shown} px: Lastpfeil durch „V_k“`);
+            const qt = all.find((o) => /^q = /.test(o.text));
+            if (vt && qt && overlap(vt, qt)) bad.push(`Fundament ${name}, ${code}, ${shown} px: „V_k“ auf „q = …“`);
+            if (name === 'e_b knapp' && (shown === 520 || shown === 600) && !/gb-fig-more/.test(svg)) bad.push(`Fundament ${name}, ${code}, ${shown} px: „(e_b = …)“ ohne Not weggelassen`);
+            if (name === 'GWS 0.6 neben dünnem t' && F <= 19 && !/>1: /.test(svg)) bad.push(`Fundament ${name}, ${code}, ${shown} px: Schichtangabe 1 ohne Not weggelassen`);
+            if (qt) { const ql = svg.match(/class="gb-fig-load" d="M([-\d.]+) ([-\d.]+)H/); if (ql && qt.y1 > Number(ql[2]) - 1.5 && qt.y0 < Number(ql[2])) bad.push(`Fundament ${name}, ${code}, ${shown} px: Lastlinie an „q = …“`); }
+            if (tt && kote && overlap({ x0: kote.x0 - 2, x1: kote.x1 + 2, y0: kote.y0 - 2, y1: kote.y1 + 2 }, tt)) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${tt.text}“ ohne Abstand zur Kote`);
+            // Schichtangaben und „q = …“ nicht auf Fundament oder Stütze, Schichtangaben nicht auf der Masslinie b
+            const blocks = [...svg.matchAll(/<rect class="gb-fig-wall" x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"/g)].map((r) => ({ x0: Number(r[1]), x1: Number(r[1]) + Number(r[3]), y0: Number(r[2]), y1: Number(r[2]) + Number(r[4]) }));
+            const bdim = svg.match(/class="gb-fig-dim" d="M([-\d.]+) ([-\d.]+)H([-\d.]+)/).slice(1).map(Number);
+            for (const x of all.filter((o) => /^\d+:|^q = /.test(o.text))) {
+              if (blocks.some((r) => overlap(x, r))) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${x.text.slice(0, 12)}…“ auf dem Fundament`);
+              if (/^\d+:/.test(x.text) && crossed(x, bdim[1]) && x.x0 < bdim[2] && x.x1 > bdim[0]) bad.push(`Fundament ${name}, ${code}, ${shown} px: Masslinie b durch „${x.text.slice(0, 12)}…“`);
+            }
+            if (/font-size="80%"/.test(svg)) bad.push(`Fundament ${name}, ${code}, ${shown} px: Index mit 80 % (unter 11 px)`);
+            if (/[−-]0 m</.test(svg)) bad.push(`Fundament ${name}, ${code}, ${shown} px: Kote „−0 m“`);
+            const fheads = [...svg.matchAll(/class="gb-fig-load" d="M([-\d.]+) ([-\d.]+)v18"/g)].map((h) => ({ x0: Number(h[1]) - 4, x1: Number(h[1]) + 4, y0: Number(h[2]), y1: Number(h[2]) + 24 }));
+            if (tt && fheads.some((h) => overlap(tt, h))) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${tt.text}“ auf den Lastpfeilen`);
+            if (kote && /^breit/.test(name) && fheads.some((h) => overlap(kote, h))) bad.push(`Fundament ${name}, ${code}, ${shown} px: GWS-Kote auf den Lastpfeilen`);
+            const tRoom = Number(walls2[1][1]) + Number(walls2[1][2]) - Number(svg.match(/class="gb-fig-ground" d="M[-\d.]+ ([-\d.]+)/)[1]);
+            // „t = …“ frei von Linien, wo zwischen Gelände und Sohle eine Lücke für den Text ist
+            const ground = Number(svg.match(/class="gb-fig-ground" d="M[-\d.]+ ([-\d.]+)/)[1]);
+            if (tt && name === 't 1.5 mit GWS 1.6' && crossed(tt, ground)) bad.push(`Fundament ${name}, ${code}, ${shown} px: Geländelinie durch „${tt.text}“`);
+            const stops = [ground, ...lines.filter((ly) => ly > ground && ly < ground + tRoom), ground + tRoom].sort((p, q) => p - q);
+            const gap = Math.max(...stops.slice(1).map((v, i) => v - stops[i]));
+            // Masszahl t an ihrer Masslinie: beginnt höchstens eine Viertelschrift + 2 unter der Sohle und endet höchstens so viel über
+            // dem Gelände (Runde 21: 17 … 19 px darunter); ist dort Platz, ganz unter dem Gelände
+            if (tt && (tt.y0 > ground + tRoom + 0.25 * F + 2 || tt.y1 < ground - 0.25 * F - 2 || (tRoom >= F && tt.y0 < ground - 0.5))) bad.push(`Fundament ${name}, ${code}, ${shown} px: „${tt.text}“ weit weg von seiner Masslinie`);
+            if (tt && gap >= 0.85 * F + 5 && lines.some((ly) => crossed(tt, ly))) bad.push(`Fundament ${name}, ${code}, ${shown} px: Linie durch „${tt.text}“`);
+            if (/^GWS (1\.6|2|0\.6|2 unter b)$/.test(name) && shown >= 900 && lines.some((ly) => crossed(bt, ly) || (kote && crossed(kote, ly)))) bad.push(`Fundament ${name}, ${code}, ${shown} px: Linie durch b oder die GWS-Kote`);
+            if (name.startsWith('Baugrube')) for (const t of all.filter((x) => /gb-fig-in/.test(x.cls))) if (waterOf(svg).some((ly) => crossed(t, ly))) bad.push(`Fundament ${name}, ${code}, ${shown} px: Wasserlinie durch „${t.text}“`);
+          }
+        }
+      } finally {
+        setLanguage(before, { store: false });
+      }
+    }
+    if (bad.length && globalThis.process?.env?.ALLE_MELDUNGEN) console.log(bad.join('\n'));
+    checks.push(check(!bad.length, `Vorläufige Skizzen bei jeder Breite: Texte im Bild, ohne Überdeckung, H über dem Gelände, b an der Sohle${bad.length ? ` – ${bad[0]} (${bad.length}×)` : ''}`));
+    // auf dem Bildschirm mindestens 11 px (graue Schrift; unter 300 px Skizzenbreite 10.4) bei jeder Breite der Skizze, auch im
+    // Breitbild; vorher bei 981 … 1290 px Fensterbreite (Skizze neben der Eingabe) 6.8 … 10.3 px
+    const small = [];
+    for (let shown = 264; shown <= 1400; shown++) {
+      const px = (0.92 * fbFont(shown) * shown) / 720;
+      if (px < (shown < 300 ? 10.4 : 11)) small.push(`${shown} px: ${px.toFixed(1)}`);
+    }
+    checks.push(check(!small.length, `Vorläufige Skizze: Schrift auf dem Bildschirm mindestens 11 px${small.length ? ` – ${small[0]} (${small.length})` : ''}`));
+  }
   const broken = defaultModel();
   broken.H = NaN;
   broken.layers[0].h = NaN;
   broken.gws = 3;
+  {
+    // Änderungsprüfung 20.12.2026: mit leerem H stand „H = 1 m“ bzw. „H = 0.1 m“ in der vorläufigen Skizze
+    const bad = [];
+    for (const id of ['spundwand-anker', 'ruhedruck', 'boeschung-berme']) {
+      for (const value of [NaN, 0, -2, null]) {
+        const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === id).model));
+        m.H = value;
+        const words = plainText(fallbackFigure(m));
+        if (!words.includes('H = –') || /H = -?\d/.test(words)) bad.push(`${id} ${value}`);
+      }
+    }
+    const b = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'boeschung-berme').model));
+    b.slope.angle = NaN;
+    checks.push(check(!bad.length && plainText(fallbackFigure(b)).includes('β = –'), `Vorläufige Skizze: ungültiges H oder β als „–“${bad.length ? `, nicht ${bad.join('; ')}` : ''}`));
+    // β, 1 : n und Länge zeigen denselben Wert: rot wird das Feld, in dem der ungültige steht
+    checks.push(check(fieldReadable('1.5', 'ratio') && !fieldReadable('0', 'ratio') && !fieldReadable('-2', 'rationull') && !fieldReadable('0', 'partlen') && fieldReadable('3.75 m', 'partlen')
+      && fieldReadable('0', 'num') && !fieldReadable('abc', 'num') && !fieldReadable('', 'ratio'), '1 : n und waagrechte Länge: 0 und negative Werte sind ungültig'));
+  }
   checks.push(check(!/NaN|undefined|Infinity/.test(fallbackFigure(broken)) && !/NaN/.test(fallbackFigure(emptyModel())), 'Vorläufige Skizze hält ungültige und fehlende Eingaben aus'));
   {
     // B11 der Spundwand-Prüfung 07.12.2026: vorläufige Skizze im gewählten Stil, ohne Wörter, die die Hauptskizze nicht kennt
@@ -416,6 +693,8 @@ function sheetSituationGroup() {
   const key = situationKey(m, null);
   checks.push(check(key === 'verankert|Fall 3|phi 32.5', `Schlüssel der Situation ohne Rechenkern: ${key}`));
   checks.push(check(situationKey(m, { coefSituationKey: () => 'unverankert|Fall 1|phi 30' }) === 'unverankert|Fall 1|phi 30' && situationKey(m, { coefSituationKey: () => { throw new Error('x'); } }) === key, 'Mit js/sheet-pile.js gilt dessen Schlüssel; stürzt er ab, der eigene'));
+  checks.push(check(situationLabel('unverankert|Fall 1|phi NaN') === 'unverankert, Fall 1, φ fehlt' && situationLabel('verankert|Fall 3|phi ?') === 'einfach verankert, Fall 3, φ fehlt', 'Situation ohne φ: „φ fehlt“ statt „φ = NaN°“'));
+  checks.push(check(escSub('vertikal = Σ E_h,i · tan(δ_i − α), e − e_c, V_G, h_w, x') === 'vertikal = Σ E<sub>h,i</sub> · tan(δ<sub>i</sub> − α), e − e<sub>c</sub>, V<sub>G</sub>, h<sub>w</sub>, x', 'Tiefstellung auch mit Komma-Index („E_h,i“)'));
   checks.push(check(situationLabel('unverankert|Fall 3|phi 30') === 'unverankert, Fall 3, φ = 30°' && situationLabel(key) === 'einfach verankert, Fall 3, φ = 32.5°', 'Situation lesbar: „unverankert, Fall 3, φ = 30°“'));
   setLanguage('en', { store: false });
   const en = [situationLabel('unverankert|Fall 3|phi 30'), situationLabel(key), ...[1, 2, 3, 4].map(sheetCaseText)];
@@ -541,8 +820,8 @@ function resultGroup() {
   // M8 und M1: Kippen und Gleiten wie im Lösungsweg
   const tipSlide = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.4, required: 1, stabRaw: 0, passiveRaw: 13.24, driveRaw: 20, cohesionRaw: 2, driveNetRaw: 18 },
     sliding: { ok: true, F: 1.2, required: 1, N: 200, EAct: 103.74, ECoh: 1.13, EActNet: 102.61, EPass: 5, numerator: 120, denominator: 100 }, pressures: [{ side: 'water', resisting: false, F: 20 }] }, { decimals: 2 }));
-  checks.push(check(!tipSlide.includes('davon') && tipSlide.includes('Zusätzlich haltend: passiver Erddruck ΣM p 13.24') && tipSlide.includes('ΣM dst 20.00') && tipSlide.includes('ΣM c 2.00'),
-    'Kippen: passiver Erddruck „zusätzlich haltend“ (nicht „davon“), ΣM_dst und ΣM_c wie im Lösungsweg'));
+  checks.push(check(!tipSlide.includes('davon') && tipSlide.includes('Zusätzlich haltend: Erdwiderstand ΣM p 13.24') && tipSlide.includes('ΣM dst 20.00') && tipSlide.includes('ΣM c 2.00'),
+    'Kippen: Erdwiderstand „zusätzlich haltend“ (nicht „davon“), ΣM_dst und ΣM_c wie im Lösungsweg'));
   checks.push(check(tipSlide.includes('H dst 103.74') && tipSlide.includes('E c 1.13') && tipSlide.includes('E ph 5.00') && tipSlide.includes('H d 100.00') && !/E ah\s*−/.test(tipSlide) && tipSlide.includes('mit dem Wasserdruck'),
     'Gleiten: H_dst, E_c, E_ph und H_d wie im Lösungsweg, mit Hinweis auf den Wasserdruck'));
   // Anteile mit eigenem Faktor (Auflast, Wasser) und Gleiten ohne Sohlkohäsion
@@ -556,13 +835,20 @@ function resultGroup() {
   // Entscheide vom 08.12.2026: Sohlwasserdruck U, gedrückte Breite b_c, tiefere Fuge, Sohldruck mit und ohne q
   const sp0 = { N: 138.75, e: 0.256, valid: true };
   const dec = plainText(wallHtml({ ok: true,
-    sliding: { ok: true, F: 1.33, required: 1, N: 151.25, U: 12.5, gammaU: 1.2, Nnormal: 136.25, numerator: 60, denominator: 45, cohesionUsed: true, sole: { phi: 30, c: 10 },
+    sliding: { ok: true, F: 1.33, required: 1, N: 151.25, gammaG: 0.8, Nd: 121, U: 12.5, gammaU: 1.2, Nnormal: 106, numerator: 60, denominator: 45, cohesionUsed: true, sole: { phi: 30, c: 10 },
       cohesionWidth: { full: false, L: 1.55 }, deep: { skipped: false, psi: 5.71, N: 159.87, Rd: 76.92, Td: 30.26, F: 2.54 }, governing: 'sole' },
     soilPressure: { ...sp0, U: 12.5, kern: 0.42, sigmaMax: 69.69, sigmaMin: 41.31, inCore: true, maxAt: 'left', governing: 'withoutQ', cases: { withQ: { N: 150, e: 0.123, valid: true }, withoutQ: sp0 } } }, { decimals: 2 }));
-  checks.push(check(dec.includes('Wasserdruck auf die Sohle U 12.50') && dec.includes('N′ = N − 1.20·U 136.25') && dec.includes('b c = 3·(b/2 − e) 1.55')
+  checks.push(check(dec.includes('Wasserdruck auf die Sohle U 12.50') && dec.includes('Eigenlast beim Gleiten N d = 0.80·N 121.00') && dec.includes('N′ = N d − 1.20·U 106.00') && dec.includes('b c = 3·(b/2 − e) 1.55')
     && dec.includes('Tiefere Fuge (Schubnocke): Neigung ψ 5.7') && dec.includes('in der tieferen Fuge F G,N = 2.54; massgebend ist die Sohle')
     && dec.includes('N = V − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
   'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
+  // Prüfrunde 26-12: Schubnocke – ΣM_p vorzeichenrichtig (+15.81 über, −20.11 unter der Kippachse = −4.30);
+  // M_stb,d = 0.9·120 + 0.7·(−4.30) = 104.99, M_dst,d = 1.35·74 = 99.90, F_K = 1.051
+  const keyTip = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.051, required: 1, stabRaw: 120, passiveSigned: true, passiveRaw: -4.3, passiveAboveRaw: 15.81,
+    passiveBelowRaw: -20.11, gammaPassive: 0.7, driveRaw: 74, MstabDesign: 104.99, MdriveDesign: 99.9 } }, { decimals: 2 }));
+  checks.push(check(keyTip.includes('Erdwiderstand (über der Kippachse haltend, darunter kippend) ΣM p −4.30') && !keyTip.includes('Zusätzlich haltend')
+    && keyTip.includes('hält über der Kippachse (+15.81 kNm/m) und kippt darunter (−20.11 kNm/m)') && keyTip.includes('F K enthält das (× 0.7)'),
+  'Stützmauer-Karte, Schubnocke: ΣM_p negativ gezeigt, welcher Teil hält und welcher kippt, F_K enthält das'));
   return { title: 'Oberfläche: Ergebnisse', checks };
 }
 
@@ -657,7 +943,28 @@ function statusGroup() {
   order1.length = 0;
   checks.push(check(compute(emptyWall, mocks).wall === null && !order1.includes('w'), 'Ohne aktive Schicht wird das Bauwerk nicht gerechnet (keine Folgefehler)'));
   const textIssue = issueEntries({ ...clone(m), H: NaN }).find((i) => i.field === 'H');
-  checks.push(check(textIssue && textIssue.text.startsWith('Keine Zahl') && issueEntries({ ...clone(m), H: 500 }).find((i) => i.field === 'H').text.startsWith('Wert ausserhalb'), 'Text statt Zahl: „Keine Zahl“ statt „ausserhalb“'));
+  checks.push(check(textIssue && textIssue.text.startsWith('H: Keine Zahl') && issueEntries({ ...clone(m), H: 500 }).find((i) => i.field === 'H').text.startsWith('H: Wert 500 ausserhalb'), 'Text statt Zahl: „Keine Zahl“ statt „ausserhalb“, mit dem Namen des Felds'));
+  {
+    // Die Liste der Meldungen steht am Ende der Karte: jede nennt ihr Feld mit dem Formelzeichen der Zeile (Prüfrunde 26.12.)
+    const named = new Map();
+    for (const example of EXAMPLES) {
+      const base = sanitizeModel(clone(example.model));
+      const visit = (node, path) => Object.entries(node).forEach(([key, value]) => {
+        const at = [...path, key];
+        if (value && typeof value === 'object') { visit(value, at); return; }
+        if (typeof value !== 'number' && value !== null) return;
+        const wrong = clone(base);
+        let host = wrong;
+        at.slice(0, -1).forEach((k) => { host = host[k]; });
+        host[key] = 1e9;
+        issueEntries(wrong).filter((i) => i.level === 'error' && /Wert \S+ ausserhalb/.test(i.text)).forEach((i) => named.set(i.field, i.text));
+      });
+      visit(base, []);
+    }
+    const raw = [...named].filter(([, text]) => !/^[^:]+: Wert \S+ ausserhalb/.test(text) || /[a-z][A-Z]|^(angle|[a-z]{3,}):/.test(text.split(':')[0]));
+    checks.push(check(named.size >= 45 && !raw.length && named.get('wall.keyT').startsWith('t_N: ') && named.get('slope.angle').startsWith('β: ') && named.get('slope.berms.0.z').startsWith('Berme 1, z: '),
+      `Jeder Eingabefehler nennt sein Feld (${named.size} Felder${raw.length ? `, ohne Namen: ${raw.map(([f]) => f).join(', ')}` : ''})`));
+  }
   checks.push(check(issueDomId({ field: 'layer.phi', id: 3 }, 2) === 'gb-issue-2-layer-phi3' && issueDomId({ field: 'sheetPile.sigma.S240' }, 0) === 'gb-issue-0-sheetPile-sigma-S240', 'Kennung der Meldung für aria-describedby'));
   // K1: Meldungen runden wie Kopf und Karte
   const gap = { ep: { ok: true, errors: [], warnings: [] }, sheet: { ok: false, errors: [{ code: 'spHydInsufficient', params: { F: 1, Fmin: 1.78, T: 4, treq: 32.0449 } }], warnings: [] }, crashed: [] };
@@ -726,11 +1033,31 @@ function selfCheckGroup() {
   checks.push(check(keys === 'aE,az,pE,pz,wE,wz,ratio', `Ziele: E_ah, E_ph, Wasser je mit Angriff, Verhältnis (${keys})`));
   checks.push(check(selfCheckTargets(m, null).length === 0 && selfCheckTargets(m, { ok: false }).length === 0, 'Ohne Ergebnis keine Felder'));
   const rest = selfCheckTargets(m, { ok: true, active: null, passive: null, water: null, ratio: null, atRest: { E: 33.3, z: 2 } });
-  checks.push(check(rest.length === 2 && rest[0].label.includes('E<sub>0</sub>'), 'Ruhedruck: E_0 und Angriff'));
+  checks.push(check(rest.length === 2 && rest[0].label.includes('E<sub>0h</sub>'), 'Ruhedruck: E_0h und Angriff'));
   const result = evaluateEntries(targets, { aE: '61,42', pE: '120', wE: 'abc', az: '' }, { decimals: 2, checked: true });
   checks.push(check(result.verdicts.aE.state === 'good' && result.verdicts.pE.state === 'bad' && result.verdicts.wE.state === 'bad' && result.verdicts.az.state === '' && result.filled === 2 && result.right === 1, 'Prüfen: Komma als Dezimalzeichen, daneben, keine Zahl, leer'));
   checks.push(check(evaluateEntries(targets, { aE: '5' }, { checked: false }).verdicts.aE.text === '' && evaluateEntries(targets, {}, { shown: true }).verdicts.aE.solution === '61.42 kN/m', 'Vor dem Prüfen keine Bewertung; „Lösung zeigen“ nennt den Wert'));
   checks.push(check(summaryText(2, 2).includes('2 von 2') && summaryText(0, 0) === '' && groupTitle('water') === 'Wasserdruck', 'Zusammenfassung'));
+  // Komma mit drei Ziffern dahinter: auf Deutsch Dezimalzeichen, auf Englisch Tausender (vorher still 1.5, tausendmal zu
+  // klein). Beim Umschalten behält eine eingetragene Lösung ihren Wert.
+  {
+    const before = lang();
+    const item = [{ key: 'az', label: 'z', value: 1.5, unit: 'm', group: 'active' }];
+    const typed = { az: '1,500' };
+    try {
+      setLanguage('de', { store: false });
+      keepEntries(typed);
+      const de = [parseNumber('1,500'), evaluateEntries(item, typed, { checked: true }).verdicts.az.state];
+      setLanguage('en', { store: false });
+      const en = parseNumber('1,500');
+      keepEntries(typed);
+      const kept = evaluateEntries(item, typed, { checked: true }).verdicts.az.state;
+      checks.push(check(de[0] === 1.5 && de[1] === 'good' && en === 1500 && kept === 'good' && typed.az === '1.500',
+        `„1,500“: Deutsch ${de[0]}, Englisch ${en}; die eigene Lösung bleibt beim Umschalten ${typed.az}`));
+    } finally {
+      setLanguage(before, { store: false });
+    }
+  }
   // Spundwand: nur die Werte nach Kap. 8 (der geschichtete Erddruck spielt dort keine Rolle), A nur verankert
   const sm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-frei').model));
   const sheet = { Hfict: 5.2, L: 7.1, Treq: 2.1, M: 120.5, A: 55, W: { S240: 753, S270: 669, S355: 502 }, anchored: false, hydraulic: { needed: true, Gp: 40, F: 2 } };
@@ -877,16 +1204,43 @@ async function familyGroup() {
   // Schrift-Zoom ist CSS zoom auf <html> und rechnet vh mit: Bei 90 % endete die Eingabespalte ein Zehntel über dem
   // Fensterrand. Die Eingabespalte regelt shared/app.css selbst (vh durch --ui-zoom, gleich wie in StatiCulator); keine
   // eigene Regel mehr, die das überdeckt. Die stehende Skizze im Breitbild teilt vh durch --gb-zoom.
-  const [css, figCss, appJs, sharedCss] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js', 'shared/app.css'].map(readWebFile));
+  const [css, figCss, appJs, sharedCss, skCss, solUi] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js', 'shared/app.css', 'css/solution-sketch.css', 'js/solution-ui.js'].map(readWebFile));
   if (css && figCss && appJs && sharedCss) {
     checks.push(check(!/\.inputs\s*\{[^}]*max-height/.test(css) && sharedCss.includes('100vh / var(--ui-zoom, 1)')
       && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("setProperty('--gb-zoom', String(z))"),
     'Schrift-Zoom: Eingabespalte (shared/app.css, --ui-zoom) und stehende Skizze (--gb-zoom) reichen auch bei 90 % und 125 % bis an den Fensterrand'));
   }
+  // Das Fenster „Skizze gross zeigen“ war bei 150 % breiter als der Bildschirm (320 px: 437 px)
+  if (skCss && solUi) {
+    const rules = [...skCss.matchAll(/dialog\.gb-sk-zoom \{([^}]*)\}/g)].flatMap((m) => [...m[1].matchAll(/max-(?:width|height):([^;]+);/g)].map((r) => r[1]));
+    checks.push(check(rules.length === 4 && rules.every((r) => /100d?v[wh] \/ var\(--ui-zoom, 1\)/.test(r)) && solUi.includes('const narrow = window.innerWidth <= 560;') && skCss.includes('@media (max-width: 560px)'),
+      'Schrift-Zoom: Das Fenster „Skizze gross zeigen“ teilt vw und vh durch --ui-zoom und bleibt im Bildschirm'));
+  }
   return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
 }
 
 // Stil der Skizze (model.view.style, Menü „Stil“) und Zoom der Skizze (nur Bildschirm, nicht im Modell)
+// Prüfrunde 26.12.: Darstellung, die nur im CSS steckt
+async function layoutRulesGroup() {
+  const checks = [];
+  const [css, sol, appJs] = await Promise.all(['css/grundbauer.css', 'css/solution.css', 'js/app.js'].map(readWebFile));
+  if (!css || !sol || !appJs) return { name: 'Darstellung: Tabellenkopf, Rollhinweis, Druckkopf', checks: [check(true, 'CSS nicht lesbar – übersprungen')] };
+  checks.push(check(/\.inputs table\.gb-layers \{ display: table;/.test(css) && /\.inputs table\.gb-layers > thead \{ display: table-header-group; \}/.test(css)
+    && /\.inputs table\.gb-layers > tbody \{ display: table-row-group; \}/.test(css), 'Bodenschichten: Kopf und Felder in derselben Tabelle, h, γ, φ, c und M_E stehen über ihren Spalten'));
+  const wrap = (css.match(/\n  \.gb-table-wrap \{ background:[^}]*\}/) || [''])[0];
+  checks.push(check((wrap.match(/no-repeat local/g) || []).length === 2 && (wrap.match(/no-repeat scroll/g) || []).length === 2, 'Rollende Tabellen: Schatten am Rand, an dem es weitergeht, in allen Karten'));
+  checks.push(check(/\.gb-partbar \{ position: sticky;[^}]*flex-wrap: wrap/.test(sol) && !/\.gb-partbar \{[^}]*overflow-x: auto/.test(sol) && sol.includes('--gb-partbar-h'), 'Abschnittsleiste bricht um statt ohne Zeichen zu rollen; Sprungziele kennen ihre Höhe'));
+  checks.push(check(/\.topbar \{ position: relative; top: 0;/.test(css), 'Druck aus dem breiten Fenster: Logo und Name bleiben auf Seite 1 (top: 0)'));
+  checks.push(check(/:not\(\.why, \.d-terms, \.sol-sk\) \{ border-left: 0;/.test(sol) && /\.results \{ padding-right: 1px; \}/.test(css), 'Druck: Rahmen der Schritt-Skizzen rundum geschlossen, mit Abstand zum Text'));
+  checks.push(check(/const checking = isCovered\(\) && !\(state\.last && state\.last\.blocked\)/.test(appJs) && /const covered = checking && hasResult\(model, state\.last\);/.test(appJs) && /covered \? \{ errors: \[\], warnings: \[\] \}/.test(appJs) && /if \(checking\) warnings\.length = 0;/.test(appJs),
+    '„Eigene Lösung prüfen“: auch ein nicht erfüllter Nachweis verrät das Ergebnis nicht; ohne Ergebnis bleibt der Eingabefehler stehen'));
+  const html = await readIndexHtml();
+  checks.push(check(!/<option[^>]*>[^<]*_/.test(html) && !/\['char', L\('[^']*_/.test(appJs), 'Auswahllisten ohne rohen Unterstrich (F_erf)'));
+  const wallSl = wallHtml({ ok: true, geometry: { b: 2, D: 3, T: 1 } });
+  checks.push(check(/<span class="gb-kv-f">T = D − H<\/span>/.test(wallSl), 'Ergebniskarte: Formel in der Beschriftung bleibt beim Umbruch zusammen'));
+  return { name: 'Darstellung: Tabellenkopf, Rollhinweis, Druckkopf', checks };
+}
+
 async function sketchViewGroup() {
   const checks = [];
   const base = sanitizeModel(clone(EXAMPLES[0].model));
@@ -1056,11 +1410,14 @@ async function serviceWorkerGroup() {
       return undefined;
     },
   };
-  const answer = (body, ok = true) => ({ body, ok, type: 'basic', clone() { return this; } });
+  const answer = (body, ok = true) => ({ body, ok, type: 'basic', clone() { return this; }, text: async () => String(body) });
   const net = new Map();
   let online = true;
+  let hanging = null; // hängendes Netz: die Antwort kommt erst mit hanging()
+  const timers = []; // Uhr des Service Workers: läuft im Test erst ab, wenn der Test es sagt
   const fetch = async (request) => {
     if (!online) throw new TypeError('offline');
+    if (hanging) await new Promise((resolve) => { hanging = resolve; });
     return net.has(request.url) ? answer(net.get(request.url)) : answer('', false);
   };
   const handlers = {};
@@ -1069,7 +1426,7 @@ async function serviceWorkerGroup() {
     clients: { claim: async () => {}, matchAll: async () => [] }, addEventListener: (type, fn) => { handlers[type] = fn; },
   };
   try {
-    new Function('self', 'caches', 'fetch', 'Response', source)(self, caches, fetch, class {});
+    new Function('self', 'caches', 'fetch', 'Response', 'setTimeout', source)(self, caches, fetch, class { constructor(body) { this.body = body; } }, (fn, ms) => { timers.push({ fn, ms }); });
   } catch (error) {
     return { title, checks: [check(false, `sw.js lässt sich nachgebildet starten: ${error.message}`)] };
   }
@@ -1098,9 +1455,77 @@ async function serviceWorkerGroup() {
   checks.push(check(await get('js/tests-figure.js') === 'Figur-Tests neu', 'Testdatei ohne Versionsnummer: immer aus dem Netz, auch wenn der Speicher dieser Version eine alte hat'));
   checks.push(check(await get(`js/app.js?v=${version}`) === 'App neu' && await get('js/app.js?v=202601010000') === 'App alt',
     'Modul mit Versionsnummer aus dem Speicher; ein alter Tab bekommt unter alter Adresse die alte Datei'));
+  // KaTeX lädt index.html ohne Versionsnummer, es steht aber in der Liste: aus dem Speicher dieser Version, ohne aufs Netz
+  // zu warten. Aus dem Netz fehlten offline alle Formeln, und bei hängendem Netz blieb die App rund 50 s leer, weil
+  // js/app.js erst nach diesem defer-Skript läuft (Leistungsprüfung 21.12.2026).
+  const katex = 'vendor/katex/katex.min.js';
+  await open(now).put(katex, answer('KaTeX'));
+  net.set(href(katex), 'KaTeX aus dem Netz');
+  const katexOnline = await get(katex);
+  hanging = () => {};
+  let katexHanging = null;
+  handlers.fetch({ request: { method: 'GET', url: href(katex), mode: 'no-cors' }, respondWith: (promise) => { promise.then((response) => { katexHanging = response.body; }, () => {}); }, waitUntil: () => {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const katexInTime = katexHanging;
+  hanging();
+  hanging = null;
+  online = false;
+  const katexOffline = await get(katex);
+  online = true;
+  checks.push(check(katexOnline === 'KaTeX' && katexInTime === 'KaTeX' && katexOffline === 'KaTeX',
+    'KaTeX (ohne Nummer, in der Liste): aus dem Speicher dieser Version – sofort, auch offline und bei hängendem Netz'));
   online = false;
   checks.push(check(await get('icons/alt.png') === 'Symbol alt' && await get('js/tests-neu.js') === 'Fehler' && await get('js/tests.js') === 'Fehler',
     'Offline: Datei ohne Nummer notfalls aus einem älteren Speicher; Skripte des Selbsttests nicht (der braucht das Netz)'));
+  // Seite selbst: zuerst aus dem Netz; antwortet es nicht, nach höchstens 3 s aus dem Speicher (vorher rund 30 s leer)
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const openPage = (path) => {
+    const page = { body: null, waits: [] };
+    handlers.fetch({ request: { method: 'GET', url: new URL(path, base).href, mode: 'navigate' }, respondWith: (promise) => { promise.then((r) => { page.body = r.body; }, () => { page.body = 'Fehler'; }); }, waitUntil: (p) => page.waits.push(p) });
+    return page;
+  };
+  // Seiten dieser Version tragen ?v=<Version> in ihren Adressen (tools/stamp-web-version.mjs)
+  const page1 = `Seite 1 <script src="js/app.js?v=${version}">`;
+  const page2 = `Seite 2 <script src="js/app.js?v=${version}">`;
+  online = true;
+  net.set(href('./'), page1);
+  const first = openPage('./');
+  await tick();
+  checks.push(check(first.body === page1 && (await open(now).match('./')).body === page1, 'Seite: kommt aus dem Netz und liegt danach im Speicher'));
+  // hängendes Netz: nach NAV_TIMEOUT die gespeicherte Seite, die späte Antwort fürs nächste Mal
+  const late = async (body) => {
+    timers.length = 0;
+    hanging = () => {};
+    net.set(href('./'), body);
+    const slow = openPage('./');
+    await tick();
+    const before = slow.body;
+    timers.forEach((timer) => timer.fn());
+    await tick();
+    const inTime = slow.body;
+    hanging();
+    await tick();
+    await Promise.all(slow.waits);
+    hanging = null;
+    return { before, inTime, after: slow.body, ms: timers.length === 1 ? timers[0].ms : NaN };
+  };
+  const slow = await late(page2);
+  checks.push(check(slow.before === null && slow.ms <= 2500 && slow.inTime === page1 && slow.after === page1 && (await open(now).match('./')).body === page2,
+    `Netz antwortet nicht: Seite nach ${slow.ms / 1000} s aus dem Speicher, die späte Antwort wird für das nächste Mal gespeichert`));
+  // Kommt spät die Seite einer neueren Version (gerade veröffentlicht), gehört sie nicht in diesen Speicher: Ihre Module
+  // fehlen hier, offline startete die App sonst leer (Änderungsprüfung 21.12.2026). Den neuen Speicher füllt ihr eigener
+  // Service Worker.
+  const newer = await late('Seite C <script src="js/app.js?v=209901010000">');
+  checks.push(check(newer.inTime === page2 && (await open(now).match('./')).body === page2,
+    'Späte Seite einer neueren Version: nicht im Speicher dieser Version (dort fehlen ihre Module), die gespeicherte bleibt'));
+  timers.length = 0;
+  online = false;
+  const gone = openPage('./');
+  const other = openPage('tests.html');
+  await tick();
+  await tick();
+  checks.push(check(gone.body === page2 && String(other.body).includes('Offline') && timers.length <= 1, 'Ohne Netz: die App sofort aus dem Speicher, andere Seiten mit der kurzen Offline-Seite'));
   return { title, checks };
 }
 
@@ -1230,7 +1655,8 @@ async function slopeUiGroup() {
       const wet = clone(model);
       wet.gws = 2;
       wet.slope.water = 'level';
-      wet.slope.Freq = 0.5;
+      wet.slope.Freq = 1;
+      for (const layer of wet.layers) layer.c += 10;
       const wetResult = compute(wet, { slope });
       const wetCodes = ((wetResult.slope && wetResult.slope.warnings) || []).map((w) => w.code);
       const wetSt = statusOf(wet, wetResult, all);
@@ -1343,7 +1769,8 @@ async function slopeUiGroup() {
       `Eigener Kreis, Karte: M_e, R_e, Ein- und Austritt, F_eigen = ${fx(sl.ownCircle && sl.ownCircle.F, 2)}, Vergleich; Kopfzeile unverändert`));
       checks.push(check(!slopeHtml(baseSl, { decimals: 2 }).includes('Eigener Gleitkreis') && !('ownCircle' in baseSl),
         'Ohne eigenen Kreis: kein Abschnitt in der Karte, kein sl.ownCircle'));
-      // ungünstiger als die Suche (dünne weiche Deckschicht, schmaler Kreis): Hinweis, Kopfzeile bleibt grün
+      // ungünstiger als die Suche (dünne weiche Deckschicht, schmaler Kreis): Hinweis, Kopfzeile bleibt grün. Deckschicht
+      // mit c = 0.2: Mit c = 0 ist seit dem Entscheid vom 21.12.2026 (Frage 9) F∞ der Deckschicht massgebend (unten)
       const soft = clone(base);
       soft.H = 6;
       soft.q = 0;
@@ -1351,17 +1778,36 @@ async function slopeUiGroup() {
       soft.slope.angle = 34;
       soft.slope.Freq = 1.3;
       soft.layers = [
-        { id: 0, side: 'active', h: 0.7, gamma: 18, phi: 21, c: 0, ME: null },
+        { id: 0, side: 'active', h: 0.7, gamma: 18, phi: 21, c: 0.2, ME: null },
         { id: 1, side: 'active', h: 10, gamma: 20, phi: 37, c: 12, ME: null },
       ];
       const softSt = statusOf(soft, compute(soft, { slope }), all);
-      soft.slope.ownCircle = { x: -0.16, y: 7.24, R: 1.84 };
+      soft.slope.ownCircle = { x: -1.46, y: 10.38, R: 5.05 };
       const softResult = compute(soft, { slope });
       const softOwnSt = statusOf(soft, softResult, all);
       const softHtml = slopeHtml(softResult.slope, { decimals: 2 });
       checks.push(check(softResult.slope && softResult.slope.ownCircle && softResult.slope.ownCircle.compare && softResult.slope.ownCircle.compare.lower && softOwnSt.level === 'ok' && softOwnSt.html === softSt.html && SLOPE_NOTES.includes('slOwnCircleLower')
         && softHtml.includes('&lt;') && plainText(softHtml).includes('Das Urteil bleibt beim gesuchten Kreis') && resultMessages(softResult).warnings.some((w) => w.includes('F_eigen')),
       'Eigener Kreis ungünstiger: Hinweis in Karte und Meldungen, Kopfzeile bleibt grün mit F_min des gesuchten Kreises'));
+      // Deckschicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9): F∞ der Schicht 1 ist massgebend – Kopfzeile, Karte
+      // (Abschnitt mit dem Urteil), eigener Kreis im Vergleich mit F∞; die Methodenhinweise grau (Vorschlag 2, SLOPE_HINTS)
+      const soft0 = clone(soft);
+      soft0.layers[0].c = 0;
+      const soft0Result = compute(soft0, { slope });
+      const s0 = soft0Result.slope;
+      const soft0St = statusOf(soft0, soft0Result, all);
+      const soft0Html = slopeHtml(s0, { decimals: 2 });
+      const infPart = soft0Html.slice(soft0Html.indexOf('<h3>Unendlich lange Böschung (massgebend)</h3>'), soft0Html.indexOf('Starrkörper'));
+      const msgs0 = resultMessages(soft0Result);
+      checks.push(check(s0.governs === 'infinite' && soft0St.level === 'bad' && plainText(soft0St.html).endsWith('Unendlich lange Böschung, Schicht 1') && plainText(soft0St.html).includes('0.57')
+        && infPart.includes('gb-verdict') && infPart.includes('Schicht ohne Kohäsion: F∞ zählt zum Urteil.') && soft0Html.includes('<h3>Gleitkreis nach Bishop</h3>')
+        && soft0Html.includes('Vergleich mit der unendlich langen Böschung') && soft0Html.includes('Die unendlich lange Böschung (Schicht 1) bleibt massgebend.') && !/NaN|undefined/.test(soft0Html)
+        && slopeGovernsName({ governs: 'infinite', infinite: { governing: { nr: 2 } } }) === 'Unendlich lange Böschung, Schicht 2',
+      `F∞ massgebend: Kopfzeile „${plainText(soft0St.html)}“, Karte mit dem Urteil bei der unendlich langen Böschung, eigener Kreis verglichen mit F∞`));
+      checks.push(check(SLOPE_HINTS.length === 2 && SLOPE_HINTS.includes('slInfiniteNoCohesion') && SLOPE_HINTS.includes('slShallowC0') && SLOPE_HINTS.every((code) => SLOPE_NOTES.includes(code))
+        && msgs0.hints.length === 2 && msgs0.hints.every((text) => msgs0.warnings.includes(text)) && msgs0.warnings.some((w) => !msgs0.hints.includes(w))
+        && msgs0.hints.some((t) => t.includes('zählt darum im Urteil mit')) && resultMessages(softResult).hints.length === 1,
+      `Methodenhinweise der Böschung grau (SLOPE_HINTS): ${msgs0.hints.length} von ${msgs0.warnings.length} Meldungen; F < F_erf bleibt gelb`));
       // ungültiger Kreis: Meldung am Feld x_M, Karte mit dem Grund, Rechnung läuft weiter
       const wrong = clone(base);
       wrong.slope.ownCircle = { x: 3, y: 20, R: 4 };
@@ -1398,9 +1844,9 @@ async function slopeUiGroup() {
         'Eigener Kreis, Abschnitt der Karte für sich: ungültig mit Grund'));
       setLanguage('en', { store: false });
       const enHtml = slopeHtml(sl, { decimals: 2 }) + slopeOwnRows(model).join('') + slopeHtml(softResult.slope, { decimals: 2 }) + slopeHtml(wrongResult.slope, { decimals: 2 });
-      const germanOwn = /[äöüÄÖÜß]|Eigen|eigen|Kreis|Fuss|Kante/.exec(plainText(enHtml.slice(enHtml.indexOf('Own slip circle'))));
-      checks.push(check(enHtml.includes('Own slip circle (check)') && enHtml.includes('F<sub>own</sub>') && enHtml.includes('Check own slip circle') && enHtml.includes('Toe at (')
-        && fieldPathText('slope.ownCircle.y') === 'Own circle: y_M' && !germanOwn,
+      const germanOwn = /[äöüÄÖÜß]|Eigen|eigen|Kreis|Fuss|Kante/.exec(plainText(enHtml.slice(enHtml.indexOf('Your own slip circle'))));
+      checks.push(check(enHtml.includes('User-defined slip circle (check)') && enHtml.includes('F<sub>own</sub>') && enHtml.includes('Check your own slip circle') && enHtml.includes('Toe at (')
+        && fieldPathText('slope.ownCircle.y') === 'Your own circle: y_M' && !germanOwn,
       `Eigener Kreis auf Englisch ohne deutsche Reste${germanOwn ? ` – „${germanOwn[0]}“` : ''}`));
       setLanguage('de', { store: false });
     }
@@ -1449,13 +1895,23 @@ async function slopeUiGroup() {
         && freePart.includes(`Neigung der Zwischenkräfte θ</th><td>${fx(fr && fr.theta, 2)}`)
         && freePart.includes(`F<sub>Spencer</sub></th><td>${fx(fr && fr.F, 2)}`)
         && !/F<sub>0<\/sub>|f<sub>0<\/sub>|b<sub>1<\/sub>|Janbu/.test(freePart)
-        && freePart.includes('Vergleich mit dem Gleitkreis') && freePart.includes(' &lt; ') && freePart.includes('Nicht in Kap. 9') && !/NaN|undefined/.test(html),
+        && freePart.includes('Vergleich mit dem Gleitkreis') && freePart.includes('&lt; ') && freePart.includes('Nicht in Kap. 9') && !/NaN|undefined/.test(html),
       'Spencer, Karte: Kreis ohne „massgebend“, Abschnitt der freien Fläche mit Ein-/Austritt, Breite, Dicke, Lamellen, θ, F_Spencer, Vergleich und dem Urteil (ohne F0/f0)'));
       // Freie Fläche eingeschaltet, Kreis massgebend bzw. keine Fläche gefunden (Abschnitt für sich)
       const circleWins = slopeFreeSection({ governs: 'circle', circle: { F: 1.21 }, free: { ...fr, F: 1.27 }, verdict: { F: 1.21, Freq: 1.3, ok: false } }, { decimals: 2 });
       checks.push(check(circleWins.includes('<h3>Freie Gleitfläche nach Spencer</h3>') && !circleWins.includes('gb-verdict') && circleWins.includes('Der Gleitkreis nach Bishop bleibt massgebend.')
-        && circleWins.includes('F<sub>Spencer</sub> = 1.27 &gt; 1.21 = F<sub>Kreis</sub>'),
+        && circleWins.replace(/<\/?span[^>]*>/g, '').includes('F<sub>Spencer</sub> = 1.27 &gt; 1.21 = F<sub>Kreis</sub>'),
       'Spencer, Karte: Kreis massgebend – Abschnitt ohne Urteil, „Der Gleitkreis nach Bishop bleibt massgebend.“'));
+      // Vorschlag 5 (21.12.2026): freie Fläche massgebend, weniger als 2 % über F_erf – „knapp erfüllt“ unter der Leiste;
+      // F∞ massgebend – der Abschnitt nennt die Schicht
+      const closeSec = slopeFreeSection({ governs: 'free', circle: { F: 1.4 }, free: { ...fr, F: 1.32 }, verdict: { F: 1.32, Freq: 1.3, ok: true, close: true } }, { decimals: 2 });
+      const farSec = slopeFreeSection({ governs: 'free', circle: { F: 1.4 }, free: { ...fr, F: 1.35 }, verdict: { F: 1.35, Freq: 1.3, ok: true, close: false } }, { decimals: 2 });
+      const infSec = slopeFreeSection({ governs: 'infinite', infinite: { governing: { nr: 2, F: 0.9 } }, circle: { F: 1.4 }, free: { ...fr, F: 1.27 }, verdict: { F: 0.9, Freq: 1.3, ok: false } }, { decimals: 2 });
+      const infNone = slopeFreeSection({ governs: 'infinite', infinite: { governing: { nr: 2, F: 0.9 } }, circle: { F: 1.4 }, free: null }, { decimals: 2 });
+      checks.push(check(closeSec.includes('data-note="slFreeClose"') && closeSec.includes('Knapp erfüllt – die Suche ist auf rund 1 % genau.') && closeSec.indexOf('gb-verdict') < closeSec.indexOf('slFreeClose')
+        && !farSec.includes('slFreeClose') && !infSec.includes('gb-verdict') && infSec.includes('Massgebend ist die unendlich lange Böschung (Schicht 2).') && !infSec.includes('Der Gleitkreis nach Bishop bleibt massgebend.')
+        && infNone.includes('Massgebend ist die unendlich lange Böschung (Schicht 2).'),
+      'Spencer, Karte: „Knapp erfüllt – die Suche ist auf rund 1 % genau.“ nur mit verdict.close; bei F∞ massgebend die Schicht genannt'));
       const none = slopeFreeSection({ governs: 'circle', circle: { F: 1.4 }, free: null }, { decimals: 2 });
       const noneResult = compute(onModel, { slope });
       noneResult.slope.free = null;
@@ -1531,9 +1987,9 @@ async function slopeUiGroup() {
         + slopeFreeSection({ governs: 'circle', circle: { F: 1.21 }, free: { ...fr, F: 1.27 } }, { decimals: 2 }) + slopeHtml(ownSl, { decimals: 2 });
       const enSt = statusOf(soft, softResult, all);
       const germanFree = /[äöüÄÖÜß]|Gleit|Kreis|Fläche|Schicht|Eigen|eigen|nach Spencer|Janbu/.exec(plainText(en.slice(en.indexOf('Free slip surface'))) + plainText(enSt.html));
-      checks.push(check(en.includes('Free slip surface by Spencer (governing)') && en.includes('Also check free slip surfaces (Spencer)') && en.includes('F<sub>Spencer</sub>')
+      checks.push(check(en.includes('Free slip surface (Spencer), governing') && en.includes('Also check free slip surfaces (Spencer)') && en.includes('F<sub>Spencer</sub>')
         && en.includes('Inclination of the interslice forces θ') && en.includes('Thickness of the sliding body t')
-        && en.includes('Comparison with the free slip surface by Spencer') && enSt.html.endsWith('free slip surface by Spencer') && fieldPathText('slope.freeSurface') === 'Free slip surface (Spencer)'
+        && en.includes('Comparison with the free slip surface (Spencer)') && enSt.html.endsWith('free slip surface (Spencer)') && fieldPathText('slope.freeSurface') === 'Free slip surface (Spencer)'
         && exampleTitle(softExample) === 'Slope above a soft layer, 1 : 1.5 (free slip surface)' && !germanFree,
       `Spencer auf Englisch ohne deutsche Reste${germanFree ? ` – „${germanFree[0]}“` : ''}`));
       setLanguage('de', { store: false });
@@ -1904,7 +2360,7 @@ async function slopeLevelsGroup() {
     rel.H = -1;
     checks.push(check(codes(low).includes('slopeCrestLevel:H') && !codes(low).some((c) => c.startsWith('valueRange:H')) && /BOK muss über der BUK liegen/.test(text(low, 'slopeCrestLevel'))
       && /BOK − BUK = 208 m: erlaubt 0\.01 … 100 m/.test(text(crest, 'slopeCrestLevel'))
-      && codes(wet).includes('slopeGwsLevel:gws') && /Kote GWS muss unter der BOK liegen \(≤ 5\.75\)/.test(text(wet, 'slopeGwsLevel'))
+      && codes(wet).includes('slopeGwsLevel:gws') && /Kote GWS darf nicht über der BOK liegen \(≤ 5\.75\)/.test(text(wet, 'slopeGwsLevel'))
       && codes(berm).includes('bermBelowToe:slope.berms.0.z') && /Kote muss über der BUK liegen \(> 0\.00\)/.test(text(berm, 'bermBelowToe'))
       && /Berme 1: Kote muss unter der BOK liegen \(< 5\.75\)/.test(text(top, 'bermAboveCrest'))
       && codes(rel).includes('valueRange:H') && inputIssues([low, crest, wet, berm, top][0]).every((i) => cardOfField(i.field) === 'general'),
@@ -1958,7 +2414,7 @@ async function slopeLevelsGroup() {
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
-    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
+    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await layoutRulesGroup(), await sketchViewGroup(),
     await serviceWorkerGroup(), await slopeUiGroup(), await slopeLevelsGroup(), await footingUiGroup(),
   ];
 }
