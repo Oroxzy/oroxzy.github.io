@@ -8,7 +8,7 @@ import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition
 import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
 import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
-import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, nameOn, movePhrase, gradePhrases, promotionPhrase } from './phrases.js';
+import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
@@ -208,7 +208,7 @@ function tipPhrases() {
   const from = linesNow()[0]?.pv[0].slice(0, 2);
   if (!from) return [];
   const type = chess.get(from).type;
-  return [variety.pick(type === 'p' ? LEADS.hint : [...LEADS.look, ...LEADS.hint]), nameOn(type, from)];
+  return [lookAt(from), ...variety.vary([tipPhrase(type)])];
 }
 
 // Sobald Rangliste und Drohung stehen: von selbst nur, was „Hilfen: immer“ oder der Tipp-Knopf schon zeigt

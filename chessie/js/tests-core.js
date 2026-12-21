@@ -1,7 +1,7 @@
 // Selbsttest der reinen Rechenteile (ohne Brett und Engine). Läuft in tests.html und mit node tools/run-tests.mjs.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, promotionReason, LEVELS, flip, forWhite, forSide } from './judge.js';
-import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
+import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, protectPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
 import { Variety } from './variety.js';
 import { resultOf, eventOf } from './notice.js';
 import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, explainThreat, explainMistake } from './explain.js';
@@ -325,7 +325,7 @@ export async function runTests() {
     check('Abwechslung: mit Zufall jeder Anfang einmal je Runde, keine feste Reihenfolge, nie zweimal hintereinander', [once[0], new Set(once.slice(0, LEADS.best.length)).size, once.slice(0, LEADS.best.length).join() === LEADS.best.join(), once.some((text, i) => text === once[i - 1])], [LEADS.best[0], LEADS.best.length, false, false]);
   }
   check('Abwechslung: neue Partie, wieder von vorn', [variety.frame(false), speak(() => variety.reasons(swap, false))], [[[LEADS.best[0]], []], WHY.trade]);
-  check('Abwechslung: nach „Damit verhinderst du das Matt.“ kein zweites „Damit“', speak(() => variety.vary([LEADS.saves[0]], WHY.stopsMate)), LEADS.saves[1]);
+  check('Abwechslung: nach „Damit verhinderst du das Matt.“ kein zweites „Damit“', speak(() => variety.vary([protectPhrase('b')], WHY.stopsMate)), 'So rettest du deinen Läufer.');
   check('Abwechslung: zwei Gründe fangen verschieden an', new Set(speak(() => variety.vary([gainPhrase('einen Turm'), attackPhrase('q')])).split(/(?<=\.) /).map((text) => text.split(' ')[0])).size, 2);
   const known = new Set(allPhrases().map(({ text }) => text));
   check('Abwechslung: jede Fassung ist ein Baustein', [...Object.entries(OTHERS).flat(2), ...TAILS].filter((text) => !known.has(text)), []);

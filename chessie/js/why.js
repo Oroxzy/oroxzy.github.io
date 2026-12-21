@@ -3,7 +3,7 @@
 // why-show.js, gesprochen mit den Bausteinen SOLUTION aus phrases.js.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, pieceOf } from './judge.js';
-import { SOLUTION, nameOn } from './phrases.js';
+import { SOLUTION, SOLVE, lookAt } from './phrases.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -58,13 +58,12 @@ export function whyOver(chess, { mode, color }) {
   const attackers = chess.attackers(king, winner);
   const steps = [];
   const add = (title, text, say, more = {}) => steps.push({ title, text, say: [say].flat(), from: [], tries: [], own: [], check: [], gap: [], ...more });
-  const spoken = (square) => nameOn(chess.get(square).type, square);
 
   if (mate) {
     add('Schach!', attackers.length > 1
       ? `${upper(on(attackers[0]))} und ${on(attackers[1])} greifen ${name('k', loser, true)} gleichzeitig an.`
       : `${upper(on(attackers[0]))} greift ${name('k', loser, true)} an.`,
-    [attackers.length > 1 ? SOLUTION.checks : SOLUTION.check, ...attackers.map(spoken)], { from: attackers, check: attackers });
+    attackers.flatMap((square, i) => [lookAt(square), (i ? SOLVE.checkToo : SOLVE.check)(chess.get(square).type)]), { from: attackers, check: attackers });
   } else add('Kein Schach', `Niemand greift ${name('k', loser, true)} an, also ist es kein Matt.`, SOLUTION.calm);
 
   // Weggehen: Der König steht sich nicht selbst im Weg, darum zählt jedes Feld ohne ihn
@@ -90,7 +89,9 @@ export function whyOver(chess, { mode, color }) {
     if (free.length) texts.push(`${upper(on(guard))} bewacht ${list(free)}.`);
     // neben dem König steht eine Figur des Siegers: Schlagen darf er sie nicht, weil sie beschützt ist
     if (taken.length) texts.push(`${free.length ? (chess.get(guard).type === 'q' ? 'Sie' : 'Er') : upper(on(guard))} beschützt ${free.length ? 'auch ' : ''}${list(taken.map((s) => `${the(chess.get(s).type)} auf ${s}`))}.`);
-    add('Weggehen?', texts.join(' '), [i ? SOLUTION.helps : SOLUTION.guards, spoken(guard)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })) });
+    // der Angreifer, von dem eben die Rede war: nur noch „Sie bewacht auch die Fluchtfelder.“
+    const type = chess.get(guard).type;
+    add('Weggehen?', texts.join(' '), !i && guard === attackers[attackers.length - 1] ? SOLVE.also(type) : [lookAt(guard), (i ? SOLVE.helps : SOLVE.guards)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })) });
   });
   if (blocked.length) add('Weggehen?', `Auf ${list(blocked)} ${whose} im Weg.`, groups.length ? SOLUTION.blocked : SOLUTION.smothered, { own: blocked });
 
@@ -111,7 +112,7 @@ export function whyOver(chess, { mode, color }) {
     // der König selbst: Den Angreifer neben ihm beschützt jemand, am liebsten eine Figur, die schon vorkam
     const covers = beside ? empty.attackers(attacker, winner) : [], cover = covers.find((s) => groups.some(({ guard }) => guard === s)) || covers[0];
     add('Schlagen?', (cover ? `Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length ? `Eine Figur käme an ${the(type)} heran, darf aber nicht.` : `Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
-      cover ? [SOLUTION.take, SOLUTION.cover, spoken(cover)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker] });
+      cover ? [SOLVE.beside(type), lookAt(cover), SOLVE.cover(chess.get(cover).type, type)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker] });
     const gap = between(attacker, king), helpers = [...new Set(gap.flatMap((square) => reachers(chess, square, loser)))];
     add('Dazwischenstellen?', type === 'n' ? 'Das nützt nichts, denn ein Springer springt über alles hinweg.' : !gap.length ? `Zwischen ${type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? 'Auch das geht nicht.' : `Keine Figur kommt auf ${list(gap, 'oder')}.`}${pinned(helpers)}`,
       SOLUTION.block, { own: helpers, check: [attacker], gap });

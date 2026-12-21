@@ -2,7 +2,7 @@
 // und in Sätze gefasst. Reine Funktionen ohne Browser.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, SIDE, germanSan, winChance, pieceOf } from './judge.js';
-import { LEADS, WHY, THEIRS, nameOn, movePhrase, forkPhrase, gainPhrase, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText } from './phrases.js';
+import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase } from './phrases.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -199,7 +199,7 @@ export function reasons(fen, uci, { pv = [uci], score = null, last = null, who =
   else if (move.captured && gain < 1) add('takes', `${me} schlägt ${target(move.captured)}.`, []);
   if (wasHanging && safe && !inCheck && !move.captured) add('rescue', rescuePhrase(move.piece));
   const saved = hangingBefore.filter((s) => after.get(s) && after.get(s).color === color && !isHanging(after, s));
-  if (saved.length && !inCheck) add('defend', `Damit schützt du ${pieceOf(after.get(saved[0]).type, 'dein', true)} auf ${saved[0]}.`, [after.get(saved[0]).type === 'p' ? LEADS.cover[0] : LEADS.saves[0], nameOn(after.get(saved[0]).type, saved[0])]);
+  if (saved.length && !inCheck) add('defend', `Damit schützt du ${pieceOf(after.get(saved[0]).type, 'dein', true)} auf ${saved[0]}.`, protectPhrase(after.get(saved[0]).type));
   const threat = strong.length === 1 && strong[0].type !== 'k' ? strong[0] : null;
   if (threat && safe) add('attack', `${now} greift ${target(threat.type)} auf ${threat.square} an.`, attackPhrase(threat.type, who));
 

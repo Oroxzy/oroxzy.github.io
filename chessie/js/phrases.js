@@ -20,17 +20,11 @@ export const LEADS = {
   // in der Analyse ziehen beide Seiten
   w: ['Für Weiss am besten:', 'Weiss spielt am besten:', 'Ein starker Zug für Weiss:'],
   b: ['Für Schwarz am besten:', 'Schwarz spielt am besten:', 'Ein starker Zug für Schwarz:'],
-  // Tipp: mit welcher Figur ein guter Zug geht. Ein Bauer ist keine „Figur“ (wie in „eine Figur gewinnen“): für ihn nur hint
-  look: ['Schau auf deine Figur:', 'Einen guten Zug hat deine Figur:', 'Such einen Zug für deine Figur:'],
-  hint: ['Schau dir das mal an:', 'Ein Hinweis, es geht um:', 'Hier steckt ein guter Zug drin:', 'Achte auf:'],
   threat: ['Achtung, der Gegner droht:', 'Vorsicht, der Gegner könnte spielen:', 'Pass auf, der Gegner plant:', 'Gib acht, der Gegner kann spielen:', 'Aufgepasst, als Nächstes kann der Gegner spielen:'],
   answer: ['Denn der Gegner kann darauf spielen:', 'Denn darauf hat der Gegner eine starke Antwort:', 'Das kann der Gegner ausnutzen:', 'Denn dann kann der Gegner spielen:'],
   better: ['Besser wäre gewesen:', 'Stärker gewesen wäre:', 'Da gab es etwas Besseres:', 'Richtig wäre gewesen:', 'Stärker war hier:'],
   // nachdem gesagt ist, warum der Zug schlecht war
   instead: ['Darum wäre besser gewesen:', 'Besser wäre also gewesen:', 'Klüger wäre also gewesen:'],
-  saves: ['Damit schützt du deine Figur:', 'So rettest du deine Figur:'],
-  // dasselbe, auch für einen Bauern
-  cover: ['Damit deckst du:', 'So schützt du:'],
 };
 // oder die Empfehlung folgt erst nach dem Zug
 export const TAILS = ['Das wäre dein stärkster Zug.', 'Etwas Besseres hast du hier nicht.', 'Das ist hier der beste Zug.', 'Das würde ich spielen.'];
@@ -83,6 +77,13 @@ export const checkPhrase = (who = 'du') => (who === 'du' ? 'Damit gibst du Schac
 export const attackPhrase = (type, who = 'du') => (who === 'du' ? `Damit greifst du ${pieceOf(type, 'gegner', true)} an.` : `Damit kann er ${pieceOf(type, 'dein', true)} angreifen.`);
 export const rescuePhrase = (type) => `Denn ${pieceOf(type, 'dein')} ist bedroht, und dort steht ${type === 'q' ? 'sie' : 'er'} sicher.`;
 export const developText = (type) => `Damit bringst du ${pieceOf(type, 'dein', true)} ins Spiel.`;
+// Tipp: mit welcher Figur ein guter Zug geht. Zuerst das Feld (lookAt, „Schau auf g1.“), dann die Figur dort
+const upper = (text) => text[0].toUpperCase() + text.slice(1);
+export const tipPhrase = (type) => `${upper(pieceOf(type, 'dein'))} dort hat einen guten Zug.`;
+const tipOther = (type) => `Für ${pieceOf(type, 'dein', true)} dort gibt es einen guten Zug.`;
+// eine bedrohte eigene Figur schützen (Grund „defend“); einen Bauern deckt man. Das Feld zeigt der Pfeil auf dem Brett
+export const protectPhrase = (type) => (type === 'p' ? 'Damit deckst du deinen Bauern.' : `Damit schützt du ${pieceOf(type, 'dein', true)}.`);
+const protectOther = (type) => (type === 'p' ? 'So schützt du deinen Bauern.' : `So rettest du ${pieceOf(type, 'dein', true)}.`);
 export const WHY = {
   mate: 'Damit setzt du matt und gewinnst die Partie.',
   sure: 'Damit ist der Sieg sicher.',
@@ -129,8 +130,8 @@ export const OTHERS = {
   [WHY.watchPawn]: ['Damit ist das Zentrum besser bewacht.'],
   [WHY.trade]: ['Das läuft auf einen Tausch hinaus.', 'Danach wird getauscht.'],
   [WHY.quiet]: ['So verbesserst du deine Stellung, ganz ohne Eile.', 'Ein kleiner, nützlicher Zug.', 'Nichts Grosses, aber deine Stellung wird besser.'],
-  [LEADS.saves[0]]: [...LEADS.saves.slice(1), ...LEADS.cover],
-  [LEADS.cover[0]]: LEADS.cover.slice(1),
+  ...Object.fromEntries([...'qrbnp'].map((type) => [protectPhrase(type), [protectOther(type)]])),
+  ...Object.fromEntries([...'kqrbnp'].map((type) => [tipPhrase(type), [tipOther(type)]])),
 };
 
 // ---------- Einstufung des eigenen Zugs ----------
@@ -182,16 +183,26 @@ export const resultWords = {
 };
 export const resultPhrase = (key, king) => `${{ win: 'Sieg!', lose: 'Schachmatt.', mate: 'Schachmatt.' }[key] || 'Remis.'} ${resultWords[key](king)}`;
 
-// Auflösung am Ende der Partie (why.js): auf einen Satz mit Doppelpunkt folgt die Figur, „Turm a8.“
+// Auflösung am Ende der Partie (why.js). Um eine Figur geht es so: zuerst „Schau auf h7.“, dann ein ganzer Satz über die
+// Figur dort (SOLVE); dieselbe Figur ein zweites Mal nur noch mit „sie“ oder „er“. Seit 21.12.2026, vorher klang es wie
+// eine Liste („Die Fluchtfelder bewacht: Dame h7.“)
+export const lookAt = (square) => `Schau auf ${square}.`;
+// der König des Siegers heisst „der andere König“, damit er nicht mit dem mattgesetzten verwechselt wird
+const THE = { k: 'Der andere König', q: 'Die Dame', r: 'Der Turm', b: 'Der Läufer', n: 'Der Springer', p: 'Der Bauer' };
+const it = (type) => (type === 'q' ? 'sie' : 'ihn');
+export const SOLVE = {
+  check: (type) => `${THE[type]} dort greift den König an.`,
+  checkToo: (type) => `${THE[type]} dort greift ihn auch an.`,
+  guards: (type) => `${THE[type]} dort bewacht die Fluchtfelder.`,
+  helps: (type) => `${THE[type]} dort bewacht die übrigen Fluchtfelder.`,
+  also: (type) => `${type === 'q' ? 'Sie' : 'Er'} bewacht auch die Fluchtfelder.`,
+  beside: (attacker) => `Der König darf ${it(attacker)} nicht schlagen.`,
+  cover: (type, attacker) => `${THE[type]} dort beschützt ${it(attacker)}.`,
+};
 export const SOLUTION = {
-  check: 'Diese Figur greift den König an:',
-  checks: 'Zwei Figuren greifen den König an:',
-  guards: 'Die Fluchtfelder bewacht:',
-  helps: 'Dabei hilft:',
-  blocked: 'Und eigene Figuren stehen ihm im Weg.',
-  smothered: 'Weggehen kann er nicht, denn eigene Figuren stehen ihm im Weg.',
+  blocked: 'Und eigene Figuren stehen dem König im Weg.',
+  smothered: 'Weggehen kann der König nicht, denn eigene Figuren stehen ihm im Weg.',
   take: 'Niemand kann den Angreifer schlagen.',
-  cover: 'Denn ihn beschützt:',
   block: 'Und dazwischenstellen geht auch nicht.',
   double: 'Gegen zwei Angreifer hilft kein Schlagen und kein Dazwischenstellen.',
   mate: 'Darum ist es matt.',
@@ -219,11 +230,12 @@ export function allPhrases() {
   add('Anfang', Object.values(LEADS).flat());
   add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
-  add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
+  add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
   add('Einstufung', Object.values(GRADE).flat());
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)));
-  add('Auflösung', Object.values(SOLUTION));
+  add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),
+    [...'kqrbnp'].flatMap((type) => [SOLVE.guards(type), SOLVE.helps(type), ...['q', 'r'].map((attacker) => SOLVE.cover(type, attacker))]), ['q', 'r'].flatMap((type) => [SOLVE.also(type), SOLVE.beside(type)]));
   add('Figur', Object.values(HOW_IT_MOVES));
   add('Zusatz', Object.values(castle), PASSING, Object.keys(BECOMES).map(becomes), [...FILES].map(fromFile), [...RANKS].map(fromRank));
   for (const type of 'pnbrqk') for (const file of FILES) for (const rank of RANKS) for (const text of [nameOn(type, file + rank), taking(type, file + rank)]) out.push({ where: `Zug ${PIECE[type].name}`, text, after: SPOKEN_AFTER });
