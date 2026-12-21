@@ -16,6 +16,7 @@ import { levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
 import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt } from './units.js';
+import { snowing, onLight, makeFlake, fall, place, KINDS, BOARD, COUNT } from './snow.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -371,5 +372,15 @@ export async function runTests() {
   check('Stimme: jeder Satz für sich', parts.map((p) => [p.from, p.to]), [[0, 1], [1.5, 2.5]]);
   check('Stimme: danach gleich laut', parts.map((p, i) => (p.gain * [0.05, 0.1][i] / Math.SQRT2).toFixed(3)), ['0.080', '0.080']);
   check('Szene: Blick bei gedrehtem Brett', [pawnMove.actors[0].face, flippedScene.actors[0].face, takes.p.actors[0].face, takes.p.victims[0].face], [1, -1, -1, 1]);
+  // Schnee im Wintermodus (snow.js): nur dann, nur mit Bewegung, nur im sichtbaren Tab
+  const winter = { season: 'xmas', motion: 'on', hidden: false };
+  check('Schnee: nur im Wintermodus, mit Bewegung und im sichtbaren Tab', [winter, { ...winter, season: undefined }, { ...winter, motion: 'off' }, { ...winter, hidden: true }, { ...winter, motion: undefined }].map(snowing), [true, false, false, false, true]);
+  check('Schnee: 10 bis 20 Flocken; Farbe nach dem Feld darunter (a8 und h1 hell, a1 dunkel)', [COUNT >= 10 && COUNT <= 20, onLight(0, 0), onLight(399, 399), onLight(0, 399), onLight(50, 0)], [true, true, true, false, false]);
+  let dice = 1; const roll = () => (dice = (dice * 16807) % 2147483647) / 2147483647; // fester Zufall
+  const flakes = Array.from({ length: 40 }, () => makeFlake(roll)), tops = flakes.map((f) => f.y);
+  fall(flakes, 0.5, roll);
+  check('Schnee: jede Flocke fällt, die fernen langsamer', [flakes.every((f, i) => f.y > tops[i] || f.y === -3), flakes.every((f) => f.speed >= KINDS[f.kind].speed[0] && f.speed <= KINDS[f.kind].speed[1]), KINDS.every((k, i) => !i || k.speed[0] > KINDS[i - 1].speed[0])], [true, true, true]);
+  for (let i = 0; i < 400; i++) fall(flakes, 0.5, roll);
+  check('Schnee: bleibt über dem Brett und auf ganzen Bildpunkten', [flakes.length, flakes.every((f) => f.y >= -3 && f.y <= BOARD + 3 + 11 && f.x >= 0 && f.x < BOARD), flakes.every((f) => place(f).every(Number.isInteger)), Math.abs(KINDS.reduce((sum, k) => sum + k.share, 0) - 1) < 1e-9], [40, true, true, true]);
   return results;
 }

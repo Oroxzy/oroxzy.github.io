@@ -124,6 +124,10 @@ export function openingTable() {
   return known;
 }
 
+// Was die Stimme sagt, wenn eine neue Eröffnung erkannt ist (tools/stimme-texte.mjs nimmt alle Namen mit)
+export const openingSaid = (name) => `${name}.`;
+export const openingNames = () => [...new Set([...openingTable().map.values()].map(({ name }) => name))];
+
 // fens: Stellungen der Partie (fens[0] = Anfang); Eröffnung der Stellung upTo oder der letzten erkannten davor.
 // Nur für Partien aus der Grundstellung.
 export function openingOf(fens, upTo = fens.length - 1) {

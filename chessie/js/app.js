@@ -5,7 +5,7 @@ import { Chess } from '../vendor/chess.js/chess.js';
 import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
-import { openingOf } from './openings.js';
+import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
 import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, nameOn, movePhrase, gradePhrases, promotionPhrase } from './phrases.js';
@@ -396,7 +396,14 @@ function play(uci, byPlayer) {
   announce(move, game, ply);
 }
 
-// Info-Fenster im Brett, sobald der Zug ganz zu Ende gelaufen ist: Partieende oder kurze Einblendung
+// Name der Eröffnung, die genau mit dem Zug zur Stellung ply neu erreicht ist (sonst null): wird einmal angesagt
+function newOpening(ply) {
+  const now = openingOf(fens, ply), before = ply > 1 ? openingOf(fens, ply - 1) : null;
+  return now && now.name !== before?.name ? now.name : null;
+}
+
+// Info-Fenster im Brett, sobald der Zug ganz zu Ende gelaufen ist: Partieende oder kurze Einblendung; danach der Name
+// einer neu erreichten Eröffnung
 function announce(move, game, ply) {
   const mine = landed, round = talkRound();
   const current = () => mine === landed && state.cursor === ply && chess === game && !learning();
@@ -410,10 +417,10 @@ function announce(move, game, ply) {
       if (!(['win', 'mate'].includes(result.kind) && board.celebrate(result.king === 'w' ? 'b' : 'w', open))) setTimeout(open, RESULT_DELAY);
       return;
     }
-    const event = eventOf(move, game, state);
-    if (!event) return;
+    const event = eventOf(move, game, state), opening = newOpening(ply);
+    if (!event) { if (opening) tell(openingSaid(opening), 0.4, round); return; }
     const full = isNew(event.more);
-    tell([!(full && event.alone) && event.name, full && event.more, event.check && event.name !== CHECK && CHECK], event.check ? 0.9 : 0.4, round);
+    tell([!(full && event.alone) && event.name, full && event.more, event.check && event.name !== CHECK && CHECK, opening && openingSaid(opening)], event.check ? 0.9 : 0.4, round);
     // die Einblendung weicht dem Geschehen aus: Spielt es oben, steht sie unten
     const square = game.inCheck() ? game.findPiece({ type: 'k', color: game.turn() })[0] : move.to;
     const rank = Number(square[1]);
@@ -1039,3 +1046,5 @@ rebuild();
 refresh();
 if (replaced) offerBack('Partie aus dem Link geladen.', replaced);
 if (fresh) welcome();
+// Wintermodus (index.html): Schneeflocken über der Mauer; die Datei wird nur dann überhaupt geladen
+if (document.documentElement.dataset.season === 'xmas') import('./snow.js');
