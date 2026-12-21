@@ -22,7 +22,7 @@ const same = (a, b) => Boolean(a && b && a.color === b.color && a.type === b.typ
 // neue Zeile von Stockfish), und eine frisch gestartete Animation finge sonst jedes Mal von vorn an. Der negative Verzug
 // stellt sie auf die Stelle, an der sie nach der Uhr gerade wäre.
 const GLOW_MS = 1600;
-let glowCount = 0;   // eigene Namen für Filter und Verlauf je Pfeil, auch bei zwei Brettern
+let glowCount = 0, fadeCount = 0;   // eigene Namen für Filter und Verlauf je Pfeil, auch bei zwei Brettern
 const glowClock = () => `animation-delay: -${Math.round((document.timeline?.currentTime ?? performance.now()) % GLOW_MS)}ms`;
 
 // Pfeil als leichter Bogen: quadratische Kurve von Feldmitte zu Feldmitte, der Bauch rechts der Zugrichtung, je länger,
@@ -442,8 +442,15 @@ export class Board {
       const n = Math.max(2, Math.ceil((base - start) / 14));
       const edge = (across) => Array.from({ length: n + 1 }, (_, i) => curve.at(start + ((base - start) * i) / n, across));
       const glow = strong && !arrow.faded && !calm(), id = glow ? ++glowCount : 0, clock = glow ? glowClock() : '';
+      // Anfang bei der Figur: von ganz durchsichtig weich einblenden, dann wirkt der Pfeil nicht hart abgeschnitten
+      const own = ++fadeCount, from = curve.frame(start), full = curve.frame(start + Math.min(60, (base - start) * 0.6)), area = curve.box(60);
+      const mask = el('mask', { id: `arrowStart${own}`, maskUnits: 'userSpaceOnUse', ...area }, layer);
+      const ramp = el('linearGradient', { id: `arrowRamp${own}`, gradientUnits: 'userSpaceOnUse', x1: from.x, y1: from.y, x2: full.x, y2: full.y }, mask);
+      for (const [offset, opacity] of [[0, 0], [0.35, 0.22], [0.7, 0.72], [1, 1]]) el('stop', { offset, 'stop-color': '#fff', 'stop-opacity': opacity }, ramp);
+      el('rect', { ...area, fill: `url(#arrowRamp${own})` }, mask);
+      const group = el('g', { mask: `url(#arrowStart${own})` }, layer);
       if (glow) {
-        const back = el('g', { class: `arrow-glow ${arrow.kind}` }, layer), box = curve.box(60);
+        const back = el('g', { class: `arrow-glow ${arrow.kind}` }, group), box = curve.box(60);
         const fade = el('linearGradient', { id: `arrowFade${id}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, back);
         for (const [offset, opacity] of [[0, 0.15], [0.45, 0.55], [1, 1]]) el('stop', { offset, 'stop-opacity': opacity }, fade);
         const soft = el('filter', { id: `arrowSoft${id}`, filterUnits: 'userSpaceOnUse', ...box }, back);
@@ -456,9 +463,9 @@ export class Board {
         el('path', { d: curve.line(start, tip), class: 'glow-aura', 'stroke-width': 40, filter: `url(#arrowSoft${id})`, style: clock }, back);
       }
       const outline = [...edge(width / 2), ...spike, ...edge(-width / 2).reverse()].join(' ');
-      el('polygon', { points: outline, class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, layer);
+      el('polygon', { points: outline, class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, group);
       if (glow) {
-        const front = el('g', { class: `arrow-glow ${arrow.kind}`, filter: `url(#arrowShine${id})` }, layer);
+        const front = el('g', { class: `arrow-glow ${arrow.kind}`, filter: `url(#arrowShine${id})` }, group);
         el('polygon', { points: outline, class: 'glow-body', fill: `url(#arrowFade${id})`, style: clock }, front);
         el('polygon', { points: spike.join(' '), class: 'glow-tip', style: clock }, front);
       }

@@ -2,9 +2,9 @@
 // sich den Fortschritt. Das Brett gehört app.js; hier läuft alles über this.board(). Jeder Schritt hat eine eigene
 // Nummer (token): Was zu einem alten Schritt gehört und später fertig wird, verfällt.
 import { LESSONS } from './lessons.js';
-import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone } from './lesson-rules.js';
+import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
-import { PIECE, findTypedMove } from './judge.js';
+import { findTypedMove } from './judge.js';
 import { sfx, moveCues } from './sound.js';
 import { say, follow, hush, prepare, spoken } from './voice.js';
 import { showResult, hideResult, danceRow } from './notice.js';
@@ -266,11 +266,9 @@ export class Learn {
       say(this.now.ask[this.asked].say, AFTER.tip);
       return;
     }
-    const piece = this.chess.get(square), target = ask.squares[0];
-    const name = piece && `${piece.type === 'q' ? 'eine' : 'ein'} ${piece.color === 'w' ? 'weisse' : 'schwarze'}${piece.type === 'q' ? '' : 'r'} ${PIECE[piece.type].name}`;
     sfx('mistake');
-    const pieces = this.chess.findPiece({ type: 'p', color: 'w' }).length > 0;
-    this.tell('bad', pieces ? `Das ist ${name || 'ein leeres Feld'}.` : `Das ist ${square}. Such zuerst die Linie ${target[0]}, dann die Reihe ${target[1]}.`);
+    if (namesPieces(this.chess)) this.tell('bad', `Das ist ${pieceName(this.chess.get(square))}.`, AFTER.mistake, pieceSaid(this.chess.get(square)));
+    else this.tell('bad', `Das ist ${square}. ${squareHint(ask.squares[0])}`, AFTER.mistake, squareHint(ask.squares[0]));
   }
 
   choose(index) {
@@ -314,7 +312,7 @@ export class Learn {
     if (hit) this.board().collectStar(move.to);       // die Figur steht jetzt auf dem Feld: Der Stern verglüht (ohne zu bremsen)
     if (!this.left.length) {
       const short = this.count <= this.now.par;
-      this.solve(short ? `${this.count} Züge, kürzer geht es nicht.` : `Du hast ${this.count} Züge gebraucht, es geht auch in ${this.now.par}.`);
+      this.solve(short ? `${this.count} Züge. ${STARS_SHORT}` : `Du hast ${this.count} Züge gebraucht. ${starsPar(this.now.par)}`, short ? STARS_SHORT : starsPar(this.now.par));
       return;
     }
     if (hit) sfx('tip');
@@ -326,7 +324,7 @@ export class Learn {
 
   // Spiel bis zum Matt: Ende prüfen, sonst antwortet Stockfish
   async answer(token) {
-    if (this.chess.isCheckmate()) { this.solve(`Matt in ${this.count} Zügen.`); return; }
+    if (this.chess.isCheckmate()) { this.solve(this.count === 1 ? 'Matt in einem Zug.' : `Matt in ${this.count} Zügen.`); return; }
     if (this.chess.isStalemate()) { this.lose(wrongText(this.now, null, this.chess)); return; }
     if (this.count >= this.now.limit) { this.lose(SAYINGS.limit); return; }
     const legal = this.chess.moves({ verbose: true }).map(uciOf);
@@ -340,7 +338,8 @@ export class Learn {
     this.draw();
   }
 
-  solve(extra = '') {
+  // extra: Zusatz auf dem Bildschirm, spokenExtra: was davon vorgelesen wird (eine Aufnahme)
+  solve(extra = '', spokenExtra = '') {
     const { id } = this.here, step = this.now;
     this.status = 'solved';
     this.solved[id] = [...new Set([...(this.solved[id] || []), this.step])];
@@ -353,7 +352,7 @@ export class Learn {
     this.draw();
     if (this.chess.isCheckmate()) this.board().celebrate(this.chess.turn() === 'w' ? 'b' : 'w');      // gelöstes Matt: die Figuren jubeln
     sfx('best');
-    say([praise, step.done], AFTER.best);
+    say([praise, step.done, spokenExtra].filter(Boolean), AFTER.best);
     $('lessonNext').focus({ preventScroll: true });
   }
 
@@ -363,10 +362,10 @@ export class Learn {
     this.tell('bad', text, AFTER.draw);
   }
 
-  // pause: Text auch vorlesen, nach so vielen Sekunden
-  tell(tone, text, pause = 0) {
+  // pause: Text auch vorlesen, nach so vielen Sekunden; spoken: was vorgelesen wird, wenn es nicht der ganze Text ist
+  tell(tone, text, pause = 0, spoken = text) {
     this.message = { tone, text };
-    if (pause) say(text, pause);
+    if (pause) say(spoken, pause);
     this.draw();
   }
 

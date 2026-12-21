@@ -1,4 +1,4 @@
-// Die 17 Lektionen: nur Inhalt, keine Logik (Regeln: lesson-rules.js, Ablauf: learn.js, Prüfung: tests-lessons.js).
+// Die 21 Lektionen (die letzten vier: Taktik und Mattbilder): nur Inhalt, keine Logik (Regeln: lesson-rules.js, Ablauf: learn.js, Prüfung: tests-lessons.js).
 // Lektion: id, title, learned (Satz am Schluss), piece (Figur im Schlussfenster, sonst der König), steps.
 // Schritt: { kind, text, fen, … }; text und done (Satz nach der Lösung) liest die Stimme vor, darum ganze, kurze Sätze.
 //   explain (bei show, choice und move): Kreuze auf den Feldern, auf die der König am Zug nicht darf, roter Pfeil vom Schach;
@@ -225,6 +225,43 @@ export const LESSONS = [
       { kind: 'move', fen: '4k3/8/4K3/8/8/8/8/7R w - - 0 1', goal: { mate: true }, solution: 'h1h8', text: 'So sieht das Ende aus. Setz matt.', tip: 'Die Könige stehen sich gegenüber. Gib Schach auf der achten Reihe.', wrong: 'Noch kein Matt. Wo gibt der Turm Schach, ohne dass der König wegkommt?', done: 'Schachmatt! Der König am Rand, deiner gegenüber, der Turm auf der Reihe.' },
       { kind: 'play', fen: '4k3/7R/8/8/4K3/8/8/8 w - - 0 1', limit: 16, text: 'Der Turm hat den König schon am Rand eingesperrt. Hol deinen König, und warte auf den Moment, in dem sie sich gegenüberstehen.', done: 'Manchmal braucht es einen Wartezug mit dem Turm. Das hast du gut gelöst.' },
       { kind: 'play', fen: '8/8/8/3k4/8/8/8/R3K3 w - - 0 1', limit: 50, text: 'Die Meisterprüfung: Matt mit einem Turm, vom Anfang an. Das ist schwer. Nimm dir Zeit, und hol dir einen Tipp, wenn du nicht weiterweisst.', done: 'Damit kennst du die wichtigsten Regeln und Matts. Zeit für eine richtige Partie!' },
+    ],
+  },
+  {
+    id: 'gabel', title: 'Die Gabel', piece: 'n', learned: 'Eine Gabel greift zwei Figuren auf einmal an. Der Gegner kann nur eine retten.',
+    steps: [
+      { kind: 'show', fen: 'r3k3/2N5/8/8/8/8/8/4K3 b - - 0 1', arrows: [['c7', 'e8', 'threat'], ['c7', 'a8', 'threat']], text: 'Greift eine Figur zwei gegnerische Figuren auf einmal an, nennt man das eine Gabel. Der Gegner kann nur eine davon retten. Hier gibt der Springer Schach und greift zugleich den Turm an.' },
+      { kind: 'move', fen: 'r3k3/pp3ppp/8/1N6/8/8/PP3PPP/4K3 w - - 0 1', goal: { moves: ['b5c7'] }, solution: 'b5c7', then: ['e8d7', 'c7a8'], text: 'Jetzt du: Such einen Springerzug, der König und Turm zugleich angreift.', tip: 'Gib mit dem Springer Schach.', wrong: { b5d6: 'Auch Schach, aber danach gewinnst du höchstens einen Bauern. Such ein Feld, von dem aus der Springer auch den Turm angreift.', default: 'Der Springer soll König und Turm zugleich angreifen. Such das Feld dafür.' }, done: 'Schach und Angriff auf den Turm. Der König muss weg, dann fällt der Turm.' },
+      { kind: 'move', fen: '6k1/pp3ppp/2p5/2b1n3/8/2N1P3/PP1PBPPP/6K1 w - - 0 1', goal: { moves: ['d2d4'] }, solution: 'd2d4', then: ['c5b4', 'd4e5'], text: 'Auch ein Bauer kann gabeln. Zieh einen Bauern so, dass er Läufer und Springer zugleich angreift.', tip: 'Ein Bauer greift die beiden Felder schräg vor sich an.', wrong: 'Damit greifst du nicht beide an. Such den Bauernzug, nach dem Läufer und Springer schräg vor dem Bauern stehen.', done: 'Beide Figuren sind angegriffen. Eine davon verliert Schwarz.' },
+      { kind: 'move', fen: 'r5k1/6pp/8/8/8/8/6PP/3Q2K1 w - - 0 1', goal: { moves: ['d1d5'] }, solution: 'd1d5', then: ['g8f8', 'd5a8'], text: 'Die Dame ist die beste Gabelfigur, denn sie greift in alle Richtungen an. Gib Schach, und greif dabei den Turm an.', tip: 'Such ein Feld, das schräg zum König und schräg zum Turm liegt.', wrong: { d1b3: 'Schach, aber den Turm greifst du von dort nicht an.', default: 'Die Dame soll Schach geben und zugleich den Turm angreifen.' }, done: 'Der König muss ausweichen, und die Dame schlägt den Turm.' },
+    ],
+  },
+  {
+    id: 'fesselung', title: 'Die Fesselung', piece: 'b', learned: 'Eine gefesselte Figur kann nicht fliehen. Greif sie an, am besten mit etwas Kleinem.',
+    steps: [
+      { kind: 'show', fen: '4k3/8/2n5/1B6/8/8/8/4K3 b - - 0 1', arrows: [['b5', 'e8', 'threat']], text: 'Der Läufer zielt auf den König, doch der Springer steht dazwischen. Zöge der Springer weg, stünde sein König im Schach. Das ist verboten. Man sagt: Der Springer ist gefesselt.' },
+      { kind: 'choice', fen: '4k3/8/2n5/1B6/8/8/8/4K3 b - - 0 1', options: ['Ja', 'Nein'], answer: 1, fact: { legal: 'c6d4', is: false }, text: 'Darf der Springer jetzt nach d4 ziehen?', why: ['Dann stünde sein König im Schach. Einen solchen Zug gibt es nicht.', ''], done: 'Richtig. Solange der König hinter ihm steht, darf der Springer nicht weg.' },
+      { kind: 'move', fen: '4k3/ppp2ppp/8/4q3/8/2N5/PPP2KPP/3R4 w - - 0 1', goal: { moves: ['d1e1'] }, solution: 'd1e1', then: ['e5e1', 'f2e1'], text: 'Fessle die schwarze Dame an ihren König. Dann kann sie nicht mehr weg.', tip: 'Dame und König stehen auf derselben Linie. Stell deinen Turm auch dorthin.', wrong: 'Damit ist die Dame nicht gefesselt. Der Turm muss auf die Linie, auf der Dame und König stehen.', done: 'Die Dame konnte nicht weg. Sie schlägt den Turm, aber dafür bekommst du die Dame: 9 gegen 5.' },
+      { kind: 'move', fen: '4k2r/pp3ppp/2n5/1B6/3P4/8/PP3PPP/R3K3 w - - 0 1', goal: { moves: ['d4d5', 'a1c1'] }, solution: 'd4d5', text: 'Der Springer ist gefesselt und kann nicht fliehen. Greif ihn ein zweites Mal an.', tip: 'Am besten greifst du mit dem Bauern an, denn er ist am wenigsten wert.', wrong: { b5c6: 'Läufer gegen Springer ist nur ein Tausch. Greif den Springer lieber noch einmal an.', default: 'Damit greifst du den Springer nicht an. Such einen Zug, der ihn ein zweites Mal angreift.' }, done: 'Der Springer kann nicht fliehen. Im nächsten Zug schlägst du ihn.' },
+    ],
+  },
+  {
+    id: 'spiess', title: 'Der Spiess', piece: 'r', learned: 'Beim Spiess steht die wertvollere Figur vorne. Weicht sie aus, fällt die dahinter.',
+    steps: [
+      { kind: 'show', fen: '8/8/8/8/R1k3q1/8/6PP/7K b - - 0 1', arrows: [['a4', 'c4', 'threat'], ['c4', 'g4', 'threat']], text: 'Beim Spiess ist es umgekehrt als bei der Fesselung: Vorne steht die wertvollere Figur. Hier gibt der Turm dem König Schach. Der König muss weg, und dann schlägt der Turm die Dame dahinter.' },
+      { kind: 'move', fen: '8/8/8/8/2k3q1/8/6PP/R6K w - - 0 1', goal: { moves: ['a1a4'] }, solution: 'a1a4', then: ['c4d5', 'a4g4'], text: 'Gib mit dem Turm Schach, und zwar so, dass hinter dem König die Dame steht.', tip: 'König und Dame stehen auf derselben Reihe.', wrong: { a1c1: 'Schach, aber hinter dem König steht nichts. Such das Schach auf der Reihe von König und Dame.', default: 'Hinter dem König soll die Dame stehen. Such das Schach auf ihrer gemeinsamen Reihe.' }, done: 'Der König musste weg, und der Turm schlägt die Dame.' },
+      { kind: 'move', fen: '6r1/8/8/3k4/8/8/P5PP/3B3K w - - 0 1', goal: { moves: ['d1b3'] }, solution: 'd1b3', then: ['d5e5', 'b3g8'], text: 'Auch der Läufer kann aufspiessen. Gib Schach, sodass hinter dem König der Turm steht.', tip: 'König und Turm stehen schräg hintereinander.', wrong: { d1f3: 'Schach, aber hinter dem König steht von dort aus nichts.', default: 'Such das Schach auf der Schräge, auf der König und Turm stehen.' }, done: 'Der König weicht aus, und der Läufer holt sich den Turm.' },
+      { kind: 'choice', fen: '8/8/8/8/R1k3q1/8/6PP/7K b - - 0 1', options: ['Eine Fesselung', 'Ein Spiess'], answer: 1, fact: { check: true }, text: 'Schau, was vorne steht und was dahinter. Ist das eine Fesselung oder ein Spiess?', why: ['Bei der Fesselung steht die wertvollere Figur hinten. Hier steht der König vorne.', ''], done: 'Ein Spiess: Vorne steht der König, und er muss weg.' },
+    ],
+  },
+  {
+    id: 'mattbilder', title: 'Mattbilder', piece: 'q', learned: 'Manche Matts kommen immer wieder. Wer sie kennt, sieht sie auch in der Partie.',
+    steps: [
+      { kind: 'show', fen: '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1', demo: ['e1e8'], text: 'Manche Matts sieht man immer wieder. Das erste: Der König steht hinter seinen eigenen Bauern. Ein Turm auf der letzten Reihe setzt ihn matt, denn er kommt nicht heraus. Man nennt das Grundreihenmatt.' },
+      { kind: 'move', fen: '6k1/5ppp/8/8/8/8/1q3PPP/3R2K1 w - - 0 1', goal: { mate: true }, solution: 'd1d8', text: 'Setz den König auf der Grundreihe matt.', tip: 'Der Turm muss auf die letzte Reihe.', wrong: 'Noch kein Matt. Der Turm muss auf die Reihe des Königs.', done: 'Grundreihenmatt! Die eigenen Bauern versperren dem König den Weg.' },
+      { kind: 'move', fen: '6k1/5p1p/5PpQ/8/8/8/5PPP/6K1 w - - 0 1', goal: { mate: true }, solution: 'h6g7', text: 'Die Dame setzt matt, wenn eine andere Figur sie deckt. Hier hilft ein Bauer. Setz matt.', tip: 'Der Bauer auf f6 deckt ein Feld direkt neben dem König.', wrong: 'Noch kein Matt. Stell die Dame auf das Feld, das dein Bauer deckt.', done: 'Matt! Der König kann die Dame nicht schlagen, weil der Bauer sie deckt.' },
+      { kind: 'move', fen: '5rk1/5pp1/8/7Q/8/3B4/5PPP/6K1 w - - 0 1', goal: { mate: true }, solution: 'h5h7', text: 'Dame und Läufer arbeiten zusammen: Der Läufer deckt das Feld, auf das die Dame zieht. Setz matt.', tip: 'Schau, welches Feld neben dem König dein Läufer deckt.', wrong: 'Noch kein Matt. Die Dame braucht ein Feld neben dem König, das der Läufer deckt.', done: 'Matt! Der Läufer deckt die Dame, und der König hat kein Feld mehr.' },
+      { kind: 'move', fen: '6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1', goal: { mate: true }, solution: 'g5f7', text: 'Der schwarze König ist von seinen eigenen Figuren eingesperrt. Setz ihn mit dem Springer matt.', tip: 'Der Springer springt über andere Figuren hinweg.', wrong: 'Noch kein Matt. Such ein Feld, von dem aus der Springer den König angreift.', done: 'Man nennt das ersticktes Matt: Der König hat wegen seiner eigenen Figuren keinen Platz.' },
     ],
   },
 ];

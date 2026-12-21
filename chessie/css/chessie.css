@@ -172,6 +172,8 @@ html button.primary.primary:disabled, html button.primary.primary:disabled:hover
 html[data-theme="dark"] .grade.inaccuracy { color: #facc15; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
+.opening { margin: 2px 0 6px; font-size: var(--fs-s); color: var(--muted); }
+.opening strong { display: block; color: var(--text); font-size: var(--fs-m); }
 .move-list { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; grid-template-columns: 34px 1fr 1fr; gap: 1px 4px; max-height: 210px; overflow-y: auto; font-size: var(--fs-m); }
 .move-list:empty::before { content: "Noch kein Zug gespielt."; grid-column: 1 / -1; color: var(--muted); }
 .move-list li { display: contents; }

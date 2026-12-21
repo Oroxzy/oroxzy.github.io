@@ -55,7 +55,7 @@ export function problemsOf(step) {
 }
 
 export function lessonTests(check) {
-  check('Lektionen: 17 Stück, jede Kennung einmal', [LESSONS.length, new Set(LESSONS.map((l) => l.id)).size], [17, 17]);
+  check('Lektionen: 21 Stück, jede Kennung einmal', [LESSONS.length, new Set(LESSONS.map((l) => l.id)).size], [21, 21]);
   for (const lesson of LESSONS) {
     check(`Lektion ${lesson.title}`, lesson.steps.flatMap((step, i) => problemsOf(step).map((text) => `Schritt ${i + 1}: ${text}`)), []);
     check(`Lektion ${lesson.title}: hat Aufgaben`, taskIndexes(lesson).length >= 2, true);

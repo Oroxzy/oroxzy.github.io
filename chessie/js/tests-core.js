@@ -1,6 +1,6 @@
 // Selbsttest der reinen Rechenteile (ohne Brett und Engine). Läuft in tests.html und mit node tools/run-tests.mjs.
 import { Chess } from '../vendor/chess.js/chess.js';
-import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, promotionReason, LEVELS, flip, forWhite } from './judge.js';
+import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, promotionReason, LEVELS, flip, forWhite, forSide } from './judge.js';
 import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
 import { Variety } from './variety.js';
 import { resultOf, eventOf } from './notice.js';
@@ -14,6 +14,7 @@ import { whyTests } from './tests-why.js';
 import { lessonTests } from './tests-lessons.js';
 import { levels } from './voice.js';
 import { VOICES } from './voices.js';
+import { openingTable, openingOf } from './openings.js';
 import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt } from './units.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -47,10 +48,22 @@ export async function runTests() {
 
   // Bewertung
   check('0 = 50 %', winChance({ cp: 0 }), 50);
+  // Eröffnungen: jede Zeile spielbar, keine Stellung mit zwei Namen, Zugumstellung erkannt, fremde Anfangsstellung nicht
+  {
+    const fensOf = (moves, fen) => { const c = new Chess(fen); return [c.fen(), ...moves.split(' ').map((m) => (c.move(m), c.fen()))]; };
+    check('Eröffnungen ohne Doppelnamen', openingTable().clashes, []);
+    check('Eröffnung erkannt', ['e4 e5 Nf3 Nc6 Bc4', 'Nf3 Nc6 e4 e5 Bc4', 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6', 'a3 a6'].map((g) => openingOf(fensOf(g))?.name ?? null),
+      ['Italienische Partie', 'Italienische Partie', 'Italienische Partie: Giuoco Piano', null]);
+    check('Eröffnung bis zur gezeigten Stellung', openingOf(fensOf('e4 e5 Nf3 Nc6 Bc4'), 1)?.name, 'Königsbauer-Eröffnung');
+    check('Eröffnung nur aus der Grundstellung', openingOf(fensOf('e5', 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1')), null);
+  }
   check('Sicht drehen', [flip({ cp: 30 }), flip({ mate: -2 }), forWhite({ cp: 30 }, 'b')], [{ cp: -30 }, { mate: 2 }, { cp: -30 }]);
   check('Zahl', [scoreText({ cp: 34 }), scoreText({ cp: -250 }), scoreText({ cp: 3 }), scoreText({ mate: -3 })], ['+0,3', '−2,5', '0,0', '−M3']);
   check('Worte', [scoreWords({ cp: 20 }), scoreWords({ cp: 100 }), scoreWords({ cp: -300 }), scoreWords({ cp: 900 }), scoreWords({ mate: -2 })],
     ['Ausgeglichen', 'Weiss steht leicht besser', 'Schwarz steht klar besser', 'Weiss steht auf Gewinn', 'Schwarz setzt matt in 2']);
+  check('aus deiner Sicht', [forSide({ cp: 30 }, 'w', 'b'), forSide({ cp: 30 }, 'b', 'b'), scoreText(forSide({ cp: -250 }, 'w', 'b'))], [{ cp: -30 }, { cp: 30 }, '+2,5']);
+  check('Worte gegen Stockfish', [scoreWords({ cp: -300 }, 'b'), scoreWords({ cp: -300 }, 'w'), scoreWords({ mate: 2 }, 'w'), scoreWords({ cp: 100 }, 'b')],
+    ['Du stehst klar besser', 'Stockfish steht klar besser', 'Du setzt matt in 2', 'Stockfish steht leicht besser']);
   check('bester Zug', gradeMove({ cp: 30 }, { cp: 25 }, true).grade, 'best');
   check('guter Zug', gradeMove({ cp: 30 }, { cp: 10 }).grade, 'good');
   check('ungenau', gradeMove({ cp: 30 }, { cp: -50 }).grade, 'inaccuracy');

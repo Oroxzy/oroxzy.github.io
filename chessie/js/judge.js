@@ -42,6 +42,8 @@ export function findTypedMove(text, moves) {
 // score: { cp } oder { mate }, aus Sicht der Seite am Zug. flip dreht die Sicht um.
 export const flip = (score) => (score.mate !== undefined ? { mate: -score.mate } : { cp: -score.cp });
 export const forWhite = (score, turn) => (turn === 'w' ? score : flip(score));
+// aus Sicht einer bestimmten Farbe: Plus ist gut für sie
+export const forSide = (score, turn, side) => (turn === side ? score : flip(score));
 
 // Gewinnchance in % (Formel von Lichess); mate 0 = die Seite am Zug ist schon matt
 export function winChance(score) {
@@ -98,15 +100,18 @@ export function scoreText(white) {
   return (white.cp > 0 ? '+' : '−') + value;
 }
 
-export function scoreWords(white) {
-  if (white.mate !== undefined) return `${white.mate > 0 ? SIDE.w : SIDE.b} setzt matt in ${Math.abs(white.mate)}`;
+// you: deine Farbe in einer Partie gegen Stockfish; dann heisst es „Du stehst …“ und „Stockfish steht …“
+export function scoreWords(white, you) {
+  const name = (color) => (!you ? SIDE[color] : color === you ? 'Du' : 'Stockfish');
+  const stands = (color) => `${name(color)} ${you === color ? 'stehst' : 'steht'}`;
+  if (white.mate !== undefined) return `${name(white.mate > 0 ? 'w' : 'b')} setzt matt in ${Math.abs(white.mate)}`;
   const chance = winChance(white);
-  const side = chance >= 50 ? SIDE.w : SIDE.b;
+  const side = chance >= 50 ? 'w' : 'b';
   const lead = Math.abs(chance - 50);
   if (lead < 5) return 'Ausgeglichen';
-  if (lead < 14) return `${side} steht leicht besser`;
-  if (lead < 30) return `${side} steht klar besser`;
-  return `${side} steht auf Gewinn`;
+  if (lead < 14) return `${stands(side)} leicht besser`;
+  if (lead < 30) return `${stands(side)} klar besser`;
+  return `${stands(side)} auf Gewinn`;
 }
 
 // ---------- Einstufung des eigenen Zugs ----------

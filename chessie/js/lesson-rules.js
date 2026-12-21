@@ -2,6 +2,7 @@
 // Die Lektionen selbst stehen in lessons.js, den Ablauf auf dem Brett macht learn.js. Geprüft in tests-lessons.js.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { uciOf, fromUci } from './game.js';
+import { PIECE } from './judge.js';
 
 // Sätze, die in jeder Lektion vorkommen; vertont wie die Texte in lessons.js (tools/stimme-texte.mjs)
 export const SAYINGS = {
@@ -17,6 +18,31 @@ export const SAYINGS = {
   wrong: 'Das ist noch nicht der gesuchte Zug.',
   open: 'Fast geschafft. Ein paar Aufgaben sind noch offen.',
 };
+
+// Rückmeldungen mit Lücken; jede Fassung ist eine eigene Aufnahme (feedbackTexts zählt alle auf, die vorkommen können)
+// falsches Feld auf dem leeren Brett: der Hinweis zum gesuchten Feld (gesprochen; „Das ist c4.“ steht nur auf dem Bildschirm)
+export const squareHint = (square) => `Such zuerst die Linie ${square[0]}, dann die Reihe ${square[1]}.`;
+// falsches Feld, wenn Figuren auf dem Brett stehen: was dort steht („Das ist ein weisser Turm.“; gesprochen kürzer: „Ein weisser Turm.“)
+export const pieceName = (piece) => (piece ? `${piece.type === 'q' ? 'eine' : 'ein'} ${piece.color === 'w' ? 'weisse' : 'schwarze'}${piece.type === 'q' ? '' : 'r'} ${PIECE[piece.type].name}` : 'ein leeres Feld');
+export const pieceSaid = (piece) => `${pieceName(piece)[0].toUpperCase()}${pieceName(piece).slice(1)}.`;
+// Sternaufgabe gelöst: auf dem kürzesten Weg oder mit Umweg
+export const STARS_SHORT = 'Kürzer geht es nicht.';
+export const starsPar = (par) => `Es geht auch in ${par} Zügen.`;
+// Suchaufgabe: Stehen Figuren auf dem Brett, nennt die Rückmeldung die Figur, sonst hilft sie beim Finden des Felds
+export const namesPieces = (chess) => chess.board().flat().some(Boolean);
+
+export function feedbackTexts(lessons) {
+  const texts = new Set();
+  for (const step of lessons.flatMap((lesson) => lesson.steps)) {
+    if (step.kind === 'find') {
+      const chess = openPosition(step.fen), board = chess.board().flat();
+      if (!namesPieces(chess)) for (const { squares } of step.ask) texts.add(squareHint(squares[0]));
+      else for (const piece of board) texts.add(pieceSaid(piece));
+    }
+    if (step.kind === 'stars') { texts.add(STARS_SHORT); texts.add(starsPar(step.par)); }
+  }
+  return [...texts];
+}
 
 const other = (color) => (color === 'w' ? 'b' : 'w');
 

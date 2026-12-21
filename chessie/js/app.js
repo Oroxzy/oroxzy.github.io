@@ -5,7 +5,8 @@ import { Chess } from '../vendor/chess.js/chess.js';
 import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
+import { openingOf } from './openings.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
 import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, nameOn, movePhrase, gradePhrases, promotionPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
@@ -89,6 +90,9 @@ function showWhy() {
 const help = () => state.help[state.mode];
 const atEnd = () => state.cursor === state.moves.length;
 // ohne Stockfish ziehst du beide Seiten
+// Aus wessen Sicht die Zahlen stehen: in der Partie deine Farbe, in der Analyse die Seite unten auf dem Brett
+const viewer = () => (state.mode === 'play' ? state.color : state.flipped ? 'b' : 'w');
+const opponentNamed = () => (state.mode === 'play' && !engineError ? state.color : undefined);
 const computerTurn = () => state.mode === 'play' && !engineError && chess.turn() !== state.color && !chess.isGameOver();
 const reviewing = () => computerTurn() && !atEnd();            // Rückblick auf eine Stellung, in der Stockfish am Zug war
 const linesNow = () => analysis.get(chess.fen()) || [];
@@ -698,11 +702,11 @@ function drawMoves() {
     bar.classList.toggle('black-ahead', chance < 50);
     const text = over ? (chess.isCheckmate() ? '#' : '½') : scoreText(white);
     bar.lastElementChild.textContent = text.replace('−', '').replace('+', '');
-    bar.setAttribute('aria-label', over ? 'Partie beendet' : `Bewertung ${text}: ${scoreWords(white)}`);
+    bar.setAttribute('aria-label', over ? 'Partie beendet' : `Bewertung aus Sicht von ${SIDE[viewer()]} ${scoreText(forSide(lines[0], chess.turn(), viewer()))}: ${scoreWords(white, opponentNamed())}`);
   } else bar.setAttribute('aria-label', 'Bewertung verdeckt');
 
   $('movesCard').hidden = help() === 'off' || over || reviewing() || Boolean(engineError);
-  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn())) : waiting ? 'Stockfish rechnet …' : '';
+  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? 'Stockfish rechnet …' : '';
   $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
   button.hidden = help() !== 'tip' || tipStage >= 2 || computerTurn();
@@ -733,7 +737,7 @@ function drawMoves() {
     b.dataset.rank = rank;
     b.className = rank === focusRank ? 'current' : '';
     b.title = 'Anklicken: erklären. Doppelklick: spielen.';
-    b.innerHTML = `<span class="swatch rank${rank + 1}"></span><strong>${germanSan(move.san)}</strong><span class="value">${scoreText(forWhite(line, chess.turn()))}</span><span class="line">${lineText(chess.fen(), line.pv, 6)}</span>`;
+    b.innerHTML = `<span class="swatch rank${rank + 1}"></span><strong>${germanSan(move.san)}</strong><span class="value" title="Bewertung aus Sicht von ${SIDE[viewer()]}: Plus ist gut für ${state.mode === 'play' && !engineError ? 'dich' : SIDE[viewer()]}">${scoreText(forSide(line, chess.turn(), viewer()))}</span><span class="line">${lineText(chess.fen(), line.pv, 6)}</span>`;
     item.append(b);
     return item;
   }));
@@ -841,6 +845,10 @@ function drawHistory() {
     rows[rows.length - 1].append(b);
   });
   list.replaceChildren(...rows);
+  // Name der Eröffnung bis zur gezeigten Stellung (bleibt stehen, wenn die Partie danach eigene Wege geht)
+  const opening = openingOf(fens, state.cursor), shown = $('opening');
+  shown.hidden = !opening;
+  if (opening) { shown.replaceChildren(Object.assign(document.createElement('strong'), { textContent: opening.name }), opening.idea); }
   const now = list.querySelector('.current');
   if (now) list.scrollTop = now.offsetTop - list.offsetTop - list.clientHeight / 2;
 }
