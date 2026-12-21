@@ -126,6 +126,9 @@ export async function spoken() {
   }
 }
 
+// die gewählte Stimme stellt sich vor
+export const greet = () => say(voice.hello, 0.15);
+
 export function say(texts, pause) {
   hush();
   return follow(texts, pause);

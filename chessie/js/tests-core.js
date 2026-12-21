@@ -1,6 +1,6 @@
 // Selbsttest der reinen Rechenteile (ohne Brett und Engine). Läuft in tests.html und mit node tools/run-tests.mjs.
 import { Chess } from '../vendor/chess.js/chess.js';
-import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, LEVELS, flip, forWhite } from './judge.js';
+import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, promotionReason, LEVELS, flip, forWhite } from './judge.js';
 import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
 import { Variety } from './variety.js';
 import { resultOf, eventOf } from './notice.js';
@@ -265,6 +265,16 @@ export async function runTests() {
   check('Umwandlung: bei Gleichstand wie die Rangliste', ratePromotions({ q: { cp: 0 }, r: { cp: -300 }, b: { cp: -700 }, n: { cp: 0 } }, 'n').best, 'n');
   check('Umwandlung: Springer setzt sofort matt', ratePromotions({ q: { cp: 500 }, r: { cp: 100 }, b: { cp: 0 }, n: { mate: 1 } }).best, 'n');
   check('Umwandlung: Dame wäre patt', ratePromotions({ q: { cp: 0, stalemate: true }, r: { mate: 6 }, b: { cp: 40 }, n: { cp: 0 } }), { best: 'r', words: { r: 'Beste Wahl', b: 'Viel schwächer', q: 'Patt!', n: 'Viel schwächer' } });
+  const reasonOf = (best, scores) => promotionReason(best, scores);
+  check('Umwandlung, warum: Dame setzt sofort matt', reasonOf('q', { q: { mate: 1 }, r: { cp: 500 }, b: { cp: 0 }, n: { cp: 0 } }), 'Mit der Dame ist der Gegner sofort matt.');
+  check('Umwandlung, warum: nur der Springer setzt matt', reasonOf('n', { q: { cp: 800 }, r: { cp: 500 }, b: { cp: 0 }, n: { mate: 1 } }), 'Mit dem Springer ist der Gegner sofort matt. Mit einer Dame wäre er es nicht.');
+  check('Umwandlung, warum: Dame wäre patt', reasonOf('r', { q: { cp: 0, stalemate: true }, r: { mate: 3 }, b: { cp: 0, stalemate: true }, n: { cp: 0 } }).startsWith('Eine Dame würde den Gegner patt setzen'), true);
+  check('Umwandlung, warum: Springergabel', reasonOf('n', { q: { cp: 0 }, r: { cp: -200 }, b: { cp: -300 }, n: { cp: 900, check: true, forks: [{ type: 'q', square: 'd7' }] } }), 'Der Springer gibt Schach und greift zugleich die Dame auf d7 an. Sobald der König ausgewichen ist, schlägst du sie.');
+  check('Umwandlung, warum: wird sofort geschlagen', reasonOf('q', Object.fromEntries(['q', 'r', 'b', 'n'].map((t) => [t, { cp: 0, taken: true }]))), 'Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.');
+  check('Umwandlung, warum: gleich gut wie die Dame', reasonOf('n', { q: { cp: 0 }, r: { cp: -300 }, b: { cp: -500 }, n: { cp: 0 } }), 'Ein Springer ist hier genauso gut wie eine Dame. Stockfish nimmt den Springer, du kannst aber auch die Dame nehmen.');
+  check('Umwandlung, warum: Dame mit Matt in 3', reasonOf('q', { q: { mate: 3 }, r: { mate: 6 }, b: { cp: 0 }, n: { cp: 0 } }), 'Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen. Mit ihr setzt du in 3 Zügen matt.');
+  check('Umwandlung, warum: Stockfish findet etwas Besseres', reasonOf('r', { q: { cp: 50, reply: 'Txe8' }, r: { cp: 600 }, b: { cp: 0 }, n: { cp: 0 } }), 'Stockfish hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Txe8.');
+  check('Umwandlung, warum: mit der Dame nur remis (Saavedra)', reasonOf('r', { q: { cp: 0, reply: 'Tc4+' }, r: { mate: 7 }, b: { mate: -19 }, n: { cp: -900 } }), 'Stockfish hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Tc4+, danach reicht es nur noch zum Remis.');
   noticeTests(check);
 
   // Bausteine der Stimme: Züge, Einstufung, und zu allem, was gesagt wird, gibt es eine Aufnahme

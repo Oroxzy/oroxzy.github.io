@@ -62,6 +62,9 @@ function add(parent, name, className, text = '') {
   return node;
 }
 
+// Reihe tanzender Figuren für das Fenster: main in der Mitte, die übrigen Arten links und rechts
+export const danceRow = (main) => { const others = ['p', 'n', 'b', 'r', 'q', 'k'].filter((type) => type !== main); return [...others.slice(0, 3), main, ...others.slice(3, 5)]; };
+
 // Fenster zum Partieende. box: <div hidden> über dem Brett; image: Bild des Königs; dancers: Bilder von Figuren, die
 // statt des Königs tanzen (ohne Bewegung stehen sie still); count: countGrades() oder null;
 // actions: [{ label, run }], der erste ist der Hauptknopf. Jeder Knopf schliesst zuerst das Fenster.

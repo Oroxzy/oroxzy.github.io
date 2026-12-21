@@ -4,7 +4,7 @@
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
-import { Board, el, calm, starsCalm, play } from './board.js';
+import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
 import { UNIT, SHEET, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
 export const pixelPiece = (color, type) => `pixel/${color}${type.toUpperCase()}.png`;
@@ -14,13 +14,20 @@ const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (
 const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
 const FOOT_Y = 80;                      // Standpunkt im Feld: Mitte, 80 von 100 nach unten
 // Stern der Lernaufgaben: Bild aus tools/make-pixel-star.mjs, 40 × 40 Punkte zu 2 Einheiten wie die Figuren, Mitte (50, 50)
-const STAR_IMAGE = 'pixel/star.png', STAR_FLASH = 'pixel/star-white.png', STAR_PX = 2;
-// gestufte Scheibe um die Sternmitte (50, 50), Radius in Punkten: der Schein hinter dem Stern
-const disc = (radius) => Array.from({ length: radius * 2 }, (_, i) => {
-  const half = Math.round(Math.sqrt(radius * radius - (i - radius + 0.5) ** 2)) * STAR_PX;
-  return `M${50 - half} ${50 + (i - radius) * STAR_PX}h${half * 2}v${STAR_PX}h${-half * 2}z`;
+// star-shine: nur das Innere, ganz hell – liegt über dem Stern und leuchtet im Takt auf
+const STAR_IMAGE = 'pixel/star.png', STAR_FLASH = 'pixel/star-white.png', STAR_SHINE = 'pixel/star-shine.png';
+// Der Schein hinter dem Stern ist bewusst weich und nicht gerastert: drei Verläufe um die Sternmitte (50, 50), aussen ein
+// weiter warmer Hof, darin acht feine Strahlen, innen ein heller Kern. Die Verläufe stehen in starDefs.
+// Der Stern selbst verdeckt die Mitte bis etwa 38 Einheiten; die Verläufe bleiben darum bis dort kräftig und laufen erst
+// dahinter aus, über den Feldrand hinaus.
+const STAR_HALO = 70, STAR_CORE = 44;
+// Strahlen: vier lange (gerade) und vier kurze (schräg), jeder eine schmale Raute von der Mitte nach aussen
+const STAR_RAYS = Array.from({ length: 8 }, (_, i) => {
+  const angle = (i * Math.PI) / 4, reach = i % 2 ? 52 : 72, wide = i % 2 ? 4 : 5.5, at = 0.3;
+  const point = (along, side) => `${(50 + Math.cos(angle) * along - Math.sin(angle) * side).toFixed(1)} ${(50 + Math.sin(angle) * along + Math.cos(angle) * side).toFixed(1)}`;
+  return `M50 50L${point(reach * at, wide)}L${point(reach, 0)}L${point(reach * at, -wide)}z`;
 }).join('');
-const STAR_GLOW = [['far', disc(24)], ['near', disc(18)]];
+const STAR_PERIOD = BEAT_MS * 4;        // eine Runde des Scheins = vier Bilder des Sterns
 // Funkeln: ein Kreuz aus Punkten zu 2 Einheiten; Mitte (x, y) ungerade, damit es im Raster der Figuren liegt
 const twinkle = (x, y) => `M${x - 1} ${y - 5}h2v4h4v2h-4v4h-2v-4h-4v-2h4z`;
 const snap = (value) => Math.round(value / S) * S;
@@ -83,13 +90,25 @@ export class PixelBoard extends Board {
     return group;
   }
 
-  // Raster für den äusseren Schein: jeder zweite Punkt, wie gerasterte Schatten in alten Spielen
+  // Verläufe des Scheins, einmal je Brett: Hof (warmes Gold, läuft weich ins Nichts), Kern (fast weiss), Strahlen
   starDefs() {
     if (this.defs) return;
     this.defs = el('defs', {});
     this.svg.prepend(this.defs);
-    const pattern = el('pattern', { id: 'starDither', width: 4, height: 4, patternUnits: 'userSpaceOnUse' }, this.defs);
-    el('path', { d: 'M0 0h2v2h-2zM2 2h2v2h-2z', class: 'star-dither' }, pattern);
+    const gradient = (id, list, attrs = {}) => {
+      const node = el('radialGradient', { id, ...attrs }, this.defs);
+      for (const [offset, color, opacity] of list) el('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }, node);
+    };
+    gradient('pxStarHalo', [[0, '#fff6c2', 1], [0.4, '#ffe66e', 1], [0.54, '#ffcf3a', 0.84], [0.68, '#ffab1f', 0.5], [0.8, '#ff9414', 0.24], [0.91, '#ff8610', 0.07], [1, '#ff8610', 0]]);
+    gradient('pxStarCore', [[0, '#ffffff', 1], [0.55, '#fffdf0', 0.95], [0.78, '#fff4b4', 0.5], [1, '#ffe680', 0]]);
+    gradient('pxStarRay', [[0, '#ffffff', 1], [0.6, '#fffbe0', 0.85], [1, '#ffe27a', 0]], { gradientUnits: 'userSpaceOnUse', cx: 50, cy: 50, r: 72 });
+  }
+
+  // Schein: Hof, Strahlen, Kern (von hinten nach vorn)
+  starGlow(parent) {
+    el('circle', { cx: 50, cy: 50, r: STAR_HALO, class: 'glow halo' }, parent);
+    el('path', { d: STAR_RAYS, class: 'glow rays' }, parent);
+    el('circle', { cx: 50, cy: 50, r: STAR_CORE, class: 'glow core' }, parent);
   }
 
   starBody(parent) {
@@ -98,19 +117,22 @@ export class PixelBoard extends Board {
     return body;
   }
 
-  // Stern mit gestuftem Schein und zwei Funkeln; er wippt und pulsiert in vier Bildern (pulse, learn.css), je Feld versetzt
+  // Stern mit weichem Schein und zwei Funkeln. Der Stern selbst wippt und leuchtet in vier Bildern auf (pulse, learn.css),
+  // der Schein atmet dazu stufenlos (learn.css px-star-…, nur r und fill-opacity); beide hängen an derselben Uhr und sind
+  // je Feld gleich versetzt, darum trägt der Stern --star-t wie im klassischen Brett.
   star(x, y, parent) {
     this.starDefs();
     const shift = (x / 100 + 3 * (y / 100)) % 4;
     const frame = (Math.floor(performance.now() / BEAT_MS) + shift) % 4;
-    const group = el('g', { class: 'goal-star', transform: `translate(${x} ${y})`, 'data-o': shift, 'data-f': frame }, parent);
-    for (const [cls, d] of STAR_GLOW) el('path', { d, class: `glow ${cls}` }, group);
-    this.starBody(group);
+    const group = el('g', { class: 'goal-star', transform: `translate(${x} ${y})`, style: starPhase(x, y, STAR_PERIOD, 4), 'data-o': shift, 'data-f': frame }, parent);
+    this.starGlow(group);
+    el('image', { href: STAR_SHINE, x: 10, y: 10, width: 80, height: 80, class: 'pixel-art shine' }, this.starBody(group));
     el('path', { d: twinkle(83, 19), class: 'twinkle a' }, group);
     el('path', { d: twinkle(17, 27), class: 'twinkle b' }, group);
   }
 
-  // Stern eingesammelt: Er blitzt weiss auf, steigt in Stufen hoch und zerfällt in Funken
+  // Stern eingesammelt: Der Schein flammt auf und verweht, ein Lichtring läuft weg; der Stern blitzt weiss auf, steigt in
+  // Stufen hoch und zerfällt in Funken
   collectStar(square) {
     const layer = this.layers.fx;
     if (starsCalm() || typeof layer.animate !== 'function') return;
@@ -118,9 +140,13 @@ export class PixelBoard extends Board {
     const group = el('g', { class: 'star-pop', transform: `translate(${x} ${y})` }, layer);
     // jedes Bild hält, bis das nächste kommt
     const held = (frames) => frames.map((frame) => ({ ...frame, easing: 'step-end' }));
-    const glow = el('g', { class: 'flash' }, group);
-    for (const [cls, d] of STAR_GLOW) el('path', { d, class: `glow ${cls}` }, glow);
-    play(glow, held([{ opacity: 1 }, { opacity: 0.6, offset: 0.3 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }]), { duration: 400, fill: 'both' });
+    this.starGlow(group);
+    const [halo, rays, core] = group.children;
+    play(halo, [{ r: `${STAR_HALO}px`, fillOpacity: 1 }, { r: '94px', fillOpacity: 1, offset: 0.25 }, { r: '106px', fillOpacity: 0 }], { duration: 480, easing: 'ease-out', fill: 'both' });
+    play(rays, [{ fillOpacity: 1 }, { fillOpacity: 1, offset: 0.3 }, { fillOpacity: 0 }], { duration: 380, fill: 'both' });
+    play(core, [{ r: `${STAR_CORE}px`, fillOpacity: 1 }, { r: '60px', fillOpacity: 0.9, offset: 0.3 }, { r: '68px', fillOpacity: 0 }], { duration: 420, easing: 'ease-out', fill: 'both' });
+    const ring = el('circle', { cx: 50, cy: 50, r: 34, class: 'glow ring' }, group);
+    play(ring, [{ r: '34px', strokeOpacity: 0.95, strokeWidth: '9px' }, { r: '84px', strokeOpacity: 0, strokeWidth: '2px' }], { duration: 480, easing: 'ease-out', fill: 'both' });
     const body = this.starBody(group);
     play(el('image', { href: STAR_FLASH, x: 10, y: 10, width: 80, height: 80, class: 'pixel-art white' }, body), held([{ opacity: 1 }, { opacity: 0, offset: 0.2 }, { opacity: 0, offset: 0.6 }, { opacity: 1, offset: 0.8 }, { opacity: 1 }]), { duration: 500, fill: 'both' });
     play(body, held([

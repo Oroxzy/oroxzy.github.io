@@ -6,7 +6,7 @@ import { Engine } from './engine.js';
 import { Board } from './board.js';
 import { PixelBoard, pixelPiece } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, flip, winChance, ratePromotions, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
 import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, nameOn, movePhrase, gradePhrases, promotionPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
@@ -15,15 +15,16 @@ import { toast } from '../shared/flash.js';
 import { sfx, moveCues, initSound } from './sound.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
-import { initVoice, isOn, speaking, prepare } from './voice.js';
+import { initVoice, isOn, speaking, prepare, greet, hush } from './voice.js';
 import { tell, quiet, again, told, isNew, talkRound, onTalk, anythingSaid, variety } from './talk.js';
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
 import { WhyShow } from './why-show.js';
-import { resultOf, eventOf, countGrades, showResult, setCounts, hideResult, showEvent, hideEvent } from './notice.js';
+import { resultOf, eventOf, countGrades, showResult, setCounts, hideResult, showEvent, hideEvent, danceRow } from './notice.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-state';
+const WELCOME = 'chessie-welcome';   // '1': die Begrüssung ist beantwortet
 const THINK_MS = 1500;        // Suche für Rangliste und Pfeile
 const THREAT_MS = 350;        // Suche für die Drohung
 const GRADE_MS = 500;         // Suche, um beim Spielen einen Zug einzustufen
@@ -49,6 +50,7 @@ let engineError = '';
 let lastMove = null;          // Zug vor der gezeigten Stellung (chess.js, verbose)
 let closePromotion = () => {}; // schliesst das offene Umwandlungs-Fenster ohne Wahl
 let replaced = null;          // Partie, die ein Link beim Öffnen ersetzt hat
+let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
 const analysis = new Map();   // FEN → Rangliste
 let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land() }
 let landed = Promise.resolve(); // erfüllt, sobald der letzte Zug ganz zu Ende gelaufen ist (beim Matt: der König liegt)
@@ -118,6 +120,7 @@ function restore() {
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
+  fresh = !saved && !location.hash;                        // erster Besuch, nicht über einen geteilten Link
   // #lernen öffnet die Lektionen, #lernen-3 die dritte
   const lesson = /^#lernen(?:-(\d+))?$/.exec(location.hash);
   if (lesson) {
@@ -289,22 +292,34 @@ async function tryMove(from, to) {
   play(uciOf(move), true);
 }
 
-// Wie gut ist jede Umwandlung? Stockfish prüft die vier Stellungen nach dem Zug kurz. null, wenn es nicht geht
+// Wie gut ist jede Umwandlung? Stockfish prüft die vier Stellungen nach dem Zug kurz. null, wenn es nicht geht.
+// Ergebnis wie ratePromotions, dazu reason: warum diese Figur (promotionReason)
+const KNIGHT_JUMPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
 async function promotionHelp(options, prefer) {
   const scores = {};
   try {
     for (const move of options) {
-      const after = new Chess(move.after);
-      if (after.isCheckmate()) scores[move.promotion] = { mate: 1 };
-      else if (after.isGameOver()) scores[move.promotion] = { cp: 0, stalemate: after.isStalemate() };
-      else {
-        const { lines, aborted } = await engine.search({ fen: move.after, movetime: PROMOTION_MS });
-        if (aborted || !lines.length) return null;
-        scores[move.promotion] = flip(lines[0]);
-      }
+      const after = new Chess(move.after), type = move.promotion;
+      if (after.isCheckmate()) { scores[type] = { mate: 1 }; continue; }
+      if (after.isGameOver()) { scores[type] = { cp: 0, stalemate: after.isStalemate() }; continue; }
+      const { lines, aborted } = await engine.search({ fen: move.after, movetime: PROMOTION_MS });
+      if (aborted || !lines.length) return null;
+      const score = flip(lines[0]);
+      // Stockfish zählt ab dem Gegenzug; mitgezählt wird die Umwandlung selbst, so heisst mate 1 nur „sofort matt“
+      if (score.mate > 0) score.mate += 1;
+      score.check = after.isCheck();
+      // ein neuer Springer: welche gegnerischen Figuren greift er an (für die Gabel)
+      if (type === 'n') score.forks = KNIGHT_JUMPS.map(([f, r]) => String.fromCharCode(move.to.charCodeAt(0) + f) + (Number(move.to[1]) + r))
+        .map((square) => ({ square, piece: /^[a-h][1-8]$/.test(square) ? after.get(square) : null }))
+        .filter(({ piece }) => piece && piece.color !== move.color && piece.type !== 'p' && piece.type !== 'k')
+        .map(({ square, piece }) => ({ square, type: piece.type })).sort((a, b) => VALUE[b.type] - VALUE[a.type]);
+      const answer = lines[0].pv[0] && after.move(fromUci(lines[0].pv[0]));
+      if (answer) Object.assign(score, { reply: germanSan(answer.san), taken: answer.to === move.to });
+      scores[type] = score;
     }
   } catch { return null; }
-  return ratePromotions(scores, prefer);
+  const rated = ratePromotions(scores, prefer);
+  return { ...rated, reason: promotionReason(rated.best, scores) };
 }
 
 // Fenster mit den vier Figuren; gibt die gewählte zurück oder null (Escape, Klick daneben).
@@ -337,7 +352,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
       foot.textContent = 'Stockfish prüft die vier Figuren …';
       const rated = await rate();
       if (!open) return;
-      foot.textContent = rated ? '' : 'Im Moment geht das nicht.';
+      foot.textContent = rated ? rated.reason || '' : 'Im Moment geht das nicht.';
       for (const [type, word] of Object.entries(rated?.words || {})) {
         words[type].textContent = word;
         words[type].parentElement.classList.toggle('best', type === rated.best);
@@ -415,8 +430,11 @@ function openResult(result) {
 
 function showEnd(result) {
   const won = result.kind === 'win' || result.kind === 'mate', why = whyOver(chess, state);
+  const winner = result.king === 'w' ? 'b' : 'w';
   showResult($('noticeResult'), result, {
-    image: pieceImage(won ? (result.king === 'w' ? 'b' : 'w') : result.king, 'k'),
+    image: pieceImage(won ? winner : result.king, 'k'),
+    // gewonnen (oder matt in der Analyse): die Figuren der Gewinnerseite tanzen, der König in der Mitte
+    dancers: won ? danceRow('k').map((type) => pieceImage(winner, type)) : [],
     count: ownCounts(),
     actions: [
       { label: 'Neue Partie', run: () => $('newButton').click() },
@@ -982,6 +1000,28 @@ function setUp() {
   document.addEventListener('change', plain);
 }
 
+// Erster Besuch: Begrüssung über Lektion 1. Erst die Antwort gibt den Klick, nach dem Browser Ton abspielen; darum liest
+// die Stimme Lektion 1 erst danach vor, nach ihrem „Hallo“. Esc heisst: in den Lektionen bleiben
+function welcome() {
+  let seen = false;
+  try { seen = localStorage.getItem(WELCOME) === '1'; } catch { /* ohne Speicher: bei jedem ersten Besuch */ }
+  const dialog = $('welcome');
+  if (seen || typeof dialog.showModal !== 'function') return;
+  hush();
+  $('welcomePiece').src = pieceImage('w', 'n');
+  const answer = (play) => {
+    try { localStorage.setItem(WELCOME, '1'); } catch { /* dann eben nochmals beim nächsten ersten Besuch */ }
+    dialog.close();
+    if (play) document.querySelector('button[data-mode="play"]').click();
+    greet();
+    if (!play && learning()) learn.speak(true);
+  };
+  $('welcomeLearn').onclick = () => answer(false);
+  $('welcomePlay').onclick = () => answer(true);
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); answer(false); });
+  dialog.showModal();
+}
+
 restore();
 useGfx(state.gfx);
 setMotion(state.motion);
@@ -990,3 +1030,4 @@ engine.onRecover = () => { if (!learning()) refresh(); };
 rebuild();
 refresh();
 if (replaced) offerBack('Partie aus dem Link geladen.', replaced);
+if (fresh) welcome();

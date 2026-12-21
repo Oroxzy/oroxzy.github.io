@@ -23,14 +23,23 @@ html[data-view="learn"] .only-game, html:not([data-view="learn"]) .only-learn { 
   55% { d: path("M71 20L73.5 28.5L82 31L73.5 33.5L71 42L68.5 33.5L60 31L68.5 28.5Z"); fill-opacity: 1; stroke-opacity: 1; }
 }
 
-/* Pixel: gestufter Schein (innen voll, aussen gerastert), der Stern wippt um einen Punkt, zwei Funkeln wechseln sich ab.
-   Vier Bilder je Runde, hart geschaltet: board-pixel.js (pulse) setzt das Bild als data-f an jeden Stern. */
-.pixel-board .star-dither { fill: #ffe45c; }
-.pixel-board :is(.goal-star, .star-pop) .glow.far { fill: url(#starDither); opacity: 0.55; }
-.pixel-board :is(.goal-star, .star-pop) .glow.near { fill: #ffe45c; opacity: 0.42; }
+/* Pixel: Der Stern bleibt Pixel-Art, sein Schein ist weich – ein weiter Hof, feine Strahlen und ein heller Kern aus
+   Verläufen (board-pixel.js starDefs). Der Stern wippt um einen Punkt und leuchtet auf, zwei Funkeln wechseln sich ab:
+   vier Bilder je Runde, hart geschaltet, board-pixel.js (pulse) setzt das Bild als data-f an jeden Stern. Der Schein atmet
+   dazu stufenlos im selben Takt (--star-t); animiert werden auch hier nur r und fill-opacity. Die Werte ohne Bewegung
+   stehen hier, die bewegten weiter unten. */
+.pixel-board :is(.goal-star, .star-pop) .glow { shape-rendering: geometricPrecision; }
+.pixel-board :is(.goal-star, .star-pop) .glow.halo { fill: url(#pxStarHalo); fill-opacity: 0.92; }
+.pixel-board :is(.goal-star, .star-pop) .glow.rays { fill: url(#pxStarRay); fill-opacity: 0.75; }
+.pixel-board :is(.goal-star, .star-pop) .glow.core { fill: url(#pxStarCore); fill-opacity: 0.9; }
+.pixel-board .star-pop .glow.ring { fill: none; stroke: #fff2a8; }
+.pixel-board .goal-star .shine { opacity: 0; }
 .pixel-board .goal-star .twinkle { fill: #ffffff; stroke: #16132a; stroke-width: 4; stroke-linejoin: miter; paint-order: stroke; }
 .pixel-board .goal-star .twinkle.b { opacity: 0; }
-.pixel-board .star-pop .glow.far { opacity: 0.9; } .pixel-board .star-pop .glow.near { fill: #fff6b8; opacity: 0.7; }
+/* der Höhepunkt liegt mitten im dritten Bild (data-f 2): Dann ist der Stern oben und am hellsten */
+@keyframes px-star-halo { 0%, 100% { r: 63px; fill-opacity: 0.78; } 12% { r: 60px; fill-opacity: 0.7; } 62% { r: 76px; fill-opacity: 1; } }
+@keyframes px-star-core { 0%, 100% { r: 40px; fill-opacity: 0.7; } 12% { r: 39px; fill-opacity: 0.62; } 62% { r: 48px; fill-opacity: 1; } }
+@keyframes px-star-rays { 0%, 100% { fill-opacity: 0.35; } 12% { fill-opacity: 0.22; } 62% { fill-opacity: 1; } }
 .star-bit.b0 { fill: #ffffff; } .star-bit.b1 { fill: #ffd21f; } .star-bit.b2 { fill: #fff6b8; }
 .pixel-board .target-frame.goal .line { stroke: #fff6b8; }
 .pixel-board .target-frame.goal .edge { stroke: #1a1203; }
@@ -40,11 +49,11 @@ html:not([data-motion="off"]) .flat-board .goal-star .halo { animation: star-hal
 html:not([data-motion="off"]) .flat-board .goal-star .core { animation: star-core 2.6s ease-in-out var(--star-t, 0s) infinite; }
 html:not([data-motion="off"]) .flat-board .goal-star .glint { animation: star-glint 2.6s ease-in-out var(--star-t, 0s) infinite; }
 html:not([data-motion="off"]) .pixel-board .goal-star:is([data-f="2"], [data-f="3"]) .body { transform: translateY(-4px); }
-html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .glow.far { opacity: 0; }
-html:not([data-motion="off"]) .pixel-board .goal-star:is([data-f="1"], [data-f="3"]) .glow.far { opacity: 0.45; }
-html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .glow.far { opacity: 0.8; }
-html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .glow.near { opacity: 0.25; }
-html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .glow.near { opacity: 0.6; }
+html:not([data-motion="off"]) .pixel-board .goal-star .glow.halo { animation: px-star-halo 1.8s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .pixel-board .goal-star .glow.core { animation: px-star-core 1.8s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .pixel-board .goal-star .glow.rays { animation: px-star-rays 1.8s ease-in-out var(--star-t, 0s) infinite; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .shine { opacity: 0.38; }
+html:not([data-motion="off"]) .pixel-board .goal-star[data-f="3"] .shine { opacity: 0.15; }
 html:not([data-motion="off"]) .pixel-board .goal-star[data-f] .twinkle.a { opacity: 0; }
 html:not([data-motion="off"]) .pixel-board .goal-star[data-f="2"] .twinkle.a { opacity: 1; }
 html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .twinkle.b { opacity: 1; }

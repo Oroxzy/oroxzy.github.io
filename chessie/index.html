@@ -175,6 +175,18 @@
   </aside>
 </main>
 <footer class="chess-footer"><a href="lizenzen.html">Lizenzen und Quellcode</a> (Stockfish, chess.js, Figuren)</footer>
+<!-- erster Besuch: kurz begrüssen und fragen, ob man die Regeln schon kennt (app.js welcome) -->
+<dialog id="welcome" class="card welcome" aria-labelledby="welcomeTitle">
+  <div class="card-head"><h2 id="welcomeTitle">Willkommen bei Chessie</h2></div>
+  <img id="welcomePiece" class="welcome-piece" alt="" width="50" height="60">
+  <p>Hier lernst du Schach Schritt für Schritt: kurze Erklärungen, vorgelesen, und kleine Aufgaben auf dem Brett.</p>
+  <p class="welcome-ask">Kennst du die Schachregeln schon?</p>
+  <div class="buttons welcome-buttons">
+    <button type="button" id="welcomeLearn" class="primary">Nein, zeig sie mir</button>
+    <button type="button" id="welcomePlay">Ja, direkt spielen</button>
+  </div>
+  <p class="note">Die Lektionen findest du jederzeit oben unter „Lernen“.</p>
+</dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

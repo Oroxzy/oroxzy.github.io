@@ -6,8 +6,8 @@ import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText
 import { uciOf, fromUci } from './game.js';
 import { PIECE, findTypedMove } from './judge.js';
 import { sfx, moveCues } from './sound.js';
-import { say, hush, prepare, spoken } from './voice.js';
-import { showResult, hideResult } from './notice.js';
+import { say, follow, hush, prepare, spoken } from './voice.js';
+import { showResult, hideResult, danceRow } from './notice.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-learn';
@@ -16,7 +16,6 @@ const AFTER = { best: 0.55, mistake: 0.4, draw: 0.9, tip: 0.35, win: 1.7 };  // 
 const SHOW_WRONG = 1300;                     // so lange bleibt ein falscher Zug stehen
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // sechs Figuren, die Hauptfigur der Lektion in der Mitte
-const dancers = (main) => { const others = ['p', 'n', 'b', 'r', 'q', 'k'].filter((type) => type !== main); return [...others.slice(0, 3), main, ...others.slice(3, 5)]; };
 
 export class Learn {
   // board(): das sichtbare Brett; engine; askPromotion(farbe, { rate, now }) und closePromotion(); pieceImage(farbe, art); onPlay(): zum Spiel gegen Stockfish
@@ -384,15 +383,15 @@ export class Learn {
     showResult($('noticeResult'), { kind: done ? 'win' : 'draw', title: done ? 'Geschafft!' : 'Fast!', word: `Lektion ${index + 1}: ${lesson.title}`, text: done ? lesson.learned : SAYINGS.open }, {
       image: this.pieceImage('w', lesson.piece || 'k'),
       // geschafft: eine Reihe Figuren tanzt, die der Lektion in der Mitte
-      dancers: done ? dancers(lesson.piece || 'k').map((type) => this.pieceImage('w', type)) : [],
+      dancers: done ? danceRow(lesson.piece || 'k').map((type) => this.pieceImage('w', type)) : [],
       actions: done ? [onward, { label: 'Nochmals üben', run: () => this.open(index) }] : [{ label: 'Offene Aufgabe', run: () => this.open(index, open) }, onward],
     });
   }
 
-  // was gerade auf der Karte steht, vorlesen
-  speak() {
+  // was gerade auf der Karte steht, vorlesen; after: erst nach dem, was schon gesprochen wird (z. B. der Begrüssung)
+  speak(after = false) {
     const ask = this.now.ask?.[this.asked]?.say;
-    say(this.status === 'solved' ? this.now.done : [this.now.text, ask]);
+    (after ? follow : say)(this.status === 'solved' ? this.now.done : [this.now.text, ask]);
   }
 
   // ---------- Anzeige ----------

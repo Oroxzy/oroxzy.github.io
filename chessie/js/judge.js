@@ -67,6 +67,30 @@ export function ratePromotions(scores, prefer = 'q') {
   return { best, words };
 }
 
+// Warum diese Figur? Ein, zwei Sätze für das Umwandlungs-Fenster (nur Text). scores wie bei ratePromotions, je Figur
+// dazu check (gibt Schach), reply (beste Antwort des Gegners, deutsch), taken (die Antwort schlägt die neue Figur),
+// forks (vom neuen Springer angegriffene Figuren: [{ type, square }], wertvollste zuerst)
+const WITH = { q: 'der Dame', r: 'dem Turm', b: 'dem Läufer', n: 'dem Springer' };
+const ONE = { q: 'eine Dame', r: 'ein Turm', b: 'ein Läufer', n: 'ein Springer' };
+export function promotionReason(best, scores) {
+  const s = scores[best], q = scores.q, types = Object.keys(scores);
+  if (!s) return '';
+  if (s.mate === 1) return `Mit ${WITH[best]} ist der Gegner sofort matt.` + (best !== 'q' && q && q.mate !== 1 ? ' Mit einer Dame wäre er es nicht.' : '');
+  if (best !== 'q' && q?.stalemate) return `Eine Dame würde den Gegner patt setzen: Er stünde nicht im Schach, hätte aber keinen Zug mehr, und die Partie wäre remis. Mit ${WITH[best]} geht sie weiter.`;
+  if (best === 'n' && s.check && s.forks?.length) {
+    const [{ type, square }] = s.forks;
+    return `Der Springer gibt Schach und greift zugleich ${PIECE[type].den} auf ${square} an. Sobald der König ausgewichen ist, schlägst du ${type === 'q' ? 'sie' : 'ihn'}.`;
+  }
+  const chance = (type) => winChance(scores[type]);
+  const close = (type) => Math.abs(chance(best) - chance(type)) < 5;
+  if (types.length > 1 && types.every((type) => scores[type].taken && close(type))) return 'Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.';
+  if (best !== 'q' && q && Math.abs(chance(best) - chance('q')) < 1) return `${ONE[best][0].toUpperCase() + ONE[best].slice(1)} ist hier genauso gut wie eine Dame. Stockfish nimmt ${PIECE[best].den}, du kannst aber auch die Dame nehmen.`;
+  if (best === 'q') return 'Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen.' + (s.mate > 1 ? ` Mit ihr setzt du in ${s.mate} Zügen matt.` : '');
+  // was nach einer Dame schiefgeht: nur remis (obwohl die beste Figur gewinnt) oder sogar matt für dich
+  const after = q?.mate < 0 ? ', danach setzt er dich matt' : chance(best) > 75 && q?.mate === undefined && Math.abs(q?.cp) < 30 ? ', danach reicht es nur noch zum Remis' : '';
+  return `Stockfish hat alle vier Figuren durchgerechnet: Mit ${WITH[best]} stehst du hier besser als mit einer Dame.` + (q?.reply ? ` Nach einer Dame zieht der Gegner ${q.reply}${after}.` : '');
+}
+
 export function scoreText(white) {
   if (white.mate !== undefined) return white.mate === 0 ? 'matt' : `${white.mate > 0 ? '+' : '−'}M${Math.abs(white.mate)}`;
   const value = Math.abs(white.cp / 100).toFixed(1).replace('.', ',');
