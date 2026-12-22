@@ -246,11 +246,15 @@ export function initJumpBar() {
   });
 }
 
+// onChange(z) läuft bei jeder Änderung, nicht schon beim Einrichten (L-14: sonst baute die App beim Start doppelt auf).
+// Was vom Zoom abhängt, liest die App beim Start selbst (readZoom, var(--ui-zoom) in CSS).
 export function initZoom(container, onChange) {
-  if (onChange) zoomListeners.push(onChange);
   trackTopbarHeight();
   trackInputsDrop();
-  if (!container) return;
+  if (!container) {
+    if (onChange) zoomListeners.push(onChange);
+    return;
+  }
   container.classList.add('zoom-buttons');
   container.setAttribute('role', 'group');
   container.innerHTML = '<button type="button" data-zoom="-1">A−</button><button type="button" data-zoom="0" class="zoom-value"></button><button type="button" data-zoom="1">A+</button>';
@@ -317,6 +321,7 @@ export function initZoom(container, onChange) {
     if (event.key === ZOOM_KEY) render(applyZoom(readZoom()));
   });
   render(applyZoom(readZoom()));
+  if (onChange) zoomListeners.push(onChange);
 }
 
 // ---------- Lösungsweg: Übersicht · Prüfung · Erklärt ----------

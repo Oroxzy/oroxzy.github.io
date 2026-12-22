@@ -56,7 +56,7 @@ html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .twinkle.b { o
 .lesson-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .lesson-buttons button { min-height: 38px; }
 .lesson-buttons #lessonNext { margin-left: auto; min-width: 116px; }
-.lesson-voice { display: flex; gap: 8px; margin-top: 10px; }
+.lesson-voice { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .lesson-voice:not(:has(button:not([hidden]))) { display: none; }
 
 .lesson-list { list-style: none; margin: 0; padding: 0; max-height: 264px; overflow-y: auto; display: grid; gap: 3px; scrollbar-gutter: stable; }

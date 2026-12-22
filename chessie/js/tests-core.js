@@ -67,7 +67,7 @@ export async function runTests() {
     ['Ausgeglichen', 'Weiss steht leicht besser', 'Schwarz steht klar besser', 'Weiss steht auf Gewinn', 'Schwarz setzt matt in 2']);
   check('aus deiner Sicht', [forSide({ cp: 30 }, 'w', 'b'), forSide({ cp: 30 }, 'b', 'b'), scoreText(forSide({ cp: -250 }, 'w', 'b'))], [{ cp: -30 }, { cp: 30 }, '+2,5']);
   check('Worte gegen Stockfish', [scoreWords({ cp: -300 }, 'b'), scoreWords({ cp: -300 }, 'w'), scoreWords({ mate: 2 }, 'w'), scoreWords({ cp: 100 }, 'b')],
-    ['Du stehst klar besser', 'Stockfish steht klar besser', 'Du setzt matt in 2', 'Stockfish steht leicht besser']);
+    ['Du stehst klar besser', 'Chessie steht klar besser', 'Du setzt matt in 2', 'Chessie steht leicht besser']);
   check('bester Zug', gradeMove({ cp: 30 }, { cp: 25 }, true).grade, 'best');
   check('guter Zug', gradeMove({ cp: 30 }, { cp: 10 }).grade, 'good');
   check('ungenau', gradeMove({ cp: 30 }, { cp: -50 }).grade, 'inaccuracy');
@@ -288,10 +288,10 @@ export async function runTests() {
   check('Umwandlung, warum: Dame wäre patt', reasonOf('r', { q: { cp: 0, stalemate: true }, r: { mate: 3 }, b: { cp: 0, stalemate: true }, n: { cp: 0 } }).startsWith('Eine Dame würde den Gegner patt setzen'), true);
   check('Umwandlung, warum: Springergabel', reasonOf('n', { q: { cp: 0 }, r: { cp: -200 }, b: { cp: -300 }, n: { cp: 900, check: true, forks: [{ type: 'q', square: 'd7' }] } }), 'Der Springer gibt Schach und greift zugleich die Dame auf d7 an. Sobald der König ausgewichen ist, schlägst du sie.');
   check('Umwandlung, warum: wird sofort geschlagen', reasonOf('q', Object.fromEntries(['q', 'r', 'b', 'n'].map((t) => [t, { cp: 0, taken: true }]))), 'Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.');
-  check('Umwandlung, warum: gleich gut wie die Dame', reasonOf('n', { q: { cp: 0 }, r: { cp: -300 }, b: { cp: -500 }, n: { cp: 0 } }), 'Ein Springer ist hier genauso gut wie eine Dame. Stockfish nimmt den Springer, du kannst aber auch die Dame nehmen.');
+  check('Umwandlung, warum: gleich gut wie die Dame', reasonOf('n', { q: { cp: 0 }, r: { cp: -300 }, b: { cp: -500 }, n: { cp: 0 } }), 'Ein Springer ist hier genauso gut wie eine Dame. Chessie nimmt den Springer, du kannst aber auch die Dame nehmen.');
   check('Umwandlung, warum: Dame mit Matt in 3', reasonOf('q', { q: { mate: 3 }, r: { mate: 6 }, b: { cp: 0 }, n: { cp: 0 } }), 'Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen. Mit ihr setzt du in 3 Zügen matt.');
-  check('Umwandlung, warum: Stockfish findet etwas Besseres', reasonOf('r', { q: { cp: 50, reply: 'Txe8' }, r: { cp: 600 }, b: { cp: 0 }, n: { cp: 0 } }), 'Stockfish hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Txe8.');
-  check('Umwandlung, warum: mit der Dame nur remis (Saavedra)', reasonOf('r', { q: { cp: 0, reply: 'Tc4+' }, r: { mate: 7 }, b: { mate: -19 }, n: { cp: -900 } }), 'Stockfish hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Tc4+, danach reicht es nur noch zum Remis.');
+  check('Umwandlung, warum: Stockfish findet etwas Besseres', reasonOf('r', { q: { cp: 50, reply: 'Txe8' }, r: { cp: 600 }, b: { cp: 0 }, n: { cp: 0 } }), 'Chessie hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Txe8.');
+  check('Umwandlung, warum: mit der Dame nur remis (Saavedra)', reasonOf('r', { q: { cp: 0, reply: 'Tc4+' }, r: { mate: 7 }, b: { mate: -19 }, n: { cp: -900 } }), 'Chessie hat alle vier Figuren durchgerechnet: Mit dem Turm stehst du hier besser als mit einer Dame. Nach einer Dame zieht der Gegner Tc4+, danach reicht es nur noch zum Remis.');
   noticeTests(check);
 
   // Bausteine der Stimme: Züge, Einstufung, und zu allem, was gesagt wird, gibt es eine Aufnahme
@@ -395,6 +395,6 @@ export async function runTests() {
   check('Spielraum: Raumcode aus dem Link, nur gültige', [codeIn('#partie-ab2cd3ef'), codeIn('#partie-ab2cd3e'), codeIn('#partie-abcdef01'), codeIn('#z=e2e4'), CODE.test([...ALPHABET].slice(0, 8).join('')), /[ilo01]/.test(ALPHABET)], ['ab2cd3ef', null, null, null, true, false]);
   check('Aufgegeben: Sieg für die andere Seite, mit Satz für die Stimme', [resignResult('w', 'b').kind, resignResult('w', 'b').say, resignResult('b', 'b').kind, resignResult('b', 'b').title], ['win', 'Dein Gegenüber hat aufgegeben. Darum hast du gewonnen!', 'lose', 'Aufgegeben']);
   const foolsMate = new Chess(); for (const m of ['f3', 'e5', 'g4', 'Qh4']) foolsMate.move(m);
-  check('Matt gegen ein Gegenüber: nicht Stockfish hat gewonnen', [resultOf(foolsMate, { mode: 'play', color: 'w', rival: true }).text, resultOf(foolsMate, { mode: 'play', color: 'w' }).text.endsWith('Stockfish gewonnen.')], ['Dein König ist angegriffen und hat keinen Ausweg mehr. Darum hat dein Gegenüber gewonnen.', true]);
+  check('Matt gegen ein Gegenüber: nicht Chessie hat gewonnen', [resultOf(foolsMate, { mode: 'play', color: 'w', rival: true }).text, resultOf(foolsMate, { mode: 'play', color: 'w' }).text.endsWith('Chessie gewonnen.')], ['Dein König ist angegriffen und hat keinen Ausweg mehr. Darum hat dein Gegenüber gewonnen.', true]);
   return results;
 }

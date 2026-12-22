@@ -117,6 +117,6 @@ export function whyOver(chess, { mode, color, rival = false }) {
     add('Dazwischenstellen?', type === 'n' ? 'Das nützt nichts, denn ein Springer springt über alles hinweg.' : !gap.length ? `Zwischen ${type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? 'Auch das geht nicht.' : `Keine Figur kommt auf ${list(gap, 'oder')}.`}${pinned(helpers)}`,
       SOLUTION.block, { own: helpers, check: [attacker], gap });
   }
-  add('Schachmatt!', `Kein Weg führt aus dem Schach. ${mode === 'play' ? (loser === color ? `Darum hat ${rival ? 'dein Gegenüber' : 'Stockfish'} gewonnen.` : 'Darum hast du gewonnen!') : `Darum gewinnt ${winner === 'w' ? 'Weiss' : 'Schwarz'}.`}`, SOLUTION.mate, { check: attackers });
+  add('Schachmatt!', `Kein Weg führt aus dem Schach. ${mode === 'play' ? (loser === color ? `Darum hat ${rival ? 'dein Gegenüber' : 'Chessie'} gewonnen.` : 'Darum hast du gewonnen!') : `Darum gewinnt ${winner === 'w' ? 'Weiss' : 'Schwarz'}.`}`, SOLUTION.mate, { check: attackers });
   return { kind: 'mate', king, title: 'Warum matt?', steps };
 }

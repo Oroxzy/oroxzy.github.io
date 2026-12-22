@@ -174,7 +174,7 @@ export const eventNames = { k: castle.k, q: castle.q, e: PASSING, promotion: bec
 const TRAPPED = 'angegriffen und hat keinen Ausweg mehr';
 export const resultWords = {
   win: () => `Der gegnerische König ist ${TRAPPED}. Darum hast du gewonnen!`,
-  lose: () => `Dein König ist ${TRAPPED}. Darum hat Stockfish gewonnen.`,
+  lose: () => `Dein König ist ${TRAPPED}. Darum hat Chessie gewonnen.`,
   // verloren gegen einen Menschen (Partie über einen Link)
   beaten: () => `Dein König ist ${TRAPPED}. Darum hat dein Gegenüber gewonnen.`,
   mate: (king) => `Der ${KING[king]} König ist ${TRAPPED}. Damit ist die Partie zu Ende.`,

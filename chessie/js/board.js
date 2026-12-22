@@ -217,6 +217,9 @@ export class Board {
     svg.addEventListener('pointermove', (e) => this.move(e));
     svg.addEventListener('pointerup', (e) => this.up(e));
     svg.addEventListener('pointercancel', () => this.endDrag());
+    // am Handy: Wer eine Figur zieht, schiebt nicht die Seite. touch-action: none an den Figuren wirkt in Chromium nicht auf
+    // SVG-Kinder, und das Brett lässt pan-y zu; ohne das bricht der Browser jedes Ziehen mit pointercancel ab
+    svg.addEventListener('touchmove', (e) => { if (this.drag) e.preventDefault(); }, { passive: false });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopCelebrating(); });
     this.drawSquares();
   }

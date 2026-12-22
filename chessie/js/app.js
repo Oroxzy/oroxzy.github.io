@@ -139,7 +139,11 @@ function restore() {
     try {
       saved.startFen = cleanStart(saved.startFen);
       replay(saved);
-      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor: Math.min(saved.cursor, saved.moves.length), grades: saved.grades || {} });
+      // Zeiger und Einstufungen nur, wenn sie passen: ein kaputter Zeiger oder eine unbekannte Einstufung legte sonst
+      // die ganze Seite lahm (fromUci, drawFeedback)
+      const cursor = Number.isInteger(saved.cursor) ? Math.max(0, Math.min(saved.cursor, saved.moves.length)) : saved.moves.length;
+      const grades = Object.fromEntries(Object.entries(saved.grades || {}).filter(([, grade]) => GRADES[grade?.grade]));
+      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades });
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
@@ -357,7 +361,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
   return new Promise((resolve) => {
     let open = true;
     closePromotion = () => done(null);
-    const done = (value) => { open = false; closePromotion = () => {}; box.hidden = true; box.replaceChildren(); box.onclick = box.onkeydown = null; resolve(value); };
+    const done = (value) => { open = false; closePromotion = () => {}; box.hidden = true; box.replaceChildren(); box.onclick = box.onkeydown = box.onpointerdown = null; resolve(value); };
     const words = {};
     for (const type of ['q', 'r', 'b', 'n']) {
       const choice = document.createElement('div');
@@ -376,7 +380,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     foot.className = 'foot';
     box.append(foot);
     const show = async () => {
-      foot.textContent = 'Stockfish prüft die vier Figuren …';
+      foot.textContent = 'Chessie prüft die vier Figuren …';
       const rated = await rate();
       if (!open) return;
       foot.textContent = rated ? rated.reason || '' : 'Im Moment geht das nicht.';
@@ -394,7 +398,11 @@ function askPromotion(color, { rate = null, now = false } = {}) {
       tip.onclick = (event) => { event.stopPropagation(); sound('tip'); show(); };
       foot.append(tip);
     }
-    box.onclick = () => done(null);
+    // „daneben“ zählt nur, wenn der Finger auch im Fenster aufgesetzt hat: Am Handy geht der Klick des Antippens, das das
+    // Fenster geöffnet hat, sonst ans Fenster und schlösse es gleich wieder
+    let inside = false;
+    box.onpointerdown = () => { inside = true; };
+    box.onclick = () => { if (inside) done(null); };
     box.onkeydown = (event) => { if (event.key === 'Escape') done(null); };
     box.hidden = false;
     box.querySelector('button').focus();
@@ -557,7 +565,7 @@ async function refresh(byPlayer = false) {
     advise();
   } catch (error) {
     if (!engine.failed) { console.warn('Stockfish neu gestartet:', error.message); if (current()) refresh(); return; }
-    engineError = 'Stockfish lässt sich nicht laden. Du kannst trotzdem ziehen, aber ohne Tipps und ohne Computergegner.';
+    engineError = 'Der Schachcomputer lässt sich nicht laden. Du kannst trotzdem ziehen, aber ohne Tipps und ohne Chessie als Gegner.';
     console.error(error);
     if (current()) { thinking = false; draw(); }
   }
@@ -776,9 +784,9 @@ function drawStatus() {
   else if (friend() && !online.ready) text = { full: 'Diese Partie ist schon voll.', gone: 'Diese Partie gibt es nicht mehr.', lost: 'Verbindung unterbrochen …' }[online.status] || 'Verbinde …';
   else if (friend() && !together()) text = 'Warte auf dein Gegenüber …';
   else if (friend() && computerTurn()) text = 'Dein Gegenüber ist am Zug.';
-  else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Stockfish am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
+  else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Chessie am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
   else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
-  else if (computerTurn()) text = 'Stockfish überlegt …';
+  else if (computerTurn()) text = 'Chessie überlegt …';
   else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
   else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -811,7 +819,7 @@ function drawPlayers() {
   for (const [id, color] of [['topPlayer', top], ['bottomPlayer', top === 'w' ? 'b' : 'w']]) {
     const enemy = color === 'w' ? 'b' : 'w';
     const away = !together() ? ' · noch nicht da' : online.last.here[color] ? '' : ' · nicht verbunden';
-    const rival = friend() ? `Gegenüber (${SIDE[color]})${away}` : `Stockfish (${SIDE[color]})`;
+    const rival = friend() ? `Gegenüber (${SIDE[color]})${away}` : `Chessie (${SIDE[color]})`;
     const name = state.mode === 'play' ? (color === state.color ? `Du (${SIDE[color]})` : rival) : SIDE[color];
     let taken = '';
     // je Art eine Figur, daneben die Anzahl ab zwei: so überlappt nichts, und die Leiste bleibt auch bei vielen Schlägen kurz
@@ -847,12 +855,12 @@ function drawMoves() {
   } else bar.setAttribute('aria-label', 'Bewertung verdeckt');
 
   $('movesCard').hidden = help() === 'off' || over || reviewing() || Boolean(engineError);
-  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? 'Stockfish rechnet …' : '';
+  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? 'Chessie rechnet …' : '';
   $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
   button.hidden = help() !== 'tip' || tipStage >= 2 || computerTurn();
   button.disabled = thinking || !lines.length;
-  button.textContent = thinking || !lines.length ? 'Stockfish rechnet …' : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
+  button.textContent = thinking || !lines.length ? 'Chessie rechnet …' : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
   if (!tip.hidden && lines.length) {
@@ -918,11 +926,11 @@ function drawExplain() {
     paragraphs.push(...explainMove(chess.fen(), line, { best: lines[0], last: lastMove }).map((why) => why.text));
     if (line.pv.length > 1) paragraphs.push(`So könnte es weitergehen: ${lineText(chess.fen(), line.pv, 5)}`);
   } else if (why) title = why.title;
-  else if (engineError && !chess.isGameOver()) paragraphs.push('Ohne Stockfish gibt es keine Tipps. Klick eine Figur an, um ihre Züge zu sehen.');
+  else if (engineError && !chess.isGameOver()) paragraphs.push('Ohne den Schachcomputer gibt es keine Tipps. Klick eine Figur an, um ihre Züge zu sehen.');
   else if (reviewing()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann.');
-  else if (revealed() && thinking) paragraphs.push('Einen Moment, Stockfish rechnet noch.');
+  else if (revealed() && thinking) paragraphs.push('Einen Moment, Chessie rechnet noch.');
   else if (help() === 'off') paragraphs.push('Die Hilfen sind aus. Klick eine Figur an, um ihre Züge zu sehen.');
-  else if (!chess.isGameOver()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „Tipp zeigen“ hilft dir Stockfish.');
+  else if (!chess.isGameOver()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „Tipp zeigen“ hilft dir Chessie.');
   else paragraphs.push('Die Partie ist zu Ende. Mit ↶ kannst du sie Zug für Zug ansehen.');
   $('explainTitle').textContent = title;
   box.replaceChildren(...paragraphs.map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
@@ -1135,7 +1143,7 @@ function setUp() {
       return;
     }
     const move = computerTurn() || waitingOnline() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true }));
-    $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? 'Dein Gegenüber ist am Zug.' : 'Stockfish ist am Zug.') : waitingOnline() ? onlineRefusal() : 'Diesen Zug gibt es hier nicht.';
+    $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? 'Dein Gegenüber ist am Zug.' : 'Chessie ist am Zug.') : waitingOnline() ? onlineRefusal() : 'Diesen Zug gibt es hier nicht.';
     if (move) { $('typeInput').value = ''; play(uciOf(move), true); } else sfx('illegal');
   };
   // ein Link in den offenen Tab eingefügt: neu laden, restore() liest ihn

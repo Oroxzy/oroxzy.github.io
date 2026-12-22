@@ -86,11 +86,11 @@ export function promotionReason(best, scores) {
   const chance = (type) => winChance(scores[type]);
   const close = (type) => Math.abs(chance(best) - chance(type)) < 5;
   if (types.length > 1 && types.every((type) => scores[type].taken && close(type))) return 'Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.';
-  if (best !== 'q' && q && Math.abs(chance(best) - chance('q')) < 1) return `${ONE[best][0].toUpperCase() + ONE[best].slice(1)} ist hier genauso gut wie eine Dame. Stockfish nimmt ${PIECE[best].den}, du kannst aber auch die Dame nehmen.`;
+  if (best !== 'q' && q && Math.abs(chance(best) - chance('q')) < 1) return `${ONE[best][0].toUpperCase() + ONE[best].slice(1)} ist hier genauso gut wie eine Dame. Chessie nimmt ${PIECE[best].den}, du kannst aber auch die Dame nehmen.`;
   if (best === 'q') return 'Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen.' + (s.mate > 1 ? ` Mit ihr setzt du in ${s.mate} Zügen matt.` : '');
   // was nach einer Dame schiefgeht: nur remis (obwohl die beste Figur gewinnt) oder sogar matt für dich
   const after = q?.mate < 0 ? ', danach setzt er dich matt' : chance(best) > 75 && q?.mate === undefined && Math.abs(q?.cp) < 30 ? ', danach reicht es nur noch zum Remis' : '';
-  return `Stockfish hat alle vier Figuren durchgerechnet: Mit ${WITH[best]} stehst du hier besser als mit einer Dame.` + (q?.reply ? ` Nach einer Dame zieht der Gegner ${q.reply}${after}.` : '');
+  return `Chessie hat alle vier Figuren durchgerechnet: Mit ${WITH[best]} stehst du hier besser als mit einer Dame.` + (q?.reply ? ` Nach einer Dame zieht der Gegner ${q.reply}${after}.` : '');
 }
 
 export function scoreText(white) {
@@ -100,9 +100,9 @@ export function scoreText(white) {
   return (white.cp > 0 ? '+' : '−') + value;
 }
 
-// you: deine Farbe in einer Partie gegen Stockfish; dann heisst es „Du stehst …“ und „Stockfish steht …“
+// you: deine Farbe in einer Partie gegen Chessie (Stockfish); dann heisst es „Du stehst …“ und „Chessie steht …“
 export function scoreWords(white, you) {
-  const name = (color) => (!you ? SIDE[color] : color === you ? 'Du' : 'Stockfish');
+  const name = (color) => (!you ? SIDE[color] : color === you ? 'Du' : 'Chessie');
   const stands = (color) => `${name(color)} ${you === color ? 'stehst' : 'steht'}`;
   if (white.mate !== undefined) return `${name(white.mate > 0 ? 'w' : 'b')} setzt matt in ${Math.abs(white.mate)}`;
   const chance = winChance(white);
@@ -144,7 +144,7 @@ export const LEVELS = [
   { name: 'Mittel', hint: 'übersieht manches', slip: 0.04, spread: 5, multipv: 8, movetime: 400 },
   { name: 'Geübt', hint: 'etwa 1400 Elo', elo: 1400, multipv: 4, movetime: 500 },
   { name: 'Stark', hint: 'etwa 1900 Elo', elo: 1900, multipv: 4, movetime: 600 },
-  { name: 'Voll', hint: 'Stockfish ohne Bremse', multipv: 1, movetime: 1000 },
+  { name: 'Voll', hint: 'Chessie ohne Bremse', multipv: 1, movetime: 1000 },
 ];
 
 // Zug der Stufe: legal = alle erlaubten Züge (uci), lines = Rangliste aus Sicht des Computers, best = Antwort von

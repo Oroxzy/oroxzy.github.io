@@ -117,8 +117,11 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .promotion .foot { padding: 0 6%; line-height: 1.4; text-wrap: pretty; }
 .promotion img { width: 100%; height: 100%; }
 
-.side { display: grid; gap: 12px; min-width: 0; }
-.side > div { display: grid; gap: inherit; min-width: 0; align-content: start; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+/* minmax(0, 1fr) hier und bei .side: Die Spalte richtet sich nach der Breite, nicht nach dem breitesten Inhalt (sonst
+   ragten Lektions- und Statustafel am Handy mit grosser Schrift rechts hinaus: Stimmenwahl mit „Vorlesen“ bzw. mit ↻
+   sind nebeneinander breiter; die beiden Zeilen brechen jetzt um) */
+.side > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0; align-content: start; }
 .side .card { margin: 0; }
 .status { margin: 0 0 8px; font-size: var(--fs-l); font-weight: 600; }
 .settings { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: var(--fs-s); }
@@ -154,7 +157,7 @@ html button.primary.primary:hover { background: #1d4ed8; border-color: #1d4ed8; 
 html button.primary.primary:disabled, html button.primary.primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
 .tip-text { margin: 6px 0; font-size: var(--fs-m); }
 /* Hinweis zur Stufe, rechts davon die Stimme */
-.status-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.status-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .status-foot .note { flex: 1; margin: 0; }
 .status-foot :is(button, select) { flex: none; font-size: var(--fs-s); }
 .count { display: inline-flex; align-items: center; gap: 6px; }
@@ -199,11 +202,19 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; }
   .side-now { order: -1; }
 }
 
-/* Handy: „Menü“ steht rechts neben dem Namen, damit die drei Betriebsarten und „Neu“ in eine Zeile passen */
+/* Handy: „Menü“ steht rechts neben dem Namen, damit die drei Betriebsarten und „Neu“ in eine Zeile passen. Name und
+   Untertitel lassen ihm rechts Platz, sonst läge er bei grosser Schrift über dem Titel (Knopf etwa 62 px + 10 px Rand) */
 @container app (max-width: 640px) {
   .topbar #menuButton { position: absolute; top: 12px; right: 10px; }
+  .topbar .brand { padding-right: 80px; }
   .topbar .actions { gap: 4px; }
   .topbar .actions > button, .topbar .segmented button, .topbar .history-buttons button { padding-left: 6px; padding-right: 6px; }
+}
+/* Handy mit sehr grosser Schrift (375 px ab 140 %, 320 px ab 120 %): Neben dem Namen ist kein Platz mehr für „Menü“; es
+   steht dann zuvorderst in der Bedienzeile, wie im gemeinsamen Teil (shared/app.css, max-width: 330px) */
+@container app (max-width: 270px) {
+  .topbar #menuButton { position: static; }
+  .topbar .brand { padding-right: 0; }
 }
 
 /* ====================================================================================================================
@@ -422,6 +433,8 @@ html[data-gfx="pixel"] #explainTitle { text-transform: none; }
 /* ---- Spielerzeilen als Namensschilder ---- */
 html[data-gfx="pixel"] .player-line { margin-left: 44px; margin-right: 8px; padding: 4px 10px; box-sizing: border-box; height: 42px; background: var(--hud-bar); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); }
 html[data-gfx="pixel"] .player-line strong { font-family: var(--px-font); font-size: 16px; font-weight: 400; letter-spacing: 0.5px; }
+/* die Leiste ist fest 42 px hoch: ein zu langer Name (Handy mit sehr grosser Schrift) endet mit „…“ statt hinauszuragen */
+html[data-gfx="pixel"] .player-line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* feste Höhe, immer eine Zeile: sonst rutscht das Brett, sobald die erste Figur geschlagen ist */
 html[data-gfx="pixel"] .player-line .captured { min-width: 0; }
 html[data-gfx="pixel"] .player-line .pieces { min-width: 0; padding-left: 4px; overflow: clip; }

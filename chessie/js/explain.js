@@ -214,7 +214,7 @@ export function reasons(fen, uci, { pv = [uci], score = null, last = null, who =
     }
   }
   if (!out.length && move.piece === 'k' && !move.captured && squaresOf(after, color).length + squaresOf(after, enemy).length <= 12) add('king', WHY.king);
-  if (score && score.mate > 5) add('forced-mate', `${his ? THEIRS.sure : WHY.sure} Stockfish sieht ein Matt in ${score.mate} Zügen.`, his ? THEIRS.sure : WHY.sure);
+  if (score && score.mate > 5) add('forced-mate', `${his ? THEIRS.sure : WHY.sure} Chessie sieht ein Matt in ${score.mate} Zügen.`, his ? THEIRS.sure : WHY.sure);
   return out;
 }
 

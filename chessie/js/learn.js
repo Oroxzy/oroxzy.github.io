@@ -381,7 +381,7 @@ export class Learn {
     if (step.kind === 'stars') uci = starPath(this.chess, this.from, this.left)?.[0];
     if (step.kind === 'play') {
       const fen = this.chess.fen();
-      this.tell('tip', 'Stockfish sucht einen guten Zug …');
+      this.tell('tip', 'Chessie sucht einen guten Zug …');
       try { uci = (await this.engine.search({ fen, movetime: 700 })).best; } catch { uci = null; }
       if (token !== this.token || this.status !== 'open' || this.chess.fen() !== fen) return;
     }
@@ -395,7 +395,7 @@ export class Learn {
   finish() {
     const index = this.lesson, lesson = this.here, done = this.done(index), last = index === LESSONS.length - 1;
     const open = lesson.steps.findIndex((step, i) => isTask(step) && !(this.solved[lesson.id] || []).includes(i));
-    const onward = last ? { label: 'Gegen Stockfish spielen', run: () => this.onPlay() } : { label: 'Nächste Lektion', run: () => this.open(index + 1) };
+    const onward = last ? { label: 'Gegen Chessie spielen', run: () => this.onPlay() } : { label: 'Nächste Lektion', run: () => this.open(index + 1) };
     sfx(done ? 'win' : 'tip');
     say(done ? [SAYINGS.done, lesson.learned] : SAYINGS.open, done ? AFTER.win : AFTER.tip);
     showResult($('noticeResult'), { kind: done ? 'win' : 'draw', title: done ? 'Geschafft!' : 'Fast!', word: `Lektion ${index + 1}: ${lesson.title}`, text: done ? lesson.learned : SAYINGS.open }, {
