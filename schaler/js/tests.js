@@ -4466,7 +4466,9 @@ async function uiGroup() {
     check(win.schaler.state.model.trench.levels[0] === 0.3, 'Grabenverbau: Lagen nach der Tiefe geordnet');
     doc.querySelector('#modeSwitch [data-mode="pressure"]').click();
     check(win.schaler.state.model.mode === 'pressure', 'zurück auf Schalungsdruck');
-    check(doc.querySelector('meta[name="robots"]').content.includes('noindex'), 'Seite: noindex (heimlich)');
+    // offizieller Start 22.12.2026: ohne noindex, mit canonical und Vorschaubild (tests.html bleibt noindex)
+    const ogImage = doc.querySelector('meta[property="og:image"]');
+    check(!doc.querySelector('meta[name="robots"]') && doc.querySelector('link[rel="canonical"]').getAttribute('href') === 'https://oroxzy.github.io/schaler/' && ogImage && /\/schaler\/og-image\.png/.test(ogImage.content), 'Seite: offiziell (ohne noindex, mit canonical und Vorschaubild)');
     // Breitbild: unter 1400 px kein Knopf; bei 1600 px drei Spalten, Griff mit Tasten; Speicher danach wie vorher
     const keep = [WIDE_KEY, SPLIT_KEY].map((key) => [key, win.localStorage.getItem(key)]);
     const wideButton = doc.getElementById('wideButton');
