@@ -234,6 +234,13 @@ export function lineText(fen, pv, count = 5) {
 const WEAKER = 10, LOST = 20;   // Prozentpunkte Gewinnchance hinter dem besten Zug; Gewinnchance, ab der nichts mehr „besser“ wird
 
 // Erklärung eines Zugs: höchstens zwei Gründe { kind, text, say }. best: bester Zug der Stellung, last: Zug davor
+// Zwei Sätze hintereinander mit „Damit …“ lesen sich holprig: Der zweite beginnt auf dem Bildschirm mit „Ausserdem …“
+export function varyStarts(texts) {
+  const list = [];
+  for (const text of texts) list.push(/^Damit /.test(list.at(-1) || '') ? text.replace(/^Damit (?=\p{Ll}+t du |besetzt |kontrolliert )/u, 'Ausserdem ') : text);
+  return list;
+}
+
 export function explainMove(fen, line, { best = line, last = null } = {}) {
   const found = reasons(fen, line.pv[0], { pv: line.pv, score: line, last });
   const plain = (kind, text = WHY[kind], say = [text]) => ({ kind, text, say });

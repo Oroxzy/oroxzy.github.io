@@ -434,14 +434,15 @@ html[data-gfx="pixel"] #explainTitle { text-transform: none; }
 html[data-gfx="pixel"] .player-line { margin-left: 44px; margin-right: 8px; padding: 4px 10px; box-sizing: border-box; height: 42px; background: var(--hud-bar); border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); }
 html[data-gfx="pixel"] .player-line strong { font-family: var(--px-font); font-size: 16px; font-weight: 400; letter-spacing: 0.5px; }
 /* die Leiste ist fest 42 px hoch: ein zu langer Name (Handy mit sehr grosser Schrift) endet mit „…“ statt hinauszuragen */
-html[data-gfx="pixel"] .player-line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-gfx="pixel"] .player-line strong { display: flex; flex-wrap: wrap; column-gap: 0.5em; min-width: 0; height: 1.3em; line-height: 1.3; overflow: hidden; white-space: nowrap; }
+html[data-gfx="pixel"] .player-line .who { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* feste Höhe, immer eine Zeile: sonst rutscht das Brett, sobald die erste Figur geschlagen ist */
 html[data-gfx="pixel"] .player-line .captured { min-width: 0; }
 html[data-gfx="pixel"] .player-line .pieces { min-width: 0; padding-left: 4px; overflow: clip; }
 html[data-gfx="pixel"] .player-line strong { white-space: nowrap; }
 /* wer am Zug ist, zeigt der Pfeil ▶ (und die Statuszeile); ohne den Zusatz bleiben die geschlagenen Figuren in einer Zeile */
 html[data-gfx="pixel"] .player-line strong.turn::after { content: none; }
-html[data-gfx="pixel"] .player-line strong.turn::before { content: "▶ "; color: var(--brand); }
+html[data-gfx="pixel"] .player-line strong.turn .who::before { content: "▶ "; color: var(--brand); }
 html[data-gfx="pixel"] .player-line strong.turn::after { font-family: system-ui, sans-serif; font-size: var(--fs-s); letter-spacing: 0; color: var(--muted); }
 html[data-gfx="pixel"] .player-line .captured img { width: 25px; height: 30px; flex: none; }
 /* Anzahl wie ein Zähler im Spiel: Pixelschrift, weiss mit dunklem Rand, leicht über der Ecke der Figur */

@@ -7,7 +7,7 @@ import { PixelBoard, pixelPiece } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
-import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
+import { explainMove, varyStarts, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
@@ -56,6 +56,7 @@ let closePromotion = () => {}; // schliesst das offene Umwandlungs-Fenster ohne 
 let replaced = null;          // Partie, die ein Link beim Öffnen ersetzt hat
 let invited = null;           // Raumcode aus einem Einladungslink (#partie-…)
 let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
+let badLink = '';             // was zu einem kaputten oder abgebrochenen Link zu sagen ist
 const analysis = new Map();   // FEN → Rangliste
 let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land() }
 let landed = Promise.resolve(); // erfüllt, sobald der letzte Zug ganz zu Ende gelaufen ist (beim Matt: der König liegt)
@@ -148,7 +149,6 @@ function restore() {
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
-  fresh = !saved && !location.hash;                        // erster Besuch, nicht über einen geteilten Link
   // #lernen öffnet die Lektionen, #lernen-3 die dritte
   const lesson = /^#lernen(?:-(\d+))?$/.exec(location.hash);
   if (lesson) {
@@ -162,9 +162,17 @@ function restore() {
   const linked = decodeGame(location.hash.slice(1));
   if (linked) {
     replaced = snapshot();
-    Object.assign(state, linked, { cursor: linked.moves.length, grades: {}, mode: 'analyse' });
+    const { startFen, moves, cut } = linked;
+    Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, mode: 'analyse' });
+    if (cut) badLink = 'Der Link war nicht vollständig. Geladen ist die Partie bis zum letzten ganzen Zug.';
+    history.replaceState(null, '', location.pathname + location.search);
+  } else if (/^#(z=|fen=|partie-)/.test(location.hash)) {
+    badLink = 'Dieser Link ist unvollständig oder kaputt. Lass ihn dir nochmals schicken.';
     history.replaceState(null, '', location.pathname + location.search);
   }
+  // erster Besuch, nicht über einen geteilten Link; auch noch nach einem Neuladen, solange nichts gespielt ist (welcome()
+  // fragt nur, wer noch nie geantwortet hat). Nach einem kaputten Link erst beim nächsten Mal, sonst verdeckt sie den Hinweis
+  fresh = (!saved || (saved.mode === 'learn' && !saved.moves?.length)) && !lesson && !invited && !linked && !badLink;
 }
 
 const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades } });
@@ -224,6 +232,7 @@ function movePhrases(rank, { asked = true, after = false, warned = told(LEADS.th
 
 let bestTold = -1;            // Abschnitt (talkRound), in dem der beste Zug schon genannt wurde
 let advised = '';             // zuletzt von selbst genannter bester Zug
+let advisedAt = '';           // und die Stellung dazu
 function bestIsTold() { bestTold = talkRound(); variety.turn++; }
 function tellBest(pause) {
   variety.begin();
@@ -248,8 +257,11 @@ function advise() {
   const line = linesNow()[0];
   if (line && revealed() && bestTold !== talkRound() && !chess.isGameOver()) {
     // derselbe ruhige Zug wie beim letzten Mal: nicht noch einmal, Pfeil und Liste zeigen ihn weiter
-    if (line.pv[0] !== advised || threat?.mate || isSharp(explainMove(chess.fen(), line, { last: lastMove }))) best = movePhrases(0, { asked: false, after: warning.length > 0 || anythingSaid(), ...(warning.length && { warned: true }) });
+    // (auch kein Matt, wenn man nach dem Schluss der Partie zur selben Stellung zurückkommt)
+    const same = line.pv[0] === advised, here = chess.fen();
+    if (!same || (here !== advisedAt && (threat?.mate || isSharp(explainMove(here, line, { last: lastMove }))))) best = movePhrases(0, { asked: false, after: warning.length > 0 || anythingSaid(), ...(warning.length && { warned: true }) });
     advised = line.pv[0];
+    advisedAt = here;
     if (best.length) bestIsTold(); else bestTold = talkRound();
   }
   tell([...warning, ...best], 0.5);
@@ -407,6 +419,8 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     box.onkeydown = (event) => { if (event.key === 'Escape') done(null); };
     box.hidden = false;
     box.querySelector('button').focus();
+    // Geht das Fenster beim Drücken der Maus auf, holt sich danach die Seite den Fokus; Esc und Pfeiltasten brauchen ihn hier
+    requestAnimationFrame(() => { if (open && !box.contains(document.activeElement)) box.querySelector('button').focus(); });
   });
 }
 
@@ -819,9 +833,11 @@ function drawPlayers() {
   const worth = (color) => Object.entries(onBoard[color]).reduce((sum, [type, n]) => sum + (type === 'k' ? 0 : VALUE[type] * n), 0);
   for (const [id, color] of [['topPlayer', top], ['bottomPlayer', top === 'w' ? 'b' : 'w']]) {
     const enemy = color === 'w' ? 'b' : 'w';
-    const away = !together() ? ' · noch nicht da' : online.last.here[color] ? '' : ' · nicht verbunden';
-    const rival = friend() ? `Gegenüber (${SIDE[color]})${away}` : `Chessie (${SIDE[color]})`;
-    const name = state.mode === 'play' ? (color === state.color ? `Du (${SIDE[color]})` : rival) : SIDE[color];
+    const away = !together() ? '· noch nicht da' : online.last.here[color] ? '' : '· nicht verbunden';
+    // reicht der Platz nicht, fällt die Farbe weg statt mitten im Wort abzubrechen (chessie.css)
+    const who = (text, more = '') => `<span class="who">${text}</span> <span>(${SIDE[color]})</span>${more && ` <span>${more}</span>`}`;
+    const rival = friend() ? who('Gegenüber', away) : who('Chessie');
+    const name = state.mode === 'play' ? (color === state.color ? who('Du') : rival) : `<span class="who">${SIDE[color]}</span>`;
     let taken = '';
     // je Art eine Figur, daneben die Anzahl ab zwei: so überlappt nichts, und die Leiste bleibt auch bei vielen Schlägen kurz
     for (const type of ['q', 'r', 'b', 'n', 'p']) {
@@ -934,7 +950,7 @@ function drawExplain() {
   else if (!chess.isGameOver()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „Tipp zeigen“ hilft dir Chessie.');
   else paragraphs.push('Die Partie ist zu Ende. Mit ↶ kannst du sie Zug für Zug ansehen.');
   $('explainTitle').textContent = title;
-  box.replaceChildren(...paragraphs.map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
+  box.replaceChildren(...varyStarts(paragraphs).map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
   // Matt oder Patt: die Auflösung zum Nachlesen, und auf Wunsch auf dem Brett
   if (why) {
     const list = document.createElement('ul'), button = document.createElement('button');
@@ -1184,7 +1200,7 @@ function setUp() {
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
-  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], repeatable).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = $('welcomeListen').hidden = !any; });
+  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], repeatable, noVoice).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = $('welcomeListen').hidden = !any; });
   // übrige Knöpfe und Auswahllisten: ein leiser Klick, wenn die Bedienung keinen eigenen Klang hatte
   const plain = (e) => { if (e.target.closest?.('button, select, summary') && !e.target.closest('#soundButton, #boardPixel, #board') && performance.now() - soundAt > 60) sfx('click'); };
   document.addEventListener('click', (e) => { if (!e.target.closest?.('select')) plain(e); });
@@ -1216,6 +1232,11 @@ function welcome() {
   soundAllowed().then((yes) => { if (yes) read(); });
 }
 
+// Solange die Begrüssung offen ist, läge der Hinweis dahinter
+function noVoice() {
+  if ($('welcome').open) $('welcome').addEventListener('close', noVoice, { once: true }); else toast('Die Stimme lässt sich gerade nicht laden.');
+}
+
 restore();
 setMotion(state.motion);
 setUp();
@@ -1226,7 +1247,7 @@ engine.onSlow = () => { if (started && !learning()) draw(); };
 rebuild();
 refresh();
 started = true;
-if (replaced) offerBack('Partie aus dem Link geladen.', replaced);
+if (replaced?.moves.length) offerBack(badLink || 'Partie aus dem Link geladen.', replaced); else if (badLink) toast(badLink, { duration: 8000 });
 if (fresh) welcome();
-// Wintermodus (index.html): Schneeflocken über der Mauer; die Datei wird nur dann überhaupt geladen
+// Wintermodus (index.html): Schneeflocken auf dem Brett; die Datei wird nur dann überhaupt geladen
 if (document.documentElement.dataset.season === 'xmas') import('./snow.js');

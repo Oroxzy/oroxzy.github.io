@@ -38,12 +38,17 @@ export function encodeGame({ startFen, moves }) {
   return params.toString();
 }
 
-// null bei einem kaputten Link
+// null bei einem kaputten Link. Bricht der Link mitten in der Partie ab, zählt sie bis zum letzten ganzen Zug (cut: true)
 export function decodeGame(text) {
   const params = new URLSearchParams(text);
   if (!params.has('z') && !params.has('fen')) return null;
   const game = { startFen: params.get('fen') || START_FEN, moves: (params.get('z') || '').split('.').filter(Boolean) };
-  try { game.startFen = cleanStart(game.startFen); replay(game); return game; } catch { return null; }
+  try { game.startFen = cleanStart(game.startFen); } catch { return null; }
+  const chess = new Chess(game.startFen);
+  let whole = 0;
+  try { for (const uci of game.moves) { chess.move(fromUci(uci)); whole++; } } catch { /* ab hier unbrauchbar */ }
+  if (whole === game.moves.length) return game;
+  return whole ? { ...game, moves: game.moves.slice(0, whole), cut: true } : null;
 }
 
 // FEN oder PGN aus einem Textfeld; null, wenn beides nicht passt

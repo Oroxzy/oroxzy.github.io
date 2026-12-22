@@ -76,6 +76,8 @@ function renew(of) {
   return renewals.get(of).done;
 }
 
+let missing = () => {};       // eine Aufnahme lässt sich nicht laden (initVoice)
+
 function clip(file) {
   if (!clips.has(file)) {
     clips.set(file, (async () => {
@@ -105,6 +107,7 @@ function recordings(texts) {
       await renew(of);
       const other = await path(text);
       if (other && other !== file) found = await clip(other);
+      if (!found && file && on) missing();
     }
     return { text, ...found };
   }));
@@ -218,8 +221,9 @@ export async function prepare(texts) {
 }
 
 // button schaltet stumm, in lists wählt man, wer spricht (oder niemand). Beides erscheint nur, wenn es überhaupt
-// Aufnahmen gibt. onChange(an). Ergebnis: ob es Aufnahmen gibt
-export async function initVoice(button, lists, onChange = () => {}) {
+// Aufnahmen gibt. onChange(an); onMissing() einmal, wenn sich eine Aufnahme nicht laden lässt. Ergebnis: ob es Aufnahmen gibt
+export async function initVoice(button, lists, onChange = () => {}, onMissing = () => {}) {
+  missing = () => { missing = () => {}; onMissing(); };
   const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* gilt dann nur bis zum Neuladen */ } };
   try {
     on = localStorage.getItem(STORE) !== '0';

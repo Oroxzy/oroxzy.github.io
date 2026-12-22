@@ -4,10 +4,10 @@ import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, 
 import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, protectPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
 import { Variety } from './variety.js';
 import { resultOf, eventOf } from './notice.js';
-import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, explainThreat, explainMistake } from './explain.js';
+import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, varyStarts, explainThreat, explainMistake } from './explain.js';
 import { parseInfo, finalLines, Engine } from './engine.js';
 import { measure, SOUNDS } from './sound.js';
-import { encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
+import { encodeGame, decodeGame, readPosition, cleanStart, START_FEN } from './game.js';
 import { planMotion, motionTiming } from './board.js';
 import { noticeTests } from './tests-notice.js';
 import { whyTests } from './tests-why.js';
@@ -221,6 +221,8 @@ export async function runTests() {
   check('Link hin und zurück', decodeGame(encodeGame(game)), game);
   check('Link mit eigener Stellung', decodeGame(encodeGame({ startFen: '4k3/8/8/8/8/8/8/R3K3 w Q - 0 1', moves: ['a1a8'] }))?.moves, ['a1a8']);
   check('kaputter Link', [decodeGame('z=e2e5'), decodeGame('fen=Unsinn'), decodeGame('')], [null, null, null]);
+  check('abgebrochener Link: bis zum letzten ganzen Zug', [decodeGame('z=e2e4.e7'), decodeGame('z=e2e4.e7e5.g1f'), decodeGame('z=e2')], [{ startFen: START_FEN, moves: ['e2e4'], cut: true }, { startFen: START_FEN, moves: ['e2e4', 'e7e5'], cut: true }, null]);
+  check('Zweimal „Damit“ hintereinander', varyStarts(['Damit gewinnst du eine Dame.', 'Damit bringst du deinen Läufer ins Spiel.', 'Damit deckst du deinen Bauern.', 'Damit ist der Sieg sicher.', 'So könnte es weitergehen: e4']), ['Damit gewinnst du eine Dame.', 'Ausserdem bringst du deinen Läufer ins Spiel.', 'Damit deckst du deinen Bauern.', 'Damit ist der Sieg sicher.', 'So könnte es weitergehen: e4']);
 
   // Zugbewegung des Bretts: was läuft von wo nach wo, was wird geschlagen (board.js, ohne DOM)
   const pieces = (fen) => new Map(new Chess(fen).board().flat().filter(Boolean).map((p) => [p.square, { color: p.color, type: p.type }]));
