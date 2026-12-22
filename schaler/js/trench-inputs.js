@@ -1,10 +1,10 @@
-// Schaler – Eingabe der Grabenspriessung: Karten im Format von inputs.js (cardSpecs), in der Reihenfolge des
+// Schaler – Eingabe des Grabenverbaus: Karten im Format von inputs.js (cardSpecs), in der Reihenfolge des
 // Lösungswegs: Graben → Boden und Auflast → Lagen der Longarinen → Wand → Longarine und Spriess → Bemessung →
 // Grundbruch. Die Liste der Lagen baut levelsHtml (Knöpfe add-level / del-level, trenchAction in trench.js).
 import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { STEEL_GRADES } from '../shared/steel-sections.js';
-import { WALL_GRADES, POST_FAMILIES, WALER_FAMILIES, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES, STRUT_FAMILY_NAMES, WALL_FAMILY_NAMES, wallFamilies, familyNames, strutKind } from './trench.js';
+import { WALL_GRADES, POST_FAMILIES, WALER_FAMILIES, STRUT_FAMILIES, ROLLED_STRUT_FAMILIES, STRUT_FAMILY_NAMES, WALL_FAMILY_NAMES, wallFamilies, familyNames, strutKind, levelName } from './trench.js';
 import { BOXES } from './trench-boxes.js';
 import { CHANNEL_STRUTS, SLAB_PROPS, channelRangeText, TIMBER_STRUTS } from './trench-struts.js';
 
@@ -114,7 +114,7 @@ export function trenchCards() {
         // Baugrube: Kanalstrebe und Deckenstütze ausgegraut (normalizeTrench setzt dort ein Rohr)
         sel('trench.strut.family', L('Reihe', 'Series'), [], { optionsOf: (m) => STRUT_FAMILIES.map((x) => [x, STRUT_FAMILY_NAMES[x] ? L(...STRUT_FAMILY_NAMES[x]) : x, isPit(m) && !ROLLED_STRUT_FAMILIES.includes(x)]) }),
         sel('trench.strut.profile', L('Profil', 'Section'), [], { show: isRolledStrut, optionsOf: (m) => names('rolled', m.trench.strut.family) }),
-        sel('trench.strut.profile', L('Grösse (Länge, zulässige Kraft)', 'Size (length, permissible force)'), [], { key: 'trench.channelSize', show: strutIs('channel'), optionsOf: () => CHANNEL_STRUTS.map((x) => [x.name, L(`${x.name} · ${channelRangeText(x)} · zul. ${fmKN(x.Fzul)} kN`, `${x.name} · ${channelRangeText(x)} · perm. ${fmKN(x.Fzul)} kN`)]) }),
+        sel('trench.strut.profile', L('Grösse (Länge, zulässige Kraft)', 'Size (length, permissible force)'), [], { key: 'trench.channelSize', show: strutIs('channel'), optionsOf: () => CHANNEL_STRUTS.map((x) => [x.name, L(`${x.name} · ${channelRangeText(x)} · zul. ${fmKN(x.Fzul)} kN`, `${x.name.replace(/Gr\. (\w+)$/, (g, n) => `${g} (size ${n})`)} · ${channelRangeText(x)} · perm. ${fmKN(x.Fzul)} kN`)]) }),
         { type: 'note', show: strutIs('channel'), text: () => L('Kanalstrebe nach DIN 4124, typgeprüft: zulässige Kraft F_zul aus der Herstelleranleitung (Gebrauchslast), kein Knicknachweis aus Profilwerten. Die Grösse muss zur Länge von Longarine zu Longarine passen.', 'Trench strut to DIN 4124, type-tested: permissible force F_lim from the manufacturer’s instructions (working load), no buckling check from section values. The size must fit the length from waler to waler.') },
         sel('trench.strut.profile', L('Querschnitt', 'Section'), [], { key: 'trench.timberSize', show: strutIs('timber'), optionsOf: () => TIMBER_STRUTS.map((x) => [x.name, x.shape === 'round' ? L(`${x.name} cm (Zopf)`, `${x.name.replace('Rundholz', 'Round timber')} cm (top end)`) : L(`${x.name} cm`, `${x.name.replace('Kantholz', 'Squared timber')} cm`)]) }),
         { type: 'note', show: strutIs('timber'), text: () => L('Nadelholz C24, Knicknachweis nach EN 1995-1-1 (k_c). Im Graben feucht: Nutzungsklasse 3, Lasteinwirkungsdauer „mittel“ (1 Woche bis 6 Monate), also k_mod = 0.65 und γ_M = 1.3. Rundholz: d = kleinster Durchmesser (Zopf).', 'Softwood C24, buckling check to EN 1995-1-1 (k_c). Wet in the trench: service class 3, load duration “medium” (1 week to 6 months), so k_mod = 0.65 and γ_M = 1.3. Round timber: d = smallest diameter (top end).') },
@@ -124,8 +124,14 @@ export function trenchCards() {
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling'), { show: isRolledStrut }),
         num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => ((isRolledStrut(m) && m.trench.strut.buckling) || strutIs('timber')(m)) && !isPit(m) }),
         num('trench.strut.lk', L('Knicklänge (leer = Steifenlänge)', 'Buckling length (empty = raker length)'), 'l<sub>K</sub>', 'm', { key: 'trench.rakerLk', nullable: true, placeholder: L('= Länge', '= length'), show: (m) => m.trench.strut.buckling && isPit(m) }),
-        sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES), { show: (m) => !isPit(m) }),
-        sel('trench.grade', L('Stahlsorte Träger, Longarine, Steife', 'Steel grade piles, waler, raker'), grades(STEEL_GRADES), { key: 'trench.pitGrade', show: isPit }),
+        // TB4: nur die Stahlteile nennen, für die die Sorte gilt (Kanaldielen haben ihr eigenes Feld; Holz, Kanalstrebe
+        // und Deckenstütze rechnen nicht mit f_y)
+        ...[[true, true], [true, false], [false, true], [false, false]].map(([post, steel]) => sel('trench.grade',
+          post ? (steel ? L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade of piles, waler and strut') : L('Stahlsorte Träger und Longarine', 'Steel grade of piles and waler'))
+            : steel ? L('Stahlsorte Longarine und Spriess', 'Steel grade of waler and strut') : L('Stahlsorte Longarine', 'Steel grade of the waler'),
+          grades(STEEL_GRADES), { key: post && steel ? undefined : `trench.grade-${post ? 'p' : ''}${steel ? 's' : ''}`, show: (m) => !isPit(m) && (m.trench.wall === 'soldier') === post && (strutKind(m.trench.strut.family) === 'rolled') === steel })),
+        sel('trench.grade', L('Stahlsorte Träger, Longarine, Steife', 'Steel grade of piles, waler and raker'), grades(STEEL_GRADES), { key: 'trench.pitGrade', show: (m) => isPit(m) && m.trench.wall === 'soldier' }),
+        sel('trench.grade', L('Stahlsorte Longarine und Steife', 'Steel grade of waler and raker'), grades(STEEL_GRADES), { key: 'trench.pitGrade-s', show: (m) => isPit(m) && m.trench.wall !== 'soldier' }),
       ],
     },
     {
@@ -145,9 +151,9 @@ export function trenchCards() {
         num('trench.abut.gc', L('Wichte des Betons', 'Unit weight of concrete'), 'γ<sub>c</sub>', 'kN/m³'),
         sel('trench.abut.deltaMode', L('Reibung in der Sohlfuge', 'Friction in the base joint'), [['phi', L('δ = φ (Ortbeton, wie DIN 1054)', 'δ = φ (cast in situ, as DIN 1054)')], ['input', L('δ eingeben (z. B. φcv nach EN 1997-1)', 'enter δ (e.g. φcv to EN 1997-1)')]]),
         num('trench.abut.delta', L('Reibungswinkel der Sohlfuge', 'Base friction angle'), 'δ', '°', { show: (m) => m.trench.abut.deltaMode === 'input' }),
-        num('trench.abut.gRh', L('Teilbeiwert Gleiten', 'Partial factor sliding'), 'γ<sub>R,h</sub>', ''),
+        num('trench.abut.gRh', L('Teilbeiwert Gleiten', 'Partial factor for sliding'), 'γ<sub>R,h</sub>', ''),
         check('trench.abut.passive', L('Erdwiderstand vor dem eingebundenen Teil ansetzen', 'Include passive resistance in front of the embedded part')),
-        num('trench.abut.gRe', L('Teilbeiwert Erdwiderstand', 'Partial factor passive resistance'), 'γ<sub>R,e</sub>', '', { show: (m) => m.trench.abut.passive }),
+        num('trench.abut.gRe', L('Teilbeiwert Erdwiderstand', 'Partial factor for passive resistance'), 'γ<sub>R,e</sub>', '', { show: (m) => m.trench.abut.passive }),
         num('trench.abut.sigR', L('Sohlwiderstand (Bemessungswert, aus dem Baugrundgutachten)', 'Bearing resistance (design value, from the geotechnical report)'), 'σ<sub>R,d</sub>', 'kN/m²'),
       ],
     },
@@ -157,7 +163,7 @@ export function trenchCards() {
       show: isTrench,
       fields: [
         num('trench.gammaF', L('Lastbeiwert', 'Load factor'), 'γ<sub>F</sub>', ''),
-        num('trench.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor steel'), 'γ<sub>M</sub>', '', { show: notBox }),
+        num('trench.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor for steel'), 'γ<sub>M</sub>', '', { show: notBox }),
       ],
     },
     {
@@ -169,7 +175,7 @@ export function trenchCards() {
         check('trench.heave.on', L('Grundbruch nach Skempton nachweisen', 'Check base heave after Skempton')),
         num('trench.heave.c', L('Scherfestigkeit (Kohäsion)', 'Shear strength (cohesion)'), 'c', 'kN/m²', { show: (m) => m.trench.heave.on }),
         num('trench.heave.q', L('Last auf der Sohle', 'Load on the base'), 'q', 'kN/m²', { show: (m) => m.trench.heave.on }),
-        sel('trench.heave.ncMode', L('Tragfähigkeitsbeiwert', 'Bearing capacity factor'), [['skempton', L('N_c nach Skempton (langer Graben)', 'N_c after Skempton (long trench)')], ['input', L('N_c eingeben', 'enter N_c')]], { show: (m) => m.trench.heave.on }),
+        sel('trench.heave.ncMode', L('Tragfähigkeitsbeiwert', 'Bearing capacity factor'), [['skempton', L('nach Skempton (langer Graben)', 'after Skempton (long trench)')], ['input', L('von Hand eingeben', 'enter by hand')]], { show: (m) => m.trench.heave.on }),
         num('trench.heave.nc', L('Tragfähigkeitsbeiwert', 'Bearing capacity factor'), 'N<sub>c</sub>', '', { show: (m) => m.trench.heave.on && m.trench.heave.ncMode === 'input' }),
         num('trench.heave.Freq', L('Geforderte Sicherheit', 'Required safety factor'), L('F<sub>erf</sub>', 'F<sub>req</sub>'), '', { show: (m) => m.trench.heave.on }),
       ],
@@ -183,7 +189,7 @@ function levelsHtml(model, raw) {
   const rows = t.levels.map((z, i) => {
     const path = `trench.levels.${i}`;
     const text = raw && raw[path] !== undefined ? raw[path] : plain(z);
-    const name = String.fromCharCode(65 + i);
+    const name = levelName(i);
     return `<tr><td class="label strong">${name}</td><td><label class="sch-inline"><span class="sch-sym">z</span><input type="text" inputmode="decimal" autocomplete="off" data-path="${path}" data-unit="m" value="${escapeHtml(text)}" aria-label="${escapeHtml(L(`Lage ${name}: Tiefe ab Gelände in m`, `Level ${name}: depth below ground in m`))}"><span class="sch-unit">m</span></label></td><td class="tools"><button type="button" class="small icon" data-action="del-level" data-index="${i}" title="${escapeHtml(L('Lage entfernen', 'Remove level'))}" aria-label="${escapeHtml(L('Lage entfernen', 'Remove level'))}"${t.levels.length <= 1 ? ' disabled' : ''}>✕</button></td></tr>`;
   }).join('');
   return `<div class="sch-gurts"><div class="sch-gurts-head"><span>${escapeHtml(L('Lagen (von oben)', 'Levels (from the top)'))}</span><button type="button" class="small" data-action="add-level">${escapeHtml(L('+ Lage', '+ Level'))}</button></div><table class="grid sch-grid">${rows}</table></div>`;

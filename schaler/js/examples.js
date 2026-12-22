@@ -119,7 +119,7 @@ export const EXAMPLES = [
   },
   {
     id: 'trench-sheets',
-    title: 'Grabenspriessung: Kanaldielen, zwei Lagen',
+    title: 'Grabenverbau: Kanaldielen, zwei Lagen',
     titleEn: 'Trench shoring: trench sheets, two levels',
     model: {
       mode: 'trench',
@@ -134,7 +134,7 @@ export const EXAMPLES = [
   },
   {
     id: 'trench-soldier',
-    title: 'Grabenspriessung: Rühlwand, Fuss eingespannt',
+    title: 'Grabenverbau: Rühlwand, Fuss eingespannt',
     titleEn: 'Trench shoring: soldier pile wall, fixed toe',
     model: {
       mode: 'trench',

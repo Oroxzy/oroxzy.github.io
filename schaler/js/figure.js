@@ -18,7 +18,7 @@ import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
 import { drawKit, lengthAxis, textWidth, r1, f, fm, clamp, DIM_STYLE } from './figure-kit.js';
 import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
-import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, beamCross, steelCross, shotcreteV } from './figure-parts.js';
+import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, wingNutSide, wingNutFront, beamCross, steelCross, shotcreteV } from './figure-parts.js';
 import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
 import { anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, anchorSeat } from './figure-brace.js';
 
@@ -117,7 +117,7 @@ export function pressureFigure(model, r) {
   const wal = walerOf(model);
   const tie = TIES[model.system.tie && model.system.tie.type];
   const rodW = clamp(((tie ? tie.d : 15) / 1000) * scaleY, 1.6, 2.4);
-  const HEAD = 13; // Ankerplatte, Mutter und Stabüberstand
+  const HEAD = 17; // Ankerplatte, Kragen, Mutter und Stabüberstand mit Gewinde
   const thick = column ? plan.a : plan.d;
   const wc = Math.min(90, Math.max(46, (thick || 0.25) * scaleY));
   // Bock mit Systemmass X: Schalung so tief, dass der Anker bei X aus der Platte tritt (Stiel direkt am Gurt)
@@ -159,7 +159,7 @@ export function pressureFigure(model, r) {
       }
       // Ankerplatte an der Rahmenrückseite bzw. am Grund der Ankertasche
       const out = pDepth - ps.inset;
-      return { wood: ps.wood + ps.steel, steel: '', heads: ties ? levels.map((y) => tieHead(K, face + dir * out, y, dir, pSys.plateH)).join('') : '', body: out, out };
+      return { wood: ps.wood + ps.steel, steel: '', heads: ties ? levels.map((y) => tieHead(K, face + dir * out, y, dir, pSys.plateH, { stub: HEAD - 1, rod: rodW })).join('') : '', body: out, out };
     }
     const q = depth / DEPTH;
     const tS = clamp(4 * q, 1.2, 4.5);
@@ -173,7 +173,7 @@ export function pressureFigure(model, r) {
     // ein einzelnes Profil (z. B. HEB): der Anker läuft daneben vorbei
     const one = wal.n === 1 ? clamp((wal.b / 1000) * scaleY, 8, 18) * Math.max(q, 0.6) : 0;
     const steel = levels.map((y) => (one ? walerSingle(K, xa, xb, y, { bU: one, t, isU: wal.isU }) : walerU(K, xa, xb, y, { bU, gap, t }))).join('');
-    const heads = ties ? levels.map((y) => tieHead(K, xb, y, dir, one ? one + 4 : 2 * bU + gap - 1)).join('') : '';
+    const heads = ties ? levels.map((y) => tieHead(K, xb, y, dir, one ? one + 4 : 2 * bU + gap - 1, { stub: HEAD - 1, rod: rodW })).join('') : '';
     return { wood, steel, heads, body: tS + hB, out: depth };
   };
   const right = side(xc1, 1, !single && !column, depthR);
@@ -276,8 +276,8 @@ export function pressureFigure(model, r) {
       const xa = Math.min(xPost, xFront) - 4.5;
       const xb = Math.max(xPost, xFront) + Math.min(7, pw * 0.7);
       conn += K.rect(xa, y - 3.6, xb - xa, 7.2, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view sk-brace-conn', rx: 1.2 });
-      conn += K.circle(xa + 2.3, y, 1.3, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt-waler' });
-      conn += K.circle(xb - Math.min(3.2, pw * 0.35), y, 1.7, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt' });
+      conn += K.bolt(xa + 2.3, y, 1.3, pal.steelLine, 'sk-bolt-waler');
+      conn += K.bolt(xb - Math.min(3.2, pw * 0.35), y, 1.7, pal.steelLine, 'sk-bolt');
     }
     // Auflage der Ankerplatte am Bock (Konsole, Fläche senkrecht zum Stab)
     const seat = anchorSeat(fr, phi, { x0: (xE - PX(0)) / scaleY, waler: !!shp });
@@ -497,13 +497,13 @@ export function beamFigure(model, r) {
   return K.open('sk-beamfig sk-hatched', W, total, aria) + K.close(s + over);
 }
 
-// Ankerstelle von aussen: Ankerplatte, Flügelmutter, Stabende (Ansicht und Grundriss der Stütze)
+// Ankerstelle von aussen: runde Ankerplatte (Superplatte, Durchmesser ps) mit Kragen, Flügelmutter, Stabende
+// (Ansicht und Grundriss der Stütze)
 function tieMark(K, cx, cy, ps) {
   const { S, pal, w } = K;
-  return `<g class="sk-tie">${K.rect(cx - ps / 2, cy - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, rx: 1 })}`
-    + `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="3.6" fill="${pal.paper}" stroke="${pal.react}" stroke-width="1.7"/>`
-    + `<path d="M${r1(cx - 6.6)},${r1(cy)} H${r1(cx - 3.6)} M${r1(cx + 3.6)},${r1(cy)} H${r1(cx + 6.6)}" fill="none" stroke="${pal.react}" stroke-width="2.2" stroke-linecap="round"/>`
-    + `<path d="M${r1(cx)},${r1(cy)} h0.01" fill="none" stroke="${pal.react}" stroke-width="2.8" stroke-linecap="round"/></g>`;
+  return `<g class="sk-tie">${K.circle(cx, cy, ps / 2, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-tie-plate' })}`
+    + K.circle(cx, cy, ps * 0.33, { fill: 'none', stroke: pal.steelLine, width: w.thin, cls: 'sk-tie-ring' })
+    + wingNutFront(K, cx, cy, 3.2, pal.react) + '</g>';
 }
 
 // ---------- Stütze: Grundriss auf Höhe eines Gurts ----------
@@ -698,7 +698,7 @@ export function frontFigure(model, r) {
       for (const g of r.gurts) {
         if (g > zTop + 1e-9) continue;
         s += K.rect(cx - pw / 2 - 4, Y(g) - 3.6, pw + 8, 7.2, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view sk-brace-conn', rx: 1.2 });
-        for (const sg of [-1, 1]) s += K.circle(cx + sg * (pw / 2 + 1.9), Y(g), 1.2, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt-brace' });
+        for (const sg of [-1, 1]) s += K.bolt(cx + sg * (pw / 2 + 1.9), Y(g), 1.2, pal.steelLine, 'sk-bolt-brace');
       }
       // Fuss: Fussplatte auf der Bodenplatte; darüber der Ankerriegel quer vor dem Stiel (auf der Konsole des Bocks),
       // die Anker beidseits des Stiels: Stab von der Bodenplatte herauf, Ankerplatte mit Mutter auf dem Riegel
@@ -1090,14 +1090,14 @@ export function memberSectionFigure(model, r) {
     // Ankerstab: hinter dem Träger verdeckt, im Spalt zwischen den Profilen und dahinter sichtbar
     const yt = n > 1 ? y0w + wl.b * k + (gap * k) / 2 : yc;
     const xe = xw + hw;
+    const sw = r1(Math.min(Math.max(2, d * k), gap * k * 0.6 || 6));
     if (tied) {
-      const sw = r1(Math.min(Math.max(2, d * k), gap * k * 0.6 || 6));
       s += K.line(xs - 14, yt, xw, yt, pal.react, 1.4, { dash: K.lw.hidden, cls: 'sk-tie-hidden' });
       s += K.line(xw, yt, xe + 36, yt, pal.react, sw, { cls: 'sk-tie-rod' });
-      // Gewinde angedeutet
-      let dd = '';
-      for (let x = xe + 20; x < xe + 35; x += 3) dd += `M${r1(x)},${r1(yt - sw / 2)} l1.6,${r1(sw)}`;
-      s += K.path(dd, { stroke: pal.paper, width: 0.7, cls: 'sk-thread' });
+      // Gewinderippen des Ankerstabs (grobes Gewinde über die ganze Länge), im Spalt zwischen den Profilen sichtbar
+      let th = '';
+      for (let x = xw + 3; x < xe - 2; x += 3.5) th += `M${r1(x)},${r1(yt - sw / 2)} l1.7,${sw}`;
+      if (th) s += `<path class="sk-thread sk-thread-rod" d="${th}" fill="none" stroke="${pal.paper}" stroke-width="0.75"/>`;
     }
     for (let i = 0; i < n; i++) {
       const ya = y0w + i * (wl.b + gap) * k;
@@ -1112,9 +1112,11 @@ export function memberSectionFigure(model, r) {
     }
     if (tied) {
       // Ankerplatte und Flügelmutter
-      s += K.rect(xe, yt - 22, 5, 44, { fill: S.base('steel'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-plate' });
-      s += K.path(`M${r1(xe + 5)},${r1(yt - 10)} L${r1(xe + 17)},${r1(yt - 6.5)} V${r1(yt + 6.5)} L${r1(xe + 5)},${r1(yt + 10)} Z`, { fill: pal.steelLine, stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-dark' });
-      s += K.path(`M${r1(xe + 9)},${r1(yt - 9)} L${r1(xe + 14)},${r1(yt - 19)} M${r1(xe + 9)},${r1(yt + 9)} L${r1(xe + 14)},${r1(yt + 19)}`, { stroke: pal.steelLine, width: 3.4, cap: 'round', cls: 'sk-steel-wing' });
+      s += K.rect(xe, yt - 22, 5, 44, { fill: S.base('steel'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-plate', rx: 1.2 });
+      // flacher Kragen der Ankerplatte (wie im Schnitt), darauf sitzt die Mutter
+      s += K.path(`M${r1(xe + 5)},${r1(yt - 13)} L${r1(xe + 8)},${r1(yt - 10.5)} V${r1(yt + 10.5)} L${r1(xe + 5)},${r1(yt + 13)} Z`, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.4, cls: 'sk-steel sk-tie-collar' });
+      // Flügelmutter wie im Schnitt, gross; Stabende mit Gewinde bis xe + 36
+      s += wingNutSide(K, (t, nn) => [xe + 8 + t, yt + nn], { sc: 2.2, stub: 28, rod: Number(sw) });
       tieLabel = { y: yt + 4, text: tie ? nm(tie.name) : L('Ankerstab', 'tie rod') };
     }
     s += K.hDim(xw, xw + hw, y0w - 14, f(wl.h, 0));
@@ -1129,9 +1131,9 @@ export function memberSectionFigure(model, r) {
     const labT = `${wc.maker ? `${m.waler.profile} = ` : ''}${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
     over += K.txt(x0, yTop + span + 22, labT, { size: 10.5, weight: '600', ital: false });
     const simp = L('Flanschneigung und Rundungen angedeutet, Spalt schematisch', 'flange taper and radii indicated, gap schematic');
-    over += note(x0, yTop + span + 36, simp);
+    over += note(x0, yTop + span + 39, simp);
     W = Math.max(xr + 12, x0 + textWidth(labT, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
-    Hh = Math.max(Hh, yTop + span + 46);
+    Hh = Math.max(Hh, yTop + span + 49);
   } else {
     const doka = /^Doka /.test(m.waler.profile);
     over += K.txt(x0, yA + 20, doka ? L(`${m.waler.profile}: kein Querschnitt veröffentlicht`, `${m.waler.profile}: no section published`) : L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });

@@ -140,10 +140,13 @@ export function maxPressure(input) {
   const lambda = gamma / GAMMA_C;
   const temp = input.din.useTemp ? dinTemperatureFactor(cls, input.din.tPlace, input.din.tRef) : { factor: 1, off: true };
   const raw = sigma0 * lambda * temp.factor;
-  const capped = raw > hydro;
-  const sigma = capped ? hydro : raw;
+  // F1–F4 über 7 m/h: ausserhalb der Gleichungen (Annahme der Tabelle, Leseprobe Kap. 2.4, S. 36); der grösstmögliche
+  // Wert ist der hydrostatische Druck (ebd., S. 37) – bis Prüfrunde 22.12. rechnete die App linear weiter (RA1)
+  const vOut = !isFlowing(cls) && v > DIN_V_MAX + 1e-9;
+  const capped = !vOut && raw > hydro;
+  const sigma = vOut || capped ? hydro : raw;
   const hE = v * input.din.tE;
-  return { method, cls, v, k1, base, withK, atMin, min: c.min, sigma0, lambda, temp, raw, sigma, hs: sigma / gamma, hydro, capped, gamma, hE };
+  return { method, cls, v, k1, base, withK, atMin, min: c.min, sigma0, lambda, temp, raw, sigma, hs: sigma / gamma, hydro, capped, vOut, gamma, hE };
 }
 
 // Druckbild als Polygonzug von y = 0 bis y = top (Oberkante der Schalung).

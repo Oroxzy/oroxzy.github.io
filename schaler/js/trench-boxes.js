@@ -16,17 +16,18 @@
 // Plattenhöhen 2.40/2.60 (die Rohrdurchlasshöhe 0.94 m gilt laut Fussnote nur für 1.60/2.00), BPG Vierkantstrebe
 // (Option; die App nimmt je System einen Strebensatz), mehr als eine Aufsatzplatte.
 
-// Name und Stand: Zeichenkette oder [deutsch, englisch] (Zusätze der App übersetzt, Dokumenttitel bleiben)
+// Hersteller, Titel, Art, Händler, Stand (Ausgabe: docLabel in catalog.js). Stand der SBH-Auszüge aus dem Dokumenttitel
+// „SBH_Handbuch_Verbau_04-2020“, GIGANT aus dem Druckvermerk „März 2020“; undatiert mit Abrufdatum.
 export const BOX_DOCS = {
-  sbh100: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtverbau 100er Serie (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtverbau 100er Serie (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5794/robert-aebi_sbh_de_100.pdf' },
-  sbh300: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtbox 300er Serie (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Leichtbox 300er Serie (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5795/robert-aebi_sbh_de_300.pdf' },
-  sbh600: { name: ['SBH Tiefbautechnik, Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085 (über Robert Aebi AG)', 'SBH Tiefbautechnik, Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085 (via Robert Aebi AG)'], stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5797/robert-aebi_sbh_de_600.pdf' },
-  gigant: { name: ['Friedr. Ischebeck GmbH, Alu-Leichtverbau GIGANT (über Robert Aebi AG)', 'Friedr. Ischebeck GmbH, Alu-Leichtverbau GIGANT (via Robert Aebi AG)'], stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.robert-aebi.ch/site/assets/files/5804/robert-aebi_ischebeck_alu-leichtverbau_de.pdf' },
-  bpg100: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 100', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/07_de_compressed.pdf' },
-  bpg300: { name: 'Bau Power Group AG, Datenblatt Leichtbox Typ 300', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Leichtbox-Typ-300-de.pdf' },
-  bpg600: { name: 'Bau Power Group AG, Datenblatt Standardbox Typ 600', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Standardbox-Typ-600-de.pdf' },
-  bpgAlu: { name: 'Bau Power Group AG, Datenblatt Alu-Leichtverbau (Ischebeck GIGANT)', stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Alu-Leichtverbau-de.pdf' },
-  bpgList: { name: ['Bau Power Group AG, Grabenverbau (Produktübersicht mit maximaler Grabentiefe)', 'Bau Power Group AG, Grabenverbau (product overview with maximum trench depth)'], stand: ['abgerufen 12/2026', 'retrieved 12/2026'], url: 'https://www.baupowergroup.ch/products/tiefbautechnik/grabenverbau/' },
+  sbh100: { by: 'SBH Tiefbautechnik', title: 'Handbuch für Verbausysteme, Leichtverbau 100er Serie', kind: 'excerpt', via: 'Robert Aebi AG', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5794/robert-aebi_sbh_de_100.pdf' },
+  sbh300: { by: 'SBH Tiefbautechnik', title: 'Handbuch für Verbausysteme, Leichtbox 300er Serie', kind: 'excerpt', via: 'Robert Aebi AG', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5795/robert-aebi_sbh_de_300.pdf' },
+  sbh600: { by: 'SBH Tiefbautechnik', title: 'Handbuch für Verbausysteme, Standardbox 600er Serie mit Spindel 031/085', kind: 'excerpt', via: 'Robert Aebi AG', stand: '04/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5797/robert-aebi_sbh_de_600.pdf' },
+  gigant: { by: 'Friedr. Ischebeck GmbH', title: 'Alu-Leichtverbau GIGANT', kind: 'brochure', via: 'Robert Aebi AG', stand: '03/2020', url: 'https://www.robert-aebi.ch/site/assets/files/5804/robert-aebi_ischebeck_alu-leichtverbau_de.pdf' },
+  bpg100: { by: 'Bau Power Group AG', title: 'Leichtbox Typ 100', kind: 'datasheet', stand: null, retrieved: '22.12.2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/07_de_compressed.pdf' },
+  bpg300: { by: 'Bau Power Group AG', title: 'Leichtbox Typ 300', kind: 'datasheet', stand: null, retrieved: '22.12.2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Leichtbox-Typ-300-de.pdf' },
+  bpg600: { by: 'Bau Power Group AG', title: 'Standardbox Typ 600', kind: 'datasheet', stand: null, retrieved: '22.12.2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Standardbox-Typ-600-de.pdf' },
+  bpgAlu: { by: 'Bau Power Group AG', title: 'Alu-Leichtverbau (Ischebeck GIGANT)', kind: 'datasheet', stand: null, retrieved: '22.12.2026', url: 'https://www.baupowergroup.ch/wp-content/uploads/2026/03/Alu-Leichtverbau-de.pdf' },
+  bpgList: { by: 'Bau Power Group AG', title: 'Grabenverbau', kind: 'overview', stand: null, retrieved: '22.12.2026', url: 'https://www.baupowergroup.ch/products/tiefbautechnik/grabenverbau/' },
 };
 
 // Streben und Spindeln je Längenbereich b_c (lichte Breite zwischen den Platten = Arbeitsbreite) mit zulässiger Kraft:
@@ -63,8 +64,9 @@ export const BOX_STRUTS = {
 
 // Systeme: Plattenlängen L (mit L_c, der lichten Länge zwischen den Streben) und R_k je Grundplattenhöhe H bzw.
 // Aufsatzplatte; d Plattendicke [mm]; gb Zuschlag von der lichten Breite zur Grabenbreite nach Tabelle [m];
-// maxDepth Einbautiefe nach Unterlage [m] mit Fundstelle (depth); rkNote: wie die App die Tabelle liest
-const depth = (doc, page, quote) => ({ doc, page, quote });
+// maxDepth Einbautiefe nach Unterlage [m] mit Fundstelle (depth: Zitat deutsch wie in der Unterlage, en übersetzt);
+// rkNote: wie die App die Tabelle liest
+const depth = (doc, page, quote, en) => ({ doc, page, quote, en });
 export const BOXES = {
   'sbh-100': {
     name: ['SBH Serie 100 Leichtverbau', 'SBH series 100 lightweight shoring'],
@@ -73,7 +75,7 @@ export const BOXES = {
     top: [0.6, 1.0],
     // R_k je Länge, gleich für alle Plattenhöhen (zulässiger Erddruck 27.7 / 22.1 / 18.5 / 15.3 kN/m²)
     lengths: [[2.0, 1.6, 41.6], [2.5, 2.1, 33.2], [3.0, 2.6, 27.8], [3.5, 3.1, 23.0]].map(([L, Lc, Rk]) => ({ L, Lc, Rk: { all: Rk } })),
-    depth: depth('sbh100', 36, 'Empfohlene Einbautiefe: bis 3,00 m'),
+    depth: depth('sbh100', 36, 'Empfohlene Einbautiefe: bis 3,00 m', 'recommended installation depth: up to 3.00 m'),
   },
   'sbh-300': {
     name: ['SBH Serie 300 Leichtbox', 'SBH series 300 light box'],
@@ -83,7 +85,7 @@ export const BOXES = {
     // R_k je Länge für Grundplatte H 2.00 / 2.40 / 2.60 und Aufsatzplatte 1.40
     lengths: [[2.0, 1.6, [75.6, 57.8, 57.3, 75.6]], [2.5, 2.1, [49.1, 46.2, 45.9, 49.1]], [3.0, 2.6, [47.7, 39.0, 38.7, 47.7]], [3.5, 3.1, [34.1, 33.5, 33.2, 34.1]]]
       .map(([L, Lc, [a, b, c, top]]) => ({ L, Lc, Rk: { 2: a, 2.4: b, 2.6: c, top } })),
-    depth: depth('sbh300', 40, 'Empfohlene Einbautiefe: bis 4,00 m'),
+    depth: depth('sbh300', 40, 'Empfohlene Einbautiefe: bis 4,00 m', 'recommended installation depth: up to 4.00 m'),
   },
   'sbh-600': {
     name: ['SBH Serie 600 Standardbox', 'SBH series 600 standard box'],
@@ -93,7 +95,7 @@ export const BOXES = {
     // R_k je Länge, gleich für alle Plattenhöhen; Plattendicke 107 mm bis L = 4.00 m, 127 mm ab 4.50 m
     lengths: [[2.0, 1.6, 106.8], [2.5, 2.1, 85.4], [3.0, 2.6, 71.3], [3.5, 3.1, 61.1], [3.7, 3.3, 57.8], [4.0, 3.6, 53.4], [4.5, 4.1, 50.6], [5.0, 4.6, 45.5], [5.5, 5.1, 41.4], [6.0, 5.6, 36.8]]
       .map(([L, Lc, Rk]) => ({ L, Lc, Rk: { all: Rk }, ...(L >= 4.5 ? { d: 127 } : {}) })),
-    depth: depth('sbh600', 44, 'Empfohlene Einbautiefe: bis 4,00 m'),
+    depth: depth('sbh600', 44, 'Empfohlene Einbautiefe: bis 4,00 m', 'recommended installation depth: up to 4.00 m'),
   },
   'bpg-100': {
     name: ['BPG Leichtbox 100', 'BPG light box 100'],
@@ -101,7 +103,7 @@ export const BOXES = {
     base: [{ H: 1.6, hc: 0.94 }, { H: 2.0, hc: 0.94 }],
     top: [0.6, 1.0],
     lengths: [[2.0, 1.6, 47.8], [2.5, 2.1, 38.3], [3.0, 2.6, 31.9], [3.5, 3.1, 27.3]].map(([L, Lc, Rk]) => ({ L, Lc, Rk: { all: Rk } })),
-    depth: depth('bpgList', null, 'Leichtbox 100 | Grabentiefe max. 3,00 m'),
+    depth: depth('bpgList', null, 'Leichtbox 100 | Grabentiefe max. 3,00 m', 'lightweight box 100: trench depth max. 3.00 m'),
   },
   'bpg-300': {
     name: ['BPG Leichtbox 300', 'BPG light box 300'],
@@ -112,7 +114,7 @@ export const BOXES = {
     // (Fussnote: R_k bezieht sich auf die angegebenen RD-Höhen). Die App nimmt für alle Grundplatten den kleineren Wert.
     lengths: [[2.0, 1.6, 49.3, 68.0], [2.5, 2.1, 39.4, 54.4], [3.0, 2.6, 32.9, 45.4], [3.5, 3.1, 28.2, 34.2]].map(([L, Lc, base, top]) => ({ L, Lc, Rk: { base, top } })),
     rkNote: ['Das Datenblatt nennt für die Grundplatten zwei Werte (der zweite mit *: „bezieht sich auf die angegebenen RD-Höhen“) ohne Zuordnung zu den Plattenhöhen; die App nimmt den kleineren', 'The data sheet gives two values for the base plates (the second with *: “refers to the stated pipe clearance heights”) without assigning them to the plate heights; the app uses the smaller one'],
-    depth: depth('bpgList', null, 'Leichtbox 300 | Grabentiefe max. 3,80 m'),
+    depth: depth('bpgList', null, 'Leichtbox 300 | Grabentiefe max. 3,80 m', 'lightweight box 300: trench depth max. 3.80 m'),
   },
   'bpg-600': {
     name: ['BPG Standardbox 600', 'BPG standard box 600'],
@@ -122,7 +124,7 @@ export const BOXES = {
     top: [1.4],
     lengths: [[3.0, 2.6, 65.7], [3.5, 3.1, 56.3], [4.0, 3.6, 49.3]].map(([L, Lc, Rk]) => ({ L, Lc, Rk: { all: Rk } })),
     rkNote: ['Das Datenblatt nennt zwei Werte zu den Rohrdurchlasshöhen 1.30 / 1.50 m; die App nimmt h_c = 1.50 m mit dem kleineren Wert (*)', 'The data sheet gives two values for the pipe clearance heights 1.30 / 1.50 m; the app uses h_c = 1.50 m with the smaller value (*)'],
-    depth: depth('bpgList', null, 'Standardbox 600 | Grabentiefe max. 5,20 m (mit zwei Aufstockelementen)'),
+    depth: depth('bpgList', null, 'Standardbox 600 | Grabentiefe max. 5,20 m (mit zwei Aufstockelementen)', 'standard box 600: trench depth max. 5.20 m (with two extension elements)'),
   },
   'gigant-alu': {
     name: ['Ischebeck Alu-Leichtverbau GIGANT', 'Ischebeck aluminium light shoring GIGANT'],
@@ -134,7 +136,7 @@ export const BOXES = {
     // R_k und RD-Länge nach dem Datenblatt der Bau Power Group; a: Achsabstand der Kanalstreben (Ischebeck S. 14).
     // R_k passt zu 1.5 · Erddruck nach TBG bei der zulässigen Grabentiefe der Bohle (Ischebeck S. 14: 6 / 4 / 3 m).
     lengths: [[0.91, 0.69, 0.76, 51.0], [1.55, 1.33, 1.4, 51.0], [2.0, 1.78, 1.85, 51.0], [2.55, 2.33, 2.4, 34.5], [3.0, 2.78, 2.85, 26.2]].map(([L, Lc, a, Rk]) => ({ L, Lc, a, Rk: { all: Rk } })),
-    depth: depth('bpgAlu', 25, 'Maximale Einbautiefe: 3,00 m'),
+    depth: depth('bpgAlu', 25, 'Maximale Einbautiefe: 3,00 m', 'maximum installation depth: 3.00 m'),
   },
 };
 

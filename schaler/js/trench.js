@@ -1,4 +1,4 @@
-// Schaler – Grabenspriessung: Erddruck nach Lehmann, Wand (Kanaldielen, Spundwand oder Rühlwandträger),
+// Schaler – Grabenverbau: Erddruck nach Lehmann, Wand (Kanaldielen, Spundwand oder Rühlwandträger),
 // Longarinen, Spriesse, Grundbruch nach Skempton (ohne DOM).
 //
 // Rechenweg wie in der Unterrichtsunterlage (Erddruck nach Lehmann, vom Autor der App freigegeben):
@@ -81,6 +81,9 @@ export const WALL_FAMILY_NAMES = {
   VL: ['Spundbohlen VL', 'Sheet piles VL'],
   ZZ: ['Spundbohlen ZZ', 'Sheet piles ZZ'],
 };
+// TB2: Spundbohlen heissen nicht „Dielen“ (im Grabenverbau meint „Dielen“ allein die Kanaldielen und Leichtprofile)
+export const isSheetPile = (family) => ['LARSSEN', 'HOESCH', 'VL', 'ZZ'].includes(family);
+export const sheetWord = (t) => (isSheetPile(t.sheet.family) ? { de: 'Spundbohlen', en: 'sheet piles' } : { de: 'Dielen', en: 'sheets' });
 const EPS = 1e-9;
 const RAD = Math.PI / 180;
 
@@ -192,16 +195,18 @@ export function validateTrench(t, need) {
   const pos = (v) => Number.isFinite(v) && v > 0;
   const nonneg = (v) => Number.isFinite(v) && v >= 0;
   const upTo = (v, max) => Number.isFinite(v) && v <= max;
-  need(pos(t.h) && upTo(t.h, 30), 'trench.h', 'Grabentiefe über 0 bis 30 m eingeben', 'Enter a trench depth above 0 up to 30 m');
+  need(pos(t.h) && upTo(t.h, 30), 'trench.h', t.layout === 'pit' ? 'Tiefe der Baugrube über 0 bis 30 m eingeben' : 'Grabentiefe über 0 bis 30 m eingeben', t.layout === 'pit' ? 'Enter a pit depth above 0 up to 30 m' : 'Enter a trench depth above 0 up to 30 m');
   if (t.wall !== 'box') need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Wand über Gelände 0 bis 5 m eingeben', 'Enter the wall above ground from 0 to 5 m');
   // Plausibilitätsgrenzen (keine Normwerte): Breite ab 0.3 m, Wichte bis 60 kN/m³ wie beim Schalungsdruck (fängt
   // z. B. eine Eingabe in kg/m³ ab)
   if (t.layout === 'pit') need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 100), 'trench.width', 'Breite der Baugrube 0.3 bis 100 m eingeben', 'Enter a pit width from 0.3 to 100 m');
+  else if (t.wall === 'box') need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Lichte Breite zwischen den Platten 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a clear width between the plates from 0.3 to 30 m (narrower is not plausible)');
   else need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Grabenbreite 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a trench width from 0.3 to 30 m (narrower is not plausible)');
   // Untergrenze 5 kN/m³ wie beim Schalungsdruck (model.js GAMMA_MIN): fängt t/m³ statt kN/m³ ab (Prüfrunde 14.12.)
   need(Number.isFinite(t.gamma) && t.gamma >= 5 && upTo(t.gamma, 60), 'trench.gamma', 'Wichte des Bodens in kN/m³ von 5 bis 60 eingeben (Dichte in t/m³ mal 10, z. B. 2.0 t/m³ ≈ 20 kN/m³)', 'Enter a soil unit weight in kN/m³ from 5 to 60 (density in t/m³ times 10, e.g. 2.0 t/m³ ≈ 20 kN/m³)');
   if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel über 0° und unter 60° eingeben', 'Enter a friction angle above 0° and below 60°');
-  else need(Number.isFinite(t.kah) && t.kah > 0 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert zwischen 0 und 1 eingeben', 'Enter an earth pressure coefficient between 0 and 1');
+  // RB3: Untergrenze wie über φ < 60° (K_ah = tan²(45° − φ/2) ≥ 0.07), fängt Tippfehler wie 0.003 ab
+  else need(Number.isFinite(t.kah) && t.kah >= 0.07 - 1e-9 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert 0.07 bis 1 eingeben (kleiner entspräche φ über 60°)', 'Enter an earth pressure coefficient from 0.07 to 1 (smaller would mean φ above 60°)');
   need(nonneg(t.p), 'trench.p', 'Auflast ≥ 0 eingeben', 'Enter a surcharge ≥ 0');
   if (t.wall === 'box') {
     validateBox(t, need);
@@ -210,6 +215,7 @@ export function validateTrench(t, need) {
     return;
   }
   need(t.levels.length >= 1 || t.foot === 'free', 'trench.levels', 'Mindestens eine Lage eingeben', 'Enter at least one level');
+  need(t.levels.length <= 20, 'trench.levels', 'Höchstens 20 Lagen eingeben', 'Enter at most 20 levels');
   if (t.foot === 'free') need(t.levels.length >= 2, 'trench.levels', 'Fuss frei: mindestens zwei Lagen eingeben (oder den Fuss an der Sohle stützen)', 'Free toe: enter at least two levels (or support the toe at the base)');
   t.levels.forEach((z, i) => {
     const path = `trench.levels.${i}`;
@@ -217,7 +223,8 @@ export function validateTrench(t, need) {
       need(false, path, 'Tiefe der Lage ab Gelände eingeben', 'Enter the depth of the level below ground');
       return;
     }
-    if (Number.isFinite(t.top) && Number.isFinite(t.h)) {
+    // TB8: nur mit gültiger Tiefe und gültigem Wandkopf, sonst Folgemeldungen wie „höchstens h = −5.00 m tief“
+    if (nonneg(t.top) && upTo(t.top, 5) && pos(t.h) && upTo(t.h, 30)) {
       need(z >= -t.top - 1e-9, path, t.top > 0 ? `Lage über dem Wandkopf: höchstens ${t.top.toFixed(2)} m über Gelände (−${t.top.toFixed(2)} m)` : 'Lage über dem Wandkopf: Tiefe ab Gelände ≥ 0 eingeben', t.top > 0 ? `Level above the top of the wall: at most ${t.top.toFixed(2)} m above ground (−${t.top.toFixed(2)} m)` : 'Level above the top of the wall: enter a depth below ground ≥ 0');
       // Fuss gestützt oder eingespannt: Er ist ein Lager wie eine Lage, also wie zwischen zwei Lagen mindestens 0.1 m
       // Abstand (Prüfrunde 12.12.: bei 1 cm gab das Lagerkräfte über 1000 kN/m mit Zug am Fuss)
@@ -255,18 +262,18 @@ export function validateTrench(t, need) {
   // Geneigter Spriess: oberes Ende an der Lage z (z ≥ Wandkopf, oben geprüft), unteres Ende an der Gegenwand um
   // b · tan α tiefer – es muss noch an der Wand liegen, also nicht unter der Sohle
   const zs = t.levels.filter(Number.isFinite);
-  if (alphaOk && t.strut.alpha > 0 && zs.length && pos(t.width) && Number.isFinite(t.h)) {
+  if (alphaOk && t.strut.alpha > 0 && zs.length && pos(t.width) && pos(t.h) && upTo(t.h, 30)) {
     const drop = t.width * Math.tan(t.strut.alpha * RAD);
     const zLow = Math.max(...zs);
     const name = levelName([...zs].sort((a, b) => a - b).indexOf(zLow));
     const low = (zLow + drop).toFixed(2);
-    need(zLow + drop <= t.h + 1e-9, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + b · tan α = ${low} m > h = ${t.h} m). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + b · tan α = ${low} m > h = ${t.h} m). Reduce the inclination or move the level up`);
+    need(zLow + drop <= t.h + 1e-9, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + b · tan α = ${low} m > h = ${t.h.toFixed(2)} m). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + b · tan α = ${low} m > h = ${t.h.toFixed(2)} m). Reduce the inclination or move the level up`);
   }
   // Kanalstrebe: Die Länge von Longarine zu Longarine muss im Bereich der gewählten Grösse liegen
   const cs = sKind === 'channel' ? channelStrut(t.strut.profile) : null;
   if (cs && alphaOk && pos(t.width) && profileRecord(t.waler.profile)) {
     const Ls = strutLength(t);
-    const fx = (v) => v.toFixed(2);
+    const fx = (v) => v.toFixed(2).replace(/^-/, '−');
     const fit = channelsFor(Ls);
     const list = fit.map((x) => `${x.name} (${channelRangeText(x)})`).join(', ');
     const how = t.strut.alpha > 0 ? '(b − 2 · h_L) / cos α' : 'b − 2 · h_L';
@@ -276,7 +283,7 @@ export function validateTrench(t, need) {
     else need(false, 'trench.strut.profile', `Keine Kanalstrebe passt: L = ${how} = ${fx(Ls)} m, Schake Perfekt gibt es von ${fx(CHANNEL_RANGE[0])} bis ${fx(CHANNEL_RANGE[1])} m. Rohr oder Walzprofil wählen`, `No trench strut fits: L = ${howEn} = ${fx(Ls)} m, Schake Perfekt comes from ${fx(CHANNEL_RANGE[0])} to ${fx(CHANNEL_RANGE[1])} m. Choose a tube or a rolled section`);
   }
   // nur mit Knicknachweis: sonst ist das Feld verborgen und l_K wird nicht gebraucht
-  if (((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
+  if (((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null) need(pos(t.strut.lk) && t.strut.lk >= 0.1 - 1e-9 && upTo(t.strut.lk, 50), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge 0.1 bis 50 m eingeben (leer = Steifenlänge)' : 'Knicklänge 0.1 bis 50 m eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length from 0.1 to 50 m (empty = raker length)' : 'Enter a buckling length from 0.1 to 50 m (empty = b / cos α)');
   need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
   need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
   validateHeave(t, need);
@@ -289,7 +296,7 @@ export function validateTrench(t, need) {
 export const RAKE_LIMITS = { min: 10, max: 70, cMin: 0.3, seatEdge: 0.1 };
 function validatePit(t, need) {
   const a = t.abut;
-  const fx = (v) => Number(v).toFixed(2);
+  const fx = (v) => Number(v).toFixed(2).replace(/^-/, '−');
   const ok = (v, lo, hi) => Number.isFinite(v) && v > lo && v <= hi;
   need(ok(a.l, 0, 10), 'trench.abut.l', 'Länge des Fundaments über 0 bis 10 m eingeben', 'Enter a footing length above 0 up to 10 m');
   need(ok(a.b, 0, 10), 'trench.abut.b', 'Breite des Fundaments über 0 bis 10 m eingeben', 'Enter a footing width above 0 up to 10 m');
@@ -308,7 +315,7 @@ function validatePit(t, need) {
   if (r.mode === 'alpha') need(Number.isFinite(r.alpha) && r.alpha >= RAKE_LIMITS.min && r.alpha <= RAKE_LIMITS.max, 'trench.rake.alpha', `Neigung der Steifen ${RAKE_LIMITS.min}° bis ${RAKE_LIMITS.max}° eingeben`, `Enter an inclination of the rakers from ${RAKE_LIMITS.min}° to ${RAKE_LIMITS.max}°`);
   else need(Number.isFinite(r.dist) && r.dist >= RAKE_LIMITS.cMin && r.dist <= 30, 'trench.rake.dist', `Abstand Wand – Fundament ${RAKE_LIMITS.cMin} bis 30 m eingeben`, `Enter a wall-to-footing distance from ${RAKE_LIMITS.cMin} to 30 m`);
   const zs = t.levels.filter(Number.isFinite);
-  const okGeo = zs.length && Number.isFinite(t.h) && t.h > 0 && ok(a.d, 0, 5) && ok(a.l, 0, 10) && Number.isFinite(a.emb) && a.emb >= 0 && a.emb <= a.d + 1e-9
+  const okGeo = zs.length && Number.isFinite(t.h) && t.h > 0 && t.h <= 30 && ok(a.d, 0, 5) && ok(a.l, 0, 10) && Number.isFinite(a.emb) && a.emb >= 0 && a.emb <= a.d + 1e-9
     && (r.mode === 'alpha' ? Number.isFinite(r.alpha) && r.alpha >= RAKE_LIMITS.min && r.alpha <= RAKE_LIMITS.max : Number.isFinite(r.dist) && r.dist >= RAKE_LIMITS.cMin && r.dist <= 30);
   if (!okGeo) return;
   const hs = a.d - a.emb;
@@ -408,7 +415,8 @@ export function rakerGeometry(t, zs) {
 }
 
 // Widerlager: je Steife ein Fundament, Gleiten und Sohldruck (siehe Kopf). levels mit lv.waler.Rmax und lv.rake
-function abutOf(t, levels, gammaF, geo) {
+// rG: ständiger Anteil der Last (Boden e₁/e_ah, die Auflast ist veränderlich) – für die Ausmitte unter ständigen Lasten
+function abutOf(t, levels, gammaF, geo, rG = 1) {
   const a = t.abut;
   const tanA = Math.tan(geo.alpha * RAD);
   const G = a.gc * a.l * a.b * a.d;
@@ -448,21 +456,34 @@ function abutOf(t, levels, gammaF, geo) {
       sMin = 0;
     }
     const bear = { Nk, Nd, M, e, A, lc, sMax, sMin, sigR: a.sigR, eta: sMax / a.sigR, gap: ea > a.l / 6 + 1e-12, third: ea > a.l / 3 + 1e-12, back: e >= 0 };
-    return { name: lv.name, z: lv.z, c: lv.rake.c, H, V, slide, bear };
+    // RB2: Ausmitte nach DIN EN 1997-1 mit NA (DIN 1054:2010, A 6.6.5), charakteristisch: unter ständigen Lasten keine
+    // klaffende Fuge (|e_G| ≤ l_F/6), unter allen Lasten die Sohle bis zum Schwerpunkt überdrückt (|e| ≤ l_F/3); EN 1997-1,
+    // 6.5.4: bei e > l_F/3 besondere Vorkehrungen. Erdwiderstand vor dem Fundament nicht angesetzt (sichere Seite)
+    const HG = H * rG;
+    const VG = HG * tanA;
+    const NG = G + VG;
+    const MG = HG * yF - VG * xF;
+    const eG = NG > 0 ? MG / NG : 0;
+    const ecc = { rG, HG, VG, NG, MG, eG, e, lim1: a.l / 6, lim2: a.l / 3, eta1: Math.abs(eG) / (a.l / 6), eta2: Math.abs(e) / (a.l / 3) };
+    ecc.eta = Math.max(ecc.eta1, ecc.eta2);
+    return { name: lv.name, z: lv.z, c: lv.rake.c, H, V, slide, bear, ecc };
   });
   const worst = (key) => blocks.reduce((m, x) => (x[key].eta > m[key].eta + 1e-12 ? x : m), blocks[0]);
   const govSlide = worst('slide');
   const govBear = worst('bear');
-  return { blocks, G, delta, tanD, Kp, Ep, xF, yF, hs: geo.hs, govSlide, govBear, slide: govSlide.slide, bear: govBear.bear };
+  const govEcc = worst('ecc');
+  return { blocks, G, delta, tanD, Kp, Ep, xF, yF, hs: geo.hs, govSlide, govBear, govEcc, slide: govSlide.slide, bear: govBear.bear, ecc: govEcc.ecc };
 }
 
 function validateHeave(t, need) {
   const hv = t.heave;
   if (!hv.on) return;
-  need(Number.isFinite(hv.c) && hv.c > 0, 'trench.heave.c', 'Scherfestigkeit c > 0 eingeben', 'Enter a shear strength c > 0');
+  // RB3: Obergrenze 1000 kN/m² (ISO 14688-2: „äusserst fest“ ab 300 kN/m²; darüber ist es kein bindiger Boden mehr)
+  need(Number.isFinite(hv.c) && hv.c > 0 && hv.c <= 1000, 'trench.heave.c', 'Scherfestigkeit c über 0 bis 1000 kN/m² eingeben', 'Enter a shear strength c above 0 up to 1000 kN/m²');
   need(Number.isFinite(hv.q) && hv.q >= 0, 'trench.heave.q', 'Last auf der Sohle ≥ 0 eingeben', 'Enter a load on the base ≥ 0');
   need(Number.isFinite(hv.Freq) && hv.Freq >= 1, 'trench.heave.Freq', 'Geforderte Sicherheit ≥ 1 eingeben (darunter nicht plausibel)', 'Enter a required safety factor ≥ 1 (below is not plausible)');
-  if (hv.ncMode === 'input') need(Number.isFinite(hv.nc) && hv.nc > 0, 'trench.heave.nc', 'Tragfähigkeitsbeiwert N_c > 0 eingeben', 'Enter a bearing capacity factor N_c > 0');
+  // RB3: N_c nach Skempton höchstens 7.5, nach Prandtl 5.14 – über 10 ist ein Tippfehler
+  if (hv.ncMode === 'input') need(Number.isFinite(hv.nc) && hv.nc > 0 && hv.nc <= 10, 'trench.heave.nc', 'Tragfähigkeitsbeiwert N_c über 0 bis 10 eingeben', 'Enter a bearing capacity factor N_c above 0 up to 10');
 }
 
 // Verbaubox: Einbautiefe nach Unterlage, Platten bis zum Gelände, Strebe für die lichte Breite
@@ -471,7 +492,7 @@ function validateBox(t, need) {
   const base = boxBase(sys, t.box.H);
   const name = sys.name[0];
   const nameEn = sys.name[1];
-  const fx = (v) => Number(v).toFixed(2);
+  const fx = (v) => Number(v).toFixed(2).replace(/^-/, '−');
   if (!(Number.isFinite(t.h) && t.h > 0)) return;
   need(t.h <= sys.maxDepth + 1e-9, 'trench.h', `${name}: Einbautiefe nach Unterlage höchstens ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m): tieferes System wählen oder weniger tief ausheben`, `${nameEn}: maximum installation depth per the documentation ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m): choose a deeper system or excavate less deep`);
   const maxStack = Math.max(...sys.base.map((x) => x.H)) + (sys.top.length ? Math.max(...sys.top) : 0);
@@ -494,7 +515,8 @@ export function lehmann({ gamma, h, p, Kah }) {
 // N_c nach Skempton für einen langen Graben (Streifen): 5 · (1 + 0.2 · t/b), höchstens 7.5 (t/b ≥ 2.5)
 export const skemptonNc = (t, b) => Math.min(7.5, 5 * (1 + 0.2 * (t / b)));
 
-const levelName = (i) => String.fromCharCode(65 + i); // A, B, C … von oben
+// A, B, C, D, E, G … von oben: F bleibt dem Fuss (R_F, M_F) – sonst hiess ab sechs Lagen eine Lage wie der Fuss
+export const levelName = (i) => String.fromCharCode(65 + i + (i >= 5 ? 1 : 0));
 
 // Bemessung auf Biegung: { M, Md, Wreq (mm³), W (mm³), eta }
 function bending(M, gammaF, gammaM, fy, W) {
@@ -797,7 +819,7 @@ export function computeTrench(t) {
   if (pit) {
     out.pit = true;
     out.rake = geo;
-    out.abut = abutOf(t, levels, t.gammaF, geo);
+    out.abut = abutOf(t, levels, t.gammaF, geo, eah > 0 ? e1 / eah : 1);
     for (const b of out.abut.blocks) if (b.bear.third) warnings.push({ kind: 'abutGap', name: b.name, e: b.bear.e });
   }
   return out;
@@ -839,7 +861,7 @@ function computeBox(t) {
   return { ok: true, box, Kah, e1, e2, eah, Eah: eah * t.h, soldier: false, heave: heaveOf(t, box.gb), warnings };
 }
 
-// Lagen hinzufügen und entfernen (Knöpfe in der Eingabe); true, wenn die Aktion zur Grabenspriessung gehört
+// Lagen hinzufügen und entfernen (Knöpfe in der Eingabe); true, wenn die Aktion zum Grabenverbau gehört
 export function trenchAction(model, action, index) {
   const t = model.trench;
   if (action === 'add-level') {

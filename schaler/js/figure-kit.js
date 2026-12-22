@@ -19,11 +19,17 @@ export { DIM_STYLE };
 // geschätzte Breite eines Texts (für Schilder); Indizes „F_A“ zählen ohne den Unterstrich
 export const textWidth = (s, size) => String(s).replace(/_/g, '').length * size * 0.56;
 
+// Masslinien und Hilfslinien in den Stärken des Stils (lw.dim, lw.ext) statt 1 px aus shared/dimension.js: Auf einem
+// Bauplan sind sie die feinsten Linien neben der Schraffur (Linienhierarchie, Wunsch des Nutzers 22.12.2026)
+export const thinDims = (svg, lw) => svg
+  .replace(/(<line class="dim-line(?:-color)?"[^>]*? stroke-width=")1(")/g, `$1${lw.dim}$2`)
+  .replace(/(<line class="dim-ext"[^>]*? stroke-width=")1(")/g, `$1${lw.ext}$2`);
+
 export function drawKit(id) {
   const S = sketchKit(id);
   const { pal, lw } = S;
   // Linienstärken: mid liegt zwischen Schnitt und Ansicht (geschnittene schlanke Teile wie Träger und Schalhaut)
-  const w = { cut: lw.cut, mid: r1((lw.cut + lw.edge) / 2), edge: lw.edge, thin: lw.thin, hatch: lw.hatch };
+  const w = { cut: lw.cut, mid: r1((lw.cut + lw.edge) / 2), edge: lw.edge, ground: lw.ground, thin: lw.thin, hatch: lw.hatch };
   // Stützbock in Ansicht: helle Füllung in der Farbe des Bocks (Papierstile: Papier)
   const braceFill = S.paper ? pal.paper : '#e9ddfd';
 
@@ -31,7 +37,8 @@ export function drawKit(id) {
   // Indizes als „F_A“ tiefgestellt; ital: Formelzeichen kursiv (Buchstabe vor dem Index bzw. vor „ =“)
   const it = (ch) => (S.italic ? `<tspan font-style="italic">${ch}</tspan>` : ch);
   function fmt(s, ital = true) {
-    let t = escapeHtml(String(s));
+    // Minuszeichen statt Bindestrich vor einer Zahl (TB11)
+    let t = escapeHtml(String(s)).replace(/(^|[\s=(])-(?=\.?\d)/g, '$1−');
     if (ital && S.italic) t = t.replace(/(^|[\s·(])([A-Za-zσγℓ])(?= =)/g, (m, lead, ch) => lead + it(ch));
     return t.replace(/([A-Za-zσγℓ])_([A-Za-z0-9]+)/g, (m, ch, sub) => `${ital ? it(ch) : ch}<tspan dy="3" font-size="0.75em">${sub}</tspan><tspan dy="-3">​</tspan>`);
   }
@@ -58,6 +65,14 @@ export function drawKit(id) {
   // Rechteck zwischen zwei x (Reihenfolge egal)
   const box = (xa, xb, y, h, opts) => rect(Math.min(xa, xb), y, Math.abs(xb - xa), h, opts);
   const circle = (cx, cy, r, { fill = pal.paper, stroke = pal.ink, width = w.edge, cls = '' } = {}) => `<circle${cls ? ` class="${cls}"` : ''} cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(r)}" fill="${fill}" stroke="${stroke}"${stroke !== 'none' ? ` stroke-width="${width}"` : ''}/>`;
+  // Schraube bzw. Bolzen von vorn (Blick auf den Kopf): Sechskant mit Schlüsselweite 2 r in der Farbe des Bauteils,
+  // ab r = 1.6 mit hellem Punkt für das Schaftende. Ein Element (bzw. zwei), die Klasse bleibt am Sechskant.
+  const bolt = (cx, cy, r, color = pal.steelLine, cls = 'sk-bolt') => {
+    const R = r * 1.16;
+    const pts = [0, 1, 2, 3, 4, 5].map((i) => `${r1(cx + R * Math.sin((i * Math.PI) / 3))},${r1(cy - R * Math.cos((i * Math.PI) / 3))}`).join(' ');
+    return `<polygon class="${cls}" points="${pts}" fill="${color}" stroke="${color}" stroke-width="0.4" stroke-linejoin="round"/>`
+      + (r >= 1.6 ? `<path class="sk-thread sk-bolt-eye" d="M${r1(cx)},${r1(cy)}h0" fill="none" stroke="${pal.paper}" stroke-width="${r1(r * 0.7)}" stroke-linecap="round"/>` : '');
+  };
   // verdeckte Kante (gestrichelt) und Achse (strichpunktiert), beide fein
   const hidden = (x1, y1, x2, y2, color = pal.muted, cls = 'sk-hidden') => line(x1, y1, x2, y2, color, w.thin + 0.15, { dash: lw.hidden, cls });
   const axis = (x1, y1, x2, y2, color = pal.muted, cls = 'sk-axis') => line(x1, y1, x2, y2, color, w.thin, { dash: lw.axis, cls });
@@ -174,12 +189,12 @@ export function drawKit(id) {
     return path(`M${r1(x)},${r1(y1)} V${r1(ym - 6)} L${r1(x + 4)},${r1(ym - 3)} L${r1(x - 4)},${r1(ym + 3)} L${r1(x)},${r1(ym + 6)} V${r1(y2)}`, { stroke: pal.muted, width: w.thin + 0.4, cls: 'sk-break', join: 'miter' });
   };
   // Gelände: Linie mit Erdkamm darunter (down) bzw. darüber
-  const ground = (x0, x1, y, down = true) => line(x0, y, x1, y, pal.ground, w.edge + 0.25, { cls: 'sk-ground' }) + S.comb(x0, x1, y, { down });
+  const ground = (x0, x1, y, down = true) => line(x0, y, x1, y, pal.ground, w.ground, { cls: 'sk-ground' }) + S.comb(x0, x1, y, { down });
   // senkrechte Erdlinie bei x (Erdreich links davon)
   function groundV(x, y1, y2) {
     let d = '';
     for (let y = y1 + 4; y <= y2 - 4; y += 9) d += `M${r1(x - 1)},${r1(y)} l-5.5,5.5`;
-    return line(x, y1, x, y2, pal.ground, w.edge + 0.25, { cls: 'sk-ground' }) + path(d, { stroke: pal.ground, width: lw.hatch + 0.3, cls: 'sk-comb' });
+    return line(x, y1, x, y2, pal.ground, w.ground, { cls: 'sk-ground' }) + path(d, { stroke: pal.ground, width: lw.hatch + 0.3, cls: 'sk-comb' });
   }
   // Spiegel: Dreieck auf der Linie
   const levelMark = (x, y, color = pal.muted) => path(`M${r1(x - 6)},${r1(y - 9)} L${r1(x + 6)},${r1(y - 9)} L${r1(x)},${r1(y - 1)} Z`, { stroke: color, width: w.thin + 0.5, cls: 'sk-surface', fill: pal.paper });
@@ -200,7 +215,7 @@ export function drawKit(id) {
   const open = (cls, W, H, aria) => `<svg class="diagram sk sk-fw sk-st-${S.style} ${cls}${S.svgClass ? ` ${S.svgClass}` : ''}" viewBox="0 0 ${r1(W)} ${r1(H)}" style="--sk-w:${r1(W)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
   // Papierstile: Masse in der Tinte des Stils, eigene Klassen (bleiben im dunklen Farbschema dunkel auf Papier)
   function close(body) {
-    let s = `${body}${S.defs()}</svg>`;
+    let s = thinDims(`${body}${S.defs()}</svg>`, lw);
     if (S.paper) {
       s = s.replace(/class="dim-(line|ext|tick|text)"/g, 'class="skd-$1"');
       if (S.style === 'sepia') s = s.split(`stroke="${DIM_STYLE.line}"`).join('stroke="#7a6650"').split(`stroke="${DIM_STYLE.ext}"`).join('stroke="#a8977c"').split(`stroke="${DIM_STYLE.term}"`).join(`stroke="${pal.ink}"`).split(`fill="${DIM_STYLE.text}"`).join(`fill="${pal.ink}"`);
@@ -209,7 +224,7 @@ export function drawKit(id) {
     return s;
   }
 
-  return { S, pal, lw, w, braceFill, fmt, txt, plate, label, vLabel, title, line, path, rect, box, circle, hidden, axis, arrow, dimText, vDim, hText, hDim, hChain, brk, ground, groundV, levelMark, pats, patRect, open, close };
+  return { S, pal, lw, w, braceFill, fmt, txt, plate, label, vLabel, title, line, path, rect, box, circle, bolt, hidden, axis, arrow, dimText, vDim, hText, hDim, hChain, brk, ground, groundV, levelMark, pats, patRect, open, close };
 }
 
 // Achse längs der Wand (Ansicht, Grundriss): Massstab höchstens maxSc. Reicht der Platz für minSc nicht und stehen

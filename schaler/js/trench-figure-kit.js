@@ -1,4 +1,4 @@
-// Schaler – Werkzeug der Skizzen zur Grabenspriessung (trench-figure.js, trench-figure-front.js):
+// Schaler – Werkzeug der Skizzen zum Grabenverbau (trench-figure.js, trench-figure-front.js):
 // Zeichenstil aus sketch-style.js (Farben, Linienstärken, Schraffuren, Papier), dazu
 //   Text mit Schild in Papierfarbe, Pfeile, Massketten, Bruchlinien
 //   Bauteile mit Klassen sk-* (dunkles Farbschema der Stile „Einfach“ und „Schraffur“, css/schaler.css)
@@ -11,6 +11,7 @@ import { fixed, escapeHtml } from '../shared/format.js';
 import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
 import { profileGeometry } from '../shared/steel-sections.js';
 import { sketchKit } from './sketch-style.js';
+import { thinDims } from './figure-kit.js';
 import { wallValues } from './trench.js';
 import { channelStrut, channelTubeD, slabProp, PROP_TUBE_D, timberStrut } from './trench-struts.js';
 import { L } from './i18n.js';
@@ -91,7 +92,8 @@ export function trenchKit(id) {
   // ---------- Text ----------
   const ital = (a) => (S.italic ? `<tspan font-style="italic">${a}</tspan>` : a);
   // Index nach „_“ tiefgestellt, Formelzeichen kursiv (auch ein einzelnes Zeichen vor „ = “)
-  const rich = (s) => escapeHtml(s)
+  // Minuszeichen statt Bindestrich vor einer Zahl (TB11: „R_A = −150.27 kN/m“)
+  const rich = (s) => escapeHtml(s).replace(/(^|[\s=(])-(?=\.?\d)/g, '$1−')
     .replace(/([A-Za-zσγ])_([A-Za-z0-9]+)/g, (m, a, b) => `${ital(a)}<tspan dy="3" font-size="0.75em">${b}</tspan><tspan dy="-3">​</tspan>`)
     .replace(/(^|[ (])([A-Za-zαℓ])(?= = )/g, (m, a, b) => `${a}${ital(b)}`);
   const txt = (x, y, s, { anchor = 'start', size = 11, color = pal.ink, cls = 'sk-text', weight = '' } = {}) => `<text class="${cls}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}>${rich(s)}</text>`;
@@ -152,7 +154,7 @@ export function trenchKit(id) {
     for (let x = x0 + 5; x <= x1 - 2; x += 9) d += `M${r1(x)},${r1(y + 1)} l-5.5,5.5`;
     return d ? `<path class="sk-comb" d="${d}" fill="none" stroke="${pal.ground}" stroke-width="${r1(lw.hatch + 0.3)}" stroke-opacity="0.8"/>` : '';
   };
-  const ground = (x0, x1, y, withComb = true) => `<line class="sk-ground" x1="${r1(x0)}" y1="${r1(y)}" x2="${r1(x1)}" y2="${r1(y)}" stroke="${pal.ground}" stroke-width="${lw.edge + 0.2}"/>${withComb ? comb(x0, x1, y) : ''}`;
+  const ground = (x0, x1, y, withComb = true) => `<line class="sk-ground" x1="${r1(x0)}" y1="${r1(y)}" x2="${r1(x1)}" y2="${r1(y)}" stroke="${pal.ground}" stroke-width="${lw.ground}"/>${withComb ? comb(x0, x1, y) : ''}`;
 
   // ---------- Flächen ----------
   const geom = (shape) => (shape.d !== undefined ? ['path', `d="${shape.d}"`]
@@ -177,6 +179,60 @@ export function trenchKit(id) {
       + (h ? `<${tag} ${a} fill="${h}"/>` : '')
       + (sw ? `<${tag} class="${m.edge}" ${a} fill="none" stroke="${m.stroke}" stroke-width="${r1(sw)}" stroke-linejoin="round"/>` : '');
   }
+  // Sechskantmutter von der Seite auf der Spindel (Achse waagrecht bei cy): Ecken gefast, die drei sichtbaren Flächen
+  // durch zwei feine Linien getrennt; x0..x0 + len, Höhe h
+  // handle: Knebel quer durch die Mutter (Stellmutter der Spindel, von Hand bzw. mit dem Hammer gedreht), Enden rund
+  function nutSide(x0, cy, len, h, { handle = false } = {}) {
+    const c = Math.min(1.2, len * 0.2, h * 0.15);
+    const x1 = x0 + len;
+    const d = `M${r1(x0 + c)},${r1(cy - h / 2)} H${r1(x1 - c)} L${r1(x1)},${r1(cy - h / 2 + c)} V${r1(cy + h / 2 - c)} L${r1(x1 - c)},${r1(cy + h / 2)} H${r1(x0 + c)} L${r1(x0)},${r1(cy + h / 2 - c)} V${r1(cy - h / 2 + c)} Z`;
+    const xm = (x0 + x1) / 2;
+    const e = h * 0.5 + clamp(h * 0.24, 2.2, 4.5);
+    return (handle ? `<path class="sk-brace-out sk-nut-handle" d="M${r1(xm)},${r1(cy - e)} V${r1(cy + e)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(clamp(len * 0.34, 1.5, 2.4))}" stroke-linecap="round"/>` : '')
+      + part('steelView', { d }, { width: lw.edge })
+      + `<path class="sk-brace-out" d="M${r1(x0 + 0.6)},${r1(cy - h / 4)} H${r1(x1 - 0.6)} M${r1(x0 + 0.6)},${r1(cy + h / 4)} H${r1(x1 - 0.6)}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.hatch}"/>`;
+  }
+  // Spindel von der Seite (Achse waagrecht bei cy) von x0 bis x1, Aussendurchmesser d: Trapezgewinde – der Umriss
+  // zeigt die Gänge als flache Zähne (oben und unten um eine halbe Steigung versetzt), dazwischen die Flanken als
+  // feine schräge Striche. dir −1: Linksgewinde. Eigene Zeichnung, Steigung nur angedeutet.
+  function spindle(x0, x1, cy, d, { dir = 1 } = {}) {
+    const len = x1 - x0;
+    if (len < 3 || d < 2) return '';
+    const n = Math.max(2, Math.round(len / clamp(d * 0.4, 2.3, 3.6)));
+    const p = len / n;
+    const ro = d / 2;
+    const rc = ro - clamp(d * 0.11, 0.55, 1.3);
+    const sh = dir > 0 ? 0 : p / 2;
+    const edge = (yc, yo, off) => {
+      const pts = [];
+      for (let i = -1; i <= n; i++) {
+        const x = x0 + i * p + off;
+        for (const [u, y] of [[0.1, yc], [0.3, yo], [0.7, yo], [0.9, yc]]) pts.push([clamp(x + u * p, x0, x1), y]);
+      }
+      return pts;
+    };
+    const top = edge(cy - rc, cy - ro, sh);
+    const bot = edge(cy + rc, cy + ro, p / 2 - sh).reverse();
+    const P = (q) => q.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' L');
+    let fl = '';
+    for (let i = -1; i <= n; i++) {
+      const xt = x0 + i * p + sh + 0.5 * p;
+      const xb = xt + dir * p / 2;
+      if (Math.min(xt, xb) > x0 + 0.4 && Math.max(xt, xb) < x1 - 0.4) fl += `M${r1(xt)},${r1(cy - ro)} L${r1(xb)},${r1(cy + ro)}`;
+    }
+    return part('steelView', { d: `M${r1(x0)},${r1(cy - rc)} L${P(top)} L${r1(x1)},${r1(cy - rc)} V${r1(cy + rc)} L${P(bot)} L${r1(x0)},${r1(cy + rc)} Z` }, { width: lw.thin + 0.2 })
+      + (fl ? `<path class="sk-brace-out sk-thread-line" d="${fl}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.hatch}"/>` : '');
+  }
+  // Kopfplatte eines Spriesses von der Seite an der Stelle x (Dicke pw, Höhe h um cy), geschnitten gezeichnet (dunkel),
+  // Ecken leicht gerundet; neck > 0: Aufnahme (kurzer Bund) zwischen Platte und Spindel bzw. Rohr, Richtung dir
+  function headPlate(x, cy, pw, h, { neck = 0, dir = 1, dn = 0 } = {}) {
+    let g = '';
+    if (neck > 0 && dn > 0) g += part('steelView', { x: dir > 0 ? x + pw : x - neck, y: cy - dn / 2, w: neck, h: dn }, { width: lw.thin + 0.2 });
+    return g + `<rect class="sk-steel" x="${r1(x)}" y="${r1(cy - h / 2)}" width="${r1(pw)}" height="${r1(h)}" rx="0.8" fill="${S.base('steel')}" stroke-width="0"/>`
+      + `<rect class="sk-brace-out" x="${r1(x)}" y="${r1(cy - h / 2)}" width="${r1(pw)}" height="${r1(h)}" rx="0.8" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.thin + 0.3)}" stroke-linejoin="round"/>`;
+  }
+  // Rohr in Ansicht: feine Lichtkante im oberen Drittel (rund statt flach), in der Farbe des Umrisses
+  const tubeShine = (x0, x1, cy, d, color = pal.brace, cls = 'sk-brace-in') => (d >= 7 && x1 - x0 > 10 ? `<path class="${cls} sk-tube-shine" d="M${r1(x0 + 3)},${r1(cy - d * 0.24)} H${r1(x1 - 3)}" fill="none" stroke="${color}" stroke-width="${lw.hatch}" stroke-opacity="0.55" stroke-linecap="round"/>` : '');
   // Bodensignatur (eigene Muster für kiesigen Sand und Schluff, sonst die des Stils)
   const dot = (x, y, r = 0.85) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r}" fill="${sig}" fill-opacity="${sigOp}"/>`;
   const ring = (x, y, r) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r}" fill="none" stroke="${sig}" stroke-width="${r1(lw.hatch + 0.25)}" stroke-opacity="${sigOp}"/>`;
@@ -359,9 +415,9 @@ export function trenchKit(id) {
   // Wert des Attributs um ([fill="#ffffff"] usw.) und hellt die Masse auf (line.dim-line, text.dim-text …). Gross
   // geschriebene Farbwerte und eigene Klassennamen der Masse (pdim-*) treffen diese Regeln nicht.
   const svg = (cls, W, H, aria, body) => {
-    const out = `${open(cls, W, H, aria)}${body}${defs()}</svg>`;
+    const out = thinDims(`${open(cls, W, H, aria)}${body}${defs()}</svg>`, lw);
     return S.paper ? out.replace(/="(#[0-9a-f]{6})"/g, (m, c) => `="${c.toUpperCase()}"`).replace(/class="dim-(line|tick|ext|text)"/g, 'class="pdim-$1"') : out;
   };
 
-  return { S, pal, lw, T, txt, label, labelFree, plate, boxOf, line, arrow, wavy, breakV, comb, ground, part, soil, force, dimText, vChain, hChain, planStrip, svg };
+  return { S, pal, lw, T, txt, label, labelFree, plate, boxOf, line, arrow, wavy, breakV, comb, ground, part, nutSide, spindle, headPlate, tubeShine, soil, force, dimText, vChain, hChain, planStrip, svg };
 }

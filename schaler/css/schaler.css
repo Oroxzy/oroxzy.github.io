@@ -231,6 +231,11 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
 
 /* Skizzen: Schnitt und Ansicht untereinander, je mit Unterschrift */
 .sch-fig { margin: 0; }
+/* Reicht die Spalte nicht für die Mindestbreite einer Skizze (min-width der .sch-fig-cell, Schrift lesbar), schiebt
+   man die Skizze seitlich in ihrer Karte – die Seite selbst läuft nie über (Runde 2: 1024 px, Stützbock 1064 px breit) */
+@media screen {
+  .sch-fig { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+}
 .sch-fig + .sch-fig { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .sch-fig figcaption { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin-bottom: 4px; }
 .figure-box svg.sk-front { max-height: 460px; }
@@ -243,12 +248,16 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
 @container app (max-width: 640px) {
   .sch-fig { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; }
-  /* Jede Skizze mindestens im Massstab 0.9 ihrer viewBox (--sk-w setzt der Zeichner am <svg>): Schrift 10 wird so
-     nie kleiner als 9 px, auch bei breiten Bildern (Ansicht, Querschnitte, Stützbock, Auftrieb) */
-  .sch-fig svg.sk { min-width: calc(var(--sk-w, 620) * 0.9px); }
+  /* Jede Skizze mindestens im Massstab 1.1 ihrer viewBox (--sk-w setzt der Zeichner am <svg>): Die kleinste Schrift
+     der Skizzen ist 10, sie wird so nie kleiner als 11 px (Optikrunde 22.12.; vorher 0.9, d. h. 9 px), auch bei
+     breiten Bildern (Ansicht, Querschnitte, Stützbock, Auftrieb). Dafür schiebt man etwas weiter zur Seite. */
+  .sch-fig svg.sk { min-width: calc(var(--sk-w, 620) * 1.1px); }
+  /* … und ohne Höchsthöhe (560 bzw. 460 px): sonst wurde nur der Kasten breiter, die hohe Skizze blieb mit Rand links und
+     rechts im alten Massstab (Graben-Ansicht 8.6 px; Änderungsprüfung 22.12., F-1) */
+  .figure-box svg.sk, .figure-box svg.sk-front { max-height: none; }
   /* Auftrieb: die Skizze steht ohne .sch-fig direkt in der .figure-box */
   .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
-  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 0.9px); }
+  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 1.1px); }
 }
 @media print {
   .sch-fig { break-inside: avoid; overflow: visible; }
@@ -258,6 +267,10 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
      einem Bild, und die Unterschrift bleibt bei ihrem Bild */
   .sch-fig-cell, .figure-box svg.sk { break-inside: avoid; }
   .sch-fig figcaption { break-after: avoid; }
+  /* … dafür darf die Figur mit zwei Bildern als Ganzes umbrechen: sonst wich sie samt Schnitt auf Seite 2 aus, und auf
+     Seite 1 stand nur „Skizze“ (Graben und Baugrube, Prüfrunde 22.12.; #figure: shared/app.css break-inside: avoid) */
+  #figure:has(.sch-fig-cell + .sch-fig-cell), .sch-fig:has(.sch-fig-cell + .sch-fig-cell) { break-inside: auto; }
+  .sch-fig-row { display: block; }
 }
 
 /* Skizzen im dunklen Thema (hell stehen die Farben als Attribut) */
@@ -265,6 +278,13 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-paper { fill: #171d26; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie circle { fill: #171d26; stroke: #f87171; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie path, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie-rod { stroke: #f87171; }
+  /* Ankerplatte, Flügel und Gewinde (figure-parts.js: wingNutFront, wingNutSide) */
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie .sk-tie-plate { fill: #64748b; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie .sk-tie-ring { fill: none; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie .sk-tie-hex { fill: #171d26; stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie-wing { fill: #f87171; stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-steel-wing { fill: #cbd5e1; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-thread { stroke: #171d26; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-anchor { fill: #f87171; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-post { fill: #a78bfa; stroke: #c4b5fd; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-level, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-break, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-ground, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-surface { stroke: #94a3b8; }
@@ -331,6 +351,15 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
 .sch-part-more { grid-column: 2 / -1; font-size: var(--fs-s); }
 .sch-part-more summary { cursor: pointer; color: var(--accent); width: max-content; }
 .sch-part-more[open] summary { margin-bottom: 6px; }
+/* Handy und Tablet: Haken und „Weitere Werte“ mindestens 44 px hoch wie Knöpfe und Felder (shared/app.css --ctl-h-touch);
+   vorher 26 bzw. 18 px (Messlauf Prüfrunde 22.12., schon live) */
+@container app (max-width: 980px) {
+  .sch-check { min-height: var(--ctl-h-touch); }
+  .sch-part-more summary { display: flex; align-items: center; gap: 6px; min-height: var(--ctl-h-touch); }
+  .sch-part-more summary::before { content: "▸"; }
+  .sch-part-more[open] summary::before { content: "▾"; }
+  .sch-part-more[open] summary { margin-bottom: 0; }
+}
 @media screen {
   html[data-theme="dark"] .sch-pill.good { background: #12301e; color: #86efac; }
   html[data-theme="dark"] .sch-pill.bad { background: #3a1d1d; color: #fca5a5; }
@@ -352,8 +381,11 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   .sch-part-more summary { display: none; }
 }
 /* Schalungsart (Träger- oder Rahmenschalung) rechts im Kopf der Schalungsteile */
-.sch-parts-form { margin-left: auto; }
+.sch-parts-form { margin-left: auto; max-width: 100%; min-width: 0; }
 .sch-parts-form .sch-pf select { min-width: 160px; }
+/* Handy mit Schrift 150 %: „Schalungsart“ und Auswahl passten nicht mehr nebeneinander, die Seite lief 20–75 px seitlich
+   über (Messlauf Prüfrunde 22.12., schon live) – dann bricht die Auswahl unter die Beschriftung um */
+.sch-parts-form .sch-pf { flex-wrap: wrap; }
 .sch-fields .sch-note { margin: 4px 0 0; }
 @media print { .sch-parts-form select { appearance: none; -webkit-appearance: none; border: none; background: none; padding: 0; font-weight: 600; } }
 

@@ -86,12 +86,15 @@ const BASE = {
 // als Hintergrund der ganzen Skizze, font, italic: Formelzeichen kursiv, lw: Linienstärken, sig: Farbe der
 // Signaturen (Boden, Holz), sigOp: deren Deckkraft, tint: Tönung unter Schraffuren der Kraftflächen,
 // steelSolid: Stahl im Schnitt geschwärzt, hatched: Materialschraffuren
-const LW = { cut: 1.9, edge: 1.15, thin: 0.6, hatch: 0.55, dim: 0.6, hidden: '5 3', axis: '12 3 2 3' };
+// Linienhierarchie wie auf einem Bauplan (Wunsch des Nutzers, 22.12.2026, Vorbild Grundbauer): geschnittene Bauteile
+// und Umrisse kräftig (cut), Gelände (ground) und sichtbare Kanten (edge) mittel, Masslinien (dim), Hilfslinien (ext),
+// feine Kanten (thin) und Schraffuren (hatch) dünn. In px der gezeichneten Skizze.
+const LW = { cut: 2.4, ground: 1.7, edge: 1.2, thin: 0.6, dim: 0.75, ext: 0.5, hatch: 0.5, hidden: '5 3', axis: '12 3 2 3' };
 const DEFS = {
   simple: {
     label: ['Einfach', 'Simple'], hint: ['Farbflächen', 'colour fills'],
     hatched: false, paper: false, bg: false, font: SANS, italic: false, sig: BASE.soilLine, sigOp: 0.5, tint: 0.18, steelSolid: false,
-    lw: { ...LW, cut: 1.4, edge: 1.0 }, colors: {},
+    lw: { ...LW, cut: 1.9, ground: 1.5, edge: 1.05 }, colors: {},
   },
   hatch: {
     label: ['Schraffur', 'Hatching'], hint: ['farbig, Schraffuren wie im Plan', 'colour, hatching as on drawings'],
@@ -101,19 +104,19 @@ const DEFS = {
   book: {
     label: ['Lehrbuch', 'Textbook'], hint: ['schwarzweiss, Serifenschrift', 'black and white, serif'],
     hatched: true, paper: true, bg: true, font: SERIF, italic: true, sig: '#1f2933', sigOp: 0.72, tint: 0, steelSolid: true,
-    lw: { ...LW, cut: 2.0, edge: 1.1 },
+    lw: { ...LW, cut: 2.5, ground: 1.8, edge: 1.15 },
     colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#f1f1f1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', shotcrete: '#ffffff', ground: '#1f2933', load: '#2f4f86', earth: '#9a3a34', react: '#9a3a34', brace: '#1f2933', up: '#2f6f4a', shear: '#285e63', moment: '#8a4a22', defl: '#5d4b8c', water: '#2f5f8f' },
   },
   sepia: {
     label: ['Sepia', 'Sepia'], hint: ['getöntes Papier, braune Tinte', 'tinted paper, brown ink'],
     hatched: true, paper: true, bg: true, font: SERIF, italic: true, sig: '#3b2a1a', sigOp: 0.72, tint: 0, steelSolid: true,
-    lw: { ...LW, cut: 2.0, edge: 1.1 },
+    lw: { ...LW, cut: 2.5, ground: 1.8, edge: 1.15 },
     colors: { ink: '#3b2a1a', muted: '#7a6650', paper: '#f6eedb', guide: '#cdbf9f', concrete: '#f6eedb', concreteLine: '#3b2a1a', concreteOld: '#ece0c4', wood: '#f6eedb', woodFace: '#f6eedb', woodLine: '#3b2a1a', plywood: '#f6eedb', steel: '#3b2a1a', steelView: '#f6eedb', steelLine: '#3b2a1a', soil: '#f6eedb', soilLine: '#3b2a1a', rock: '#f6eedb', rockLine: '#3b2a1a', shotcrete: '#f6eedb', ground: '#3b2a1a', load: '#3f5f84', earth: '#8f3b2e', react: '#8f3b2e', brace: '#3b2a1a', up: '#4d6b3a', shear: '#2f5d58', moment: '#8a4f24', defl: '#6b4f7a', water: '#3f6f94' },
   },
   accent: {
     label: ['Tusche', 'Ink'], hint: ['Schnitt schwarzweiss, Kräfte farbig', 'section in ink, forces in colour'],
     hatched: true, paper: true, bg: true, font: SANS, italic: true, sig: '#1f2933', sigOp: 0.85, tint: 0.13, steelSolid: true,
-    lw: { ...LW, cut: 2.4, edge: 1.3, thin: 0.7, hatch: 0.7 },
+    lw: { ...LW, cut: 2.9, ground: 2.0, edge: 1.4, thin: 0.7, dim: 0.85, ext: 0.6, hatch: 0.65 },
     colors: { concrete: '#ffffff', concreteLine: '#1f2933', concreteOld: '#eceef1', wood: '#ffffff', woodFace: '#ffffff', woodLine: '#1f2933', plywood: '#ffffff', steel: '#1f2933', steelView: '#ffffff', steelLine: '#1f2933', soil: '#ffffff', soilLine: '#1f2933', rock: '#ffffff', rockLine: '#1f2933', shotcrete: '#ffffff', ground: '#1f2933', brace: '#1f2933' },
   },
 };

@@ -10,48 +10,88 @@ import { profileRecord, rolledNames } from '../shared/steel-sections.js';
 // Texte im Katalog: Zeichenkette oder [deutsch, englisch]
 export const nm = (text) => (Array.isArray(text) ? L(text[0], text[1]) : text);
 
-// Unterlagen: Name, Stand, Adresse. Erscheinen in der Quellenliste der App.
+// Art des Dokuments in der Sprache der App; der Titel bleibt wie im Dokument (TA11/TB6, Prüfrunde 22.12.)
+export const DOC_KIND = {
+  userInfo: ['Anwenderinformation', 'user information'],
+  auv: ['Aufbau- und Verwendungsanleitung', 'instructions for assembly and use'],
+  brochure: ['Broschüre', 'brochure'],
+  datasheet: ['Datenblatt', 'data sheet'],
+  productDatasheet: ['Produktdatenblatt', 'product data sheet'],
+  loadTables: ['Belastungstabellen', 'load tables'],
+  productList: ['Produktverzeichnis', 'product list'],
+  techInfo: ['Technische Information', 'technical information'],
+  handbook: ['Handbuch', 'handbook'],
+  catalogue: ['Katalog', 'catalogue'],
+  dop: ['Leistungserklärung', 'declaration of performance'],
+  excerpt: ['Auszug', 'excerpt'],
+  overview: ['Produktübersicht, Webseite', 'product overview, web page'],
+  approval: ['allgemeine bauaufsichtliche Zulassung', 'general technical approval'],
+};
+
+const escapeDoc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Eine Unterlage in einer Form: „Doka, Abstützbock AL (Anwenderinformation 999816201), Stand 10/2022“, undatiert
+// „PERI, VT 20 Alpha 3S Träger (Datenblatt), ohne Datum, abgerufen 22.12.2026“ – nur eine Klammer. html: Titel kursiv
+// und alles maskiert. Ältere Einträge mit name/stand (Normen, Bücher, Online-Hilfen) bleiben: „Name (Stand)“.
+export function docLabel(d, html = false) {
+  const esc = html ? escapeDoc : (s) => s;
+  if (!d.by) return `${esc(nm(d.name))}${d.stand ? ` (${esc(nm(d.stand))})` : ''}`;
+  // Nummer direkt hinter der Art („Anwenderinformation 999816201“), ein Zusatz mit Wörtern nach einem Komma
+  const id = d.id ? nm(d.id) : '';
+  const kind = [d.kind ? L(...DOC_KIND[d.kind]) : '', id].filter(Boolean).join(/\s/.test(id) ? ', ' : ' ');
+  const extra = [kind, d.via ? L(`über ${d.via}`, `via ${d.via}`) : ''].filter(Boolean).join(', ');
+  const title = html ? `<em>${esc(nm(d.title))}</em>` : nm(d.title);
+  const date = d.stand ? L(`Stand ${nm(d.stand)}`, `edition ${nm(d.stand)}`) : L('ohne Datum', 'undated');
+  const more = d.extra ? `, ${nm(d.extra)}` : '';
+  const got = d.retrieved ? L(`, abgerufen ${d.retrieved}`, `, retrieved ${d.retrieved}`) : '';
+  return `${esc(d.by)}, ${title}${extra ? ` (${esc(extra)})` : ''}, ${esc(date + more + got)}`;
+}
+
+// „S. 40–42“ / „pp. 40–42“, „S. 7“ / „p. 7“, „S. 3, 7“ / „pp. 3, 7“; „STB-87“ bleibt eine Seite
+export const pageRef = (page) => `${L('S.', /\d\s*[–,]\s*\d|\d-\d/.test(String(page)) && !/^[A-Z]+-\d+$/.test(String(page)) ? 'pp.' : 'p.')} ${page}`;
+
+// Unterlagen: Hersteller, Titel, Art, Stand, Adresse. Erscheinen in der Quellenliste der App.
 export const DOCS = {
-  dywidag: { name: ['DYWIDAG FormTies, Schalungsankersysteme (Broschüre)', 'DYWIDAG FormTies, Schalungsankersysteme (brochure)'], stand: '05/2026', url: 'https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure' },
-  dokaTop50: { name: 'Doka Anwenderinformation Trägerschalung Top 50 CH (999813801)', stand: '03/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999813801_2022_03_online.pdf' },
-  dokaTop50w: { name: 'Doka Anwenderinformation Trägerschalung Top 50 (999732001)', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999732001_2026_02_online.pdf' },
-  periVarioList: { name: ['PERI VARIO GT 24, Product Brochure mit Teileliste', 'PERI VARIO GT 24, Product Brochure with parts list'], stand: '11/2017', url: 'https://www.peri.sg/dam/jcr:81897cfd-3d86-4968-8c6a-8ebfc52d4d1e/brochure_vario-gt-24_v2017-11.pdf' },
-  dokaBeams: { name: 'Doka User Information Timber formwork beams (999791002)', stand: '12/2024', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999791002_2024_12_online.pdf' },
-  periVT20: { name: 'PERI VT 20 Alpha 3S Träger, Datenblatt', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://shop.peri.de/media/51/af/9d/1747230308/VT%2020%20Alpha%203S%20Trger%20Datenblatt.pdf' },
-  dokaVariabel: { name: 'Doka Anwenderinformation Abstützbock Variabel (999814001)', stand: '11/2019', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814001_2019_11_online.pdf' },
-  dokaUniversal: { name: 'Doka Information à l’attention de l’utilisateur Ferme d’appui Universal (999814103)', stand: '04/2020', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814103_2020_04_online.pdf' },
-  dokaAL: { name: 'Doka Anwenderinformation Abstützbock AL (999816201)', stand: '10/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816201_2022_10_online.pdf' },
-  periTies: { name: ['PERI Tie Technology DK, SK (Broschüre)', 'PERI Tie Technology DK, SK (brochure)'], stand: '04/2019', url: 'https://www.peri.sg/dam/jcr:87113083-19c6-4dfd-8b90-559bc0d62e7c/brochure_tie-technology-dk-sk_v2019-04.pdf' },
-  periGT24: { name: ['PERI VARIO GT 24 (Broschüre)', 'PERI VARIO GT 24 (brochure)'], stand: '11/2017', url: 'https://peri.sg/dam/jcr:2b7d0dd2-3f87-399c-86fc-3f753d96e051/vario-gt-24.pdf' },
-  periGT24old: { name: ['PERI Poutrelle GT 24 (Broschüre, Zulassung Z-9.1-157)', 'PERI Poutrelle GT 24 (brochure, approval Z-9.1-157)'], stand: ['ohne Datum, um 2005', 'undated, about 2005'], url: 'https://polyvert.iutrs.unistra.fr/wp-content/uploads/GT_24_Formwork_Girder_FRA_fr.pdf' },
-  periSB: { name: ['PERI Stützbock SB (Broschüre)', 'PERI Stützbock SB (brochure)'], stand: '09/2018', url: 'https://www.peri.at/dam/jcr:149b4872-6611-4b12-ad6b-594dbe05cf3d/sb-st%C3%BCtzbock.pdf' },
-  periSBauv: { name: 'PERI SB Brace Frame, Instructions for Assembly and Use – standard configuration', stand: ['Version 2.0, ohne Datum', 'version 2.0, undated'], url: 'https://www.peri.ltd.uk/.rest/downloads/80463' },
-  hbSB: { name: 'Hünnebeck Stützböcke, Aufbau- und Verwendungsanleitung', stand: '02/2019', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/Support_frames/DE_stuetzboecke_aufbauanleitung.pdf' },
-  hbH20: { name: 'Hünnebeck H 20 Grossflächenschalung, Aufbau- und Verwendungsanleitung', stand: '12/2018', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/H_20_wall_formwork/DE_H20_aufbauanleitung.pdf' },
-  ulmaBeams: { name: 'ULMA Beams and Plywood (Katalog 10J092ENM)', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.ulmaconstruction.com/en/ulma/media/products-catalogues/beams-and-plywood-catalogue/cat_beams-and-plywood_en.pdf/@@download/file_file/CAT_BEAMS%20and%20PLYWOOD_EN.pdf' },
-  mevaSTB: { name: 'MEVA Stützbock STB – Belastungstabellen', stand: '11/2019', url: 'https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf' },
-  mevaSTBauv: { name: 'MEVA Stützbock STB, Aufbau- und Verwendungsanleitung', stand: '11/2019', url: 'https://kenobi.meva.net/de-de/wp-content/uploads/sites/8/2022/01/stb-ava.pdf' },
-  efcoFels: { name: 'EFCO/TILCA Felsanker mit Schalungsankergewinde, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/spreizdubel-dywidag-felsanker.html' },
-  efcoIG15: { name: 'EFCO/TILCA IG 15 Betonankerhülse A2, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-dywidag-innengewindehulse-ig-15.html' },
-  efcoED15: { name: 'EFCO/TILCA ED-DW15 Einschlaganker, Produktdatenblatt', stand: '04/2025', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-ed-dw-15-mit-dywidag-innengewindehulse-galvanisch-verzinkt.html' },
-  efcoBA15: { name: 'EFCO BA IG 15 Betonanker A2, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-a2.html' },
-  dokaFramax: { name: 'Doka Anwenderinformation Rahmenschalung Framax Xlife (999764001)', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999764001_2026_02_online.pdf' },
-  dokaFrami: { name: 'Doka Anwenderinformation Rahmenschalung Frami Xlife (999803001)', stand: '08/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999803001_2025_08_online.pdf' },
-  periDomino: { name: 'PERI DOMINO Panel Formwork, Instructions for Assembly and Use (PERI UK)', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.peri.ltd.uk/dam/jcr:4cc2d403-d990-4eab-a47a-c9a70b952243/domino-panel-formwork-instructions-for-assembly-and-use.pdf' },
-  doka3SO: { name: 'Doka-Schalungsplatte 3-SO, Datenblatt (999640001)', stand: '04/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999640001_2025_04_online.pdf' },
-  dokaSheets: { name: 'Doka User Information Formwork sheets (999792002)', stand: '07/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999792002_2025_07_online.pdf' },
-  upmWisa: { name: 'UPM Leistungserklärung WISA Birkensperrholz (UPM007CPR)', stand: '01/2026', url: 'https://www.wisa.com/siteassets/documents/dop/upm007cpr-2026-01-01-de.pdf' },
-  dokaFramaxPlus: { name: 'Doka User Information Framax Xlife plus (999811202)', stand: '05/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999811202_2026_05_online.pdf' },
-  dokaXlight: { name: 'Doka User Information DokaXlight (999816102)', stand: '11/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816102_2025_11_online.pdf' },
-  periMaximo: { name: 'PERI MAXIMO MX 15, Instructions for Assembly and Use (PERI UK)', stand: '04/2018', url: 'https://www.peri.ltd.uk/dam/jcr:7307ab61-cbce-437c-8237-13c528d2ca91/maximo-mx-15.pdf' },
-  periTrio: { name: 'PERI TRIO Panel Formwork, Instructions for Assembly and Use – Standard Configuration (PERI UK)', stand: '01/2017', url: 'https://www.peri.ltd.uk/.rest/downloads/80531' },
-  paschalLogo: { name: 'Paschal LOGO.3 + alu, Technical Information (N953.002.0049)', stand: '06/2021', url: 'https://www.paschal.de/dokumente/english/TechnischeInfos/Technical_information_LOGO.pdf' },
-  paschalLogoHb: { name: 'Paschal Handbuch LOGO.3 Wandschalung', stand: '2020', url: 'https://www.paschal.de/dokumente/deutsch/Handbuch/048-079-LOGO-2020-de.pdf' },
-  noeTop: { name: 'NOE NOEtop, Aufbau- und Verwendungsanleitung', stand: '05/2026', url: 'https://www.noe.eu/wp-content/uploads/2026/08/AuV-NOEtop-DE.pdf' },
-  mevaMammutXT: { name: 'MEVA Mammut XT, Aufbau- und Verwendungsanleitung', stand: '08/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/03/MammutXT-TIM-DE.pdf' },
-  mevaMammutXTList: { name: 'MEVA Mammut XT, Produktverzeichnis', stand: '05/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/01/MammutXT-Productlist-DE.pdf' },
-  hbManto: { name: 'Hünnebeck MANTO, Aufbau- und Verwendungsanleitung', stand: '01/2024', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/MANTO_G3/DE_MANTO_G3_aufbauanleitung.pdf' },
-  efcoBA15GFK: { name: 'EFCO BA IG 15x70 Betonanker GFK, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-x-70.html' },
+  dywidag: { by: 'DYWIDAG', title: 'FormTies, Schalungsankersysteme', kind: 'brochure', stand: '05/2026', url: 'https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure' },
+  dokaTop50: { by: 'Doka', title: 'Trägerschalung Top 50 CH', kind: 'userInfo', id: '999813801', stand: '03/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999813801_2022_03_online.pdf' },
+  dokaTop50w: { by: 'Doka', title: 'Trägerschalung Top 50', kind: 'userInfo', id: '999732001', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999732001_2026_02_online.pdf' },
+  periVarioList: { by: 'PERI', title: 'VARIO GT 24 – Product Brochure', kind: 'brochure', id: ['mit Teileliste', 'with parts list'], stand: '11/2017', url: 'https://www.peri.sg/dam/jcr:81897cfd-3d86-4968-8c6a-8ebfc52d4d1e/brochure_vario-gt-24_v2017-11.pdf' },
+  dokaBeams: { by: 'Doka', title: 'Timber formwork beams', kind: 'userInfo', id: '999791002', stand: '12/2024', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999791002_2024_12_online.pdf' },
+  periVT20: { by: 'PERI', title: 'VT 20 Alpha 3S Träger', kind: 'datasheet', stand: null, retrieved: '22.12.2026', url: 'https://shop.peri.de/media/51/af/9d/1747230308/VT%2020%20Alpha%203S%20Trger%20Datenblatt.pdf' },
+  dokaVariabel: { by: 'Doka', title: 'Abstützbock Variabel', kind: 'userInfo', id: '999814001', stand: '11/2019', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814001_2019_11_online.pdf' },
+  dokaUniversal: { by: 'Doka', title: 'Ferme d’appui Universal', kind: 'userInfo', id: '999814103', stand: '04/2020', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814103_2020_04_online.pdf' },
+  dokaAL: { by: 'Doka', title: 'Abstützbock AL', kind: 'userInfo', id: '999816201', stand: '10/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816201_2022_10_online.pdf' },
+  periTies: { by: 'PERI', title: 'Tie Technology DK, SK', kind: 'brochure', stand: '04/2019', url: 'https://www.peri.sg/dam/jcr:87113083-19c6-4dfd-8b90-559bc0d62e7c/brochure_tie-technology-dk-sk_v2019-04.pdf' },
+  periGT24: { by: 'PERI', title: 'VARIO GT 24', kind: 'brochure', stand: '11/2017', url: 'https://peri.sg/dam/jcr:2b7d0dd2-3f87-399c-86fc-3f753d96e051/vario-gt-24.pdf' },
+  periGT24old: { by: 'PERI', title: 'Poutrelle GT 24', kind: 'brochure', id: ['Zulassung Z-9.1-157', 'approval Z-9.1-157'], stand: null, extra: ['um 2005', 'about 2005'], retrieved: '22.12.2026', url: 'https://polyvert.iutrs.unistra.fr/wp-content/uploads/GT_24_Formwork_Girder_FRA_fr.pdf' },
+  periSB: { by: 'PERI', title: 'Stützbock SB', kind: 'brochure', stand: '09/2018', url: 'https://www.peri.at/dam/jcr:149b4872-6611-4b12-ad6b-594dbe05cf3d/sb-st%C3%BCtzbock.pdf' },
+  periSBauv: { by: 'PERI', title: 'SB Brace Frame – standard configuration', kind: 'auv', id: ['Version 2.0', 'version 2.0'], stand: null, retrieved: '22.12.2026', url: 'https://www.peri.ltd.uk/.rest/downloads/80463' },
+  hbSB: { by: 'Hünnebeck', title: 'Stützböcke', kind: 'auv', stand: '02/2019', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/Support_frames/DE_stuetzboecke_aufbauanleitung.pdf' },
+  hbH20: { by: 'Hünnebeck', title: 'H 20 Grossflächenschalung', kind: 'auv', stand: '12/2018', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/H_20_wall_formwork/DE_H20_aufbauanleitung.pdf' },
+  ulmaBeams: { by: 'ULMA', title: 'Beams and Plywood', kind: 'catalogue', id: '10J092ENM', stand: null, retrieved: '22.12.2026', url: 'https://www.ulmaconstruction.com/en/ulma/media/products-catalogues/beams-and-plywood-catalogue/cat_beams-and-plywood_en.pdf/@@download/file_file/CAT_BEAMS%20and%20PLYWOOD_EN.pdf' },
+  mevaSTB: { by: 'MEVA', title: 'Stützbock STB', kind: 'loadTables', stand: '11/2019', url: 'https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf' },
+  mevaSTBauv: { by: 'MEVA', title: 'Stützbock STB', kind: 'auv', stand: '11/2019', url: 'https://kenobi.meva.net/de-de/wp-content/uploads/sites/8/2022/01/stb-ava.pdf' },
+  efcoFels: { by: 'EFCO/TILCA', title: 'Felsanker mit Schalungsankergewinde', kind: 'productDatasheet', stand: '08/2026', url: 'https://efco.swiss/de/spreizdubel-dywidag-felsanker.html' },
+  efcoIG15: { by: 'EFCO/TILCA', title: 'IG 15 Betonankerhülse A2', kind: 'productDatasheet', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-dywidag-innengewindehulse-ig-15.html' },
+  efcoED15: { by: 'EFCO/TILCA', title: 'ED-DW15 Einschlaganker', kind: 'productDatasheet', stand: '04/2025', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-ed-dw-15-mit-dywidag-innengewindehulse-galvanisch-verzinkt.html' },
+  efcoBA15: { by: 'EFCO', title: 'BA IG 15 Betonanker A2', kind: 'productDatasheet', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-a2.html' },
+  dokaFramax: { by: 'Doka', title: 'Rahmenschalung Framax Xlife', kind: 'userInfo', id: '999764001', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999764001_2026_02_online.pdf' },
+  dokaFrami: { by: 'Doka', title: 'Rahmenschalung Frami Xlife', kind: 'userInfo', id: '999803001', stand: '08/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999803001_2025_08_online.pdf' },
+  periDomino: { by: 'PERI (UK)', title: 'DOMINO Panel Formwork', kind: 'auv', stand: null, retrieved: '22.12.2026', url: 'https://www.peri.ltd.uk/dam/jcr:4cc2d403-d990-4eab-a47a-c9a70b952243/domino-panel-formwork-instructions-for-assembly-and-use.pdf' },
+  doka3SO: { by: 'Doka', title: 'Doka-Schalungsplatte 3-SO', kind: 'datasheet', id: '999640001', stand: '04/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999640001_2025_04_online.pdf' },
+  dokaSheets: { by: 'Doka', title: 'Formwork sheets', kind: 'userInfo', id: '999792002', stand: '07/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999792002_2025_07_online.pdf' },
+  upmWisa: { by: 'UPM', title: 'WISA Birkensperrholz', kind: 'dop', id: 'UPM007CPR', stand: '01/2026', url: 'https://www.wisa.com/siteassets/documents/dop/upm007cpr-2026-01-01-de.pdf' },
+  dokaFramaxPlus: { by: 'Doka', title: 'Framax Xlife plus', kind: 'userInfo', id: '999811202', stand: '05/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999811202_2026_05_online.pdf' },
+  dokaXlight: { by: 'Doka', title: 'DokaXlight', kind: 'userInfo', id: '999816102', stand: '11/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816102_2025_11_online.pdf' },
+  periMaximo: { by: 'PERI (UK)', title: 'MAXIMO MX 15', kind: 'auv', stand: '04/2018', url: 'https://www.peri.ltd.uk/dam/jcr:7307ab61-cbce-437c-8237-13c528d2ca91/maximo-mx-15.pdf' },
+  periTrio: { by: 'PERI (UK)', title: 'TRIO Panel Formwork – Standard Configuration', kind: 'auv', stand: '01/2017', url: 'https://www.peri.ltd.uk/.rest/downloads/80531' },
+  paschalLogo: { by: 'Paschal', title: 'LOGO.3 + alu', kind: 'techInfo', id: 'N953.002.0049', stand: '06/2021', url: 'https://www.paschal.de/dokumente/english/TechnischeInfos/Technical_information_LOGO.pdf' },
+  paschalLogoHb: { by: 'Paschal', title: 'LOGO.3 Wandschalung', kind: 'handbook', stand: '2020', url: 'https://www.paschal.de/dokumente/deutsch/Handbuch/048-079-LOGO-2020-de.pdf' },
+  noeTop: { by: 'NOE', title: 'NOEtop', kind: 'auv', stand: '05/2026', url: 'https://www.noe.eu/wp-content/uploads/2026/08/AuV-NOEtop-DE.pdf' },
+  mevaMammutXT: { by: 'MEVA', title: 'Mammut XT', kind: 'auv', stand: '08/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/03/MammutXT-TIM-DE.pdf' },
+  mevaMammutXTList: { by: 'MEVA', title: 'Mammut XT', kind: 'productList', stand: '05/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/01/MammutXT-Productlist-DE.pdf' },
+  hbManto: { by: 'Hünnebeck', title: 'MANTO', kind: 'auv', stand: '01/2024', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/MANTO_G3/DE_MANTO_G3_aufbauanleitung.pdf' },
+  efcoBA15GFK: { by: 'EFCO', title: 'BA IG 15x70 Betonanker GFK', kind: 'productDatasheet', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-x-70.html' },
 };
 
 // Ankerstäbe: Durchmesser d [mm], Tragkraft F [kN] (zulässige Gebrauchslast, mit der charakteristischen Ankerkraft
@@ -650,6 +690,18 @@ export function frameEmax(frame, H, p) {
   return row ? row.e : Math.min(...frame.emax.map((x) => x.e));
 }
 
+// Grösster Frischbetondruck, den die Belastungstabelle für die Höhe H noch führt (Prüfrunde 22.12., RA3): Der MEVA STB 300
+// trägt 68.75 kN/m² nur bis H 2.75 m, bei H 3.30 m stehen höchstens 40. Zeilen ohne p gelten bis zum pmax des Bocks.
+export function framePmax(frame, H) {
+  if (!frame) return null;
+  if (!frame.emax) return frame.pmax || null;
+  const rows = frame.emax.filter((x) => H <= x.H + 1e-9);
+  if (!rows.length) return frame.pmax || null;
+  if (rows.some((x) => x.p === undefined)) return frame.pmax || null;
+  const p = Math.max(...rows.map((x) => x.p));
+  return frame.pmax ? Math.min(p, frame.pmax) : p;
+}
+
 // Zeile der Belastungstabelle für H und p (null: diese Kombination steht nicht in der Tabelle)
 export function frameRow(frame, H, p) {
   if (!frame || !frame.emax) return null;
@@ -674,5 +726,5 @@ export function refLever(ref) {
 // Quellenliste der Herstellerunterlagen (HTML-Liste)
 export function catalogSourcesHtml() {
   const used = Object.entries(DOCS);
-  return used.map(([, d]) => `<em>${nm(d.name)}</em>, ${L('Stand', 'edition')} ${nm(d.stand)}: <a href="${d.url}" rel="noopener">${new URL(d.url).hostname}</a>`);
+  return used.map(([, d]) => `${docLabel(d, true)}: <a href="${d.url}" rel="noopener">${new URL(d.url).hostname}</a>`);
 }

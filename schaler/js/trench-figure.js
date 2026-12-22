@@ -1,4 +1,4 @@
-// Schaler – Skizzen der Grabenspriessung (SVG). Zeichenstil aus sketch-style.js (Menü „Stil“: Einfach, Schraffur,
+// Schaler – Skizzen des Grabenverbaus (SVG). Zeichenstil aus sketch-style.js (Menü „Stil“: Einfach, Schraffur,
 // Lehrbuch, Sepia, Tusche), Linienstärken wie im Plan (geschnitten breit, Ansicht mittel, Masse fein), Klassen sk-*
 // für das dunkle Farbschema. Werkzeug: trench-figure-kit.js.
 //   trenchSectionFigure  Schnitt quer zum Graben: Boden mit Signatur, Verbau (Dielen bzw. Spundbohlen im Schnitt,
@@ -23,6 +23,9 @@ const RAD = Math.PI / 180;
 // Baugrube: auch so, dass die Fundamente und ihr Abstand zur Wand waagrecht im gleichen Massstab Platz haben (höchstens
 // PIT_SPAN_PX, damit die ganze Skizze nicht breiter wird als der Schnitt des Grabens, etwa 600: figRow in app.js
 // verlangt 0.75 · Breite, sonst wird sie links abgeschnitten)
+// TA7a: Holzspriess im Englischen wie in Auswahl, Lösungsweg und Ansicht („Round timber Ø10“, „Squared timber 10/10“)
+const timberShort = (n) => L(n, n.replace('Rundholz', 'Round timber').replace('Kantholz', 'Squared timber'));
+
 export function trenchFrame(t) {
   const D = t.top + t.h;
   let k = Math.min(340 / D, 130);
@@ -115,8 +118,8 @@ export function trenchSectionFigure(model, r) {
     if (!r.soldier) {
       // Diele bzw. Bohle längs geschnitten: Blech an der Bodenseite im Schnitt, dahinter die Ansicht des Profils
       const tc = clamp(tw * 0.3, 2, 3.2);
-      w += K.part('steelView', R(0, tw, Y(0), yS + emb));
-      w += K.part('steel', R(tw - tc, tw, Y(0), yS + emb), { width: lw.thin, hatch: false });
+      w += K.part('steelView', R(0, tw, Y(0), yS + emb), { width: lw.cut });
+      w += K.part('steel', R(tw - tc, tw, Y(0), yS + emb), { width: lw.edge, hatch: false });
       return w;
     }
     // Rühlwand: Schnitt zwischen zwei Trägern, Blick auf den Träger. Holzbohlen im Schnitt hinter dem grabenseitigen
@@ -132,7 +135,7 @@ export function trenchSectionFigure(model, r) {
     w += `<path class="sk-brace-out" d="M${r1(xh1)},${r1(y0)} V${r1(yS + emb)} M${r1(xh2)},${r1(y0)} V${r1(yS + emb)} H${r1(xi + side * tf)}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}" stroke-dasharray="${lw.hidden}"/>`;
     const yB0 = t.top > 0 ? y0 - Math.min(5, t.top * k) : y0;
     const nB = Math.max(1, Math.round((yS - yB0) / clamp(0.22 * k, 11, 24)));
-    for (let i = 0; i < nB; i++) w += K.part('timber', R(tf, tf + bt, yB0 + ((yS - yB0) * i) / nB, yB0 + ((yS - yB0) * (i + 1)) / nB), { width: lw.edge });
+    for (let i = 0; i < nB; i++) w += K.part('timber', R(tf, tf + bt, yB0 + ((yS - yB0) * i) / nB, yB0 + ((yS - yB0) * (i + 1)) / nB), { width: (lw.cut + lw.edge) / 2 });
     w += K.part('steelView', R(0, tf, Y(0), yS + emb), { width: lw.edge });
     return w;
   };
@@ -149,7 +152,7 @@ export function trenchSectionFigure(model, r) {
       const P = G.waler.kind === 'U'
         ? [[0, 0], [hw, 0], [hw, bw], [hw - tfw, bw], [hw - tfw, tww], [tfw, tww], [tfw, bw], [0, bw]]
         : [[0, 0], [tfw, 0], [tfw, bw / 2 - tww / 2], [hw - tfw, bw / 2 - tww / 2], [hw - tfw, 0], [hw, 0], [hw, bw], [hw - tfw, bw], [hw - tfw, bw / 2 + tww / 2], [tfw, bw / 2 + tww / 2], [tfw, bw], [0, bw]];
-      w += K.part('steel', { points: P.map(([u, v]) => [xi + d * u, y1 + v]) }, { width: lw.edge, hatch: false });
+      w += K.part('steel', { points: P.map(([u, v]) => [xi + d * u, y1 + v]) }, { width: hw >= 11 ? (lw.cut + lw.edge) / 2 : lw.edge, hatch: false });
     }
     return w;
   };
@@ -171,9 +174,8 @@ export function trenchSectionFigure(model, r) {
     const xt1 = cx - tl / 2;
     const xt2 = cx + tl / 2;
     let g = '';
-    g += K.part('steelView', { x: xs1, y: cy - dsp / 2, w: xt1 - xs1, h: dsp }, { width: lw.thin + 0.2 }) + thread(xs1, xt1, dsp, cy, 1);
-    g += K.part('steelView', { x: xt2, y: cy - dsp / 2, w: xs2 - xt2, h: dsp }, { width: lw.thin + 0.2 }) + thread(xt2, xs2, dsp, cy, -1);
-    g += K.part('strut', { x: xt1, y: cy - ds / 2, w: tl, h: ds });
+    g += K.spindle(xs1, xt1, cy, dsp) + K.spindle(xt2, xs2, cy, dsp, { dir: -1 });
+    g += K.part('strut', { x: xt1, y: cy - ds / 2, w: tl, h: ds }) + K.tubeShine(xt1, xt2, cy, ds);
     g += `<path class="sk-brace-out" d="M${r1(cx)},${r1(cy - ds * 0.95)} V${r1(cy + ds * 0.95)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.edge + 0.8)}" stroke-linecap="round"/>`;
     for (const x of [x1 + pw + jr, x2 - pw - jr]) g += `<circle class="sk-pin" cx="${r1(x)}" cy="${r1(cy)}" r="${r1(jr)}" fill="${pal.paper}" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}"/>`;
     return g;
@@ -233,24 +235,23 @@ export function trenchSectionFigure(model, r) {
     const special = G.strut.special === 'channel' ? channelView(x1, x2, cy, pw) : G.strut.special === 'prop' ? propView(x1, x2, cy, pw) : G.strut.special === 'timber' ? timberView(x1, x2, cy) : '';
     if (special) {
       g += special;
-      if (G.strut.special !== 'timber') for (const x of [x1, x2 - pw]) g += K.part('steel', { x, y: cy - ds / 2 - 3.5, w: pw, h: ds + 7 }, { width: lw.thin, hatch: false });
+      if (G.strut.special !== 'timber') for (const x of [x1, x2 - pw]) g += K.headPlate(x, cy, pw, ds + 7);
       const angS = (Math.atan2(yB - ya, xb - xa) * 180) / Math.PI;
       return Math.abs(angS) > 0.05 ? `<g transform="rotate(${r1(angS)} ${r1(cx)} ${r1(cy)})">${g}</g>` : g;
     }
     // Spindel mit Gewinde und Mutter
-    g += K.part('steelView', { x: x1 + pw, y: cy - ds * 0.2, w: sl, h: ds * 0.4 }, { width: lw.thin + 0.2 });
-    let th = '';
-    for (let x = x1 + pw + 2.5; x < x1 + pw + sl - 6; x += 2.6) th += `M${r1(x)},${r1(cy - ds * 0.2)} l1.2,${r1(ds * 0.4)}`;
-    g += `<path class="sk-brace-out" d="${th}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.hatch}"/>`;
-    g += K.part('steelView', { x: x1 + pw + sl - 5.5, y: cy - ds * 0.36, w: 5.5, h: ds * 0.72 }, { width: lw.edge });
+    const dsp = Math.max(3.4, ds * 0.42);
+    g += K.spindle(x1 + pw + 2, x1 + pw + sl - 2, cy, dsp);
     // Rohr bzw. Walzprofil
     g += K.part('strut', { x: x1 + pw + sl, y: cy - ds / 2, w: Ls - 2 * pw - sl, h: ds });
     if (G.strut.kind !== 'CHS') {
       const tfs = clamp(ds * 0.16, 1.8, 3);
       for (const y of [cy - ds / 2 + tfs, cy + ds / 2 - tfs]) g += K.line(x1 + pw + sl, y, x2 - pw, y, { color: pal.brace, cls: 'sk-brace-in' });
-    }
-    // Kopfplatten
-    for (const x of [x1, x2 - pw]) g += K.part('steel', { x, y: cy - ds / 2 - 3.5, w: pw, h: ds + 7 }, { width: lw.thin, hatch: false });
+    } else g += K.tubeShine(x1 + pw + sl, x2 - pw, cy, ds);
+    // Stellmutter mit Knebel am Rohrende
+    g += K.nutSide(x1 + pw + sl - 5.5, cy, 5.5, ds * 0.72, { handle: true });
+    // Kopfplatten, an der Spindel mit kurzer Aufnahme
+    g += K.headPlate(x1, cy, pw, ds + 7, { neck: 2, dn: dsp + 2.4 }) + K.headPlate(x2 - pw, cy, pw, ds + 7);
     const ang = (Math.atan2(yB - ya, xb - xa) * 180) / Math.PI;
     return Math.abs(ang) > 0.05 ? `<g transform="rotate(${r1(ang)} ${r1(cx)} ${r1(cy)})">${g}</g>` : g;
   };
@@ -312,10 +313,10 @@ export function trenchSectionFigure(model, r) {
     const first = lvs[0];
     const last = lvs[lvs.length - 1];
     const sk = r.strut.kind;
-    const sLong = sk === 'timber' ? L(`Holzspriess ${t.strut.profile} cm · C24`, `Timber strut ${t.strut.profile.replace('Rundholz', 'round').replace('Kantholz', 'square')} cm · C24`) : sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
+    const sLong = sk === 'timber' ? L(`Holzspriess ${t.strut.profile} cm · C24`, `${timberShort(t.strut.profile).replace(/ (Ø|\d)/, ' strut $1')} cm · C24`) : sk === 'channel' ? L(`Kanalstrebe ${t.strut.profile} · L = ${f(r.strut.L)} m`, `Trench strut ${t.strut.profile} · L = ${f(r.strut.L)} m`)
       : sk === 'prop' ? L(`${t.strut.profile}: nicht zugelassen`, `${t.strut.profile}: not permitted`)
       : r.pit ? L(`Steife ${t.strut.profile}`, `Raker ${t.strut.profile}`) : L(`Spriess ${t.strut.profile}`, `Strut ${t.strut.profile}`);
-    const sTxt = fit(sLong, sk === 'prop' ? L('nicht zugelassen', 'not permitted') : t.strut.profile);
+    const sTxt = fit(sLong, sk === 'prop' ? L('nicht zugelassen', 'not permitted') : sk === 'timber' ? timberShort(t.strut.profile) : t.strut.profile);
     const sStyle = sk === 'prop' ? { ...T.react, anchor: 'middle', size: 10 } : { ...T.muted, anchor: 'middle', size: 10 };
     const wTxt = fit(L(`Longarine ${walerName}`, `Waler ${walerName}`), walerName);
     if (tanA === 0) {

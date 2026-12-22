@@ -212,28 +212,68 @@ export function syncCatalog(m, changed = '') {
   return m;
 }
 
-export function toFile(model) {
-  return JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model }, null, 2);
+// RB4: ungültig Getipptes (raw: Pfad → Text, wie state.raw in app.js) übersteht Speichern im Browser, ↶, Datei und
+// Link. Im JSON steht dort null (NaN), und normalizeModel setzte still die Vorgabe ein (γ 20 statt der gemeinten 24).
+// Hier wieder NaN – die App meldet das Feld wie vor dem Speichern; eine ungültige Lage bzw. ein ungültiger Gurt bleibt
+// in der Liste stehen statt wegzufallen. Gibt { model, raw } zurück; raw nur mit den Pfaden, die noch zutreffen.
+export function restoreRaw(src, raw) {
+  const model = normalizeModel(src);
+  const keep = {};
+  if (!isObj(raw) || !isObj(src)) return { model, raw: keep };
+  for (const [path, text] of Object.entries(raw)) {
+    if (typeof text !== 'string') continue;
+    const keys = path.split('.');
+    const last = keys[keys.length - 1];
+    if (/^\d+$/.test(last)) {
+      const listPath = keys.slice(0, -1).join('.');
+      const list = getPath(src, listPath);
+      if (!Array.isArray(list) || list[Number(last)] !== null || !list.every((v) => typeof v === 'number' || v === null)) continue;
+      if (!Array.isArray(getPath(model, listPath))) continue;
+      setPath(model, listPath, list.map((v) => (v === null ? NaN : v)));
+    } else {
+      // Felder, die leer bleiben dürfen (H_S, l_K: null = automatisch), nur mit Text – leer bleibt leer (Ä-2)
+      const now = getPath(model, path);
+      if (getPath(src, path) !== null || !(typeof now === 'number' || (now === null && text.trim() !== ''))) continue;
+      setPath(model, path, NaN);
+    }
+    keep[path] = text;
+  }
+  return { model, raw: keep };
+}
+
+const withRaw = (raw) => (isObj(raw) && Object.keys(raw).length ? { raw } : {});
+
+export function toFile(model, raw) {
+  return JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model, ...withRaw(raw) }, null, 2);
+}
+
+// Datei lesen: { model, raw } (raw siehe restoreRaw)
+export function readFile(text) {
+  const data = JSON.parse(text);
+  if (!data || data.kind !== FILE_KIND || !data.model) throw new Error(L('Keine Schaler-Datei', 'Not a Schaler file'));
+  return restoreRaw(data.model, data.raw);
 }
 
 export function fromFile(text) {
-  const data = JSON.parse(text);
-  if (!data || data.kind !== FILE_KIND || !data.model) throw new Error(L('Keine Schaler-Datei', 'Not a Schaler file'));
-  return normalizeModel(data.model);
+  return readFile(text).model;
 }
 
 // Link mit der ganzen Eingabe (wie StatiCulator): #m= und dieselben Daten wie die Datei, als UTF-8 in Base64url
-export function toLink(model) {
-  const bytes = new TextEncoder().encode(JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model }));
+export function toLink(model, raw) {
+  const bytes = new TextEncoder().encode(JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model, ...withRaw(raw) }));
   let bin = '';
   bytes.forEach((b) => { bin += String.fromCharCode(b); });
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function fromLink(text) {
+export function readLink(text) {
   const b64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
-  return fromFile(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  return readFile(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
+export function fromLink(text) {
+  return readLink(text).model;
 }
 
 // Grenzen der Wichte [kN/m³]: Die Obergrenze fängt kg/m³ statt kN/m³ ab (Schwerbeton bleibt darunter), die
@@ -244,11 +284,24 @@ export const GAMMA_MAX = 60;
 // Plausibilitätsgrenzen ohne Normwert (Prüfrunde 14.12., R-A3/R-B6): eine Null zu viel rechnete still weiter
 export const FYK_MAX = 700; // N/mm², Baustahl bis S690
 export const WLIMIT_MAX = 30; // mm, zulässiges Stichmass
-export const TEMP_RANGE = [0, 40]; // °C, Frischbeton beim Einbau und Bezugstemperatur
+export const TEMP_RANGE = [0, 40]; // °C, Bezugstemperatur
+// Frischbeton beim Einbau mindestens +5 °C (DIN 1045-3, Zement-Merkblatt B 21, Tafel 1): darunter ist der Einbau nicht
+// zulässig, und K nach Ertingshausen/Specht wüchse zur Kälte stark (Randwert 5 °C läge unsicher; RA2, Prüfrunde 22.12.)
+export const PLACE_TEMP_RANGE = [5, 40];
 export const BRACE_B_MAX = 10; // m, Hebelarm des eigenen Stützbocks
 const gammaText = (what, example) => [`${what[0]} in kN/m³ von ${GAMMA_MIN} bis ${GAMMA_MAX} eingeben (${example[0]}; Dichte in t/m³ mal 10, z. B. 2.4 t/m³ ≈ 24 kN/m³)`, `Enter ${what[1]} in kN/m³ from ${GAMMA_MIN} to ${GAMMA_MAX} (${example[1]}; density in t/m³ times 10, e.g. 2.4 t/m³ ≈ 24 kN/m³)`];
 const gammaOk = (g) => Number.isFinite(g) && g >= GAMMA_MIN && g <= GAMMA_MAX;
 // Namen der Werte in den Meldungen „… > 0 eingeben“ (Schalhaut, Kantholz, eigener Träger)
+// Obergrenzen eigener Bauteilwerte (RA10, Prüfrunde 22.12.): Eine Null zu viel (f_m 130 statt 13) machte aus ✕ ein ✓.
+// Grösste Werte in den Unterlagen: Schalungsplatten f_m 46.4, E 11 400 N/mm², bis 50 mm dick (UPM-Leistungserklärung
+// 01/2026); Vollholz/BSH f_m,d unter 30; Schalungsträger M_Rd bis rund 30 kNm. Die Grenzen fangen nur Tippfehler.
+export const MEMBER_MAX = {
+  sheet: { t: 60, fm: 60, fv: 12, E: 20000 },
+  timber: { b: 500, h: 500, fm: 40, fv: 6, E: 20000 },
+  custom: { MRd: 500, VRd: 1000, EI: 100000 },
+};
+const VALUE_UNITS = { t: 'mm', b: 'mm', h: 'mm', fm: 'N/mm²', fv: 'N/mm²', E: 'N/mm²', MRd: 'kNm', VRd: 'kN', EI: 'kNm²' };
+const memberNeed = (need, value, path, key, max) => need(Number.isFinite(value) && value > 0 && value <= max + 1e-9, path, `${VALUE_NAMES[key][0]} > 0 und höchstens ${max} ${VALUE_UNITS[key]} eingeben`, `Enter ${VALUE_NAMES[key][1]} > 0 and at most ${max} ${VALUE_UNITS[key]}`);
 const VALUE_NAMES = {
   t: ['Dicke t', 'a thickness t'], fm: ['Biegefestigkeit f_m', 'a bending strength f_m'], fv: ['Schubfestigkeit f_v', 'a shear strength f_v'], E: ['E-Modul E', 'a modulus E'],
   b: ['Breite b', 'a width b'], h: ['Höhe h', 'a depth h'], MRd: ['M_Rd', 'M_Rd'], VRd: ['V_Rd', 'V_Rd'], EI: ['Biegesteifigkeit EI', 'a bending stiffness EI'],
@@ -280,8 +333,10 @@ export function validate(model) {
     const b = model.buoyancy;
     // Obergrenze wie beim Schalungsdruck: fängt kg/m³ statt kN/m³ ab (2400 statt 24 gab den 100-fachen Auftrieb)
     need(gammaOk(b.gamma), 'buoyancy.gamma', ...gammaText(['Wichte des Mediums', 'a unit weight of the medium'], ['Frischbeton 25, Wasser 10', 'fresh concrete 25, water 10']));
-    need(Number.isFinite(b.gammaA) && b.gammaA >= 0, 'buoyancy.gammaA', 'Lastbeiwert Auftrieb γ_A ≥ 0 eingeben', 'Enter a load factor for uplift γ_A ≥ 0');
-    need(Number.isFinite(b.gammaG) && b.gammaG >= 0, 'buoyancy.gammaG', 'Lastbeiwert Eigengewicht γ_G ≥ 0 eingeben', 'Enter a load factor for self-weight γ_G ≥ 0');
+    // Der Auftrieb wirkt ungünstig, das Eigengewicht hält das Teil (günstig): γ_A unter 1 oder γ_G über 1 lag auf der
+    // unsicheren Seite und zeigte trotzdem „✓ hält“ (RA5, Prüfrunde 22.12.). Aufschwimmen nach DIN 1054: 1.05 / 0.95.
+    need(Number.isFinite(b.gammaA) && b.gammaA >= 1 - 1e-9 && b.gammaA <= 2 + 1e-9, 'buoyancy.gammaA', 'Lastbeiwert Auftrieb γ_A von 1 bis 2 eingeben (der Auftrieb wirkt ungünstig; Aufschwimmen nach DIN 1054: 1.05)', 'Enter a load factor for uplift γ_A from 1 to 2 (uplift acts unfavourably; uplift to DIN 1054: 1.05)');
+    need(Number.isFinite(b.gammaG) && b.gammaG >= 0 && b.gammaG <= 1 + 1e-9, 'buoyancy.gammaG', 'Lastbeiwert Eigengewicht γ_G von 0 bis 1 eingeben (das Eigengewicht hält das Teil, wirkt also günstig; nach DIN 1054: 0.95)', 'Enter a load factor for self-weight γ_G from 0 to 1 (the self-weight holds the part down, so it acts favourably; to DIN 1054: 0.95)');
     need(b.items.length > 0, 'buoyancy.items', 'Mindestens ein Teil eingeben', 'Enter at least one part');
     b.items.forEach((it, i) => {
       const p = `buoyancy.items.${i}`;
@@ -298,6 +353,10 @@ export function validate(model) {
     return issues;
   }
   const p = model.pressure;
+  // Flüssigkeit: kein Beton – Feld H heisst dort „Schalungshöhe“, L „Länge der Wand“ (TA1, TB14)
+  const liquid = p.method === 'liquid';
+  const hDe = liquid ? 'Schalungshöhe' : 'Betonierhöhe';
+  const hEn = liquid ? 'formwork height' : 'pour height';
   need(Number.isFinite(p.H) && p.H >= H_MIN - 1e-9 && p.H <= H_MAX, 'pressure.H', p.method === 'liquid' ? `Schalungshöhe H von ${H_MIN} bis ${H_MAX} m eingeben` : `Betonierhöhe H von ${H_MIN} bis ${H_MAX} m eingeben`, p.method === 'liquid' ? `Enter a formwork height H from ${H_MIN} to ${H_MAX} m` : `Enter a pour height H from ${H_MIN} to ${H_MAX} m`);
   // Schalungshöhe H_S nur, wo das Feld sichtbar ist (nicht bei Flüssigkeit, dort ist H die Schalungshöhe, und nicht
   // bei Rahmenschalung, dort bestimmen die Elemente die Höhe); ein verdeckter alter Wert zählt nicht (Prüfrunde 11.12.)
@@ -326,16 +385,16 @@ export function validate(model) {
   if (p.method === 'din') {
     need(pos(p.din.tE), 'pressure.din.tE', 'Erstarrungsende t_E > 0 h eingeben', 'Enter a final setting time t_E > 0 h');
     if (p.din.useTemp) {
-      need(Number.isFinite(p.din.tPlace) && p.din.tPlace >= TEMP_RANGE[0] && p.din.tPlace <= TEMP_RANGE[1], 'pressure.din.tPlace', `Frischbetontemperatur beim Einbau von ${TEMP_RANGE[0]} bis ${TEMP_RANGE[1]} °C eingeben`, `Enter a concrete temperature at placing from ${TEMP_RANGE[0]} to ${TEMP_RANGE[1]} °C`);
+      need(Number.isFinite(p.din.tPlace) && p.din.tPlace >= PLACE_TEMP_RANGE[0] && p.din.tPlace <= PLACE_TEMP_RANGE[1], 'pressure.din.tPlace', `Frischbetontemperatur beim Einbau von ${PLACE_TEMP_RANGE[0]} bis ${PLACE_TEMP_RANGE[1]} °C eingeben (beim Einbau mindestens +5 °C nach DIN 1045-3)`, `Enter a concrete temperature at placing from ${PLACE_TEMP_RANGE[0]} to ${PLACE_TEMP_RANGE[1]} °C (at least +5 °C at placing to DIN 1045-3)`);
       need(Number.isFinite(p.din.tRef) && p.din.tRef >= TEMP_RANGE[0] && p.din.tRef <= TEMP_RANGE[1], 'pressure.din.tRef', `Referenztemperatur von ${TEMP_RANGE[0]} bis ${TEMP_RANGE[1]} °C eingeben`, `Enter a reference temperature from ${TEMP_RANGE[0]} to ${TEMP_RANGE[1]} °C`);
     }
   }
-  if (p.method === 'es') need(Number.isFinite(p.es.temp) && p.es.temp >= TEMP_RANGE[0] && p.es.temp <= TEMP_RANGE[1], 'pressure.es.temp', `Betontemperatur von ${TEMP_RANGE[0]} bis ${TEMP_RANGE[1]} °C eingeben`, `Enter a concrete temperature from ${TEMP_RANGE[0]} to ${TEMP_RANGE[1]} °C`);
+  if (p.method === 'es') need(Number.isFinite(p.es.temp) && p.es.temp >= PLACE_TEMP_RANGE[0] && p.es.temp <= PLACE_TEMP_RANGE[1], 'pressure.es.temp', `Betontemperatur von ${PLACE_TEMP_RANGE[0]} bis ${PLACE_TEMP_RANGE[1]} °C eingeben (beim Einbau mindestens +5 °C nach DIN 1045-3)`, `Enter a concrete temperature from ${PLACE_TEMP_RANGE[0]} to ${PLACE_TEMP_RANGE[1]} °C (at least +5 °C at placing to DIN 1045-3)`);
   // Grundriss: Länge der Schalung (Ansicht, Anker- und Bockstellen)
   // Obergrenzen: Die Ansicht legt jede Anker-, Bock- und Trägerstelle an; riesige Werte brachten die App zum Absturz
   if (p.plan.kind === 'column') { need(pos(p.plan.a) && p.plan.a <= COLUMN_MAX, 'pressure.plan.a', `Seite a > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter side a > 0 and at most ${COLUMN_MAX} m`); need(pos(p.plan.b) && p.plan.b <= COLUMN_MAX, 'pressure.plan.b', `Seite b > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter side b > 0 and at most ${COLUMN_MAX} m`); }
   else {
-    need(pos(p.plan.L) && p.plan.L <= WALL_MAX, 'pressure.plan.L', `Länge des Betonierabschnitts L > 0 und höchstens ${WALL_MAX} m eingeben`, `Enter a pour section length L > 0 and at most ${WALL_MAX} m`);
+    need(pos(p.plan.L) && p.plan.L <= WALL_MAX, 'pressure.plan.L', liquid ? `Länge der Wand L > 0 und höchstens ${WALL_MAX} m eingeben` : `Länge des Betonierabschnitts L > 0 und höchstens ${WALL_MAX} m eingeben`, liquid ? `Enter a wall length L > 0 and at most ${WALL_MAX} m` : `Enter a pour section length L > 0 and at most ${WALL_MAX} m`);
     need(pos(p.plan.d) && p.plan.d <= COLUMN_MAX, 'pressure.plan.d', `Wanddicke d > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter a wall thickness d > 0 and at most ${COLUMN_MAX} m`);
   }
   const s = model.system;
@@ -346,8 +405,8 @@ export function validate(model) {
     const hmax = Math.max(...panelStacks(pd).map((x) => x.h));
     if (!hOk) {
       // H fehlt oder ist ungültig: keine Aussage über den Aufbau (meldet nur das Feld H)
-    } else if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: Der höchste Aufbau nach der Unterlage ist ${hmax.toFixed(2)} m. Betonierhöhe verkleinern oder Trägerschalung wählen`, `Panels too low: the tallest arrangement per the document is ${hmax.toFixed(2)} m. Reduce the pour height or choose timber-beam formwork`);
-    else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? st.h.toFixed(2) : ''} m niedriger als die Betonierhöhe: höheren Aufbau wählen`, `Panel arrangement ${st ? st.h.toFixed(2) : ''} m lower than the pour height: choose a taller one`);
+    } else if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: Der höchste Aufbau nach der Unterlage ist ${hmax.toFixed(2)} m. ${hDe} verkleinern oder Trägerschalung wählen`, `Panels too low: the tallest arrangement per the document is ${hmax.toFixed(2)} m. Reduce the ${hEn} or choose timber-beam formwork`);
+    else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? st.h.toFixed(2) : ''} m niedriger als die ${hDe}: höheren Aufbau wählen`, `Panel arrangement ${st ? st.h.toFixed(2) : ''} m lower than the ${hEn}: choose a taller one`);
   } else if (s.gurtMode === 'auto') {
     const a = s.auto;
     const nOk = Number.isInteger(a.n) && a.n >= 2 && a.n <= 12;
@@ -384,8 +443,8 @@ export function validate(model) {
     // Schalungshöhe: bei Rahmenschalung die Höhe des Aufbaus
     const stB = panel && pos(p.H) ? panelStack(PANELS[s.panel.type], s.panel.stack, p.H) : null;
     const topF = stB ? stB.h : top;
-    if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax.toFixed(2)} m Betonierhöhe (hier ${p.H.toFixed(2)} m): höheren Bock wählen oder in Abschnitten betonieren`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax.toFixed(2)} m (here ${p.H.toFixed(2)} m): choose a taller frame or pour in sections`);
-    if (frame && frame.Hmin && pos(p.H)) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m Betonierhöhe. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m pour height. Choose a smaller frame or your own`);
+    if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax.toFixed(2)} m ${hDe} (hier ${p.H.toFixed(2)} m): höheren Bock wählen oder ${liquid ? 'weniger hoch füllen' : 'in Abschnitten betonieren'}`, `According to the manufacturer this frame is for ${hEn}s up to H = ${frame.Hmax.toFixed(2)} m (here ${p.H.toFixed(2)} m): choose a taller frame or ${liquid ? 'fill to a lower level' : 'pour in sections'}`);
+    if (frame && frame.Hmin && pos(p.H)) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m ${hDe}. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m ${hEn}. Choose a smaller frame or your own`);
     if (!(frame && frame.shape)) need(pos(s.brace.hd) && (!topOk || s.brace.hd <= top + 1e-9), 'system.brace.hd', 'Höhe des Strebenanschlusses h_d > 0 und höchstens die Schalungshöhe eingeben', 'Enter a strut connection height h_d > 0 and at most the formwork height');
     else if (pos(topF) && !frame.Hmin) need(frame.shape.hd <= topF + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${topF.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${topF.toFixed(2)} m high. Choose a smaller frame or your own`);
     // Gurte bzw. Riegel hängen am Stiel des Bocks: keiner über dessen Oberkante, sonst trägt er nichts zum Bock
@@ -398,7 +457,11 @@ export function validate(model) {
         const fits = Object.values(BRACE_FRAMES)
           .filter((x) => x !== frame && frameReach(x) >= hi - 1e-9 && p.H <= x.Hmax + 1e-9 && (!x.Hmin || p.H >= x.Hmin - 1e-9) && (x.Hmin || x.shape.hd <= topF + 1e-9) && (panel || !x.panelOnly))
           .sort((a, b) => frameReach(a) - frameReach(b)).slice(0, 3);
-        const names = (i) => fits.map((x) => (Array.isArray(x.name) ? x.name[i] : x.name)).join(', ').replace(/, ([^,]+)$/, i ? ' or $1' : ' oder $1');
+        // TA3: Aufzählung ohne Regex – Namen enthalten selbst Kommas („Variabel, Typ B“); bei mehr als zwei mit „;“ getrennt
+        const names = (i) => {
+          const list = fits.map((x) => (Array.isArray(x.name) ? x.name[i] : x.name));
+          return list.length > 1 ? `${list.slice(0, -1).join(list.length > 2 ? '; ' : ', ')}${i ? ' or ' : ' oder '}${list[list.length - 1]}` : list[0];
+        };
         const hint = fits.length ? [` Passend wäre z. B. ${names(0)}.`, ` For example ${names(1)} would fit.`] : ['', ''];
         const H2 = hi.toFixed(2);
         const R2 = reach.toFixed(2);
@@ -422,10 +485,11 @@ export function validate(model) {
     need(Number.isFinite(m.gammaF) && m.gammaF >= 1, 'members.gammaF', 'Lastbeiwert γ_F mindestens 1 eingeben', 'Enter a load factor γ_F of at least 1');
     if (!panel) {
       // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
-      if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, `${VALUE_NAMES[key] ? VALUE_NAMES[key][0] : key} > 0 eingeben`, `Enter ${VALUE_NAMES[key] ? VALUE_NAMES[key][1] : key} > 0`);
-      need(Number.isFinite(m.beam.spacing) && m.beam.spacing >= MIN_GIVEN - 1e-9, 'members.beam.spacing', 'Trägerabstand mindestens 0.05 m eingeben', 'Enter a beam spacing of at least 0.05 m');
-      if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, `${VALUE_NAMES[key] ? VALUE_NAMES[key][0] : key} > 0 eingeben`, `Enter ${VALUE_NAMES[key] ? VALUE_NAMES[key][1] : key} > 0`);
-      if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, `${VALUE_NAMES[key] ? VALUE_NAMES[key][0] : key} > 0 eingeben`, `Enter ${VALUE_NAMES[key] ? VALUE_NAMES[key][1] : key} > 0`);
+      if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) memberNeed(need, m.sheet[key], `members.sheet.${key}`, key, MEMBER_MAX.sheet[key]);
+      // TB18: auch eine Obergrenze (Schalungsträger liegen üblich 0.25–0.75 m auseinander; 2 m ist nur Plausibilität)
+      need(Number.isFinite(m.beam.spacing) && m.beam.spacing >= MIN_GIVEN - 1e-9 && m.beam.spacing <= 2 + 1e-9, 'members.beam.spacing', 'Trägerabstand 0.05 bis 2 m eingeben', 'Enter a beam spacing from 0.05 to 2 m');
+      if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) memberNeed(need, m.beam[key], `members.beam.${key}`, key, MEMBER_MAX.timber[key]);
+      if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) memberNeed(need, m.beam[key], `members.beam.${key}`, key, MEMBER_MAX.custom[key]);
     }
     const wl = m.waler;
     const doka = isDokaWaler(wl.profile);
@@ -433,7 +497,7 @@ export function validate(model) {
     if (!MAKER_WALERS[wl.profile]) need(Number.isInteger(wl.count) && wl.count >= 1 && wl.count <= 4, 'members.waler.count', 'Anzahl: ganze Zahl von 1 bis 4', 'Count: whole number from 1 to 4');
     if (!doka) {
       need(pos(wl.fyk) && wl.fyk <= FYK_MAX, 'members.waler.fyk', `Streckgrenze in N/mm² über 0 bis ${FYK_MAX} eingeben (S235: 235)`, `Enter a yield strength in N/mm² above 0 up to ${FYK_MAX} (S235: 235)`);
-      need(Number.isFinite(wl.gammaM) && wl.gammaM >= 1, 'members.waler.gammaM', 'Widerstandsbeiwert Stahl γ_M mindestens 1 eingeben', 'Enter a resistance factor steel γ_M of at least 1');
+      need(Number.isFinite(wl.gammaM) && wl.gammaM >= 1, 'members.waler.gammaM', 'Widerstandsbeiwert Stahl γ_M mindestens 1 eingeben', 'Enter a resistance factor for steel γ_M of at least 1');
     }
     // Doka-Riegel: Tabelle je Element, nur bei der Wand mit Ankern
     const Lw = model.pressure.plan.L;

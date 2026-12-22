@@ -157,7 +157,7 @@ function applyWide(on) {
   button.setAttribute('aria-pressed', String(on));
   button.title = on
     ? L('Breitbild aus: alles wieder untereinander', 'Widescreen off: everything stacked again')
-    : L('Breitbild für grosse Bildschirme: Skizze mit Schalungsteilen in der Mitte, Ergebnis und Lösungsweg rechts daneben – beim Blättern im Lösungsweg bleibt die Skizze stehen', 'Widescreen for large screens: sketch with formwork parts in the middle, result and worked solution to the right – the sketch stays put while you scroll the solution');
+    : L('Breitbild für grosse Bildschirme: Skizzen in der Mitte, Ergebnis und Lösungsweg rechts daneben – beim Blättern im Lösungsweg bleiben die Skizzen stehen', 'Widescreen for large screens: sketches in the middle, result and worked solution to the right – the sketches stay put while you scroll the solution');
 }
 
 let current = null; // gezeigter Anteil (null = Standard)

@@ -39,7 +39,8 @@ export function cardSpecs() {
         sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]]),
         // Stütze: nur zweihäuptig (einhäuptige Arten ausgegraut)
         sel('system.kind', L('Bauart', 'Type'), [], { optionsOf: (m) => { const col = m.pressure.plan.kind === 'column'; return [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames'), col], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete'), col]]; } }),
-        num('pressure.plan.L', L('Länge des Betonierabschnitts', 'Length of the pour section'), 'L', 'm', { show: isWall }),
+        num('pressure.plan.L', L('Länge des Betonierabschnitts', 'Length of the pour section'), 'L', 'm', { show: (m) => isWall(m) && m.pressure.method !== 'liquid' }),
+        num('pressure.plan.L', L('Länge der Wand', 'Wall length'), 'L', 'm', { show: (m) => isWall(m) && m.pressure.method === 'liquid', key: 'L-liquid' }),
         num('pressure.plan.d', L('Wanddicke', 'Wall thickness'), 'd', 'm', { show: isWall }),
         num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !isWall(m) }),
         num('pressure.plan.b', L('Seite', 'Side'), 'b', 'm', { show: (m) => !isWall(m) }),
@@ -108,8 +109,8 @@ export function cardSpecs() {
       fields: [
         sel('buoyancy.medium', L('Medium', 'Medium'), [['concrete', L('Frischbeton', 'Fresh concrete')], ['water', L('Wasser', 'Water')], ['custom', L('eigene Wichte', 'own unit weight')]]),
         num('buoyancy.gamma', L('Wichte des Mediums', 'Unit weight of the medium'), 'γ', 'kN/m³'),
-        num('buoyancy.gammaA', L('Lastbeiwert Auftrieb', 'Load factor uplift'), 'γ<sub>A</sub>', ''),
-        num('buoyancy.gammaG', L('Lastbeiwert Eigengewicht', 'Load factor self-weight'), 'γ<sub>G</sub>', ''),
+        num('buoyancy.gammaA', L('Lastbeiwert Auftrieb', 'Load factor for uplift'), 'γ<sub>A</sub>', ''),
+        num('buoyancy.gammaG', L('Lastbeiwert Eigengewicht', 'Load factor for self-weight'), 'γ<sub>G</sub>', ''),
       ],
       extra: 'items',
       after: [
@@ -117,7 +118,7 @@ export function cardSpecs() {
         num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per hold-down'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
       ],
     },
-    // Grabenspriessung (trench-inputs.js)
+    // Grabenverbau (trench-inputs.js)
     ...trenchCards(),
   ];
 }
@@ -269,7 +270,7 @@ export function partSpecs(model) {
       num('members.waler.count', L('nebeneinander', 'side by side'), 'n', L('Stück', 'pcs'), { int: true, show: (x) => !wMaker(x) }),
       sel('members.waler.mode', L('Gurt', 'Waler'), [['span', L('durchgehend', 'continuous')], ['element', L('je Element', 'per panel')]], { show: (x) => canElement(x) && !wDoka(x) }),
       sel('members.waler.length', L('Riegellänge', 'Waler length'), [], { key: 'waler-len-doka', show: wDoka, optionsOf: (x) => [...new Set(dokaWalerRows(x.members.waler.profile).map((r) => r.len))].map((v) => [String(v), lenText(v)]) }),
-      sel('members.waler.layout', L('Ankeraufteilung', 'Tie layout'), [], { show: wDoka, optionsOf: (x) => dokaWalerRows(x.members.waler.profile).filter((r) => Math.abs(r.len - x.members.waler.length) < 1e-9).map((r) => [r.layout, L(`${r.layout} mm · ${r.layout.split('-').length - 1} Anker · q_R,k = ${r.qR} kN/m`, `${r.layout} mm · ${r.layout.split('-').length - 1} ties · q_R,k = ${r.qR} kN/m`)]) }),
+      sel('members.waler.layout', L('Ankeraufteilung', 'Tie layout'), [], { show: wDoka, optionsOf: (x) => dokaWalerRows(x.members.waler.profile).filter((r) => Math.abs(r.len - x.members.waler.length) < 1e-9).map((r) => [r.layout, L(`${r.layout} mm · ${r.layout.split('-').length - 1} Anker · qR,k = ${r.qR} kN/m`, `${r.layout} mm · ${r.layout.split('-').length - 1} ties · qR,k = ${r.qR} kN/m`)]) }),
       sel('members.waler.length', L('Riegellänge', 'Waler length'), [], { key: 'waler-len-list', show: periList, optionsOf: (x) => wMaker(x).lengths.map((v) => [String(v), lenText(v)]) }),
       num('members.waler.length', L('Riegellänge', 'Waler length'), 'ℓ', 'm', { show: (x) => byElement(x) && !wDoka(x) && !periList(x) }),
       num('members.waler.ties', L('Anker je Riegel', 'Ties per waler'), 'n', L('Stück', 'pcs'), { int: true, show: (x) => byElement(x) && !wDoka(x) }),
@@ -277,7 +278,7 @@ export function partSpecs(model) {
     ],
     more: [
       num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (x) => !wDoka(x) }),
-      num('members.waler.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
+      num('members.waler.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor for steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
       num('members.gammaF', L('Lastbeiwert', 'Load factor'), 'γ<sub>F</sub>', '', { show: usesPanel, key: 'waler-gammaF' }),
     ],
   });

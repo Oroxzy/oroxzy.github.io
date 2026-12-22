@@ -367,6 +367,15 @@ export function ratioText(eta) {
   return fixed(eta, digits);
 }
 
+// Widersprechen die gezeigten Zahlen der Nachweiszeile dem Urteil? Widerstand abgerundet, Einwirkung kaufmännisch:
+// selten „331.90 / 331.89 … ✓“ (η ≤ 1, Zähler grösser) oder gleiche Zahlen bei η > 1. Dann zeigen proofItem und
+// axialProofItems beide mit mehr Stellen (331.895 / 331.896); die Rechnung bleibt (Entscheid vom 22.12.)
+export function contradictsVerdict(numText, denText, eta) {
+  const [a, b] = [shownNumber(numText), shownNumber(denText)];
+  if (![a, b, eta].every(Number.isFinite) || a < 0 || b <= 0) return false;
+  return eta <= 1 + 1e-9 ? a > b : a <= b;
+}
+
 // TeX der Schlusszeile. item: { label?, num, den, numName, denName, eta? (sonst num/den), digits? (für num/den) }
 export function proofTex(item) {
   const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;

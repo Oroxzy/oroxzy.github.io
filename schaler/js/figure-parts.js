@@ -122,16 +122,54 @@ export function shotcreteV(K, xF, yTop, yBot, t) {
   return { s, back };
 }
 
-// Ankerplatte mit Flügelmutter an der Fläche x (dir: nach aussen), Plattenhöhe plateH; der Stab steht darüber hinaus
-export function tieHead(K, x, y, dir, plateH = 18) {
+// Flügelmutter von der Seite, längs der Stabachse: at(t, n) → [x, y] mit t längs des Stabs ab der Auflage nach aussen
+// und n quer dazu (px); sc vergrössert alles (Querschnitt des Gurts). Mutter als Kegel mit gefaster Stirn, zwei
+// Flügel als Lappen quer zum Stab (ein Element sk-steel-wing), dazu das Stabende mit Gewinde von der Mutter bis
+// t = stub (der rote Stab selbst kommt vom Aufrufer). Eigene Zeichnung, Form nur nachempfunden.
+export const NUT_L = 5.5;
+export function wingNutSide(K, at, { sc = 1, stub = 0, rod = 2 } = {}) {
+  const { pal, w } = K;
+  const P = (t, n) => at(t * sc, n * sc).map(r1).join(',');
+  const L = NUT_L;
+  const h0 = 4.6;
+  const h1 = 3;
+  const c = 0.7;
+  let s = '';
+  if (stub > (L + 1.6) * sc) {
+    let th = '';
+    for (let t = L + 1.2; t * sc < stub - 1; t += 1.6) th += `M${P(t, -rod / 2 / sc)} L${P(t + 0.8, rod / 2 / sc)}`;
+    if (th) s += `<path class="sk-thread" d="${th}" fill="none" stroke="${pal.paper}" stroke-width="${r1(0.5 * Math.sqrt(sc))}"/>`;
+  }
+  s += `<path class="sk-steel-dark" d="M${P(0, -h0)} L${P(L - c, -h1)} L${P(L, c - h1)} L${P(L, h1 - c)} L${P(L - c, h1)} L${P(0, h0)} Z" fill="${pal.steelLine}" stroke="${pal.steelLine}" stroke-width="${r1(w.thin * Math.sqrt(sc))}" stroke-linejoin="round"/>`;
+  // Flügel: am Hals schmaler, nach aussen breiter mit rundem Rand (wie die Ohren einer Flügelmutter)
+  const lobe = (g) => `M${P(1.3, g * 3.6)} L${P(0.7, g * 7.8)} Q${P(0.6, g * 10)} ${P(2.6, g * 10)} Q${P(4.7, g * 10)} ${P(4.6, g * 7.8)} L${P(4, g * 3.2)} Z`;
+  s += `<path class="sk-steel-wing" d="${lobe(-1)} ${lobe(1)}" fill="${pal.steelLine}" stroke="${pal.steelLine}" stroke-width="${r1(0.6 * Math.sqrt(sc))}" stroke-linejoin="round"/>`;
+  return s;
+}
+
+// Flügelmutter von vorn (Blick auf die Ankerplatte): zwei Lappen links und rechts, die Mutter als Ring um den Stab
+// (Radius r) und das Stabende als Punkt; Farbe der Anker. Die Klassen tragen das dunkle Thema (schaler.css).
+export function wingNutFront(K, cx, cy, r, color) {
+  const { pal } = K;
+  const tip = r + 3.6;
+  const lobe = (g) => `M${r1(cx + g * r * 0.75)},${r1(cy - r * 0.7)} L${r1(cx + g * (tip - 1))},${r1(cy - 1.6)} Q${r1(cx + g * (tip + 0.6))},${r1(cy)} ${r1(cx + g * (tip - 1))},${r1(cy + 1.6)} L${r1(cx + g * r * 0.75)},${r1(cy + r * 0.7)} Z`;
+  return `<path class="sk-tie-wing" d="${lobe(-1)} ${lobe(1)}" fill="${color}" stroke="${color}" stroke-width="0.6" stroke-linejoin="round"/>`
+    + `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(r)}" fill="${pal.paper}" stroke="${color}" stroke-width="1.6"/>`
+    + `<path d="M${r1(cx)},${r1(cy)} h0.01" fill="none" stroke="${color}" stroke-width="${r1(Math.max(2.4, r * 0.75))}" stroke-linecap="round"/>`;
+}
+
+// Ankerplatte mit Flügelmutter an der Fläche x (dir: nach aussen), Plattenhöhe plateH: Platte mit gerundeten Ecken,
+// davor der flache Kragen (Superplatte), dann die Mutter; der Stab steht bis x + dir · stub mit Gewinde darüber hinaus
+export function tieHead(K, x, y, dir, plateH = 18, { stub = 0, rod = 2 } = {}) {
   const { S, pal, w } = K;
   const p = 2.6;
-  let s = K.box(x, x + dir * p, y - plateH / 2, plateH, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel' });
+  const kr = 1.6;
+  let s = K.box(x, x + dir * p, y - plateH / 2, plateH, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel', rx: 0.7 });
   const a = x + dir * p;
-  // Mutter (Kegel) und zwei Flügel
-  s += K.path(`M${r1(a)},${r1(y - 4.6)} L${r1(a + dir * 5.5)},${r1(y - 3)} V${r1(y + 3)} L${r1(a)},${r1(y + 4.6)} Z`, { fill: pal.steelLine, stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-dark' });
-  s += K.path(`M${r1(a + dir * 2.2)},${r1(y - 4)} L${r1(a + dir * 4.4)},${r1(y - 8.4)} M${r1(a + dir * 2.2)},${r1(y + 4)} L${r1(a + dir * 4.4)},${r1(y + 8.4)}`, { stroke: pal.steelLine, width: 2, cap: 'round', cls: 'sk-steel-wing' });
-  return s;
+  const hk = Math.max(5.6, plateH * 0.3);
+  s += K.path(`M${r1(a)},${r1(y - hk)} L${r1(a + dir * kr)},${r1(y - 5.2)} V${r1(y + 5.2)} L${r1(a)},${r1(y + hk)} Z`, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.2, cls: 'sk-steel sk-tie-collar' });
+  const b = a + dir * kr;
+  return s + wingNutSide(K, (t, n) => [b + dir * t, y + n], { stub: stub - p - kr, rod });
 }
 
 // Rahmenschalung (Element im Schnitt und in der Ansicht, Riegel): figure-panel.js

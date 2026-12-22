@@ -3,7 +3,7 @@
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
-import { readNumber, escapeHtml, plain } from '../shared/format.js';
+import { readNumber, numberIssue, escapeHtml, plain } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
@@ -11,14 +11,17 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
 import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
-import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, toLink, fromLink, MEDIA } from './model.js';
+import { defaultModel, getPath, setPath, syncCatalog, toFile, readFile, toLink, readLink, restoreRaw, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml, newGurtHeight } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
-import { normalizeTrench, trenchAction } from './trench.js';
+import { normalizeTrench, trenchAction, sheetWord } from './trench.js';
 import { trenchSolution } from './trench-solution.js';
+import { initTermTips } from '../shared/term-tips.js';
+import { expandHatches } from './print-hatch.js';
+import { termsFor, withTerms } from './terms.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure } from './trench-figure.js';
 import { trenchBoxFigure, trenchBoxFrontFigure } from './trench-figure-box.js';
 
@@ -31,7 +34,7 @@ export const UI_TEXTS = {
   skipResult: ['Zum Ergebnis', 'To the result'],
   homeLink: ['← Alle Tools', '← All tools'],
   homeLinkTip: ['Zur Übersicht aller Tools', 'Overview of all tools'],
-  subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker, Auftrieb und Grabenspriessung mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties, uplift and trench shoring with worked solution'],
+  subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker, Auftrieb und Grabenverbau mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties, uplift and trench shoring with worked solution'],
   navLabel: ['Datei und Ansicht', 'File and view'],
   menu: ['Menü', 'Menu'],
   menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'New, link, save, open, print, font size, language and colour scheme'],
@@ -71,7 +74,7 @@ export const UI_TEXTS = {
   modeLabel: ['Berechnung', 'Calculation'],
   modePressure: ['Schalungsdruck', 'Formwork pressure'],
   modeBuoyancy: ['Auftrieb', 'Uplift'],
-  modeTrench: ['Grabenspriessung', 'Trench shoring'],
+  modeTrench: ['Grabenverbau', 'Trench shoring'],
   figureTitle: ['Skizze', 'Sketch'],
   style: ['Stil', 'Style'],
   styleTip: ['Zeichenstil der Skizze: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für den Druck)', 'Drawing style of the sketch: simple, hatched, textbook, sepia or ink (also for printing)'],
@@ -120,7 +123,7 @@ function store() {
   const s = storage();
   if (!s) return;
   try {
-    s.setItem(STORE_KEY, JSON.stringify({ model: state.model, exampleId: state.exampleId }));
+    s.setItem(STORE_KEY, snapshot());
   } catch {
     // voll oder gesperrt: ohne Speichern weiter
   }
@@ -131,7 +134,7 @@ function restore() {
   if (!s) return null;
   try {
     const data = JSON.parse(s.getItem(STORE_KEY) || 'null');
-    if (data && data.model) return { model: normalizeModel(data.model), exampleId: data.exampleId || '' };
+    if (data && data.model) return { ...restoreRaw(data.model, data.raw), exampleId: data.exampleId || '' };
   } catch {
     // kaputt: Beispiel laden
   }
@@ -140,7 +143,8 @@ function restore() {
 
 // ---------- Rückgängig ----------
 
-const snapshot = () => JSON.stringify({ model: state.model, exampleId: state.exampleId });
+// RB4: mit den ungültig getippten Texten (state.raw), sonst setzte ↶ bzw. Neu laden still die Vorgabe ein
+const snapshot = () => JSON.stringify({ model: state.model, exampleId: state.exampleId, ...(Object.keys(state.raw).length ? { raw: state.raw } : {}) });
 
 function commit() {
   const now = snapshot();
@@ -155,9 +159,10 @@ function commit() {
 
 function restoreSnapshot(text) {
   const data = JSON.parse(text);
-  state.model = normalizeModel(data.model);
+  const back = restoreRaw(data.model, data.raw);
+  state.model = back.model;
   state.exampleId = data.exampleId || '';
-  state.raw = {};
+  state.raw = back.raw;
   state.last = text;
   renderAll();
   store();
@@ -384,11 +389,22 @@ function update() {
 }
 
 // Meldungen, Skizzen, Ergebnis und Lösungsweg zur Eingabe
+// TA13: Bei einer Eingabe, die keine Zahl ist („12a“, „12 kN“), steht der Grund vor der Meldung („Einheit passt nicht:
+// erwartet m – Betonierhöhe H von 0.1 bis 30 m eingeben“); numberIssue() aus dem gemeinsamen Teil
+function withReason(issue) {
+  const raw = state.raw[issue.path];
+  if (raw === undefined) return issue.text;
+  const el = document.querySelector(`[data-path="${CSS.escape(issue.path)}"]`);
+  const unit = el && el.dataset.unit;
+  const why = numberIssue(raw, unit ? [unit] : undefined);
+  return why ? `${why.charAt(0).toUpperCase()}${why.slice(1)} – ${issue.text}` : issue.text;
+}
+
 function showOutput() {
   const m = state.model;
   const all = computeAll(m);
   const issues = $('inputIssues');
-  issues.innerHTML = all.issues.map((x) => `<li class="error"><button type="button" data-path="${escapeHtml(x.path)}">${subs(escapeHtml(x.text))}</button></li>`).join('');
+  issues.innerHTML = all.issues.map((x) => `<li class="error"><button type="button" data-path="${escapeHtml(x.path)}">${subs(escapeHtml(withReason(x)))}</button></li>`).join('');
   for (const box of inputBoxes()) {
     for (const el of box.querySelectorAll('[data-path]')) {
       const bad = all.issues.some((x) => x.path === el.dataset.path) || state.raw[el.dataset.path] !== undefined;
@@ -407,16 +423,18 @@ function showOutput() {
     return;
   }
   state.fw = all.fw || null;
-  const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${subs(escapeHtml(text))}</figcaption>${svg}</figure>`;
+  const cap = (text, svg, unit = true) => `<figure class="sch-fig"><figcaption>${subs(escapeHtml(text))}${unit ? ` · ${dimM}` : ''}</figcaption>${svg}</figure>`;
+  // TA-12: Masse der Skizzen in m (Querschnitte in mm und der Grundriss der Platte sagen es selbst)
+  const dimM = escapeHtml(L('Masse in m', 'dimensions in m'));
   // Schnitt oben, rechts daneben Querkraft und Moment (gleicher Höhenmassstab, schmal untereinander); darunter die
   // Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
   $('figure').innerHTML = all.trench && all.trench.box
-    ? `<figure class="sch-fig"><figcaption>${subs(escapeHtml(L('Schnitt quer zum Graben – Verbaubox, Erddruck nach Lehmann und R_k der Platten', 'Section across the trench – trench box, earth pressure after Lehmann and R_k of the plates')))}</figcaption>${figRow([trenchBoxFigure(m, all.trench)])}</figure>`
+    ? `<figure class="sch-fig"><figcaption>${subs(escapeHtml(L('Schnitt quer zum Graben – Verbaubox, Erddruck nach Lehmann und R_k der Platten', 'Section across the trench – trench box, earth pressure after Lehmann and R_k of the plates')))} · ${dimM}</figcaption>${figRow([trenchBoxFigure(m, all.trench)])}</figure>`
     : all.trench
-    ? `<figure class="sch-fig"><figcaption>${escapeHtml(all.trench.pit ? L('Schnitt durch die Baugrube – Schrägsteifen, Fundament, Erddruck nach Lehmann und Lagerkräfte', 'Section through the pit – rakers, footing, earth pressure after Lehmann and reactions') : L('Schnitt quer zum Graben – Erddruck nach Lehmann und Lagerkräfte', 'Section across the trench – earth pressure after Lehmann and reactions'))} · ${escapeHtml(all.trench.soldier ? L('Rühlwandträger – Querkraft und Moment je Träger', 'Soldier pile – shear and moment per pile') : L('Dielen – Querkraft und Moment je m Wand', 'Sheets – shear and moment per m of wall'))}</figcaption>${figRow([trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench)])}</figure>`
+    ? `<figure class="sch-fig"><figcaption>${escapeHtml(all.trench.pit ? L('Schnitt durch die Baugrube – Schrägsteifen, Fundament, Erddruck nach Lehmann und Lagerkräfte', 'Section through the pit – rakers, footing, earth pressure after Lehmann and reactions') : L('Schnitt quer zum Graben – Erddruck nach Lehmann und Lagerkräfte', 'Section across the trench – earth pressure after Lehmann and reactions'))} · ${escapeHtml(all.trench.soldier ? L('Rühlwandträger – Querkraft und Moment je Träger', 'Soldier pile – shear and moment per pile') : L(`${sheetWord(m.trench).de} – Querkraft und Moment je m Wand`, `${sheetWord(m.trench).en.replace(/^./, (c) => c.toUpperCase())} – shear and moment per m of wall`))} · ${dimM}</figcaption>${figRow([trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench)])}</figure>`
     : all.buoy
     ? buoyancyFigure(m, all.buoy)
-    : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
+    : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))} · ${dimM}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
   const front = all.trench && !all.trench.box ? trenchFrontFigure(m, all.trench) : '';
   $('figureMore').innerHTML = all.trench && all.trench.box
     ? cap(L('Ansicht einer Platte von innen – Stützen, Streben und Rohrdurchlass', 'Elevation of a plate from inside – posts, struts and pipe clearance'), trenchBoxFrontFigure(m, all.trench))
@@ -426,16 +444,29 @@ function showOutput() {
     : all.buoy
     ? ''
     : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? (all.fw.brace ? L('Ansicht von aussen – Rahmenelemente, Riegel und Stützböcke', 'Elevation from outside – panels, walers and brace frames') : L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions')) : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
-      + (all.fw.brace ? cap(L('Grundriss der Bodenplatte – Stützböcke und Anker in der Platte, Masse in m', 'Plan of the base slab – brace frames and anchors in the slab, dimensions in m'), slabPlanFigure(m, all.fw)) : '')
-      + (all.fw.members ? cap(L('Querschnitte Träger und Gurt – Masse in mm aus den Datenblättern', 'Cross-sections of beam and waler – dimensions in mm from the data sheets'), memberSectionFigure(m, all.fw)) : '');
+      + (all.fw.brace ? cap(L('Grundriss der Bodenplatte – Stützböcke und Anker in der Platte, Masse in m', 'Plan of the base slab – brace frames and anchors in the slab, dimensions in m'), slabPlanFigure(m, all.fw), false) : '')
+      + (all.fw.members ? cap(L('Querschnitte Träger und Gurt – Masse in mm aus den Datenblättern', 'Cross-sections of beam and waler – dimensions in mm from the data sheets'), memberSectionFigure(m, all.fw), false) : '');
   const msgs = messages(m, all);
   $('summary').innerHTML = summaryHtml(m, all, msgs);
   $('messages').innerHTML = msgs.map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}">${x.path ? `<button type="button" data-path="${escapeHtml(x.path)}">` : '<span class="msg">'}${subs(escapeHtml(x.text))}${x.path ? '</button>' : '</span>'}</li>`).join('');
   const explain = document.documentElement.dataset.solMode === 'explain';
-  const solution = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy, { explain }) : pressureSolution(m, all.fw, { explain });
+  const raw = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy, { explain }) : pressureSolution(m, all.fw, { explain });
+  // Stufe „Erklärt“: Box „Begriffe“ je Schritt (terms.js), dazu die Erklärung beim Überfahren der Formelzeichen
+  const terms = termsFor(m.mode);
+  syncTermTips(terms);
+  const solution = explain ? withTerms(raw, terms) : raw;
   const box2 = $('solution');
   box2.innerHTML = solution;
   enhanceSteps(box2, { explain });
+}
+
+// Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js): Liste des Modus (Schalungsdruck,
+// Auftrieb, Graben); neu eingerichtet nur, wenn der Modus wechselt
+let termList = null;
+function syncTermTips(list) {
+  if (list === termList) return;
+  termList = list;
+  initTermTips({ terms: list });
 }
 
 // Skizzen nebeneinander mit gleicher Höhe: jede so breit, wie ihr Bild im gleichen Massstab ist (flex-grow = Breite
@@ -501,7 +532,7 @@ function newModel() {
 }
 
 function saveFile() {
-  const blob = new Blob([toFile(state.model)], { type: 'application/json' });
+  const blob = new Blob([toFile(state.model, state.raw)], { type: 'application/json' });
   const name = (state.model.title || 'schaler').replace(/[^\w\-äöüÄÖÜ ]+/g, '').trim().replace(/\s+/g, '-') || 'schaler';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -517,7 +548,7 @@ function saveFile() {
 // Link kopieren: nur in die Zwischenablage, nicht in die Adresszeile – sonst lädt F5 später diesen Stand und
 // überschreibt die inzwischen weitergeführte Arbeit
 async function copyShareLink() {
-  const url = `${location.origin}${location.pathname}#m=${toLink(state.model)}`;
+  const url = `${location.origin}${location.pathname}#m=${toLink(state.model, state.raw)}`;
   try {
     await navigator.clipboard.writeText(url);
     toast(L('Link kopiert – er enthält die ganze Eingabe.', 'Link copied – it contains all inputs.'));
@@ -532,7 +563,7 @@ function linkedModel() {
   if (!hash.startsWith('m=')) return null;
   history.replaceState(null, '', location.pathname + location.search);
   try {
-    return fromLink(hash.slice(2));
+    return readLink(hash.slice(2));
   } catch {
     toast(L('Der Link enthält keine gültige Eingabe.', 'The link does not contain valid inputs.'));
     return null;
@@ -546,9 +577,10 @@ function openFile(file) {
   reader.onload = () => {
     flushCommit();
     try {
-      state.model = fromFile(String(reader.result));
+      const read = readFile(String(reader.result));
+      state.model = read.model;
       state.exampleId = '';
-      state.raw = {};
+      state.raw = read.raw;
       renderAll();
       commit();
       toast(L(`Geöffnet: ${file.name}`, `Opened: ${file.name}`));
@@ -563,7 +595,7 @@ function openFile(file) {
 
 // Kopf des Ausdrucks: Titel, Name, Datum (auch bei Strg+P über beforeprint)
 function fillPrintHeader() {
-  $('printTitle').textContent = state.model.title || (state.model.mode === 'trench' ? L('Grabenspriessung', 'Trench shoring') : state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
+  $('printTitle').textContent = state.model.title || (state.model.mode === 'trench' ? L('Grabenverbau', 'Trench shoring') : state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
   $('printName').textContent = state.model.name || '';
   $('printName').classList.toggle('blank', !state.model.name);
   $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
@@ -577,6 +609,9 @@ function printPage() {
 function applyLocalization() {
   applyTexts(document, UI_TEXTS);
   document.title = L('Schaler – Schalungsdruck mit Lösungsweg', 'Schaler – formwork pressure with worked solution');
+  // Beschreibung der Seite in der gewählten Sprache (TA-14; deutsch wie index.html und Manifest)
+  const desc = document.querySelector('meta[name="description"]');
+  if (desc) desc.content = L('Frischbetondruck nach DIN 18218 oder Ertingshausen/Specht, hydrostatischer Druck, Lagerkräfte an den Gurten, Ankerabstand, Stützbock, Bauteilnachweise und Auftrieb, dazu Grabenverbau und Baugrube – mit Lösungsweg Schritt für Schritt.', 'Fresh concrete pressure to DIN 18218 or Ertingshausen/Specht, hydrostatic pressure, waler reactions, tie spacing, brace frames, member checks and uplift, plus trench shoring and excavation support – with a step-by-step worked solution.');
   $('sources').innerHTML = sourcesHtml();
   refreshWideTexts();
   relabelPrefs();
@@ -617,14 +652,12 @@ function initStyleMenu() {
 
 // ---------- Start ----------
 
-// erst nach dem ersten Aufbau in start() wahr: frühere Zuhörer bauen dann nicht doppelt auf (Leistung L-3)
-let started = false;
-
 function start() {
   const saved = restore();
   if (saved) {
     state.model = saved.model;
     state.exampleId = saved.exampleId;
+    state.raw = saved.raw;
   } else {
     state.model = exampleModel(EXAMPLES[0], lang() === 'en');
     state.exampleId = EXAMPLES[0].id;
@@ -634,8 +667,9 @@ function start() {
   const linked = linkedModel();
   if (linked) {
     state.undo.push(state.last);
-    state.model = linked;
+    state.model = linked.model;
     state.exampleId = '';
+    state.raw = linked.raw;
     state.last = snapshot();
     store();
   }
@@ -643,10 +677,9 @@ function start() {
   onLanguageChange(() => applyLocalization());
   initHeader();
   initModeSwitch($('solMode'), () => update(), 'overview', { title: (id) => (id === 'explain' ? L('Alles offen, mit Hinweisen und „Warum?“ bei einzelnen Schritten', 'Everything expanded, with hints and “Why?” at selected steps') : null) });
-  // Schrift-Zoom: CSS zoom auf <html>; die Höhe der Eingabespalte rechnet shared/app.css mit --ui-zoom zurück
-  initZoom($('zoomControl'), () => {
-    if (started) update();
-  });
+  // Schrift-Zoom: CSS zoom auf <html>; die Höhe der Eingabespalte rechnet shared/app.css mit --ui-zoom zurück. Der
+  // Zuhörer läuft erst bei einer Änderung, nicht schon beim Einrichten (shared L-14): kein doppelter Aufbau beim Start
+  initZoom($('zoomControl'), () => update());
   initJumpBar();
   initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
   initTheme($('themeButton'));
@@ -731,23 +764,34 @@ function start() {
       redo();
     }
   });
-  window.addEventListener('beforeprint', fillPrintHeader);
+  // Druck: Muster der Skizzen als Linien (im PDF sonst Pixelbilder mit 96 dpi), danach wieder das Muster
+  let unHatch = null;
+  window.addEventListener('beforeprint', () => {
+    fillPrintHeader();
+    if (unHatch) unHatch();
+    unHatch = expandHatches(document.querySelector('main') || document.body);
+  });
+  window.addEventListener('afterprint', () => {
+    if (unHatch) unHatch();
+    unHatch = null;
+  });
 
   // Link im offenen Tab (Adresszeile, Lesezeichen): wie Öffnen einer Datei, ↶ holt den Stand davor zurück
+  // linkedModel() gibt { model, raw } (RB4): ungültige Eingaben des Links bleiben als Text stehen (Ä-1, Prüfrunde 22.12.:
+  // hier stand noch state.model = linkedModel(), die Rechnung stürzte ab und der Speicher verlor den Stand)
   window.addEventListener('hashchange', () => {
-    const m = linkedModel();
-    if (!m) return;
+    const linked = linkedModel();
+    if (!linked) return;
     flushCommit();
-    state.model = m;
+    state.model = linked.model;
     state.exampleId = '';
-    state.raw = {};
+    state.raw = linked.raw || {};
     renderAll();
     commit();
     toast(LINK_OPENED());
   });
 
   applyLocalization();
-  started = true;
   updateHistoryButtons();
   if (linked) toast(LINK_OPENED(), 5000);
   document.documentElement.classList.remove('i18n-wait');

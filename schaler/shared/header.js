@@ -36,11 +36,14 @@ export function headerLayout({ brandTop = 0, brandHeight = 0, actionsTop = 0, he
   return { wrapped, hide, stuck: sticky ? Math.max(0, Math.ceil(height - hide)) : 0 };
 }
 
-function initMenu(bar) {
+// Menü „☰ Menü“ (am Handy); exportiert für die Tests (tests-shell.js)
+export function initMenu(bar) {
   const button = bar.querySelector('.hdr-menu-button');
   const actions = bar.querySelector('.actions');
   if (!button || !actions || button.menuReady) return;
   button.menuReady = true;
+  const doc = bar.ownerDocument;
+  const win = doc.defaultView;
   const isOpen = () => actions.classList.contains('hdr-menu-open');
   const setOpen = (open) => {
     actions.classList.toggle('hdr-menu-open', open);
@@ -65,9 +68,54 @@ function initMenu(bar) {
     button.focus();
     event.stopPropagation();
   });
-  document.addEventListener('pointerdown', (event) => {
-    if (isOpen() && !bar.contains(event.target)) setOpen(false);
+  // Esc schliesst es auch, wenn der Fokus nicht im Menü liegt (G-9)
+  doc.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && isOpen()) setOpen(false);
   });
+  // Tippen daneben schliesst es, ohne dort etwas auszulösen: Das offene Menü liegt im Fluss, beim Schliessen wird der
+  // Kopf niedriger, und unter dem Finger läge sonst ein anderer Knopf oder ein Feld (G-1). Klick und mousedown (Fokus,
+  // am Handy die Tastatur) dieses Tipps werden geschluckt; kommt kein Klick (Blättern, Abbruch), gilt der nächste Tipp
+  // oder die nächste Taste wieder.
+  let swallow = null;
+  const noFocus = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  // Kommt nach dem Loslassen kein Klick (Tipp auf Text, Ziehen), gilt das Schlucken nur noch kurz: ein späterer Klick
+  // aus dem Code (Download, Hilfstechnik ohne Zeiger) soll nicht verloren gehen (Gegenprüfung 22.12.)
+  let release = 0;
+  const released = () => {
+    clearTimeout(release);
+    release = setTimeout(endSwallow, 500);
+  };
+  const endSwallow = () => {
+    if (!swallow) return;
+    clearTimeout(release);
+    win.removeEventListener('click', swallow, true);
+    win.removeEventListener('mousedown', noFocus, true);
+    win.removeEventListener('pointercancel', endSwallow, true);
+    win.removeEventListener('keydown', endSwallow, true);
+    win.removeEventListener('pointerup', released, true);
+    swallow = null;
+  };
+  doc.addEventListener('pointerdown', (event) => {
+    endSwallow();
+    if (!isOpen() || bar.contains(event.target)) return;
+    setOpen(false);
+    // ☰ nicht zu sehen (der Kopf wurde breit: Fenster breiter, Schrift kleiner, Querformat): die Knöpfe stehen in der
+    // Zeile statt im aufgeklappten Menü, beim Schliessen verschiebt sich nichts – der Tipp wirkt (Gegenprüfung 22.12.)
+    if (!button.getClientRects().length) return;
+    swallow = (click) => {
+      click.preventDefault();
+      click.stopPropagation();
+      endSwallow();
+    };
+    win.addEventListener('click', swallow, true);
+    win.addEventListener('mousedown', noFocus, true);
+    win.addEventListener('pointercancel', endSwallow, true);
+    win.addEventListener('keydown', endSwallow, true);
+    win.addEventListener('pointerup', released, true);
+  }, true);
 }
 
 function initLayout(bar) {
@@ -95,6 +143,21 @@ function initLayout(bar) {
   observer.observe(bar);
   observer.observe(actions);
   measure();
+  // Die App füllt danach noch Knöpfe (Schriftgrösse, Sprache …): vor dem ersten Bild noch einmal messen, sonst steht
+  // die Kopfzeile ein Bild lang einzeilig da und springt dann auf zwei Zeilen (G-2)
+  schedule();
+}
+
+// Unterzeile einzeilig mit „…“ gekürzt (lange Unterzeile, z. B. 1920 px): beim Überfahren der ganze Text als Tooltip
+// (G-4, UI-14). Erst beim Überfahren gemessen, damit er auch nach einem Sprachwechsel ohne Neuladen stimmt.
+export function initSubtitleTip(bar) {
+  const sub = bar.querySelector('.brand p');
+  if (!sub || sub.tipReady) return;
+  sub.tipReady = true;
+  sub.addEventListener('pointerenter', () => {
+    if (sub.scrollWidth > sub.clientWidth + 1) sub.title = sub.textContent.replace(/\s+/g, ' ').trim();
+    else sub.removeAttribute('title');
+  });
 }
 
 // „← Alle Tools“ zeigt aus der App hinaus (ausserhalb des Offline-Speichers): ohne Netz eine Meldung statt der
@@ -117,5 +180,6 @@ export function initHeader(bar = typeof document === 'undefined' ? null : docume
   bar.topbarObserved = true;
   initMenu(bar);
   initLayout(bar);
+  initSubtitleTip(bar);
   initHomeLink(bar);
 }

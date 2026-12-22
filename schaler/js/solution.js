@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES } from './formwork.js';
-import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, frameReach, stackText, MAKER_WALERS } from './catalog.js';
+import { nm, docLabel, pageRef, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, frameReach, stackText, MAKER_WALERS } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 import { subs } from './result-kit.js';
 
@@ -35,7 +35,13 @@ export function byWalerText(bw) {
   const names = bw.by.map((k) => (k === 'waler' ? gw : L('Ebenheit', 'flatness'))).join(L(' und ', ' and '));
   const pc = (x) => `${Math.round(x * 100)} %`;
   const was = [`${gw} ${pc(bw.etaW0)}`, ...(bw.etaF0 !== null ? [`${L('Ebenheit', 'flatness')} ${pc(bw.etaF0)}`] : [])].join(', ');
-  return { gw, names, was };
+  // TA10: ganze Sätze mit Artikel; die Ebenheit „hält“ nicht, sie ist eingehalten oder nicht. Genannt wird jedes Teil,
+  // das beim Abstand aus dem Anker bzw. Bock durchfiele (auch das nicht massgebende)
+  const wFails = bw.by.includes('waler') || bw.etaW0 > 1 + 1e-9;
+  const fFails = bw.by.some((k) => k !== 'waler') || (bw.etaF0 !== null && bw.etaF0 > 1 + 1e-9);
+  const fail = [wFails ? L(`hielte ${bw.panel ? 'der Riegel' : 'der Gurt'} nicht`, 'the waler would not hold') : '', fFails ? L('wäre die Ebenheit nicht eingehalten', 'the flatness would not be met') : ''].filter(Boolean).join(L(' und ', ' and '));
+  const namesAcc = bw.by.map((k) => (k === 'waler' ? L(bw.panel ? 'den Riegel' : 'den Gurt', 'the waler') : L('die Ebenheit', 'the flatness'))).join(L(' und ', ' and '));
+  return { gw, names, was, fail, namesAcc };
 }
 const given = (html) => givenRaw(subs(html));
 // „Warum?“-Box: Absätze mit Indizes wie die Notizen
@@ -59,6 +65,12 @@ export const METHOD_NAMES = {
   liquid: ['Flüssigkeit', 'Liquid'],
 };
 export const methodName = (id) => L(...(METHOD_NAMES[id] || [id, id]));
+// Abhilfe bei zu hohem Druck: langsamer betonieren hilft nur, wo der Druck von v abhängt (DIN 18218,
+// Ertingshausen/Specht); voll hydrostatisch nur niedrigere Abschnitte, bei Flüssigkeit weniger hoch füllen (TA1, TA8)
+export const slowerText = (method) => (method === 'liquid' ? L('Weniger hoch füllen', 'Fill to a lower level')
+  : method === 'din' || method === 'es' ? L('Langsamer betonieren (kleineres v)', 'Pour more slowly (smaller v)')
+  : L('In niedrigeren Abschnitten betonieren', 'Pour in lower lifts'));
+export const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 // ---------- Schalungsdruck ----------
 
@@ -95,7 +107,11 @@ export function pressureSolution(model, r, { explain = false } = {}) {
   {
     let body = '';
     const cap = () => {
-      if (pr.capped) {
+      if (pr.vOut) {
+        // RA1: über 7 m/h gelten die Gleichungen für F1–F4 nicht mehr – der grösstmögliche Wert ist γ·H
+        body += eq(`\\gamma \\cdot H = ${f(pr.gamma, 1)} \\cdot ${f(r.H)} = ${f(pr.hydro)}${u('kN/m^2')}`);
+        body += note(L(`v = ${f(pr.v)} m/h > 7 m/h: Die Gleichungen für F1–F4 gelten nur bis 7 m/h (Leseprobe „Schalungsplanung“, Kap. 2.4, S. 36). Angesetzt ist der grösstmögliche Wert, der hydrostatische Druck γ·H (ebd., S. 37).`, `v = ${f(pr.v)} m/h > 7 m/h: the equations for F1–F4 apply only up to 7 m/h (sample chapter “Schalungsplanung”, ch. 2.4, p. 36). The largest possible value is used, the hydrostatic pressure γ·H (ibid., p. 37).`));
+      } else if (pr.capped) {
         body += eq(`\\gamma \\cdot H = ${f(pr.gamma, 1)} \\cdot ${f(r.H)} = ${f(pr.hydro)}${u('kN/m^2')} < ${f(pr.raw)}${u('kN/m^2')}`);
         body += note(L('Der Druck kann nie grösser sein als hydrostatisch: Es gilt γ·H.', 'The pressure can never exceed the hydrostatic value: γ·H governs.'));
       } else if (p.method !== 'hydro' && p.method !== 'liquid') {
@@ -106,10 +122,10 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       const c = DIN_CLASSES[pr.cls];
       if (p.rate.mode === 'direct') body += given(`v = ${f(pr.v)} m/h`);
       body += given(isFlowing(pr.cls)
-        ? L(`Konsistenz ${pr.cls}: C = ${f(c.C, 1)}, Mindestwert ${c.min} kN/m²`, `Consistency ${pr.cls}: C = ${f(c.C, 1)}, minimum ${c.min} kN/m²`)
+        ? L(`Konsistenz ${pr.cls}: C = ${f(c.C, 1)}, Mindestwert ${c.min} kN/m²`, `Consistency ${pr.cls === 'SVB' ? 'SCC' : pr.cls}: C = ${f(c.C, 1)}, minimum ${c.min} kN/m²`)
         : L(`Konsistenz ${pr.cls}: A = ${c.A}, B = ${c.B}, Mindestwert ${c.min} kN/m²`, `Consistency ${pr.cls}: A = ${c.A}, B = ${c.B}, minimum ${c.min} kN/m²`));
       const k1 = pr.k1;
-      if (k1.how === 'table') body += given(L(`Erstarrungsende t_E = ${f(k1.tE, 0)} h → K₁ = ${f(k1.value)} (Tabellenwert)`, `Final setting t_E = ${f(k1.tE, 0)} h → K₁ = ${f(k1.value)} (table value)`));
+      if (k1.how === 'table') body += given(L(`Erstarrungsende t_E = ${f(k1.tE, 0)} h → K₁ = ${f(k1.value)} (Tabellenwert)`, `Final setting time t_E = ${f(k1.tE, 0)} h → K₁ = ${f(k1.value)} (table value)`));
       else if (k1.how === 'below') body += given(L(`t_E = ${f(k1.tE, 1)} h < 5 h → K₁ = 1.00 (Wert für 5 h)`, `t_E = ${f(k1.tE, 1)} h < 5 h → K₁ = 1.00 (value for 5 h)`));
       else body += eq(isFlowing(pr.cls) ? `K_1 = \\dfrac{t_E}{5} = \\dfrac{${f(k1.tE, 1)}}{5} = ${f(k1.value, 3)}` : `K_1 = 1 + ${c.k} \\cdot (t_E - 5) = 1 + ${c.k} \\cdot (${f(k1.tE, 1)} - 5) = ${f(k1.value, 3)}`);
       const kText = f(k1.value, k1.how === 'table' || k1.how === 'below' ? 2 : 3);
@@ -169,7 +185,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     let body = '';
     const surface = p.method === 'liquid' ? pr.level : r.H;
     if (p.method === 'din' || p.method === 'es') {
-      body += eq(`h_s = \\dfrac{\\sigma_{\\max}}{\\gamma} = \\dfrac{${f(pr.sigma)}}{${f(pr.gamma, 1)}} = ${f(pr.hs, 3)}${u('m')}`);
+      body += eq(`h_s = \\dfrac{\\sigma_{\\max}}{\\gamma} = \\dfrac{${f(pr.sigma)}}{${f(pr.gamma, 1)}} ${relation(sn(f(pr.sigma)) / sn(f(pr.gamma, 1)), f(pr.hs, 3))} ${f(pr.hs, 3)}${u('m')}`);
       if (p.method === 'din') {
         body += eq(`h_E = v \\cdot t_E = ${f(pr.v)} \\cdot ${f(p.din.tE, 1)} ${relation(Number(f(pr.v)) * Number(f(p.din.tE, 1)), f(pr.hE))} ${f(pr.hE)}${u('m')}`);
         body += note(pr.hE < r.H - 1e-9
@@ -205,7 +221,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     if (r.panel) {
       const pn = r.panel;
       const doc = DOCS[pn.doc];
-      body += given(L(`Rahmenschalung ${nm(pn.name)}, Aufbau ${stackText(pn.stack)}${pn.auto ? ' (niedrigster Aufbau ≥ H)' : ''}: Die Anker sitzen an festen Stellen im Element (${doc ? `${nm(doc.name)}${pn.page ? `, S. ${pn.page}` : ''}` : 'Unterlage des Herstellers'}).`, `Panel formwork ${nm(pn.name)}, arrangement ${stackText(pn.stack)}${pn.auto ? ' (lowest arrangement ≥ H)' : ''}: the ties sit at fixed positions in the panel (${doc ? `${nm(doc.name)}${pn.page ? `, p. ${pn.page}` : ''}` : 'manufacturer’s document'}).`));
+      body += given(L(`Rahmenschalung ${nm(pn.name)}, Aufbau ${stackText(pn.stack)}${pn.auto ? ' (niedrigster Aufbau ≥ H)' : ''}: Die Anker sitzen an festen Stellen im Element (${doc ? `${docLabel(doc)}${pn.page ? `, ${pageRef(pn.page)}` : ''}` : 'Unterlage des Herstellers'}).`, `Panel formwork ${nm(pn.name)}, arrangement ${stackText(pn.stack)}${pn.auto ? ' (lowest arrangement ≥ H)' : ''}: the ties sit at fixed positions in the panel (${doc ? `${docLabel(doc)}${pn.page ? `, ${pageRef(pn.page)}` : ''}` : 'manufacturer’s document'}).`));
       if (pn.stack.lying.some((x) => x)) {
         const lyL = pn.stack.levels.filter((l) => l.lying);
         body += note(lyL.length
@@ -237,7 +253,9 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       ? (r.brace
         ? note(L('Der Riegel über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Riegel und Anschluss am Bock trotzdem einbauen. Das Kippmoment ΣR·y ist davon unabhängig gleich F mal Hebelarm der Resultierenden.', 'The waler above the concrete surface gets a small pull towards the wall: install the waler and its connection to the frame anyway. The overturning moment ΣR·y equals F times the lever arm of the resultant regardless.'))
         : note(L('Die Ankerlage über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Anker trotzdem einbauen, die übrigen Kräfte gelten.', 'The tie level above the concrete surface gets a small pull towards the wall: install the ties anyway, the other forces apply.')))
-      : note(L('Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung zum Beton hin. Gurte anders verteilen.', 'One reaction is negative: the waler pulls the formwork towards the concrete. Rearrange the walers.'));
+      : (r.panel
+        ? note(L(`Eine ${r.brace ? 'Riegellage' : 'Ankerlage'} bekommt rechnerisch eine negative Kraft: Die Rechnung als Durchlaufträger über die Ankerlagen ist hier zu grob. Aufbau und Ankerung nach der Unterlage des Herstellers prüfen.`, `A ${r.brace ? 'waler level' : 'tie level'} gets a negative force in the calculation: the continuous-beam model over the tie levels is too coarse here. Check the arrangement and tie layout in the manufacturer’s document.`))
+        : note(L(`Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung ${p.method === 'liquid' ? 'zur Flüssigkeit' : 'zum Beton'} hin. Gurte anders verteilen.`, `One reaction is negative: the waler pulls the formwork towards the ${p.method === 'liquid' ? 'liquid' : 'concrete'}. Rearrange the walers.`)));
     add(r.panel ? (r.brace ? L('Lagerkräfte an den Riegeln (Höhe der Ankerlagen)', 'Reactions at the walers (tie levels)') : L('Lagerkräfte an den Ankerlagen', 'Reactions at the tie levels')) : L('Lagerkräfte an den Gurten', 'Reactions at the walers'), perM, body);
   }
 
@@ -249,7 +267,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     body += proofLine({ label: L('Rahmenschalung', 'Panel formwork'), num: r.pressure.sigma, den: pn.pzul, numName: '\\sigma_{\\max}', denName: `p_{${ZUL()}}`, digits: 2 });
     body += r.brace
       ? note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, gelagert an den Ankerlagen. Mit Stützböcken liegen dort Riegel statt Anker: Das Element ist an denselben Stellen gelagert. Nachgewiesen werden der Druck, die Riegel und die Stützböcke.', 'Sheathing and frame are designed by the manufacturer for p_lim, supported at the tie levels. With brace frames, walers sit there instead of ties, so the panel is supported at the same places. The pressure, the walers and the brace frames are checked.'))
-      : note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, mit seiner Ankerung und Ebenheit. Darum hier keine Nachweise von Schalhaut, Träger und Gurt; nachgewiesen werden der Druck und die Anker.', 'Sheathing and frame are designed by the manufacturer for p_lim, with his tie arrangement and flatness. Hence no checks of sheathing, beam and waler here; the pressure and the ties are checked.'));
+      : note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, mit seiner Ankerung und Ebenheit. Darum hier keine Nachweise von Schalhaut, Träger und Gurt; nachgewiesen werden der Druck und die Anker.', 'Sheathing and frame are designed by the manufacturer for p_lim, with the manufacturer’s tie arrangement and flatness. Hence no checks of sheathing, beam and waler here; the pressure and the ties are checked.'));
     add(L('Rahmenschalung', 'Panel formwork'), L('Druck gegen p<sub>zul</sub> des Systems', 'Pressure against the system’s p<sub>lim</sub>'), body);
   }
 
@@ -258,7 +276,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     const mm = model.members;
     const w = m.waler;
     const mk = MAKER_WALERS[w.profile];
-    const src = mk ? `${nm(DOCS[mk.doc].name)}, ${nm(DOCS[mk.doc].stand)}, ${L('S.', 'p.')} ${mk.page}` : '';
+    const src = mk ? `${docLabel(DOCS[mk.doc])}, ${pageRef(mk.page)}` : '';
     const lastTxt = (ls) => L(`Ausgleich am Wandende: Riegel ℓ_A = ${f(ls.len)} m mit ${ls.n} Anker${ls.n > 1 ? 'n' : ''}`, `Filler at the wall end: waler ℓ_A = ${f(ls.len)} m with ${ls.n} tie${ls.n > 1 ? 's' : ''}`);
     let body = '';
     if (w.doka) {
@@ -413,7 +431,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         const bw = tie.byWaler;
         const t = byWalerText(bw);
         body += eq(`a_{\\text{${L('Anker', 'tie')}}} = ${f(bw.a0)}${u('m')}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
-        body += note(L(`Mit a = ${f(bw.a0)} m hielte${bw.by.length > 1 ? 'n' : ''} ${t.names} nicht (${t.was}). Gewählt ist der grösste Abstand in 5-cm-Schritten, bei dem Anker${bw.etaF0 !== null ? `, ${t.gw} und Ebenheit` : ` und ${t.gw}`} halten (Nachweise unten).`, `With a = ${f(bw.a0)} m the ${t.names} would not hold (${t.was}). Chosen is the largest spacing in 5 cm steps at which the tie${bw.etaF0 !== null ? `, ${t.gw} and flatness` : ` and ${t.gw}`} hold (checks below).`));
+        body += note(L(`Mit a = ${f(bw.a0)} m ${t.fail} (${t.was}). Gewählt ist der grösste Abstand in 5-cm-Schritten, bei dem Anker${bw.etaF0 !== null ? `, ${t.gw} und Ebenheit` : ` und ${t.gw}`} halten (Nachweise unten).`, `With a = ${f(bw.a0)} m ${t.fail} (${t.was}). Chosen is the largest spacing in 5 cm steps at which the tie${bw.etaF0 !== null ? `, ${t.gw} and flatness` : ` and ${t.gw}`} hold (checks below).`));
         body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L(`(massgebend: ${t.names})`, `(governing: ${t.names})`)}}`);
       } else if (tie.mode === 'calc') body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
       else if (r.panel && Math.abs(tie.a - r.panel.a) < 1e-9) body += given(L(`Ankerabstand a = ${f(tie.a)} m nach der Unterlage von ${nm(r.panel.name)}`, `Tie spacing a = ${f(tie.a)} m per the ${nm(r.panel.name)} document`));
@@ -423,7 +441,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         const gl = tie.lying.governing;
         body += given(L(`Ankerlage${lyRows.length > 1 ? 'n' : ''} ${lyRows.map((x) => x.name).join(', ')} im liegenden Element: zwei Anker je Element der Länge ℓ = ${f(r.lyingRow.len)} m, Einflussbreite a_L = ℓ/2 = ${f(tie.lying.a)} m`, `Tie level${lyRows.length > 1 ? 's' : ''} ${lyRows.map((x) => x.name).join(', ')} in the horizontal panel: two ties per panel of length ℓ = ${f(r.lyingRow.len)} m, tributary width a_L = ℓ/2 = ${f(tie.lying.a)} m`));
         if (gl.R > 0) body += eq(`a_{L,${ERF()}} = \\dfrac{F_{${ZUL()}}}{${gl.name}} = \\dfrac{${f(tie.F, 1)}}{${f(gl.R)}} ${relation(sn(f(tie.F, 1)) / sn(f(gl.R)), f(tie.lying.aReq, 3))} ${f(tie.lying.aReq, 3)}${u('m')}`);
-        else body += note(L(`Lage ${gl.name} erhält keine Druckkraft (${gl.name} = ${f(gl.R)} kN/m, z. B. über dem Beton): kein Abstand nötig.`, `Level ${gl.name} receives no pressure (${gl.name} = ${f(gl.R)} kN/m, e.g. above the concrete): no spacing needed.`));
+        else body += note(L(`Lage ${gl.name} erhält keine Druckkraft (${gl.name} = ${f(gl.R).replace(/^-/, '−')} kN/m, z. B. über dem Beton): kein Abstand nötig.`, `Level ${gl.name} receives no pressure (${gl.name} = ${f(gl.R).replace(/^-/, '−')} kN/m, e.g. above the concrete): no spacing needed.`));
       }
       for (const row of tie.rows) {
         body += proofLine({ label: r.panel ? L(`Ankerlage ${row.name}`, `Tie level ${row.name}`) : L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot ${lyRows.includes(row) ? 'a_L' : 'a'}`, denName: `F_{${ZUL()}}` });
@@ -476,7 +494,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     const frameText = b.frame ? `${nm(b.frame.name)}: ` : '';
     if (b.frame && b.frame.geo) {
       const g = b.frame.geo;
-      const gd = g.doc && DOCS[g.doc] ? `${nm(DOCS[g.doc].name)}, ${nm(DOCS[g.doc].stand)}, ` : '';
+      const gd = g.doc && DOCS[g.doc] ? `${docLabel(DOCS[g.doc])}, ` : '';
       const parts = [g.X !== undefined ? `X = ${f(g.X)} m` : '', g.a ? `a = ${f(g.a)} m` : ''].filter(Boolean).join(', ');
       body += note(L(`Skizze nach der Zeichnung des Herstellers (${gd}S. ${g.page}), ab der Betonfläche: ${parts} (X Austritt des Ankers aus der Platte${g.a ? ', a Abstützung hinten' : ''}). Gerechnet wird mit dem Hebelarm b = ${fm(b.b)} m.`, `Sketch after the manufacturer’s drawing (${gd}p. ${g.page}), from the concrete face: ${parts} (X where the anchor leaves the slab${g.a ? ', a rear support' : ''}). The calculation uses the lever arm b = ${fm(b.b)} m.`));
       const gapA = frameGap(b.frame, b.cap && b.cap.base ? b.cap.base.d : null);
@@ -488,10 +506,10 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       const ld = refLoad(rf);
       const fa = (ld.F * rf.e) / Math.cos(Math.PI / 4);
       const doc = DOCS[b.frame.doc];
-      body += note(L(`Belastungstabelle des Herstellers (${nm(doc.name)}, ${nm(doc.stand)}, S. ${b.frame.page}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → Ankerkraft Z_k = ${f(rf.Z, 0)} kN, Abstützkraft V_k = ${f(rf.V, 0)} kN je Bock. Mit demselben Druckbild (hydrostatisch bis σ, darüber konstant) gibt die Formel unten F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; der Hebelarm zur Abstützung folgt aus b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${fm(refLever(rf))} m.${rf.V1 !== undefined ? ` Kontrolle vorderer Fuss: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (Tabelle: ${f(rf.V1, 1)} kN).` : ''}`, `Manufacturer’s load table (${nm(doc.name)}, ${nm(doc.stand)}, p. ${b.frame.page}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → anchor force Z_k = ${f(rf.Z, 0)} kN, support force V_k = ${f(rf.V, 0)} kN per frame. With the same pressure diagram (hydrostatic up to σ, constant above) the formula below gives F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; the lever arm to the rear support follows from b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${fm(refLever(rf))} m.${rf.V1 !== undefined ? ` Check at the front foot: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (table: ${f(rf.V1, 1)} kN).` : ''}`));
+      body += note(L(`Belastungstabelle des Herstellers (${docLabel(doc)}, ${pageRef(b.frame.page)}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → Ankerkraft Z_k = ${f(rf.Z, 0)} kN, Abstützkraft V_k = ${f(rf.V, 0)} kN je Bock. Mit demselben Druckbild (hydrostatisch bis σ, darüber konstant) gibt die Formel unten F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; der Hebelarm zur Abstützung folgt aus b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${fm(refLever(rf))} m.${rf.V1 !== undefined ? ` Kontrolle vorderer Fuss: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (Tabelle: ${f(rf.V1, 1)} kN).` : ''}`, `Manufacturer’s load table (${docLabel(doc)}, ${pageRef(b.frame.page)}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → anchor force Z_k = ${f(rf.Z, 0)} kN, support force V_k = ${f(rf.V, 0)} kN per frame. With the same pressure diagram (hydrostatic up to σ, constant above) the formula below gives F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; the lever arm to the rear support follows from b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${fm(refLever(rf))} m.${rf.V1 !== undefined ? ` Check at the front foot: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (table: ${f(rf.V1, 1)} kN).` : ''}`));
     } else if (b.frame) {
       const doc = DOCS[b.frame.doc];
-      body += note(L(`${nm(b.frame.name)} nach ${nm(doc.name)} (${nm(doc.stand)}, S. ${b.frame.page}): bis H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, Frischbetondruck bis ${f(b.frame.pmax, 0)} kN/m² (Broschüre 09/2018, S. 5)` : ''}, 2 Anker je Bock unter 45°. Die Belastungstabellen stehen in einer eigenen Bemessungsunterlage des Herstellers${b.frame.shape ? `, die nicht frei zugänglich ist. b ist mit dem Abstand vom Austritt des Ankers bis zur Abstützung hinten aus der Zeichnung vorbelegt (${f(b.frame.shape.rear)} m); eine Grenze für die Einflussbreite je Bock steht erst in dieser Unterlage.` : '; h_d und b nach dessen Zeichnung eingeben.'}`, `${nm(b.frame.name)} after ${nm(doc.name)} (${nm(doc.stand)}, p. ${b.frame.page}): up to H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, fresh concrete pressure up to ${f(b.frame.pmax, 0)} kN/m² (brochure 09/2018, p. 5)` : ''}, 2 anchors per frame at 45°. The load tables are in a separate design document of the manufacturer${b.frame.shape ? ` that is not freely available. b is preset to the distance from the anchor exit to the rear support taken from the drawing (${f(b.frame.shape.rear)} m); a limit for the tributary width per frame is only given in that document.` : '; enter h_d and b from its drawing.'}`));
+      body += note(L(`${nm(b.frame.name)} nach ${docLabel(doc)}, ${pageRef(b.frame.page)}: bis H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, Frischbetondruck bis ${f(b.frame.pmax, 0)} kN/m² (Broschüre 09/2018, S. 5)` : ''}, 2 Anker je Bock unter 45°. Die Belastungstabellen stehen in einer eigenen Bemessungsunterlage des Herstellers${b.frame.shape ? `, die nicht frei zugänglich ist. b ist mit dem Abstand vom Austritt des Ankers bis zur Abstützung hinten aus der Zeichnung vorbelegt (${f(b.frame.shape.rear)} m); eine Grenze für die Einflussbreite je Bock steht erst in dieser Unterlage.` : '; h_d und b nach dessen Zeichnung eingeben.'}`, `${nm(b.frame.name)} after ${docLabel(doc)}, ${pageRef(b.frame.page)}: up to H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, fresh concrete pressure up to ${f(b.frame.pmax, 0)} kN/m² (brochure 09/2018, p. 5)` : ''}, 2 anchors per frame at 45°. The load tables are in a separate design document of the manufacturer${b.frame.shape ? ` that is not freely available. b is preset to the distance from the anchor exit to the rear support taken from the drawing (${f(b.frame.shape.rear)} m); a limit for the tributary width per frame is only given in that document.` : '; enter h_d and b from its drawing.'}`));
     }
     body += given(L(`${frameText || 'Stützbock: '}Strebe in h_d = ${fm(b.hd)} m, Fussabstand b = ${fm(b.b)} m`, `${frameText || 'Brace frame: '}strut at h_d = ${fm(b.hd)} m, base b = ${fm(b.b)} m`));
     if (b.cap) {
@@ -513,10 +531,10 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       : L('Neigung nach der Unterlage des Herstellers: Die Anker werden unter 45° eingebaut, ein senkrechter Anker ist nicht vorgesehen. Ein steilerer Anker nimmt mehr Last auf: Bei 55° statt 45° steigt die Ankerkraft um über 20 % (Doka, Abstützbock Variabel, „Einbau von Schrägankern“).', 'Inclination per the manufacturer’s document: the anchors are installed at 45°, a vertical anchor is not provided for. A steeper anchor carries more load: at 55° instead of 45° the anchor force rises by more than 20 % (Doka, brace frame Variabel, “installing inclined anchors”).'));
     body += eq(`\\alpha = \\arctan\\dfrac{Z}{H} = \\arctan\\dfrac{${f(b.Z)}}{${f(b.H)}} = ${f(an.alphaF, 1)}^\\circ`);
     if (an.flat) {
-      body += eq(`\\alpha \\le \\varphi:\\quad F_A = \\dfrac{H}{\\cos\\varphi} = \\dfrac{${f(b.H)}}{\\cos ${f(an.phi, 0)}^\\circ} = ${f(an.FA)}${u('kN/m')}`);
+      body += eq(`\\alpha \\le \\varphi:\\quad F_A = \\dfrac{H}{\\cos\\varphi} = \\dfrac{${f(b.H)}}{\\cos ${f(an.phi, 0)}^\\circ} ${relation(sn(f(b.H)) / Math.cos((sn(f(an.phi, 0)) * Math.PI) / 180), f(an.FA))} ${f(an.FA)}${u('kN/m')}`);
       body += note(L(`Die Resultierende ist flacher als der Anker. Der Anker zieht den Fuss mit H · tan φ = ${f(b.H * Math.tan((an.phi * Math.PI) / 180))} kN/m nach unten, mehr als Z. Der Rest von ${f(an.press)} kN/m drückt den Fuss auf die Platte.`, `The resultant is flatter than the anchor. The anchor pulls the foot down with H · tan φ = ${f(b.H * Math.tan((an.phi * Math.PI) / 180))} kN/m, more than Z. The remaining ${f(an.press)} kN/m presses the foot onto the slab.`));
     } else {
-      body += eq(`\\alpha > \\varphi:\\quad F_A = \\sqrt{H^2 + Z^2} = \\sqrt{${f(b.H)}^2 + ${f(b.Z)}^2} = ${f(an.FA)}${u('kN/m')}`);
+      body += eq(`\\alpha > \\varphi:\\quad F_A = \\sqrt{H^2 + Z^2} = \\sqrt{${f(b.H)}^2 + ${f(b.Z)}^2} ${relation(Math.hypot(sn(f(b.H)), sn(f(b.Z))), f(an.FA))} ${f(an.FA)}${u('kN/m')}`);
       body += eq(`\\beta = \\alpha - \\varphi = ${f(an.beta, 1)}^\\circ,\\qquad U = 2 \\cdot F_A \\cdot \\sin\\dfrac{\\beta}{2} = ${f(an.U)}${u('kN/m')}`);
       body += eq(`\\gamma = 90^\\circ - \\dfrac{\\alpha + \\varphi}{2} = ${f(an.gamma, 1)}^\\circ:\\quad U_V = U \\cdot \\sin\\gamma = ${f(an.UV)}${u('kN/m')},\\quad U_H = U \\cdot \\cos\\gamma = ${f(an.UH)}${u('kN/m')}`);
       body += note(L('Die Resultierende steht steiler als der Anker. Der Stab knickt an der Plattenoberkante, die Umlenkkraft U geht in die Bodenplatte. Bewehrung der Platte für U_V und U_H prüfen.', 'The resultant is steeper than the anchor. The rod bends at the top of the slab and the deviation force U goes into the base slab. Check the slab reinforcement for U_V and U_H.'));
@@ -531,7 +549,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       body += eq(b.limited
         ? `e_{\\text{${L('Anker', 'anchor')}}} = \\min(${f(b.eCalc)};\\ e_{\\max}) = \\min(${f(b.eCalc)};\\ ${f(b.emax)}) = ${f(bw.a0)}${u('m')}`
         : `e_{\\text{${L('Anker', 'anchor')}}} = ${f(bw.a0)}${u('m')}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
-      body += note(L(`Mit e = ${f(bw.a0)} m hielte${bw.by.length > 1 ? 'n' : ''} ${t.names} nicht (${t.was}). Gewählt ist der grösste Abstand in 5-cm-Schritten, bei dem alles hält (Nachweise unten).`, `With e = ${f(bw.a0)} m the ${t.names} would not hold (${t.was}). Chosen is the largest spacing in 5 cm steps at which everything holds (checks below).`));
+      body += note(L(`Mit e = ${f(bw.a0)} m ${t.fail} (${t.was}). Gewählt ist der grösste Abstand in 5-cm-Schritten, bei dem alles hält (Nachweise unten).`, `With e = ${f(bw.a0)} m ${t.fail} (${t.was}). Chosen is the largest spacing in 5 cm steps at which everything holds (checks below).`));
       body += res(`e = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L(`(massgebend: ${t.names})`, `(governing: ${t.names})`)}}`);
     } else if (b.mode === 'calc' && b.limited) body += res(`e = \\min(${f(b.eCalc)};\\ e_{\\max}) = \\min(${f(b.eCalc)};\\ ${f(b.emax)}) = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(auf 5 cm abgerundet, höchstens wie in der Belastungstabelle)', '(rounded down to 5 cm, at most as in the load table)')}}`);
     else if (b.mode === 'calc') body += res(`e = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
@@ -542,11 +560,11 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     if (b.limit) {
       for (const x of b.limit.parts) {
         body += x.kind === 'p'
-          ? proofLine({ label: L('Frischbetondruck am Bock', 'Fresh concrete pressure at the frame'), num: x.value, den: x.max, numName: '\\sigma_{\\max}', denName: 'p_{\\max}', digits: 2 })
+          ? proofLine({ label: model.pressure.method === 'liquid' ? L('Druck am Bock', 'Pressure at the frame') : L('Frischbetondruck am Bock', 'Fresh concrete pressure at the frame'), num: x.value, den: x.max, numName: '\\sigma_{\\max}', denName: 'p_{\\max}', digits: 2 })
           : proofLine({ label: L('Bockabstand', 'Frame spacing'), num: x.value, den: x.max, numName: 'e', denName: 'e_{\\max}', digits: 2 });
       }
-      body += note(L(`Grenzen des Herstellers für ${nm(b.frame.name)}: ${b.limit.parts.map((x) => (x.kind === 'p' ? `Frischbetondruck bis p_max = ${f(x.max, 0)} kN/m²` : `Einflussbreite je Bock bis e_max = ${f(x.max)} m (Belastungstabelle)`)).join(', ')}. Darüber ist der Bock nicht nachgewiesen: Böcke enger stellen, langsamer betonieren oder einen anderen Bock wählen.`,
-        `Manufacturer’s limits for ${nm(b.frame.name)}: ${b.limit.parts.map((x) => (x.kind === 'p' ? `fresh concrete pressure up to p_max = ${f(x.max, 0)} kN/m²` : `tributary width per frame up to e_max = ${f(x.max)} m (load table)`)).join(', ')}. Beyond that the frame is not verified: place the frames closer, pour more slowly or choose another frame.`));
+      body += note(L(`Grenzen des Herstellers für ${nm(b.frame.name)}: ${b.limit.parts.map((x) => (x.kind === 'p' ? `${model.pressure.method === 'liquid' ? 'Druck' : 'Frischbetondruck'} bis p_max = ${f(x.max, x.max % 1 ? 2 : 0)} kN/m²${x.byH ? ` (Belastungstabelle bei H = ${f(x.H)} m)` : ''}` : `Einflussbreite je Bock bis e_max = ${f(x.max)} m (Belastungstabelle)`)).join(', ')}. Darüber ist der Bock nicht nachgewiesen: Böcke enger stellen, ${lowerFirst(slowerText(model.pressure.method))} oder einen anderen Bock wählen.`,
+        `Manufacturer’s limits for ${nm(b.frame.name)}: ${b.limit.parts.map((x) => (x.kind === 'p' ? `${model.pressure.method === 'liquid' ? 'pressure' : 'fresh concrete pressure'} up to p_max = ${f(x.max, x.max % 1 ? 2 : 0)} kN/m²${x.byH ? ` (load table at H = ${f(x.H)} m)` : ''}` : `tributary width per frame up to e_max = ${f(x.max)} m (load table)`)).join(', ')}. Beyond that the frame is not verified: place the frames closer, ${lowerFirst(slowerText(model.pressure.method))} or choose another frame.`));
     }
     body += note(L('Modell: Pfosten am Fuss gelenkig verankert (Zug Z und Schub H), Strebe von h_d zum hinteren Fusspunkt im Abstand b; hinten drückt der Stützbock mit Z auf die Platte. Gurtkräfte als Einzellasten am Pfosten. Die Bodenplatte muss Zug, Druck und Umlenkkraft aufnehmen; die Werte des Herstellers (Belastungstabellen des Stützbocks) gehen vor.', 'Model: post pinned and anchored at its foot (tension Z and shear H), strut from h_d to the rear base point at distance b; at the rear the frame presses on the slab with Z. Waler forces act as point loads on the post. The base slab must take tension, compression and the deviation force; the manufacturer’s values (load tables of the brace frame) take precedence.'));
     const gw = r.panel ? L('Riegel', 'Waler') : L('Gurt', 'Waler');
@@ -606,6 +624,7 @@ export function buoyancySolution(model, r, { explain = false } = {}) {
   const parts = [];
   let n = 0;
   const add = (title, hint, body) => parts.push(step(++n, title, hint, body));
+  const manyParts = r.rows.reduce((sum, x) => sum + (x.item.n || 1), 0) > 1;
   // Name des Nutzers: „_“ als Zeichenreferenz, sonst macht subs() in given() daraus einen Index (Rohr_DN100)
   const label = (row, i) => (row.item.name ? escapeHtml(row.item.name).replace(/_/g, '&#95;') : `${L('Teil', 'Part')} ${i + 1}`);
   {
@@ -618,7 +637,7 @@ export function buoyancySolution(model, r, { explain = false } = {}) {
       else body += eq(`V = ${f(it.V, 3)} \\cdot ${it.n} = ${f(row.V, 4)}${u('m^3')}`);
     });
     if (r.rows.length > 1) body += res(`V = ${underlined(`${f(r.V, 4)}${u('m^3')}`)}`);
-    add(L('Verdrängtes Volumen', 'Displaced volume'), L('Volumen der Teile im Medium', 'Volume of the parts in the medium'), body);
+    add(L('Verdrängtes Volumen', 'Displaced volume'), manyParts ? L('Volumen der Teile im Medium', 'Volume of the parts in the medium') : L('Volumen des Teils im Medium', 'Volume of the part in the medium'), body);
   }
   {
     let body = '';
@@ -632,12 +651,13 @@ export function buoyancySolution(model, r, { explain = false } = {}) {
     r.rows.forEach((row, i) => {
       const it = row.item;
       const per = it.kind === 'volume' ? L('je Stück', 'each') : L('je m', 'per m');
-      if (it.gUnit === 'kg') body += eq(`g_{${i + 1}} = ${f(it.g, 2)}${u(it.kind === 'volume' ? 'kg' : 'kg/m')} \\cdot ${G_ACC} / 1000 = ${f(row.g, 4)}${u(it.kind === 'volume' ? 'kN' : 'kN/m')}`);
+      // TB13: auch Teile in kg mit Namen, dann die Umrechnung
+      if (it.gUnit === 'kg') body += given(`${label(row, i)}: g = ${f(it.g, 2)} ${it.kind === 'volume' ? 'kg' : 'kg/m'} (${per})`) + eq(`g_{${i + 1}} = ${f(it.g, 2)}${u(it.kind === 'volume' ? 'kg' : 'kg/m')} \\cdot ${G_ACC} / 1000 = ${f(row.g, 4)}${u(it.kind === 'volume' ? 'kN' : 'kN/m')}`);
       else body += given(`${label(row, i)}: g = ${f(it.g, 3)} ${it.kind === 'volume' ? 'kN' : 'kN/m'} (${per})`);
       body += eq(it.kind === 'volume' ? `G_{${i + 1}} = ${f(row.g, 4)} \\cdot ${it.n} = ${f(row.G, 3)}${u('kN')}` : `G_{${i + 1}} = ${f(row.g, 4)} \\cdot ${f(it.l)} \\cdot ${it.n} = ${f(row.G, 3)}${u('kN')}`);
     });
     if (r.rows.length > 1) body += res(`G = ${underlined(`${f(r.G, 3)}${u('kN')}`)}`);
-    add(L('Eigengewicht', 'Self-weight'), L('hält die Teile unten', 'holds the parts down'), body);
+    add(L('Eigengewicht', 'Self-weight'), manyParts ? L('hält die Teile unten', 'holds the parts down') : L('hält das Teil unten', 'holds the part down'), body);
   }
   {
     let body = '';

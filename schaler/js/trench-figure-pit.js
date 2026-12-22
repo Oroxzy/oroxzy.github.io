@@ -112,28 +112,35 @@ export function trenchPitFigure(model, r, frame) {
   }
   over += K.label(xOut + 4, yS + 17, `e_ah = ${f(r.eah)} kN/m²`, { ...T.earth });
 
-  // Wand (Innenseite xIn, Boden rechts), unter der Sohle eingebunden bis zur Bruchlinie
+  // Wand (Innenseite xIn, Boden rechts), unter der Sohle eingebunden bis zur Bruchlinie: Sie endet an der Zacke
+  // (Zuschnitt), der Boden läuft darunter weiter (vorher deckte ein weisses Feld den Boden ab)
+  const yCut = yWallEnd + 6;
+  let wall = '';
   if (!r.soldier) {
     const tc = clamp(tw * 0.3, 2, 3.2);
-    s += K.part('steelView', { x: xIn, y: Y(0), w: tw, h: yWallEnd - Y(0) });
-    s += K.part('steel', { x: xIn + tw - tc, y: Y(0), w: tc, h: yWallEnd - Y(0) }, { width: lw.thin, hatch: false });
+    wall += K.part('steelView', { x: xIn, y: Y(0), w: tw, h: yCut - Y(0) }, { width: lw.cut });
+    wall += K.part('steel', { x: xIn + tw - tc, y: Y(0), w: tc, h: yCut - Y(0) }, { width: lw.edge, hatch: false });
   } else {
     const tf = clamp(tw * 0.17, 2.4, 3.6);
     const bt = clamp(tw * 0.34, 5, 8);
     if (t.top > 0) {
-      s += K.part('steelView', { x: xIn, y: Y(0), w: tw, h: y0 - Y(0) });
-      s += K.line(xIn + tw - tf, Y(0), xIn + tw - tf, y0, { color: pal.steelLine, cls: 'sk-brace-out' });
+      wall += K.part('steelView', { x: xIn, y: Y(0), w: tw, h: y0 - Y(0) });
+      wall += K.line(xIn + tw - tf, Y(0), xIn + tw - tf, y0, { color: pal.steelLine, cls: 'sk-brace-out' });
     }
     // unter der Sohle ohne Bohlen: Träger in Ansicht
-    s += K.part('steelView', { x: xIn, y: yS, w: tw, h: yWallEnd - yS });
-    s += `<path class="sk-brace-out" d="M${r1(xIn + tw - tf)},${r1(y0)} V${r1(yS)} M${r1(xIn + tw)},${r1(y0)} V${r1(yS)}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}" stroke-dasharray="${lw.hidden}"/>`;
+    wall += K.part('steelView', { x: xIn, y: yS, w: tw, h: yCut - yS });
+    wall += `<path class="sk-brace-out" d="M${r1(xIn + tw - tf)},${r1(y0)} V${r1(yS)} M${r1(xIn + tw)},${r1(y0)} V${r1(yS)}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}" stroke-dasharray="${lw.hidden}"/>`;
     const yB0 = t.top > 0 ? y0 - Math.min(5, t.top * k) : y0;
     const nB = Math.max(1, Math.round((yS - yB0) / clamp(0.22 * k, 11, 24)));
     // Bohlen hinter dem vorderen Flansch (zwischen den Flanschen, erdseitig)
-    for (let i = 0; i < nB; i++) s += K.part('timber', { x: xIn + tf, y: yB0 + ((yS - yB0) * i) / nB, w: bt, h: (yS - yB0) / nB }, { width: lw.edge });
-    s += K.part('steelView', { x: xIn, y: Y(0), w: tf, h: yWallEnd - Y(0) }, { width: lw.edge });
+    for (let i = 0; i < nB; i++) wall += K.part('timber', { x: xIn + tf, y: yB0 + ((yS - yB0) * i) / nB, w: bt, h: (yS - yB0) / nB }, { width: (lw.cut + lw.edge) / 2 });
+    wall += K.part('steelView', { x: xIn, y: Y(0), w: tf, h: yCut - Y(0) }, { width: lw.edge });
   }
-  s += `<path class="sk-paper" d="M${r1(xIn - 3)},${r1(yWallEnd)} H${r1(xOut + 3)} V${r1(yWallEnd + 9)} H${r1(xIn - 3)} Z" fill="${pal.paper}"/>`;
+  const zig = [[xIn - 4, yWallEnd + 1], [xIn - 4 + (tw + 8) * 0.3, yWallEnd - 3], [xIn - 4 + (tw + 8) * 0.7, yWallEnd + 5], [xOut + 4, yWallEnd + 1]];
+  const clip = `M${r1(xIn - 20)},${r1(Y(0) - 30)} H${r1(xOut + 20)} V${r1(yWallEnd + 1)} ${zig.slice().reverse().map(([x, y]) => `L${r1(x)},${r1(y)}`).join(' ')} H${r1(xIn - 20)} Z`;
+  // Kennung mit der Lage, damit zwei Skizzen auf einer Seite (Druck, Test) nicht denselben Zuschnitt teilen
+  const cid = `skc-tp-foot-${Math.round(xIn)}-${Math.round(yWallEnd)}-${Math.round(tw)}`;
+  s += `<clipPath id="${cid}"><path d="${clip}"/></clipPath><g clip-path="url(#${cid})">${wall}</g>`;
   s += `<path class="sk-break" d="M${r1(xIn - 4)},${r1(yWallEnd + 1)} l${r1((tw + 8) * 0.3)},-4 l${r1((tw + 8) * 0.4)},8 l${r1((tw + 8) * 0.3)},-4" fill="none" stroke="${pal.muted}" stroke-width="${lw.thin + 0.2}" stroke-linejoin="round"/>`;
   if (r.wall.foot && t.foot === 'fixed') {
     let d = '';
@@ -257,7 +264,7 @@ export function trenchPitFigure(model, r, frame) {
         const free = boxes.every((b) => !placed.some((q) => b[0] < q[0] + q[2] && q[0] < b[0] + b[2] && b[1] < q[1] + q[3] && q[1] < b[1] + b[3]));
         if (nearRaker || !free || bx - bw2 * cA / 2 < xT) continue;
         placed.push(...boxes);
-        over += `<text class="sk-muted" x="${r1(bx)}" y="${r1(by)}" font-size="9.5" fill="${pal.muted}" text-anchor="middle" transform="rotate(${r1(-geo.alpha)} ${r1(bx)} ${r1(by)})">${bTxt}</text>`;
+        over += `<text class="sk-muted" x="${r1(bx)}" y="${r1(by)}" font-size="10" fill="${pal.muted}" text-anchor="middle" transform="rotate(${r1(-geo.alpha)} ${r1(bx)} ${r1(by)})">${bTxt}</text>`;
         bermLabel = true;
         break;
       }
@@ -301,7 +308,7 @@ export function trenchPitFigure(model, r, frame) {
   const wallText = r.soldier ? `${r.wall.name} · b_T = ${f(t.post.spacing)} m` : r.wall.name;
   over += K.labelFree(placed, xIn - 4, yS + 17, wallText, { ...T.muted, anchor: 'end', size: 10.5 });
   const eTxt = L('Einbindung (nicht nachgewiesen)', 'Embedment (not checked)');
-  over += K.labelFree(placed, xOut + 5, yWallEnd - 3, eTxt, { ...T.muted, size: 9.5 }) || K.labelFree(placed, xIn - 6, yWallEnd - 3, eTxt, { ...T.muted, anchor: 'end', size: 9.5 });
+  over += K.labelFree(placed, xOut + 5, yWallEnd - 3, eTxt, { ...T.muted, size: 10 }) || K.labelFree(placed, xIn - 6, yWallEnd - 3, eTxt, { ...T.muted, anchor: 'end', size: 10 });
 
   // Massketten links: Wandkopf, Gelände, Lagen, Oberkante Fundament, Sohle; daneben h
   const keys = [0, t.top, ...lvs.map((lv) => lv.s), D - geo.hs, D].filter((v) => v >= -1e-9 && v <= D + 1e-9).sort((p, q) => p - q).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 1e-6);

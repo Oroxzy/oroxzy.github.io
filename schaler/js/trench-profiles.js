@@ -1,4 +1,4 @@
-// Profile der Grabenspriessung, automatisch erzeugt (tools/trench-profiles.mjs) – nicht von Hand ändern.
+// Profile des Grabenverbaus, automatisch erzeugt (tools/trench-profiles.mjs) – nicht von Hand ändern.
 // Quelle: Profilliste von BeamSmith Web (Repo BeaMaxDeluxe, web/data/profiles.js, Stand 38b940c 2026-11-29).
 // Wände: 165 Profile (KD 12, CR 4, FLP 18, SLP 2, L 1, ZP 9, LARSSEN 53, HOESCH 16, VL 30, ZZ 20): Katalogwerte der frei
 //   herunterladbaren Herstellerkataloge Hirnböck Stabau 2022 und Hoesch Spundwand 2023 (src, Seite p).

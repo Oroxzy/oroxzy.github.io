@@ -183,9 +183,9 @@ export function trenchFrontFigure(model, r) {
     `${L('Longarine', 'Waler')} ${walerName}, L = ${f(wl.L)} m (${t.waler.n} ${t.waler.n === 1 ? L('Feld', 'span') : L('Felder', 'spans')} ${L('à', 'of')} ${f(t.waler.a)} m) · ${r.pit ? L('Steife', 'Raker') : L('Spriess', 'Strut')} ${L(t.strut.profile, timberEn(t.strut.profile))}${t.strut.alpha > 0 ? `, α = ${f(t.strut.alpha, 1)}°` : ''}`,
   ];
   if (cut) lines.push(L(`dargestellt sind die ersten ${f(xMax)} m der Longarine`, `shown: the first ${f(xMax)} m of the waler`));
-  lines.forEach((text, i) => { over += K.txt(xA, yEnd + 22 + i * 14, text, { ...T.muted, size: 10.5 }); });
+  lines.forEach((text, i) => { over += K.txt(xA, yEnd + 22 + i * 16, text, { ...T.muted, size: 10.5 }); });
   const W = Math.max(xB + 78, xA + Math.max(...lines.map((x) => textWidth(x, 10.5))) + 12);
-  const H = yEnd + 22 + (lines.length - 1) * 14 + 12;
+  const H = yEnd + 22 + (lines.length - 1) * 16 + 12;
   const aria = r.pit
     ? L('Ansicht der Baugrubenwand mit Grundriss: Verbau, Longarinen je Lage, Steifen, Gelände, Sohle und Masse', 'Elevation of the pit wall with plan: sheeting, walers per level, rakers, ground, base and dimensions')
     : L('Ansicht der Grabenwand mit Grundriss: Verbau, Longarinen je Lage, Spriesse, Gelände, Sohle und Masse', 'Elevation of the trench wall with plan: sheeting, walers per level, struts, ground, base and dimensions');

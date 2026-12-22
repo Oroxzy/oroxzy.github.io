@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, panelTies, lyingTieRow, walerCross, isDokaWaler, dokaWalerRows, layoutTies, evenTies, walerByElement } from './catalog.js';
+import { TIES, beamValues, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, framePmax, PANELS, panelStack, usesPanel, panelTieRow, panelTies, lyingTieRow, walerCross, isDokaWaler, dokaWalerRows, layoutTies, evenTies, walerByElement } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -146,15 +146,18 @@ export function computeFormwork(model) {
   // Warnungen zum Gültigkeitsbereich
   const pr = out.pressure;
   if (p.method === 'din') {
-    if (!isFlowing(pr.cls) && pr.v > DIN_V_MAX + 1e-9) out.warnings.push({ key: 'vMax', v: pr.v });
-    if (!isFlowing(pr.cls) && H > DIN_H_MAX + 1e-9) out.warnings.push({ key: 'hMax', H });
+    if (pr.vOut) out.warnings.push({ key: 'vMax', v: pr.v, hydro: pr.hydro });
+    // H > 10 m, t_E > 20 h: weitergerechnet und gewarnt – gilt ohnehin γ·H, liegt das Ergebnis auf der sicheren Seite (RA4)
+    const exact = !pr.vOut && !pr.capped;
+    if (exact && !isFlowing(pr.cls) && H > DIN_H_MAX + 1e-9) out.warnings.push({ key: 'hMax', H });
     if (pr.k1.how === 'below') out.warnings.push({ key: 'tEBelow', tE: pr.k1.tE });
-    if (pr.k1.how === 'above') out.warnings.push({ key: 'tEAbove', tE: pr.k1.tE });
-    if (pr.hE < H - 1e-9) out.warnings.push({ key: 'wander', hE: pr.hE });
+    if (exact && pr.k1.how === 'above') out.warnings.push({ key: 'tEAbove', tE: pr.k1.tE });
+    // σ = γ·H (über 7 m/h oder gekappt): das Druckbild ist schon ganz hydrostatisch, das Wandern ändert nichts (Ä-8)
+    if (exact && pr.hE < H - 1e-9) out.warnings.push({ key: 'wander', hE: pr.hE });
     if (pr.temp && pr.temp.capped) out.warnings.push({ key: 'tempCap', dT: pr.temp.dT });
   }
   if (p.method === 'es' && (pr.k.how === 'below' || pr.k.how === 'above')) out.warnings.push({ key: 'esTemp', temp: p.es.temp });
-  if (pr.capped) out.warnings.push({ key: 'capped', raw: pr.raw, hydro: pr.hydro });
+  if (pr.capped) out.warnings.push({ key: 'capped', raw: pr.raw, hydro: pr.hydro, outside: p.method === 'din' && ((!isFlowing(pr.cls) && H > DIN_H_MAX + 1e-9) || pr.k1.how === 'above') });
 
   // Durchlaufträger je m Wandlänge: Last = Druckbild, Stützen = Gurte (eingegeben oder automatisch gelegt)
   const sys = model.system;
@@ -209,6 +212,7 @@ export function computeFormwork(model) {
     // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
     brace.emax = frameEmax(brace.frameData, H, out.pressure.sigma);
     brace.outside = !!brace.emax && !frameRow(brace.frameData, H, out.pressure.sigma);
+    brace.pmax = framePmax(brace.frameData, H); // p_max nach der Tabellenzeile der Höhe H (RA3)
     out.brace = braceDesign(out.reactions, brace);
     if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e, 2);
@@ -216,7 +220,8 @@ export function computeFormwork(model) {
     // vorgegebener Bockabstand bis zur grössten Einflussbreite der Belastungstabelle
     const fd = out.brace.frame;
     const lim = [];
-    if (fd && fd.pmax) lim.push({ kind: 'p', eta: out.pressure.sigma / fd.pmax, value: out.pressure.sigma, max: fd.pmax });
+    const pLim = out.brace.pmax;
+    if (fd && pLim) lim.push({ kind: 'p', eta: out.pressure.sigma / pLim, value: out.pressure.sigma, max: pLim, byH: !!fd.pmax && pLim < fd.pmax - 1e-9, H });
     if (out.brace.emax && out.brace.mode === 'given') lim.push({ kind: 'e', eta: out.brace.e / out.brace.emax, value: out.brace.e, max: out.brace.emax });
     out.brace.limit = lim.length ? { parts: lim, eta: Math.max(...lim.map((x) => x.eta)) } : null;
   }
@@ -483,7 +488,7 @@ export function braceDesign(reactions, brace) {
   if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
   if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, outside: !!brace.outside, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, pmax: brace.pmax || null, outside: !!brace.outside, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
 }
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.

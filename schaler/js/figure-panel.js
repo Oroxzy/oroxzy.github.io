@@ -15,7 +15,7 @@
 // Taschen und Klemmen; die dunkle Platte von DOMINO ist dicht schraffiert. K = drawKit(…).
 import { r1, clamp } from './figure-kit.js';
 import { PANELS } from './catalog.js';
-import { sheathingV, walerU, walerSingle } from './figure-parts.js';
+import { sheathingV, walerU, walerSingle, wingNutFront } from './figure-parts.js';
 
 // Kennwerte je System [m]: depth Rahmentiefe, edge Breite des Randprofils, pitch Abstand der Querprofile, rib deren
 // Breite, tieRib Querprofil an der Ankerlage ('pair' zwei Profile mit Hülse, 'wide' ein breites, '' keines),
@@ -336,20 +336,19 @@ export function panelFront(K, { pn, r, Lw, X, Y, sc, pieces }) {
 export function panelTie(K, sys, cx, cy, ps) {
   const { S, pal, w } = K;
   const nut = pal.react;
-  const wings = (r) => `<path d="M${r1(cx - r - 3)},${r1(cy)} H${r1(cx - r)} M${r1(cx + r)},${r1(cy)} H${r1(cx + r + 3)}" fill="none" stroke="${nut}" stroke-width="2.2" stroke-linecap="round"/>`;
   const rod = `<path d="M${r1(cx)},${r1(cy)} h0.01" fill="none" stroke="${nut}" stroke-width="2.6" stroke-linecap="round"/>`;
   let g;
   if (sys.key === 'frami') {
     const rr = 3.3;
     const hex = Array.from({ length: 6 }, (_, i) => `${r1(cx + rr * Math.cos((i * Math.PI) / 3))},${r1(cy + rr * Math.sin((i * Math.PI) / 3))}`).join(' ');
-    g = K.circle(cx, cy, ps * 0.44, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge })
-      + `<polygon points="${hex}" fill="${pal.paper}" stroke="${nut}" stroke-width="1.3" stroke-linejoin="round"/>` + rod;
+    g = K.circle(cx, cy, ps * 0.44, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-tie-plate' })
+      + `<polygon class="sk-tie-hex" points="${hex}" fill="${pal.paper}" stroke="${nut}" stroke-width="1.3" stroke-linejoin="round"/>` + rod;
   } else if (sys.key === 'domino') {
-    g = K.circle(cx, cy, ps * 0.4, { fill: pal.paper, stroke: nut, width: 1.8 }) + wings(ps * 0.4) + rod;
+    g = wingNutFront(K, cx, cy, ps * 0.4, nut);
   } else {
-    g = K.circle(cx, cy, ps * 0.62, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge })
-      + K.circle(cx, cy, ps * 0.4, { fill: 'none', stroke: pal.steelLine, width: w.thin })
-      + `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="3.4" fill="${pal.paper}" stroke="${nut}" stroke-width="1.7"/>` + wings(3.4) + rod;
+    g = K.circle(cx, cy, ps * 0.62, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-tie-plate' })
+      + K.circle(cx, cy, ps * 0.4, { fill: 'none', stroke: pal.steelLine, width: w.thin, cls: 'sk-tie-ring' })
+      + wingNutFront(K, cx, cy, 3.4, nut);
   }
   return `<g class="sk-tie" data-sys="${sys.key}">${g}</g>`;
 }

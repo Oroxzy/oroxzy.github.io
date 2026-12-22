@@ -9,7 +9,7 @@
 //   V(s) = Σ R_i (s_i < s) − ∫₀ˢ q dt,   M(s) = Σ R_i·(s − s_i) − ∫₀ˢ q(t)·(s − t) dt
 // Vorzeichen: Last q in Richtung +w (vom Beton weg), Lagerkräfte R positiv entgegen der Last. M > 0: Feldmoment,
 // M < 0: Stützmoment (auch an den Kragarmen).
-// Dazu (Grabenspriessung, trench.js): Einzellasten points [{ s, P }] wie q in Richtung +w und eine Einspannung am
+// Dazu (Grabenverbau, trench.js): Einzellasten points [{ s, P }] wie q in Richtung +w und eine Einspannung am
 // Ende s = L (fixedEnd, dort ein Lager). Das Gleichgewicht vom freien oberen Ende her bleibt gültig, weil das
 // Einspannmoment erst am Ende angreift; M(L) ist dann das Einspannmoment.
 

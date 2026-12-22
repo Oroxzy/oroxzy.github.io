@@ -1,4 +1,4 @@
-// Schaler – Bausteine der Karte „Ergebnis“, gleich für Schalungsdruck, Auftrieb und Grabenspriessung (HTML-Strings,
+// Schaler – Bausteine der Karte „Ergebnis“, gleich für Schalungsdruck, Auftrieb und Grabenverbau (HTML-Strings,
 // ohne DOM, damit die Tests sie prüfen). Aufbau von oben nach unten:
 //   Kopf      Gesamturteil („Alle 5 Nachweise erfüllt“ / „2 von 5 Nachweisen nicht erfüllt“), massgebendes Bauteil,
 //             Zahl der Warnungen und rechts die höchste Ausnutzung als Ring
@@ -10,7 +10,7 @@ import { L } from './i18n.js';
 
 // Indizes im Fliesstext: „t_E“, „F_zul“, „f_c,0,k“, „N_K,Rd“ → t<sub>E</sub> … Tags und Links (Text und Adresse wie
 // „Kapitel_2-4.pdf“) bleiben unverändert; „φ′_cv“ → φ′<sub>cv</sub>; Namen der Nutzer schreiben „_“ als &#95;
-const subsText = (s) => s.replace(/([A-Za-zα-ωΣ]′?)_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
+const subsText = (s) => s.replace(/([A-Za-zα-ωΣℓ]′?)_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
 export const subs = (html) => String(html).replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<[^>]*>)|([^<]+)/g, (m, keep, text) => (keep || subsText(text)));
 
 const LIMIT = 1 + 1e-9;
@@ -19,13 +19,15 @@ export const TIGHT = 0.9;
 export const etaTone = (eta) => (!(eta <= LIMIT) ? 'bad' : eta > TIGHT ? 'tight' : 'good');
 
 // Hauptwert einer Gruppe: { sym: 'σ<sub>max</sub>', label: 'Frischbetondruck', value: '46.00', unit: 'kN/m²', sub }
+// Minuszeichen statt Bindestrich vor einer Zahl (TB11: „−150.27 kN/m“ wie in den Meldungen)
+const minus = (v) => String(v).replace(/(^|[\s=(>])-(?=\.?\d)/g, '$1−');
 const heroHtml = (h) => `<div class="schr-hero"><div class="schr-hero-name">${h.sym ? `<span class="schr-sym">${h.sym}</span>` : ''}${h.label ? `<span>${h.label}</span>` : ''}</div>`
-  + `<div class="schr-hero-val"><strong>${h.value}</strong>${h.unit ? `<span class="schr-unit">${h.unit}</span>` : ''}</div>${h.sub ? `<div class="schr-hero-sub">${h.sub}</div>` : ''}</div>`;
+  + `<div class="schr-hero-val"><strong>${minus(h.value)}</strong>${h.unit ? `<span class="schr-unit">${h.unit}</span>` : ''}</div>${h.sub ? `<div class="schr-hero-sub">${h.sub}</div>` : ''}</div>`;
 
 // Nebenwert: { name, value, sub }; { cap } ist eine Zwischenzeile („Lagerkräfte · je m Wand“)
 const rowHtml = (r) => (r.cap !== undefined
   ? `<div class="schr-row schr-row-cap"><dt>${r.cap}</dt></div>`
-  : `<div class="schr-row"><dt>${r.name}</dt><dd>${r.value}</dd>${r.sub ? `<dd class="schr-row-sub">${r.sub}</dd>` : ''}</div>`);
+  : `<div class="schr-row"><dt>${r.name}</dt><dd>${minus(r.value)}</dd>${r.sub ? `<dd class="schr-row-sub">${r.sub}</dd>` : ''}</div>`);
 
 // Gruppe: Titel, Hauptwert (oder keiner) und Nebenwerte. Ohne Inhalt entfällt sie.
 export function panel(title, { main = null, rows = [] } = {}) {
@@ -56,14 +58,17 @@ export function verdictOf(checks) {
 
 // Kopf der Karte. checks: wie für designHead ({ title, eta, state, govern, verdict, warn, bar }); warnings: Zahl der
 // Warnungen in der Liste darunter; title, sub: eigener Text statt des gezählten Urteils (Auftrieb); side: eigener
-// Wert rechts statt des Rings ({ sym, value, unit, sub })
-export function verdictHead(checks, { warnings = 0, title = '', sub = '', side = null } = {}) {
+// Wert rechts statt des Rings ({ sym, value, unit, sub }); caution: Zeile, die ein ✓ zu „!“ macht (Rechnung ausserhalb
+// des Gültigkeitsbereichs, RA1)
+export function verdictHead(checks, { warnings = 0, title = '', sub = '', side = null, caution = '' } = {}) {
   const v = verdictOf(checks);
+  if (caution && v.tone !== 'bad') v.tone = 'warn';
   const n = v.bad.length;
   const head = title || (n
     ? (v.total > 1 ? L(`${n} von ${v.total} Nachweisen nicht erfüllt`, `${n} of ${v.total} checks not satisfied`) : L('Nachweis nicht erfüllt', 'Check not satisfied'))
     : v.total === 2 ? L('Beide Nachweise erfüllt', 'Both checks satisfied') : v.total > 1 ? L(`Alle ${v.total} Nachweise erfüllt`, `All ${v.total} checks satisfied`) : v.total === 1 ? L('Nachweis erfüllt', 'Check satisfied') : L('Gerechnet, ohne Nachweis', 'Calculated, no check'));
   const lines = [];
+  if (caution) lines.push(caution);
   if (sub) lines.push(sub);
   else if (n) {
     lines.push(`${L('Nicht erfüllt', 'Not satisfied')}: ${v.bad.map((c) => c.title).join(' · ')}`);
@@ -71,7 +76,7 @@ export function verdictHead(checks, { warnings = 0, title = '', sub = '', side =
   } else if (v.max && v.total > 1) lines.push(`${L('Massgebend', 'Governing')}: ${checkName(v.max)}`);
   const pill = warnings ? `<span class="schr-pill">${warnings === 1 ? L('1 Warnung', '1 warning') : L(`${warnings} Warnungen`, `${warnings} warnings`)}</span>` : '';
   const sideHtml = side
-    ? `<div class="schr-side"><strong>${side.sym ? `<span class="schr-sym">${side.sym}</span> ` : ''}${side.value}${side.unit ? `<span class="schr-unit">${side.unit}</span>` : ''}</strong>${side.sub ? `<span>${side.sub}</span>` : ''}</div>`
+    ? `<div class="schr-side"><strong>${side.sym ? `<span class="schr-sym">${side.sym}</span> ` : ''}${minus(side.value)}${side.unit ? `<span class="schr-unit">${side.unit}</span>` : ''}</strong>${side.sub ? `<span>${side.sub}</span>` : ''}</div>`
     : v.max ? ringHtml(v.max.eta) : '';
   const icon = v.tone === 'bad' ? '✕' : v.tone === 'warn' ? '!' : '✓';
   return `<div class="schr-verdict ${v.tone}"><span class="schr-icon" aria-hidden="true">${icon}</span><div class="schr-verdict-text"><strong class="schr-verdict-title">${head}</strong>${lines.map((x) => `<span class="schr-verdict-sub">${x}</span>`).join('')}${pill}</div>${sideHtml}</div>`;

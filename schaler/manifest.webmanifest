@@ -1,7 +1,7 @@
 {
   "name": "Schaler – Schalungsdruck mit Lösungsweg",
   "short_name": "Schaler",
-  "description": "Frischbetondruck nach DIN 18218 oder Ertingshausen/Specht, hydrostatischer Druck, Lagerkräfte an den Gurten, Anker, Stützbock, Bauteilnachweise und Auftrieb, dazu Grabenverbau und Baugrube – mit Lösungsweg.",
+  "description": "Frischbetondruck nach DIN 18218 oder Ertingshausen/Specht, hydrostatischer Druck, Lagerkräfte an den Gurten, Ankerabstand, Stützbock, Bauteilnachweise und Auftrieb, dazu Grabenverbau und Baugrube – mit Lösungsweg Schritt für Schritt.",
   "lang": "de-CH",
   "start_url": "./",
   "scope": "./",

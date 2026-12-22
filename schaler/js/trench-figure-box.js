@@ -89,12 +89,34 @@ export function trenchBoxFigure(model, r) {
     const R = (a, c, y1, y2) => ({ x: Math.min(xi + side * a, xi + side * c), y: y1, w: Math.abs(c - a), h: y2 - y1 });
     const skin = clamp(tw * 0.22, 1.6, 3.2);
     let w = '';
-    for (const [y1, y2] of top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]) {
-      w += K.part('steelView', R(0, tw, y1, y2));
-      w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.thin, hatch: false });
-      w += K.part('steel', R(0, skin, y1, y2), { width: lw.thin, hatch: false });
+    // Schneide der Grundplatte: Aussenseite gerade, Innenseite läuft unten schräg auf das äussere Blech zu
+    const cut = clamp(0.16 * k, 7, 16);
+    const X = (a) => xi + side * a;
+    (top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]).forEach(([y1, y2], i) => {
+      if (i > 0 || tw < 7) {
+        w += K.part('steelView', R(0, tw, y1, y2), { width: lw.cut });
+        w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false });
+        w += K.part('steel', R(0, skin, y1, y2), { width: lw.edge, hatch: false });
+        return;
+      }
+      const tip = tw - skin * 1.3;
+      w += `<polygon class="sk-paper" points="${r1(X(0))},${r1(y2 - cut)} ${r1(X(tip))},${r1(y2 + 0.5)} ${r1(X(0))},${r1(y2 + 0.5)}" fill="${pal.paper}"/>`;
+      // Sohle bis an die Spitze der Schneide (sonst grenzte unter der Fase Boden ohne Linie an Weiss; Änderungsprüfung F-3)
+      w += K.ground(X(tip), X(0), y2, false);
+      w += K.part('steelView', { points: [[X(0), y1], [X(tw), y1], [X(tw), y2], [X(tip), y2], [X(0), y2 - cut]] }, { width: lw.cut });
+      w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false });
+      w += K.part('steel', { points: [[X(0), y1], [X(skin), y1], [X(skin), y2 - cut + skin * 0.9], [X(tip), y2], [X(tip - skin * 0.2), y2], [X(0), y2 - cut]] }, { width: lw.edge, hatch: false });
+    });
+    if (top > 0) {
+      w += K.line(xi, yJoint, xi + side * tw, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
+      // Stecklasche am Stoss (Verbinder mit zwei Bolzen), grabenseitig auf den Stützen
+      const lh = clamp(0.22 * k, 10, 20);
+      w += K.part('steelView', { x: Math.min(X(0), X(-2.2)), y: yJoint - lh / 2, w: 2.2, h: lh }, { width: lw.thin + 0.2 });
+      w += `<path class="sk-brace-out sk-box-bolt" d="M${r1(X(-1.1))},${r1(yJoint - lh * 0.3)}h0M${r1(X(-1.1))},${r1(yJoint + lh * 0.3)}h0" fill="none" stroke="${pal.steelLine}" stroke-width="1.7" stroke-linecap="round"/>`;
     }
-    if (top > 0) w += K.line(xi, yJoint, xi + side * tw, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
+    // Anschlagöse oben auf der Stütze
+    const er = clamp(tw * 0.22, 2, 3.4);
+    w += `<path class="sk-brace-out sk-box-eye" d="M${r1(X(tw / 2) - er)},${r1(Y(0))} v${r1(-er * 0.7)} a${r1(er)},${r1(er)} 0 0 1 ${r1(2 * er)},0 v${r1(er * 0.7)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.edge)}" stroke-linecap="round"/>`;
     return w;
   };
   s += plates(xIn1, -1) + plates(xR, 1);
@@ -104,12 +126,13 @@ export function trenchBoxFigure(model, r) {
     const pw = 3;
     const sl = clamp((xR - xIn1) * 0.18, 10, 26);
     let g = K.line(xIn1 - 2, y, xR + 2, y, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
-    for (const x of [xIn1, xR - pw]) g += K.part('steel', { x, y: y - ds / 2 - 4, w: pw, h: ds + 8 }, { width: lw.thin, hatch: false });
-    g += K.part('steelView', { x: xIn1 + pw, y: y - ds * 0.22, w: sl, h: ds * 0.44 }, { width: lw.thin + 0.2 });
-    let th = '';
-    for (let x = xIn1 + pw + 2.5; x < xIn1 + pw + sl - 4; x += 2.6) th += `M${r1(x)},${r1(y - ds * 0.22)} l1.2,${r1(ds * 0.44)}`;
-    g += `<path class="sk-brace-out" d="${th}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.hatch}"/>`;
-    g += K.part('strut', { x: xIn1 + pw + sl, y: y - ds / 2, w: xR - xIn1 - 2 * pw - sl, h: ds });
+    const dsp = ds * 0.46;
+    g += K.spindle(xIn1 + pw + 2, xIn1 + pw + sl - 2, y, dsp);
+    g += K.part('strut', { x: xIn1 + pw + sl, y: y - ds / 2, w: xR - xIn1 - 2 * pw - sl, h: ds }) + K.tubeShine(xIn1 + pw + sl, xR - pw, y, ds);
+    // Spindelmutter (Sechskant) mit Knebel am Rohrende
+    g += K.nutSide(xIn1 + pw + sl - 5.5, y, 5.5, ds * 0.7, { handle: true });
+    // Kopfplatten an den Stützen der Platten, an der Spindel mit kurzer Aufnahme
+    g += K.headPlate(xIn1, y, pw, ds + 8, { neck: 2, dn: dsp + 2.6 }) + K.headPlate(xR - pw, y, pw, ds + 8);
     return g;
   };
   const levels = boxStrutLevels(b);
@@ -131,7 +154,7 @@ export function trenchBoxFigure(model, r) {
     const yMid = p.kind === 'base' ? (yJoint + yS) / 2 : (Y(0) + yJoint) / 2;
     s += K.line(xE, yMid, xLab - 2, yMid, { color: pal.muted, cls: 'sk-level', dash: '2 3' });
     ov += K.labelFree(placed, xLab, yMid + 4, p.loaded ? `R_k = ${f(p.Rk, 1)} kN/m²` : L('über Gelände', 'above ground'), { ...(p.loaded ? (p.eta > 1 + 1e-9 ? T.react : T.ink) : T.muted), size: 10.5 });
-    ov += K.labelFree(placed, xLab, yMid + 18, plateText(p), { ...T.muted, size: 10 });
+    ov += K.labelFree(placed, xLab, yMid + 21, plateText(p), { ...T.muted, size: 10 });
   }
 
   // Massketten links: Platten (Aufsatz, Grund), Grabentiefe h; unten lichte Breite und Grabenbreite
@@ -186,9 +209,34 @@ export function trenchBoxFrontFigure(model, r) {
   const xa = X(0);
   const xb = X(Lp);
   const post = b.len.Lc ? ((Lp - b.len.Lc) / 2) * k : clamp(0.1 * k, 6, 14);
-  for (const [y1, y2] of top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]) s += K.part('steelView', { x: xa, y: y1, w: xb - xa, h: y2 - y1 }, { width: lw.edge + 0.3 });
+  // Umriss der Platten kräftig (Hauptbauteil), Holme oben und unten als feine Kanten, an der Grundplatte unten die
+  // Schneide (dunkler Streifen mit der Fase als feine Linie)
+  const mid = (lw.cut + lw.edge) / 2;
+  const rail = clamp(0.12 * k, 5, 11);
+  const cutH = clamp(0.1 * k, 5, 9);
+  (top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]).forEach(([y1, y2], i) => {
+    s += K.part('steelView', { x: xa, y: y1, w: xb - xa, h: y2 - y1 }, { width: 0 });
+    if (i === 0) s += K.part('steel', { x: xa + post, y: y2 - cutH, w: xb - xa - 2 * post, h: cutH }, { width: lw.thin + 0.2, hatch: false })
+      + K.line(xa + post, y2 - cutH * 0.45, xb - post, y2 - cutH * 0.45, { color: pal.steelLine, width: lw.hatch, cls: 'sk-brace-out' });
+    if (y2 - y1 > 4 * rail) s += `<path class="sk-brace-out sk-box-rail" d="M${r1(xa + post)},${r1(y1 + rail)} H${r1(xb - post)}${i === 0 ? '' : ` M${r1(xa + post)},${r1(y2 - rail)} H${r1(xb - post)}`}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin}"/>`;
+  });
   for (const x of [xa, xb - post]) s += K.part('steel', { x, y: Y(0), w: post, h: yS - Y(0) }, { width: lw.edge, hatch: false });
-  if (top > 0) s += K.line(xa, yJoint, xb, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
+  for (const [y1, y2] of top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]) s += `<rect class="sk-brace-out" x="${r1(xa)}" y="${r1(y1)}" width="${r1(xb - xa)}" height="${r1(y2 - y1)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(mid)}" stroke-linejoin="round"/>`;
+  if (top > 0) {
+    s += K.line(xa, yJoint, xb, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
+    // Stecklaschen am Stoss auf beiden Stützen, je zwei Bolzen
+    const lw2 = clamp(post * 0.5, 4, 9);
+    const lh = clamp(0.22 * k, 10, 20);
+    for (const xc of [xa + post / 2, xb - post / 2]) {
+      s += K.part('steelView', { x: xc - lw2 / 2, y: yJoint - lh / 2, w: lw2, h: lh }, { width: lw.thin + 0.3 });
+      s += `<path class="sk-brace-out sk-box-bolt" d="M${r1(xc)},${r1(yJoint - lh * 0.3)}h0M${r1(xc)},${r1(yJoint + lh * 0.3)}h0" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(clamp(lw2 * 0.36, 1.6, 2.6))}" stroke-linecap="round"/>`;
+    }
+  }
+  // Anschlagösen oben auf den Stützen
+  if (post >= 6) for (const xc of [xa + post / 2, xb - post / 2]) {
+    const er = clamp(post * 0.2, 2.2, 3.6);
+    s += `<path class="sk-brace-out sk-box-eye" d="M${r1(xc - er)},${r1(Y(0))} v${r1(-er * 0.7)} a${r1(er)},${r1(er)} 0 0 1 ${r1(2 * er)},0 v${r1(er * 0.7)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.edge)}" stroke-linecap="round"/>`;
+  }
 
   // Streben im Schnitt an beiden Stützen
   const levels = boxStrutLevels(b);
@@ -197,6 +245,13 @@ export function trenchBoxFrontFigure(model, r) {
     for (const xc of [xa + post / 2, xb - post / 2]) {
       const ro = ds / 2;
       const ri = Math.max(ro - clamp(ro * 0.28, 1.6, 3), 1);
+      // Aufnahme der Strebe an der Stütze (Platte mit vier Schrauben), davor das Rohr im Schnitt
+      const sw2 = Math.min(post - 1.5, ro * 2 + 7);
+      const sh2 = ro * 2 + 8;
+      if (sw2 > ro * 2 + 1.5) {
+        s += K.part('steelView', { x: xc - sw2 / 2, y: y - sh2 / 2, w: sw2, h: sh2 }, { width: lw.thin + 0.3 });
+        s += `<path class="sk-brace-out sk-box-bolt" d="${[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, v]) => `M${r1(xc + u * (sw2 / 2 - 1.8))},${r1(y + v * (sh2 / 2 - 1.8))}h0`).join('')}" fill="none" stroke="${pal.steelLine}" stroke-width="1.5" stroke-linecap="round"/>`;
+      }
       const circle = (rr, sweep) => `M${r1(xc - rr)},${r1(y)} a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(2 * rr)},0 a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(-2 * rr)},0 Z`;
       s += K.part('strutCut', { d: `${circle(ro, 0)} ${circle(ri, 1)}` }, { hatch: false });
     }

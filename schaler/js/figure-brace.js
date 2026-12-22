@@ -6,6 +6,7 @@
 // der Ankerplatte fest: eine Konsole am Bock, deren Fläche senkrecht zum Ankerstab steht.
 // Eigene Zeichnung: Formen nur nachempfunden; Lage und Massstab aus shape. K = drawKit(…).
 import { r1, clamp } from './figure-kit.js';
+import { wingNutSide, NUT_L } from './figure-parts.js';
 
 // ---------- Geometrie in m (x nach hinten, z nach oben) ----------
 const TOL = 0.015;
@@ -278,9 +279,9 @@ export function slabAnchor(K, { xE, yE, phi, k, t1, t2, base, waler, seat = null
     }
   }
   over += box(t1, t1 + 0.02, Math.max(5, 0.06 * k), 'sk-steel sk-anchor-plate', steel, pal.steelLine);
-  over += box(t1 + 0.02, t1 + 0.055, 3.2, 'sk-steel-dark', pal.steelLine, pal.steelLine);
-  // Flügel der Mutter
-  over += `<path class="sk-steel-wing" d="M${P(t1 + 0.03, 3)} L${P(t1 + 0.05, 7)} M${P(t1 + 0.03, -3)} L${P(t1 + 0.05, -7)}" fill="none" stroke="${pal.steelLine}" stroke-width="1.8" stroke-linecap="round"/>`;
+  // Flügelmutter wie am Wandanker (figure-parts.js), Länge etwa 35 mm; der Stab steht mit Gewinde bis t2 darüber
+  const sc = clamp((0.035 * k) / NUT_L, 0.9, 1.5);
+  over += wingNutSide(K, (tp, n) => pt(t1 + 0.02 + tp / k, n), { sc, stub: (t2 - t1 - 0.02) * k, rod: rodW + 0.2 });
   return { under, over, s: under + over, depth: a.len * Math.sin(ph) * k, kind: a.kind };
 }
 
@@ -364,10 +365,15 @@ export function braceShape(K, shp, PX, PZ, k, { seat = null } = {}) {
     if (yb - ph - ya > 0.3) {
       const sw = clamp(0.05 * k, 2.4, 5);
       s += `<rect class="sk-brace-spindle" x="${r1(cx - sw / 2)}" y="${r1(ya)}" width="${r1(sw)}" height="${r1(yb - ph - ya)}" fill="${fill}" stroke="${pal.brace}" stroke-width="${w.thin + 0.3}"/>`;
-      // Gewinde
+      // Gewinde: Gänge leicht schräg (Steigung), darüber die Stellmutter mit Knebel knapp unter dem Riegel
       let d = '';
-      for (let y = ya + 2; y < yb - ph - 1; y += 2.4) d += `M${r1(cx - sw / 2)},${r1(y)} h${r1(sw)}`;
+      for (let y = ya + 2; y < yb - ph - 1.6; y += 2.2) d += `M${r1(cx - sw / 2)},${r1(y)} l${r1(sw)},0.9`;
       if (d) s += K.path(d, { stroke: pal.brace, width: w.thin, cls: 'sk-brace-line' });
+      if (yb - ph - ya > 7) {
+        const nh = Math.min(3.2, (yb - ph - ya) * 0.35);
+        s += K.path(`M${r1(cx - sw / 2 - 3.2)},${r1(ya + nh / 2)} H${r1(cx + sw / 2 + 3.2)}`, { stroke: pal.brace, width: 1.3, cap: 'round', cls: 'sk-brace-line sk-nut-handle' });
+        s += `<rect class="sk-brace-spindle sk-brace-nut" x="${r1(cx - sw / 2 - 1.3)}" y="${r1(ya)}" width="${r1(sw + 2.6)}" height="${r1(nh)}" rx="0.6" fill="${fill}" stroke="${pal.brace}" stroke-width="${w.thin + 0.4}"/>`;
+      }
     }
     s += `<rect class="sk-brace-footplate" x="${r1(cx - hw)}" y="${r1(yb - ph)}" width="${r1(2 * hw)}" height="${r1(ph)}" fill="${fill}" stroke="${pal.brace}" stroke-width="${w.edge}" stroke-linejoin="round"/>`;
   }
@@ -378,7 +384,7 @@ export function braceShape(K, shp, PX, PZ, k, { seat = null } = {}) {
     const ya = PZ(c.zb) - 2.5;
     const yb = PZ(c.za) + 2.5;
     s += `<rect class="sk-brace-coupler" x="${r1(cx - hw)}" y="${r1(ya)}" width="${r1(2 * hw)}" height="${r1(yb - ya)}" fill="${fill}" stroke="${pal.brace}" stroke-width="${w.edge}" stroke-linejoin="round"/>`;
-    s += K.circle(cx, ya + 1.6, 1, { fill: pal.brace, stroke: 'none', cls: 'sk-bolt-brace' }) + K.circle(cx, yb - 1.6, 1, { fill: pal.brace, stroke: 'none', cls: 'sk-bolt-brace' });
+    s += K.bolt(cx, ya + 1.7, 1.05, pal.brace, 'sk-bolt-brace') + K.bolt(cx, yb - 1.7, 1.05, pal.brace, 'sk-bolt-brace');
   }
   const wpOf = (bw) => Math.max(3.4, bw * k);
   for (const [x1, z1, x2, z2, bw] of shp.bars) {
@@ -398,7 +404,7 @@ export function braceShape(K, shp, PX, PZ, k, { seat = null } = {}) {
     const y = PZ(sp.z);
     s += `<rect class="sk-brace-splice" x="${r1(xa + o)}" y="${r1(y - hh)}" width="${r1(wd - 2 * o)}" height="${r1(2 * hh)}" fill="${fill}" stroke="${pal.brace}" stroke-width="${w.edge}" stroke-linejoin="round"/>`;
     s += K.line(xa + o, y, xa + wd - o, y, pal.brace, w.thin, { cls: 'sk-brace-line' });
-    for (const dy of [-hh * 0.55, hh * 0.55]) s += K.circle(xa + wd / 2, y + dy, 1.3, { fill: pal.brace, stroke: 'none', cls: 'sk-bolt-brace' });
+    for (const dy of [-hh * 0.55, hh * 0.55]) s += K.bolt(xa + wd / 2, y + dy, 1.35, pal.brace, 'sk-bolt-brace');
   }
   // Knotenblech: Lasche am Profil, die das Stabende mit dem Bolzen fasst
   for (const e of J.ends) {
