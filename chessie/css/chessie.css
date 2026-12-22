@@ -529,3 +529,13 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
     html .side .lesson-list { max-height: max(174px, calc(100vh / var(--ui-zoom, 1) - 196px)); }
   }
 }
+
+/* Haken „Weihnachten“ in der Kopfzeile, nur im Dezember (app.js) */
+.xmas-toggle { display: inline-flex; align-items: center; gap: 0.35em; white-space: nowrap; cursor: pointer; }
+.xmas-toggle[hidden] { display: none; }
+.xmas-toggle input { margin: 0; accent-color: #c0392b; }
+
+/* Partie gegen ein Gegenüber: Einladung und Aufgeben unter den Einstellungen (app.js) */
+.friend-box { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.friend-box[hidden], .friend-box button[hidden] { display: none; }
+.friend-box .asking { color: #fff; background: #b03a2e; border-color: #b03a2e; }

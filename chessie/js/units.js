@@ -10,6 +10,10 @@ export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50,
 export const TYPES = ['p', 'n', 'b', 'r', 'q', 'k'];
 // Weihnachten (--xmas, im Dezember): nur die Bauern tragen eine Mütze; die anderen Figuren bleiben, wie sie sind
 export const HATS = ['p'];
+// … ausser dem Springer: er hat im Winter ein eigenes Modell und ist ein Rentier (Geweih, braunes Fell, Glöckchen)
+export const REINDEER = ['n'];
+// Figuren, die im Winter anders aussehen und darum ein eigenes Einzelbild haben (pixel/xmas-….png)
+export const XMAS_OWN = [...HATS, ...REINDEER];
 export const unitRow = (color, type) => (color === 'b' ? 6 : 0) + TYPES.indexOf(type);
 export const SHADOW_ROW = 12;
 export const SHEET = { width: UNIT.width * UNIT.frames, height: UNIT.height * 13 };

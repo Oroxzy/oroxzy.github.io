@@ -9,6 +9,8 @@ const FOLDER = 'sounds/';
 const SILENCE = 0.012;        // darunter gilt ein Wert als Stille
 const LOUDNESS = 0.2;         // Ziel: Effektivwert der lautesten 50 ms
 const LATE_MS = 600;          // ist ein Klang so spät noch nicht geladen, fällt er weg
+// im Wintermodus (index.html setzt data-season="xmas") springen die Springer als Rentiere: Schellen statt Hufe auf Stein
+const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
 
 // name → { files, gain }; mehrere Dateien wechseln sich ab
 export const SOUNDS = {
@@ -19,7 +21,7 @@ export const SOUNDS = {
   crumble: { files: ['crumble_1', 'crumble_2'], gain: 0.7 },  // ein geschlagener Turm zerbröckelt
   zap: { files: ['zap_1', 'zap_2'], gain: 0.8 },            // Schlag von Läufer und Dame
   walk: { files: ['walk_1', 'walk_2'], gain: 0.35 },        // Schritte, starten mit der Bewegung
-  gallop: { files: ['gallop'], gain: 0.4 },
+  gallop: { files: XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },
   grind: { files: ['grind'], gain: 0.4 },
   castle: { files: ['castle'], gain: 0.85 },
   promote: { files: ['promote'], gain: 0.75 },

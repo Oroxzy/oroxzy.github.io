@@ -2,26 +2,35 @@
 // showEvent). Jedes nennt das Fachwort und erklärt es in einem Satz. resultOf, eventOf und countGrades sind rein
 // (ohne DOM) und in tests-core.js geprüft.
 import { SIDE } from './judge.js';
-import { CHECK, eventWords, eventNames, resultWords, resultPhrase } from './phrases.js';
+import { CHECK, eventWords, eventNames, resultWords, resultPhrase, FRIEND } from './phrases.js';
 
 const EVENT_MS = 3600;
 const other = (color) => (color === 'w' ? 'b' : 'w');
 
 // Ende der Partie oder null. mode 'play': color ist die Farbe des Spielers.
 // kind: win | lose | mate (Analyse) | draw; say: was die Stimme dazu sagt
-export function resultOf(chess, { mode, color }) {
+// rival: Die Partie läuft gegen ein Gegenüber (über einen Link), nicht gegen Stockfish
+export function resultOf(chess, { mode, color, rival = false }) {
   if (!chess.isGameOver()) return null;
   const turn = chess.turn();
   if (chess.isCheckmate()) {
     const key = mode !== 'play' ? 'mate' : turn === color ? 'lose' : 'win';
     const title = { mate: 'Schachmatt', lose: 'Niederlage', win: 'Sieg!' }[key];
-    return { kind: key, title, word: key === 'mate' ? `${SIDE[other(turn)]} gewinnt` : 'Schachmatt', text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) };
+    const words = key === 'lose' && rival ? 'beaten' : key;
+    return { kind: key, title, word: key === 'mate' ? `${SIDE[other(turn)]} gewinnt` : 'Schachmatt', text: resultWords[words](turn), king: turn, say: resultPhrase(words, turn) };
   }
   const draw = (reason, key) => ({ kind: 'draw', title: 'Remis', word: `Unentschieden: ${reason}`, text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) });
   if (chess.isStalemate()) return draw('Patt', 'stalemate');
   if (chess.isInsufficientMaterial()) return draw('zu wenig Material', 'material');
   if (chess.isThreefoldRepetition()) return draw('Stellungswiederholung', 'repetition');
   return draw('50-Züge-Regel', 'fifty');
+}
+
+// Aufgegeben (Partie gegen ein Gegenüber): loser hat aufgegeben, color ist die eigene Farbe. Aufbau wie resultOf
+export function resignResult(loser, color) {
+  const mine = loser === color;
+  const text = mine ? FRIEND.gaveUp : FRIEND.theyGaveUp;
+  return { kind: mine ? 'lose' : 'win', title: mine ? 'Aufgegeben' : 'Sieg!', word: 'Aufgabe', text, king: loser, say: text };
 }
 
 // Besonderer Zug oder Schach, sonst null. move: Zug von chess.js, chess: Stellung danach.

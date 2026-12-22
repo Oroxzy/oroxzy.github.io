@@ -17,6 +17,9 @@ import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
 import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt } from './units.js';
 import { snowing, onLight, makeFlake, fall, place, KINDS, BOARD, COUNT } from './snow.js';
+import { emptyGame, seatFor, checkMove, canResign, CODE, ALPHABET } from './room-rules.js';
+import { codeIn } from './online.js';
+import { resignResult } from './notice.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -382,5 +385,16 @@ export async function runTests() {
   check('Schnee: jede Flocke fällt, die fernen langsamer', [flakes.every((f, i) => f.y > tops[i] || f.y === -3), flakes.every((f) => f.speed >= KINDS[f.kind].speed[0] && f.speed <= KINDS[f.kind].speed[1]), KINDS.every((k, i) => !i || k.speed[0] > KINDS[i - 1].speed[0])], [true, true, true]);
   for (let i = 0; i < 400; i++) fall(flakes, 0.5, roll);
   check('Schnee: bleibt über dem Brett und auf ganzen Bildpunkten', [flakes.length, flakes.every((f) => f.y >= -3 && f.y <= BOARD + 3 + 11 && f.x >= 0 && f.x < BOARD), flakes.every((f) => place(f).every(Number.isInteger)), Math.abs(KINDS.reduce((sum, k) => sum + k.share, 0) - 1) < 1e-9], [40, true, true, true]);
+  // Spielraum für Partien gegen ein Gegenüber (room-rules.js, gilt im Dienst worker/ und in der App)
+  const seats0 = emptyGame(), tokenA = 'a'.repeat(24), tokenB = 'b'.repeat(24);
+  seats0.seats.b = seatFor(seats0, tokenA, 'b') === 'b' ? tokenA : null;
+  check('Spielraum: der Erste wählt, der Zweite nimmt die andere Farbe, ein Dritter bleibt draussen, Wiederkehr behält die Farbe', [seats0.seats.b === tokenA, seatFor(seats0, tokenB), (seats0.seats.w = tokenB, seatFor(seats0, 'c'.repeat(24))), seatFor(seats0, tokenA)], [true, 'w', null, 'b']);
+  check('Spielraum: Züge nur zu zweit, nur wer dran ist, nur erlaubte, nur aktuelle', [checkMove({ ...emptyGame(), seats: { w: tokenA, b: null } }, 'w', 'e2e4', 0), checkMove(seats0, 'b', 'e7e5', 0), checkMove(seats0, 'w', 'e2e5', 0), checkMove(seats0, 'w', 'e2e4', 1), checkMove(seats0, 'w', 'e2e4x', 0), checkMove(seats0, 'w', 'e2e4', 0)], ['alone', 'turn', 'illegal', 'stale', 'form', null]);
+  const roomMated = { ...seats0, moves: ['f2f3', 'e7e5', 'g2g4', 'd8h4'] }, roomGaveUp = { ...seats0, moves: ['e2e4'], resigned: 'w' };
+  check('Spielraum: nach Matt oder Aufgabe kein Zug und kein Aufgeben mehr', [checkMove(roomMated, 'w', 'a2a3', 4), canResign(roomMated), checkMove(roomGaveUp, 'b', 'e7e5', 1), canResign(roomGaveUp), canResign(seats0)], ['over', false, 'over', false, true]);
+  check('Spielraum: Raumcode aus dem Link, nur gültige', [codeIn('#partie-ab2cd3ef'), codeIn('#partie-ab2cd3e'), codeIn('#partie-abcdef01'), codeIn('#z=e2e4'), CODE.test([...ALPHABET].slice(0, 8).join('')), /[ilo01]/.test(ALPHABET)], ['ab2cd3ef', null, null, null, true, false]);
+  check('Aufgegeben: Sieg für die andere Seite, mit Satz für die Stimme', [resignResult('w', 'b').kind, resignResult('w', 'b').say, resignResult('b', 'b').kind, resignResult('b', 'b').title], ['win', 'Dein Gegenüber hat aufgegeben. Darum hast du gewonnen!', 'lose', 'Aufgegeben']);
+  const foolsMate = new Chess(); for (const m of ['f3', 'e5', 'g4', 'Qh4']) foolsMate.move(m);
+  check('Matt gegen ein Gegenüber: nicht Stockfish hat gewonnen', [resultOf(foolsMate, { mode: 'play', color: 'w', rival: true }).text, resultOf(foolsMate, { mode: 'play', color: 'w' }).text.endsWith('Stockfish gewonnen.')], ['Dein König ist angegriffen und hat keinen Ausweg mehr. Darum hat dein Gegenüber gewonnen.', true]);
   return results;
 }

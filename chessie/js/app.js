@@ -8,7 +8,7 @@ import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition
 import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
 import { explainMove, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
-import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
+import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
@@ -21,11 +21,14 @@ import { tell, quiet, again, told, isNew, talkRound, onTalk, anythingSaid, varie
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
 import { WhyShow } from './why-show.js';
-import { resultOf, eventOf, countGrades, showResult, setCounts, hideResult, showEvent, hideEvent, danceRow } from './notice.js';
+import { resultOf, resignResult, eventOf, countGrades, showResult, setCounts, hideResult, showEvent, hideEvent, danceRow } from './notice.js';
+import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
+import { CODE, TOKEN } from './room-rules.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-state';
 const WELCOME = 'chessie-welcome';   // '1': die Begrüssung ist beantwortet
+const XMAS = 'chessie-xmas';         // „aus 2026“: Weihnachtsmodus in diesem Jahr ausgeschaltet (index.html liest es)
 const THINK_MS = 1500;        // Suche für Rangliste und Pfeile
 const THREAT_MS = 350;        // Suche für die Drohung
 const GRADE_MS = 500;         // Suche, um beim Spielen einen Zug einzustufen
@@ -51,6 +54,7 @@ let engineError = '';
 let lastMove = null;          // Zug vor der gezeigten Stellung (chess.js, verbose)
 let closePromotion = () => {}; // schliesst das offene Umwandlungs-Fenster ohne Wahl
 let replaced = null;          // Partie, die ein Link beim Öffnen ersetzt hat
+let invited = null;           // Raumcode aus einem Einladungslink (#partie-…)
 let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
 const analysis = new Map();   // FEN → Rangliste
 let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land() }
@@ -59,6 +63,21 @@ let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstu
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
 
 const engine = new Engine();
+
+// ---------- Partie gegen ein Gegenüber (online.js, Spielraum in worker/) ----------
+const ROOM = 'chessie-online';       // { code, token, color }: die laufende Partie gegen ein Gegenüber
+// gezeichnet wird erst, wenn die Seite steht (started): Beim Start verbindet online.open() schon vor dem ersten rebuild()
+const online = new Online({ onState: (room) => syncRoom(room), onChange: () => { if (started && !learning()) draw(); } });
+let started = false;
+let lastRoom = null;                 // vorheriger Stand des Spielraums: Was ist neu?
+let joining = false;                 // über einen Einladungslink gekommen: beim ersten Stand die eigene Farbe nennen
+const friend = () => state.mode === 'play' && Boolean(online.room);
+const together = () => Boolean(online.last?.seated.w && online.last?.seated.b);
+const resigned = () => (friend() ? online.last?.resigned || null : null);
+// gegen ein Gegenüber zieht man nur am Ende der Partie, mit Verbindung, wenn beide da sind und niemand aufgegeben hat
+const waitingOnline = () => friend() && (!atEnd() || !online.ready || !together() || Boolean(resigned()));
+// wer gegen wen, für die Texte zum Ergebnis (notice.js, why.js)
+const sides = () => ({ mode: state.mode, color: state.color, rival: friend() });
 // das Pixel-Brett (das flache „Klassisch“ gibt es seit dem 21.12.2026 nicht mehr)
 // beim Lernen antwortet learn.js auf das Brett, sonst die Partie
 const learning = () => state.mode === 'learn';
@@ -74,9 +93,9 @@ const pieceImage = pixelPiece;
 const learn = new Learn({ board: () => board, engine, askPromotion, closePromotion: () => closePromotion(), pieceImage, onPlay: () => { state.mode = 'play'; quiet(); refresh(); } });
 
 // Auflösung nach Matt oder Patt: wer dem König welchen Weg versperrt
-const whyShow = new WhyShow({ strip: $('why'), board: () => board, speaking, speak: (texts) => { quiet(); tell(texts, 0.1); }, onClose: () => { quiet(); const result = resultOf(chess, state); if (result && atEnd()) showEnd(result); } });
+const whyShow = new WhyShow({ strip: $('why'), board: () => board, speaking, speak: (texts) => { quiet(); tell(texts, 0.1); }, onClose: () => { quiet(); const result = resultOf(chess, sides()); if (result && atEnd()) showEnd(result); } });
 function showWhy() {
-  const why = whyOver(chess, state);
+  const why = whyOver(chess, sides());
   if (!why) return;
   hideResult($('noticeResult'));
   board.settle();
@@ -87,13 +106,15 @@ function showWhy() {
 }
 
 // ---------- Zustand ----------
-const help = () => state.help[state.mode];
+// gegen ein Gegenüber sind die Hilfen aus, damit es fair bleibt
+const help = () => (friend() ? 'off' : state.help[state.mode]);
 const atEnd = () => state.cursor === state.moves.length;
 // ohne Stockfish ziehst du beide Seiten
 // Aus wessen Sicht die Zahlen stehen: in der Partie deine Farbe, in der Analyse die Seite unten auf dem Brett
 const viewer = () => (state.mode === 'play' ? state.color : state.flipped ? 'b' : 'w');
 const opponentNamed = () => (state.mode === 'play' && !engineError ? state.color : undefined);
-const computerTurn = () => state.mode === 'play' && !engineError && chess.turn() !== state.color && !chess.isGameOver();
+// der Gegner ist am Zug: Stockfish oder ein Gegenüber (das braucht Stockfish nicht)
+const computerTurn = () => state.mode === 'play' && (friend() || !engineError) && chess.turn() !== state.color && !chess.isGameOver() && !resigned();
 const reviewing = () => computerTurn() && !atEnd();            // Rückblick auf eine Stellung, in der Stockfish am Zug war
 const linesNow = () => analysis.get(chess.fen()) || [];
 const depthOf = (lines) => (lines?.length ? lines[0].depth : 0);
@@ -130,6 +151,9 @@ function restore() {
     if (lesson[1] && LESSONS[lesson[1] - 1]) { learn.lesson = lesson[1] - 1; learn.step = 0; }
     history.replaceState(null, '', location.pathname + location.search);
   }
+  // Einladung zu einer Partie gegen ein Gegenüber: nach setUp() beitreten (joinRoom)
+  invited = codeIn(location.hash);
+  if (invited) history.replaceState(null, '', location.pathname + location.search);
   const linked = decodeGame(location.hash.slice(1));
   if (linked) {
     replaced = snapshot();
@@ -253,7 +277,7 @@ function movesFrom(square) {
   let moves, own = false;
   if (piece.color === chess.turn()) {
     moves = chess.moves({ square, verbose: true });
-    own = !computerTurn();
+    own = !computerTurn() && !waitingOnline();
   } else {
     const fen = nullMoveFen(chess.fen());
     if (!fen) return [];
@@ -270,6 +294,7 @@ function movesFrom(square) {
 
 async function tryMove(from, to) {
   if (computerTurn()) return;
+  if (waitingOnline()) { sfx('illegal'); toast(onlineRefusal()); return; }
   const options = chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!options.length) return;
   let move = options[0];
@@ -378,6 +403,8 @@ function askPromotion(color, { rate = null, now = false } = {}) {
 
 function play(uci, byPlayer) {
   if (byPlayer) quiet();
+  // gegen ein Gegenüber: der Spielraum prüft den Zug und schickt ihn weiter (lehnt er ab, kommt der alte Stand zurück)
+  if (byPlayer && friend()) online.move(uci, state.cursor);
   if (!atEnd()) {
     state.moves.length = state.cursor;
     for (const key of Object.keys(state.grades)) if (Number(key) >= state.cursor) delete state.grades[key];
@@ -409,7 +436,7 @@ function announce(move, game, ply) {
   const current = () => mine === landed && state.cursor === ply && chess === game && !learning();
   landed.then(() => {
     if (!current()) return;
-    const result = resultOf(game, state);
+    const result = resultOf(game, sides());
     if (result) {
       hideEvent($('noticeEvent'));
       // Sieg (oder Matt in der Analyse): erst jubeln die Figuren des Siegers frei auf dem Brett, dann kommt das Fenster
@@ -438,7 +465,7 @@ function openResult(result) {
 }
 
 function showEnd(result) {
-  const won = result.kind === 'win' || result.kind === 'mate', why = whyOver(chess, state);
+  const won = result.kind === 'win' || result.kind === 'mate', why = whyOver(chess, sides());
   const winner = result.king === 'w' ? 'b' : 'w';
   showResult($('noticeResult'), result, {
     image: pieceImage(won ? winner : result.king, 'k'),
@@ -469,7 +496,8 @@ function goTo(cursor) {
 // beim Spielen immer bis zum eigenen Zug zurück (sonst zieht der Computer sofort wieder); gibt es keinen, bleibt alles stehen
 function stepTarget(direction) {
   let next = state.cursor + direction;
-  if (state.mode === 'play' && !engineError) {
+  // gegen ein Gegenüber zieht niemand von selbst: dort geht es Zug für Zug
+  if (state.mode === 'play' && !engineError && !friend()) {
     while (next >= 0 && next < state.moves.length && fens[next].split(' ')[1] !== state.color) next += direction;
   }
   return next < 0 || next > state.moves.length ? state.cursor : next;
@@ -510,7 +538,7 @@ async function refresh(byPlayer = false) {
     if (!current() || chess.isGameOver()) { if (current()) { thinking = false; draw(); setCounts($('noticeResult'), ownCounts()); } return; }
     comment(byPlayer);
     if (computerTurn()) {
-      if (atEnd()) await computerMove(current);
+      if (atEnd() && !friend()) await computerMove(current);
       else { thinking = false; draw(); }
       return;
     }
@@ -617,6 +645,95 @@ async function findThreat(current) {
   }
 }
 
+// ---------- Partie gegen ein Gegenüber ----------
+function keepRoom(room) {
+  try { if (room) localStorage.setItem(ROOM, JSON.stringify(room)); else localStorage.removeItem(ROOM); } catch { /* ohne Speicher: nur bis zum Neuladen */ }
+}
+
+function savedRoom() {
+  try { const room = JSON.parse(localStorage.getItem(ROOM)); return room && CODE.test(room.code) && TOKEN.test(room.token) ? room : null; } catch { return null; }
+}
+
+// neue Partie gegen ein Gegenüber: neuer Raum, neuer Link; die gewählte Farbe ist der Wunsch
+function startRoom() {
+  const room = { code: newCode(), token: newToken(), color: state.color };
+  keepRoom(room);
+  lastRoom = null;
+  joining = false;
+  online.open(room);
+  newGame();
+}
+
+function leaveRoom() {
+  online.stop();
+  keepRoom(null);
+  lastRoom = null;
+}
+
+// über einen Einladungslink gekommen; derselbe Link noch einmal (eigener Schlüssel gespeichert) führt die Partie weiter
+function joinRoom(code) {
+  const saved = savedRoom(), again = saved?.code === code;
+  const room = again ? saved : { code, token: newToken() };
+  keepRoom(room);
+  state.mode = 'play';
+  lastRoom = null;
+  joining = !again;
+  if (!again) Object.assign(state, { startFen: START_FEN, moves: [], cursor: 0, grades: {} });
+  online.open(room);
+}
+
+// neuer Stand des Spielraums: eigene Farbe, Züge, ob das Gegenüber da ist, Aufgabe
+function syncRoom(room) {
+  const before = lastRoom;
+  lastRoom = room;
+  if (room.you !== state.color) { state.color = room.you; state.flipped = false; keepRoom({ ...online.room, color: room.you }); save(); }
+  if (state.mode !== 'play') return;                       // gilt, sobald man zurück beim Spielen ist (Knopf „Spielen“)
+  if (joining) { joining = false; toast(`Du spielst ${SIDE[room.you]}.`); }
+  if (room.seated.w && room.seated.b && before && !(before.seated.w && before.seated.b)) { sound('newgame'); toast(FRIEND.joined); quiet(); tell(FRIEND.joined, 0.3); }
+  adoptRoom(room);
+  if (room.error && room.error !== 'stale') toast('Dein Zug ist nicht angekommen. Die Partie steht wieder so wie beim Gegenüber.');
+  if (room.resigned && before && !before.resigned) resignedNow(room.resigned);
+}
+
+// Züge des Spielraums übernehmen; true, wenn sich die Partie geändert hat. Der neue Zug des Gegenübers läuft sichtbar übers
+// Brett, wenn man gerade beim letzten Zug steht; sonst bleibt der Rückblick stehen
+function adoptRoom(room) {
+  const moves = room.moves;
+  let keep = 0;
+  if (room.startFen === state.startFen) while (keep < state.moves.length && keep < moves.length && state.moves[keep] === moves[keep]) keep++;
+  if (keep === state.moves.length && keep === moves.length) { draw(); return false; }
+  if (keep === state.moves.length && moves.length === keep + 1 && atEnd()) { play(moves[keep], false); return true; }
+  const end = atEnd();
+  if (!end && moves.length > keep) toast('Dein Gegenüber hat gezogen. Mit ↷ kommst du zum letzten Zug.');
+  for (const key of Object.keys(state.grades)) if (Number(key) >= keep) delete state.grades[key];
+  Object.assign(state, { startFen: room.startFen, moves: [...moves], cursor: end ? moves.length : Math.min(state.cursor, keep) });
+  rebuild();
+  refresh();
+  return true;
+}
+
+// jemand hat aufgegeben: Klang und gleich darauf das Fenster mit dem Ergebnis
+function resignedNow(loser) {
+  const result = resignResult(loser, state.color);
+  quiet(true);
+  hideEvent($('noticeEvent'));
+  sfx(result.kind === 'win' ? 'win' : 'lose');
+  setTimeout(() => { if (friend() && resigned()) openResult(result); }, RESULT_DELAY);
+  draw();
+}
+
+function onlineHint() {
+  if (online.status === 'full') return 'In dieser Partie spielen schon zwei. Lass dir einen neuen Link schicken.';
+  if (online.status === 'gone') return 'Diese Partie ist abgelaufen. Mit „Neu“ startest du eine neue.';
+  if (!online.ready) return online.status === 'lost' ? 'Die Verbindung ist unterbrochen. Chessie versucht es von selbst wieder.' : 'Chessie verbindet mit dem Spielraum …';
+  if (!together()) return 'Schick die Einladung an die Person, gegen die du spielen willst. Sobald sie den Link öffnet, geht es los.';
+  if (resigned() || chess.isGameOver()) return 'Die Partie ist zu Ende. Mit „Neu“ startest du eine neue, mit neuem Link.';
+  if (!online.last.here[state.color === 'w' ? 'b' : 'w']) return 'Dein Gegenüber ist gerade nicht verbunden. Die Partie wartet.';
+  return 'Partie gegen dein Gegenüber. Die Hilfen sind aus, damit es fair bleibt.';
+}
+
+const onlineRefusal = () => (atEnd() ? onlineHint() : 'Geh mit ↷ zum letzten Zug, dann kannst du ziehen.');
+
 // ---------- Anzeige ----------
 function draw() {
   document.documentElement.dataset.view = state.mode;
@@ -654,18 +771,33 @@ function drawStatus() {
   else if (chess.isInsufficientMaterial()) text = 'Remis: Mit diesen Figuren kann niemand mehr mattsetzen.';
   else if (chess.isThreefoldRepetition()) text = 'Remis: Die Stellung stand dreimal auf dem Brett.';
   else if (chess.isDraw()) text = 'Remis nach der 50-Züge-Regel.';
+  else if (friend() && resigned()) text = resigned() === state.color ? 'Du hast aufgegeben.' : 'Dein Gegenüber hat aufgegeben. Du gewinnst!';
+  else if (friend() && !atEnd()) text = 'Rückblick: Mit ↷ geht es zurück zum letzten Zug.';
+  else if (friend() && !online.ready) text = { full: 'Diese Partie ist schon voll.', gone: 'Diese Partie gibt es nicht mehr.', lost: 'Verbindung unterbrochen …' }[online.status] || 'Verbinde …';
+  else if (friend() && !together()) text = 'Warte auf dein Gegenüber …';
+  else if (friend() && computerTurn()) text = 'Dein Gegenüber ist am Zug.';
   else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Stockfish am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
   else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
   else if (computerTurn()) text = 'Stockfish überlegt …';
   else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
   else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
   if ($('status').textContent !== text) $('status').textContent = text;
-  $('resumeButton').hidden = !reviewing();
-  $('playSettings').querySelectorAll('label').forEach((label, i) => { label.hidden = state.mode !== 'play' && i < 2; });
+  $('resumeButton').hidden = !reviewing() || friend();
+  // beim Spielen auch Gegner, Stärke und Farbe; gegen ein Gegenüber weder Stärke noch Hilfen, die Farbe steht fest
+  const playing = state.mode === 'play';
+  $('opponentLabel').hidden = !playing || !SERVER;
+  $('levelLabel').hidden = !playing || friend();
+  $('colorLabel').hidden = !playing;
+  $('helpLabel').hidden = friend();
+  $('opponentSelect').value = friend() ? 'friend' : 'stockfish';
+  $('colorSelect').disabled = friend();
+  $('friendBox').hidden = !friend();
+  $('friendLink').hidden = together();
+  $('friendResign').disabled = !online.ready || !together() || Boolean(resigned()) || chess.isGameOver();
   $('levelSelect').value = String(state.level);
   $('colorSelect').value = state.color;
   $('helpSelect').value = help();
-  $('levelHint').textContent = engineError || (state.mode === 'play' ? `Stufe ${LEVELS[state.level].name}: ${LEVELS[state.level].hint}.` : 'Du ziehst beide Seiten.');
+  $('levelHint').textContent = friend() ? onlineHint() : engineError || (state.mode === 'play' ? `Stufe ${LEVELS[state.level].name}: ${LEVELS[state.level].hint}.` : 'Du ziehst beide Seiten.');
   $('undoButton').disabled = stepTarget(-1) === state.cursor;
   $('redoButton').disabled = atEnd();
 }
@@ -678,7 +810,9 @@ function drawPlayers() {
   const worth = (color) => Object.entries(onBoard[color]).reduce((sum, [type, n]) => sum + (type === 'k' ? 0 : VALUE[type] * n), 0);
   for (const [id, color] of [['topPlayer', top], ['bottomPlayer', top === 'w' ? 'b' : 'w']]) {
     const enemy = color === 'w' ? 'b' : 'w';
-    const name = state.mode === 'play' ? (color === state.color ? `Du (${SIDE[color]})` : `Stockfish (${SIDE[color]})`) : SIDE[color];
+    const away = !together() ? ' · noch nicht da' : online.last.here[color] ? '' : ' · nicht verbunden';
+    const rival = friend() ? `Gegenüber (${SIDE[color]})${away}` : `Stockfish (${SIDE[color]})`;
+    const name = state.mode === 'play' ? (color === state.color ? `Du (${SIDE[color]})` : rival) : SIDE[color];
     let taken = '';
     // je Art eine Figur, daneben die Anzahl ab zwei: so überlappt nichts, und die Leiste bleibt auch bei vielen Schlägen kurz
     for (const type of ['q', 'r', 'b', 'n', 'p']) {
@@ -768,7 +902,7 @@ function drawExplain() {
   const lines = linesNow().slice(0, state.count);
   const selected = board.selected && chess.get(board.selected);
   const show = revealed() && !thinking && lines.length && !chess.isGameOver() && !computerTurn();
-  const paragraphs = [], why = selected ? null : whyOver(chess, state);
+  const paragraphs = [], why = selected ? null : whyOver(chess, sides());
   let title = 'Erklärung';
   if (selected) {
     title = `So zieht ${PIECE[selected.type].der.replace('Der', 'der').replace('Die', 'die')}`;
@@ -919,9 +1053,11 @@ function setUp() {
     if (tipStage === 1) tell([...threatPhrases(), ...tipPhrases()], 0.35);
     else tellBest(0.35);
   };
-  document.querySelectorAll('button[data-mode]').forEach((b) => { b.onclick = () => { if (state.mode !== b.dataset.mode) { state.mode = b.dataset.mode; board.stopCelebrating(); quiet(); hideEvent($('noticeEvent')); refresh(); } }; });
+  document.querySelectorAll('button[data-mode]').forEach((b) => { b.onclick = () => { if (state.mode !== b.dataset.mode) { state.mode = b.dataset.mode; board.stopCelebrating(); quiet(); hideEvent($('noticeEvent')); if (friend() && online.last && adoptRoom(online.last)) return; refresh(); } }; });
   $('newButton').onclick = () => {
     sound('newgame');
+    // gegen ein Gegenüber: neue Partie heisst neuer Raum mit neuem Link
+    if (friend()) { startRoom(); toast('Neue Partie mit neuem Link. Schick die Einladung los.'); return; }
     const before = snapshot();
     newGame();
     offerBack('Neue Partie.', before);
@@ -949,6 +1085,27 @@ function setUp() {
     location.reload();
   };
   $('redoButton').onclick = () => { sound('undo'); step(1); };
+  // Gegner: Stockfish oder ein Mensch über einen Link (die Auswahl gibt es nur, wenn der Spielraum erreichbar ist)
+  $('opponentSelect').onchange = (e) => {
+    sound('newgame');
+    if (e.target.value === 'friend') { startRoom(); toast('Neue Partie gegen ein Gegenüber. Schick die Einladung los.'); } else { leaveRoom(); newGame(); }
+  };
+  // Einladung: am Handy über „Teilen“, sonst in die Zwischenablage
+  $('friendLink').onclick = async () => {
+    const url = linkOf(online.room.code);
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: 'Chessie', text: 'Spiel eine Partie Schach gegen mich:', url }); return; } catch (error) { if (error.name === 'AbortError') return; }
+    }
+    copy(url, 'Einladungslink kopiert. Schick ihn zum Beispiel per WhatsApp.');
+  };
+  // Aufgeben erst beim zweiten Klick
+  let asking = 0;
+  $('friendResign').onclick = () => {
+    const button = $('friendResign'), reset = () => { clearTimeout(asking); button.classList.remove('asking'); button.textContent = 'Aufgeben'; };
+    if (!button.classList.contains('asking')) { button.classList.add('asking'); button.textContent = 'Wirklich aufgeben?'; asking = setTimeout(reset, 4000); return; }
+    reset();
+    if (!online.resign()) toast('Keine Verbindung. Versuch es gleich nochmals.');
+  };
   $('flipButton').onclick = () => { sound('flip'); state.flipped = !state.flipped; save(); draw(); };
   $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, 'Link kopiert.');
   $('copyFen').onclick = () => copy(chess.fen(), 'FEN kopiert.');
@@ -965,7 +1122,7 @@ function setUp() {
   $('moveList').onclick = (e) => { const b = e.target.closest('button'); if (b) { sound('undo'); goTo(Number(b.dataset.ply)); } };
   const rankOf = (e) => { const b = e.target.closest?.('button[data-rank]'); return b ? Number(b.dataset.rank) : null; };
   // der zweite Klick eines Doppelklicks spielt den Zug (ein dblclick kommt nicht an, weil der erste die Liste neu zeichnet)
-  $('bestMoves').onclick = (e) => { const rank = rankOf(e); if (rank === null || !linesNow()[rank]) return; if (e.detail > 1 && !computerTurn()) { soundAt = performance.now(); play(linesNow()[rank].pv[0], true); } else { focusRank = rank; board.selected = null; draw(); quiet(); if (rank) { variety.begin(); tell(movePhrases(rank)); } else tellBest(); } };
+  $('bestMoves').onclick = (e) => { const rank = rankOf(e); if (rank === null || !linesNow()[rank]) return; if (e.detail > 1 && !computerTurn() && !waitingOnline()) { soundAt = performance.now(); play(linesNow()[rank].pv[0], true); } else { focusRank = rank; board.selected = null; draw(); quiet(); if (rank) { variety.begin(); tell(movePhrases(rank)); } else tellBest(); } };
   $('bestMoves').onmouseover = (e) => { hoverRank = rankOf(e); drawArrows(); };
   $('bestMoves').onmouseleave = () => { hoverRank = null; drawArrows(); };
   $('typeInput').oninput = () => { $('typeError').textContent = ''; };
@@ -977,12 +1134,12 @@ function setUp() {
       if ($('typeError').textContent) sfx('illegal'); else $('typeInput').value = '';
       return;
     }
-    const move = computerTurn() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true }));
-    $('typeError').textContent = move ? '' : computerTurn() ? 'Stockfish ist am Zug.' : 'Diesen Zug gibt es hier nicht.';
+    const move = computerTurn() || waitingOnline() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true }));
+    $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? 'Dein Gegenüber ist am Zug.' : 'Stockfish ist am Zug.') : waitingOnline() ? onlineRefusal() : 'Diesen Zug gibt es hier nicht.';
     if (move) { $('typeInput').value = ''; play(uciOf(move), true); } else sfx('illegal');
   };
   // ein Link in den offenen Tab eingefügt: neu laden, restore() liest ihn
-  window.addEventListener('hashchange', () => { if (/^#(z=|fen=|lernen)/.test(location.hash)) location.reload(); });
+  window.addEventListener('hashchange', () => { if (/^#(z=|fen=|lernen|partie-)/.test(location.hash)) location.reload(); });
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
     if (learning()) {
@@ -1003,6 +1160,18 @@ function setUp() {
   initZoom($('zoomControl'));
   initTheme($('themeButton'));
   initSound($('soundButton'));
+  // Weihnachtsmodus: der Haken steht nur im Dezember da. Aus gilt für dieses Jahr; die Bilder werden beim Laden gewählt,
+  // darum lädt die Seite neu (ohne ?weihnachten=…, das sonst Vorrang hätte)
+  if (new Date().getMonth() === 11) {
+    $('xmasLabel').hidden = false;
+    $('xmasToggle').checked = document.documentElement.dataset.season === 'xmas';
+    $('xmasToggle').onchange = (e) => {
+      try { if (e.target.checked) localStorage.removeItem(XMAS); else localStorage.setItem(XMAS, `aus ${new Date().getFullYear()}`); } catch { /* ohne Speicher: nur bis zum Neuladen */ }
+      const url = new URL(location.href);
+      url.searchParams.delete('weihnachten');
+      location.replace(url);
+    };
+  }
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
@@ -1041,9 +1210,12 @@ function welcome() {
 restore();
 setMotion(state.motion);
 setUp();
+// Partie gegen ein Gegenüber: über einen Einladungslink beitreten, sonst eine laufende weiterführen
+if (invited) { if (SERVER) joinRoom(invited); else toast('Partien gegen ein Gegenüber gibt es hier noch nicht.'); } else if (SERVER && savedRoom()) online.open(savedRoom());
 engine.onRecover = () => { if (!learning()) refresh(); };
 rebuild();
 refresh();
+started = true;
 if (replaced) offerBack('Partie aus dem Link geladen.', replaced);
 if (fresh) welcome();
 // Wintermodus (index.html): Schneeflocken über der Mauer; die Datei wird nur dann überhaupt geladen

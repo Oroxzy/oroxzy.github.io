@@ -24,9 +24,11 @@
     } catch (e) { /* ohne Speicher: hell, 100 % */ }
     // nur noch das Pixel-Brett (seit 21.12.2026); data-gfx bleibt, weil die Pixel-Regeln in chessie.css daran hängen
     document.documentElement.setAttribute('data-gfx', 'pixel');
-    // im Dezember tragen die Figuren Weihnachtsmützen, und auf dem Brett liegt etwas Schnee (board-pixel.js, chessie.css);
-    // zum Ausprobieren ?weihnachten=an oder ?weihnachten=aus
+    // im Dezember tragen die Bauern Weihnachtsmützen, die Springer sind Rentiere, und auf dem Brett liegt etwas Schnee
+    // (board-pixel.js, snow.js, chessie.css). Der Haken „Weihnachten“ oben (app.js) schaltet es für dieses Jahr aus
+    // (chessie-xmas = „aus 2026“); zum Ausprobieren ?weihnachten=an oder ?weihnachten=aus
     var xmas = new Date().getMonth() === 11;
+    try { if (localStorage.getItem('chessie-xmas') === 'aus ' + new Date().getFullYear()) xmas = false; } catch (e) { /* ohne Speicher: nach Datum */ }
     try { var asked = new URLSearchParams(location.search).get('weihnachten'); if (asked) xmas = asked === 'an'; } catch (e) { /* alter Browser: nach Datum */ }
     if (xmas) document.documentElement.setAttribute('data-season', 'xmas');
     // Lernen, Spielen oder Analyse: ebenso vorher, sonst blitzen die falschen Tafeln auf
@@ -51,7 +53,7 @@
     </div>
   </div>
   <nav class="actions" aria-label="Partie und Ansicht">
-    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton zoomControl themeButton soundButton">☰ Menü</button>
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton xmasLabel zoomControl themeButton soundButton">☰ Menü</button>
     <span class="segmented" role="group" aria-label="Betriebsart">
       <button type="button" data-mode="learn" aria-pressed="false">Lernen</button><button type="button" data-mode="play" aria-pressed="true">Spielen</button><button type="button" data-mode="analyse" aria-pressed="false">Analyse</button>
     </span>
@@ -60,6 +62,7 @@
     <button type="button" id="flipButton" class="hdr-menu-item only-game" title="Brett drehen">Drehen</button>
     <button type="button" id="shareButton" class="hdr-menu-item only-game" title="Link mit der ganzen Partie in die Zwischenablage kopieren"><span class="hdr-long">Link kopieren</span><span class="hdr-short">Link</span></button>
     <button type="button" id="voiceTop" class="voice-button" aria-pressed="true" hidden><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 3h14v10H9l-4 4v-4H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path class="voice-lines" d="M6.5 6.5h7M6.5 9.5h4.5" stroke="currentColor" stroke-width="1.8"/><path class="voice-off" d="M2 18 18 2" stroke="currentColor" stroke-width="2.4"/></svg><span class="voice-word">Stimme</span></button>
+    <label id="xmasLabel" class="xmas-toggle hdr-menu-item" title="Weihnachtsmodus: Mützen, Rentiere und Schnee" hidden><input type="checkbox" id="xmasToggle"> Weihnachten</label>
     <span class="pref-group">
       <span id="zoomControl"></span>
       <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
@@ -97,10 +100,16 @@
       <p id="status" class="status" role="status" aria-live="polite">Stockfish wird geladen …</p>
       <button type="button" id="resumeButton" class="primary resume" hidden>Ab hier weiterspielen</button>
       <div id="playSettings" class="settings">
-        <label>Stärke <select id="levelSelect"></select></label>
-        <label>Du spielst <select id="colorSelect"><option value="w">Weiss</option><option value="b">Schwarz</option></select></label>
-        <label>Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
+        <label id="opponentLabel" hidden>Gegner <select id="opponentSelect"><option value="stockfish">Stockfish</option><option value="friend">ein Mensch (Link)</option></select></label>
+        <label id="levelLabel">Stärke <select id="levelSelect"></select></label>
+        <label id="colorLabel">Du spielst <select id="colorSelect"><option value="w">Weiss</option><option value="b">Schwarz</option></select></label>
+        <label id="helpLabel">Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
         <label>Bewegung <select id="motionSelect"><option value="on">an</option><option value="off">aus</option></select></label>
+      </div>
+      <!-- Partie gegen ein Gegenüber (app.js, online.js): einladen und aufgeben -->
+      <div id="friendBox" class="friend-box" hidden>
+        <button type="button" id="friendLink" class="primary">Einladung senden</button>
+        <button type="button" id="friendResign">Aufgeben</button>
       </div>
       <div class="status-foot">
         <p id="levelHint" class="note"></p>

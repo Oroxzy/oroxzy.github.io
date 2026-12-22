@@ -175,13 +175,21 @@ const TRAPPED = 'angegriffen und hat keinen Ausweg mehr';
 export const resultWords = {
   win: () => `Der gegnerische König ist ${TRAPPED}. Darum hast du gewonnen!`,
   lose: () => `Dein König ist ${TRAPPED}. Darum hat Stockfish gewonnen.`,
+  // verloren gegen einen Menschen (Partie über einen Link)
+  beaten: () => `Dein König ist ${TRAPPED}. Darum hat dein Gegenüber gewonnen.`,
   mate: (king) => `Der ${KING[king]} König ist ${TRAPPED}. Damit ist die Partie zu Ende.`,
   stalemate: (turn) => `${SIDE[turn]} ist am Zug, hat aber keinen erlaubten Zug. Weil der König nicht im Schach steht, ist es kein Matt, und niemand gewinnt.`,
   material: () => 'Mit den Figuren, die noch da sind, kann niemand mehr mattsetzen. Darum gewinnt keiner.',
   repetition: () => 'Dieselbe Stellung stand zum dritten Mal auf dem Brett, darum endet die Partie ohne Sieger.',
   fifty: () => '50 Züge lang wurde kein Bauer bewegt und nichts geschlagen, darum endet die Partie ohne Sieger.',
 };
-export const resultPhrase = (key, king) => `${{ win: 'Sieg!', lose: 'Schachmatt.', mate: 'Schachmatt.' }[key] || 'Remis.'} ${resultWords[key](king)}`;
+export const resultPhrase = (key, king) => `${{ win: 'Sieg!', lose: 'Schachmatt.', beaten: 'Schachmatt.', mate: 'Schachmatt.' }[key] || 'Remis.'} ${resultWords[key](king)}`;
+// Partie gegen ein Gegenüber über einen Link (online.js). „Gegenüber“, weil es eine Frau oder ein Mann sein kann
+export const FRIEND = {
+  joined: 'Dein Gegenüber ist da. Viel Spass!',
+  gaveUp: 'Du hast aufgegeben.',
+  theyGaveUp: 'Dein Gegenüber hat aufgegeben. Darum hast du gewonnen!',
+};
 
 // Auflösung am Ende der Partie (why.js). Um eine Figur geht es so: zuerst „Schau auf h7.“, dann ein ganzer Satz über die
 // Figur dort (SOLVE); dieselbe Figur ein zweites Mal nur noch mit „sie“ oder „er“. Seit 21.12.2026, vorher klang es wie
@@ -233,7 +241,7 @@ export function allPhrases() {
   add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
   add('Einstufung', Object.values(GRADE).flat());
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
-  add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)));
+  add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));
   add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),
     [...'kqrbnp'].flatMap((type) => [SOLVE.guards(type), SOLVE.helps(type), ...['q', 'r'].map((attacker) => SOLVE.cover(type, attacker))]), ['q', 'r'].flatMap((type) => [SOLVE.also(type), SOLVE.beside(type)]));
   add('Figur', Object.values(HOW_IT_MOVES));

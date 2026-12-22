@@ -6,10 +6,10 @@
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
-import { UNIT, SHEET, HATS, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
+import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
 const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
-export const pixelPiece = (color, type) => `pixel/${XMAS && HATS.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
+export const pixelPiece = (color, type) => `pixel/${XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
 const UNITS = XMAS ? 'pixel/units-xmas.png' : 'pixel/units.png';
 const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
