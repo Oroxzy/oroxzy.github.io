@@ -43,7 +43,7 @@ export default {
   "Aus Foto": "From photo",
   "Werkzeuge": "Tools",
   "Menü": "Menu",
-  "Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema": "Recent, new, link, save, open, print, font size, language and colour scheme",
+  "Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema": "Recent, new, link, save, open, print, text size, language and colour scheme",
   "Link mit dem ganzen System in die Zwischenablage kopieren": "Copy a link with the whole system to the clipboard",
   "Als Datei speichern (.json)": "Save as a file (.json)",
   "Gespeicherte Datei öffnen": "Open a saved file",
@@ -960,11 +960,11 @@ export default {
   "Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt": "Everything expanded, no explanations: just what you would write down in an exam",
   "Erklärt": "Explained",
   "Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt": "Everything expanded, with notes and a “Why?” for every step",
-  "Schriftgrösse": "Font size",
+  "Schriftgrösse": "Text size",
   "Schrift kleiner": "Smaller text",
   "Schriftgrösse zurück auf 100 %": "Reset text size to 100 %",
   "Schrift grösser": "Larger text",
-  "Schriftgrösse ${0} %, zurück auf 100 %": "Font size ${0} %, reset to 100 %",
+  "Schriftgrösse ${0} %, zurück auf 100 %": "Text size ${0} %, reset to 100 %",
   "Darstellung des Lösungswegs": "Display of the worked solution",
 
   /* Prüfrunde 2 – Inhalt */

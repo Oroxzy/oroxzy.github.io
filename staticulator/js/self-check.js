@@ -95,9 +95,9 @@ export function updateSelfCheck(force = false) {
 }
 
 function evaluate(list = targets()) {
-  const { verdicts, filled, right, invalid } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
+  const { verdicts, filled, right, invalid, near } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
   showVerdicts($('selfCheckFields'), list, verdicts);
   $('selfCheckShow').textContent = shown ? t('Lösung verbergen') : t('Lösung zeigen');
-  $('selfCheckSummary').textContent = checked ? summaryText(filled, right, invalid) : '';
+  $('selfCheckSummary').textContent = checked ? summaryText(filled, right, invalid, near) : '';
   syncCover();
 }

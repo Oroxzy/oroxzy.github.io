@@ -1,6 +1,7 @@
 // Offline-Speicher (Service Worker) für den StatiCulator: Beim ersten Besuch werden alle Dateien der App
 // gespeichert, danach funktioniert sie auch ohne Internet (ausser Foto-Import und Besucherstatistik).
-// Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
+// Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst – offline oder nach 2.5 s ohne
+// Antwort – aus dem Speicher;
 // alle anderen Dateien tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen.
 //
@@ -12,53 +13,53 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612192001';
+const VERSION = '202612220811';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612192001",
-  "./css/staticulator.css?v=202612192001",
-  "./js/app.js?v=202612192001",
-  "./js/bemessung.js?v=202612192001",
-  "./js/cursor-derive.js?v=202612192001",
-  "./js/design-ui.js?v=202612192001",
-  "./js/examples.js?v=202612192001",
-  "./js/figure.js?v=202612192001",
-  "./js/file-check.js?v=202612192001",
-  "./js/i18n-en.js?v=202612192001",
-  "./js/photo-task.js?v=202612192001",
-  "./js/self-check.js?v=202612192001",
-  "./js/solution.js?v=202612192001",
-  "./js/statik.js?v=202612192001",
-  "./js/wide.js?v=202612192001",
-  "./shared/beam-check.js?v=202612192001",
-  "./shared/beam-steps.js?v=202612192001",
-  "./shared/column-check.js?v=202612192001",
-  "./shared/column-steps.js?v=202612192001",
-  "./shared/design-form.js?v=202612192001",
-  "./shared/design-terms.js?v=202612192001",
-  "./shared/diagrams.js?v=202612192001",
-  "./shared/dimension.js?v=202612192001",
-  "./shared/explain.js?v=202612192001",
-  "./shared/export-image.js?v=202612192001",
-  "./shared/flash.js?v=202612192001",
-  "./shared/format.js?v=202612192001",
-  "./shared/header.js?v=202612192001",
-  "./shared/i18n-en.js?v=202612192001",
-  "./shared/i18n.js?v=202612192001",
-  "./shared/photo-import.js?v=202612192001",
-  "./shared/section-svg.js?v=202612192001",
-  "./shared/self-check.js?v=202612192001",
-  "./shared/sources.js?v=202612192001",
-  "./shared/span.js?v=202612192001",
-  "./shared/steel-buckling.js?v=202612192001",
-  "./shared/steel-sections.js?v=202612192001",
-  "./shared/step-list.js?v=202612192001",
-  "./shared/steps.js?v=202612192001",
-  "./shared/sw-update.js?v=202612192001",
-  "./shared/term-tips.js?v=202612192001",
-  "./shared/timber-values.js?v=202612192001",
-  "./shared/ui-prefs.js?v=202612192001",
-  "./data/profiles.js?v=202612192001",
+  "./shared/app.css?v=202612220811",
+  "./css/staticulator.css?v=202612220811",
+  "./js/app.js?v=202612220811",
+  "./js/bemessung.js?v=202612220811",
+  "./js/cursor-derive.js?v=202612220811",
+  "./js/design-ui.js?v=202612220811",
+  "./js/examples.js?v=202612220811",
+  "./js/figure.js?v=202612220811",
+  "./js/file-check.js?v=202612220811",
+  "./js/i18n-en.js?v=202612220811",
+  "./js/photo-task.js?v=202612220811",
+  "./js/self-check.js?v=202612220811",
+  "./js/solution.js?v=202612220811",
+  "./js/statik.js?v=202612220811",
+  "./js/wide.js?v=202612220811",
+  "./shared/beam-check.js?v=202612220811",
+  "./shared/beam-steps.js?v=202612220811",
+  "./shared/column-check.js?v=202612220811",
+  "./shared/column-steps.js?v=202612220811",
+  "./shared/design-form.js?v=202612220811",
+  "./shared/design-terms.js?v=202612220811",
+  "./shared/diagrams.js?v=202612220811",
+  "./shared/dimension.js?v=202612220811",
+  "./shared/explain.js?v=202612220811",
+  "./shared/export-image.js?v=202612220811",
+  "./shared/flash.js?v=202612220811",
+  "./shared/format.js?v=202612220811",
+  "./shared/header.js?v=202612220811",
+  "./shared/i18n-en.js?v=202612220811",
+  "./shared/i18n.js?v=202612220811",
+  "./shared/photo-import.js?v=202612220811",
+  "./shared/section-svg.js?v=202612220811",
+  "./shared/self-check.js?v=202612220811",
+  "./shared/sources.js?v=202612220811",
+  "./shared/span.js?v=202612220811",
+  "./shared/steel-buckling.js?v=202612220811",
+  "./shared/steel-sections.js?v=202612220811",
+  "./shared/step-list.js?v=202612220811",
+  "./shared/steps.js?v=202612220811",
+  "./shared/sw-update.js?v=202612220811",
+  "./shared/term-tips.js?v=202612220811",
+  "./shared/timber-values.js?v=202612220811",
+  "./shared/ui-prefs.js?v=202612220811",
+  "./data/profiles.js?v=202612220811",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -85,6 +86,9 @@ const PREFIX = 'staticulator-';
 const CACHE = `${PREFIX}${VERSION}`;
 // Adresse der App (Ordner des Service Workers), z. B. /staticulator/
 const SCOPE = new URL(self.registration.scope).pathname;
+// so lange wartet die Seite auf das Netz, danach kommt sie aus dem Speicher (LE-9: ohne Zeitlimit blieb sie bei hängendem
+// Netz rund 30 s leer). 2.5 s wie in Grundbauer, damit sie samt Start nach höchstens 3 s da ist.
+const NAV_TIMEOUT = 2500;
 
 // Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
 const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
@@ -143,16 +147,32 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
     const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
-    event.respondWith(fetch(request)
-      .then((response) => {
-        if (isApp && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
-        }
-        return response;
-      })
-      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
-        .then((hit) => hit || offlinePage(url))));
+    // Gespeichert wird nur eine Seite dieser Version (ihre Adressen tragen ?v=VERSION): Eine Seite einer neueren Version
+    // gehört in deren eigenen Speicher, den ihr Service Worker beim Installieren füllt. Im Speicher dieser Version fehlten
+    // ihr die Module, und riss das Netz danach ab, startete die App offline leer (Grundbauer c51692f, hier gleich).
+    const network = fetch(request).then((response) => {
+      if (isApp && response.ok) {
+        const copy = response.clone();
+        return response.clone().text()
+          .then((html) => (html.includes(`?v=${VERSION}`) ? caches.open(CACHE).then((cache) => cache.put('./', copy)) : null))
+          .then(() => response, () => response);
+      }
+      return response;
+    });
+    const stored = () => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null));
+    // Hängt das Netz (Funkloch, Anmeldeseite eines WLAN: Verbindung ohne Antwort), kommt die App nach NAV_TIMEOUT aus dem
+    // Speicher. Eine spätere Antwort aus dem Netz wird trotzdem gespeichert (waitUntil), wenn sie zu dieser Version gehört.
+    event.respondWith(new Promise((resolve) => {
+      let done = false;
+      const finish = (response) => {
+        if (done || !response) return;
+        done = true;
+        resolve(response);
+      };
+      network.then(finish, () => stored().then((hit) => finish(hit || offlinePage(url)), () => finish(offlinePage(url))));
+      if (isApp) setTimeout(() => { if (!done) stored().then(finish, () => {}); }, NAV_TIMEOUT);
+    }));
+    event.waitUntil(network.catch(() => null));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)

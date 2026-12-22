@@ -166,6 +166,21 @@ function hideExcept(node) {
   }
 }
 
+// ΣH, ΣV, ΣM(B): Σ und das Zeichen danach sind ein Begriff und ein Ziel (vorher zeigte nur „Σ“ die Erklärung, das H
+// daneben nichts; TX-8). Beide kommen in eine eigene Klammer ohne Stil; beim zweiten Markieren dieselbe Klammer.
+function sumPair(el, key) {
+  if (key[0] !== 'Σ' || key.length < 2) return el;
+  const parent = el.parentElement;
+  if (parent && parent.hasAttribute('data-sym-pair')) return parent;
+  const next = el.nextElementSibling;
+  if (!next || !next.classList.contains('mord')) return el;
+  const pair = el.ownerDocument.createElement('span');
+  pair.setAttribute('data-sym-pair', '');
+  el.before(pair);
+  pair.append(el, next);
+  return pair;
+}
+
 function markFormula(katex) {
   katex.dataset.symTipDone = '';
   const ann = katex.querySelector('annotation');
@@ -182,7 +197,7 @@ function markFormula(katex) {
     if (!key) continue;
     const term = termForKey(key, found);
     if (!term) continue;
-    markTarget(el, term, key.replace('_', ' '), key);
+    markTarget(sumPair(el, key), term, key.replace('_', ' '), key);
     any = true;
   }
   if (any) {

@@ -359,6 +359,19 @@ function solutionFormTests() {
     if (slsWarn && !out.top.includes('data-sls-choose')) errors.push('oranger Kopf ohne Knopf „mit Durchbiegung wählen“');
     checks.push({ ok: !errors.length, text: `${title}: ${outline.steps.map((s) => `${s.number}. ${s.title}`).join(', ')} – ${outline.proofs.map((p) => `${p.label ? `${p.label} ` : ''}${p.value} ${p.rel} 1.0`).join('; ')}${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
+  // Stütze mit Horizontalkraft: M_Rd im Schritt „Biegung aus A_x“, in der Nachweiszeile und im Kopf gleich gerundet
+  // (abgerundet; der Schritt zeigte 107.8, Nachweis und Kopf 107.7 – Gegenprüfung 22.12.)
+  {
+    const dc = defaultDesign();
+    dc.tab = 'column';
+    dc.column.support = 'A';
+    dc.column.profile = 'HEB 180'; // M_Rd = 107.75 kNm: gerundet 107.8, abgerundet 107.7
+    const out = renderDesignHtml(dc, lastOf(sway), { tables });
+    const inStep = [...out.steps.matchAll(/M_\{Rd\} = [^<]*?\\underline\{\\underline\{([\d.]+)\\,\\text\{kNm\}/g)].map((m) => m[1]);
+    const inProof = [...out.steps.matchAll(/\\dfrac\{M_d\}\{M_\{Rd\}\} = \\dfrac\{[\d.]+\}\{([\d.]+)\}/g)].map((m) => m[1]);
+    const mRd = inStep[0];
+    checks.push({ ok: mRd === '107.7' && inStep.length === 1 && inProof.length > 0 && inProof.every((x) => x === mRd) && out.top.includes(mRd), text: `Stahlstütze mit Horizontalkraft: M_Rd im Schritt ${mRd || '–'} kNm, in der Nachweiszeile ${inProof.join('/') || '–'}, im Kopf ${out.top.includes(mRd) ? 'gleich' : 'anders'}` });
+  }
   // Erklärmodus: dieselben Schritte, „Warum?“-Boxen dazu
   const d = defaultDesign();
   d.tab = 'column';
@@ -659,7 +672,7 @@ function axialProofTests() {
   const checks = [];
   const add = (ok, text) => checks.push({ ok: !!ok, text });
   const [, bend] = axialProofItems('Knicken', 'N_d', 'N_{K,Rd}', 653.3, 658.6, 653.3 / 658.6, { M: 90, mRd: 481.45 * 23.5 / 1.05 / 100 });
-  add(`${bend.num} / ${bend.den} = ${ratioText(bend.eta)}` === '90.00 / 107.75 = 0.84', `HEB 180, Kopfmoment 90 kNm: ${bend.num} / ${bend.den} = ${ratioText(bend.eta)} (vorher 90.00 / 107.8 = 0.84, gibt 0.83)`);
+  add(`${bend.num} / ${bend.den} = ${ratioText(bend.eta)}` === '90.00 / 107.7 = 0.84', `HEB 180, Kopfmoment 90 kNm: ${bend.num} / ${bend.den} = ${ratioText(bend.eta)} (abgerundet wie „M_Rd = 107.7 kNm“ im Hinweis; früher 90.00 / 107.8 = 0.84, gibt 0.83)`);
   let bad = 0;
   let first = '';
   for (let i = 0; i < 4000; i++) {
@@ -668,6 +681,9 @@ function axialProofTests() {
     const [row] = axialProofItems('', 'N_d', 'N_{Rd}', a, b, a / b);
     if (ratioText(Number(row.num) / Number(row.den)) !== ratioText(row.eta)) { bad++; if (!first) first = `${row.num} / ${row.den} ≠ ${ratioText(row.eta)}`; }
   }
+  // HEB 200, L = 5 m (Prüfrunde 12.12.): Schritt N_K,Rd = 892.7 kN (abgerundet), die Nachweiszeile zeigte 850.0 / 892.8
+  const [heb] = axialProofItems('', 'N_d', 'N_{K,Rd}', 850, 892.76, 850 / 892.76);
+  add(heb.den === '892.7' && heb.num === '850.0', `HEB 200: Nachweiszeile ${heb.num} / ${heb.den} wie der Schritt (892.7, abgerundet)`);
   add(bad === 0, bad ? `${bad} von 4000 Zeilen gehen nicht auf, z. B. ${first}` : '4000 Zeilen mit Werten von 0.3 bis 3000: jede gezeigte Division ergibt das gezeigte Verhältnis');
   return { title: 'Stütze / Zugstab: Nachweiszeile geht mit den gezeigten Zahlen auf (Abnahme AR-3)', source: 'shared/column-steps.js (axialProofItems)', checks };
 }

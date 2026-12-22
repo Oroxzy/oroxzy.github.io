@@ -9,7 +9,7 @@
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, compareRef, ratioText, percentText, relation, subReq, subLim } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, compareRef, ratioText, contradictsVerdict, percentText, relation, subReq, subLim } from './steps.js';
 import { fixed, escapeHtml, length } from './format.js';
 import { c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -90,11 +90,16 @@ export const hbtStrength = (grade) => hbtPage('strength', grade) || hbtPlain();
 
 // Zeile des Schritts „Nachweis“ (proofTex): Werte als Text, Verhältnis exakt
 // Zähler und Nenner mit so vielen Stellen (mindestens digits, höchstens 3), dass die gezeigte Division das gezeigte
-// Verhältnis ergibt – z. B. 2.25 / 2.72 = 0.83 statt 2.3 / 2.7 = 0.83
-export const proofItem = (label, numName, denName, num, den, eta, digits = 1) => {
+// Verhältnis ergibt – z. B. 2.25 / 2.72 = 0.83 statt 2.3 / 2.7 = 0.83. down: Nenner ist ein Widerstand und wird wie im
+// Schritt davor abgerundet (M_Rd 98.75 stand dort als 98.7, hier als 98.8; Prüfrunde 12.12., N_K,Rd 892.7/892.8).
+// Widersprechen die gerundeten Zahlen dem Urteil (331.90 / 331.89 bei η ≤ 1), beide mit mehr Stellen (contradictsVerdict)
+export const proofItem = (label, numName, denName, num, den, eta, digits = 1, down = false) => {
+  const denText = (d) => (down ? downFixed(den, d) : f(den, d));
+  const finite = Number.isFinite(num) && Number.isFinite(den);
   let d = digits;
-  while (d < 3 && Number.isFinite(num) && Number.isFinite(den) && ratioText(Number(f(num, d)) / Number(f(den, d))) !== ratioText(eta)) d++;
-  return { label, numName, denName, num: f(num, d), den: f(den, d), eta };
+  while (d < 3 && finite && ratioText(Number(f(num, d)) / Number(denText(d))) !== ratioText(eta)) d++;
+  while (d < 6 && finite && contradictsVerdict(f(num, d), denText(d), eta)) d++;
+  return { label, numName, denName, num: f(num, d), den: denText(d), eta };
 };
 
 // Querschnittsskizze neben den Formeln (auf schmalen Bildschirmen darunter)
@@ -410,8 +415,8 @@ export function steelBeamSteps(input, hooks) {
   const part = chosen.classPart;
   const noShear = !chosen.vRd && sectionKind(p) === null ? given(t('Querkraft: nicht nachgewiesen – für das Katalogprofil ist keine Schubfläche A<sub>v</sub> bekannt.')) : '';
   html += proof(n++, [
-    proofItem(chosen.vRd || chosen.sls || chosen.class4 ? t_('Biegung') : '', 'M_d', 'M_{Rd}', actions.Md, chosen.mRd, chosen.etaM),
-    chosen.vRd ? proofItem(t_('Querkraft'), 'V_d', 'V_{Rd}', actions.Vd, chosen.vRd, chosen.etaV) : null,
+    proofItem(chosen.vRd || chosen.sls || chosen.class4 ? t_('Biegung') : '', 'M_d', 'M_{Rd}', actions.Md, chosen.mRd, chosen.etaM, 1, true),
+    chosen.vRd ? proofItem(t_('Querkraft'), 'V_d', 'V_{Rd}', actions.Vd, chosen.vRd, chosen.etaV, 1, true) : null,
     ...deflectionProof(chosen.sls),
     chosen.class4 && part ? proofItem(t_('Querschnittsklasse'), part.tube ? '(d/t)' : '(c/t)', `(${part.tube ? 'd' : 'c'}/t)_{3}`, part.ratio, part.limit, chosen.classEta) : null,
   ], (limit && !chosen.sls ? deflectionMissing() : '') + noShear + given(notCheckedText()));
@@ -585,8 +590,8 @@ export function timberBeamSteps(input, hooks) {
   }
   if (qSpan > 0) html += spanStep(n++, qSpan, r.mRd, r.vRd, step);
   html += proof(n++, [
-    proofItem(t_('Biegung'), 'M_d', 'M_{Rd}', actions.Md, r.mRd, r.etaM),
-    proofItem(t_('Schub'), 'V_d', 'V_{Rd}', actions.Vd, r.vRd, r.etaV),
+    proofItem(t_('Biegung'), 'M_d', 'M_{Rd}', actions.Md, r.mRd, r.etaM, 1, true),
+    proofItem(t_('Schub'), 'V_d', 'V_{Rd}', actions.Vd, r.vRd, r.etaV, 1, true),
     ...bearingProofs,
     ...deflectionProof(r.sls),
   ], (limit && !r.sls ? deflectionMissing() : '') + given(notCheckedText(true, !!r.sls)));

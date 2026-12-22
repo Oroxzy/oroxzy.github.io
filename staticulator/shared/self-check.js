@@ -68,6 +68,7 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
   let filled = 0;
   let right = 0;
   let invalid = 0;
+  let near = 0; // „≈ fast“: zählt als richtig, aber ohne Lob (summaryText)
   for (const item of targets) {
     const solution = `${withUnit(label(item.value, d), item.unit)}${item.hintText ? ` ${item.hintText}` : ''}`;
     const raw = values[item.key] ?? '';
@@ -94,6 +95,7 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
         text = t('≈ fast – Rundung?');
         state = 'near';
         right++;
+        near++;
       } else {
         text = tr`✕ daneben um ${diff > 0 ? '+' : '−'}${withUnit(fixed(Math.abs(diff), d), item.unit)}`;
         state = 'bad';
@@ -101,14 +103,15 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
     }
     verdicts[item.key] = { state, text, solution: shown ? solution : '', invalid: checked && Number.isNaN(entered) };
   }
-  return { verdicts, filled, right, invalid };
+  return { verdicts, filled, right, invalid, near };
 }
 
-// Zusammenfassung als ganze Sätze. Lob nur, wenn alles Eingetragene gültig und richtig ist (SC2-12).
-export function summaryText(filled, right, invalid = 0) {
+// Zusammenfassung als ganze Sätze. Lob nur, wenn alles Eingetragene gültig und richtig ist (SC2-12), und nicht, wenn
+// ein Wert nur „≈ fast“ stimmt (near, aus evaluateEntries): bis 2 % daneben hiess sonst „sauber gerechnet!“ (RE-6)
+export function summaryText(filled, right, invalid = 0, near = 0) {
   const parts = [];
   if (filled) {
-    const praise = right === filled && !invalid;
+    const praise = right === filled && !invalid && !near;
     if (filled === 1) parts.push(praise ? tr`${right} von ${filled} Wert stimmt – sauber gerechnet!` : tr`${right} von ${filled} Wert stimmt.`);
     else parts.push(praise ? tr`${right} von ${filled} Werten stimmen – sauber gerechnet!` : tr`${right} von ${filled} Werten stimmen.`);
   }

@@ -4,6 +4,7 @@ import { solve, internalForces } from './statik.js';
 import { runDesignTests } from './tests-bemessung.js';
 import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
+import { nachtragGroups } from './tests-nachtrag.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection, shearDerivation, momentDerivation } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
 import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks, peekStyleChecks, figureLabelChecks, figureSpeedChecks, leverBadgeChecks, deflectionHeadChecks, deflectionHeadBoxChecks, cantileverSideChecks, cantileverSideBoxChecks, highlightContrastChecks, diagramSpeedChecks, texCacheChecks, supportNameChecks, tableFitChecks, beaconChecks, tipZoomChecks, peekPlaceChecks, commaInputChecks } from './tests-ui.js';
@@ -340,6 +341,7 @@ export async function renderTests(target) {
   results.push({ example: { title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration' }, checks: trapezChecks() });
   for (const group of tableGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   for (const group of englishGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
+  for (const group of await nachtragGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   // nur hier im Browser, nicht in tools/run-web-tests.mjs: berechnete Stile von index.html
   results.push({ example: { title: 'Schwebende Skizze, „Eigene Lösung prüfen“, Formelzeichen im Nenner, Fokus unter der Sprungleiste (nur im Browser)', source: 'shared/app.css (.figure-peek, .self-check-verdict, .katex .vlist)' }, checks: await peekStyleChecks() });
   results.push({ example: { title: 'Eingabetabellen und „Eigene Lösung prüfen“: kein Wert abgeschnitten, Tabelle bleibt in der Karte (nur im Browser)', source: 'shared/app.css (label.cell input, .cell.q-values input, table.grid, .self-check-row)' }, checks: await tableFitChecks() });

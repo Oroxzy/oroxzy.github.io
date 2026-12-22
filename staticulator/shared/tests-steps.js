@@ -8,10 +8,10 @@ import { t, useLang } from './i18n.js';
 import { evaluateEntries, summaryText, selfCheckFieldsHtml, withUnit } from './self-check.js';
 import { termsBox } from './design-terms.js';
 import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN, tooSlender, slenderLast } from './column-check.js';
-import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption } from './column-steps.js';
+import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption, axialProofItems } from './column-steps.js';
 import { profileRecord } from './steel-sections.js';
 import { proofItem, DEFLECTION_MISSING } from './beam-steps.js';
-import { countText, candidateBox, beamListParts, columnListParts, tensionListParts, gradeOptions, EULER_CASES, lengthHead, WORDS } from './design-form.js';
+import { countText, candidateBox, beamListParts, columnListParts, tensionListParts, gradeOptions, EULER_CASES, lengthHead, WORDS, selectField, fitSelectTexts } from './design-form.js';
 
 // Profil in cm wie in column-check.js (Name, Familie, Abmessungen in mm, Werte in cm)
 const cmProfile = (name, family) => ({ n: name, f: family, ...profileRecord(name, 'cm') });
@@ -87,6 +87,24 @@ export function stepsChecks() {
   const defl = proofItem('Durchbiegung', 'w', 'w_{zul}', 79.7, 16.25, 79.7 / 16.25);
   const big = proofItem('Biegung', 'M_d', 'M_{Rd}', 45, 140.64, 45 / 140.64);
   checks.push({ ok: small.num === '2.25' && small.den === '2.72' && defl.num === '79.70' && defl.den === '16.25' && big.num === '45.0' && big.den === '140.6', text: `Nachweiszeilen gehen auf: ${small.num} / ${small.den} = 0.83, ${defl.num} / ${defl.den} = 4.90, ${big.num} / ${big.den} = 0.32` });
+  // Widerstand im Nenner abgerundet wie im Schritt davor (dort M_Rd = 98.7, die Zeile zeigte 98.8; Prüfrunde 12.12.)
+  const mDown = proofItem('Biegung', 'M_d', 'M_{Rd}', 45, 98.75, 45 / 98.75, 1, true);
+  const vDown = proofItem('Schub', 'V_d', 'V_{Rd}', 30.04, 214.96, 30.04 / 214.96, 1, true);
+  checks.push({ ok: mDown.den === '98.7' && vDown.den === '214.9' && proofItem('Biegung', 'M_d', 'M_{Rd}', 45, 98.75, 45 / 98.75).den === '98.8', text: `Widerstand in der Nachweiszeile abgerundet wie im Schritt: M_Rd ${mDown.num} / ${mDown.den}, V_Rd ${vDown.num} / ${vDown.den}` });
+  // η knapp unter 1: Widerstand abgerundet, Einwirkung kaufmännisch gab selten „331.90 / 331.89 … ✓“; widersprechen
+  // die gerundeten Zahlen dem Urteil, beide mit mehr Stellen (Entscheid vom 22.12.); ebenso gleiche Zahlen bei η > 1
+  const closeRow = proofItem('Biegung', 'M_d', 'M_{Rd}', 331.895, 331.896, 331.895 / 331.896, 2, true);
+  const [nearAx] = axialProofItems('', 'N_d', 'N_{K,Rd}', 331.895, 331.896, 331.895 / 331.896);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const against = [];
+  for (let i = 0; i < 4000 && against.length < 3; i++) {
+    const den = 0.3 + rnd() * 3000;
+    const eta = i % 2 ? 0.995 + rnd() * 0.005 : 1 + 1e-7 + rnd() * 0.005;
+    const rows = [proofItem('', 'a', 'b', den * eta, den, eta, 1, true), proofItem('', 'a', 'b', den * eta, den, eta, 2), axialProofItems('', 'a', 'b', den * eta, den, eta)[0]];
+    for (const row of rows) if (eta <= 1 ? Number(row.num) > Number(row.den) : Number(row.num) <= Number(row.den)) against.push(`${row.num} / ${row.den} bei η = ${eta}`);
+  }
+  checks.push({ ok: closeRow.num === '331.895' && closeRow.den === '331.896' && nearAx.num === '331.895' && nearAx.den === '331.896' && !against.length, text: `Gerundete Zahlen widersprechen dem Urteil nie (η nahe 1, 12 000 Zeilen): ${closeRow.num} / ${closeRow.den}${against.length ? ' – ' + against.join(', ') : ''}` });
   checks.push({ ok: DEFLECTION_MISSING.includes('sol-given'), text: 'Hinweis „Durchbiegung: nur mit System“ bleibt in der Prüfungsstufe (Angabe)' });
 
   // Stütze: λ̄_K ≤ 0.2 →„λ̄_K = … ≤ 0.2 ⇒ χ_K = 1.000“ statt Φ und Bruch (der Bruch ergäbe mehr als 1)
@@ -129,6 +147,31 @@ export function stepsChecks() {
   checks.push({ ok: JSON.stringify(gradeOptions(['S235', 'C24'], (g) => (g === 'S235' ? 235 : null))) === JSON.stringify([['S235', 'S235 (fy = 235 N/mm²)'], ['C24', 'C24']]), text: 'Stahlsorte mit f_y: „S235 (fy = 235 N/mm²)“' });
   checks.push({ ok: EULER_CASES.map((e) => `${e.id}:${e.beta}`).join(',') === '1:2,2:1,3:0.7,4:0.5', text: 'Eulerfälle 1–4 in dieser Reihenfolge (β 2, 1, 0.7, 0.5)' });
   checks.push({ ok: lengthHead({ zOwn: false, LkY: 3, beta: 1 }, { euler: 2, beta: null }) === 'L<sub>K</sub> = 3.00 m (Fall 2, β = 1)' && lengthHead({ zOwn: true, LkY: 4, LkZ: 2.5, beta: 0.8, betaZ: 1 }, { euler: 2, beta: 0.8, eulerZ: 2, betaZ: null }).includes('L<sub>K,z</sub> = 2.50 m (Fall 2, β = 1)'), text: 'Kopf der Stütze: „L_K = 3.00 m (Fall 2, β = 1)“' });
+  // BT-2 (nur im Browser): Passt der gewählte Text nicht ins Feld, steht er klein darunter, sonst nicht
+  if (typeof document !== 'undefined') {
+    const long = 'Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)';
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-9999px;top:0;font:12px sans-serif';
+    host.innerHTML = selectField('x.y', 'Feuchte', [['1', long], ['2', 'kurz']], '1');
+    document.body.append(host);
+    try {
+      const select = host.querySelector('select');
+      select.style.width = '140px';
+      fitSelectTexts(host);
+      const note = select.nextElementSibling;
+      const cut = !!note && note.classList.contains('d-sel-full') && !note.hidden && note.textContent === long;
+      select.value = '2';
+      fitSelectTexts(host);
+      const short = note.hidden;
+      select.value = '1';
+      select.style.width = '600px';
+      fitSelectTexts(host);
+      const wide = note.hidden && host.querySelectorAll('.d-sel-full').length === 1;
+      checks.push({ ok: cut && short && wide, text: 'BT-2: langer Auswahltext, der nicht ins Feld passt, klein darunter; kurzer oder ganz sichtbarer nicht' });
+    } finally {
+      host.remove();
+    }
+  }
 
   // Aufzählung und Indizes (BeamSmith-Prüfung BS-13): „a, b und c“ statt „a und b und c“; deutsch erf/zul
   checks.push({ ok: listText([]) === '' && listText(['2.40 m']) === '2.40 m' && listText(['a', 'b']) === 'a und b' && listText(['2.40 m', '3.00 m', '4.83']) === '2.40 m, 3.00 m und 4.83', text: `Aufzählung: „${listText(['2.40 m', '3.00 m', '4.83'])} m“` });
@@ -159,6 +202,11 @@ export function parserChecks() {
     ['12.5 kN', 'kN', 12.5], ['12,5kN', 'kN', 12.5], ['12 kN/m', ['kN', 'kN/m'], 12], ['2,4 m', 'm', 2.4], ['2.4m', 'm', 2.4],
     ['240 cm', 'm', 2.4], ['10 kN·m', 'kNm', 10], ['235 MPa', 'N/mm²', 235], ['a = 3', 'm', 3], ['F1=10', 'kN', 10],
     ['', 'kN', null], ['5 N', 'kN', NaN], ['12.5 kN', undefined, NaN], ['abc', 'kN', NaN],
+    // Leerzeichen und ' nur zwischen Dreiergruppen: „1 5“ war still 15 (Prüfrunde 19.12.)
+    ['1 5', undefined, NaN], ['12 34', undefined, NaN], ["1'5", undefined, NaN], ['0 500', undefined, NaN], ['0.5 5', undefined, NaN],
+    ['1 5 m', 'm', NaN], ['1 500 kN', 'kN', 1500], ['- 5', undefined, -5], ['1 500,25', undefined, 1500.25],
+    ['12’345.5', undefined, 12345.5], ['1\u202f500', undefined, 1500], ['1 234 567', undefined, 1234567], ['−1 200', undefined, -1200],
+    ['1  500', undefined, 1500], ['1 \u00a0500', undefined, 1500], ['1  5', undefined, NaN],
   ];
   const same = (a, b) => (Number.isNaN(b) ? Number.isNaN(a) : a === b);
   const bad = cases.filter(([text, unit, want]) => !same(parseNumber(text, unit), want)).map(([text, unit]) => `„${text}“${unit ? ` (${unit})` : ''} → ${parseNumber(text, unit)}`);
@@ -297,7 +345,12 @@ export function selfCheckChecks() {
   const gon = evaluateEntries(angle, { a: '84.558 gon' }, { checked: true, decimals: 3,
     read: (raw) => (/gon$/.test(raw) ? parseFloat(raw) * 0.9 : NaN), issueText: () => 'eigener Grund' });
   const odd = evaluateEntries(angle, { a: 'abc' }, { checked: true, read: () => NaN, issueText: () => 'eigener Grund' });
+  // RE-6: 1.5 % daneben ist „≈ fast – Rundung?“ (gelb) und zählt, aber ohne „sauber gerechnet!“
+  const almost = evaluateEntries(targets, { Ax: '0', Az: '108.65', Bz: '86.35', Mmax: '132.6' }, { checked: true });
+  const almostText = summaryText(almost.filled, almost.right, almost.invalid, almost.near);
   return [
+    { ok: almost.verdicts.Mmax.state === 'near' && almost.near === 1 && almost.right === 4 && almostText === '4 von 4 Werten stimmen.' && all.near === 0,
+      text: `M_max 132.6 statt 134.62 (1.5 % daneben): ${almost.verdicts.Mmax.text} – „${almostText}“ ohne „sauber gerechnet!“ (RE-6)` },
     { ok: all.right === 4 && all.invalid === 0 && summaryText(all.filled, all.right, all.invalid) === '4 von 4 Werten stimmen – sauber gerechnet!',
       text: `„ 86.35 kN“ im kN-Feld gilt: ${summaryText(all.filled, all.right, all.invalid)}` },
     { ok: bad.invalid === 1 && bad.verdicts.Bz.text === 'Einheit passt nicht: erwartet kN' && bad.verdicts.Bz.invalid && !/sauber/.test(summaryText(bad.filled, bad.right, bad.invalid)),

@@ -37,7 +37,7 @@ import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js
 // Formular und Listen gemeinsam mit BeamSmith Web (gleiche Wörter, Bausteine und Spalten)
 import {
   inputField, selectField, checkField, segmentedField, materialRow, gradeOptions, exposureOptions, beamSourceRow, limitField,
-  spanRow, lengthRows, kcTableField, flatFields, candidateBox, cantileverNote, rowEntry, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
+  spanRow, lengthRows, kcTableField, flatFields, candidateBox, cantileverNote, rowEntry, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS, watchSelectTexts,
 } from '../shared/design-form.js';
 // Sprache: Texte werden hier übersetzt, wo sie entstehen; Schritt-Titel und -Untertitel, Nachweis-Labels und Texte,
 // an denen Logik hängt (Bezeichnung der Stütze, „Höhe automatisch“ …), bleiben deutsch und sind nur markiert (t_) –
@@ -169,6 +169,8 @@ export function sanitizeDesign(raw) {
 
 const f = (value, digits) => fixed(value, digits);
 const kn = (value) => f(value, Math.abs(value) >= 100 ? 1 : 2);
+// Widerstand wie kn, aber abgerundet wie in den Schritten (Kopf und Schritt zeigten N_K,Rd 892.8 und 892.7)
+const knDown = (value) => downFixed(value, Math.abs(value) >= 100 ? 1 : 2);
 // Ausnutzung in Prozent (Profilliste, Ergebniskopf): wie in BeamSmith Web aus shared/steps.js
 const pctText = percentText;
 // Ergebnis doppelt unterstrichen mit Einheit (TeX)
@@ -422,8 +424,8 @@ function columnBending(input, mRd, how, mRdTex = '') {
     ? tr`${name}<sub>x</sub> = ${Rx} kN wirkt quer zum Stab: am Träger M = ${factor}${name}<sub>x</sub> · L = ${kn(M)} kNm. Zug mit Biegung ist hier nicht nachgewiesen.`
     : tr`${name}<sub>x</sub> = ${Rx} kN wirkt quer zum Stab: am Träger M = ${factor}${name}<sub>x</sub> · L = ${kn(M)} kNm. Knicken mit Biegung ist hier nicht nachgewiesen.`;
   const second = enough
-    ? tr`Zum Vergleich reine Biegung: M<sub>Rd</sub> = ${kn(mRd)} kNm (${how}) – reicht für die Biegung allein.`
-    : tr`Zum Vergleich reine Biegung: M<sub>Rd</sub> = ${kn(mRd)} kNm (${how}) – <b>reicht schon für die Biegung allein nicht</b>.`;
+    ? tr`Zum Vergleich reine Biegung: M<sub>Rd</sub> = ${knDown(mRd)} kNm (${how}) – reicht für die Biegung allein.`
+    : tr`Zum Vergleich reine Biegung: M<sub>Rd</sub> = ${knDown(mRd)} kNm (${how}) – <b>reicht schon für die Biegung allein nicht</b>.`;
   return {
     M,
     mRd,
@@ -440,7 +442,7 @@ function bendingStep(number, input, bending) {
   const factor = Math.abs(gamma - 1) > 1e-9;
   const [gText, rxText, lText, mText] = [f(gamma, 2), kn(Math.abs(col.Rx)), f(col.L, 2), kn(bending.M)];
   let body = res(`M_d = ${factor ? '\\gamma_F \\cdot ' : ''}${col.name}_x \\cdot L = ${factor ? `${gText} \\cdot ` : ''}${rxText} \\cdot ${lText} ${rel((factor ? toNum(gText) : 1) * toNum(rxText) * toNum(lText), mText)} ${uu(mText, 'kNm')}`);
-  body += res(`M_{Rd} = ${bending.mRdTex ? `${bending.mRdTex} = ` : ''}${uu(kn(bending.mRd), 'kNm')}`);
+  body += res(`M_{Rd} = ${bending.mRdTex ? `${bending.mRdTex} = ` : ''}${uu(knDown(bending.mRd), 'kNm')}`);
   body += note(input.tension
     ? tr`${escapeHtml(col.name)}<sub>x</sub> wirkt quer zum Stab und biegt ihn am Stabende. Zug mit Biegung (Interaktion) ist hier nicht nachgewiesen; verglichen wird nur mit der reinen Biegung.`
     : tr`${escapeHtml(col.name)}<sub>x</sub> wirkt quer zum Stab und biegt ihn am Stabende. Knicken mit Biegung (Interaktion) ist hier nicht nachgewiesen; verglichen wird nur mit der reinen Biegung.`);
@@ -1074,7 +1076,7 @@ function steelTensionResult(c, input, decimals) {
   const bending = bendingOf(p);
   const bendEta = bending ? bending.M / bending.mRd : 0;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>t,Rd</sub> = ${kn(chosen.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
+    `N<sub>t,Rd</sub> = ${knDown(chosen.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
     { warn: [bending ? t('Nur Zug geprüft') : '', hMissingText(col)].filter(Boolean).join(' · '), govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
   // Hat die Biegung aus der Horizontalkraft das Profil bestimmt (leichtere reichen nur auf Zug)?
   const byBending = auto && results.find((r) => r.ok) !== chosen;
@@ -1120,7 +1122,7 @@ function timberTensionResult(c, input, decimals) {
   const part = col.below ? t('Zugstab in Holz (Zug)') : t('Hänger in Holz (Zug)');
   // auto deutsch (searchTimberSection, Vergleich), angezeigt mit t()
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${t(auto)}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>t,Rd</sub> = ${kn(r.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
+    `N<sub>t,Rd</sub> = ${knDown(r.nRd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(columnLabel(col))}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
     + (auto && !r.ok ? failText([t('auch der grösste gesuchte Querschnitt reicht nicht – Last oder Holzklasse prüfen')]) : ''),
     { warn: [bending ? t('Nur Zug geprüft') : '', hMissingText(col)].filter(Boolean).join(' · '), govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : t('Zug massgebend') });
   // „Feuchteklasse 1“: Teil vor dem ersten Doppelpunkt (auch englisch so gebaut)
@@ -1176,7 +1178,7 @@ function steelColumnResult(d, last, decimals) {
   const byBending = auto && !!bending && slenderLast(results.filter((r) => r.ok), (r) => r)[0] !== chosen;
   const slender = slenderNote(chosen, true);
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` ${tr`(Knicken um ${gov.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`,
+    `N<sub>K,Rd</sub> = ${knDown(chosen.nRd)} kN${sameSteelAxes ? '' : ` ${tr`(Knicken um ${gov.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`,
     { warn: [slender ? slender.short : '', bending ? t('Nur Knicken geprüft') : '', hMissingText(input.column)].filter(Boolean).join(' · '), govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? t('beide Achsen gleich') : tr`Knicken um ${gov.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
@@ -1311,7 +1313,7 @@ function timberColumnResult(d, last, decimals) {
   const slender = slenderNote(r, false);
   // auto deutsch (searchTimberSection, Vergleich unten), angezeigt mit t()
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${t(auto)}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` ${tr`(Knicken um ${r.governing.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`
+    `N<sub>K,Rd</sub> = ${knDown(r.nRd)} kN${sameAxes ? '' : ` ${tr`(Knicken um ${r.governing.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}${slender ? slender.html : ''}`
     + (auto && !r.ok ? failText([t('auch der grösste gesuchte Querschnitt reicht nicht – Last, Knicklänge oder Holzklasse prüfen')]) : ''),
     { warn: [slender ? slender.short : '', bending ? t('Nur Knicken geprüft') : '', hMissingText(input.column)].filter(Boolean).join(' · '), govern: bendEta > r.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameAxes ? (round ? '' : t('beide Achsen gleich')) : tr`Knicken um ${r.governing.axis} massgebend` });
   let html = intro.html;
@@ -1691,4 +1693,6 @@ export function initDesign(context) {
     ctx.onChange();
   });
   renderDesignForm();
+  // am Handy: zu langer Auswahltext klein unter dem Feld (BT-2)
+  watchSelectTexts(form);
 }

@@ -44,6 +44,55 @@ export function selectField(path, labelText, options, value, opts = {}) {
   return `<label class="d-field"${opts.title ? ` title="${escapeHtml(opts.title)}"` : ''}><span>${labelText}</span><select data-d="${path}"${opts.disabled ? ' disabled' : ''}>${list}</select></label>`;
 }
 
+// Langer Auswahltext am Handy („Feuchteklasse 1: vor Witterung geschützt (η_w = 1.0)“): Passt der gewählte Text nicht
+// ins Feld, steht er klein in einer Zeile darunter (.d-sel-full), sonst nicht (BT-2). fitSelectTexts(root) misst
+// einmal; watchSelectTexts(root) einmal je Formular aufrufen, es folgt dann neuem Inhalt, der Auswahl, der Breite und
+// dem Schrift-Zoom.
+const SELECT_ARROW = 18; // Platz für den Pfeil der Auswahl (px)
+let selectPen = null;
+
+export function fitSelectTexts(root) {
+  if (!root || typeof document === 'undefined') return;
+  selectPen = selectPen || document.createElement('canvas').getContext('2d');
+  for (const select of root.querySelectorAll('.d-field > select')) {
+    let note = select.nextElementSibling;
+    if (!note || !note.classList.contains('d-sel-full')) {
+      note = document.createElement('span');
+      note.className = 'd-sel-full';
+      note.setAttribute('aria-hidden', 'true'); // die Auswahl nennt ihren Text selbst
+      note.hidden = true;
+      select.after(note);
+    }
+    const option = select.options[select.selectedIndex];
+    const text = option ? option.text : '';
+    const style = getComputedStyle(select);
+    selectPen.font = style.font;
+    const need = selectPen.measureText(text).width + Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight) + SELECT_ARROW;
+    const cut = select.clientWidth > 0 && need > select.clientWidth;
+    // nur ändern, was anders ist: sonst meldet der Beobachter die eigene Änderung immer wieder
+    if (note.hidden === cut) note.hidden = !cut;
+    if (cut && note.textContent !== text) note.textContent = text;
+  }
+}
+
+export function watchSelectTexts(root) {
+  if (!root || root.selectTextsWatched || typeof window === 'undefined') return;
+  root.selectTextsWatched = true;
+  let queued = false;
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      fitSelectTexts(root);
+    });
+  };
+  root.addEventListener('change', queue);
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(queue).observe(root, { childList: true, subtree: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(queue).observe(root);
+  fitSelectTexts(root);
+}
+
 export function checkField(path, labelText, checked, title = '', disabled = false) {
   return `<label class="d-check"${title ? ` title="${escapeHtml(title)}"` : ''}><input type="checkbox" data-d="${path}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}><span>${labelText}</span></label>`;
 }
@@ -323,7 +372,7 @@ export function tensionListParts(rows, opts = {}) {
     ...extraColumns(opts),
     weightColumn(false),
     { head: 'A [cm²]', cls: 'num', cell: (r) => fixed(r.A, 2) },
-    { head: 'N<sub>t,Rd</sub> [kN]', cls: 'num', cell: (r) => fixed(r.nRd, r.digits || 0) },
+    { head: 'N<sub>t,Rd</sub> [kN]', cls: 'num', cell: (r) => downFixed(r.nRd, r.digits || 0) },
   ];
   return listTable(columns, rows, opts.attr);
 }

@@ -39,13 +39,13 @@ export function deleteChecks() {
 
 // Biegelinie eines Beispiels wie in der Bemessung (design-ui.js renderBeamLine): Querschnitt name, E·I in kNm²,
 // Bildbreite width (440 am Handy), Schriftfaktor textScale
-function deflectionSvg(id, { name, EI, width = 440, textScale = 1 }) {
+function deflectionSvg(id, { name, EI, width = 440, textScale = 1, print }) {
   const result = solve(EXAMPLES.find((e) => e.id === id).model);
   const forces = internalForces(result);
   const line = deflection(forces, result.reactions.map((r) => r.x), EI);
   const sls = serviceabilityChecks([{ what: 'Feld', length: line.span, max: line.max, maxUp: line.maxUp }], line.cantilevers, 300);
   return renderDeflection({ line, EI, name, checks: sls.checks, gamma: 1 }, computeLayout(result.resolved, width),
-    result.reactions.map((r) => [r.x, r.name]), forces.events.map((e) => e.x), 2, { textScale });
+    result.reactions.map((r) => [r.x, r.name]), forces.events.map((e) => e.x), 2, { textScale, ...(print === undefined ? {} : { print }) });
 }
 const DEFLECTION_CASES = [['la4a2', 'GL24h 160/2600', 2694987], ['la4a2', 'IPE 750x134 · S235', 316470], ['uebung1', 'GL24h 160/600', 33120]];
 
@@ -375,6 +375,70 @@ export function diagramChecks() {
     }
   }
   add(labels > 10 && !astray.length, `„V = 0 bei x“ im eigenen Feld, kein Lager zwischen Punkt und Text (${labels} Texte in allen Beispielen, Faktor 1 und 1.4)${astray.length ? ' – daneben: ' + astray.join(', ') : ''}`);
+  // Druck (Entscheid 21.12.): Schraffur als Linien, an der Fläche abgeschnitten, statt als Muster (im PDF ein Pixelbild);
+  // gleiche Lage wie das Muster (x = 0.5 + 6·n), am Bildschirm unverändert
+  const printed = renderDiagrams(forces, layout, result, 2, { print: true });
+  const cuts = (printed.match(/<clipPath id="dg-cut-[VM]-\d+">/g) || []).length;
+  const areas = (plain.match(/fill="url\(#dg-(?:pos|neg)-[VM]\)"/g) || []).length;
+  const xs = [...printed.matchAll(/class="dg-hatch dg-(?:pos|neg)" d="([^"]+)"/g)].flatMap((m) => [...m[1].matchAll(/M([\d.]+),/g)].map((x) => Number(x[1])));
+  add(!/fill="url\(#dg-(?:pos|neg)-/.test(printed) && areas > 0 && cuts > areas / 2 && cuts <= areas && xs.length > 20 && xs.every((x) => Math.abs(((x - 0.5) % 6 + 6) % 6) < 0.01) && renderDiagrams(forces, layout, result, 2, { print: false }) === plain,
+    `Druck: Schraffur als ${xs.length} Linien statt Muster, im Raster des Musters (${cuts} von ${areas} Flächenstücken; schmaler als 6 px trifft keine Linie, wie beim Muster); Bildschirm unverändert`);
+  // Linie auf der Grenze zweier Stücke: beide zeichnen ihre Hälfte, keine wird dünner (Gegenprüfung 22.12.)
+  const cover = new Map();
+  const spans = { V: [], M: [] };
+  for (const m of printed.matchAll(/<clipPath id="dg-cut-([VM])-\d+"><path d="([^"]+)"\/><\/clipPath><path class="dg-hatch[^"]*" d="([^"]+)"/g)) {
+    const px = [...m[2].matchAll(/[ML](-?[\d.]+),/g)].map((x) => Number(x[1]));
+    const [l, rr] = [Math.min(...px), Math.max(...px)];
+    spans[m[1]].push([l, rr]);
+    for (const x of [...m[3].matchAll(/M([\d.]+),/g)].map((x) => Number(x[1]))) {
+      const key = `${m[1]}${x}`;
+      if (!cover.has(key)) cover.set(key, { kind: m[1], x, width: 0 });
+      cover.get(key).width += Math.max(0, Math.min(x + 0.5, rr) - Math.max(x - 0.5, l));
+    }
+  }
+  const inside = (kind, a, b) => spans[kind].some(([l]) => l <= a + 0.11) && spans[kind].some(([, rr]) => rr >= b - 0.11)
+    && spans[kind].filter(([l, rr]) => rr > a && l < b).reduce((sum, [l, rr]) => sum + Math.min(rr, b) - Math.max(l, a), 0) >= b - a - 0.25;
+  const thin = [...cover.values()].filter((c) => inside(c.kind, c.x - 0.5, c.x + 0.5) && c.width < 0.75);
+  add(cover.size > 20 && !thin.length, `Druck: Schraffurlinien auf Grenzen zweier Flächenstücke ganz breit (${cover.size} Linien${thin.length ? `; dünner: ${thin.slice(0, 4).map((c) => `${c.kind} x=${c.x} (${c.width.toFixed(2)} px)`).join(', ')}` : ''})`);
+  // Zwei Lager 0.2 m auseinander, beidseits Kragarme (wie BeamSmith A–D mit B/C bei 2.9/3.1 m, Prüfrunde 12.12.): Die
+  // Stützzahl „−42.05“ stand noch einmal neben „M_min = −42.05 kNm“, und „V = 0 bei x = 3.00“ fand nahe keinen Platz
+  // und stand weit weg (BeamSmith: unter der Nullstelle x = 4.879); jetzt über bzw. unter seiner Stelle mit Bezugsstrich
+  const near = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], supports: [{ name: 'A', type: 'fest', x: 2.9 }, { name: 'B', type: 'rolle', x: 3.1 }], loads: [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 6, name: '' }], pivot: 'A' };
+  const nearResult = solve(near);
+  const nearForces = internalForces(nearResult);
+  const nearBad = [];
+  for (const [width, textScale] of [[440, 1], [440, 1.37], [1000, 1]]) {
+    const lay = computeLayout(nearResult.resolved || resolveModel(near), width);
+    const [v, m] = renderDiagrams(nearForces, lay, nearResult, 2, { textScale }).split('</svg>');
+    const twice = [...m.matchAll(/<text[^>]*>(.*?)<\/text>/g)].filter((x) => x[1] === '−42.05').length;
+    const lead = v.match(/class="dg-lead-zero" x1="([\d.]+)" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)"/);
+    const sign = v.match(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>V = 0 bei x = 3\.00</);
+    const x0 = lay.X(3);
+    // nicht in der Zeile von „+ unten, − oben“ (Grundlinie 32·k; Fable 21.12.), zwischen Schrift und Strich Luft
+    const k = textScale;
+    const sy = sign ? Number(sign[2]) : NaN;
+    const ly = lead ? Number(lead[3]) : NaN;
+    const room = ly < sy ? sy - 11 * k * 0.86 - ly : ly - (sy + 11 * k * 0.32);
+    const row = !!sign && sy - 11 * k * 0.86 > 32 * k;
+    if (twice || !lead || !sign || Math.abs(Number(lead[1]) - x0) > 0.05 || Math.abs(Number(sign[1]) - x0) > 0.05 || !row || !(room >= 2.9 * k)) nearBad.push(`${width}/${textScale}: ${twice ? '−42.05 doppelt ' : ''}${lead ? '' : 'ohne Strich '}${sign ? 'Schild bei ' + sign[1] + '/' + sign[2] : 'ohne Schild'} statt ${x0.toFixed(1)}${row ? '' : ', in der Zeile des Untertitels'}${room >= 2.9 * k ? '' : ', Strich am Text'}`);
+  }
+  add(!nearBad.length, `Lager 0.2 m auseinander: „−42.05“ nur in „M_min = …“, „V = 0 bei x = 3.00“ über seiner Stelle mit Bezugsstrich, unter der Zeile „+ unten, − oben“, mit Luft zum Strich${nearBad.length ? ' – ' + nearBad.join(', ') : ''}`);
+  // Ab 8 Lagern in einer schmal gezeigten Fläche (bis 640 px, Handy) ohne Lagernamen, die Dreiecke bleiben; am
+  // Bildschirm, im Druck und mit weniger Lagern mit Namen (Entscheid vom 22.12.; StatiCulator rechnet zwei Lager,
+  // darum hier nur die Lagerliste verlängert)
+  const many = (n) => ({ ...nearResult, reactions: Array.from({ length: n }, (_, i) => ({ x: (6 * i) / (n - 1), name: String.fromCharCode(65 + i) })) });
+  const manyBad = [];
+  for (const [width, textScale, n, print, want] of [[440, 1.37, 12, false, false], [600, 1, 8, false, false], [440, 1.37, 7, false, true], [700, 1, 12, false, true], [1000, 1, 12, false, true], [440, 1.37, 12, true, true]]) {
+    const lay = computeLayout(nearResult.resolved || resolveModel(near), width);
+    for (const part of renderDiagrams(nearForces, lay, many(n), 2, { textScale, print }).split('</svg>').slice(0, 2)) {
+      const names = [...part.matchAll(/<text[^>]*fill="#52606d"[^>]*>([A-L])<\/text>/g)].length;
+      const marks = (part.match(/ Z" fill="#ffffff" stroke="#1f2933" stroke-width="1"\/>/g) || []).length;
+      if ((want ? names === 0 : names > 0) || marks !== n) manyBad.push(`${width}/${textScale}${print ? ' Druck' : ''}, ${n} Lager: ${names} Namen, ${marks} Dreiecke`);
+    }
+  }
+  add(!manyBad.length, `Ab 8 Lagern bis 640 px ohne Lagernamen in V und M, Dreiecke bleiben; breiter, im Druck und mit 7 Lagern mit Namen${manyBad.length ? ' – ' + manyBad.join('; ') : ''}`);
+  const wPrint = deflectionSvg('uebung1', { name: 'GL24h 160/600', EI: 33120, print: true });
+  add(!/fill="url\(#dg-(?:pos|neg)-W\)"/.test(wPrint) && /<clipPath id="dg-cut-W-\d+">/.test(wPrint) && /fill="url\(#dg-(?:pos|neg)-W\)"/.test(deflectionSvg('uebung1', { name: 'GL24h 160/600', EI: 33120 })), 'Druck: auch die Biegelinie mit Linien statt Muster');
   return checks;
 }
 function same(a, b) {

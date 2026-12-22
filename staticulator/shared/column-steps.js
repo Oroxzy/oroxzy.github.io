@@ -9,7 +9,7 @@
 //   Zugstab Holz:  (App: Stab mit der Last) · Zugfestigkeit · Erforderliche Querschnittsfläche · Zugwiderstand · Nachweis
 // Einheiten wie im Unterricht: Stahl in cm und kN (A cm², i cm, L_K in cm in λ_K, f_y in kN/cm²), Holz in mm und N.
 // Alle Werte selbst gerechnet; Seitenangaben (C4, C5, HBT) nur als Marke zum Nachschlagen an der Zeile.
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef, checkMark, relation, subReq, ratioText } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef, checkMark, relation, subReq, ratioText, contradictsVerdict } from './steps.js';
 import { fixed, escapeHtml } from './format.js';
 import { c4Page, c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -51,16 +51,21 @@ const weakerAxis = (y, z) => (Math.abs(y.i - z.i) <= 1e-9 * Math.max(1, y.i) ? n
 // Kräfte und Momente stehen wie in den Schritten davor (kn: zwei Stellen unter 100, sonst eine); ergibt die gezeigte
 // Division so nicht das gezeigte Verhältnis, mehr Stellen (zuerst nur beim Nenner), wie proofItem beim Träger – sonst
 // stand z. B. „90.00 / 107.8 = 0.84“ (gibt 0.83; Prüfrunde 12.12., Abnahme AR-3). label deutsch wie
-// alle Nachweiszeilen („Knicken“, „Zug“; mit t_ markiert), übersetzt wird es erst in proofTex/proofLine
+// alle Nachweiszeilen („Knicken“, „Zug“; mit t_ markiert), übersetzt wird es erst in proofTex/proofLine. Der Widerstand
+// im Nenner abgerundet wie im Schritt davor (dort N_K,Rd = 892.7 kN, hier stand 892.8; Prüfrunde 12.12.). Widersprechen
+// die gerundeten Zahlen dem Urteil (Zähler grösser trotz ✓), weiter wie beim Ausgleich (contradictsVerdict)
 export function axialProofItems(label, numName, denName, Nd, nRd, eta, bending = null) {
   const item = (text, num, den, a, b, ratio) => {
     const digits = (value) => (Math.abs(value) >= 100 ? 1 : 2);
     // zuerst nur der Nenner, dann nur der Zähler, dann beide je eine Stelle mehr (höchstens drei)
-    const tries = [[0, 0], [0, 1], [1, 0], [1, 1], [1, 2], [2, 1], [2, 2], [3, 3]];
-    const ok = ([x, y]) => !(Number.isFinite(a) && Number.isFinite(b))
-      || ratioText(Number(f(a, digits(a) + x)) / Number(f(b, digits(b) + y))) === ratioText(ratio);
+    const tries = [[0, 0], [0, 1], [1, 0], [1, 1], [1, 2], [2, 1], [2, 2], [3, 3], [4, 4]];
+    const ok = ([x, y]) => {
+      if (!(Number.isFinite(a) && Number.isFinite(b))) return true;
+      const [numText, denText] = [f(a, digits(a) + x), downFixed(b, digits(b) + y)];
+      return ratioText(Number(numText) / Number(denText)) === ratioText(ratio) && !contradictsVerdict(numText, denText, ratio);
+    };
     const [x, y] = tries.find(ok) || [0, 0];
-    return { label: text, numName: num, denName: den, num: f(a, digits(a) + x), den: f(b, digits(b) + y), eta: ratio };
+    return { label: text, numName: num, denName: den, num: f(a, digits(a) + x), den: downFixed(b, digits(b) + y), eta: ratio };
   };
   if (!bending) return [item('', numName, denName, Nd, nRd, eta)];
   return [item(label, numName, denName, Nd, nRd, eta), item(t_('Biegung allein'), 'M_d', 'M_{Rd}', bending.M, bending.mRd, bending.M / bending.mRd)];

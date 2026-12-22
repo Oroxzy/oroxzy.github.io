@@ -37,6 +37,16 @@ const SUB_MOBILE = 14;
 // 1.7 statt früher 1.4: Mit Schrift-Zoom (A+) wird das Bild am Handy noch schmaler gezeigt, die Schrift wächst mit
 // (120 % bei 375 px Fensterbreite: Faktor 1.70); darüber fänden die Werte nebeneinander keinen Platz mehr.
 export const TEXT_SCALE_MAX = 1.7;
+// Druck: Schraffur als Linien statt als Muster (siehe fillPolygons). Von selbst während des Druckens (beforeprint bis
+// afterprint; dieses Modul ist vor der App geladen, sein Zuhörer läuft vor ihrem Neuzeichnen), ausdrücklich mit
+// options.print.
+let printing = false;
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('beforeprint', () => { printing = true; });
+  window.addEventListener('afterprint', () => { printing = false; });
+}
+const printOf = (options) => (options && typeof options.print === 'boolean' ? options.print : printing);
+
 function scaleOf(options) {
   const k = Number(options && options.textScale);
   return Number.isFinite(k) ? Math.min(TEXT_SCALE_MAX, Math.max(1, k)) : 1;
@@ -201,6 +211,13 @@ function namesZone(X, supportsByX, i) {
   return [left.length ? (Math.max(...left) + own) / 2 : -Infinity, right.length ? (Math.min(...right) + own) / 2 : Infinity];
 }
 
+// Viele Lager in einer schmal gezeigten V- oder M-Fläche (Handy): dort ohne Lagernamen (siehe diagram)
+const MANY_SUPPORTS = 8;
+const NARROW_DIAGRAM = 640;
+function manyOnPhone(layout, supportsByX, k, print) {
+  return !print && supportsByX.length >= MANY_SUPPORTS && layout.width / k <= NARROW_DIAGRAM;
+}
+
 // Name der Lagermarke dort, wo keine Linie ihn kreuzt (BS2-8): rechts neben dem Dreieck, links daneben, mittig darunter,
 // über der Achse; sonst die Stelle mit den wenigsten Linien. tryPlace: wie im Diagramm (Text nie auf Text).
 // lo, hi: Mitte zum Nachbarlager links bzw. rechts (BeamSmith G-A6): Seitlich steht der Name nur, wenn er ganz vor
@@ -245,7 +262,13 @@ function segmentHitsRect(x1, y1, x2, y2, b) {
   return true;
 }
 
-function fillPolygons(pts, X, Yv, kind) {
+// Im Druck (print) die Schraffur als Linien, an der Fläche abgeschnitten: Chrome legt jedes SVG-Muster im PDF als
+// Pixelbild mit 96 dpi ab, grob auf dem Papier und gross (StatiCulator 0.42 statt 0.13 MB; Entscheid 21.12., nach
+// Grundbauer). Gleiche Lage wie das Muster: senkrecht alle 6 px bei x = 0.5 + 6·n.
+const HATCH_STEP = 6;
+let hatchCuts = 0; // fortlaufend, damit jede clipPath-id im Dokument nur einmal vorkommt
+
+function fillPolygons(pts, X, Yv, kind, print = false) {
   // Flächenstücke zwischen Nachbarpunkten, eingefärbt nach Vorzeichen.
   const polys = [];
   for (let i = 1; i < pts.length; i++) {
@@ -265,12 +288,26 @@ function fillPolygons(pts, X, Yv, kind) {
       const d = `${p.pts.map(([x, v], k) => `${k ? 'L' : 'M'}${r(X(x))},${r(Yv(v))}`).join(' ')} Z`;
       const sign = p.positive ? 'pos' : 'neg';
       // erst der Farbverlauf, darüber die Schraffur
-      return `<path d="${d}" fill="url(#dg-grad-${sign}-${kind})" stroke="none"/><path d="${d}" fill="url(#dg-${sign}-${kind})" stroke="none"/>`;
+      const gradient = `<path d="${d}" fill="url(#dg-grad-${sign}-${kind})" stroke="none"/>`;
+      if (!print) return `${gradient}<path d="${d}" fill="url(#dg-${sign}-${kind})" stroke="none"/>`;
+      const xs = p.pts.map(([x]) => X(x));
+      const ys = p.pts.map(([, v]) => Yv(v));
+      const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      let lines = '';
+      // auch Linien bis einen halben Strich ausserhalb: Jedes Stück schneidet auf seine Fläche zu, eine Linie auf der
+      // Grenze zweier Stücke zeichnen so beide je zur Hälfte (sonst fehlte eine Hälfte, Gegenprüfung 22.12.)
+      for (let x = Math.floor((left - 1) / HATCH_STEP) * HATCH_STEP + 0.5; x <= right + 0.5; x += HATCH_STEP) {
+        if (x >= left - 0.5) lines += `M${r(x)},${r(top)}V${r(bottom)}`;
+      }
+      if (!lines) return gradient;
+      hatchCuts += 1;
+      const id = `dg-cut-${kind}-${hatchCuts}`;
+      return `${gradient}<clipPath id="${id}"><path d="${d}"/></clipPath><path class="dg-hatch dg-${sign}" d="${lines}" clip-path="url(#${id})" fill="none" stroke-width="1" shape-rendering="crispEdges"/>`;
     })
     .join('');
 }
 
-function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
+function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1, print = false) {
   const { X } = layout;
   const pts = samples(forces, kind);
   const maxAbs = Math.max(1e-9, ...pts.map(([, v]) => Math.abs(v)));
@@ -290,10 +327,11 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Hilfslinien an allen Ereignisstellen (unter dem Untertitel erst darunter, sonst streichen sie ihn durch)
   for (const e of forces.events) parts.push(helpLine(X(e.x), frame, subtitle));
 
-  parts.push(hatchDefs(kind, base, amp), fillPolygons(pts, X, Yv, kind));
+  parts.push(hatchDefs(kind, base, amp), fillPolygons(pts, X, Yv, kind, print));
   const linePath = pts.map(([x, v], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(v))}`).join(' ');
   parts.push(`<path d="${linePath}" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round"/>`);
   parts.push(`<line x1="${r(X(forces.xmin))}" y1="${r(base)}" x2="${r(X(forces.xmax))}" y2="${r(base)}" stroke="#1f2933" stroke-width="1.3" shape-rendering="crispEdges"/>`);
+  const underLabels = parts.length; // Bezugsstriche der Schilder „V = 0“ hier, unter allen Beschriftungen (ihr weisser Rand deckt sie)
 
   // ---------- Beschriftungen ohne Überdeckung ----------
   // Hindernisse sind alle schon gesetzten Texte und Marken sowie der Linienzug samt Achse.
@@ -357,10 +395,12 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Untertitel mit der Grösse am Handy (CSS .dg-sub: 14 px), damit dort nichts in ihn hineinläuft
   placed.push(boxOf(8 * k, 16 * k, `${title} [${unit}]`, 'start', 13 * k), boxOf(8 * k, 32 * k, subtitle, 'start', frame.subRoom));
 
-  // Lagermarken auf der Achse; der Name dort, wo kein Sprung der Linie ihn durchschneidet
+  // Lagermarken auf der Achse; der Name dort, wo kein Sprung der Linie ihn durchschneidet. Ab 8 Lagern in einer
+  // schmalen Fläche (gezeigt bis 640 px breit, am Handy; layout.width / k) ohne Namen: Sie drängten sich zwischen Werte
+  // und Kurven und stehen in der Skizze darüber. Die Dreiecke bleiben, im Druck auch die Namen (Entscheid vom 22.12.)
   const supportMarks = supportsByX.map(([x, name]) => supportMark(X, x, name, base, k));
   for (const mark of supportMarks) parts.push(mark.svg);
-  supportsByX.forEach(([x, name], i) => placeSupportName(X, x, name, base, k, tryPlace, ...namesZone(X, supportsByX, i)));
+  if (!manyOnPhone(layout, supportsByX, k, print)) supportsByX.forEach(([x, name], i) => placeSupportName(X, x, name, base, k, tryPlace, ...namesZone(X, supportsByX, i)));
   for (const mark of supportMarks) placed.push(mark.box);
   // Punkte für V = 0 vorab als belegt markieren
   const crossings = kind === 'V' ? forces.zeroCrossings.filter((z) => z.inSegment) : [];
@@ -458,7 +498,10 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
       }
     }
   }
-  const isMarked = (x, v) => marks.some((m) => Math.abs(m.x - x) < 1e-7 && Math.abs(m.m - v) < 0.5 * Math.pow(10, -decimals));
+  // … auch eine andere Stelle mit derselben gezeigten Zahl gleich daneben: Zwei Lager 0.2 m auseinander, beide −9.53,
+  // zeigten „−9.53“ noch einmal über „M_min = −9.53 kNm“, am Handy bis in den Untertitel (Prüfrunde 12.12.)
+  const isMarked = (x, v) => marks.some((m) => Math.abs(m.m - v) < 0.5 * Math.pow(10, -decimals)
+    && (Math.abs(m.x - x) < 1e-7 || (label(m.m, decimals) === label(v, decimals) && Math.abs(X(m.x) - X(x)) <= 40 * k)));
 
   for (const e of forces.events) {
     const left = kind === 'V' ? e.vLeft : e.mLeft;
@@ -519,7 +562,23 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
     const content = tr`V = 0 bei x = ${measure(z.x)}`;
     const style = { size: sizeV0, color: '#1f2933', paper: true };
     const own = candidates.filter((c) => !besideOther(x, c, content));
-    if (!(own.length && tryPlace(content, own, style))) tryPlace(content, candidates, style);
+    if (own.length && tryPlace(content, own, style)) continue;
+    // Kein Platz nahe am Punkt (zwei Lager eng, ihre Werte daneben): über bzw. unter der eigenen Stelle weiter weg, mit
+    // feinem Bezugsstrich zum Punkt. Vorher stand das Schild dann irgendwo seitlich und schien zu einer anderen
+    // Nullstelle zu gehören (Prüfrunde 12.12.: „V = 0 bei x = 3.00“ zwischen B und C stand unter x = 4.879).
+    // Nicht in der Zeile des Untertitels („+ unten, − oben“): dort las es sich als dessen Fortsetzung (Fable 21.12.)
+    const belowSub = 32 * k + frame.subRoom * 0.32 + 4 * k;
+    const stack = [];
+    for (let n = 1; n * 13 * k < frame.height; n++) stack.push({ x, y: row(-34 - n * 13) }, { x, y: row(43 + n * 13) });
+    if (tryPlace(content, stack.filter((c) => c.y - sizeV0 * 0.86 >= belowSub && !besideOther(x, c, content)), style)) {
+      const { b } = lastPlaced;
+      // 3 px Luft zwischen Schrift und Strich, sonst wächst er aus dem Text
+      const [y1, y2] = b.bottom < base ? [base - 4 * k, b.bottom + 3 * k] : [base + 4 * k, b.top - 3 * k];
+      parts.splice(underLabels, 0, `<line class="dg-lead-zero" x1="${r(x)}" y1="${r(y1)}" x2="${r(x)}" y2="${r(y2)}" stroke="#1f2933" stroke-width="${r(0.9 * k)}" stroke-dasharray="${r(2 * k)} ${r(2.5 * k)}"/>`);
+      lines.push([x, y1, x, y2]);
+      continue;
+    }
+    tryPlace(content, candidates, style);
   }
 
   // data-*: Massstab für den Mauszeiger (app.js zeigt dort Wert und Mass an der Stelle x)
@@ -533,6 +592,7 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
 export function renderDeflection(data, layout, supportsByX, eventXs = [], decimals = 1, options = {}) {
   const { X } = layout;
   const k = scaleOf(options);
+  const print = printOf(options);
   // E·I mit schmalem Leerzeichen als Tausendertrennung wie überall (BS2-16: nicht „17'556“ neben „8 360“)
   const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${grouped(data.EI)} kNm²`;
   const subRoom = frameOf(k).subRoom;
@@ -551,7 +611,7 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   parts.push(text(8 * k, 16 * k, title, { anchor: 'start', size: 13 * k, weight: 700, halo }));
   subLines.forEach((line, i) => parts.push(text(8 * k, subY(i), line, { anchor: 'start', size: frame.subSize, color: '#64748b', cls: 'dg-sub', halo })));
   for (const x of eventXs) parts.push(helpLine(X(x), frame, widest));
-  parts.push(hatchDefs(kind, base, amp), fillPolygons(pts, X, Yv, kind));
+  parts.push(hatchDefs(kind, base, amp), fillPolygons(pts, X, Yv, kind, print));
   const linePath = pts.map(([x, w], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(w))}`).join(' ');
   parts.push(`<path d="${linePath}" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round"/>`);
   parts.push(`<line x1="${r(X(pts[0][0]))}" y1="${r(base)}" x2="${r(X(pts[pts.length - 1][0]))}" y2="${r(base)}" stroke="#1f2933" stroke-width="1.3" shape-rendering="crispEdges"/>`);
@@ -645,5 +705,6 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
 export function renderDiagrams(forces, layout, result, decimals = 2, options = {}) {
   const supportsByX = result.reactions.map((s) => [s.x, s.name]);
   const k = scaleOf(options);
-  return diagram(forces, layout, 'V', decimals, supportsByX, 0, k) + diagram(forces, layout, 'M', decimals, supportsByX, CURSOR_BAND, k);
+  const print = printOf(options);
+  return diagram(forces, layout, 'V', decimals, supportsByX, 0, k, print) + diagram(forces, layout, 'M', decimals, supportsByX, CURSOR_BAND, k, print);
 }

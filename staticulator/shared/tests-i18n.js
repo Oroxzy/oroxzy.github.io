@@ -105,12 +105,12 @@ export const BEAM_EXPLAIN_HASH_EN = {
   steel: 'c018b9b5', 'steel-cantilever': 'ffa1af03', 'steel-elastic': 'e62f471a', 'steel-span': '0a58d428', 'steel-manual': '34ebde08', 'steel-class3': '4e3d1e46', timber: '6fa3e7c6', 'timber-bearing': '6fa3e7c6',
 };
 export const COLUMN_TEXT_HASH_EN = {
-  heb200: 'dc58b7a0', hea260: 'a5bd5a36', ipe600: '15e5e2bd', rrk200: 'e6e06f03', 'c24-140': 'faebaf7b', 'gl24h-wet': '25f56874', 'heb200-z': 'a0901822', 'c24-z': 'f93aa3f3',
+  heb200: 'd8cbd563', hea260: 'a5bd5a36', ipe600: '5d69e724', rrk200: 'e6e06f03', 'c24-140': 'faebaf7b', 'gl24h-wet': '888cab09', 'heb200-z': 'a0901822', 'c24-z': 'f93aa3f3',
 };
 export const COLUMN_EXPLAIN_HASH_EN = {
   heb200: '9f09bb6c', hea260: 'f2e85f86', ipe600: '73c19510', rrk200: '7afcf061', 'c24-140': 'fb2a0505', 'gl24h-wet': 'd61ca9e8', 'heb200-z': 'b8c8b3d2', 'c24-z': '1d0f1b99',
 };
-export const TENSION_TEXT_HASH_EN = { steel: '8311fb86', timber: '322c4f36' };
+export const TENSION_TEXT_HASH_EN = { steel: '3f683bcf', timber: '322c4f36' };
 export const TENSION_EXPLAIN_HASH_EN = { steel: '9a36b2a0', timber: '747e6f01' };
 
 function caseCheck(dicts, c, render, { kind, from = 0 }) {

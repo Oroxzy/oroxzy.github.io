@@ -1,7 +1,8 @@
 // Zahlen lesen und formatieren.
 import { t, tr, isEnglish } from './i18n.js';
 
-// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' und Leerzeichen als Tausendertrenner,
+// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' und Leerzeichen als Tausendertrenner
+// (nur zwischen Dreiergruppen: „1 500“ ja, „1 5“ ist keine Zahl),
 // Minus auch als „−“, „–“ oder „—“ (Word macht aus „-“ einen Halbgeviertstrich). Stehen Punkt und Komma beide
 // in der Zahl, trennt das letzte die Dezimalen („1.000,5“ und „1,000.5“ → 1000.5). Auf Englisch trennt ein Komma
 // Tausender, wenn genau drei Ziffern folgen und 1 bis 3 Ziffern ohne führende Null davor stehen („1,500“ → 1500,
@@ -30,9 +31,23 @@ const WITH_UNIT = /^(.*?[\d.])\s*([A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*)
 const THOUSANDS = /^[-+]?[1-9]\d{0,2}(,\d{3})+(e[-+]?\d+)?$/i;
 // ohne ' und Leerzeichen, jedes Minus als „-“
 const compact = (text) => String(text).replace(/[’'\s]/g, '').replace(/[−–—]/g, '-');
+// Leerzeichen und ' trennen nur Tausender: vor dem ersten 1 bis 3 Ziffern ohne führende Null, danach Dreiergruppen bis
+// zu den Dezimalen („1 500“, „12’345.5“, „1 500,25“). „1 5“, „12 34“ oder „0.5 5“ sind keine Zahl (vorher still 15,
+// 1234, 0.55; Prüfrunde 19.12.). Ein Leerzeichen nach dem Vorzeichen („- 5“) stört nicht.
+const GROUP_SEP = /[’'\s]/;
+function groupsOk(text) {
+  // mehrere Leerzeichen zwischen zwei Gruppen wie eines („1  500“, Gegenprüfung 22.12.)
+  const s = String(text).trim().replace(/^[-+−–—]\s*/, '').replace(/\s+/g, ' ');
+  if (!GROUP_SEP.test(s)) return true;
+  const m = s.match(/^(\d+(?:[’'\s]\d+)*)(.*)$/);
+  if (!m || GROUP_SEP.test(m[2])) return false;
+  const [first, ...rest] = m[1].split(GROUP_SEP);
+  return /^[1-9]\d{0,2}$/.test(first) && rest.every((g) => g.length === 3);
+}
 
 // Zahl ohne Einheit lesen (Trenner, Minuszeichen, Punkt und Komma wie oben); ungültig → NaN
 function toNumber(text) {
+  if (!groupsOk(text)) return NaN;
   let n = compact(text);
   if (n.includes(',') && n.includes('.')) {
     n = n.lastIndexOf(',') > n.lastIndexOf('.') ? n.replace(/\./g, '').replace(',', '.') : n.replace(/,/g, '');
