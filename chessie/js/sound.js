@@ -158,7 +158,7 @@ export function initSound(button) {
     if (on) { load(); sfx('click'); } else if (context) context.suspend().catch(() => {});
   });
   show();
-  // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck
-  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, wake, { capture: true });
+  // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck, beim Tippen mit dem Finger erst beim Loslassen
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) document.addEventListener(type, wake, { capture: true });
   if (on) (window.requestIdleCallback || ((run) => setTimeout(run, 800)))(() => load());
 }

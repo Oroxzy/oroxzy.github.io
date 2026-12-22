@@ -19,6 +19,8 @@ export function parseInfo(line) {
 }
 
 const START_LIMIT = 20000;   // meldet sich Stockfish so lange nicht (eine fehlende WASM-Datei gibt keinen Fehler), gilt er vorerst als ausgefallen
+const SLOW = 5000;           // so lange darf er laden, ohne dass die Seite etwas dazu sagt
+const PATIENCE = 9;          // so viele Fristen wartet die App, solange die WASM-Datei erreichbar ist (langsames Netz: 3 Minuten)
 const RESTARTS = 3;          // so oft hintereinander startet er nach einem Absturz neu
 
 // Läuft die Zeit mitten in einer Tiefe ab, stammt Rang 1 schon aus der neuen Tiefe und Rang 2 noch aus der alten; derselbe
@@ -29,13 +31,19 @@ export function finalLines(lines, full = []) {
   return [...fresh, ...full, ...now].filter((line) => !seen.has(line.pv[0]) && seen.add(line.pv[0])).slice(0, now.length);
 }
 
+// Gibt es die WASM-Datei, und antwortet der Server? Dann ist nur das Netz langsam
+async function reachable(url) {
+  try { return (await fetch(url.replace(/\.js$/, '.wasm'), { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(15000) })).ok; } catch { return false; }
+}
+
 export class Engine {
-  constructor(url = 'vendor/stockfish/stockfish-19-lite-single.js', makeWorker = (u) => new Worker(u), limit = START_LIMIT) {
-    Object.assign(this, { url, makeWorker, limit });
+  constructor(url = 'vendor/stockfish/stockfish-19-lite-single.js', makeWorker = (u) => new Worker(u), limit = START_LIMIT, isThere = reachable) {
+    Object.assign(this, { url, makeWorker, limit, isThere });
     this.job = null;      // laufende Suche
     this.next = null;     // wartende Suche (nur die letzte zählt)
     this.crashes = 0;
     this.onRecover = () => {};   // Stockfish ist nach Ablauf der Frist doch noch gekommen
+    this.onSlow = () => {};      // Laden dauert länger (slow = true) oder ist nun fertig (slow = false)
     this.start();
   }
 
@@ -43,6 +51,7 @@ export class Engine {
     this.options = {};
     this.failed = null;
     this.alive = false;
+    this.slow = false;
     this.ready = new Promise((resolve, reject) => {
       this.onReady = resolve;
       this.onFail = reject;
@@ -51,16 +60,37 @@ export class Engine {
     const worker = this.worker = this.makeWorker(this.url);
     worker.onmessage = (event) => { if (worker === this.worker) this.receive(String(event.data)); };
     worker.onerror = (event) => { if (worker === this.worker) this.fail(event.message || 'Worker-Fehler'); };
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { if (worker === this.worker && !this.alive) this.fail('Stockfish meldet sich nicht'); }, this.limit);
-    this.timer.unref?.();
+    clearTimeout(this.slowTimer);
+    this.slowTimer = setTimeout(() => { if (worker === this.worker && !this.alive && !this.failed) this.setSlow(true); }, SLOW);
+    this.slowTimer.unref?.();
+    this.wait(worker, PATIENCE);
     this.send('uci');
+  }
+
+  // Frist abwarten. Ist die WASM-Datei danach erreichbar, lädt sie nur langsam: weiter warten statt einen Ausfall melden
+  wait(worker, left) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(async () => {
+      const waiting = () => worker === this.worker && !this.alive && !this.failed;
+      if (!waiting()) return;
+      const there = left > 1 && await this.isThere(this.url);
+      if (!waiting()) return;
+      if (there) this.wait(worker, left - 1); else this.fail('Stockfish meldet sich nicht');
+    }, this.limit);
+    this.timer.unref?.();
+  }
+
+  setSlow(slow) {
+    if (this.slow === slow) return;
+    this.slow = slow;
+    this.onSlow(slow);
   }
 
   send(text) { this.worker.postMessage(text); }
 
   fail(message) {
     this.failed = new Error(message);
+    this.slow = false;
     this.onFail(this.failed);
     for (const job of [this.job, this.next]) if (job) job.reject(this.failed);
     this.job = this.next = null;
@@ -74,6 +104,7 @@ export class Engine {
       const late = this.failed;
       this.alive = true;
       this.failed = null;
+      this.setSlow(false);
       this.onReady();
       if (late) { this.ready = Promise.resolve(); this.onRecover(); }
       return;

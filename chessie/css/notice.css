@@ -76,3 +76,18 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.4; letter-spacing: 1px; }
 }
 @container app (max-width: 350px) { .notice-count { display: none; } }
+
+/* Handy quer (chessie.css): Das Schlussfenster ist breiter als das kleine Brett, dafür flacher, und deckt auch die Spielerzeilen zu */
+@media (max-height: 500px) and (orientation: landscape) {
+  @container app (min-width: 480px) and (max-width: 980px) {
+    .notice-result { inset: -36px auto -60px 0; width: min(100cqw - 70px, 470px); padding: 2px; }
+    .notice-card { padding: 6px 12px 8px; }
+    .notice-dance { height: 38px; margin-bottom: 0; }
+    .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 28px; }
+    html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.2; }
+    .notice-count, .notice-buttons { margin-top: 5px; }
+    .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 34px; }
+  }
+  /* kleines Handy oder grosse Schrift: ohne Tanz und Zahlen, damit Text und Knöpfe Platz haben */
+  @container app (min-width: 480px) and (max-width: 620px) { .notice-dance, .notice-count { display: none; } }
+}

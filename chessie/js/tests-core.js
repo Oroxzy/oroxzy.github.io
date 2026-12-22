@@ -190,6 +190,22 @@ export async function runTests() {
   const early = await waited;
   slow.worker.onmessage({ data: 'readyok' });
   check('Stockfish meldet sich nicht, dann doch', [early, back, slow.failed], ['Stockfish meldet sich nicht', true, null]);
+  // langsames Netz: Die WASM-Datei ist da, also warten statt einen Ausfall melden; ist sie weg oder reisst die Geduld, gilt er als ausgefallen
+  let asked = 0;
+  const late = new Engine('x', () => ({ postMessage: () => {} }), 5, async () => { asked++; return true; });
+  const found = late.search({ fen: 'A' }).then((r) => r.best, (error) => error.message);
+  await new Promise((resolve) => { const look = () => (asked >= 2 ? resolve() : setTimeout(look, 1)); look(); });
+  const stillFine = late.failed;
+  late.worker.onmessage({ data: 'readyok' });
+  await Promise.resolve();
+  late.worker.onmessage({ data: 'bestmove e2e4' });
+  check('Langsames Netz: kein Ausfall, die Suche läuft weiter', [stillFine, await found, late.failed], [null, 'e2e4', null]);
+  let tries = 0;
+  const never = new Engine('x', () => ({ postMessage: () => {} }), 1, async () => { tries++; return true; });
+  const hold = setInterval(() => {}, 5);     // die Fristen halten Node nicht wach (unref)
+  const gone = await never.search({ fen: 'A' }).then(() => 'fertig', (error) => error.message);
+  clearInterval(hold);
+  check('Langsames Netz: nach neun Fristen ist Schluss', [gone, tries], ['Stockfish meldet sich nicht', 8]);
 
   // Klang: Stille abschneiden, gleich laut machen, leises Rauschen nicht hochziehen
   const tone = (amp) => Float32Array.from({ length: 3000 }, (_, i) => (i >= 1000 && i < 2000 ? (i % 2 ? amp : -amp) : 0));

@@ -543,6 +543,23 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   }
 }
 
+/* Handy quer: Brett links, so hoch wie der Bildschirm, daneben die Tafeln. Die Kopfzeile rollt weg, das Brett bleibt beim
+   Blättern stehen. --over: Spielerzeilen und Rahmen, die zur Breite des Bretts dazukommen (beim Lernen fehlt die obere
+   Zeile). Bei grosser Schrift ist die Spalte höher als der Bildschirm; dann bleibt ihr unterer Teil mit den eigenen
+   Figuren im Bild (top wird negativ) */
+@media (max-height: 500px) and (orientation: landscape) {
+  @container app (min-width: 480px) and (max-width: 980px) {
+    html[data-gfx="pixel"] .chess-layout { --over: 76px; --high: calc(100vh / var(--ui-zoom, 1) - var(--over)); grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+    html[data-gfx="pixel"][data-view="learn"] .chess-layout { --over: 40px; }
+    html[data-gfx="pixel"] .board-column { width: min(56cqw, max(220px, var(--high))); min-width: 0; margin: 0; position: sticky; top: min(0px, calc(var(--high) - 220px)); z-index: 3; }
+    html[data-gfx="pixel"] .player-line { overflow: hidden; }
+    html[data-gfx="pixel"] .player-line .captured img { width: 14px; height: 17px; }
+  }
+  @container app (max-width: 479px) {
+    html[data-gfx="pixel"] .board-column { width: min(100%, max(260px, calc(100vh / var(--ui-zoom, 1) - 76px))); }
+  }
+}
+
 /* Haken „Weihnachten“ in der Kopfzeile, nur im Dezember (app.js) */
 .xmas-toggle { display: inline-flex; align-items: center; gap: 0.35em; white-space: nowrap; cursor: pointer; }
 .xmas-toggle[hidden] { display: none; }

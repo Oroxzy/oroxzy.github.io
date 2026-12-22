@@ -249,8 +249,9 @@ export async function initVoice(button, lists, onChange = () => {}) {
       say(voice.hello, 0.15);
     });
   }
-  // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck; bis dahin wartet die Ansage
-  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, wake, { capture: true });
+  // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck; bis dahin wartet die Ansage. Beim Tippen mit dem
+  // Finger zählt erst das Loslassen
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) document.addEventListener(type, wake, { capture: true });
   show();
   const any = Object.keys(await index()).length > 0;
   for (const control of [button, ...lists]) control.hidden = !any;

@@ -63,6 +63,7 @@ let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstu
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
 
 const engine = new Engine();
+const LOADING = 'Chessie lädt noch …';     // langsames Netz: Stockfish ist noch unterwegs
 
 // ---------- Partie gegen ein Gegenüber (online.js, Spielraum in worker/) ----------
 const ROOM = 'chessie-online';       // { code, token, color }: die laufende Partie gegen ein Gegenüber
@@ -786,7 +787,7 @@ function drawStatus() {
   else if (friend() && computerTurn()) text = 'Dein Gegenüber ist am Zug.';
   else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Chessie am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
   else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
-  else if (computerTurn()) text = 'Chessie überlegt …';
+  else if (computerTurn()) text = engine.slow ? LOADING : 'Chessie überlegt …';
   else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
   else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -855,12 +856,12 @@ function drawMoves() {
   } else bar.setAttribute('aria-label', 'Bewertung verdeckt');
 
   $('movesCard').hidden = help() === 'off' || over || reviewing() || Boolean(engineError);
-  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? 'Chessie rechnet …' : '';
+  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? (engine.slow ? LOADING : 'Chessie rechnet …') : '';
   $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
   button.hidden = help() !== 'tip' || tipStage >= 2 || computerTurn();
   button.disabled = thinking || !lines.length;
-  button.textContent = thinking || !lines.length ? 'Chessie rechnet …' : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
+  button.textContent = thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
   if (!tip.hidden && lines.length) {
@@ -1221,6 +1222,7 @@ setUp();
 // Partie gegen ein Gegenüber: über einen Einladungslink beitreten, sonst eine laufende weiterführen
 if (invited) { if (SERVER) joinRoom(invited); else toast('Partien gegen ein Gegenüber gibt es hier noch nicht.'); } else if (SERVER && savedRoom()) online.open(savedRoom());
 engine.onRecover = () => { if (!learning()) refresh(); };
+engine.onSlow = () => { if (started && !learning()) draw(); };
 rebuild();
 refresh();
 started = true;
