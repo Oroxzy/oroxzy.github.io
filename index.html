@@ -4,12 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tools & Downloads</title>
-    <meta name="description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, Fachwerker, TrigoBro, Grundbauer und StatiCulator – Web-Apps direkt im Browser, ohne Installation.">
+    <meta name="description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, Fachwerker, TrigoBro, Grundbauer, Schaler und StatiCulator – Web-Apps direkt im Browser, ohne Installation.">
     <!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools & Downloads">
     <meta property="og:title" content="Apps, Rechner und Tabellen">
-    <meta property="og:description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, Fachwerker, TrigoBro, Grundbauer und StatiCulator.">
+    <meta property="og:description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, Fachwerker, TrigoBro, Grundbauer, Schaler und StatiCulator.">
     <meta property="og:url" content="https://oroxzy.github.io/">
     <meta property="og:image" content="https://oroxzy.github.io/Pictures/BeamSmith-Web.png">
     <meta property="og:locale" content="de_CH">
@@ -761,7 +761,7 @@
                 <h1>Tools & Downloads</h1>
                 <p class="untertitel" data-t="untertitel">Apps, Rechner und Tabellen</p>
                 <ul class="links">
-                    <li><a href="grundbauer/" data-t="neu">Neu: Grundbauer →</a></li>
+                    <li><a href="schaler/" data-t="neu">Neu: Schaler →</a></li>
                     <li><a href="https://ko-fi.com/oroxzy" target="_blank" rel="noopener" data-t="kofi">Ko-fi unterstützen</a></li>
                     <li><a href="mailto:jeremymeile@gmail.com">jeremymeile@gmail.com</a></li>
                     <li><a href="https://github.com/Oroxzy" target="_blank" rel="noopener">GitHub</a></li>
@@ -811,7 +811,7 @@
 
     <noscript>
         <div class="blatt"><p>Diese Seite braucht JavaScript, um die Einträge zu laden. Direkt zu den Apps:
-            <a href="beamsmith/">BeamSmith</a>, <a href="fachwerker/">Fachwerker</a>, <a href="trigobro/">TrigoBro</a>, <a href="grundbauer/">Grundbauer</a>, <a href="staticulator/">StatiCulator</a>.</p></div>
+            <a href="beamsmith/">BeamSmith</a>, <a href="fachwerker/">Fachwerker</a>, <a href="trigobro/">TrigoBro</a>, <a href="grundbauer/">Grundbauer</a>, <a href="schaler/">Schaler</a>, <a href="staticulator/">StatiCulator</a>.</p></div>
     </noscript>
 
     <script>
@@ -842,7 +842,7 @@
                     vorschau: t => `Vorschau von ${t}`, vorschauVideo: t => `${t} Vorschau`,
                     herunterladen: (t, p) => `${t} für ${p} herunterladen`, video: 'Video',
                     locale: 'de-DE',
-                    stand: 'Stand', zurSeite: 'Zur Spielseite →', neu: 'Neu: Grundbauer →',
+                    stand: 'Stand', zurSeite: 'Zur Spielseite →', neu: 'Neu: Schaler →',
                     kategorien: {}
                 },
                 en: {
@@ -869,7 +869,7 @@
                     vorschau: t => `Preview of ${t}`, vorschauVideo: t => `${t} preview`,
                     herunterladen: (t, p) => `Download ${t} for ${p}`, video: 'Video',
                     locale: 'en-GB',
-                    stand: 'Status', zurSeite: 'Game page →', neu: 'New: Grundbauer →',
+                    stand: 'Status', zurSeite: 'Game page →', neu: 'New: Schaler →',
                     kategorien: { 'Spiele': 'Games', 'Web-Apps': 'Web apps', 'Applikationen': 'Applications', 'Tabellen': 'Tables' }
                 }
             };
@@ -936,8 +936,8 @@
             texteSetzen();
 
             /* ---------- Daten: downloads.csv (eine Zeile je Eintrag) und details.json (Kennzeile, Merkmale, Details) ---------- */
-            const csvFilePath = 'downloads.csv?v=2026-12-09-zugriss';
-            const detailsFilePath = 'details.json?v=2026-12-10-foto';
+            const csvFilePath = 'downloads.csv?v=2026-12-22-schaler';
+            const detailsFilePath = 'details.json?v=2026-12-22-schaler';
             const countApiEndpoint = 'https://countapi.maayanlab.cloud/rpc';
             const countApiPrefix = 'oroxzy.github.io-global-downloads';
             // Reihenfolge: zuerst diese, dann alle mit Link vor denen ohne

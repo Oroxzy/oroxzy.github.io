@@ -279,6 +279,109 @@
       "notes": "Grundbauer is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import)."
     }
   },
+  "Schaler": {
+    "card": {
+      "line": "Für Schalungsdruck, Stützbock, Auftrieb und Grabenverbau mit Lösungsweg",
+      "system": [
+        "Frischbetondruck nach DIN 18218",
+        "Gurte, Anker, Stützbock und Schalungsteile",
+        "Auftrieb, Grabenverbau und Baugrube"
+      ]
+    },
+    "tagline": "Frischbetondruck, Schalungsteile, Auftrieb und Grabenverbau im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
+    "features": [
+      "Drei Bereiche: Schalungsdruck, Auftrieb und Grabenverbau",
+      "Frischbetondruck nach DIN 18218 mit Konsistenzklasse F1–F6 oder SVB, Erstarrungsende und Betontemperatur oder nach Ertingshausen/Specht, dazu hydrostatischer Druck und Flüssigkeiten wie Wasser bei der Dichtheitsprobe",
+      "Steiggeschwindigkeit direkt, aus der Betonierleistung oder aus dem Kübelspiel, für Wand und Stütze",
+      "Druckbild und Lagerkräfte an zwei oder mehr Gurten, gerechnet als Durchlaufträger; Gurthöhen eingeben oder von der App legen lassen",
+      "Zweihäuptige Wand: Ankerabstand aus der zulässigen Ankerkraft, Ankerstäbe von DYWIDAG, Doka und PERI, Ankerstellen über die Länge der Schalung",
+      "Einhäuptige Wand mit Stützbock von Doka, PERI, MEVA oder Hünnebeck: Bockabstand, Strebe und Anker in der Bodenplatte, Grenzen der Hersteller geprüft – oder rückverankert in Fels oder Bestand",
+      "Schalungsteile entlang des Lastwegs: Schalhaut, Träger, Gurt, Anker bzw. Stützbock und Ebenheit, als Träger- oder Rahmenschalung (Doka Framax und Frami, PERI DOMINO)",
+      "Auftrieb von Rohren, Kästen und Einbauteilen im Frischbeton oder im Wasser, mit Teilsicherheiten und Halterungen",
+      "Grabenverbau: Erddruck nach Lehmann, Kanaldielen, Spundbohlen oder Rühlwand, Longarinen, Spriesse mit Knicknachweis (Stahlrohr, Kanalstrebe, Holz), Grundbruch der Sohle, Verbaubox nach Herstellertabelle und einseitige Baugrube mit Schrägsteifen",
+      "Skizzen im Massstab: Schnitt mit Druckbild und Lagerkräften, Querkraft, Moment und Biegelinie des Trägers, Ansicht der Schalung, Grundriss der Bodenplatte und Querschnitte – in fünf Zeichenstilen",
+      "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt, mit Begriffen und Formelzeichen zum Antippen",
+      "Quellen mit Ausgabe und Seite für jede Formel und jeden Herstellerwert",
+      "14 Beispiele von der Wand nach DIN 18218 über den Stützbock und die Leerrohre im Frischbeton bis zur Verbaubox",
+      "Aufgaben als Datei speichern und wieder öffnen (.json), Link teilen, Rückgängig, Breitbild",
+      "Deutsch und Englisch, Dark Mode, Druck und PDF"
+    ],
+    "inputs": [
+      "Bauteil: Wand oder Stütze, zwei- oder einhäuptig, Länge, Dicke, Betonierhöhe und Schalungshöhe",
+      "Frischbeton: Verfahren, Steiggeschwindigkeit oder Betonierleistung, Konsistenzklasse, Erstarrungsende, Temperatur und Wichte",
+      "Gurte: Anzahl und Höhen oder automatisch; Schalhaut, Träger, Gurt, Anker und Stützbock aus dem Herstellerkatalog oder mit eigenen Werten",
+      "Auftrieb: Rohre, Kästen und Einbauteile im Frischbeton oder im Wasser, Teilsicherheiten und Tragkraft der Halterungen",
+      "Grabenverbau: Querschnitt, Grabentiefe, Boden mit Wichte, Reibungswinkel und Kohäsion, Auflast, Wand, Lagen, Spriesse oder Verbaubox"
+    ],
+    "outputs": [
+      "Frischbetondruck σ_max, hydrostatische Höhe, Druckbild und Resultierende",
+      "Lagerkräfte an den Gurten, Ankerabstand und Anzahl der Anker bzw. Stützböcke",
+      "Ausnutzung von Schalhaut, Träger, Gurt, Ankern, Stützbock und Ebenheit",
+      "Auftrieb: resultierende Kraft, ob das Teil aufschwimmt, Anzahl und Abstand der Halterungen",
+      "Grabenverbau: Erddruck, Schnittgrössen und Nachweise von Wand, Longarine und Spriess mit Profilvorschlag, Grundbruch der Sohle",
+      "Lösungsweg Schritt für Schritt mit allen Zwischenwerten"
+    ],
+    "useCases": [
+      "Eigene Lösungen von Aufgaben zum Schalungsdruck und Grabenverbau kontrollieren",
+      "Frischbetondruck, Gurte, Anker und Stützbock Schritt für Schritt nachvollziehen",
+      "Varianten schnell durchrechnen, etwa eine andere Steiggeschwindigkeit, Gurtlage oder einen anderen Anker"
+    ],
+    "notes": "Schaler ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "languages": [
+      "de",
+      "en"
+    ],
+    "en": {
+      "description": "Formwork pressure right in the browser: fresh concrete pressure to DIN 18218 – with consistency class, end of setting and temperature – or by Ertingshausen/Specht, plus hydrostatic pressure and liquids. Schaler calculates the pressure diagram and the support forces at the walers as a continuous beam, the tie spacing of double-sided walls and, for single-sided walls, the brace frame by Doka, PERI, MEVA or Hünnebeck with its anchors in the base slab, and checks sheathing, beams, walers, ties and flatness. Plus the uplift of pipes and boxes in fresh concrete or water, and trench shoring: earth pressure after Lehmann, trench sheets, sheet piles or soldier piles, walers, struts with a buckling check, trench boxes and single-sided pits. The sketches show section, pressure diagram, elevation and plan to scale, and the worked solution appears step by step at three levels, with a source for every formula and manufacturer value. Plus 14 examples, saving as a file (.json), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "card": {
+        "line": "For formwork pressure, brace frames, uplift and trench shoring with worked solutions",
+        "system": [
+          "Fresh concrete pressure to DIN 18218",
+          "Walers, ties, brace frames and formwork parts",
+          "Uplift, trench shoring and pits"
+        ]
+      },
+      "tagline": "Calculate fresh concrete pressure, formwork parts, uplift and trench shoring in the browser and follow the solution step by step.",
+      "features": [
+        "Three areas: formwork pressure, uplift and trench shoring",
+        "Fresh concrete pressure to DIN 18218 with consistency class F1–F6 or SCC, end of setting and concrete temperature, or by Ertingshausen/Specht, plus hydrostatic pressure and liquids such as water in a leak test",
+        "Rate of rise given directly, from the pouring rate or from the bucket cycle, for walls and columns",
+        "Pressure diagram and support forces at two or more walers, calculated as a continuous beam; enter the waler heights or let the app place them",
+        "Double-sided walls: tie spacing from the permissible tie force, tie rods by DYWIDAG, Doka and PERI, tie positions along the formwork",
+        "Single-sided walls with brace frames by Doka, PERI, MEVA or Hünnebeck: frame spacing, strut and anchors in the base slab, with the manufacturer limits checked – or tied back into rock or existing concrete",
+        "Formwork parts along the load path: sheathing, beams, walers, ties or brace frame and flatness, as timber-beam or frame formwork (Doka Framax and Frami, PERI DOMINO)",
+        "Uplift of pipes, boxes and embedded parts in fresh concrete or water, with partial factors and hold-downs",
+        "Trench shoring: earth pressure after Lehmann, trench sheets, sheet piles or soldier piles, walers, struts with a buckling check (steel tube, trench strut, timber), base heave, trench boxes from the manufacturer table and single-sided pits with raking struts",
+        "Sketches to scale: section with pressure diagram and support forces, shear, moment and deflection of the beam, elevation of the formwork, plan of the base slab and cross-sections – in five drawing styles",
+        "Three levels in the worked solution: overview, check and explained, with terms and symbols to tap",
+        "Sources with edition and page for every formula and manufacturer value",
+        "14 examples, from the wall to DIN 18218 via the brace frame and the empty conduits in fresh concrete to the trench box",
+        "Save tasks as a file and open them again (.json), share link, undo, wide view",
+        "German and English, dark mode, print and PDF"
+      ],
+      "inputs": [
+        "Member: wall or column, double- or single-sided, length, thickness, pour height and formwork height",
+        "Fresh concrete: method, rate of rise or pouring rate, consistency class, end of setting, temperature and unit weight",
+        "Walers: number and heights or automatic; sheathing, beams, walers, ties and brace frames from the manufacturer catalogue or with your own values",
+        "Uplift: pipes, boxes and embedded parts in fresh concrete or water, partial factors and capacity of the hold-downs",
+        "Trench shoring: cross-section, trench depth, soil with unit weight, friction angle and cohesion, surcharge, wall, levels, struts or trench box"
+      ],
+      "outputs": [
+        "Fresh concrete pressure σ_max, hydrostatic height, pressure diagram and resultant",
+        "Support forces at the walers, tie spacing and number of ties or brace frames",
+        "Utilisation of sheathing, beams, walers, ties, brace frame and flatness",
+        "Uplift: resultant force, whether the part floats, number and spacing of the hold-downs",
+        "Trench shoring: earth pressure, internal forces and checks of wall, waler and strut with a profile suggestion, base heave",
+        "Worked solution step by step with all intermediate values"
+      ],
+      "useCases": [
+        "Check your own solutions to formwork pressure and trench shoring exercises",
+        "Follow fresh concrete pressure, walers, ties and brace frames step by step",
+        "Try variants quickly, such as a different rate of rise, waler layout or tie"
+      ],
+      "notes": "Schaler is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also offline."
+    }
+  },
   "TrigoBro": {
     "card": {
       "line": "Für Dreiecke aus beliebigen Angaben",
