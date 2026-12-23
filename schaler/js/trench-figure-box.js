@@ -10,6 +10,24 @@ import { trenchKit, soilKindOf, textWidth, clamp, memberScale, r1, f } from './t
 
 const STRUT_MM = 120; // gezeichneter Durchmesser der Streben (schematisch, in den Unterlagen nicht angegeben)
 
+// Farben der Hersteller wie bei der Rahmenschalung (figure-panel.js), nach Herstellerfotos (abgerufen 23.12.2026, Farbwert
+// nach Augenmass). plate: Bleche im Schnitt, Stützen und Schneide; face: Platte in Ansicht und Teile in Ansicht (heller,
+// wie Stahl in Ansicht heller ist als geschnitten); strut, strutLine: Rohr der Streben und sein Umriss
+//   SBH 100/300/600               Platten und Stiele gelb, Streben blau (sbh-verbau.de, shoring-solutions/box-shoring)
+//   BPG Leichtbox 100/300,        gelb lackiert, Streben rot (baupowergroup.ch, produkte/standardbox-600)
+//   Standardbox 600
+//   Ischebeck GIGANT Alu          Aluminium blank, Streben rot (ischebeck.de, verbausysteme)
+// Gewinde der Spindel, Stellmutter und Kopfplatten bleiben Stahl. Papierstile ohne Farbe; dunkle Gegenstücke in
+// css/schaler.css (Skizzen im dunklen Thema, Verbaubox).
+const BOX_TONES = [
+  [/^sbh-/, { plate: '#f2c500', face: '#f9e280', strut: '#1f3a93', strutLine: '#13245b' }],
+  [/^bpg-/, { plate: '#efbe1c', face: '#f7df8e', strut: '#c8242b', strutLine: '#7c161b' }],
+  [/^gigant-/, { plate: '#c3c7cb', face: '#e1e3e5', strut: '#c4202a', strutLine: '#7c161b' }],
+];
+const boxTone = (K, id) => (K.S.paper ? null : (BOX_TONES.find(([re]) => re.test(id || '')) || [null, null])[1]);
+// Farben für K.part: Teil der Platte (steel geschnitten bzw. Stütze, steelView in Ansicht) bzw. Strebe; ohne Farbe {}
+const toneOf = (col) => (kind) => (!col ? {} : kind === 'strut' ? { fill: col.strut, stroke: col.strutLine } : { fill: kind === 'steel' ? col.plate : col.face });
+
 // Höhen der Strebenachsen über der Sohle [m], nur in der Grundplatte (die Aufsatzplatte ist auf sie gesteckt):
 // untere knapp über h_c, obere 0.35 m unter ihrer Oberkante, wenn mindestens 0.6 m Platz ist
 export function boxStrutLevels(b) {
@@ -26,6 +44,8 @@ export function trenchBoxFigure(model, r) {
   const b = r.box;
   const K = trenchKit('tb');
   const { pal, lw, T } = K;
+  const col = boxTone(K, t.box.type);
+  const tone = toneOf(col);
   const kind = soilKindOf(t);
   const top = t.box.top;
   const over = Math.max(0, b.over); // Platten über Gelände
@@ -94,24 +114,24 @@ export function trenchBoxFigure(model, r) {
     const X = (a) => xi + side * a;
     (top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]).forEach(([y1, y2], i) => {
       if (i > 0 || tw < 7) {
-        w += K.part('steelView', R(0, tw, y1, y2), { width: lw.cut });
-        w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false });
-        w += K.part('steel', R(0, skin, y1, y2), { width: lw.edge, hatch: false });
+        w += K.part('steelView', R(0, tw, y1, y2), { width: lw.cut, ...tone('steelView') });
+        w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false, ...tone('steel') });
+        w += K.part('steel', R(0, skin, y1, y2), { width: lw.edge, hatch: false, ...tone('steel') });
         return;
       }
       const tip = tw - skin * 1.3;
       w += `<polygon class="sk-paper" points="${r1(X(0))},${r1(y2 - cut)} ${r1(X(tip))},${r1(y2 + 0.5)} ${r1(X(0))},${r1(y2 + 0.5)}" fill="${pal.paper}"/>`;
       // Sohle bis an die Spitze der Schneide (sonst grenzte unter der Fase Boden ohne Linie an Weiss; Änderungsprüfung F-3)
       w += K.ground(X(tip), X(0), y2, false);
-      w += K.part('steelView', { points: [[X(0), y1], [X(tw), y1], [X(tw), y2], [X(tip), y2], [X(0), y2 - cut]] }, { width: lw.cut });
-      w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false });
-      w += K.part('steel', { points: [[X(0), y1], [X(skin), y1], [X(skin), y2 - cut + skin * 0.9], [X(tip), y2], [X(tip - skin * 0.2), y2], [X(0), y2 - cut]] }, { width: lw.edge, hatch: false });
+      w += K.part('steelView', { points: [[X(0), y1], [X(tw), y1], [X(tw), y2], [X(tip), y2], [X(0), y2 - cut]] }, { width: lw.cut, ...tone('steelView') });
+      w += K.part('steel', R(tw - skin, tw, y1, y2), { width: lw.edge, hatch: false, ...tone('steel') });
+      w += K.part('steel', { points: [[X(0), y1], [X(skin), y1], [X(skin), y2 - cut + skin * 0.9], [X(tip), y2], [X(tip - skin * 0.2), y2], [X(0), y2 - cut]] }, { width: lw.edge, hatch: false, ...tone('steel') });
     });
     if (top > 0) {
       w += K.line(xi, yJoint, xi + side * tw, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
       // Stecklasche am Stoss (Verbinder mit zwei Bolzen), grabenseitig auf den Stützen
       const lh = clamp(0.22 * k, 10, 20);
-      w += K.part('steelView', { x: Math.min(X(0), X(-2.2)), y: yJoint - lh / 2, w: 2.2, h: lh }, { width: lw.thin + 0.2 });
+      w += K.part('steelView', { x: Math.min(X(0), X(-2.2)), y: yJoint - lh / 2, w: 2.2, h: lh }, { width: lw.thin + 0.2, ...tone('steelView') });
       w += `<path class="sk-brace-out sk-box-bolt" d="M${r1(X(-1.1))},${r1(yJoint - lh * 0.3)}h0M${r1(X(-1.1))},${r1(yJoint + lh * 0.3)}h0" fill="none" stroke="${pal.steelLine}" stroke-width="1.7" stroke-linecap="round"/>`;
     }
     // Anschlagöse oben auf der Stütze
@@ -128,7 +148,8 @@ export function trenchBoxFigure(model, r) {
     let g = K.line(xIn1 - 2, y, xR + 2, y, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
     const dsp = ds * 0.46;
     g += K.spindle(xIn1 + pw + 2, xIn1 + pw + sl - 2, y, dsp);
-    g += K.part('strut', { x: xIn1 + pw + sl, y: y - ds / 2, w: xR - xIn1 - 2 * pw - sl, h: ds }) + K.tubeShine(xIn1 + pw + sl, xR - pw, y, ds);
+    // Rohr in der Farbe des Herstellers: Lichtkante hell statt im Umriss (auf dem dunklen Rohr sonst unsichtbar)
+    g += K.part('strut', { x: xIn1 + pw + sl, y: y - ds / 2, w: xR - xIn1 - 2 * pw - sl, h: ds }, tone('strut')) + (col ? K.tubeShine(xIn1 + pw + sl, xR - pw, y, ds, pal.paper, 'sk-box-shine') : K.tubeShine(xIn1 + pw + sl, xR - pw, y, ds));
     // Spindelmutter (Sechskant) mit Knebel am Rohrende
     g += K.nutSide(xIn1 + pw + sl - 5.5, y, 5.5, ds * 0.7, { handle: true });
     // Kopfplatten an den Stützen der Platten, an der Spindel mit kurzer Aufnahme
@@ -175,6 +196,7 @@ export function trenchBoxFrontFigure(model, r) {
   const b = r.box;
   const K = trenchKit('tbf');
   const { pal, lw, T } = K;
+  const tone = toneOf(boxTone(K, t.box.type));
   const kind = soilKindOf(t);
   const top = t.box.top;
   const over = Math.max(0, b.over);
@@ -215,12 +237,12 @@ export function trenchBoxFrontFigure(model, r) {
   const rail = clamp(0.12 * k, 5, 11);
   const cutH = clamp(0.1 * k, 5, 9);
   (top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]).forEach(([y1, y2], i) => {
-    s += K.part('steelView', { x: xa, y: y1, w: xb - xa, h: y2 - y1 }, { width: 0 });
-    if (i === 0) s += K.part('steel', { x: xa + post, y: y2 - cutH, w: xb - xa - 2 * post, h: cutH }, { width: lw.thin + 0.2, hatch: false })
+    s += K.part('steelView', { x: xa, y: y1, w: xb - xa, h: y2 - y1 }, { width: 0, ...tone('steelView') });
+    if (i === 0) s += K.part('steel', { x: xa + post, y: y2 - cutH, w: xb - xa - 2 * post, h: cutH }, { width: lw.thin + 0.2, hatch: false, ...tone('steel') })
       + K.line(xa + post, y2 - cutH * 0.45, xb - post, y2 - cutH * 0.45, { color: pal.steelLine, width: lw.hatch, cls: 'sk-brace-out' });
     if (y2 - y1 > 4 * rail) s += `<path class="sk-brace-out sk-box-rail" d="M${r1(xa + post)},${r1(y1 + rail)} H${r1(xb - post)}${i === 0 ? '' : ` M${r1(xa + post)},${r1(y2 - rail)} H${r1(xb - post)}`}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin}"/>`;
   });
-  for (const x of [xa, xb - post]) s += K.part('steel', { x, y: Y(0), w: post, h: yS - Y(0) }, { width: lw.edge, hatch: false });
+  for (const x of [xa, xb - post]) s += K.part('steel', { x, y: Y(0), w: post, h: yS - Y(0) }, { width: lw.edge, hatch: false, ...tone('steel') });
   for (const [y1, y2] of top > 0 ? [[yJoint, yS], [Y(0), yJoint]] : [[Y(0), yS]]) s += `<rect class="sk-brace-out" x="${r1(xa)}" y="${r1(y1)}" width="${r1(xb - xa)}" height="${r1(y2 - y1)}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(mid)}" stroke-linejoin="round"/>`;
   if (top > 0) {
     s += K.line(xa, yJoint, xb, yJoint, { color: pal.ink, width: lw.edge + 0.4, cls: 'sk-beam' });
@@ -228,7 +250,7 @@ export function trenchBoxFrontFigure(model, r) {
     const lw2 = clamp(post * 0.5, 4, 9);
     const lh = clamp(0.22 * k, 10, 20);
     for (const xc of [xa + post / 2, xb - post / 2]) {
-      s += K.part('steelView', { x: xc - lw2 / 2, y: yJoint - lh / 2, w: lw2, h: lh }, { width: lw.thin + 0.3 });
+      s += K.part('steelView', { x: xc - lw2 / 2, y: yJoint - lh / 2, w: lw2, h: lh }, { width: lw.thin + 0.3, ...tone('steelView') });
       s += `<path class="sk-brace-out sk-box-bolt" d="M${r1(xc)},${r1(yJoint - lh * 0.3)}h0M${r1(xc)},${r1(yJoint + lh * 0.3)}h0" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(clamp(lw2 * 0.36, 1.6, 2.6))}" stroke-linecap="round"/>`;
     }
   }
@@ -249,11 +271,11 @@ export function trenchBoxFrontFigure(model, r) {
       const sw2 = Math.min(post - 1.5, ro * 2 + 7);
       const sh2 = ro * 2 + 8;
       if (sw2 > ro * 2 + 1.5) {
-        s += K.part('steelView', { x: xc - sw2 / 2, y: y - sh2 / 2, w: sw2, h: sh2 }, { width: lw.thin + 0.3 });
+        s += K.part('steelView', { x: xc - sw2 / 2, y: y - sh2 / 2, w: sw2, h: sh2 }, { width: lw.thin + 0.3, ...tone('steelView') });
         s += `<path class="sk-brace-out sk-box-bolt" d="${[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, v]) => `M${r1(xc + u * (sw2 / 2 - 1.8))},${r1(y + v * (sh2 / 2 - 1.8))}h0`).join('')}" fill="none" stroke="${pal.steelLine}" stroke-width="1.5" stroke-linecap="round"/>`;
       }
       const circle = (rr, sweep) => `M${r1(xc - rr)},${r1(y)} a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(2 * rr)},0 a${r1(rr)},${r1(rr)} 0 1 ${sweep} ${r1(-2 * rr)},0 Z`;
-      s += K.part('strutCut', { d: `${circle(ro, 0)} ${circle(ri, 1)}` }, { hatch: false });
+      s += K.part('strutCut', { d: `${circle(ro, 0)} ${circle(ri, 1)}` }, { hatch: false, ...tone('strut') });
     }
   }
   // Rohrdurchlass: Fläche unter der unteren Strebe zwischen den Stützen, gestrichelt umrandet

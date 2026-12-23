@@ -170,14 +170,15 @@ export function trenchKit(id) {
     strut: { mat: 'steelView', fill: 'sk-old', edge: 'sk-brace-in', stroke: pal.brace, w: lw.edge + 0.2 },
     strutCut: { mat: 'steel', fill: 'sk-steel', edge: 'sk-brace-in', stroke: pal.brace, w: lw.edge + 0.2 },
   };
-  function part(kind, shape, { width = null, hatch = true } = {}) {
+  // fill, stroke: eigene Farben statt der des Materials (Bauteil in der Farbe des Herstellers, trench-figure-box.js)
+  function part(kind, shape, { width = null, hatch = true, fill = null, stroke = null } = {}) {
     const m = MAT[kind];
     const [tag, a] = geom(shape);
     const h = hatch ? S.hatch(m.mat) : null;
     const sw = width === null ? m.w : width;
-    return `<${tag} class="${m.fill}" ${a} fill="${S.base(m.mat)}" stroke-width="0"/>`
+    return `<${tag} class="${m.fill}" ${a} fill="${fill || S.base(m.mat)}" stroke-width="0"/>`
       + (h ? `<${tag} ${a} fill="${h}"/>` : '')
-      + (sw ? `<${tag} class="${m.edge}" ${a} fill="none" stroke="${m.stroke}" stroke-width="${r1(sw)}" stroke-linejoin="round"/>` : '');
+      + (sw ? `<${tag} class="${m.edge}" ${a} fill="none" stroke="${stroke || m.stroke}" stroke-width="${r1(sw)}" stroke-linejoin="round"/>` : '');
   }
   // Sechskantmutter von der Seite auf der Spindel (Achse waagrecht bei cy): Ecken gefast, die drei sichtbaren Flächen
   // durch zwei feine Linien getrennt; x0..x0 + len, Höhe h

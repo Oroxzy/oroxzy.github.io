@@ -1506,6 +1506,45 @@ export function coreGroups() {
         check(Math.abs(xTxt - 0.2) < 0.011 && new RegExp(`>X = ${xTxt.toFixed(2)}<`).test(plan) && /sk-panel-framax/.test(plan), `Framax mit Variabel A: X = ${xTxt} im Schnitt und im Grundriss (gezeichnete Lage), Grundriss mit Rahmenelementen`);
       }
     }
+    {
+      // Schalungsträger in der Farbe des Herstellers (23.12.2026, wie die Rahmenschalung; figure-parts.js beamTone): Gurte
+      // im Längsschnitt, in der Ansicht und im Querschnitt, Steg im Längs- und Querschnitt (GT 24: Streben); nur in den
+      // farbigen Stilen, Papierstile ohne Farbe. Musterlösung H 20 und Kantholz bleiben Holz
+      const draw = (type, style) => {
+        setFwStyle(style, { store: false });
+        const m = exm('wall-members');
+        m.members.beam.type = type;
+        const fw = computeAll(m).fw;
+        return { sec: pressureFigure(m, fw), front: frontFigure(m, fw), mem: memberSectionFigure(m, fw) };
+      };
+      const TONE = { 'doka-h20top': ['#f7d308', '#fbe984'], 'doka-h20eco': ['#f7d308', '#fbe984'], 'doka-h20pro': ['#f7d308', '#fbe984'], 'doka-xt20': ['#f7d308', '#b9bbbb'], 'peri-gt24': ['#f5b800', '#fadc80'], 'peri-vt20': ['#f2c618', '#f9e38c'], 'hb-h20': ['#e8bc20', '#f4de90'], 'ulma-vm20': ['#f2df1f', '#f9ef8f'] };
+      const anyTone = new RegExp([...new Set(Object.values(TONE).flat())].join('|'), 'i');
+      const has = (svg, cls, attr, c) => new RegExp(`class="${cls}"[^>]*${attr}="${c}"`).test(svg);
+      for (const [maker, re, what] of [['Doka', /^doka-/, 'H20 top/eco/pro gelb, XT20 gelb mit grauem Steg'], ['PERI', /^peri-/, 'GT 24 goldgelb, VT 20 gelb'], ['Hünnebeck', /^hb-/, 'H 20 warmgelb'], ['ULMA', /^ulma-/, 'VM-20 zitronengelb']]) {
+        const types = Object.keys(BEAMS).filter((id) => re.test(id));
+        let ok = types.length > 0;
+        for (const type of types) {
+          const [chord, web] = TONE[type] || [];
+          if (!chord) { ok = false; continue; }
+          for (const style of FW_STYLES) {
+            const fg = draw(type, style);
+            const all = fg.sec + fg.front + fg.mem;
+            if (/NaN|undefined/.test(all)) ok = false;
+            if (['book', 'sepia', 'accent'].includes(style)) { if (anyTone.test(all)) ok = false; continue; }
+            if (!has(fg.sec, 'sk-wood', 'fill', chord) || !has(fg.front, 'sk-wood', 'fill', chord) || !has(fg.mem, 'sk-wood', 'fill', chord) || /fill="#ecd3a3"/.test(all)) ok = false;
+            const webOk = BEAMS[type].lattice ? has(fg.mem, 'sk-wood-face', 'fill', web) && has(fg.sec, 'sk-wood-in', 'stroke', chord) : has(fg.sec, 'sk-wood-face', 'fill', web) && has(fg.mem, 'sk-wood', 'fill', web);
+            if (!webOk) ok = false;
+          }
+        }
+        check(ok, `Schalungsträger ${maker} (${types.length}): ${what} im Schnitt, in der Ansicht und im Querschnitt (Einfach, Schraffur); Lehrbuch, Sepia, Tusche ohne Farbe`);
+      }
+      let wood = true;
+      for (const type of ['h20', 'timber']) for (const style of ['simple', 'hatch']) {
+        const fg = draw(type, style);
+        if (anyTone.test(fg.sec + fg.front + fg.mem) || !/fill="#ecd3a3"/.test(fg.sec) || !/fill="#ecd3a3"/.test(fg.front)) wood = false;
+      }
+      check(wood, 'Musterlösung H 20 und Kantholz: naturholzfarben wie bisher (kein Produkt eines Herstellers)');
+    }
     setFwStyle(before, { store: false });
   }));
 
@@ -3417,6 +3456,32 @@ function trenchGroups() {
     setLanguage('de', { store: false });
     check(textOk, `${cases.length} Fälle, de und en: Ergebnis, Lösungsweg und Meldungen ohne leere Werte`);
     check(svgOk, `${cases.length} Fälle, alle Stile, de und en: Schnitt und Ansicht der Box wohlgeformt`);
+    {
+      // Verbaubox in der Farbe des Herstellers (23.12.2026, wie Rahmenschalung und Träger; trench-figure-box.js): Bleche
+      // im Schnitt und Stützen, Platte in Ansicht heller, Rohr der Streben; Papierstile ohne Farbe (dort Grossbuchstaben)
+      const TONE = { SBH: [/^sbh-/, '#f2c500', '#f9e280', '#1f3a93', 'gelb, Streben blau'], BPG: [/^bpg-/, '#efbe1c', '#f7df8e', '#c8242b', 'gelb, Streben rot'], Ischebeck: [/^gigant-/, '#c3c7cb', '#e1e3e5', '#c4202a', 'GIGANT Alu blank, Streben rot'] };
+      const anyTone = new RegExp(Object.values(TONE).flatMap((x) => x.slice(1, 4)).join('|'), 'i');
+      const has = (svg, cls, c) => new RegExp(`class="${cls}"[^>]*fill="${c}"`).test(svg);
+      for (const [maker, [re, plate, face, strut, what]] of Object.entries(TONE)) {
+        const own = cases.filter((t) => re.test(t.box.type));
+        const types = [...new Set(own.map((t) => t.box.type))];
+        let ok = BOX_IDS.filter((id) => re.test(id)).every((id) => types.includes(id));
+        for (const t of own) {
+          const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+          m.trench = t;
+          const all = computeAll(m);
+          for (const style of TRENCH_STYLES) {
+            setTrenchStyle(style, { store: false });
+            const sec = trenchBoxFigure(m, all.trench);
+            const front = trenchBoxFrontFigure(m, all.trench);
+            if (['book', 'sepia', 'accent'].includes(style)) { if (anyTone.test(sec + front)) ok = false; continue; }
+            if (!has(sec, 'sk-steel', plate) || !has(sec, 'sk-old', face) || !has(sec, 'sk-old', strut) || !has(front, 'sk-steel', plate) || !has(front, 'sk-old', face) || !has(front, 'sk-steel', strut)) ok = false;
+          }
+        }
+        setTrenchStyle(before, { store: false });
+        check(ok, `Verbaubox ${maker} (${types.join(', ')}): ${what} in Schnitt und Ansicht (Einfach, Schraffur); Lehrbuch, Sepia, Tusche ohne Farbe`);
+      }
+    }
     const m0 = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
     m0.trench = B();
     const a0 = computeAll(m0);
@@ -4209,6 +4274,8 @@ function round1412SourceGroup() {
     check(/\.sch-fig svg\.sk \{ min-width: calc\(var\(--sk-w, 620\) \* 1px\); \}/.test(tablet) && /max-height: none;/.test(tablet) && /\.figure-box > svg\.sk-buoy \{ min-width: calc\(var\(--sk-w, 640\) \* 1px\); \}/.test(tablet), 'Tablet und kleiner Laptop: Skizzen im Massstab ≥ 1 (Schrift ≥ 10 px), nur am Bildschirm, ohne Lücke bei gebrochenen Breiten');
     check(/@container scroll-state\(scrollable: inline\)/.test(cssParts) && /seitlich schieben ↔/.test(cssParts) && /scroll sideways ↔/.test(cssParts), 'Breite Skizze: Hinweis „seitlich schieben“ (DE/EN), solange sie breiter als ihre Karte ist (nur am Bildschirm)');
     check(/@media screen \{ @container app \(width >= 1280px\) \{\n  \.figure-box svg\.sk-elev \{ max-height: none; max-width: calc\(var\(--sk-w, 800\) \* 1\.1px\);/.test(cssParts), 'Desktop: Ansicht der Grabenwand ohne Höchsthöhe, höchstens Massstab 1.1 (vorher 0.86, Schrift 8.5 px)');
+    const desk = cssParts.slice(cssParts.indexOf('@media screen { @container app (width >= 1280px) {')).split('\n} }')[0];
+    check(/\.sch-fig svg\.sk-members \{ min-width: calc\(var\(--sk-w, 850\) \* 1px\); \}/.test(desk), 'Desktop: Querschnitte von Träger und Gurt mindestens Massstab 1 (bei 1280 px vorher 0.8, Schrift 8 px)');
     check(cssParts.indexOf('.sch-mark span { color: inherit; font-size: inherit; }') > cssParts.indexOf('.sch-parts-head span {'), 'Meldung in der Kopfzeile der Schalungsteile in ihrer Farbe, nicht grau');
     const appSrc = await readText('./app.js');
     check(/\$\('messages'\)\.innerHTML = '';\n    try \{ applyMarks\(\{ marks: \[\], rows: \{\} \}\); \}/.test(appSrc), 'Rechnung bricht ab: alte Markierungen an den Feldern werden entfernt');

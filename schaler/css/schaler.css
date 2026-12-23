@@ -274,6 +274,9 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
    1920 px auf Massstab 0.86 (Schrift 8.5 px). Hier ohne Höchsthöhe, dafür höchstens im Massstab 1.1 breit. */
 @media screen { @container app (width >= 1280px) {
   .figure-box svg.sk-elev { max-height: none; max-width: calc(var(--sk-w, 800) * 1.1px); display: block; margin-inline: auto; }
+  /* Querschnitte von Träger und Gurt (F-10, 23.12.): bis 902 breit, bei 1280 px nur 724 px Platz – Massstab 0.8, Schrift
+     8 px. Wie auf dem Tablet mindestens Massstab 1; bis 1439 px schiebt man ein Stück zur Seite, ab 1440 px passt es. */
+  .sch-fig svg.sk-members { min-width: calc(var(--sk-w, 850) * 1px); }
 } }
 /* Hinweis, solange die Skizze breiter als ihre Karte ist (F-2; nicht nach der Lage, sonst springt die Karte am Ende): nur wo der Browser Scroll-Zustände abfragen kann (Chrome,
    Edge); sonst bleibt die Bildlaufleiste der einzige Hinweis */
@@ -344,6 +347,19 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-pin { fill: #171d26; stroke: #cbd5e1; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-comb { stroke: #b3a17a; }
   html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-water { stroke: #60a5fa; }
+  /* Verbaubox in den Farben des Herstellers (js/trench-figure-box.js; Grabenskizzen ohne sk-fw): nach den Klassen oben,
+     damit der Farbwert gewinnt. SBH gelb/blau, BPG gelb/rot, GIGANT Alu blank/rot; Lichtkante der Rohre hell */
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#f2c500"] { fill: #a0881c; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#f9e280"] { fill: #534a22; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#efbe1c"] { fill: #a0821c; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#f7df8e"] { fill: #534822; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#c3c7cb"] { fill: #5a5e63; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#e1e3e5"] { fill: #373b3e; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#1f3a93"] { fill: #395ac6; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#c8242b"], html[data-theme="dark"] .sk:not(.sk-paperstyle) [fill="#c4202a"] { fill: #b0383d; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [stroke="#13245b"] { stroke: #a8b9f0; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) [stroke="#7c161b"] { stroke: #f0a8ab; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-box-shine { stroke: #e5e7eb; }
 }
 
 /* Schalungsteile unter dem Schnitt: eine Zeile je Teil entlang des Lastwegs – Name, Auswahl und Werte, Ergebnis */
@@ -558,6 +574,20 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   /* Paschal LOGO.3 (Realismusprüfung 23.12.): oranger Rahmen etwas dunkler, sein brauner Umriss hell */
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#eda25e"] { fill: #b86a24; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#8a4a12"] { stroke: #f3bd8a; }
+  /* Schalungsträger in den Farben des Herstellers (js/figure-parts.js, beamTone): Gurte gedämpft gelb, Steg dunkler
+     wie Holz in Ansicht; Doka XT20 mit grauem Steg; Gitterstreben des GT 24 als Linie */
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f7d308"] { fill: #9c891c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#fbe984"] { fill: #514a1f; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#b9bbbb"] { fill: #595f5f; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f5b800"] { fill: #9c7c1c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#f5b800"] { stroke: #9c7c1c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#fadc80"] { fill: #51451f; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f2c618"] { fill: #9c821c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f9e38c"] { fill: #51471f; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e8bc20"] { fill: #9c801c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f4de90"] { fill: #51461f; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f2df1f"] { fill: #9c901c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f9ef8f"] { fill: #514d1f; }
 }
 /* Papierstile: Masse in ruhigen Zahlen, auch im dunklen Farbschema dunkel auf Papier */
 .sk-fw .skd-text { font-variant-numeric: tabular-nums; }

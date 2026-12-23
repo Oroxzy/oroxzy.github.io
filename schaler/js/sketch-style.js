@@ -221,14 +221,15 @@ export function sketchKit(id, style = current) {
     // Schraffur eines Materials oder null (Stil ohne Schraffur bzw. Material ohne Schraffur)
     hatch: (material) => (def.hatched && hatchOf[material] ? hatchOf[material]() : null),
     // Fläche eines Materials als SVG: Grundfarbe, darüber Schraffur, Umriss (stroke, width) – shape: 'rect' mit
-    // { x, y, w, h } oder 'poly' mit points [[x, y], …] oder 'path' mit d
-    area(material, shape, { stroke = null, width = null, cls = '', opacity = null } = {}) {
+    // { x, y, w, h } oder 'poly' mit points [[x, y], …] oder 'path' mit d; fill: eigene Grundfarbe statt der des
+    // Materials (Bauteil in der Farbe des Herstellers, Schraffur bleibt die des Materials)
+    area(material, shape, { stroke = null, width = null, cls = '', opacity = null, fill = null } = {}) {
       const geom = shape.d !== undefined ? ['path', `d="${shape.d}"`]
         : shape.points ? ['polygon', `points="${shape.points.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}"`]
           : ['rect', `x="${r1(shape.x)}" y="${r1(shape.y)}" width="${r1(Math.max(0, shape.w))}" height="${r1(Math.max(0, shape.h))}"`];
       const [tag, attrs] = geom;
       const c = cls ? ` class="${cls}"` : '';
-      const baseFill = S.base(material);
+      const baseFill = fill || S.base(material);
       const h = S.hatch(material);
       const sw = width === null ? lw.cut : width;
       const st = stroke === null ? (material.startsWith('steel') ? pal.steelLine : material.startsWith('timber') || material === 'plywood' ? pal.woodLine : material === 'rock' ? pal.rockLine : material.startsWith('concrete') ? pal.concreteLine : pal.ink) : stroke;

@@ -18,7 +18,7 @@ import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
 import { drawKit, lengthAxis, textWidth, r1, f, fm, clamp, DIM_STYLE } from './figure-kit.js';
 import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
-import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, wingNutSide, wingNutFront, beamCross, steelCross, shotcreteV } from './figure-parts.js';
+import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, wingNutSide, wingNutFront, beamCross, steelCross, shotcreteV, beamTone, beamColors } from './figure-parts.js';
 import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
 import { anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, anchorSeat } from './figure-brace.js';
 
@@ -27,12 +27,12 @@ const DEPTH = 40;
 // Rahmenschalung: Rahmentiefe je System aus figure-panel.js (panelDepthPx); mit Stützböcken dahinter der Riegel im
 // wahren Massstab (panelBraceGeo)
 
-// Träger der Eingabe: Art für den Längsschnitt und Masse für den Querschnitt
+// Träger der Eingabe: Art für den Längsschnitt und Masse für den Querschnitt, tone: Farbe des Herstellers (figure-parts.js)
 function beamOf(model) {
   const m = model.members;
   const type = m && m.beam ? m.beam.type : null;
   const cat = BEAMS[type];
-  if (cat) return { name: nm(cat.name), h: cat.h, bf: cat.bf, tf: cat.tf, tw: cat.tw, lattice: !!cat.lattice };
+  if (cat) return { name: nm(cat.name), h: cat.h, bf: cat.bf, tf: cat.tf, tw: cat.tw, lattice: !!cat.lattice, tone: beamTone(type) };
   if (type === 'timber') return { name: L('Kantholz', 'Timber'), h: m.beam.h, bf: m.beam.b, rect: true };
   return null;
 }
@@ -635,11 +635,12 @@ export function frontFigure(model, r) {
   if (Ht > surface + 1e-6) {
     for (const [a, b] of pieces(0, Lw)) s += K.line(X(a), Y(surface), X(b), Y(surface), liquid ? pal.water : pal.muted, w.thin + 0.4, { dash: '6 4', cls: 'sk-level' });
   }
-  // Träger in Ansicht (Gurtfläche)
+  // Träger in Ansicht (Gurtfläche), in der Farbe des Herstellers
   const beam = beamOf(model);
+  const beamFill = beamColors(K, beam).chord;
   const bw = Math.max(3, ((beam ? beam.bf : 80) / 1000) * sc);
   const xsB = r.beamRow.xs.filter((x) => X(x) !== null);
-  for (const x of xsB) s += K.rect(X(x) - bw / 2, yT, bw, y0 - yT, { fill: pal.wood, stroke: pal.woodLine, width: w.thin + 0.35, cls: 'sk-wood' });
+  for (const x of xsB) s += K.rect(X(x) - bw / 2, yT, bw, y0 - yT, { fill: beamFill, stroke: pal.woodLine, width: w.thin + 0.35, cls: 'sk-wood' });
   // Gurte (Rahmenschalung mit Ankern: keine, nur die Namen der Ankerlagen; Rahmenschalung mit Stützböcken: Riegel
   // durchlaufend auf den Ankerlagen der Elemente); je Element: ein Riegel je Element, Stoss mit Fuge
   const panelWalers = !!pn && single && !!r.brace;

@@ -6,15 +6,45 @@
 // Eigene Zeichnungen: Formen nur nachempfunden, Masse aus catalog.js. K = drawKit(…).
 import { r1, clamp } from './figure-kit.js';
 
+// ---------- Farben der Schalungsträger ----------
+// Träger der Hersteller in ihrer Farbe wie die Rahmenschalung (figure-panel.js), nach Herstellerfotos (abgerufen
+// 23.12.2026, Farbwert nach Augenmass); chord: Gurte, web: Steg (wie bisher heller als die Gurte, damit man die Teile
+// unterscheidet; Gitterträger: Strebe in Ansicht):
+//   Doka H20 top/eco/pro  gelb lasiert (doka.com, Broschüre LL_Traeger_H20_top_de_210309_web.pdf)
+//   Doka XT20             Gurte gelb, Steg grau beschichtet (direct.doka.com, PR_Holzschalungstraeger_XT20.pdf)
+//   PERI GT 24            goldgelb lasiert (peri.ltd.uk, products/gt24-formwork-girder)
+//   PERI VT 20 Alpha 3S   gelb lasiert (peri.ltd.uk, products/vt20-alpha-3s)
+//   Hünnebeck H 20        gelb lasiert, wärmer (huennebeck.com, H 20 und GF 24 Grossflächenschalung)
+//   ULMA VM-20            zitronengelb lasiert (ulmaconstruction.com, timber-beams-vm-20)
+// Musterlösung H 20 (kein Produkt) und Kantholz bleiben naturholzfarben. Holzmaserung und Jahresringe bleiben (lasiertes
+// Holz). In den Papierstilen ohne Farbe; dunkle Gegenstücke im Block .sk-fw von css/schaler.css.
+const BEAM_TONES = [
+  [/^doka-h20/, { chord: '#f7d308', web: '#fbe984' }],
+  [/^doka-xt20$/, { chord: '#f7d308', web: '#b9bbbb' }],
+  [/^peri-gt24$/, { chord: '#f5b800', web: '#fadc80' }],
+  [/^peri-vt20$/, { chord: '#f2c618', web: '#f9e38c' }],
+  [/^hb-h20$/, { chord: '#e8bc20', web: '#f4de90' }],
+  [/^ulma-vm20$/, { chord: '#f2df1f', web: '#f9ef8f' }],
+];
+export const beamTone = (id) => (BEAM_TONES.find(([re]) => re.test(id || '')) || [null, null])[1];
+// Farben eines Trägers (beam aus beamOf in figure.js, mit tone) im Stil von K: Herstellerfarbe nur in den farbigen
+// Stilen, sonst Holz. chord: Gurte, web: Steg im Querschnitt, face: Steg im Längsschnitt; tone: null = Holz
+export function beamColors(K, beam) {
+  const { S, pal } = K;
+  const t = !S.paper && beam && beam.tone ? beam.tone : null;
+  return t ? { chord: t.chord, web: t.web, face: t.web, tone: t } : { chord: pal.wood, web: pal.plywood, face: pal.woodFace, tone: null };
+}
+
 // ---------- Schnitt senkrecht zur Wand ----------
 
 // Schalhaut (Mehrschichtplatte) im Schnitt, senkrecht stehend zwischen xa und xb
 export const sheathingV = (K, xa, xb, yT, y0) => K.S.area('plywood', { x: Math.min(xa, xb), y: yT, w: Math.abs(xb - xa), h: y0 - yT }, { cls: 'sk-wood', width: Math.abs(xb - xa) < 3 ? K.w.thin + 0.2 : K.w.edge });
 
 // Senkrechter Träger längs geschnitten zwischen xa (Schalhaut) und xb (Gurtseite): zwei Gurte, dazwischen der Steg
-// (Vollwand) oder die Gitterstreben (Gitterträger); Kantholz als ein Stück. kind: { lattice, rect }
+// (Vollwand) oder die Gitterstreben (Gitterträger); Kantholz als ein Stück. kind: { lattice, rect, tone }
 export function beamLong(K, xa, xb, yT, y0, kind = {}) {
   const { pal, w } = K;
+  const col = beamColors(K, kind);
   const a = Math.min(xa, xb);
   const wd = Math.abs(xb - xa);
   const H = y0 - yT;
@@ -37,13 +67,13 @@ export function beamLong(K, xa, xb, yT, y0, kind = {}) {
       d += ` L${r1(left ? a + c : a + wd - c)},${r1(Math.max(y, yT))}`;
     }
     const t = clamp(wd * 0.1, 1.4, 3);
-    s += K.path(d, { stroke: pal.woodLine, width: t + 1, join: 'miter' }) + K.path(d, { stroke: pal.wood, width: Math.max(0.6, t - 0.4), join: 'miter', cls: 'sk-wood-in' });
+    s += K.path(d, { stroke: pal.woodLine, width: t + 1, join: 'miter' }) + K.path(d, { stroke: col.chord, width: Math.max(0.6, t - 0.4), join: 'miter', cls: 'sk-wood-in' });
   } else {
-    s += K.rect(a + c, yT, wd - 2 * c, H, { fill: pal.woodFace, stroke: 'none', cls: 'sk-wood-face' });
+    s += K.rect(a + c, yT, wd - 2 * c, H, { fill: col.face, stroke: 'none', cls: 'sk-wood-face' });
   }
   // Gurte: Holz längs geschnitten
   for (const x of [a, a + wd - c]) {
-    s += K.patRect(x, yT, c, H, pal.wood, wd >= 12 ? K.pats.grainV() : null, 'sk-wood');
+    s += K.patRect(x, yT, c, H, col.chord, wd >= 12 ? K.pats.grainV() : null, 'sk-wood');
   }
   if (wd >= 8) s += K.path(`M${r1(a + c)},${r1(yT)} V${r1(y0)} M${r1(a + wd - c)},${r1(yT)} V${r1(y0)}`, { stroke: pal.woodLine, width: w.thin + 0.2, cls: 'sk-wood-line' });
   return s + K.rect(a, yT, wd, H, { fill: 'none', stroke: pal.woodLine, width: wd < 8 ? w.edge : w.mid });
@@ -186,9 +216,10 @@ const arc = (cx, cy, r, a0, a1, n = 4) => Array.from({ length: n + 1 }, (_, i) =
 });
 
 // Holzträger im Querschnitt (I aus zwei Gurten und Steg, Gitterträger, Kantholz). o: Ursprung in der Mitte der
-// Gurtfläche an der Schalhaut, u quer, v vom Beton weg; k px/mm. beam: { h, bf, tf, tw, lattice, rect }
+// Gurtfläche an der Schalhaut, u quer, v vom Beton weg; k px/mm. beam: { h, bf, tf, tw, lattice, rect, tone }
 export function beamCross(K, o, k, beam, { fine = true } = {}) {
   const { S, pal, w } = K;
+  const col = beamColors(K, beam);
   const M = mapper(o);
   const poly = (pts) => pts.map(([u, v]) => M(u * k, v * k));
   const bf = beam.bf;
@@ -202,10 +233,10 @@ export function beamCross(K, o, k, beam, { fine = true } = {}) {
   if (beam.lattice) {
     // Gitterträger: Strebe in Ansicht (hinter dem Schnitt)
     const pts = poly([[-tw / 2, tf], [tw / 2, tf], [tw / 2, h - tf], [-tw / 2, h - tf]]);
-    s += S.area('timberLong', { points: pts }, { cls: 'sk-wood-face', width: w.thin + 0.2 });
+    s += S.area('timberLong', { points: pts }, { cls: 'sk-wood-face', width: w.thin + 0.2, fill: col.tone ? col.web : null });
   } else {
     const pts = poly([[-tw / 2, tf], [tw / 2, tf], [tw / 2, h - tf], [-tw / 2, h - tf]]);
-    s += `<polygon class="sk-wood" points="${pts.map((p) => p.map(r1).join(',')).join(' ')}" fill="${pal.plywood}"/>`;
+    s += `<polygon class="sk-wood" points="${pts.map((p) => p.map(r1).join(',')).join(' ')}" fill="${col.web}"/>`;
     if (fine && S.hatched) {
       // Lagen des Stegs längs
       const [p1, p2] = [M(0, (tf + 2) * k), M(0, (h - tf - 2) * k)];
@@ -220,7 +251,7 @@ export function beamCross(K, o, k, beam, { fine = true } = {}) {
   const c = fine ? Math.min(3, tf * 0.1) : 0;
   for (const v0 of [0, h - tf]) {
     const pts = c ? [[-bf / 2 + c, v0], [bf / 2 - c, v0], [bf / 2, v0 + c], [bf / 2, v0 + tf - c], [bf / 2 - c, v0 + tf], [-bf / 2 + c, v0 + tf], [-bf / 2, v0 + tf - c], [-bf / 2, v0 + c]] : [[-bf / 2, v0], [bf / 2, v0], [bf / 2, v0 + tf], [-bf / 2, v0 + tf]];
-    s += S.area(fine ? 'timber' : 'timberLong', { points: poly(pts) }, { cls: 'sk-wood', width: sw });
+    s += S.area(fine ? 'timber' : 'timberLong', { points: poly(pts) }, { cls: 'sk-wood', width: sw, fill: col.tone ? col.chord : null });
     // Zapfen des Stegs im Gurt (verdeckt)
     if (fine && !beam.lattice) {
       const e = tf * 0.45;
