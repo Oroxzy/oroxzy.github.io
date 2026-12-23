@@ -5,7 +5,7 @@
 // Felder, die „Warum?“-Boxen der Stufe „Erklärt“ und das HTML der Karten in Deutsch und Englisch (deutsche Reste in
 // der englischen Ausgabe sind Fehler).
 import {
-  MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
+  MainWindow, NullView, inputNumberText, sanitizeModel, parseLengthText, neutralLengthFields, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
   SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt, decodeModel, modelFromData,
   splitBounds, effectiveSplit, SPLIT_SKETCH_MIN_PX, SPLIT_SOLUTION_MIN_PX, isMissingDataMessage, missingText, fieldLabel, tidyFieldText,
   readLength, foreignUnit, LENGTH_UNITS, wideFigureHeight, figureDrop, WIDE_FIGURE_MIN,
@@ -18,6 +18,7 @@ import { ROUNDING_NOTE, roundingNoteHtml } from '../shared/steps.js';
 import { explainKind } from './explain.js';
 import { convertAngle, isPlainNumber } from './converter.js';
 import { EXAMPLES } from './examples.js';
+import { parseAngleText } from './angle.js';
 import { fromRadians } from './angle.js';
 import { setLanguage, currentLanguage, isUsingSystemLanguage, auto } from './i18n.js';
 import { additionalFormulaSteps, classificationFormulaSteps, failureFormulaSteps, texNumericValue, traceApproxRelations } from './trig-core.js';
@@ -589,6 +590,35 @@ function logicChecks() {
   check(!clean.fields.Unsinn && clean.units.alpha === 'Grad' && clean.decimals === 3, 'Zustand aus Datei/Link: unbekannte Felder und Werte verworfen');
   check(FIELDS.length === 20, '20 Eingabefelder');
 
+  // RE-5 (Prüfrunde 3): Längen auf Englisch mit Tausenderkomma wie die anderen Apps, Winkel immer mit Dezimalkomma
+  const lengths = [['1,500', 1.5, 1500], ['1,5', 1.5, 1.5], ['0,500', 0.5, 0.5], ['1,500,000', 1500000, 1500000], ['1.500', 1.5, 1.5],
+    ['1’500', 1500, 1500], ['1 500', 1500, 1500], ['1,500.5', 1500.5, 1500.5], ['1 5', null, null], ['12 34', null, null], ['0.5 5', null, null]];
+  const wrong = lengths.filter(([typed, de, en]) => parseLengthText(typed, 'de') !== de || parseLengthText(typed, 'en') !== en);
+  check(!wrong.length, `Längen lesen: „1,500“ DE 1.5 / EN 1500, „1’500“ 1500, „1 5“ ungültig${wrong.length ? ` – falsch: ${wrong.map((w) => w[0]).join(', ')}` : ''}`);
+  const oldLink = sanitizeModel({ fields: { InputSideA: '1,500', InputAngleAlpha: '30,500', InputArea: 'F = 2,250 m²' } }, 'en');
+  check(oldLink.lang === 'en' && oldLink.fields.InputSideA === '1.500' && oldLink.fields.InputAngleAlpha === '30,500' && oldLink.fields.InputArea === 'F = 2.250 m²',
+    'alter Link ohne Sprache auf Englisch: Längen bleiben 1.5 (als „1.500“), Winkel unverändert');
+  const fromEn = sanitizeModel({ lang: 'en', fields: { InputSideA: '1,500', InputAngleAlpha: '30,500' } }, 'de');
+  const sameEn = sanitizeModel({ lang: 'en', fields: { InputSideA: '1,500' } }, 'en');
+  check(fromEn.fields.InputSideA === '1500' && fromEn.fields.InputAngleAlpha === '30,500' && sameEn.fields.InputSideA === '1,500'
+    && JSON.stringify(sanitizeModel(fromEn, 'de').fields) === JSON.stringify(fromEn.fields),
+    'Link aus Englisch auf Deutsch: „1,500“ wird „1500“; gleiche Sprache und zweites Lesen ändern nichts');
+  check(JSON.stringify(neutralLengthFields({ InputSideA: '6,245', InputAngleBeta: '6,245' }, 'de', 'en')) === '{"InputSideA":"6.245","InputAngleBeta":"6,245"}',
+    'Sprachwechsel DE → EN: „6,245“ in einer Seite wird „6.245“, im Winkel bleibt es');
+  {
+    const before = currentLanguage();
+    setLanguage('en');
+    const enWin = windowFor({ lang: 'en', fields: { InputSideA: '3,000', InputSideB: '4,000', InputSideC: '5,000' } });
+    const solvedEn = enWin.currentSolution && enWin.currentSolution.a === 3000 && enWin.currentSolution.c === 5000;
+    const changed = enWin.keepLengthsFrom('en', 'de');
+    setLanguage('de');
+    enWin.recalculateKeepingSolution();
+    const keptDe = enWin.fieldText('InputSideA') === '3000' && enWin.currentSolution && enWin.currentSolution.a === 3000;
+    const snap = enWin.snapshot('');
+    setLanguage(before);
+    check(solvedEn && changed && keptDe && snap.lang === 'de', 'Englisch „3,000 / 4,000 / 5,000“ rechnet 3000/4000/5000, nach dem Wechsel auf Deutsch „3000“, gleiche Lösung');
+  }
+
   // Schlüssel und Quellen (TriangleOutputHtml, ResultSourceForLabel)
   check(keysForText('Seite c', 'c=\\sqrt{a^2+b^2}', '').includes('c'), 'KeysForText: Seite c → c');
   check(scrollKeysForText('Höhe zu a aus Fläche', 'h_a=\\frac{2F}{a}').join(' ') === 'heightA', 'ScrollKeysForText: Höhe zu a → heightA');
@@ -749,7 +779,7 @@ async function reviewChecks() {
   boxes = explainedBoxes(typedWindow([['InputAngleAlpha', '95'], ['InputSideC', '5']], { right: true }));
   check(boxes.some((b) => b.includes('Warum passen die Winkel nicht?')), 'E5: Box zu „Alpha und Beta … kleiner als 90°“: „Warum passen die Winkel nicht?“');
   setLanguage('en');
-  check(auto(advice('Fehler: Für die Berechnung eines Dreiecks müssen mindestens drei verwertbare Angaben vorhanden sein.')) === 'Data is missing: a triangle needs three independent values, at least one of them a length.',
+  check(auto(advice('Fehler: Für die Berechnung eines Dreiecks müssen mindestens drei verwertbare Angaben vorhanden sein.')) === 'Data is missing. A triangle needs three independent values, at least one of them a length.',
     'E5: Ratschlag „Es fehlen Angaben“ auf Englisch');
   setLanguage('de');
 
@@ -1350,6 +1380,7 @@ async function reviewRound2Checks() {
     && sw.includes('Der Selbsttest braucht eine Internetverbindung.') && sw.includes('"./shared/sw-update.js?v=') && !sw.includes('"./js/sw-update.js') && !page.includes("navigator.serviceWorker.register('sw.js')")
     && versionFrom('https://x/shared/sw-update.js?v=202612051727') === '202612051727' && isNewVersion('1', '2') && !isNewVersion('', '2') && !isNewVersion('1', '1'),
   'TB2-21: Service Worker liefert offline nur die App, sonst die Offline-Seite; Versionsvergleich für „Neue Version da“');
+  checks.push(...await swNavigationChecks(sw));
   // X-19, X-21: „Einpassen“, „Bild speichern“ (PNG/SVG) und Bedienhinweise als Liste Maus · Tastatur · Handy
   check(texts.figureReset[0] === 'Einpassen' && page.includes('id="exportMenu"') && page.includes('data-export="png"') && page.includes('data-export="svg"')
     && texts.exportImage[0] === 'Bild speichern' && texts.exportPng[0].startsWith('PNG') && texts.exportSvg[0].startsWith('SVG'),
@@ -1432,6 +1463,90 @@ async function reviewRound2Checks() {
   return checks;
 }
 
+// Prüfrunde 3: Funde aus Rechnung und Texten (je Fund ein Test)
+function round3Checks() {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  setLanguage('de');
+  const solved = (fields) => { const w = windowFor({ fields }); return w.currentSolution && w.currentSolution.success ? w : null; };
+  const pairs = [];
+  for (let a = 1; a < 180; a++) if (solved({ InputAngleAlpha: String(a), InputAngleBeta: String(180 - a), InputSideA: '3' })) pairs.push(a);
+  const r1 = windowFor({ fields: { InputAngleAlpha: '120', InputAngleBeta: '60', InputSideA: '3' } });
+  check(!pairs.length && r1.output.kind === 'failure' && /kein gültiges Dreieck/.test(r1.output.message) && solved({ InputSideC: '1', InputAngleAlpha: '179.998', InputAngleBeta: '0.001' }),
+    `R1: α + β = 180° ist kein Dreieck (vorher 81 von 179 Paaren „lösbar“)${pairs.length ? ` – noch: ${pairs.slice(0, 5).join(', ')}` : ''}; flaches 179.998/0.001 bleibt lösbar`);
+  check(parseAngleText('1 5', 'Grad').ok === false && parseAngleText('12 34', 'Gon').ok === false && parseAngleText('30.5', 'Grad').ok
+    && parseAngleText("45'", 'Bogenminute').value === 45 && parseAngleText('3,141 59', 'Grad').value === 3.14159 && !parseAngleText('0.5 5', 'Grad').ok,
+    'R8: Winkel „1 5“, „12 34“, „0.5 5“ ungültig; „30.5“, „45 Bogenminuten mit Strich“ und „3,141 59“ gültig (Änderungsprüfung)');
+  const neg = windowFor({ calculated: true, fields: { InputSideA: '−5', InputSideB: '4', InputSideC: '3' } });
+  check(neg.output.kind === 'failure' && /negativ/.test(neg.output.message), `T3: Länge „−5“ mit echtem Minus: „darf nicht negativ sein“ (${neg.output.message})`);
+  const heights = windowFor(EXAMPLES.find((e) => e.id === 'three-heights').model);
+  const explained = cardsHtml(heights, true);
+  check(!/e-1\d/.test(explained) && /cos γ = [^<]*= 0(?:\.0+)?, γ = 90°/.test(explained), 'T1: three-heights, Erklärt: cos γ = 0 statt Rundungsrauschen');
+  const sas = windowFor(EXAMPLES.find((e) => e.id === 'sas').model);
+  const sasText = cardsHtml(sas, true);
+  check(!/= -\d/.test(sasText.replace(/<[^>]+>/g, '')), 'T4: Erklärt ohne Bindestrich-Minus vor Zahlen');
+  const bad = windowFor({ calculated: true, fields: { InputSideA: '3', InputSideB: '4', InputSideC: '0' } });
+  const badHtml = cardsHtml(bad, true);
+  check(!badHtml.includes('Keine Eingaben vorhanden') && badHtml.includes('Eingabe prüfen') && badHtml.includes('Warum kann nicht gerechnet werden?') && !badHtml.includes('Warum geht die Rechnung nicht auf?'),
+    'T2/T10: getippte 0 – kein „Keine Eingaben vorhanden“, Schritt „Eingabe prüfen“, Box für ungültige Eingaben');
+  setLanguage('en');
+  const enHtml = cardsHtml(windowFor(EXAMPLES.find((e) => e.id === 'asa').model), true) + cardsHtml(windowFor(EXAMPLES.find((e) => e.id === 'sss-345').model), true);
+  const enBad = cardsHtml(windowFor({ calculated: true, fields: { InputSideA: '3', InputSideB: '4', InputSideC: '0' } }), true);
+  check(!/law of (sines|cosines)/i.test(enHtml) && /sine rule|cosine rule/.test(enHtml) && enBad.includes('Check the input'), 'T8: Englisch nur „sine rule/cosine rule“; Fehlerseite „Check the input“');
+  setLanguage('de');
+  const sasCard = cardsHtml(windowFor({ fields: { InputSideA: '7', InputSideB: '5', InputAngleGamma: '60' } }));
+  check(!sasCard.includes('SAS/SSA'), 'T9: deutscher Text ohne „SAS/SSA“');
+  return checks;
+}
+
+// Prüfrunde 3 (LE-9, späte Seite, LA-4; wie Schaler fcf03be): Seitenabruf des Service Workers mit nachgebautem Netz
+async function swNavigationChecks(src) {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  check(/const NAV_TIMEOUT = 2500;/.test(src), 'Service Worker: Zeitlimit für die Seite 2.5 s (samt Start unter 3 s, LE-9)');
+  const version = (src.match(/const VERSION = '(\d+)'/) || [])[1] || '';
+  const run = async (network) => {
+    const handlers = {};
+    const stored = new Map([['./', { from: 'speicher' }]]);
+    const cache = { match: async (key) => stored.get(typeof key === 'string' ? key : './') || null, put: async (key, value) => { stored.set(`neu:${key}`, value); }, addAll: async () => {} };
+    const fakeSelf = { registration: { scope: 'https://x.test/trigobro/' }, location: { origin: 'https://x.test' }, addEventListener: (type, fn) => { handlers[type] = fn; }, clients: { claim: async () => {}, matchAll: async () => [] }, skipWaiting: () => {} };
+    const fakeCaches = { open: async () => cache, match: async () => null, keys: async () => [] };
+    class FakeResponse { constructor(body, init) { this.body = body; this.status = init && init.status; } }
+    new Function('self', 'caches', 'fetch', 'Response', src.replace('const NAV_TIMEOUT = 2500;', 'const NAV_TIMEOUT = 30;'))(fakeSelf, fakeCaches, () => network, FakeResponse);
+    let answer = null;
+    const waits = [];
+    handlers.fetch({ request: { method: 'GET', mode: 'navigate', url: 'https://x.test/trigobro/' }, respondWith: (promise) => { answer = promise; }, waitUntil: (promise) => waits.push(promise) });
+    const t0 = Date.now();
+    const response = await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve('zu spät'), 1000))]);
+    return { response, ms: Date.now() - t0, stored, waits };
+  };
+  const hang = await run(new Promise(() => {}));
+  check(hang.response && hang.response.from === 'speicher' && hang.ms < 500, `Netz hängt → nach dem Zeitlimit die gespeicherte App (${hang.ms} ms; vorher erst nach dem Abbruch der Anfrage)`);
+  const page = (v) => ({ ok: true, status: 200, from: 'netz', clone() { return { from: 'netz-kopie', text: async () => `<script src="./js/app.js?v=${v}"></script>` }; } });
+  const fresh = page(version);
+  const online = await run(Promise.resolve(fresh));
+  check(online.response === fresh && online.stored.has('neu:./'), 'Netz antwortet → Seite aus dem Netz, im Speicher erneuert');
+  const offline = await run(Promise.reject(new Error('offline')));
+  check(offline.response && offline.response.from === 'speicher' && offline.ms < 100, `offline → sofort aus dem Speicher (${offline.ms} ms)`);
+  let late;
+  const lateRun = await run(new Promise((resolve) => { late = resolve; }));
+  late(fresh);
+  await Promise.all(lateRun.waits);
+  check(lateRun.response.from === 'speicher' && lateRun.stored.has('neu:./'), 'späte Netzantwort wird nach dem Zeitlimit trotzdem gespeichert');
+  let lateNew;
+  const newerRun = await run(new Promise((resolve) => { lateNew = resolve; }));
+  lateNew(page(String(Number(version) + 1)));
+  await Promise.all(newerRun.waits);
+  check(version.length === 12 && newerRun.response.from === 'speicher' && !newerRun.stored.has('neu:./'), 'späte Seite einer neueren Version → nicht in den Speicher dieser Version');
+  const err = { ok: false, status: 503, from: 'fehler', clone() { return this; } };
+  const down = await run(Promise.resolve(err));
+  check(down.response && down.response.from === 'speicher' && !down.stored.has('neu:./'), 'Server antwortet 503 → gespeicherte App, nichts gespeichert (LA-4)');
+  const missing = { ok: false, status: 404, from: 'fehlt', clone() { return this; } };
+  const notFound = await run(Promise.resolve(missing));
+  check(notFound.response === missing, 'Server antwortet 404 → Antwort des Servers');
+  return checks;
+}
+
 export async function testGroups() {
   const before = isUsingSystemLanguage() ? '' : currentLanguage();
   const groups = [];
@@ -1440,6 +1555,7 @@ export async function testGroups() {
     groups.push({ title: 'Oberfläche: Beispiele lösen', checks: exampleChecks() });
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Eingabelogik', checks: logicChecks() });
+    groups.push({ title: 'Prüfrunde 3: Rechnung und Texte', checks: round3Checks() });
     groups.push({ title: 'Oberfläche: Lösungsweg-HTML (de/en)', checks: htmlChecks() });
     setLanguage('de');
     groups.push({ title: 'Oberfläche: grau ergänzte Felder gerundet, gerechnet mit vollen Werten', checks: autoFieldChecks() });

@@ -94,7 +94,7 @@ function couplingChecks() {
     list: listText(['a', 'b', 'c']),
   };
   checks.push({
-    ok: en.toggle === 'Expand or collapse the calculation' && en.zoom === 'Font size 110 %, reset to 100 %' && en.image[0] === 'No drawing to save.' && en.image[1] === 'The image could not be created.',
+    ok: en.toggle === 'Expand or collapse the calculation' && en.zoom === 'Text size 110 %, reset to 100 %' && en.image[0] === 'No drawing to save.' && en.image[1] === 'The image could not be created.',
     text: `Englisch: gemeinsame Module übersetzen sich (Tooltip „${en.toggle}“, Vorlesetext „${en.zoom}“, Bild: „${en.image.join('“ / „')}“)`,
   });
   checks.push({

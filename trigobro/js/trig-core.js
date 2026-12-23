@@ -1260,7 +1260,9 @@ function completeAngles(alpha, beta, gamma, steps, message) {
     addStep(steps, 'γ über Winkelsumme berechnet.');
   }
 
-  if (alpha.v <= 0 || beta.v <= 0 || gamma.v <= 0) {
+  // Nur Web (Prüfrunde 3, R1): α + β = 180° liess über Winkelsumme Rundungsrauschen stehen (γ = 2e-16 rad ≈ 1e-14°),
+  // und das „Dreieck“ galt als eindeutig lösbar. Winkel unter 1e-12 rad (6e-11°) zählen darum als 0.
+  if (alpha.v <= 1e-12 || beta.v <= 1e-12 || gamma.v <= 1e-12) {
     message.v = 'Fehler: Die angegebenen Winkel ergeben kein gültiges Dreieck.';
     return false;
   }
@@ -4529,6 +4531,12 @@ function solveGeneralTriangle(a, b, c, alpha, beta, gamma, heightA, heightB, hei
   }
   if (alpha >= kPi || beta >= kPi || gamma >= kPi) {
     return fail('Fehler: Jeder Dreieckswinkel muss kleiner als 180 Grad sein.');
+  }
+  // Nur Web (Prüfrunde 3, R1): Zwei gegebene Winkel mit 180° oder mehr lassen für den dritten nichts übrig. Vorher fand
+  // die Rechnung über Winkelsumme bzw. die numerische Suche ein Scheindreieck (γ ≈ 1e-14° bzw. 7e-5°, „eindeutig lösbar“).
+  if ((alpha > 0 && beta > 0 && alpha + beta >= kPi - 1e-12) || (alpha > 0 && gamma > 0 && alpha + gamma >= kPi - 1e-12)
+    || (beta > 0 && gamma > 0 && beta + gamma >= kPi - 1e-12)) {
+    return fail('Fehler: Die angegebenen Winkel ergeben kein gültiges Dreieck.');
   }
 
   // Erst der Standardzweig (spitze Sinuswinkel, grössere Wurzel zuerst) auf geschlossenem Weg. Hatte er zwei Werte

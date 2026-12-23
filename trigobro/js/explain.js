@@ -47,7 +47,8 @@ function values(x) {
     }
     return null;
   };
-  const num = (value, digits = d) => (finite(value) ? formatMeasure(value, digits) : '–');
+  // Prüfrunde 3 (T4): negative Zahlen mit echtem Minus („cos α = −0.458“)
+  const num = (value, digits = d) => (finite(value) ? formatMeasure(value, digits).replace(/-/g, '−') : '–');
   const deg = (radians) => (finite(radians) ? `${formatMeasure(radians * DEG, d)}°` : '–');
   // „a = 3“ bzw. „α = 30°“; null, wenn der Wert fehlt
   const eq = (key) => {
@@ -57,7 +58,8 @@ function values(x) {
   };
   const list = (keys) => keys.map(eq).filter(Boolean).join(', ');
   // Zahl mit Mindeststellen (Verhältnisse wie sin β = 0.667)
-  const ratio = (value) => num(value, Math.max(d, 3));
+  // Prüfrunde 3 (T1): Rundungsrauschen wie cos γ = −2.96e-16 bei γ = 90° ist 0
+  const ratio = (value) => num(finite(value) && Math.abs(value) < 1e-12 ? 0 : value, Math.max(d, 3));
   return { d, s, g, v, get, num, deg, eq, list, ratio, solved: Boolean(s) };
 }
 
@@ -132,7 +134,7 @@ function classify(item, x) {
   if (T('Seite kleiner als Halbumfang')) return { kind: 'sideSemiperimeter' };
   if (T('Maximale Fläche bei gegebenem Umfang') || T('Maximaler Inkreisradius bei gegebenem Umfang')) return { kind: 'maxForPerimeter' };
   if (T('Maximale Fläche im Umkreis')) return { kind: 'maxForCircumradius' };
-  if (T('Kein eindeutiger Rechenweg')) return { kind: 'impossible' };
+  if (T('Kein eindeutiger Rechenweg') || T('Eingabe prüfen')) return { kind: 'impossible' };
   if (T('Direkt lösbar') || T('Vollständiges Dreieck')) return { kind: 'complete' };
   if (T('Numerischer Lösungsweg') || T('numerischer Lösung')) return { kind: 'numeric' };
   if (T('Seitenart')) return { kind: 'sideKind' };
@@ -348,9 +350,9 @@ const BUILDERS = {
     const line = ks !== null && ta !== null && ka !== null
       ? `${L('bekanntes Paar', 'known pair')} ${knownSide} = ${V.num(ks)} ${L('und', 'and')} ${GREEK[knownAngle]} = ${V.deg(ka)}: ${target} = ${V.num(ks)} · sin ${V.deg(ta)} / sin ${V.deg(ka)} = ${V.num(ks * sinDeg(ta) / sinDeg(ka))}`
       : V.list([knownSide, knownAngle, targetAngle]);
-    return why(L('Warum der Sinussatz?', 'Why the law of sines?'), [
+    return why(L('Warum der Sinussatz?', 'Why the sine rule?'), [
       L('Der Sinussatz verbindet jede Seite mit ihrem Gegenwinkel: a / sin α = b / sin β = c / sin γ. Kennt man ein Paar aus Seite und Gegenwinkel und dazu einen weiteren Winkel, folgt jede andere Seite.',
-        'The law of sines links each side with its opposite angle: a / sin α = b / sin β = c / sin γ. If you know one pair of side and opposite angle plus another angle, every other side follows.'),
+        'The sine rule links each side with its opposite angle: a / sin α = b / sin β = c / sin γ. If you know one pair of side and opposite angle plus another angle, every other side follows.'),
       here(line),
       mistakes('Seite und Winkel falsch gepaart – immer die Seite mit dem gegenüberliegenden Winkel zusammennehmen (a mit α, b mit β, c mit γ) – oder der Taschenrechner steht im Bogenmass (RAD) statt in Grad (DEG).',
         'pairing a side with the wrong angle – always take the side together with its opposite angle (a with α, b with β, c with γ) – or the calculator is in radian mode (RAD) instead of degrees (DEG).'),
@@ -361,7 +363,7 @@ const BUILDERS = {
     const a = V.get('a');
     const alpha = V.get('alpha');
     const ratio = a !== null && alpha !== null ? a / sinDeg(alpha) : null;
-    return why(L('Was sagt der Sinussatz?', 'What does the law of sines say?'), [
+    return why(L('Was sagt der Sinussatz?', 'What does the sine rule say?'), [
       L('Das Verhältnis Seite / Sinus des Gegenwinkels ist im ganzen Dreieck gleich: a / sin α = b / sin β = c / sin γ. Es ist genau der Durchmesser des Umkreises, 2R.',
         'The ratio side / sine of the opposite angle is the same throughout the triangle: a / sin α = b / sin β = c / sin γ. It equals the diameter of the circumcircle, 2R.'),
       here(ratio !== null ? `a / sin α = ${V.num(a)} / sin ${V.deg(alpha)} = ${V.num(ratio)} = 2R` : V.list(['a', 'alpha'])),
@@ -395,9 +397,9 @@ const BUILDERS = {
       const square = p * p + q * q - 2 * p * q * Math.cos(w);
       line = `${target}² = ${V.num(p)}² + ${V.num(q)}² − 2 · ${V.num(p)} · ${V.num(q)} · cos ${V.deg(w)} = ${V.num(square)}, ${target} = √${V.num(square)} = ${V.num(Math.sqrt(Math.max(0, square)))}`;
     }
-    return why(L('Warum der Kosinussatz?', 'Why the law of cosines?'), [
+    return why(L('Warum der Kosinussatz?', 'Why the cosine rule?'), [
       L(`Bekannt sind zwei Seiten und der Winkel dazwischen (SWS). Dazu gibt es kein Paar aus Seite und Gegenwinkel, der Sinussatz hilft also nicht. Der Kosinussatz ${target}² = ${s1}² + ${s2}² − 2·${s1}·${s2}·cos ${GREEK[angle]} liefert die dritte Seite direkt.`,
-        `Two sides and the angle between them are known (SAS). There is no pair of side and opposite angle, so the law of sines does not help. The law of cosines ${target}² = ${s1}² + ${s2}² − 2·${s1}·${s2}·cos ${GREEK[angle]} gives the third side directly.`),
+        `Two sides and the angle between them are known (SAS). There is no pair of side and opposite angle, so the sine rule does not help. The cosine rule ${target}² = ${s1}² + ${s2}² − 2·${s1}·${s2}·cos ${GREEK[angle]} gives the third side directly.`),
       here(line),
       L(`Bei ${GREEK[angle]} = 90° ist cos ${GREEK[angle]} = 0, und es bleibt Pythagoras.`, `For ${GREEK[angle]} = 90°, cos ${GREEK[angle]} = 0 and Pythagoras remains.`),
       mistakes('Taschenrechner im Bogenmass (cos 60 ergibt dort −0.95 statt 0.5) oder am Schluss die Wurzel vergessen.',
@@ -406,9 +408,9 @@ const BUILDERS = {
   },
 
   cosineRule(item, x, V) {
-    return why(L('Was sagt der Kosinussatz?', 'What does the law of cosines say?'), [
+    return why(L('Was sagt der Kosinussatz?', 'What does the cosine rule say?'), [
       L('Der Kosinussatz a² = b² + c² − 2bc · cos α verallgemeinert Pythagoras auf beliebige Dreiecke: Das Glied −2bc · cos α korrigiert, wenn α nicht 90° ist. Er braucht drei Seiten oder zwei Seiten mit dem eingeschlossenen Winkel.',
-        'The law of cosines a² = b² + c² − 2bc · cos α extends Pythagoras to any triangle: the term −2bc · cos α corrects for α not being 90°. It needs three sides, or two sides with the included angle.'),
+        'The cosine rule a² = b² + c² − 2bc · cos α extends Pythagoras to any triangle: the term −2bc · cos α corrects for α not being 90°. It needs three sides, or two sides with the included angle.'),
       here(V.list(['a', 'b', 'c', 'alpha'])),
     ]);
   },
@@ -427,7 +429,7 @@ const BUILDERS = {
     }
     return why(L('Warum arccos?', 'Why arccos?'), [
       L(`Sind alle drei Seiten bekannt (SSS), stellt man den Kosinussatz nach dem Winkel um: cos ${GREEK[target]} = (${p}² + ${q}² − ${opposite}²) / (2·${p}·${q}). Die Seite gegenüber dem gesuchten Winkel kommt mit Minus.`,
-        `If all three sides are known (SSS), you solve the law of cosines for the angle: cos ${GREEK[target]} = (${p}² + ${q}² − ${opposite}²) / (2·${p}·${q}). The side opposite the angle you want gets the minus sign.`),
+        `If all three sides are known (SSS), you solve the cosine rule for the angle: cos ${GREEK[target]} = (${p}² + ${q}² − ${opposite}²) / (2·${p}·${q}). The side opposite the angle you want gets the minus sign.`),
       here(line),
       L('Der Kosinus ist zwischen 0° und 180° eindeutig: Anders als beim Sinus gibt es keine zweite Lösung, und ein negativer Kosinus zeigt sofort einen stumpfen Winkel an.',
         'The cosine is unique between 0° and 180°: unlike the sine there is no second solution, and a negative cosine immediately shows an obtuse angle.'),
@@ -493,9 +495,9 @@ const BUILDERS = {
     const R = V.get('circumradius');
     const w = V.get(angle);
     const line = R !== null && w !== null ? `2R = ${V.num(2 * R)}, ${side} = ${V.num(2 * R)} · sin ${V.deg(w)} = ${V.num(2 * R * Math.sin(w))}` : V.list(['circumradius', angle]);
-    return why(L('Was hat der Umkreis mit dem Sinussatz zu tun?', 'What does the circumcircle have to do with the law of sines?'), [
+    return why(L('Was hat der Umkreis mit dem Sinussatz zu tun?', 'What does the circumcircle have to do with the sine rule?'), [
       L('Der Sinussatz lässt sich erweitern: a / sin α = b / sin β = c / sin γ = 2R, wobei R der Umkreisradius ist. Darum ist jede Seite das 2R-fache des Sinus ihres Gegenwinkels: a = 2R · sin α.',
-        'The law of sines can be extended: a / sin α = b / sin β = c / sin γ = 2R, where R is the circumradius. So every side is 2R times the sine of its opposite angle: a = 2R · sin α.'),
+        'The sine rule can be extended: a / sin α = b / sin β = c / sin γ = 2R, where R is the circumradius. So every side is 2R times the sine of its opposite angle: a = 2R · sin α.'),
       here(line),
       CALC_MODE(),
     ]);
@@ -517,7 +519,7 @@ const BUILDERS = {
     }
     return why(L(`Warum sin ${t} = ${side} / 2R?`, `Why sin ${t} = ${side} / 2R?`), [
       L(`Aus dem erweiterten Sinussatz ${side} / sin ${t} = 2R folgt sin ${t} = ${side} / 2R. Jede Seite ist eine Sehne des Umkreises, darum gilt immer ${side} ≤ 2R.`,
-        `The extended law of sines ${side} / sin ${t} = 2R gives sin ${t} = ${side} / 2R. Every side is a chord of the circumcircle, so ${side} ≤ 2R always holds.`),
+        `The extended sine rule ${side} / sin ${t} = 2R gives sin ${t} = ${side} / 2R. Every side is a chord of the circumcircle, so ${side} ≤ 2R always holds.`),
       here(line),
       asinNote(V, angle, acute, x),
     ]);
@@ -708,7 +710,7 @@ const BUILDERS = {
     }
     return why(L('Wie helfen Umfang und Winkel zusammen?', 'How do perimeter and angle work together?'), [
       L('Hier sind zwei Seiten unbekannt. Der Umfang liefert ihre Summe (x + y = U − bekannte Seite), der Kosinussatz mit dem gegebenen Winkel eine zweite Gleichung. Setzt man die Summe in den Kosinussatz ein, bleibt eine Gleichung mit nur einer Unbekannten.',
-        'Two sides are unknown here. The perimeter gives their sum (x + y = U − known side), the law of cosines with the given angle a second equation. Substituting the sum into the law of cosines leaves an equation with one unknown.'),
+        'Two sides are unknown here. The perimeter gives their sum (x + y = U − known side), the cosine rule with the given angle a second equation. Substituting the sum into the cosine rule leaves an equation with one unknown.'),
       here(V.list(['perimeter', ...others, target, 'alpha', 'beta', 'gamma'].filter((key, i, all) => all.indexOf(key) === i))),
     ]);
   },
@@ -862,7 +864,7 @@ const BUILDERS = {
     return why(L('Warum R = a / (2 sin α)?', 'Why R = a / (2 sin α)?'), [
       CIRCUMCIRCLE_DEF(),
       L('Nach dem erweiterten Sinussatz ist a / sin α = 2R, also R = a / (2 sin α) – mit jedem Paar aus Seite und Gegenwinkel gleich.',
-        'By the extended law of sines a / sin α = 2R, so R = a / (2 sin α) – the same with every pair of side and opposite angle.'),
+        'By the extended sine rule a / sin α = 2R, so R = a / (2 sin α) – the same with every pair of side and opposite angle.'),
       here(a !== null && alpha !== null ? `R = ${V.num(a)} / (2 · sin ${V.deg(alpha)}) = ${V.num(a / (2 * Math.sin(alpha)))}` : V.list(['a', 'alpha'])),
       right
         ? L('Im rechtwinkligen Dreieck liegt der Mittelpunkt in der Mitte der Hypotenuse (Thaleskreis): R = c / 2.', 'In a right triangle the centre lies at the midpoint of the hypotenuse (Thales’ circle): R = c / 2.')
@@ -897,9 +899,9 @@ const BUILDERS = {
     if (second !== null) lines.push(`${t}₂ = 180° − ${V.deg(Math.PI - second)} = ${V.deg(second)}`);
     if (second !== null && others.length === 2) lines.push(`${L('Winkelsumme', 'angle sum')} ${V.deg(second)} + ${V.deg(others[0])} + ${V.deg(others[1])} = 180°`);
     // Quelle des Sinuswerts: Fläche, Höhe und Seite, Seite und Umkreisradius oder Sinussatz (SSA)
-    let source = L(`Der Sinussatz liefert nur sin ${t}.`, `The law of sines only gives sin ${t}.`);
+    let source = L(`Der Sinussatz liefert nur sin ${t}.`, `The sine rule only gives sin ${t}.`);
     if (has(item.title, 'Höhe und Seite')) source = L(`Höhe und Seite liefern nur sin ${t} = Höhe / Seite.`, `Height and side only give sin ${t} = height / side.`);
-    else if (has(item.title, 'Umkreisradius und Seite')) source = L(`Der erweiterte Sinussatz liefert nur sin ${t} = Seite / 2R.`, `The extended law of sines only gives sin ${t} = side / 2R.`);
+    else if (has(item.title, 'Umkreisradius und Seite')) source = L(`Der erweiterte Sinussatz liefert nur sin ${t} = Seite / 2R.`, `The extended sine rule only gives sin ${t} = side / 2R.`);
     return why(L(`Warum 180° − ${t}?`, `Why 180° − ${t}?`), [
       fromArea
         ? L(`Die Flächenformel liefert nur sin ${t}. Ein Winkel und sein Supplementwinkel 180° − ${t} haben denselben Sinus – ein spitzes und ein stumpfes Dreieck mit diesen Seiten haben dieselbe Fläche.`,
@@ -926,7 +928,7 @@ const BUILDERS = {
   areaCircumradius(item, x, V) {
     return why(L('Warum F = a·b·c / (4R)?', 'Why F = a·b·c / (4R)?'), [
       L('Aus F = ½ · b · c · sin α und sin α = a / 2R (erweiterter Sinussatz) folgt F = a·b·c / (4R). Umgestellt liefert das eine Seite aus der Fläche, dem Umkreisradius und den beiden anderen Seiten.',
-        'From F = ½ · b · c · sin α and sin α = a / 2R (extended law of sines) it follows that F = a·b·c / (4R). Rearranged, this gives one side from the area, the circumradius and the other two sides.'),
+        'From F = ½ · b · c · sin α and sin α = a / 2R (extended sine rule) it follows that F = a·b·c / (4R). Rearranged, this gives one side from the area, the circumradius and the other two sides.'),
       here(V.list(['area', 'circumradius', 'a', 'b', 'c'])),
     ]);
   },
@@ -976,7 +978,7 @@ const BUILDERS = {
     }
     return why(L('Warum genügt die längste Seite?', 'Why is the longest side enough?'), [
       L('Der grösste Winkel liegt der längsten Seite gegenüber. Vergleicht man ihr Quadrat mit der Summe der beiden anderen Quadrate, zeigt der Kosinussatz die Art: gleich → genau 90° (rechtwinklig), kleiner → alle Winkel spitz (spitzwinklig), grösser → der grösste Winkel ist stumpf (stumpfwinklig).',
-        'The largest angle is opposite the longest side. Comparing its square with the sum of the other two squares, the law of cosines shows the type: equal → exactly 90° (right-angled), smaller → all angles acute, larger → the largest angle is obtuse.'),
+        'The largest angle is opposite the longest side. Comparing its square with the sum of the other two squares, the cosine rule shows the type: equal → exactly 90° (right-angled), smaller → all angles acute, larger → the largest angle is obtuse.'),
       here(line) || here(V.list(['alpha', 'beta', 'gamma'])),
     ]);
   },
@@ -1117,7 +1119,7 @@ function sumProductSource(title) {
     const [known, greek] = [m[1], m[2]];
     const [p, q] = pair(known);
     const source = L(`Der Umfang liefert die Summe der beiden gesuchten Seiten: S = ${p} + ${q} = U − ${known}. Im Kosinussatz ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} ist ${p}² + ${q}² = S² − 2P, also ${known}² = S² − 2P(1 + cos ${greek}) und damit P = (S² − ${known}²) / (2(1 + cos ${greek})).`,
-      `The perimeter gives the sum of the two unknown sides: S = ${p} + ${q} = U − ${known}. In the law of cosines ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek}, ${p}² + ${q}² = S² − 2P, so ${known}² = S² − 2P(1 + cos ${greek}) and therefore P = (S² − ${known}²) / (2(1 + cos ${greek})).`);
+      `The perimeter gives the sum of the two unknown sides: S = ${p} + ${q} = U − ${known}. In the cosine rule ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek}, ${p}² + ${q}² = S² − 2P, so ${known}² = S² − 2P(1 + cos ${greek}) and therefore P = (S² − ${known}²) / (2(1 + cos ${greek})).`);
     return source;
   }
   // Fläche, Umfang und eine Seite: S = U − a, P = s(s − a) + F² / (s(s − a))
@@ -1133,7 +1135,7 @@ function sumProductSource(title) {
     const [known, greek] = [m[1], m[2]];
     const [p, q] = pair(known);
     const source = L(`Aus F = ½ · ${p} · ${q} · sin ${greek} folgt P = ${p} · ${q} = 2F / sin ${greek}. Der Kosinussatz ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} = S² − 2P(1 + cos ${greek}) liefert dann S = √(${known}² + 2P(1 + cos ${greek})).`,
-      `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. The law of cosines ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} = S² − 2P(1 + cos ${greek}) then gives S = √(${known}² + 2P(1 + cos ${greek})).`);
+      `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. The cosine rule ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} = S² − 2P(1 + cos ${greek}) then gives S = √(${known}² + 2P(1 + cos ${greek})).`);
     return source;
   }
   // Fläche, Umfang und der Winkel zwischen den gesuchten Seiten: P = 2F / sin α, S = (U² + 2P(1 + cos α)) / (2U)
@@ -1142,7 +1144,7 @@ function sumProductSource(title) {
     const opposite = SIDE_OF[ANGLE_FROM_GREEK[greek]];
     const [p, q] = pair(opposite);
     const source = L(`Aus F = ½ · ${p} · ${q} · sin ${greek} folgt P = ${p} · ${q} = 2F / sin ${greek}. Mit ${opposite} = U − S wird der Kosinussatz zu (U − S)² = S² − 2P(1 + cos ${greek}), also S = (U² + 2P(1 + cos ${greek})) / (2U).`,
-      `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. With ${opposite} = U − S the law of cosines becomes (U − S)² = S² − 2P(1 + cos ${greek}), so S = (U² + 2P(1 + cos ${greek})) / (2U).`);
+      `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. With ${opposite} = U − S the cosine rule becomes (U − S)² = S² − 2P(1 + cos ${greek}), so S = (U² + 2P(1 + cos ${greek})) / (2U).`);
     return source;
   }
   // rechtwinklig
@@ -1239,7 +1241,7 @@ function ssaBox(V, x, m) {
   const os = V.get(oppositeSide);
   const paragraphs = [
     L(`Gegeben sind zwei Seiten und ein Winkel, der nicht zwischen ihnen liegt (SSW). Der Sinussatz liefert sin ${GREEK[target]} = ${knownSide} · sin ${GREEK[knownAngle]} / ${oppositeSide}.`,
-      `Two sides and an angle that is not between them are given (SSA). The law of sines gives sin ${GREEK[target]} = ${knownSide} · sin ${GREEK[knownAngle]} / ${oppositeSide}.`),
+      `Two sides and an angle that is not between them are given (SSA). The sine rule gives sin ${GREEK[target]} = ${knownSide} · sin ${GREEK[knownAngle]} / ${oppositeSide}.`),
   ];
   if (ks !== null && ka !== null && os !== null) {
     const value = ks * Math.sin(ka) / os;
@@ -1361,7 +1363,7 @@ function impossibleBox(x, V) {
   if (M('Kein Dreieck möglich')) {
     return why(L('Warum gibt es kein Dreieck?', 'Why is there no triangle?'), [
       L('Bei zwei Seiten und einem Winkel, der nicht dazwischen liegt (SSW), muss die Seite gegenüber dem Winkel lang genug sein. Der Sinussatz gibt sin = (andere Seite) · sin(Winkel) / (Gegenseite); ist das grösser als 1, gibt es keinen solchen Winkel. Einem stumpfen Winkel muss ausserdem die längste Seite gegenüberliegen.',
-        'With two sides and an angle that is not between them (SSA), the side opposite the angle must be long enough. The law of sines gives sin = (other side) · sin(angle) / (opposite side); if that is greater than 1, no such angle exists. An obtuse angle must also be opposite the longest side.'),
+        'With two sides and an angle that is not between them (SSA), the side opposite the angle must be long enough. The sine rule gives sin = (other side) · sin(angle) / (opposite side); if that is greater than 1, no such angle exists. An obtuse angle must also be opposite the longest side.'),
       here(impossibleSsaLine(V) || given),
     ]);
   }
@@ -1397,7 +1399,8 @@ function impossibleBox(x, V) {
         'Remedy: add a shape-defining value, e.g. one side plus two angles, three sides, or two sides with the included angle.'),
     ]);
   }
-  if (M('negativ') || M('gültiger Zahlenwert') || M('ungültig') || M('Maximalwert')) {
+  // Prüfrunde 3 (T10): auch „muss grösser als 0 sein“ (getippte 0) ist eine ungültige Eingabe, kein Widerspruch
+  if (M('negativ') || M('gültiger Zahlenwert') || M('ungültig') || M('Maximalwert') || M('grösser als 0')) {
     return why(L('Warum kann nicht gerechnet werden?', 'Why can it not be calculated?'), [
       L('Eine Eingabe ist keine gültige Zahl: Längen, Flächen und Kreiswerte müssen positiv sein, Winkel zwischen 0 und dem Vollkreis liegen. Das rot markierte Feld zeigt, welche Eingabe betroffen ist.',
         'One input is not a valid number: lengths, areas and circle values must be positive, angles must lie between 0 and a full circle. The field marked in red shows which input is affected.'),
@@ -1461,14 +1464,14 @@ const FN = { sin: ['Sinus', 'sine'], cos: ['Kosinus', 'cosine'], tan: ['Tangens'
 
 // Woraus die gesuchte Grösse folgt: [de, en], angehängt an „Dieser Schritt berechnet … “
 const HOW = {
-  cosAngle: () => ['aus den drei Seiten mit dem Kosinussatz, umgestellt nach dem Winkel', 'from the three sides with the law of cosines, solved for the angle'],
+  cosAngle: () => ['aus den drei Seiten mit dem Kosinussatz, umgestellt nach dem Winkel', 'from the three sides with the cosine rule, solved for the angle'],
   cosSide: (c) => (c.m
-    ? [`aus den Seiten ${c.m[2]} und ${c.m[3]} und dem Winkel ${GREEK[c.m[4]]} dazwischen (Kosinussatz)`, `from sides ${c.m[2]} and ${c.m[3]} and the angle ${GREEK[c.m[4]]} between them (law of cosines)`]
-    : ['aus zwei Seiten und dem Winkel dazwischen (Kosinussatz)', 'from two sides and the angle between them (law of cosines)']),
+    ? [`aus den Seiten ${c.m[2]} und ${c.m[3]} und dem Winkel ${GREEK[c.m[4]]} dazwischen (Kosinussatz)`, `from sides ${c.m[2]} and ${c.m[3]} and the angle ${GREEK[c.m[4]]} between them (cosine rule)`]
+    : ['aus zwei Seiten und dem Winkel dazwischen (Kosinussatz)', 'from two sides and the angle between them (cosine rule)']),
   sineSide: (c) => [`aus der Seite ${c.m[2]} und den Winkeln ${GREEK[c.m[3]]} und ${GREEK[c.m[4]]} (Sinussatz: jede Seite gehört zu ihrem Gegenwinkel)`,
-    `from side ${c.m[2]} and the angles ${GREEK[c.m[3]]} and ${GREEK[c.m[4]]} (law of sines: each side belongs to its opposite angle)`],
+    `from side ${c.m[2]} and the angles ${GREEK[c.m[3]]} and ${GREEK[c.m[4]]} (sine rule: each side belongs to its opposite angle)`],
   ssa: (c) => [`aus den Seiten ${c.m[2]} und ${c.m[4]} und dem Winkel ${GREEK[c.m[3]]} (Sinussatz, umgestellt nach dem Sinus)`,
-    `from sides ${c.m[2]} and ${c.m[4]} and angle ${GREEK[c.m[3]]} (law of sines, solved for the sine)`],
+    `from sides ${c.m[2]} and ${c.m[4]} and angle ${GREEK[c.m[3]]} (sine rule, solved for the sine)`],
   angleSum: () => ['als Rest bis 180°: Die drei Winkel ergeben zusammen 180°', 'as what is left up to 180°: the three angles add up to 180°'],
   complement: () => ['als Ergänzung zu 90°: Neben dem rechten Winkel ergeben die beiden anderen Winkel zusammen 90°', 'as the complement to 90°: next to the right angle, the other two angles add up to 90°'],
   pythagoras: (c) => [`aus ${c.m[2]} und ${c.m[3]} mit dem Satz des Pythagoras`, `from ${c.m[2]} and ${c.m[3]} with the Pythagorean theorem`],
@@ -1508,7 +1511,7 @@ const HOW = {
   scale: () => ['aus den Winkeln und einer bekannten Grösse: Die Winkel legen die Form fest, die Grösse den Massstab', 'from the angles and one known measure: the angles fix the shape, the measure fixes the scale'],
   threeHeights: () => ['aus den drei Höhen: Die Seiten verhalten sich wie die Kehrwerte der Höhen, weil Seite · Höhe = 2F für jede Seite gilt', 'from the three heights: the sides are proportional to the reciprocals of the heights, because side · height = 2F for every side'],
   inradius: () => ['mit F = r · s: Fläche gleich Inkreisradius mal Halbumfang', 'with F = r · s: area equals inradius times semiperimeter'],
-  circumradius: () => ['aus einer Seite und ihrem Gegenwinkel (Sinussatz: a / sin α = 2R)', 'from a side and its opposite angle (law of sines: a / sin α = 2R)'],
+  circumradius: () => ['aus einer Seite und ihrem Gegenwinkel (Sinussatz: a / sin α = 2R)', 'from a side and its opposite angle (sine rule: a / sin α = 2R)'],
   circleSize: (c, item) => {
     const symbolic = String(item.symbolicFormula ?? '').trim();
     const title = plainTitle(item.title);
@@ -1532,10 +1535,10 @@ const HOW = {
 const STATEMENT = {
   units: () => ['Die Winkel werden zuerst in Grad umgerechnet, weil alle Formeln im Lösungsweg mit Grad rechnen.', 'The angles are converted to degrees first, because all formulas in the worked solution use degrees.'],
   rightAngle: () => ['Im rechtwinkligen Dreieck ist γ = 90°; die Hypotenuse c liegt diesem Winkel gegenüber.', 'In the right triangle γ = 90°; the hypotenuse c lies opposite this angle.'],
-  sineRule: () => ['Sinussatz: Jede Seite geteilt durch den Sinus ihres Gegenwinkels ergibt dieselbe Zahl, nämlich 2R.', 'Law of sines: each side divided by the sine of its opposite angle gives the same number, namely 2R.'],
-  cosineRule: () => ['Kosinussatz: Er verbindet die drei Seiten mit einem Winkel; bei 90° wird er zum Satz des Pythagoras.', 'Law of cosines: it links the three sides with one angle; at 90° it becomes the Pythagorean theorem.'],
+  sineRule: () => ['Sinussatz: Jede Seite geteilt durch den Sinus ihres Gegenwinkels ergibt dieselbe Zahl, nämlich 2R.', 'Sine rule: each side divided by the sine of its opposite angle gives the same number, namely 2R.'],
+  cosineRule: () => ['Kosinussatz: Er verbindet die drei Seiten mit einem Winkel; bei 90° wird er zum Satz des Pythagoras.', 'Cosine rule: it links the three sides with one angle; at 90° it becomes the Pythagorean theorem.'],
   ssaGeneral: () => ['Bei SSW liefert der Sinussatz nur den Sinus des Gegenwinkels. Dazu passen zwei Winkel: ein spitzer und 180° minus diesen; beide werden geprüft.',
-    'For SSA the law of sines only gives the sine of the opposite angle. Two angles fit: an acute one and 180° minus that one; both are checked.'],
+    'For SSA the sine rule only gives the sine of the opposite angle. Two angles fit: an acute one and 180° minus that one; both are checked.'],
   angleSumAll: () => ['Kontrolle: Die drei Winkel ergeben zusammen 180°.', 'Check: the three angles add up to 180°.'],
   circleRelation: () => ['Zwei weitere Formeln für die Fläche: mit dem Inkreis (F = r · s) und mit dem Umkreis (F = a · b · c / 4R). Beide geben dieselbe Fläche.',
     'Two more formulas for the area: with the incircle (F = r · s) and with the circumcircle (F = a · b · c / 4R). Both give the same area.'],

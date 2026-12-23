@@ -21,13 +21,16 @@ const state = { inputUnit: 'Grad', outputUnit: 'Radiant' };
 
 const html = (value) => escapeHtml(String(value ?? ''));
 const texText = (value) => `\\text{${escapeTexText(value)}}`;
+// Prüfrunde 3 (T4): negative Zahl mit echtem Minus – in der Formel als Rechenzeichen vor dem Text, sonst „−“
+const texSigned = (value) => (/^-\d/.test(String(value)) ? `-${texText(String(value).slice(1))}` : texText(value));
+const minus = (value) => String(value ?? '').replace(/^-(?=\d)/, '−');
 const decimals = () => {
   const n = Number(options.getDecimals());
   return Number.isInteger(n) && n >= 0 ? n : 3;
 };
-const texNumber = (value) => texText(formatNumber(value, decimals()));
+const texNumber = (value) => texSigned(formatNumber(value, decimals()));
 // Radiant als Zwischenwert mit mindestens 6 Stellen, sonst ginge die nächste Zeile nicht auf
-const texRadiantNumber = (value) => texText(formatNumber(value, Math.max(decimals(), 6)));
+const texRadiantNumber = (value) => texSigned(formatNumber(value, Math.max(decimals(), 6)));
 
 export function angleVariable(unitName) {
   switch (normalizeUnit(unitName)) {
@@ -131,7 +134,7 @@ export function conversionOutputHtml(winkelText, eingabeEinheit, ausgabeEinheit,
   const inputValue = parsed.value;
   const radiant = toRadians(inputValue, inputUnit);
   let body = `<div class="tb-conv-out"><span class="from">${html(`${winkelText} ${displayName(inputUnit)}`)}</span><span class="arrow">→</span>`
-    + `<span class="to">${html(`${ergebnisText} ${displayName(outputUnit)}`)}</span></div>`;
+    + `<span class="to">${html(`${minus(ergebnisText)} ${displayName(outputUnit)}`)}</span></div>`;
   const inputDescription = description(inputUnit);
   const outputDescription = description(outputUnit);
   if (String(inputDescription).trim() || String(outputDescription).trim()) {
@@ -153,7 +156,7 @@ export function conversionOutputHtml(winkelText, eingabeEinheit, ausgabeEinheit,
   body += calcStepHtml(++n, text('Eingabe in Radiant', 'Input to radians'), toRadiansSymbolic(inputUnit), toRadiansSubstituted(inputUnit, inputValue, radiant));
   body += calcStepHtml(++n, text('Radiant in Ausgabe', 'Radians to output'), fromRadiansSymbolic(outputUnit), fromRadiansSubstituted(outputUnit, radiant, ergebnisWert));
   body += calcStepHtml(++n, text('Ausgabe schreiben', 'Write output'), `${angleVariable(outputUnit)}\\rightarrow\\theta_{\\text{${output}}}`,
-    `\\theta_{\\text{${output}}}=${texText(ergebnisText)}`);
+    `\\theta_{\\text{${output}}}=${texSigned(ergebnisText)}`);
   body += '</div>';
   return body;
 }

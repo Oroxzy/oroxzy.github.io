@@ -246,11 +246,15 @@ export function initJumpBar() {
   });
 }
 
+// onChange(z) läuft bei jeder Änderung, nicht schon beim Einrichten (L-14: sonst baute die App beim Start doppelt auf).
+// Was vom Zoom abhängt, liest die App beim Start selbst (readZoom, var(--ui-zoom) in CSS).
 export function initZoom(container, onChange) {
-  if (onChange) zoomListeners.push(onChange);
   trackTopbarHeight();
   trackInputsDrop();
-  if (!container) return;
+  if (!container) {
+    if (onChange) zoomListeners.push(onChange);
+    return;
+  }
   container.classList.add('zoom-buttons');
   container.setAttribute('role', 'group');
   container.innerHTML = '<button type="button" data-zoom="-1">A−</button><button type="button" data-zoom="0" class="zoom-value"></button><button type="button" data-zoom="1">A+</button>';
@@ -276,19 +280,48 @@ export function initZoom(container, onChange) {
   };
   relabels.add(label);
   label();
+  const zoomStep = (step) => {
+    const i = ZOOM_STEPS.indexOf(readZoom());
+    const next = step === 0 ? 1 : ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, i + step))];
+    render(applyZoom(next));
+  };
+  // Mit der Schrift wächst oder schrumpft die Kopfzeile, und der Knopf wandert unter dem Zeiger weg. Ein weiterer Klick
+  // (oder Tipp) an derselben Stelle, ohne die Maus zu bewegen, gilt wieder diesem Schriftknopf – nicht dem Knopf, der
+  // jetzt dort liegt (sonst 1280 px: „100 %“, 1024 px: „Speichern“, Handy: Farbschema; Prüfrunde 12.12., U1).
+  // Bildschirmkoordinaten (screenX/Y): die ändert der Schrift-Zoom nicht.
+  let last = null; // { x, y, step, time }
+  const SPOT = 4;
+  const SPOT_MS = 2500;
+  const onSpot = (event) => last && Math.abs(event.screenX - last.x) <= SPOT && Math.abs(event.screenY - last.y) <= SPOT && performance.now() - last.time < SPOT_MS;
+  const sameButton = (event) => {
+    const button = event.target && event.target.closest && event.target.closest('button[data-zoom]');
+    return !!button && container.contains(button) && Number(button.dataset.zoom) === last.step;
+  };
+  const guard = (event) => {
+    if (!onSpot(event) || sameButton(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'click') {
+      last.time = performance.now();
+      zoomStep(last.step);
+    }
+  };
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) window.addEventListener(type, guard, true);
+  window.addEventListener('pointermove', (event) => { if (last && !onSpot(event)) last = null; }, true);
   container.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-zoom]');
     if (!button) return;
     const step = Number(button.dataset.zoom);
-    const i = ZOOM_STEPS.indexOf(readZoom());
-    const next = step === 0 ? 1 : ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, i + step))];
-    render(applyZoom(next));
+    // nur Maus und Finger (detail > 0), nicht Enter/Leertaste
+    last = event.detail > 0 ? { x: event.screenX, y: event.screenY, step, time: performance.now() } : null;
+    zoomStep(step);
   });
   // in einem anderen Tab umgestellt: hier gleich mit
   window.addEventListener('storage', (event) => {
     if (event.key === ZOOM_KEY) render(applyZoom(readZoom()));
   });
   render(applyZoom(readZoom()));
+  if (onChange) zoomListeners.push(onChange);
 }
 
 // ---------- Lösungsweg: Übersicht · Prüfung · Erklärt ----------

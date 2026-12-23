@@ -20,7 +20,7 @@
 //   mehr zur Eingabe (3/4/5 rechnen, c auf 6: α, β, γ, R zeigten noch die alten Werte).
 // - Dezimalstellen formatieren auch eine angezeigte Direktwert-Vorschau neu (refreshPreviewOutput).
 import { solve } from './trig-core.js';
-import { parseAngleText, parseNumberText, toRadians, fromRadians, displayName, shortSymbol, formatMeasure } from './angle.js';
+import { parseAngleText, parseNumberText, numberGroupsOk, toRadians, fromRadians, displayName, shortSymbol, formatMeasure } from './angle.js';
 import {
   circleArea, circleCircumference, piValue, radiusFromCircleArea, radiusFromCircleCircumference, relativeTolerance, triangleArea, cstr,
 } from './trig-math.js';
@@ -33,7 +33,7 @@ import { renderTriangleSvg, bindFigureInteractions, zoomAt, stepFontSize, canvas
 import { initConverter, refreshConverter } from './converter.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
-import { escapeHtml, readNumber } from '../shared/format.js';
+import { escapeHtml, readNumber, neutralNumber } from '../shared/format.js';
 import { initLangSwitch, setLangButtons } from '../shared/i18n.js';
 import { initHeader } from '../shared/header.js';
 import { toast, scrollBehavior } from '../shared/flash.js';
@@ -90,6 +90,30 @@ export function readLength(source) {
 export function foreignUnit(source, expected) {
   const read = readNumber(String(source).trim(), expected);
   return read.issue === 'unit' && /^(?:[A-Za-zµ]{2,}[A-Za-z0-9²³/]*|[°%])$/.test(read.unit);
+}
+// RE-5 (Prüfrunde 3): Längen lesen auf Englisch „1,500“ als 1500 wie die anderen Apps (shared/format.js: ein Komma vor
+// genau drei Ziffern, davor 1 bis 3 Ziffern ohne führende Null). Auf Deutsch und in Winkeln bleibt das Komma
+// Dezimalzeichen (parseNumberText wie die Desktop-App).
+const EN_THOUSANDS = /^[-+]?[1-9]\d{0,2}(,\d{3})+(e[-+]?\d+)?$/i;
+export function parseLengthText(source, language = currentLanguage()) {
+  const typed = String(source ?? '').trim().replace(/’/g, "'");
+  if (!numberGroupsOk(typed)) return null;
+  const compact = typed.replace(/['\s]/g, '').replace(/[−–—]/g, '-');
+  if (language === 'en' && EN_THOUSANDS.test(compact)) return parseNumberText(compact.replace(/,/g, ''));
+  // Prüfrunde 3 (T3): „−5“ mit echtem Minus ist eine negative Zahl (Meldung „darf nicht negativ sein“), keine ungültige
+  return parseNumberText(typed.replace(/^[−–—]/, "-"));
+}
+// Zahl eines Felds ohne Winkeleinheit lesen: Längen mit parseLengthText, sonst wie die Desktop-App
+function fieldNumber(name, textValue) {
+  return FIELD[name] && FIELD[name].angle ? parseNumberText(textValue) : parseLengthText(textValue);
+}
+// Längenfelder, in der Sprache from getippt, so schreiben, dass to sie gleich liest (shared/format.js neutralNumber:
+// „1,500“ von Deutsch her → „1.500“, von Englisch her → „1500“). Winkel bleiben, wie sie sind.
+export function neutralLengthFields(fields, from, to) {
+  if (from === to) return { ...fields };
+  const out = {};
+  for (const [name, value] of Object.entries(fields)) out[name] = FIELD[name] && !FIELD[name].angle ? neutralNumber(value, from) : value;
+  return out;
 }
 export function tidyFieldText(source, angleUnit = '', language = 'de') {
   const typed = String(source ?? '').trim();
@@ -274,7 +298,7 @@ export class MainWindow {
   positiveFieldValue(name) {
     const fieldValue = this.fieldText(name).trim();
     if (!fieldValue) return { ok: false, value: 0 };
-    const parsed = parseNumberText(fieldValue);
+    const parsed = fieldNumber(name, fieldValue);
     if (parsed === null) return { ok: false, value: 0 };
     return { ok: parsed > 0, value: parsed };
   }
@@ -291,7 +315,7 @@ export class MainWindow {
     if (this.isAutoFilledInputField(name)) return result;
     const fieldValue = this.fieldText(name).trim();
     if (!fieldValue) return result;
-    const parsed = parseNumberText(fieldValue);
+    const parsed = fieldNumber(name, fieldValue);
     if (parsed === null) return { ok: false, value: 0, error: `Fehler: Angabe ${label} ist kein gültiger Zahlenwert.` };
     if (parsed < 0) return { ok: false, value: parsed, error: `Fehler: Angabe ${label} darf nicht negativ sein.` };
     // Nur Web (Prüfrunde 05.12., TB-15): eine getippte 0 ist ein Fehler im Feld, nicht „zu wenig Angaben“
@@ -539,7 +563,7 @@ export class MainWindow {
       const typed = this.fieldText(name).trim();
       if (typed && !this.isAutoFilledInputField(name)) {
         const field = FIELD[name];
-        const parsed = field && field.angle ? parseAngleText(typed, this.units[field.angle]) : { ok: true, value: parseNumberText(typed) };
+        const parsed = field && field.angle ? parseAngleText(typed, this.units[field.angle]) : { ok: true, value: parseLengthText(typed) };
         if (parsed.ok && Number.isFinite(parsed.value) && parsed.value > 0) return;
       }
       this.setFieldText(name, value);
@@ -1156,7 +1180,7 @@ export class MainWindow {
       this.clearCircleGroup(inCircle);
       return { shown: false, steps: [] };
     }
-    const sourceValue = parseNumberText(fieldValue);
+    const sourceValue = fieldNumber(sourceName, fieldValue);
     if (sourceValue === null) {
       // Werte aus der vorigen, gültigen Eingabe gelten nicht mehr
       this.clearAutoFilledCircleGroupFields(inCircle);
@@ -1217,7 +1241,7 @@ export class MainWindow {
     let sourceValue = 0;
     let sourceIsInvalid = false;
     if (fieldValue) {
-      const parsed = parseNumberText(fieldValue);
+      const parsed = fieldNumber(name, fieldValue);
       if (parsed === null) sourceIsInvalid = true;
       else { sourceValue = parsed; sourceIsInvalid = parsed < 0; }
     }
@@ -1276,7 +1300,7 @@ export class MainWindow {
     let sourceValue = 0;
     let sourceIsInvalid = false;
     if (fieldValue) {
-      const parsed = parseNumberText(fieldValue);
+      const parsed = fieldNumber(name, fieldValue);
       if (parsed === null) sourceIsInvalid = true;
       else { sourceValue = parsed; sourceIsInvalid = parsed < 0; }
     }
@@ -1354,7 +1378,7 @@ export class MainWindow {
         }
         value = parsed.value;
       } else {
-        value = parseNumberText(typed);
+        value = parseLengthText(typed);
         if (value === null) {
           // Prüfrunde 2 (TB2-20): Zahl mit einer Einheit, die keine Länge ist („3 kg“) – den Grund nennen
           const foreign = foreignUnit(typed, LENGTH_UNITS);
@@ -1567,6 +1591,18 @@ export class MainWindow {
   }
 
   // Sprache gewechselt (ApplyLanguage)
+  // RE-5: Längen, in der Sprache from getippt, für die Sprache to umschreiben (true, wenn sich ein Feld geändert hat)
+  keepLengthsFrom(from, to) {
+    let changed = false;
+    for (const name of FIELD_NAMES) {
+      if (this.isAutoFilledInputField(name)) continue;
+      const before = this.fieldText(name);
+      const after = neutralLengthFields({ [name]: before }, from, to)[name];
+      if (after !== before) { this.setFieldText(name, after); changed = true; }
+    }
+    return changed;
+  }
+
   applyLanguage() {
     if (this.currentSolution || this.lastOutputFromCalculation) {
       this.recalculateKeepingSolution();
@@ -1661,6 +1697,7 @@ export class MainWindow {
     if (this.checkRightTriangle) delete fields.InputAngleGamma;
     return {
       title,
+      lang: currentLanguage(),
       fields,
       units: { ...this.units },
       right: this.checkRightTriangle,
@@ -1718,9 +1755,14 @@ export function startupSequence({ loadStored, recordHistory, loadLinkedHash }) {
 }
 
 // Nimmt nur bekannte Felder mit passenden Typen an (Datei, Link, Speicher)
-export function sanitizeModel(raw) {
+// RE-5: lang ist die Sprache, in der die Längen getippt wurden. Alte Links, Dateien und Speicherstände haben keine:
+// Dort las TrigoBro das Komma immer als Dezimalzeichen, also wie Deutsch. Weicht sie von der Seite ab (language),
+// werden die Längen umgeschrieben (neutralLengthFields), und das Modell gilt danach in der Sprache der Seite.
+export function sanitizeModel(raw, language = currentLanguage()) {
   const source = raw && typeof raw === 'object' ? raw : {};
-  const fields = {};
+  const typedIn = source.lang === 'en' ? 'en' : 'de';
+  const lang = language === 'en' ? 'en' : 'de';
+  let fields = {};
   const rawFields = source.fields && typeof source.fields === 'object' ? source.fields : {};
   for (const name of FIELD_NAMES) {
     const value = rawFields[name];
@@ -1733,8 +1775,10 @@ export function sanitizeModel(raw) {
   const right = source.right === true;
   if (right) units.gamma = 'Grad';
   const decimals = Number.isInteger(source.decimals) && source.decimals >= 0 && source.decimals <= 8 ? source.decimals : 3;
+  fields = neutralLengthFields(fields, typedIn, lang);
   return {
     title: typeof source.title === 'string' ? source.title.slice(0, 200) : '',
+    lang,
     fields,
     units,
     right,
@@ -2850,7 +2894,9 @@ function init() {
   }
 
   const triangleKey = (model) => {
-    const m = sanitizeModel(model);
+    // Prüfrunde 3: Schlüssel unabhängig von der Sprache (Längen so gelesen wie auf Deutsch), sonst stand dasselbe Dreieck
+    // nach einem Sprachwechsel doppelt unter „Zuletzt“
+    const m = sanitizeModel(model, 'de');
     return JSON.stringify({ fields: m.fields, units: m.units, right: m.right });
   };
 
@@ -3486,7 +3532,12 @@ function init() {
   applyLocalization();
   // Englisch: das Kopfskript in index.html hat die Seite verborgen, bis die Texte stehen
   document.documentElement.classList.remove('i18n-wait');
+  // RE-5: getippte Längen beim Sprachwechsel so umschreiben, dass die neue Sprache denselben Wert liest
+  let fieldLanguage = currentLanguage();
   onLanguageChange(() => {
+    const typedIn = fieldLanguage;
+    fieldLanguage = currentLanguage();
+    if (win.keepLengthsFrom(typedIn, fieldLanguage) && undoHistory.current !== null) undoHistory.current = modelKey();
     applyLocalization();
     win.applyLanguage();
     refreshConverter();

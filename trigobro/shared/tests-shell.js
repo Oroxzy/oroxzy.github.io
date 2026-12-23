@@ -1,11 +1,11 @@
 // Tests der gemeinsamen Bedienung, gleich in allen Apps und ohne Browser prüfbar: Sprache aus Adresse, Speicher und
 // alten Schlüsseln (shared/i18n.js), Farbschema unter einem Schlüssel für alle Apps (shared/ui-prefs.js), Höhe der
-// klebenden Kopfzeile (shared/header.js), Schrift-Zoom und Höhe der Eingabespalte (shared/ui-prefs.js), neue
-// Version melden (shared/sw-update.js), Verlauf für ↶/↷ über den Sprachwechsel (shared/i18n.js stashHistory,
-// takeHistory).
+// klebenden Kopfzeile (shared/header.js), im Browser auch das Menü „☰“ (Tippen daneben, Esc), Schrift-Zoom und
+// Höhe der Eingabespalte (shared/ui-prefs.js), neue Version melden (shared/sw-update.js), Verlauf für ↶/↷ über den
+// Sprachwechsel (shared/i18n.js stashHistory, takeHistory).
 import { pickLang, langReloadUrl, LANG_KEY, LEGACY_LANG_KEYS, stashHistory, takeHistory, useLang } from './i18n.js';
-import { pickTheme, THEME_KEY, LEGACY_THEME_KEYS, setZoomStyle, inputsDrop } from './ui-prefs.js';
-import { headerLayout, STUCK_MARGIN } from './header.js';
+import { pickTheme, THEME_KEY, LEGACY_THEME_KEYS, setZoomStyle, inputsDrop, initZoom, readZoom, applyZoom } from './ui-prefs.js';
+import { headerLayout, STUCK_MARGIN, initMenu, initSubtitleTip } from './header.js';
 import { versionFrom, isNewVersion, SW_HOSTS } from './sw-update.js';
 
 // Speicher als Tabelle: get(key) wie localStorage.getItem
@@ -155,6 +155,86 @@ export function headerChecks() {
   return checks;
 }
 
+// Menü „☰“ (nur im Browser, tests.html): Tippen daneben schliesst es, ohne dort etwas auszulösen (G-1); Esc schliesst
+// es auch mit dem Fokus ausserhalb (G-9)
+export function headerMenuChecks() {
+  if (typeof document === 'undefined' || typeof PointerEvent === 'undefined') return [];
+  const checks = [];
+  const ok = (text, cond) => checks.push({ ok: Boolean(cond), text });
+  const host = document.createElement('div');
+  host.innerHTML = '<header><nav class="actions"><button type="button" class="hdr-menu-button" aria-expanded="false">☰ Menü</button>'
+    + '<button type="button" class="hdr-menu-item">Neu</button></nav></header><button type="button" class="beside">daneben</button>';
+  document.body.append(host);
+  try {
+    const bar = host.querySelector('header');
+    const button = bar.querySelector('.hdr-menu-button');
+    const item = bar.querySelector('.hdr-menu-item');
+    const beside = host.querySelector('.beside');
+    initMenu(bar);
+    let hits = 0;
+    beside.addEventListener('click', () => { hits += 1; });
+    const open = () => bar.querySelector('.actions').classList.contains('hdr-menu-open');
+    const pointer = (el, type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true }));
+    // gibt zurück, ob der Fokus (mousedown) verhindert wurde
+    const tap = (el) => {
+      pointer(el, 'pointerdown');
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(down);
+      pointer(el, 'pointerup');
+      el.click();
+      return down.defaultPrevented;
+    };
+    button.click();
+    ok('☰ öffnet das Menü', open() && button.getAttribute('aria-expanded') === 'true');
+    const noFocus = tap(beside);
+    ok('Tippen daneben schliesst es …', !open() && button.getAttribute('aria-expanded') === 'false');
+    ok('… und löst dort nichts aus, weder Klick noch Fokus (der Kopf ist niedriger, unter dem Finger läge ein anderer Knopf)', hits === 0 && noFocus);
+    const noFocus2 = tap(beside);
+    ok('Der nächste Tipp wirkt wieder', hits === 1 && !noFocus2);
+    button.click();
+    pointer(beside, 'pointerdown');
+    pointer(beside, 'pointercancel');
+    beside.click();
+    ok('Tipp abgebrochen (Blättern): der nächste Klick, auch per Tastatur, wirkt', !open() && hits === 2);
+    button.click();
+    tap(item);
+    ok('Ein Eintrag im Menü wirkt und schliesst es', !open());
+    button.click();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ok('Esc schliesst es auch, wenn der Fokus nicht im Menü liegt', !open());
+    button.click();
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ok('Esc im Menü: zu, Fokus zurück auf ☰', !open() && document.activeElement === button);
+    // Kopf inzwischen breit (☰ ausgeblendet, Knöpfe in der Zeile): der Tipp daneben wirkt, statt still verschluckt
+    button.click();
+    button.style.display = 'none';
+    const before = hits;
+    const noFocus3 = tap(beside);
+    button.style.display = '';
+    ok('☰ ausgeblendet (Kopf breit geworden): Tipp daneben schliesst und wirkt', !open() && hits === before + 1 && !noFocus3);
+  } finally {
+    host.remove();
+  }
+  // Unterzeile mit „…“ gekürzt: Tooltip mit dem ganzen Text, sonst keiner (G-4)
+  const head = document.createElement('div');
+  head.innerHTML = '<header><div class="brand"><p style="width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Träger auf zwei Lagern · Lagerkräfte mit Lösungsweg</p></div></header>';
+  document.body.append(head);
+  try {
+    const sub = head.querySelector('p');
+    initSubtitleTip(head.querySelector('header'));
+    sub.dispatchEvent(new PointerEvent('pointerenter'));
+    const cut = sub.title;
+    sub.style.width = 'auto';
+    sub.style.display = 'inline-block';
+    sub.dispatchEvent(new PointerEvent('pointerenter'));
+    ok('Gekürzte Unterzeile: ganzer Text als Tooltip, ungekürzt keiner', cut === 'Träger auf zwei Lagern · Lagerkräfte mit Lösungsweg' && !sub.hasAttribute('title'));
+  } finally {
+    head.remove();
+  }
+  return checks;
+}
+
 // Schrift-Zoom und Fensterhöhe: CSS zoom rechnet vh mit, darum --ui-zoom für app.css; die klebende Eingabespalte ist
 // um --inputs-drop kürzer, solange sie tiefer steht als beim Kleben (oben auf der Seite), damit sie bei jedem Zoom und
 // jeder Stelle der Seite genau bis 12 px über den Fensterrand reicht
@@ -182,6 +262,28 @@ export function zoomHeightChecks() {
   return checks;
 }
 
+// Schrift-Zoom (nur im Browser): Das Einrichten ruft den Zuhörer der App nicht, erst eine Änderung (L-14); danach
+// steht der Zoom wieder wie vorher
+export function zoomListenerChecks() {
+  if (typeof document === 'undefined') return [];
+  const checks = [];
+  const before = readZoom();
+  const box = document.createElement('span');
+  document.body.append(box);
+  const calls = [];
+  try {
+    initZoom(box, (z) => calls.push(z));
+    checks.push({ ok: calls.length === 0, text: `Einrichten ruft den Zuhörer nicht (sonst baut die App beim Start doppelt auf): ${calls.length} Aufrufe` });
+    box.querySelector('[data-zoom="0"]').click();
+    box.querySelector('[data-zoom="1"]').click();
+    checks.push({ ok: calls.length === 2 && calls[0] === 1 && calls[1] > 1, text: `100 %, dann A+: zwei Aufrufe (${calls.join(', ')})` });
+  } finally {
+    applyZoom(before);
+    box.remove();
+  }
+  return checks;
+}
+
 // Neue Version: die Seite kennt ihre Version aus ?v= ihrer Adresse, sw.js meldet seine
 export function versionChecks() {
   const checks = [];
@@ -190,6 +292,7 @@ export function versionChecks() {
   same('Version als zweiter Parameter', versionFrom('/shared/sw-update.js?x=1&v=abc'), 'abc');
   same('Lokal ohne ?v=: keine', versionFrom('http://localhost:8851/shared/sw-update.js'), '');
   same('Andere Version: melden', isNewVersion('202612051658', '202612061200'), true);
+  same('Seite neuer als der Worker (gleich nach dem Update): still', isNewVersion('202612061200', '202612051658'), false);
   same('Gleiche Version: still', isNewVersion('202612051658', '202612051658'), false);
   same('Seite ohne Version (lokal): still', isNewVersion('', '202612061200'), false);
   same('Keine Antwort: still', isNewVersion('202612051658', undefined), false);
@@ -203,6 +306,8 @@ export function shellGroups() {
     { title: 'Sprachwechsel: Verlauf für ↶/↷ bleibt', source: 'shared/i18n.js (stashHistory, takeHistory)', checks: historyCarryChecks() },
     { title: 'Farbschema: ein Schlüssel für alle Apps', source: 'shared/ui-prefs.js (pickTheme)', checks: themePickChecks() },
     { title: 'Kopfzeile: was beim Blättern klebt', source: 'shared/header.js (headerLayout)', checks: headerChecks() },
+    ...(typeof document === 'undefined' ? [] : [{ title: 'Kopfmenü ☰: Tippen daneben, Esc; gekürzte Unterzeile', source: 'shared/header.js (initMenu, initSubtitleTip)', checks: headerMenuChecks() }]),
+    ...(typeof document === 'undefined' ? [] : [{ title: 'Schrift-Zoom: Zuhörer erst bei einer Änderung', source: 'shared/ui-prefs.js (initZoom)', checks: zoomListenerChecks() }]),
     { title: 'Schrift-Zoom: Eingabespalte reicht bis an den Fensterrand', source: 'shared/ui-prefs.js (setZoomStyle, inputsDrop), shared/app.css', checks: zoomHeightChecks() },
     { title: 'Offline-Speicher: neue Version melden', source: 'shared/sw-update.js, sw.js', checks: versionChecks() },
   ];

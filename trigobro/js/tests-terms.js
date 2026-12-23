@@ -101,7 +101,7 @@ function solutionChecks() {
   }
   checks.push({
     ok: sentences.de[0] === 'Dieser Schritt berechnet den Winkel α aus den drei Seiten mit dem Kosinussatz, umgestellt nach dem Winkel.'
-      && sentences.en[0] === 'This step calculates angle α from the three sides with the law of cosines, solved for the angle.'
+      && sentences.en[0] === 'This step calculates angle α from the three sides with the cosine rule, solved for the angle.'
       && sentences.de[7].startsWith('Dieser Schritt berechnet die Höhe h<sub>b</sub> aus der Fläche F')
       && sentences.en[7].startsWith('This step calculates the height h<sub>b</sub> from the area F'),
     text: `Erklärsatz 3/4/5: „${sentences.de[0]}“ / „${sentences.en[0]}“; Höhe zu b: „${sentences.de[7]}“`,

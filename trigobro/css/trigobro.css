@@ -33,9 +33,13 @@
 table.tb-grid { table-layout: fixed; }
 table.tb-grid td { padding: 3px 4px 3px 0; }
 table.tb-grid td:last-child { padding-right: 0; }
+/* Prüfrunde 3 (O10): shared/app.css gibt Auswahllisten in table.grid min-width: max-content (seit dem Stand von StatiCulator
+   4d1464f). Drei Winkel-Einheiten nebeneinander („Bogenminute“) sprengten damit die Karte, γ war abgeschnitten. Hier wie
+   vorher: die Auswahl so breit wie ihre Spalte. */
+table.grid.tb-grid select { min-width: 0; }
 .tb-cell { gap: 5px; }
 label.cell .tb-sym { min-width: 18px; color: var(--text); font-size: var(--fs-m); font-style: italic; font-family: "Cambria Math", "Times New Roman", serif; text-align: right; }
-label.cell .tb-sym sub { font-size: 0.72em; }
+label.cell .tb-sym sub { font-size: max(0.72em, 11px); } /* Prüfrunde 3: nie unter 11 px (vorher 10.1 px bis 1024 px Breite) */
 label.cell input.tb-in { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 /* passt der Wert nicht ins Feld, kleinere Schrift in zwei Stufen (app.js fitField); erst danach „…“ (Prüfrunde 05.12., TB-13) */
 label.cell input.tb-in.tb-fit-1 { font-size: 88%; }
@@ -78,6 +82,7 @@ select.tb-unit:disabled { opacity: 0.6; }
 
 .tb-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12.8px; cursor: pointer; user-select: none; }
 .tb-check input { margin: 0; accent-color: var(--accent); }
+@container app (max-width: 980px) { .tb-check { min-height: var(--ctl-h-touch); } #rightLabel { margin-block: -10.5px; } } /* Prüfrunde 3: Tippfläche 44 px (vorher 20 px hoch); im Kopf der Karte „Winkel“ ohne höheren Kopf */
 
 /* Prüfrunde 2 (X-13): Statuszeile über dem Ergebnis – nur ein Hinweis, solange Angaben fehlen (kein Rot); Fehler
    stehen als ganze Sätze im roten Kasten (.sol-error aus app.css) und noch einmal in der Karte beim Feld */
@@ -150,7 +155,7 @@ select.tb-unit:disabled { opacity: 0.6; }
 .tb-other button { margin-left: 6px; }
 
 /* Quellen-Marken: gegeben / berechnet / abgeleitet / normalisiert / erkannt */
-.tb-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 1.6; }
+.tb-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1.6; }
 .tb-badge.source-given { border-color: #0f766e33; background: #eefaf7; color: #0f766e; }
 .tb-badge.source-calculated { border-color: #2563eb33; background: #eff6ff; color: #1d4ed8; }
 .tb-badge.source-derived { border-color: #64748b33; background: #f8fafc; color: #475467; }
@@ -185,6 +190,7 @@ html[data-sol-mode="exam"] .tb-pre, html[data-sol-mode="exam"] .tb-section.tb-ra
 html[data-sol-mode="exam"] .tb-round-note { display: none; }
 /* „Warum?“-Boxen (Stufe „Erklärt“, js/explain.js): Indizes wie h_a ohne grösseren Zeilenabstand */
 .why p :is(sub, sup) { line-height: 0; }
+.results :is(sub, sup):not(.katex *) { font-size: max(0.8333em, 11px); } /* Prüfrunde 3: Tiefzeichen in Erklärungen nie unter 11 px (vorher 10.8 px) */
 /* Prüfrunde 2 (TB2-8): ruhiger – fast jeder Schritt hat eine Box; ohne gelbe Fläche, nur der Strich, Text gedämpft */
 #solution .why { border: 0; border-left: 3px solid #f59e0b; border-radius: 0; background: transparent; }
 #solution .why summary, #solution .why p { color: var(--muted); }
@@ -350,6 +356,9 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   .sol-step:has(.sol-in-key.tb-res-dup) > .sol-key { display: none !important; }
   .sol-body .tb-res-dup { display: none !important; }
   .tb-derived .sol-step { min-width: 0; }
+  /* Prüfrunde 3 (O27, O28): ein kurzer Schritt der zwei Spalten bricht nicht über die Seite, beide beginnen oben */
+  .tb-derived { align-items: start; }
+  .tb-derived > .sol-step { break-inside: avoid; }
   .tb-derived { border-bottom: 1px solid var(--line); }
   .tb-derived .sol-step:last-of-type { border-bottom: none; }
   /* Prüfrunde 2 (TB2-15): Teilüberschrift nie allein unten auf der Seite, „Dreiecksart“ (drei Zeilen) als Ganzes; die

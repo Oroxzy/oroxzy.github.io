@@ -150,7 +150,7 @@ export const TRIGO_TERMS = [
     re: /\\arcsin/,
     sym: 'arcsin',
     text: {
-      de: 'Umkehrung des Sinus: gibt zum Sinuswert den Winkel (Taste sin⁻¹). Er liefert nur den spitzen Winkel; 180° minus diesen Winkel hat denselben Sinus.',
+      de: 'Umkehrung des Sinus: gibt zum Sinuswert den Winkel (Taste sin⁻¹). Sie liefert nur den spitzen Winkel; 180° minus diesen Winkel hat denselben Sinus.',
       en: 'Inverse of the sine: gives the angle for a sine value (key sin⁻¹). It only returns the acute angle; 180° minus that angle has the same sine.',
     },
   },

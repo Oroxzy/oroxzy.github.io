@@ -1242,8 +1242,14 @@ const WEB_SUGGESTION_PATTERN = `(?:${[...WEB_SUGGESTIONS.keys()].map(escapeRegEx
 // ganze Texte, exakt (mit Gross-/Kleinschreibung): Ratschläge, die es nur im Web gibt (js/solution.js failureAdvice).
 // „Inkreisradius/Umkreisradius aus Durchmesser“ übersetzt inzwischen L10n.xojo_code selbst.
 const WEB_CASES = new Map([
-  ['Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.',
-    'Data is missing: a triangle needs three independent values, at least one of them a length.'],
+  // Prüfrunde 3 (T2, T10, T13): Fehlerseite bei ungültiger Eingabe, „Rechenkern“ statt „Solver“
+  ['Der Rechenkern konnte die Angaben nicht zu einem vollständigen Dreieck auflösen.', 'The calculation could not turn the inputs into a complete triangle.'],
+  ['Eingabe prüfen', 'Check the input'],
+  // Prüfrunde 3 (T9): deutsche Fallkürzel im deutschen Text (T11: „Es fehlen Angaben.“ weiter unten ohne zweiten Doppelpunkt)
+  ['SWS/SSW kann eindeutig oder mehrdeutig sein.', 'SAS/SSA can be unique or ambiguous.'],
+  ['Gerechnet wird erst, wenn das rot markierte Feld einen gültigen Wert hat.', 'The calculation runs once the field marked in red has a valid value.'],
+  ['Es fehlen Angaben. Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.',
+    'Data is missing. A triangle needs three independent values, at least one of them a length.'],
   ['Nur, wenn dadurch ein gültiger dritter Winkel bleibt.', 'Only if this leaves a valid third angle.'],
   // Prüfrunde 2, TB2-4: Kachel „Seiten/Winkel“ bei einem Widerspruch
   ['Überbestimmt', 'Overdetermined'],

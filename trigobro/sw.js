@@ -1,6 +1,7 @@
 // Offline-Speicher (Service Worker) für TrigoBro Web: Beim ersten Besuch werden alle Dateien der App
 // gespeichert, danach funktioniert sie auch ohne Internet.
-// Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
+// Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher (auch wenn das Netz
+// nach 2.5 s noch nicht geantwortet hat oder der Server einen Fehler 5xx meldet);
 // alle anderen Dateien tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen.
 //
@@ -10,40 +11,40 @@
 // App nur unter ihrer eigenen Adresse; andere Seiten (Selbsttest, unbekannte Pfade) bekommen eine kurze Offline-Seite.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612122054';
+const VERSION = '202612231157';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612122054",
-  "./css/figure.css?v=202612122054",
-  "./css/trigobro.css?v=202612122054",
-  "./js/angle.js?v=202612122054",
-  "./js/app.js?v=202612122054",
-  "./js/converter.js?v=202612122054",
-  "./js/examples.js?v=202612122054",
-  "./js/explain.js?v=202612122054",
-  "./js/figure.js?v=202612122054",
-  "./js/i18n.js?v=202612122054",
-  "./js/self-check.js?v=202612122054",
-  "./js/shared-lang.js?v=202612122054",
-  "./js/solution.js?v=202612122054",
-  "./js/terms.js?v=202612122054",
-  "./js/trig-core.js?v=202612122054",
-  "./js/trig-math.js?v=202612122054",
-  "./shared/design-terms.js?v=202612122054",
-  "./shared/dimension.js?v=202612122054",
-  "./shared/export-image.js?v=202612122054",
-  "./shared/flash.js?v=202612122054",
-  "./shared/format.js?v=202612122054",
-  "./shared/header.js?v=202612122054",
-  "./shared/i18n-en.js?v=202612122054",
-  "./shared/i18n.js?v=202612122054",
-  "./shared/self-check.js?v=202612122054",
-  "./shared/sources.js?v=202612122054",
-  "./shared/step-list.js?v=202612122054",
-  "./shared/steps.js?v=202612122054",
-  "./shared/sw-update.js?v=202612122054",
-  "./shared/term-tips.js?v=202612122054",
-  "./shared/ui-prefs.js?v=202612122054",
+  "./shared/app.css?v=202612231157",
+  "./css/figure.css?v=202612231157",
+  "./css/trigobro.css?v=202612231157",
+  "./js/angle.js?v=202612231157",
+  "./js/app.js?v=202612231157",
+  "./js/converter.js?v=202612231157",
+  "./js/examples.js?v=202612231157",
+  "./js/explain.js?v=202612231157",
+  "./js/figure.js?v=202612231157",
+  "./js/i18n.js?v=202612231157",
+  "./js/self-check.js?v=202612231157",
+  "./js/shared-lang.js?v=202612231157",
+  "./js/solution.js?v=202612231157",
+  "./js/terms.js?v=202612231157",
+  "./js/trig-core.js?v=202612231157",
+  "./js/trig-math.js?v=202612231157",
+  "./shared/design-terms.js?v=202612231157",
+  "./shared/dimension.js?v=202612231157",
+  "./shared/export-image.js?v=202612231157",
+  "./shared/flash.js?v=202612231157",
+  "./shared/format.js?v=202612231157",
+  "./shared/header.js?v=202612231157",
+  "./shared/i18n-en.js?v=202612231157",
+  "./shared/i18n.js?v=202612231157",
+  "./shared/self-check.js?v=202612231157",
+  "./shared/sources.js?v=202612231157",
+  "./shared/step-list.js?v=202612231157",
+  "./shared/steps.js?v=202612231157",
+  "./shared/sw-update.js?v=202612231157",
+  "./shared/term-tips.js?v=202612231157",
+  "./shared/ui-prefs.js?v=202612231157",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -79,6 +80,9 @@ const PREFIX = 'trigobro-';
 const CACHE = `${PREFIX}${VERSION}`;
 // Adresse der App (Ordner des Service Workers), z. B. /trigobro/
 const SCOPE = new URL(self.registration.scope).pathname;
+// so lange wartet die Seite auf das Netz, danach kommt sie aus dem Speicher (LE-9, Prüfrunde 3). 2.5 s wie Grundbauer,
+// StatiCulator und Schaler, damit sie samt Start nach höchstens 3 s da ist.
+const NAV_TIMEOUT = 2500;
 
 // Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
 const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
@@ -138,16 +142,36 @@ self.addEventListener('fetch', (event) => {
     // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
     // (vorher kam offline unter …/tests.html die App statt des Selbsttests)
     const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
-    event.respondWith(fetch(request)
-      .then((response) => {
-        if (isApp && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
-        }
-        return response;
-      })
-      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
-        .then((hit) => hit || offlinePage(url))));
+    // Prüfrunde 3 (wie Schaler fcf03be, Grundbauer c51692f, StatiCulator 5814179): Gespeichert wird nur eine Seite dieser
+    // Version (ihre Adressen tragen ?v=VERSION). Eine Seite einer neueren Version gehört in deren eigenen Speicher; im
+    // Speicher dieser Version fehlten ihr die Module, und die App startete danach offline leer.
+    const network = fetch(request).then((response) => {
+      if (isApp && response.ok) {
+        const copy = response.clone();
+        return response.clone().text()
+          .then((html) => (html.includes(`?v=${VERSION}`) ? caches.open(CACHE).then((cache) => cache.put('./', copy)) : null))
+          .then(() => response, () => response);
+      }
+      return response;
+    });
+    const stored = () => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null));
+    // Hängt das Netz (Funkloch, Captive Portal: Verbindung ohne Antwort), kommt die App nach NAV_TIMEOUT ms aus dem
+    // Speicher statt erst nach dem Abbruch der Anfrage (LE-9). Eine spätere Antwort aus dem Netz wird trotzdem
+    // gespeichert (waitUntil), wenn sie zu dieser Version gehört.
+    event.respondWith(new Promise((resolve) => {
+      let done = false;
+      const finish = (response) => {
+        if (done || !response) return;
+        done = true;
+        resolve(response);
+      };
+      // Serverfehler (5xx, z. B. GitHub Pages kurz nicht erreichbar): lieber die gespeicherte App als eine Fehlerseite
+      // (LA-4); ohne gespeicherte App die Antwort des Servers
+      const answer = network.then((response) => (isApp && response.status >= 500 ? stored().then((hit) => hit || response, () => response) : response));
+      answer.then(finish, () => stored().then((hit) => finish(hit || offlinePage(url)), () => finish(offlinePage(url))));
+      if (isApp) setTimeout(() => { if (!done) stored().then(finish, () => {}); }, NAV_TIMEOUT);
+    }));
+    event.waitUntil(network.catch(() => null));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)

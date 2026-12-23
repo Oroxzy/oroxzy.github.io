@@ -1,11 +1,16 @@
 // Zahlen lesen und formatieren.
-import { t, tr } from './i18n.js';
+import { t, tr, isEnglish } from './i18n.js';
 
-// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' und Leerzeichen als Tausendertrenner,
+// Liest eine Benutzereingabe: Komma oder Punkt als Dezimaltrennzeichen, ' und Leerzeichen als Tausendertrenner
+// (nur zwischen Dreiergruppen: „1 500“ ja, „1 5“ ist keine Zahl),
 // Minus auch als „−“, „–“ oder „—“ (Word macht aus „-“ einen Halbgeviertstrich). Stehen Punkt und Komma beide
-// in der Zahl, trennt das letzte die Dezimalen („1.000,5“ und „1,000.5“ → 1000.5). Ein Name davor („a = 3“,
-// „F1 = 10“) fällt weg. Eine angehängte Einheit („12.5 kN“, „2,4m“) gilt, wenn sie zur Einheit des Felds passt
-// (expected, z. B. 'kN' oder ['kN', 'kN/m']); Längen werden umgerechnet („240 cm“ in einem m-Feld → 2.4).
+// in der Zahl, trennt das letzte die Dezimalen („1.000,5“ und „1,000.5“ → 1000.5). Auf Englisch trennt ein Komma
+// Tausender, wenn genau drei Ziffern folgen und 1 bis 3 Ziffern ohne führende Null davor stehen („1,500“ → 1500,
+// „1,500,000“ → 1500000; „1,5“, „1,50“ und „0,500“ bleiben Dezimalzahlen); auf Deutsch ist „1,500“ immer 1.5 (RE-5).
+// Wer getippten Text aufhebt und später wieder liest, hält beim Sprachwechsel den Wert mit neutralNumber() fest; die
+// Modelle der Apps speichern Zahlen. Ein Name davor („a = 3“, „F1 = 10“) fällt weg. Eine angehängte Einheit
+// („12.5 kN“, „2,4m“) gilt, wenn sie zur Einheit des Felds passt (expected, z. B. 'kN' oder ['kN', 'kN/m']); Längen
+// werden umgerechnet („240 cm“ in einem m-Feld → 2.4).
 // Ohne expected oder mit fremder Einheit ist der Wert ungültig – den Grund sagt numberIssue().
 // Leere Eingabe → null, ungültige Eingabe → NaN. (Prüfrunde 2: SC2-13, BS2-15, FW2-7, TB2-20)
 export function parseNumber(text, expected) {
@@ -19,34 +24,57 @@ const unitKey = (u) => {
 };
 const LENGTH = { mm: 0.001, cm: 0.01, m: 1, km: 1000 };
 
+// Name vor der Zahl („a = “, „F1=“) und Zahl mit Einheit dahinter („12.5 kN“, „2,4m“, „10 kN/m“)
+const NAME = /^[A-Za-zΑ-Ωα-ω][\w,{}]*\s*=\s*/;
+const WITH_UNIT = /^(.*?[\d.])\s*([A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*)$/;
+// Zahl, in der das Englische die Kommas als Tausendertrennung liest (RE-5)
+const THOUSANDS = /^[-+]?[1-9]\d{0,2}(,\d{3})+(e[-+]?\d+)?$/i;
+// ohne ' und Leerzeichen, jedes Minus als „-“
+const compact = (text) => String(text).replace(/[’'\s]/g, '').replace(/[−–—]/g, '-');
+// Leerzeichen und ' trennen nur Tausender: vor dem ersten 1 bis 3 Ziffern ohne führende Null, danach Dreiergruppen bis
+// zu den Dezimalen („1 500“, „12’345.5“, „1 500,25“). „1 5“, „12 34“ oder „0.5 5“ sind keine Zahl (vorher still 15,
+// 1234, 0.55; Prüfrunde 19.12.). Ein Leerzeichen nach dem Vorzeichen („- 5“) stört nicht.
+const GROUP_SEP = /[’'\s]/;
+function groupsOk(text) {
+  // mehrere Leerzeichen zwischen zwei Gruppen wie eines („1  500“, Gegenprüfung 22.12.)
+  const s = String(text).trim().replace(/^[-+−–—]\s*/, '').replace(/\s+/g, ' ');
+  if (!GROUP_SEP.test(s)) return true;
+  const m = s.match(/^(\d+(?:[’'\s]\d+)*)(.*)$/);
+  if (!m || GROUP_SEP.test(m[2])) return false;
+  const [first, ...rest] = m[1].split(GROUP_SEP);
+  return /^[1-9]\d{0,2}$/.test(first) && rest.every((g) => g.length === 3);
+}
+
 // Zahl ohne Einheit lesen (Trenner, Minuszeichen, Punkt und Komma wie oben); ungültig → NaN
 function toNumber(text) {
-  let n = String(text).replace(/[’'\s]/g, '').replace(/[−–—]/g, '-');
+  if (!groupsOk(text)) return NaN;
+  let n = compact(text);
   if (n.includes(',') && n.includes('.')) {
     n = n.lastIndexOf(',') > n.lastIndexOf('.') ? n.replace(/\./g, '').replace(',', '.') : n.replace(/,/g, '');
   } else {
-    n = n.replace(',', '.');
+    n = isEnglish() && THOUSANDS.test(n) ? n.replace(/,/g, '') : n.replace(',', '.');
   }
   if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(n)) return NaN;
-  const value = Number(n);
-  return Number.isFinite(value) ? value : NaN;
+  // ±Infinity: richtig geschrieben, aber zu gross für eine Zahl („1e400“); readNumber meldet das als 'big'
+  return Number(n);
 }
 
 // Wie parseNumber, mit Grund: { value, issue, unit, converted }. issue: '' (gültig oder leer), 'number' (keine
-// Zahl) oder 'unit' (Einheit passt nicht zum Feld). converted: Länge umgerechnet (die App darf das kurz melden).
+// Zahl), 'big' (Zahl zu gross, z. B. „1e400“; Prüfrunde 12.12., R-A8) oder 'unit' (Einheit passt nicht zum Feld). converted: Länge umgerechnet (die App darf das kurz melden).
 export function readNumber(text, expected) {
   const result = (value, issue = '', unit = '', converted = false) => ({ value, issue, unit, converted });
   if (text === null || text === undefined) return result(null);
   if (typeof text === 'number') return Number.isFinite(text) ? result(text) : result(NaN, 'number');
-  const s = String(text).trim().replace(/^[A-Za-zΑ-Ωα-ω][\w,{}]*\s*=\s*/, '');
+  const s = String(text).trim().replace(NAME, '');
   if (s === '') return result(null);
   const direct = toNumber(s);
   if (Number.isFinite(direct)) return result(direct);
-  // Zahl und Einheit: „12.5 kN“, „2,4m“, „10 kN/m“
-  const match = s.match(/^(.*?[\d.])\s*([A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*)$/);
+  if (Math.abs(direct) === Infinity) return result(NaN, 'big');
+  const match = s.match(WITH_UNIT);
   if (!match) return result(NaN, 'number');
   const unit = match[2].replace(/\.$/, '');
   let value = toNumber(match[1]);
+  if (Math.abs(value) === Infinity) return result(NaN, 'big', unit);
   if (!Number.isFinite(value)) return result(NaN, 'number', unit);
   const wanted = (Array.isArray(expected) ? expected : expected ? [expected] : []).map(unitKey);
   const key = unitKey(unit);
@@ -59,11 +87,26 @@ export function readNumber(text, expected) {
   }
   return result(NaN, 'unit', unit);
 }
+
+// Getippten Text so schreiben, dass ihn beide Sprachen gleich lesen, und zwar wie die, in der er getippt wurde
+// (typedIn 'de' oder 'en'): „1,500 kN“ wird auf Deutsch „1.500 kN“, auf Englisch „1500 kN“. Alles andere (auch
+// „1,500,000“ auf Deutsch, keine gültige Zahl) bleibt, wie es ist.
+export function neutralNumber(text, typedIn) {
+  const s = String(text ?? '').trim();
+  const name = (s.match(NAME) || [''])[0];
+  const rest = s.slice(name.length);
+  const number = (rest.match(WITH_UNIT) || ['', rest])[1];
+  if (!THOUSANDS.test(compact(number))) return text;
+  if (typedIn === 'en') return name + rest.replace(/,/g, '');
+  return rest.indexOf(',') === rest.lastIndexOf(',') ? name + rest.replace(',', '.') : text;
+}
+
 // Kurzer Grund zu einer ungültigen Eingabe (übersetzt): „Einheit passt nicht: erwartet kN“, „Zahl ohne Einheit
 // eingeben“ (Feld ohne Einheit) oder „keine gültige Zahl“; gültig oder leer: ''
 export function numberIssue(text, expected) {
   const read = readNumber(text, expected);
   if (!read.issue) return '';
+  if (read.issue === 'big') return t('Zahl zu gross');
   if (read.issue === 'unit') {
     const first = Array.isArray(expected) ? expected[0] : expected;
     return first ? tr`Einheit passt nicht: erwartet ${first}` : t('Zahl ohne Einheit eingeben');

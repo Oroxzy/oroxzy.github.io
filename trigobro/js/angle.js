@@ -444,9 +444,24 @@ export function displayName(einheit) {
  * ParseNumberText(text, ByRef value) As Boolean → Zahl oder null.
  * Dezimalkomma oder -punkt, ' / Leerzeichen als Tausendertrenner; &h, &b, &o werden abgelehnt.
  */
+// Nur Web (Prüfrunde 3, R8): Leerzeichen und Apostroph trennen nur Tausender wie in shared/format.js: „1 500“, „1'500“
+// ja, „1 5“ oder „12 34“ sind keine Zahl (vorher still 15 bzw. 1234, in Winkel- und Längenfeldern). Nach dem
+// Dezimalzeichen sind Dreiergruppen erlaubt („3,141 59“, „0,000 5“), „0.5 5“ nicht. Andere Formen (Exponent, Einheit,
+// Minutenzeichen wie „45'“) prüft diese Funktion nicht; sie gehen wie bisher an den Zahlenleser.
+export function numberGroupsOk(text) {
+  const s = String(text ?? '').trim().replace(/^[-+−–—]\s*/, '').replace(/\s+/g, ' ');
+  const m = s.match(/^(\d+(?:['\s]\d+)*)(?:([.,])(\d+(?: \d+)*))?$/);
+  if (!m) return true;
+  const [first, ...rest] = m[1].split(/['\s]/);
+  if (rest.length && !(/^[1-9]\d{0,2}$/.test(first) && rest.every((group) => group.length === 3))) return false;
+  const decimals = m[3] ? m[3].split(' ') : [];
+  return decimals.slice(0, -1).every((group) => group.length === 3);
+}
+
 export function parseNumberText(text) {
   let normalized = xTrim(text == null ? '' : text);
   if (normalized === '') return null;
+  if (!numberGroupsOk(normalized)) return null;
 
   normalized = textReplaceAll(normalized, ' ', '');
   normalized = textReplaceAll(normalized, NBSP, '');

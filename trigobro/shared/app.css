@@ -4,11 +4,17 @@
   --text: #1f2933;
   --muted: #526071;
   --line: #dde3ea;
+  /* Rahmen der Textfelder und Auswahllisten: mindestens 3 : 1 zur Karte (WCAG 1.4.11; mit --line nur 1.3 : 1, die
+     Felder waren weiss auf weisser Karte kaum zu sehen – Prüfrunde 12.12., U-B5) */
+  --field-line: #8793a1;
   --soft: #eef2f6;
   --accent: #2563eb;
   --accent-soft: #e8efff;
   --green: #15803d;
   --red: #b91c1c;
+  /* Rollschatten links vom festen ✕ der Eingabetabellen (BN-3); kräftiger als bei Fachwerker (16 px, 30 %), damit die
+     angeschnittene Zahl als „rollt weiter“ gelesen wird (Fable, Entscheid vom 22.12.); dunkel schon 50 % */
+  --roll-shadow: rgb(15 23 42 / 0.3);
   --radius: 12px;
   /* Farbe des zweiten Namensteils und des Logos (je App gleich blau; eine App darf hier eine eigene setzen,
      Bedienelemente, Fokus und Links bleiben --accent) */
@@ -146,6 +152,8 @@ button, input, select { font: inherit; color: inherit; }
   .topbar { row-gap: 6px; }
   .topbar .actions { flex: 1 1 100%; row-gap: 4px; }
   .topbar .actions :is(button, select) { min-height: var(--ctl-h-touch); }
+  /* schmale Zeichenknöpfe (↶ ↷, A− A+, DE EN) auch 44 px breit (G-6, UI-2) */
+  .topbar .actions :is(.history-buttons, .zoom-buttons, .lang-switch) button { min-width: var(--ctl-h-touch); }
   .topbar .example-picker { flex: 1 1 calc(50% - 6px); }
 }
 /* Handy: eine Bedienzeile „☰ Menü“, Beispiel, ↶ ↷ (Prüfrunde 2: Kopf bei 375 px höchstens 168 px). Hinter „☰ Menü“:
@@ -170,6 +178,14 @@ button, input, select { font: inherit; color: inherit; }
   .topbar .recent-picker > span { flex: 0 0 56px; }
   .actions .pref-group { margin-left: 0; }
 }
+/* Handy mit grosser Schrift (375 px ab 120 %, 320 px): Beispiel auf eine eigene Zeile unter „☰ Menü“ und ↶ ↷, sonst
+   bliebe für den Titel kaum Platz („Tra…“, G-5, UI-6) */
+@container app (max-width: 330px) {
+  /* :not(.recent-picker) gibt das Gewicht der Regel mit order: -1 oben */
+  .topbar .actions > .hdr-menu-button:not(.recent-picker) { order: -3; }
+  .topbar .actions > .history-buttons:not(.recent-picker) { order: -2; margin-left: auto; }
+  .topbar .example-picker:not(.recent-picker) { flex-basis: 100%; }
+}
 
 button {
   border: 1px solid var(--line);
@@ -179,6 +195,8 @@ button {
   cursor: pointer;
 }
 button:hover { border-color: #b8c2cc; background: #f8fafc; }
+/* Platzhalter lesbar (WCAG AA): --muted statt der Browserfarbe #757575 (dunkel 3.9 : 1; Prüfrunde 12.12., U2) */
+::placeholder { color: var(--muted); opacity: 1; }
 /* gedrückt: sichtbar anders als beim Überfahren (BS2-25) */
 button:active:not(:disabled) { background: #eef2f7; border-color: #a9b4c0; }
 /* Ein Fokusring für alles, was man mit Tab erreicht: Knöpfe, Felder, Menüs (summary), Links, Zeilen, Formeln
@@ -194,7 +212,7 @@ button.icon { border: none; background: none; color: var(--muted); padding: 2px 
 button.icon:hover { color: var(--red); background: #fdecec; }
 
 select, input[type="text"] {
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-ctl);
   padding: 5px 7px;
   background: #fff;
@@ -304,16 +322,22 @@ table.grid td.label { width: 34px; color: var(--muted); font-size: 12.5px; }
 table.grid td.label.strong { color: var(--text); font-weight: 700; }
 table.grid td.tools { width: 28px; text-align: right; }
 table.grid td.empty { color: var(--muted); font-style: italic; padding: 6px 2px; }
-table.grid select { width: 100%; }
+/* Auswahl nie schmaler als ihre längste Wahl („Festlager“ war bei 375 px / 150 % Schrift abgeschnitten, bei 320 px
+   unsichtbar; Abnahme BU-3 Nebenfund, gleiche Art wie G-A8) – die Tabelle scrollt am Handy dafür in ihrer Karte */
+table.grid select { width: 100%; min-width: max-content; }
 table.grid td.dir { width: 58px; }
 table.grid td.dir select { text-align: center; font-size: 15px; padding: 3px 2px; }
 table.grid td.type { width: 136px; }
 label.cell { display: flex; align-items: center; gap: 4px; }
 label.cell span, .cell.q-values span { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; min-width: 14px; white-space: nowrap; }
-label.cell input { width: 100%; min-width: 46px; text-align: right; }
+/* Werte nie abgeschnitten (BeamSmith G-A8): Ein Zahlenfeld ist mindestens so breit wie sein Wert (field-sizing und
+   calc-size(), Chromium); ohne diese bleibt die feste Mindestbreite. Wird die Tabelle dadurch zu breit, scrollt sie am
+   Handy in ihrer Karte (Regel unten). */
+label.cell input, .cell.q-values input { field-sizing: content; }
+label.cell input { width: 100%; min-width: 46px; min-width: calc-size(min-content, max(46px, size)); text-align: right; }
 /* Streckenlast: Wert am Anfang → Wert am Ende (leer = gleichmässig) */
 .cell.q-values { display: flex; align-items: center; gap: 3px; }
-.cell.q-values input { width: 100%; min-width: 34px; text-align: right; }
+.cell.q-values input { width: 100%; min-width: 34px; min-width: calc-size(min-content, max(34px, size)); text-align: right; }
 .cell.q-values .q-to { color: var(--muted); font-size: 12px; }
 .cell.q-values input[data-field="value2"]::placeholder { color: var(--muted); }
 #loadTable tr + tr td { border-top: 1px solid var(--soft); }
@@ -362,6 +386,10 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
    höchstens 900 px breit. Ruhig gehalten: schwarze Titel, graue Nummern und Linien. */
 .sol-step { display: grid; grid-template-columns: minmax(0, min(300px, 40%)) minmax(0, 1fr); align-items: center; column-gap: 24px; border-top: 1px solid var(--line); }
 .sol-step:last-of-type { border-bottom: 1px solid var(--line); }
+/* Schritte ausserhalb des Bildschirms legt der Browser erst beim Hinscrollen aus (L-13, wie Fachwerker): StatiCulator
+   trapez2 mit Bemessung, Handy CPU ×4: Beispiel laden 1 190 → 540 ms, Neuaufbau 565 → 270 ms. Nur am Bildschirm (der
+   Druck legt alles aus); 8 px Rand, damit Fokusrahmen und Trefferflächen am Schrittrand nicht abgeschnitten werden */
+@media screen { :is(#solution, #designSteps) section.sol-step { content-visibility: auto; contain-intrinsic-size: auto 90px; overflow-clip-margin: 8px; } }
 .sol-step h3 { position: relative; margin: 0; padding: 11px 0 11px 54px; color: var(--text); font-size: 14.5px; font-weight: 600; line-height: 1.3; }
 .sol-step.sol-acc:not(.sol-flat) h3 { cursor: pointer; user-select: none; }
 .sol-step.sol-acc:not(.sol-flat) h3:hover .sol-chev { color: var(--text); }
@@ -393,6 +421,9 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 .sol-eq, .sol-res { overflow-x: auto; overflow-y: hidden; padding: 3px 0; font-size: 15px; }
 /* mehrere Werte in einer Zeile (shared/steps.js tex): jeder bleibt ganz, umgebrochen wird nur dazwischen */
 .tex-part { display: inline-block; white-space: nowrap; vertical-align: baseline; }
+/* … ausser ein Wert ist allein breiter als die Zeile (am Handy): dann bricht er vor seinem „=“ um, statt aus dem Bild
+   zu laufen (UM-1, wie Fachwerker css/solution.css) */
+.sol-eq .tex-part { white-space: normal; }
 .tex-part:not(:last-child) { margin-right: 1.5em; }
 /* Zusatz zu einem Wert („M_max = 134.62 kNm“ (x = 6.00 m)): kleiner Abstand, bricht nur um, wenn der Platz fehlt */
 .tex-part.tex-joined:not(:last-child) { margin-right: 0.4em; }
@@ -489,6 +520,9 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
      gerückt unten viel leer. Titel und Zwischentitel bleiben bei ihrer Rechnung, jede Formelzeile, Tabelle, Liste
      und Box bleibt ganz. */
   .sol-step { break-inside: auto; }
+  /* … ausser er hat eine eigene Skizze (Grundbauer .sol-sk): Sie stünde sonst allein oben auf der nächsten Seite,
+     getrennt von ihrer Rechnung (G-8). Höher als eine Seite bricht er trotzdem. */
+  .sol-step:has(> .sol-body > figure:not([hidden])) { break-inside: avoid; }
   .sol-step h3, .sol-step .sol-sub { break-after: avoid; }
   .sol-step :is(.sol-eq, .sol-res, .sol-table, .sol-list, .d-sec-wrap) { break-inside: avoid; }
   .topbar .actions, .inputs, .footer, .toast { display: none !important; }
@@ -510,8 +544,13 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
   details > summary::after, details > summary::before { content: none !important; }
   details > summary { list-style: none; }
   details > summary::-webkit-details-marker { display: none; }
-  #diagramCard { break-inside: avoid; }
-  #diagrams svg.diagram + svg.diagram, .deflection-box { break-before: avoid; border-top: none !important; }
+  /* V- und M-Fläche bleiben beieinander (mit dem Titel der Karte); die Biegelinie darf auf die nächste Seite. Früher
+     hielt die ganze Karte zusammen: Mit Biegelinie passte sie nicht mehr unter die Skizze, die erste Seite blieb halb
+     leer. */
+  #diagramCard .card-head { break-after: avoid; }
+  #diagrams { break-inside: avoid; }
+  #diagrams svg.diagram + svg.diagram { break-before: avoid; border-top: none !important; }
+  .deflection-box { border-top: none !important; }
 }
 
 
@@ -536,11 +575,13 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 .figure .hl-corner { fill: #ffffff; stroke: #2563eb; stroke-width: 1.1; }
 
 /* Variante „Farbe“: das Element wechselt in eine Akzentfarbe */
-#figure[data-hl="color"] { --acc: #ea580c; --acc-soft: #fb923c; }
+/* Schrift der Auswahl dunkler als Linien und Pfeile (Abnahme AZ-5): #ea580c erreicht auf Weiss nur 3.6 : 1, #c2410c 5.2 : 1;
+   im dunklen Schema bleibt #ea580c (4.8 : 1 auf der Kartenfarbe) */
+#figure[data-hl="color"] { --acc: #ea580c; --acc-soft: #fb923c; --acc-text: #c2410c; }
 #figure[data-hl="color"] :is(.hl-sel, .hl-sel *):is(line, path, circle, rect):not([stroke="transparent"]):not([fill="transparent"]):not(.grip):not(.vertex) { stroke: var(--acc); }
 #figure[data-hl="color"] :is(.hl-sel, .hl-sel *):is(path, circle):not([fill="none"]):not([fill="#ffffff"]):not(.vertex) { fill: var(--acc); }
 #figure[data-hl="color"] :is(.hl-sel, .hl-sel *):is(rect)[fill^="rgba"] { fill: rgba(234, 88, 12, 0.12); }
-#figure[data-hl="color"] .hl-sel text { fill: var(--acc); }
+#figure[data-hl="color"] .hl-sel text { fill: var(--acc-text); }
 #figure[data-hl="color"] :is(.hl-hover, .hl-hover *):is(line, path, circle, rect):not([stroke="transparent"]):not([fill="transparent"]):not(.grip):not(.vertex) { stroke: var(--acc-soft); }
 #figure[data-hl="color"] :is(.hl-hover, .hl-hover *):is(path, circle):not([fill="none"]):not([fill="#ffffff"]):not(.vertex) { fill: var(--acc-soft); }
 #figure[data-hl="color"] .hl-hover text { fill: var(--acc-soft); }
@@ -559,9 +600,18 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 #figure[data-hl="glow"] :is(.vertex, .lbl):is(.hl-hover, .hl-sel) { filter: none; }
 #figure[data-hl="glow"] .lbl.hl-hover text { stroke: #e4eeff; stroke-width: 9px; }
 #figure[data-hl="glow"] .lbl.hl-sel text { stroke: #cddfff; stroke-width: 9px; }
+/* Schrift auf dem Textmarker (Abnahme AZ-5): in beiden Schemata die dunkle Form ihrer Farbe, mindestens 4.5 : 1 auf #cddfff
+   (vorher hell 3.7 bis 3.9 : 1, dunkel mit den hellen Zeichenfarben 1.1 bis 2.1 : 1); der Index (F₃) mit schmalerem Rand
+   (5 statt 9 px): der Rand des Index wird nach dem F gemalt und deckte dessen Mittelstrich zu (es las sich wie Γ) */
+#figure[data-hl="glow"] .lbl.hl-sel text[fill="#d0312d"] { fill: #b91c1c; }
+#figure[data-hl="glow"] .lbl.hl-sel text[fill="#b8329e"] { fill: #a21caf; }
+#figure[data-hl="glow"] .lbl.hl-sel text[fill="#15803d"] { fill: #166534; }
+#figure[data-hl="glow"] .lbl.hl-sel text[fill="#1f2933"] { fill: #1f2933; }
+#figure[data-hl="glow"] .lbl.hl-sel text tspan[font-size] { stroke-width: 5px; }
 table.grid tr.row-hover td { background: #f3f7ff; }
 table.grid tr.row-sel td { background: #e6efff; }
-table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563eb; }
+/* blaue Schrift auf hellblauem Grund #1d4ed8 (5.8 : 1 statt 4.5 : 1, Entscheid 21.12.); der Balken bleibt #2563eb */
+table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #1d4ed8; }
 .selection-hint { color: #2563eb; font-weight: 600; }
 .figure.dragging, .figure.dragging * { cursor: grabbing !important; }
 .figure-box { touch-action: pan-y; }
@@ -626,11 +676,13 @@ table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563
     --text: #e5e7eb;
     --muted: #94a3b8;
     --line: #2b3442;
+    --field-line: #6b7a8f;
     --soft: #1f2732;
     --accent: #60a5fa;
     --accent-soft: #1e2a44;
     --green: #4ade80;
     --red: #f87171;
+    --roll-shadow: rgb(0 0 0 / 0.5);
     color-scheme: dark;
   }
   html[data-theme="dark"] .topbar { background: rgba(23, 29, 38, 0.94); }
@@ -664,33 +716,35 @@ table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563
   html[data-theme="dark"] .katex [style*="color:#1d4ed8"] { color: #7aa7ff !important; }
   html[data-theme="dark"] .katex [style*="color:#c2410c"] { color: #fb923c !important; }
 
-  /* Skizze und Diagramme: feste Zeichenfarben auf dunkle Gegenstücke abbilden */
-  html[data-theme="dark"] .figure-box [stroke="#1f2933"] { stroke: #e5e7eb; }
-  html[data-theme="dark"] .figure-box [fill="#1f2933"] { fill: #e5e7eb; }
-  html[data-theme="dark"] .figure-box [stroke="#334155"] { stroke: #cbd5e1; }
-  html[data-theme="dark"] .figure-box [stroke="#52606d"] { stroke: #94a3b8; }
-  html[data-theme="dark"] .figure-box [fill="#52606d"] { fill: #94a3b8; }
-  html[data-theme="dark"] .figure-box [stroke="#7b8794"] { stroke: #8b98a9; }
-  html[data-theme="dark"] .figure-box [fill="#7b8794"] { fill: #8b98a9; }
-  html[data-theme="dark"] .figure-box [fill="#ffffff"] { fill: var(--card); }
-  html[data-theme="dark"] .figure-box [stroke="#ffffff"] { stroke: var(--card); }
-  html[data-theme="dark"] .figure-box [stroke="#d0312d"] { stroke: #f87171; }
-  html[data-theme="dark"] .figure-box [fill="#d0312d"] { fill: #f87171; }
-  html[data-theme="dark"] .figure-box [stroke="#b8329e"] { stroke: #e879f9; }
-  html[data-theme="dark"] .figure-box [fill="#b8329e"] { fill: #e879f9; }
-  html[data-theme="dark"] .figure-box [fill="rgba(184, 50, 158, 0.08)"] { fill: rgba(232, 121, 249, 0.12); }
-  html[data-theme="dark"] .figure-box [stroke="#15803d"] { stroke: #4ade80; }
-  html[data-theme="dark"] .figure-box [fill="#15803d"] { fill: #4ade80; }
-  html[data-theme="dark"] .figure-box [stroke="#2563eb"] { stroke: #60a5fa; }
-  html[data-theme="dark"] .figure-box [fill="#2563eb"] { fill: #60a5fa; }
-  html[data-theme="dark"] .figure-box [fill="#1d4ed8"] { fill: #7aa7ff; }
-  html[data-theme="dark"] .figure-box [fill="#be123c"] { fill: #fb7185; }
-  html[data-theme="dark"] .figure-box [stroke="#e7ebf0"] { stroke: #222b38; }
-  html[data-theme="dark"] .figure-box .dg-stop-far { stop-opacity: 0.38; }
+  /* Skizze und Diagramme: feste Zeichenfarben auf dunkle Gegenstücke abbilden – auch in der schwebenden Kopie der Skizze
+     (.figure-peek; sonst hell gezeichnet auf dunklem Grund, Prüfrunde 12.12., AU-2) */
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#1f2933"] { stroke: #e5e7eb; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#1f2933"] { fill: #e5e7eb; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#334155"] { stroke: #cbd5e1; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#52606d"] { stroke: #94a3b8; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#52606d"] { fill: #94a3b8; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#7b8794"] { stroke: #8b98a9; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#7b8794"] { fill: #8b98a9; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#ffffff"] { fill: var(--card); }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#ffffff"] { stroke: var(--card); }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#d0312d"] { stroke: #f87171; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#d0312d"] { fill: #f87171; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#b8329e"] { stroke: #e879f9; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#b8329e"] { fill: #e879f9; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="rgba(184, 50, 158, 0.08)"] { fill: rgba(232, 121, 249, 0.12); }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#15803d"] { stroke: #4ade80; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#15803d"] { fill: #4ade80; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#2563eb"] { stroke: #60a5fa; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#2563eb"] { fill: #60a5fa; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#1d4ed8"] { fill: #7aa7ff; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#be123c"] { fill: #fb7185; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#e7ebf0"] { stroke: #222b38; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) .dg-stop-far { stop-opacity: 0.38; }
   html[data-theme="dark"] .figure .grid-minor { stroke: #1b222c; }
   html[data-theme="dark"] .figure .grid-major { stroke: #283140; }
   html[data-theme="dark"] .figure .grip, html[data-theme="dark"] .figure .hl-corner { fill: var(--card); }
   html[data-theme="dark"] .figure .vertex.hl-hover, html[data-theme="dark"] .figure .vertex.hl-sel { fill: var(--card); stroke: #60a5fa; }
+  html[data-theme="dark"] #figure[data-hl="color"] { --acc-text: #ea580c; }
   html[data-theme="dark"] .figure .hl-frame-sel, html[data-theme="dark"] .figure .hl-corner { stroke: #60a5fa; }
   html[data-theme="dark"] .figure .hl-frame-hover { stroke: #35507e; fill: rgba(96, 165, 250, 0.05); }
 }
@@ -764,6 +818,8 @@ table.grid tr.has-warn .name-input[type="text"]::placeholder { color: #b45309; }
 .scale-controls label, .scale-converter label { display: inline-flex; align-items: center; gap: 6px; }
 .scale-input[type="text"] { width: 70px; text-align: right; padding: 3px 6px; }
 .scale-ratio { color: var(--muted); font-size: 12px; }
+/* Druck: die Massstäbe als Text, nicht als Eingabefeld mit Rahmen (Prüfrunde 12.12., U8) */
+@media print { .scale-input[type="text"] { width: auto; field-sizing: content; min-width: 2ch; padding: 0; border: none; background: none; color: inherit; font-weight: 700; text-align: left; } }
 .scale-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 22px; }
 .scale-tables h3 { margin: 6px 0 4px; font-size: 13px; }
 .scale-table { width: 100%; border-collapse: collapse; font-size: 12.8px; }
@@ -785,6 +841,9 @@ table.grid tr.has-warn .name-input[type="text"]::placeholder { color: #b45309; }
 #diagrams svg.dg-M { --dg-pos: var(--m-pos); --dg-neg: var(--m-neg); }
 #diagrams .dg-val.dg-pos, #diagrams .dg-mark.dg-pos { fill: var(--dg-pos); }
 #diagrams .dg-val.dg-neg, #diagrams .dg-mark.dg-neg { fill: var(--dg-neg); }
+/* Bezugsstrich von einem Wert zu seinem Punkt (diagrams.js, wenn der Wert nicht direkt an der Linie Platz hat) */
+#diagrams .dg-lead.dg-pos { stroke: var(--dg-pos); }
+#diagrams .dg-lead.dg-neg { stroke: var(--dg-neg); }
 .diagram-scheme { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; font-size: 12.5px; color: var(--muted); font-weight: 400; }
 .diagram-scheme select { padding: 2px 5px; min-width: 0; max-width: 100%; }
 @media screen {
@@ -835,7 +894,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 #solution [data-term] { cursor: help; border-radius: 4px; transition: background 0.1s; }
 #solution [data-term]:hover, #solution [data-term].term-active { background: #fff3c4; }
 #solution tr[data-term]:hover td { background: #fff8dc; }
-.term-tip { position: fixed; z-index: 70; max-width: 420px; padding: 6px 10px; border-radius: 8px; background: #1f2933; color: #ffffff; font-size: 12.5px; line-height: 1.4; pointer-events: none; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25); }
+.term-tip { position: fixed; z-index: 70; max-width: min(420px, calc(100vw - 16px)); padding: 6px 10px; border-radius: 8px; background: #1f2933; color: #ffffff; font-size: 12.5px; line-height: 1.4; pointer-events: none; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25); }
 @media screen {
   html[data-theme="dark"] .why { background: #2a2410; border-color: #5c4a14; border-left-color: #fbbf24; }
   html[data-theme="dark"] .why summary, html[data-theme="dark"] .why p i, html[data-theme="dark"] .explain-toggle { color: #fcd34d; }
@@ -862,6 +921,9 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-field input[type="text"] { width: 92px; padding: 4px 7px; text-align: right; font-variant-numeric: tabular-nums; }
 /* breit genug für die längsten Texte (Lager mit R_k, Feuchteklasse mit η_w), schmal Fenster: nie breiter als die Karte */
 .d-field select { padding: 4px 6px; max-width: min(100%, 380px); }
+/* gewählter Text, der nicht ins Feld passt (shared/design-form.js watchSelectTexts, BT-2): klein darunter */
+.d-sel-full { display: block; max-width: min(100%, 380px); color: var(--muted); font-size: 11.5px; font-weight: 400; line-height: 1.3; }
+.d-sel-full[hidden] { display: none; }
 .d-in { display: inline-flex; align-items: center; gap: 5px; }
 .d-in em { font-style: normal; color: var(--muted); font-size: 12px; }
 .d-check { display: inline-flex; align-items: center; gap: 6px; align-self: center; font-size: 12.5px; color: var(--muted); cursor: pointer; }
@@ -873,6 +935,13 @@ table.grid tr[data-index] td button { cursor: pointer; }
 :is(.d-seg, .d-tabs) button.on:focus-visible { outline-color: #ffffff; box-shadow: inset 0 0 0 5px var(--accent); }
 .d-seg button + button { border-left: 1px solid var(--line); }
 .d-seg button.on { background: var(--accent); color: #ffffff; font-weight: 600; }
+/* Überfahren und Drücken wie bei allen Knöpfen, auch im hellen Schema (sonst gewinnt der Grund oben; Prüfrunde 12.12., U7) */
+:is(.d-seg, .d-tabs) button:not(.on):hover { background: #f8fafc; }
+:is(.d-seg, .d-tabs) button:not(.on):active { background: #eef2f7; }
+@media screen {
+  html[data-theme="dark"] :is(.d-seg, .d-tabs) button:not(.on):hover { background: #1f2732; }
+  html[data-theme="dark"] :is(.d-seg, .d-tabs) button:not(.on):active { background: #263041; }
+}
 .d-take { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; align-self: center; font-size: 12.3px; color: var(--muted); }
 .d-take:empty { display: none; }
 .d-take button { padding: 2px 9px; border-radius: 999px; font-size: 12.3px; }
@@ -895,7 +964,8 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-head.good .d-verdict { color: var(--green); }
 .d-head.bad .d-verdict { color: var(--red); }
 .d-head-detail { flex: 1 1 100%; color: var(--muted); font-size: 12.8px; }
-.d-auto { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 600; vertical-align: middle; }
+/* #1d4ed8 statt --accent: 5.8 : 1 auf --accent-soft (vorher 4.48 : 1, U12); dunkel gilt --accent (Regel unten) */
+.d-auto { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: #1d4ed8; font-size: 11.5px; font-weight: 600; vertical-align: middle; }
 .d-bar { display: inline-block; width: 90px; height: 8px; border-radius: 999px; background: var(--soft); overflow: hidden; vertical-align: middle; }
 .d-bar > span { display: block; height: 100%; border-radius: 999px; }
 .d-bar.good > span { background: #16a34a; }
@@ -911,6 +981,9 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-table tbody tr:hover td { background: var(--soft); }
 .d-table tr.chosen td { font-weight: 700; background: var(--accent-soft); }
 .d-table td.yes { color: var(--green); }
+/* Haken der gewählten Zeile auf --accent-soft: dunkleres Grün (6.2 : 1 statt 4.35 : 1, Prüfrunde 12.12., U12) */
+.d-table tr.chosen td.yes { color: #166534; }
+@media screen { html[data-theme="dark"] .d-table tr.chosen td.yes { color: var(--green); } html[data-theme="dark"] .d-auto { color: var(--accent); } }
 .d-table td.no { color: var(--red); }
 .d-table td.num { white-space: nowrap; }
 @media screen {
@@ -925,7 +998,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 }
 @media print { .d-tabs, .d-form, .d-candidates { display: none !important; } .d-head { break-inside: avoid; } }
 .d-warn { color: var(--red); }
-.d-field input::placeholder { color: var(--muted); opacity: 0.75; }
+.d-field input::placeholder { color: var(--muted); opacity: 1; }
 /* Lösungsweg: Teile Statik und Bemessung */
 /* nicht grösser als der Kartentitel (16 px): die Trennung kommt von der Linie (SC2-7, BS2-13) */
 .sol-part { margin: 22px 0 6px; padding-top: 12px; border-top: 2px solid var(--line); color: var(--text); font-size: 15px; font-weight: 700; }
@@ -978,8 +1051,8 @@ table.grid tr[data-index] td button { cursor: pointer; }
 }
 /* Graue Beschriftungen der Skizze und Diagramme (#64748b, Kontrast 4.8:1) im Dark Mode heller */
 @media screen {
-  html[data-theme="dark"] .figure-box [stroke="#64748b"] { stroke: #94a3b8; }
-  html[data-theme="dark"] .figure-box [fill="#64748b"] { fill: #a3b0c2; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [stroke="#64748b"] { stroke: #94a3b8; }
+  html[data-theme="dark"] :is(.figure-box, .figure-peek) [fill="#64748b"] { fill: #a3b0c2; }
 }
 /* Touch: grössere Ziele auf Tablet und Handy (--ctl-h-touch, 44 px) */
 @container app (max-width: 980px) {
@@ -991,7 +1064,9 @@ table.grid tr[data-index] td button { cursor: pointer; }
 /* Bemessung per Haken (standardmässig aus) */
 .d-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .d-switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.d-switch-hint { margin-left: 12px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+/* als Ganzes: passt der Hinweis nicht neben „Bemessung“, steht er geschlossen in der nächsten Zeile statt halb unter dem
+   Kästchen (Prüfrunde 12.12., U11) */
+.d-switch-hint { display: inline-block; max-width: 100%; margin-left: 12px; color: var(--muted); font-size: 12.5px; font-weight: 400; vertical-align: middle; }
 #designCard.is-off .d-tabs, #designCard.is-off .d-help, #designCard.is-off .d-form, #designCard.is-off .d-result { display: none; }
 #designCard:not(.is-off) .d-switch-hint { display: none; }
 @media print { #designCard.is-off { display: none !important; } }
@@ -1071,10 +1146,17 @@ table.grid tr[data-index] td button { cursor: pointer; }
 
 /* Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js), nur in der Stufe „Erklärt“ */
 .sym-tip { cursor: help; border-radius: 3px; box-shadow: 0 1.5px 0 0 rgba(59, 130, 246, 0.55); }
+/* KaTeX stapelt Zähler, Bruchstrich und Nenner in .vlist-Zeilen; die leere Zeile darüber deckt den Nenner ab, und
+   Formelzeichen im Nenner (f_y in N_pl/f_y, γ_M1 …) reagierten nicht auf Überfahren und Antippen (BeamSmith G-U1).
+   Nur der Inhalt der Zeilen fängt den Zeiger, nicht die Stapel selbst. */
+.katex .vlist { pointer-events: none; }
+.katex .vlist > span > :not(.pstrut) { pointer-events: auto; }
+/* das Wurzelzeichen (.hide-tail, eine Zeile über dem Inhalt) deckt sonst die Begriffe darunter ab (Grundbauer G-10) */
+.katex .vlist > span > .hide-tail { pointer-events: none; }
 .sym-tip:hover, .sym-tip.is-tip-open { background: #dbeafe; }
 .sym-tip:focus { outline: none; }
 .sym-tip:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; background: #dbeafe; }
-.sym-tip-pop { position: fixed; z-index: 95; box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); padding: 7px 10px; border: 1px solid #bfdbfe; border-left: 3px solid #3b82f6; border-radius: 8px; background: #eff6ff; color: #1e293b; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
+.sym-tip-pop { position: fixed; z-index: 95; box-sizing: border-box; max-width: min(320px, calc(100vw / var(--ui-zoom, 1) - 16px)); padding: 7px 10px; border: 1px solid #bfdbfe; border-left: 3px solid #3b82f6; border-radius: 8px; background: #eff6ff; color: #1e293b; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
 .sym-tip-pop[hidden] { display: none; }
 .sym-tip-pop b { margin-right: 3px; color: #1e3a8a; }
 @media screen {
@@ -1099,8 +1181,18 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .view-menu > summary::-webkit-details-marker { display: none; }
 .view-menu > summary::after { content: "▾"; color: var(--muted); font-size: 11px; }
 .view-menu[open] > summary { border-color: var(--accent); }
+/* Menüs „Ansicht“ und „Bild speichern“ reagieren wie Knöpfe auf Überfahren und Drücken (U7) */
+.view-menu:not([open]) > summary:hover { border-color: #b8c2cc; background: #f8fafc; }
+.view-menu:not([open]) > summary:active { background: #eef2f7; border-color: #a9b4c0; }
+@media screen {
+  html[data-theme="dark"] .view-menu:not([open]) > summary:hover { border-color: #3b4656; background: #1f2732; }
+  html[data-theme="dark"] .view-menu:not([open]) > summary:active { background: #263041; border-color: #4b5768; }
+}
 .view-menu-panel { position: absolute; top: calc(100% + 5px); left: 0; z-index: 30; display: grid; gap: 8px; min-width: 230px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16); }
 .view-menu-panel.to-left { left: auto; right: 0; }
+/* breit genug für die Zeilen im Menü „Bild speichern“ (sonst brechen sie im 230 px schmalen Feld um, U-A11); schmal
+   (bis 640 px) reicht das Menü über die ganze Werkzeugleiste (Regel weiter unten) */
+@container app (min-width: 641px) { .view-menu-panel { width: max-content; max-width: min(360px, calc(100vw / var(--ui-zoom, 1) - 32px)); } }
 .view-menu-panel label { justify-content: space-between; }
 .view-menu-panel label.check { justify-content: flex-start; }
 /* Auswahlhinweis ohne eigene Zeile (SC2-2, BS2-25): rechts über der Zeile „Bedienung …“, einzeilig mit …; er
@@ -1123,6 +1215,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 /* ---------- Skizze als schwebendes Fenster (Lösungsweg, wenn die Skizze weggescrollt ist) ---------- */
 .figure-peek { position: fixed; right: 14px; bottom: 14px; z-index: 40; width: min(760px, calc(100vw / var(--ui-zoom, 1) - 28px)); padding: 22px 8px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22); pointer-events: none; }
 .figure-peek::before { content: "Skizze"; position: absolute; top: 5px; left: 10px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase; }
+html[lang="en"] .figure-peek::before { content: "Sketch"; }
 .figure-peek svg { display: block; width: 100%; height: auto; max-height: calc(42vh / var(--ui-zoom, 1)); }
 .figure-peek.at-top { bottom: auto; }
 /* Unbeteiligtes tritt in der Vorschau zurück, der Träger bleibt als Bezug halb sichtbar */
@@ -1141,17 +1234,39 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   table.grid td.tools { width: 32px; }
   table.grid button.icon { min-width: 32px; padding: 2px 4px; }
   label.cell { gap: 3px; }
-  label.cell input { min-width: 30px; padding-left: 3px; padding-right: 3px; }
+  label.cell input { min-width: 30px; min-width: calc-size(min-content, max(30px, size)); padding-left: 3px; padding-right: 3px; }
   label.cell span, .cell.q-values span { flex: 0 0 auto; font-size: 11px; min-width: 0; }
   /* Streckenlast mit zwei Werten: Einheit weglassen (steht im Hinweis), Felder schmaler */
   .cell.q-values { gap: 2px; }
   .cell.q-values > span:first-child { display: none; }
-  .cell.q-values input { min-width: 28px; padding-left: 2px; padding-right: 2px; }
+  .cell.q-values input { min-width: 28px; min-width: calc-size(min-content, max(28px, size)); padding-left: 2px; padding-right: 2px; }
   .name-input[type="text"] { width: 42px; }
 }
-/* sehr schmal (Handy mit grosser Schrift): Die Eingabetabellen scrollen in ihrer Karte statt die ganze Seite */
-@container app (max-width: 320px) {
-  .inputs table.grid { display: block; max-width: 100%; overflow-x: auto; }
+/* Reicht die Breite für die Felder nicht (schmales Handy, grosse Schrift, am Bildschirm viele lange Werte), scrollen die
+   Eingabetabellen in ihrer Karte statt über ihren Rand oder die ganze Seite; die Zeilen bleiben eine Tabelle über die
+   volle Breite (G-A8; Abnahme BT-3: am Bildschirm ragte die Lasttabelle mit 5- bis 6-stelligen Werten 6–9 px hinaus) */
+.inputs table.grid { display: block; max-width: 100%; overflow-x: auto; }
+.inputs table.grid > tbody { display: table; width: 100%; }
+/* Scrollt sie, bleibt ✕ fest am rechten Rand, links davon ein Rollschatten, solange rechts noch etwas verborgen ist;
+   am Ende der Zeile verschwindet er (BN-3, G-A8-Rest; wie Fachwerker, seit 22.12. 16 px statt 10 px). Hintergrund mit :where(), damit die Farben der
+   überfahrenen und der gewählten Zeile (hell und dunkel) auch das ✕-Feld färben. Ohne Scroll-Zeitachse (Safari,
+   Firefox) bleibt nur das feste ✕. */
+.inputs table.grid td.tools { position: sticky; right: 0; z-index: 1; }
+:where(.inputs table.grid td.tools) { background: var(--card); }
+@supports (animation-timeline: scroll()) {
+  .inputs table.grid td.tools::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: -16px; width: 16px; pointer-events: none;
+    background: linear-gradient(to left, var(--roll-shadow), transparent); opacity: 0;
+    animation: roll-edge linear both; animation-duration: auto; animation-timeline: scroll(nearest inline);
+  }
+}
+@keyframes roll-edge { 0%, 97% { opacity: 1; } 100% { opacity: 0; } }
+/* ohne calc-size() (Safari, Firefox): im schmalsten Bereich, wo die Tabelle ohnehin scrollt, fünf Zeichen je Feld */
+@supports not (min-width: calc-size(min-content, size)) {
+  @container app (max-width: 320px) {
+    label.cell input { min-width: calc(4.4ch + 8px); }
+    .cell.q-values input { min-width: calc(4.4ch + 6px); }
+  }
 }
 /* Menü „Ansicht“ auf schmalen Bildschirmen: an der Werkzeugleiste ausgerichtet, nicht am Knopf (sonst ragt es rechts hinaus) */
 @container app (max-width: 640px) {
@@ -1246,8 +1361,9 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 /* ---------- Bemessung: Ergebnis mit Querschnitt rechts, Profilreihe scrollbar ---------- */
 .d-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 18px; }
 .d-top-main { flex: 1 1 460px; min-width: 0; }
-.d-top-sec { flex: 0 0 240px; margin: 2px 0 0; padding: 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; }
-.d-top-sec .sec-svg { display: block; width: 100%; max-width: 224px; height: auto; margin: 0 auto; }
+/* Skizze in voller Grösse (250 breit wie ihre viewBox): schmaler gezeigt fiel ihre Schrift unter 11 px */
+.d-top-sec { flex: 0 0 268px; margin: 2px 0 0; padding: 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; }
+.d-top-sec .sec-svg { display: block; width: 100%; max-width: 250px; height: auto; margin: 0 auto; }
 .d-top-sec figcaption { margin-top: 2px; color: var(--text); font-size: 12.8px; font-weight: 600; }
 @container app (max-width: 640px) { .d-top-sec { flex: 1 1 100%; } }
 .d-cand-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 8px 0 6px; color: var(--muted); font-size: 12.5px; }
@@ -1271,7 +1387,9 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .d-table tr.chosen td.col-name { background: var(--accent-soft); }
 @container app (max-width: 640px) { .d-table .col-opt { display: none; } }
 .d-field.wide input[type="text"] { width: 130px; }
-@media print { .d-top-sec { break-inside: avoid; } }
+/* Druck: Ergebnis und Querschnitt bleiben nebeneinander und auf einer Seite (die Skizze stand sonst allein auf der
+   nächsten Seite) */
+@media print { .d-top { flex-wrap: nowrap; break-inside: avoid; } .d-top-main { flex: 1 1 0; } .d-top-sec { flex: 0 0 268px; break-inside: avoid; } }
 
 /* Kontrast: Werte-Beschriftungen in den Flächen im hellen Theme etwas dunkler als die Linienfarbe (mind. 4.5 : 1) */
 #diagrams .dg-val.dg-pos, #deflectionDiagram .dg-val.dg-pos { fill: color-mix(in srgb, var(--dg-pos) 78%, #000000); }
@@ -1287,6 +1405,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 /* Sprunglinks am Seitenanfang: nur mit Tab sichtbar (SC2-18, BS2-19) */
 .skip-link { position: absolute; left: 10px; top: -60px; z-index: 100; padding: 8px 14px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
 .skip-link:focus { top: 10px; outline: 2px solid var(--text); outline-offset: 2px; }
+@media screen { html[data-theme="dark"] .skip-link { background: #2563eb; } }
 @media print { .skip-link { display: none; } }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .photo-dialog { width: min(480px, calc(100vw / var(--ui-zoom, 1) - 24px)); max-height: calc(100vh / var(--ui-zoom, 1) - 24px); padding: 18px 20px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); box-shadow: 0 18px 50px rgba(15, 23, 42, 0.3); }
@@ -1295,7 +1414,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .photo-dialog .help { margin: 0 0 12px; color: var(--muted); }
 .photo-pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; padding: 12px; border: 1.5px dashed #b8c2cc; border-radius: 10px; background: var(--soft); color: var(--accent); font-weight: 600; text-align: center; cursor: pointer; }
 .photo-pick:hover { border-color: var(--accent); }
-.photo-pick.dragging { border-color: var(--accent); border-style: solid; background: var(--accent-soft); }
+.photo-pick.dragging { border-color: var(--accent); border-style: solid; background: var(--accent-soft); color: #1d4ed8; }
 .photo-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .photo-pick img { display: block; max-width: 100%; max-height: calc(38vh / var(--ui-zoom, 1)); border-radius: 6px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18); }
 .photo-pick img[hidden] { display: none; }
@@ -1315,11 +1434,22 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .photo-hint input[type="text"] { width: 100%; }
 .photo-turnstile:not(:empty) { margin-top: 10px; }
 .photo-status { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 13px; }
-.photo-status.busy { color: var(--accent); background: var(--accent-soft); }
+/* blaue Schrift auf hellblauem Grund: #1d4ed8 (5.8 : 1), dunkel wie bisher --accent */
+.photo-status.busy { color: #1d4ed8; background: var(--accent-soft); }
+@media screen { html[data-theme="dark"] :is(.photo-status.busy, .photo-pick.dragging) { color: var(--accent); } }
 .photo-status.error { color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--card)); }
 .photo-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .photo-actions .primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
 .photo-actions .primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000000); }
+/* Primärknöpfe („Prüfen“, „Auswerten“): beim Überfahren und Drücken blau mit lesbarer Schrift – sonst gewinnen die
+   allgemeinen Regeln für button:hover/:active (hell #eef2f7 unter weisser Schrift, dunkel #1f2732 unter dunkler
+   Schrift, Kontrast 1.1–1.4 : 1; Prüfrunde 12.12., U-A1) */
+:is(.photo-actions, .self-check-actions) .primary:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 88%, #000000); }
+:is(.photo-actions, .self-check-actions) .primary:active:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 76%, #000000); }
+@media screen {
+  html[data-theme="dark"] :is(.photo-actions, .self-check-actions) .primary:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 85%, #ffffff); }
+  html[data-theme="dark"] :is(.photo-actions, .self-check-actions) .primary:active:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 90%, #000000); }
+}
 .import-notice { position: relative; margin-bottom: 12px; padding: 10px 34px 10px 12px; border: 1px solid #f5c26b; border-left: 4px solid #d97706; border-radius: var(--radius); background: #fffbeb; font-size: 13px; }
 .import-notice strong { display: block; color: #92400e; }
 .import-notice p { margin: 3px 0 0; }
@@ -1392,6 +1522,9 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .self-check-verdict.good { color: var(--green); font-weight: 600; }
 .self-check-verdict.near { color: #b45309; font-weight: 600; }
 .self-check-verdict.bad { color: var(--red); font-weight: 600; }
+/* hell auf dem grauen Grund der Box (--soft): #15803d und #b45309 ergaben nur 4.46 : 1, dunkler 6.3 : 1 (Prüfrunde 12.12., AU-4) */
+html:not([data-theme="dark"]) .self-check-verdict.good { color: #166534; }
+html:not([data-theme="dark"]) .self-check-verdict.near { color: #92400e; }
 .self-check-verdict .sc-solution { color: var(--muted); font-weight: 400; }
 .self-check-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .self-check-actions .primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
@@ -1430,6 +1563,8 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   .sol-res { font-size: 13px; }
   .sol-note, .sol-list { font-size: 10.5px; }
   .sol-table { font-size: 10.5px; }
+  /* Kästen „Warum?“ und „Begriffe“ so gross wie der Text der Schritte, nicht grösser (G-3) */
+  .sol-step :is(.why, .d-terms) { font-size: 10.5px; }
 }
 
 /* BeamSmith: Karte „Träger“ (Länge, Querschnitt, Eigengewicht, Profil) und Zwischentitel im Lösungsweg */
@@ -1472,6 +1607,9 @@ html.i18n-wait body { visibility: hidden; }
 
 /* ---------- Lösungsweg: Übersicht · Prüfung · Erklärt (shared/ui-prefs.js) ---------- */
 .mode-switch button { padding: 4px 12px; }
+/* sehr schmal (320–340 px mit Schrift 150 %): weniger Innenabstand, sonst ragt „Erklärt“ aus der Karte und die Seite
+   läuft seitlich über (Prüfrunde 12.12., U-A7) */
+@container app (max-width: 250px) { .mode-switch button { padding-inline: 6px; } }
 @media print { .mode-switch { display: none !important; } }
 /* Prüfungsmodus: nur was man abschreibt – Nummer, Titel, Angaben, Formelzeilen, Ergebnisse, Nachweis,
    Seitenangaben. Ohne graue Untertitel, Erklärungen, „Warum?“, Begriffe, Balken und Zusatztabellen. Das
@@ -1517,6 +1655,18 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   :is(.figure-tools, .diagram-tools, .d-cand-tools, .view-menu-panel) label.check { display: inline-flex; align-items: center; min-height: var(--ctl-h-touch); }
   /* Links und aufklappbare Zeilen: grössere Fläche zum Tippen, ohne die Zeile höher zu machen */
   .brand .home-link, .drag-help > summary, .sol-details > summary { display: inline-block; padding-block: 11px; margin-block: -11px; }
+  /* „← Alle Tools“ steht in kleiner Schrift: 14 px darüber und darunter, damit es 44 px hoch wird (G-6) */
+  .brand .home-link { padding-block: 14px; margin-block: -14px; }
+  /* weitere Tippziele unter 44 px (Prüfrunde 12.12., U3): Menüs „Ansicht“ und „Bild speichern“ so hoch wie die
+     Kästchen daneben, Schalter und Aufklapp-Zeilen mindestens 44 px, der Link zur Rechnung mit grösserer Fläche */
+  .view-menu > summary, .d-switch, .d-check, .pivot-pick, details.why > summary, .self-check > summary, .d-candidates > summary { min-height: var(--ctl-h-touch); }
+  .view-menu > summary, details.why > summary, .self-check > summary, .d-candidates > summary { display: flex; align-items: center; }
+  /* Schrittkopf: die ganze Überschrift (mit Rand) ist der Knopf, mindestens 44 px hoch; Knöpfe und Links daneben
+     bleiben obenauf */
+  .sol-step.sol-acc:not(.sol-flat) > h3 { min-height: var(--ctl-h-touch); box-sizing: border-box; }
+  .sol-step h3 > .sol-toggle::after { content: ""; position: absolute; inset: 0; }
+  .sol-step h3:has(> .sol-toggle) > :is(button, a, input, select, label):not(.sol-toggle) { position: relative; z-index: 1; }
+  .d-to-steps a { display: inline-block; padding-block: 13px; margin-block: -13px; }
 }
 @media screen and (max-width: 480px) {
   .sol-summary .chip { min-width: 0; flex: 1 1 140px; }
@@ -1532,6 +1682,8 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   .jump-bar { display: flex; gap: 4px; position: sticky; top: 0; z-index: 6; overflow-x: auto; padding: 6px 12px; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06); scrollbar-width: none; }
   .jump-bar button { flex: 0 0 auto; min-height: var(--ctl-h-touch); padding: 4px 9px; font-size: 13px; }
   .inputs, .results > .card { scroll-margin-top: var(--jump-margin); }
+  /* Fokus per Tab (auch rückwärts) landet nicht unter der klebenden Sprungleiste (WCAG 2.4.11; BeamSmith G-U11) */
+  :is(a[href], button, input, select, textarea, summary, [tabindex]) { scroll-margin-top: var(--jump-margin); }
   .result-head:has(#summary:empty):has(#messages:empty) { display: none; }
 }
 @media print { .jump-bar { display: none !important; } }
@@ -1575,6 +1727,13 @@ html[data-sol-mode="exam"] .sol-step h3 > .sol-toggle { cursor: default; }
 @container app (max-width: 640px) {
   .self-check-fields { grid-template-columns: minmax(0, 1fr); }
   .self-check-fields .self-check-row { grid-template-columns: 64px minmax(0, 1fr) 40px; }
+}
+/* Sehr schmal (Handy mit 120–150 % Schrift): Name über dem Feld, das Feld bekommt die ganze Zeile – mit Name und
+   Einheit daneben blieb für „−134.62“ zu wenig Platz, der Wert war abgeschnitten (Abnahme BU-3) */
+@container app (max-width: 300px) {
+  .self-check-fields .self-check-row { grid-template-columns: minmax(0, 1fr) 40px; }
+  .self-check-fields .self-check-name { grid-column: 1 / -1; }
+  .self-check-fields :is(.self-check-hint, .self-check-verdict) { grid-column: 1 / -1; }
 }
 /* Bemessungsformular (shared/design-form.js, BS2-11): Umschalter mit der Beschriftung darüber wie die Felder */
 .d-seg-field { align-items: flex-start; }

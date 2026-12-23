@@ -405,7 +405,7 @@ export async function testGroups() {
     check(inSvg.includes('>Inkreis<') && inSvg.includes(`r = ${expectedNumber(1, 3)}`) && inSvg.includes(`= ${expectedNumber(2 * Math.PI, 3)}`), 'Inkreis-Badge: Titel, r, U_i = 2πr');
     check(/>A<\/text>/.test(svg) && />B<\/text>/.test(svg) && />C<\/text>/.test(svg), 'Ecken A, B, C beschriftet');
     check(!/class="dim-(tick|ext|line)"/.test(svg) && !svg.includes('tri-dim'), 'keine Masslinien: Seiten tragen ihre Beschriftung direkt');
-    const hints = renderTriangleSvg({ ...BASE, solution, showHints: true, offsetX: -3, rotationDegrees: 12.5 });
+    const hints = renderTriangleSvg({ ...BASE, solution, showHints: true, offsetX: -3, rotationDegrees: 12.5, texts: { position: 'Lage', rotation: 'Drehung' } });
     check(hints.includes('Lage −3 / 0 · Drehung 13°') || hints.includes('Lage −3 / 0 · Drehung 12°'), 'showHints: Lageangabe deutsch und ganzzahlig („Lage −3 / 0 · Drehung 13°“, TB2-9)');
     // Lageangabe als belegtes Rechteck: auf schmalen Skizzen (375 px) liegt kein Badge darüber
     {

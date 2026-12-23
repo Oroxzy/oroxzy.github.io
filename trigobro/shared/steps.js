@@ -56,8 +56,53 @@ export function breakBeforeRelations(source) {
   return out;
 }
 
+// Fertige KaTeX-Ausgabe je Quelltext und Modus: Nach jeder Eingabe entsteht der ganze Lösungsweg neu, die meisten
+// Formeln sind aber gleich geblieben (BeamSmith G-L2: bei grossen Systemen ~0.45 s KaTeX je Taste). Gilt nur für
+// dasselbe KaTeX-Objekt (die Tests tauschen es aus). Behalten wird nur, was in einer der letzten TEX_KEEP Runden
+// gebraucht wurde (Runde = eine Aufgabe des Browsers, die Formeln setzt, etwa ein ganzer Lösungsweg): Formeln mit
+// alten Zahlen fallen weg. Vorher blieb alles bis 6000 Einträge, der Speicher wuchs beim Tippen bis ~53 MB
+// (Abnahme BL-1). TEX_CACHE_MAX bleibt als harte Grenze.
+const TEX_CACHE_MAX = 6000;
+const TEX_KEEP = 4;
+const texCache = new Map(); // Schlüssel → { html, round }
+let texCacheOwner = null;
+let texRound = 0;
+let texRoundOpen = false;
+
+// Runde schliessen: was in den letzten TEX_KEEP Runden nicht gebraucht wurde, fällt weg (auch für die Tests)
+export function texCacheRound() {
+  texRoundOpen = false;
+  texRound++;
+  for (const [key, entry] of texCache) if (entry.round <= texRound - TEX_KEEP) texCache.delete(key);
+  return texCache.size;
+}
+
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
+    if (texCacheOwner !== window.katex) {
+      texCache.clear();
+      texCacheOwner = window.katex;
+    }
+    if (!texRoundOpen) {
+      texRoundOpen = true;
+      setTimeout(texCacheRound, 0);
+    }
+    const key = `${display ? 'D' : 'I'}${source}`;
+    const known = texCache.get(key);
+    if (known !== undefined) {
+      known.round = texRound;
+      return known.html;
+    }
+    if (texCache.size >= TEX_CACHE_MAX) texCache.clear();
+    const html = texUncached(source, display);
+    texCache.set(key, { html, round: texRound });
+    return html;
+  }
+  return `<code>${escapeHtml(source)}</code>`;
+}
+
+function texUncached(source, display) {
+  {
     const render = (part) => {
       const html = window.katex.renderToString(display ? part : breakBeforeRelations(part), {
         throwOnError: false,
@@ -79,7 +124,6 @@ export function tex(source, display = false) {
     if (pieces.length < 2) return render(source);
     return pieces.map((piece, i) => `<span class="tex-part${pieces[i + 1] && pieces[i + 1].glue ? ' tex-joined' : ''}">${render(piece.tex)}</span>`).join(' ');
   }
-  return `<code>${escapeHtml(source)}</code>`;
 }
 
 // TeX ausserhalb von Klammern teilen: an „,\qquad“ (zwei Werte; das Komma bleibt beim linken Teil) und an
@@ -278,16 +322,20 @@ export function pivotSwitch(names, current) {
 export function srcText(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  return ref.page ? tr`${book.short} S. ${ref.page}` : book.short;
+  const text = ref.page ? tr`${book.short} S. ${ref.page}` : book.short;
+  return ref.compare ? tr`vgl. ${text}` : text;
 }
 
 // Seitenangabe als Nachschlage-Hinweis markieren (gerechneter Wert, die Seite zeigt den Vergleich im Buch)
 export const lookupRef = (ref) => (ref ? { ...ref, lookup: true } : ref);
+// Seitenangabe nur zum Vergleich, sichtbar „vgl.“: Der Wert der Zeile ist nach Norm gerechnet und liegt etwas neben
+// dem gerundeten Tabellenwert (M_Rd, V_Rd nach SIA 263; die Tabelle rundet ab; BeamSmith G-A4)
+export const compareRef = (ref) => (ref ? { ...ref, lookup: true, compare: true } : ref);
 
 export function src(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  const title = `${ref.lookup ? t('Zum Nachschlagen (Wert selbst gerechnet): ') : ''}${t(book.title)}${ref.page ? tr`, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
+  const title = `${ref.compare ? t('Zum Vergleich (Wert nach SIA 263 gerechnet, die Tabelle ist gerundet): ') : ref.lookup ? t('Zum Nachschlagen (Wert selbst gerechnet): ') : ''}${t(book.title)}${ref.page ? tr`, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
   return `<span class="sol-src" title="${escapeHtml(title)}">${escapeHtml(srcText(ref))}</span>`;
 }
 
@@ -319,6 +367,15 @@ export function ratioText(eta) {
   return fixed(eta, digits);
 }
 
+// Widersprechen die gezeigten Zahlen der Nachweiszeile dem Urteil? Widerstand abgerundet, Einwirkung kaufmännisch:
+// selten „331.90 / 331.89 … ✓“ (η ≤ 1, Zähler grösser) oder gleiche Zahlen bei η > 1. Dann zeigen proofItem und
+// axialProofItems beide mit mehr Stellen (331.895 / 331.896); die Rechnung bleibt (Entscheid vom 22.12.)
+export function contradictsVerdict(numText, denText, eta) {
+  const [a, b] = [shownNumber(numText), shownNumber(denText)];
+  if (![a, b, eta].every(Number.isFinite) || a < 0 || b <= 0) return false;
+  return eta <= 1 + 1e-9 ? a > b : a <= b;
+}
+
 // TeX der Schlusszeile. item: { label?, num, den, numName, denName, eta? (sonst num/den), digits? (für num/den) }
 export function proofTex(item) {
   const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;
@@ -328,8 +385,12 @@ export function proofTex(item) {
   const digits = item.digits ?? 1;
   const value = (v) => (typeof v === 'string' ? v : fixed(v, digits));
   const label = item.label ? `\\text{${t(item.label)}:}\\quad ` : '';
+  // „≈“, wenn die gezeigte Division das gezeigte Verhältnis nicht ergibt (G-A14: „117.1 / 117.1 = 0.9996“)
+  const [numText, denText] = [value(item.num), value(item.den)];
+  const calc = shownNumber(numText) / shownNumber(denText);
+  const sign = Number.isFinite(calc) ? relation(calc, shown) : '=';
   // „0.50 < 1.0 ✓“ in Klammern: KaTeX bricht nur zwischen den Gleichheitszeichen um, nicht vor „1.0“
-  return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
+  return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${numText}}{${denText}} ${sign} {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
 }
 
 // Bezeichnung (Biegung, Querkraft …) als Text vor der Formel: so bricht eine lange Zeile auf schmalen

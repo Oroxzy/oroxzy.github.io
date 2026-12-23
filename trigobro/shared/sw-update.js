@@ -21,9 +21,11 @@ export function versionFrom(url) {
   return match ? match[1] : '';
 }
 
-// Neue Version? Nur wenn beide bekannt sind und sich unterscheiden (lokal ohne ?v= nie)
+// Neue Version? Nur wenn beide bekannt sind und der Service Worker neuer ist als die Seite (lokal ohne ?v= nie).
+// Nach einem Update kommt die Seite übers Netz schon neu, der alte Worker antwortet noch mit seiner Version: das ist
+// keine neue Version (Prüfrunde 12.12., L-A11). Stempel JJJJMMTThhmm, gleich lang: Textvergleich reicht.
 export function isNewVersion(page, worker) {
-  return !!page && !!worker && page !== worker;
+  return !!page && !!worker && String(worker) > String(page);
 }
 
 export function initServiceWorker({ script = 'sw.js', hosts = SW_HOSTS, version = versionFrom(import.meta.url) } = {}) {

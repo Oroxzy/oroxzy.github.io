@@ -417,7 +417,7 @@ export function solverMatrix(solution, failureMessage, given) {
     card('Seiten/Winkel', n.sides + n.angles > 3 ? 'Überbestimmt' : 'Widersprüchlich', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-neutral');
   } else if (n.sides >= 3) card('Seiten/Winkel', 'Form bestimmt', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-ok');
   else if (n.sides >= 1 && n.angles >= 2) card('Seiten/Winkel', 'Form bestimmt', 'Sinussatz/Winkelsumme reichen aus.', 'status-ok');
-  else if (n.sides >= 2 && n.angles >= 1) card('Seiten/Winkel', 'Prüfbar', 'SAS/SSA kann eindeutig oder mehrdeutig sein.', 'status-warn');
+  else if (n.sides >= 2 && n.angles >= 1) card('Seiten/Winkel', 'Prüfbar', 'SWS/SSW kann eindeutig oder mehrdeutig sein.', 'status-warn');
   else card('Seiten/Winkel', 'Unvollständig', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-neutral');
 
   if (n.measures > 0) card('Masswerte', 'Vorhanden', 'F/U/s können Massstab oder fehlende Seiten liefern.', 'status-ok');
@@ -477,7 +477,7 @@ export function failureAdvice(fullMessage, given) {
   // Abweichung vom Desktop: „mindestens drei/zwei verwertbare Angaben“ (enthält „Winkelangabe“) traf dort den Zweig
   // „Prüfe die Winkel“
   if (has(message, 'mindestens drei') || has(message, 'mindestens zwei') || has(message, 'mindestens eine passende Seite')) {
-    return 'Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.';
+    return 'Es fehlen Angaben. Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.';
   }
   if (has(message, 'Winkelsumme') || has(message, 'Winkel') || has(message, 'Alpha und Beta')) {
     return 'Prüfe die Winkel: In jedem Dreieck gilt α + β + γ = 180°. Im rechtwinkligen Modus gilt zusätzlich α + β = 90°.';
@@ -631,7 +631,7 @@ export function orderedSolutionSteps(solution, parseLog, ctx, rawSteps = '') {
   }
   if (!steps.length) {
     if (!solution) steps.push(record('Kein eindeutiger Rechenweg', 'Aus den verwertbaren Angaben konnte kein vollständiges Dreieck aufgebaut werden.'));
-    else if (!solution.success) steps.push(record('Kein eindeutiger Rechenweg', 'Der Solver konnte die Angaben nicht zu einem vollständigen Dreieck auflösen.'));
+    else if (!solution.success) steps.push(record('Kein eindeutiger Rechenweg', 'Der Rechenkern konnte die Angaben nicht zu einem vollständigen Dreieck auflösen.'));
     else steps.push(record('Direkt lösbar', 'Die eingegebenen Werte reichen unmittelbar für den gewählten Dreiecksfall.'));
   }
   return steps;
@@ -1023,9 +1023,15 @@ function renderFailureOutput(output, ctx) {
   if (solution || String(output.rawSteps ?? '').trim()) summary += matrixDetailsHtml(solverMatrix(null, message, ctx.given), true);
   summary += '</div>';
 
-  let body = partHtml(t('section.given'), 'given', givenGridHtml(ctx));
+  // Prüfrunde 3 (T2, T10): Bei einem Lesefehler ist nichts gelesen. „Gegeben: Keine Eingaben vorhanden.“ stimmte dann
+  // nicht (andere Felder sind gültig), und Schritt 1 „Kein eindeutiger Rechenweg“ nannte einen falschen Grund.
+  const readError = !solution && !String(output.rawSteps ?? '').trim();
+  let body = readError ? '' : partHtml(t('section.given'), 'given', givenGridHtml(ctx));
   if (explanation.steps.length) body += partHtml(text('Widerspruch prüfen', 'Check the contradiction'), 'status', stepsHtml(explanation.steps, 1, explainContext(ctx, 'status', solution, { message })));
-  body += partHtml(t('section.calculation'), 'calculation', stepsHtml(orderedSolutionSteps(solution, '', ctx, output.rawSteps || ''), 1, explainContext(ctx, 'calculation', solution, { message })));
+  const calculationSteps = readError
+    ? [record('Eingabe prüfen', 'Gerechnet wird erst, wenn das rot markierte Feld einen gültigen Wert hat.')]
+    : orderedSolutionSteps(solution, '', ctx, output.rawSteps || '');
+  body += partHtml(t('section.calculation'), 'calculation', stepsHtml(calculationSteps, 1, explainContext(ctx, 'calculation', solution, { message })));
   let detailText = message;
   const rawSteps = solution ? String(solution.steps ?? '') : String(output.rawSteps ?? '');
   if (trimmed(rawSteps)) detailText += `\n${rawSteps}`;
