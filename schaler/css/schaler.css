@@ -259,6 +259,31 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
   .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 1.1px); }
 }
+/* Tablet und kleiner Laptop (Prüfrunde 23.12., 9.7): Die Skizzenkarte ist hier nur 474–876 px breit, die Skizzen
+   schrumpften bis auf 4.9 px Schrift (1000 px Fenster). Wie am Handy jede Skizze mindestens im Massstab 1 ihrer viewBox
+   (kleinste Schrift 10 px) und ohne Höchsthöhe; breitere Skizzen schiebt man in ihrer Karte zur Seite. Ab 1280 px reicht
+   der Platz. Verworfen: Skizze über beide Spalten (Eingabe rutschte 1300–3300 px nach unten). */
+@media screen { @container app (640px < width < 1280px) {
+  .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; }
+  .sch-fig svg.sk { min-width: calc(var(--sk-w, 620) * 1px); }
+  .figure-box svg.sk, .figure-box svg.sk-front { max-height: none; }
+  .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 1px); }
+} }
+/* Desktop (F-10, 23.12.): die Ansicht der Grabenwand ist hoch und schmal – die Höchsthöhe 560 px drückte sie auch bei
+   1920 px auf Massstab 0.86 (Schrift 8.5 px). Hier ohne Höchsthöhe, dafür höchstens im Massstab 1.1 breit. */
+@media screen { @container app (width >= 1280px) {
+  .figure-box svg.sk-elev { max-height: none; max-width: calc(var(--sk-w, 800) * 1.1px); display: block; margin-inline: auto; }
+} }
+/* Hinweis, solange die Skizze breiter als ihre Karte ist (F-2; nicht nach der Lage, sonst springt die Karte am Ende): nur wo der Browser Scroll-Zustände abfragen kann (Chrome,
+   Edge); sonst bleibt die Bildlaufleiste der einzige Hinweis */
+@media screen {
+  .sch-fig { container-type: scroll-state; }
+  @container scroll-state(scrollable: inline) {
+    .sch-fig figcaption::after { content: ' · seitlich schieben ↔'; font-weight: 400; }
+    html:lang(en) .sch-fig figcaption::after { content: ' · scroll sideways ↔'; }
+  }
+}
 @media print {
   .sch-fig { break-inside: avoid; overflow: visible; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; max-width: none !important; }
@@ -530,6 +555,9 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#7b5b45"] { fill: #4a3528; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#7a2a23"] { stroke: #f0a79e; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#3b2a1f"] { stroke: #8a6a55; }
+  /* Paschal LOGO.3 (Realismusprüfung 23.12.): oranger Rahmen etwas dunkler, sein brauner Umriss hell */
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#eda25e"] { fill: #b86a24; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#8a4a12"] { stroke: #f3bd8a; }
 }
 /* Papierstile: Masse in ruhigen Zahlen, auch im dunklen Farbschema dunkel auf Papier */
 .sk-fw .skd-text { font-variant-numeric: tabular-nums; }

@@ -11,6 +11,13 @@
 //   PERI DOMINO        roter Rahmen, dunkelbraune Platte; Rahmentiefe 10 cm; wenige kräftige Querprofile in weitem
 //                      Abstand, Randprofil mit abgeschrägter Kante; Ankerstellen in den Rahmen eingelassen (Tasche),
 //                      Mutter rot; lange Richtklemmen über den Stoss
+// Andere Hersteller (Zeichenstil wie Framax, Farben nach ihren Unterlagen und Fotos, abgerufen 23.12.2026):
+//   Paschal LOGO.3     orange lackierter Flachstahlrahmen, dunkle filmbeschichtete Birkensperrholzplatte (paschal.de,
+//                      Produktseite LOGO.3; es gibt auch eine feuerverzinkte Ausführung)
+//   Hünnebeck MANTO    Rahmen vollständig feuerverzinkt, Sperrholz 18 mm mit Phenolharzfilm (dunkelbraun; Aufbau- und
+//                      Verwendungsanleitung MANTO)
+//   NOE NOEtop         Rahmen innen und aussen feuerverzinkt, filmbeschichtete Schalhaut dunkelbraun (noe.eu)
+//   MEVA Mammut XT     Rahmen feuerverzinkt, graue alkus-Vollkunststoffplatte – ohne Holzfasern (meva.net, AuV)
 // In den Papierstilen (Lehrbuch, Sepia, Tusche) ohne Farbe: das System zeigt sich an Profilen, Abständen, Lochreihe,
 // Taschen und Klemmen; die dunkle Platte von DOMINO ist dicht schraffiert. K = drawKit(…).
 import { r1, clamp } from './figure-kit.js';
@@ -27,7 +34,17 @@ const SYSTEMS = {
 };
 // Systeme anderer Hersteller: Zeichenstil nach panel.look ('framax' Stahlrahmen, 'frami' leichter Rahmen, 'domino'
 // flacher Kasten), sonst wie Framax
-export const panelSystem = (id) => SYSTEMS[PANELS[id] && PANELS[id].look] || (/frami/.test(id || '') ? SYSTEMS.frami : /domino/.test(id || '') ? SYSTEMS.domino : SYSTEMS.framax);
+// tone: Farben eines anderen Herstellers (COLORS) bei gleichem Zeichenstil
+const TONES = [[/^paschal-/, 'paschal'], [/^(hb|noe)-/, 'zinc'], [/^meva-/, 'alkus']];
+const toned = new Map();
+export function panelSystem(id) {
+  const sys = SYSTEMS[PANELS[id] && PANELS[id].look] || (/frami/.test(id || '') ? SYSTEMS.frami : /domino/.test(id || '') ? SYSTEMS.domino : SYSTEMS.framax);
+  const t = TONES.find(([re]) => re.test(id || ''));
+  if (!t) return sys;
+  const k = `${sys.key}/${t[1]}`;
+  if (!toned.has(k)) toned.set(k, { ...sys, tone: t[1] });
+  return toned.get(k);
+}
 
 // Rahmentiefe im Schnitt [px]: massstäblich, bei kleinem Massstab nicht dünner als 13 px (Framax) im Verhältnis
 export const panelDepthPx = (sys, sc) => Math.max(sys.depth * sc, (sys.depth / 0.123) * 13);
@@ -41,13 +58,16 @@ const COLORS = {
   framax: { frame: '#b3bac4', plate: '#ecd27a', line: '#334155' },
   frami: { frame: '#e6ebf0', plate: '#f1df94', line: '#334155' },
   domino: { frame: '#d9857a', plate: '#7b5b45', line: '#7a2a23' },
+  // andere Hersteller (sys.tone): dark = dunkle Platte (dicht schraffiert), plastic = Kunststoffplatte ohne Fasern
+  paschal: { frame: '#eda25e', plate: '#7b5b45', line: '#8a4a12', dark: true },
+  zinc: { frame: '#b3bac4', plate: '#7b5b45', line: '#334155', dark: true },
+  alkus: { frame: '#b3bac4', plate: '#dbe1e8', line: '#334155', plastic: true },
 };
 function panelColors(K, sys) {
   const { S, pal, lw } = K;
-  const dark = sys.key === 'domino';
-  if (S.paper) return { frame: pal.paper, plate: pal.paper, line: pal.steelLine, nut: pal.react, hatch: dark ? S.lines('pnl-dunkel', pal.steelLine, 2.4, lw.hatch * 0.85, 45, 0.8) : S.hatch('timberLong') };
-  const c = COLORS[sys.key];
-  return { ...c, nut: pal.react, hatch: !S.hatched ? null : dark ? S.lines('pnl-dunkel', '#3b2a1f', 3, lw.hatch, 45, 0.55) : S.hatch('timberLong') };
+  const { dark = sys.key === 'domino', plastic = false, ...c } = COLORS[sys.tone] || COLORS[sys.key];
+  if (S.paper) return { frame: pal.paper, plate: pal.paper, line: pal.steelLine, nut: pal.react, hatch: plastic ? null : dark ? S.lines('pnl-dunkel', pal.steelLine, 2.4, lw.hatch * 0.85, 45, 0.8) : S.hatch('timberLong') };
+  return { ...c, nut: pal.react, hatch: !S.hatched || plastic ? null : dark ? S.lines('pnl-dunkel', '#3b2a1f', 3, lw.hatch, 45, 0.55) : S.hatch('timberLong') };
 }
 
 // Lage der Querprofile längs eines Elements der Länge h [m] ab seinem Ende; ties: Ankerstellen des Elements. Das

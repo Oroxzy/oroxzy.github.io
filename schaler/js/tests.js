@@ -1427,6 +1427,23 @@ export function coreGroups() {
         check(fw.panel.stack.lying.some(Boolean) === /sk-panel-lying/.test(front) && n(sec, /class="sk-panel-joint"/g) === 2 * (fw.panel.stack.parts.length - 1), `${type}: Aufstockung ${fw.panel.stack.parts.join(' + ')} m – liegende Elemente mit gedrehten Querprofilen, Stoss im Schnitt`);
       }
       {
+        // Farben der anderen Hersteller (Prüfung 23.12., echte Produkte): Paschal orange mit dunkler Platte, MANTO und
+        // NOEtop verzinkt mit dunkler Platte, Mammut XT verzinkt mit grauer Kunststoffplatte ohne Holzfasern – nicht
+        // mehr Doka-Gelb; Doka und PERI unverändert; Papierstile ohne Systemfarben
+        const draw = (type, style) => { setFwStyle(style, { store: false }); const m = mk(type, 'double', 2.5); const fw = computeAll(m).fw; return pressureFigure(m, fw) + frontFigure(m, fw); };
+        const want = { 'paschal-logo3': ['#eda25e', '#7b5b45', true], 'hb-manto': ['#b3bac4', '#7b5b45', true], 'noe-top': ['#b3bac4', '#7b5b45', true], 'noe-top88': ['#b3bac4', '#7b5b45', true], 'meva-mammut-xt': ['#b3bac4', '#dbe1e8', false], 'doka-framax': ['#b3bac4', '#ecd27a', true], 'doka-frami': ['#e6ebf0', '#f1df94', true], 'peri-maximo': ['#d9857a', '#7b5b45', true] };
+        let ok = true;
+        for (const [type, [frame, plate, hatch]] of Object.entries(want)) {
+          const svg = draw(type, 'hatch');
+          const yellow = /#ecd27a|#f1df94/.test(svg);
+          if (!new RegExp(`class="sk-panel-frame[^"]*"[^>]*fill="${frame}"|fill="${frame}"[^>]*class="sk-panel-frame`).test(svg) || !new RegExp(`fill="${plate}"[^>]*class="sk-panel-plate"|class="sk-panel-plate"[^>]*fill="${plate}"`).test(svg)) ok = false;
+          if (yellow !== /^doka-/.test(type) || hatch !== /sk-panel-plate-hatch/.test(svg) || panelSystem(type).key !== (PANELS[type].look || (/frami/.test(type) ? 'frami' : 'framax'))) ok = false;
+          if (/#eda25e|#8a4a12|#ecd27a|#7b5b45/.test(draw(type, 'book')) || /<pattern /.test(draw(type, 'simple'))) ok = false;
+        }
+        setFwStyle('hatch', { store: false });
+        check(ok, 'Rahmenschalung: Farben je Hersteller wie das echte Produkt (Paschal orange/dunkel, MANTO und NOEtop verzinkt/dunkel, Mammut XT verzinkt/graue Kunststoffplatte, nur Doka gelb); Zeichenstil und Papierstile unverändert');
+      }
+      {
         // Rahmenschalung mit Stützböcken: Riegel auf jeder Ankerlage im Schnitt (mit Klemme am Element) und in der Ansicht
         const m = exm('single-panel');
         const fw = computeAll(m).fw;
@@ -4185,6 +4202,11 @@ function round1412SourceGroup() {
     // nur der Kasten breiter, die hohe Skizze blieb klein (Graben-Ansicht 8.6 px; Änderungsprüfung F-1)
     const phone = cssParts.slice(cssParts.indexOf('@container app (max-width: 640px) {')).split('\n}')[0];
     check(/\.sch-fig svg\.sk \{ min-width: calc\(var\(--sk-w, 620\) \* 1\.1px\); \}/.test(phone) && /\.figure-box svg\.sk, \.figure-box svg\.sk-front \{ max-height: none; \}/.test(phone), 'Handy: Skizzen im Massstab ≥ 1.1 ohne Höchsthöhe (Schrift ≥ 11 px)');
+    // Prüfrunde 23.12. (9.7): 641–1279 px Skizzen mindestens im Massstab 1 (vorher bis 4.9 px Schrift), Hinweis zum Schieben
+    const tablet = cssParts.slice(cssParts.indexOf('@media screen { @container app (640px < width < 1280px) {')).split('\n}')[0];
+    check(/\.sch-fig svg\.sk \{ min-width: calc\(var\(--sk-w, 620\) \* 1px\); \}/.test(tablet) && /max-height: none;/.test(tablet) && /\.figure-box > svg\.sk-buoy \{ min-width: calc\(var\(--sk-w, 640\) \* 1px\); \}/.test(tablet), 'Tablet und kleiner Laptop: Skizzen im Massstab ≥ 1 (Schrift ≥ 10 px), nur am Bildschirm, ohne Lücke bei gebrochenen Breiten');
+    check(/@container scroll-state\(scrollable: inline\)/.test(cssParts) && /seitlich schieben ↔/.test(cssParts) && /scroll sideways ↔/.test(cssParts), 'Breite Skizze: Hinweis „seitlich schieben“ (DE/EN), solange sie breiter als ihre Karte ist (nur am Bildschirm)');
+    check(/@media screen \{ @container app \(width >= 1280px\) \{\n  \.figure-box svg\.sk-elev \{ max-height: none; max-width: calc\(var\(--sk-w, 800\) \* 1\.1px\);/.test(cssParts), 'Desktop: Ansicht der Grabenwand ohne Höchsthöhe, höchstens Massstab 1.1 (vorher 0.86, Schrift 8.5 px)');
     // Druck (Prüfrunde 22.12.): Figur mit Schnitt und Querkraft/Moment darf zwischen den Bildern umbrechen – vorher stand
     // auf Seite 1 nur „Skizze“ und die ganze Figur wich auf Seite 2 aus
     const css = await readText('../css/schaler.css');
