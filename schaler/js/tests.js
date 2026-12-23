@@ -11,9 +11,9 @@ import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints,
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
 import { walerSection, beamValues, anchorCapacity, BEAMS, SHEETS, BRACE_FRAMES, framePmax, PANELS, DOCS, DOC_KIND, docLabel, pageRef, nm, panelStacks, panelStack, panelTieRow, panelTies, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, toLink, fromLink, merge, syncCatalog, cloneModel, readFile, readLink } from './model.js';
-import { EXAMPLES, exampleModel } from './examples.js';
+import { EXAMPLES, exampleModel, exampleById } from './examples.js';
 import { termsGroups } from './tests-terms.js';
-import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
+import { computeAll, summaryHtml, sourcesHtml, messages, partsResults, fieldMarks, shortText } from './results.js';
 import { etaTone, verdictOf, verdictHead, panel, subs } from './result-kit.js';
 import { percentText } from '../shared/steps.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
@@ -4207,6 +4207,9 @@ function round1412SourceGroup() {
     check(/\.sch-fig svg\.sk \{ min-width: calc\(var\(--sk-w, 620\) \* 1px\); \}/.test(tablet) && /max-height: none;/.test(tablet) && /\.figure-box > svg\.sk-buoy \{ min-width: calc\(var\(--sk-w, 640\) \* 1px\); \}/.test(tablet), 'Tablet und kleiner Laptop: Skizzen im Massstab ≥ 1 (Schrift ≥ 10 px), nur am Bildschirm, ohne Lücke bei gebrochenen Breiten');
     check(/@container scroll-state\(scrollable: inline\)/.test(cssParts) && /seitlich schieben ↔/.test(cssParts) && /scroll sideways ↔/.test(cssParts), 'Breite Skizze: Hinweis „seitlich schieben“ (DE/EN), solange sie breiter als ihre Karte ist (nur am Bildschirm)');
     check(/@media screen \{ @container app \(width >= 1280px\) \{\n  \.figure-box svg\.sk-elev \{ max-height: none; max-width: calc\(var\(--sk-w, 800\) \* 1\.1px\);/.test(cssParts), 'Desktop: Ansicht der Grabenwand ohne Höchsthöhe, höchstens Massstab 1.1 (vorher 0.86, Schrift 8.5 px)');
+    check(cssParts.indexOf('.sch-mark span { color: inherit; font-size: inherit; }') > cssParts.indexOf('.sch-parts-head span {'), 'Meldung in der Kopfzeile der Schalungsteile in ihrer Farbe, nicht grau');
+    const appSrc = await readText('./app.js');
+    check(/\$\('messages'\)\.innerHTML = '';\n    try \{ applyMarks\(\{ marks: \[\], rows: \{\} \}\); \}/.test(appSrc), 'Rechnung bricht ab: alte Markierungen an den Feldern werden entfernt');
     // Druck (Prüfrunde 22.12.): Figur mit Schnitt und Querkraft/Moment darf zwischen den Bildern umbrechen – vorher stand
     // auf Seite 1 nur „Skizze“ und die ganze Figur wich auf Seite 2 aus
     const css = await readText('../css/schaler.css');
@@ -4559,6 +4562,50 @@ async function uiGroup() {
     wideButton.click();
     await new Promise((r) => setTimeout(r, 100));
     check(!doc.documentElement.classList.contains('wide') && boxOf('#resultCard').top > boxOf('#figureCard').bottom - 1, 'Breitbild aus: wieder untereinander');
+    {
+      // Meldung direkt an der Eingabe: Bock zu niedrig → Auswahl rot, Zeile rot, Kurztext darunter; behoben → weg
+      win.schaler.loadExample('single-panel');
+      const setField = (path, value) => {
+        const el = doc.querySelector(`[data-path="${path}"]`);
+        el.value = value;
+        el.dispatchEvent(new win.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        if (el.tagName !== 'SELECT') el.dispatchEvent(new win.Event('change', { bubbles: true }));
+        win.schaler.update();
+      };
+      setField('pressure.H', '3.2');
+      setField('system.brace.frame', 'hb-sb325');
+      const bock = doc.querySelector('[data-path="system.brace.frame"]');
+      const mark = doc.querySelector('#part-frame .sch-mark.error');
+      check(bock.getAttribute('aria-invalid') === 'true' && !!mark && bock.getAttribute('aria-describedby') === mark.id && doc.getElementById('part-frame').classList.contains('has-error') && /Bock zu niedrig/.test(mark.textContent) && mark.textContent.length < doc.querySelector('#inputIssues li').textContent.length, 'Bock zu niedrig: Auswahl aria-invalid + aria-describedby, Zeile rot, Kurztext unter der Auswahl');
+      check(win.getComputedStyle(bock).borderTopColor === win.getComputedStyle(doc.querySelector('[data-path="pressure.H"]')).borderTopColor ? false : true, 'Bock zu niedrig: Auswahl rot umrandet');
+      const go = mark.querySelector('.sch-mark-go');
+      // Prüfer 23.12. (3): Neuberechnung baut die Meldung neu – der Fokus auf „mehr ↓“ bleibt dort statt auf body
+      go.focus();
+      win.schaler.update();
+      check(!!doc.activeElement && doc.activeElement.classList.contains('sch-mark-go') && !!doc.activeElement.closest('#part-frame'), 'Neuberechnung: Fokus bleibt auf „mehr ↓“ der Meldung');
+      doc.querySelector('#part-frame .sch-mark-go').click();
+      check(doc.querySelector('#inputIssues li').classList.contains('sch-flash'), '„mehr ↓“ führt zur ganzen Meldung im Ergebnis');
+      check(doc.getElementById('parts').scrollWidth <= doc.getElementById('parts').clientWidth + 1, 'Markierung sprengt die Schalungsteile nicht');
+      setField('system.brace.frame', 'doka-variabel-a');
+      setField('pressure.H', '2.7');
+      const bock2 = doc.querySelector('[data-path="system.brace.frame"]');
+      check(!doc.querySelector('.sch-mark') && !bock2.hasAttribute('aria-invalid') && !bock2.hasAttribute('aria-describedby') && !doc.querySelector('.has-error'), 'behoben: Markierung, aria-invalid und aria-describedby sind weg');
+      win.schaler.loadExample('trench-sheets');
+      setField('trench.h', '5.6');
+      const prof = doc.querySelector('[data-path="trench.waler.profile"]');
+      check(prof.classList.contains('sch-bad') && !prof.hasAttribute('aria-invalid') && /Nachweis nicht erfüllt/.test(doc.getElementById(prof.getAttribute('aria-describedby')).textContent), 'Graben: Longarine überlastet → Profil rot mit „Nachweis nicht erfüllt“, ohne aria-invalid');
+    }
+    {
+      win.schaler.loadExample('single-panel');
+      const m = doc.querySelector('[data-path="pressure.method"]');
+      m.value = 'hydro';
+      m.dispatchEvent(new win.Event('change', { bubbles: true }));
+      win.schaler.update();
+      const row = doc.getElementById('part-panel');
+      const mk = row && row.querySelector('.sch-mark');
+      check(!!mk && row.classList.contains('has-error') && mk.classList.contains('error') && !mk.classList.contains('warn') && row.querySelector('[data-path="system.panel.type"]').classList.contains('sch-bad'), 'Rahmenelemente überlastet (hydrostatisch): Warnung am Feld rot wie die Zeile, nicht orange');
+      win.schaler.loadExample('single-panel');
+    }
     for (const [key, value] of keep) {
       if (value === null) win.localStorage.removeItem(key);
       else win.localStorage.setItem(key, value);
@@ -4569,6 +4616,56 @@ async function uiGroup() {
 
 // Die Prüfungen vergleichen deutsche Texte: immer auf Deutsch rechnen, auch wenn im Browser Englisch gewählt ist.
 // Danach Sprache und gespeicherte Wahl wie vorher (die Oberflächenprüfung klickt DE | EN, das speichert die Wahl).
+// Meldung direkt an der Eingabe (results.js fieldMarks, app.js applyMarks): Eingabefehler, Warnungen mit Feld und
+// nicht erfüllte Nachweise stehen am zugehörigen Feld; behoben → keine Markierung
+function marksGroup() {
+  return group('Meldung direkt an der Eingabe', (check) => {
+    const E = (id, fn = () => {}) => { const m = exampleModel(exampleById(id)); fn(m); return m; };
+    const marksOf = (m) => { const all = computeAll(m); return { all, ...fieldMarks(m, all) }; };
+    const long = 'Bock zu niedrig: Die oberste Ankerlage liegt bei 4.83 m, der Bock reicht nur bis 2.81 m. Der Riegel dort ist nicht angeschlossen. Passend wäre z. B. PERI SB-2.';
+    check(shortText(long) === 'Bock zu niedrig: Die oberste Ankerlage liegt bei 4.83 m, der Bock reicht nur bis 2.81 m.', 'Kurztext: erster Satz, Dezimalpunkt und „m.“ richtig getrennt');
+    check(shortText('Passend wäre z. B. PERI SB-2 (S. 12) oder so. Dann weiter.') === 'Passend wäre z. B. PERI SB-2 (S. 12) oder so.', 'Kurztext: „z. B.“ und „S. 12“ beenden den Satz nicht');
+    const cut = shortText(`${'Wort '.repeat(60)}Ende`);
+    check(cut.length <= 152 && cut.endsWith(' …') && shortText('Kurz') === 'Kurz', 'Kurztext: höchstens 150 Zeichen, am Wort gekürzt mit „…“');
+    // Stützbock zu niedrig (Wunsch des Nutzers): Fehler an der Auswahl des Bocks
+    const low = marksOf(E('single-panel', (m) => { m.pressure.H = 3.2; m.system.brace.frame = 'hb-sb325'; syncCatalog(m, 'system.brace.frame'); }));
+    const lowMark = low.marks[0];
+    check(low.marks.length === 1 && lowMark.path === 'system.brace.frame' && lowMark.kind === 'error' && /^Bock zu niedrig: .* reicht nur bis 2\.81 m\.$/.test(lowMark.short) && lowMark.text === low.all.issues[0].text && lowMark.list === 'inputIssues' && lowMark.index === 0, `Bock zu niedrig: Fehler am Feld system.brace.frame, Kern „${lowMark && lowMark.short}“, volle Meldung unverändert im Ergebnis`);
+    const fine = marksOf(E('single-panel'));
+    check(fine.marks.length === 0 && Object.keys(fine.rows).length === 0, 'Beispiel unverändert (Problem behoben): keine Markierung');
+    for (const ex of EXAMPLES) {
+      const r = marksOf(E(ex.id));
+      check(r.marks.every((k) => k.kind === 'warn') && !Object.values(r.rows).includes('bad'), `${ex.id}: Beispiel ohne rote Markierung`);
+    }
+    // Warnung mit Feld: orange, mit Platz der Meldung im Ergebnis
+    const own = E('single-brace', (m) => { m.system.brace.frame = 'custom'; syncCatalog(m, 'system.brace.frame'); });
+    const ownR = marksOf(own);
+    const ownMsgs = messages(own, ownR.all);
+    check(ownR.marks.length >= 1 && ownR.marks.every((k) => k.kind === 'warn' && k.list === 'messages' && ownMsgs[k.index].text === k.text && ownMsgs[k.index].kind === 'warn') && ownR.marks.some((k) => k.path === 'system.brace.frame') && ownR.rows.frame === 'warn', 'eigener Bock: Warnung orange an system.brace.frame, Zeile „Stützbock“ orange');
+    check(ownMsgs.filter((x) => x.kind === 'note' && x.path).every((x) => !ownR.marks.some((k) => k.text === x.text)), 'Hinweise (note) markieren kein Feld');
+    // Nachweis nicht erfüllt: Zeile der Schalungsteile rot
+    const weak = marksOf(E('wall-members', (m) => { m.members.waler.profile = 'UPN 80'; m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 3; }));
+    check(weak.all.issues.length === 0 && weak.rows.waler === 'bad' && weak.rows.tie === 'bad' && weak.rows.sheet === undefined, `Gurt und Anker überlastet: Zeilen rot (${Object.keys(weak.rows).join(', ')})`);
+    // Graben: Nachweis am Profil, Eingabefehler am Feld, Verbaubox an der Plattenlänge
+    const deep = marksOf(E('trench-sheets', (m) => { m.trench.h = 5.6; }));
+    check(deep.all.issues.length === 0 && deep.marks.some((k) => k.path === 'trench.sheet.profile' && k.kind === 'bad' && /Ausnutzung \d+ %/.test(k.short)) && deep.marks.some((k) => k.path === 'trench.waler.profile' && k.kind === 'bad'), 'Graben h = 5.6 m: Wand und Longarine rot am Profil mit Ausnutzung');
+    const gam = marksOf(E('trench-sheets', (m) => { m.trench.gamma = 100; }));
+    check(gam.marks.length === 1 && gam.marks[0].path === 'trench.gamma' && gam.marks[0].kind === 'error', 'Graben: Wichte 100 → Fehler am Feld trench.gamma');
+    const box = marksOf(E('trench-box', (m) => { m.trench.p = 80; }));
+    check(box.marks.length === 1 && box.marks[0].path === 'trench.box.L' && box.marks[0].kind === 'bad' && box.marks[0].list === 'messages', 'Verbaubox überlastet: rot an der Plattenlänge, mit Meldung');
+    const prop = marksOf(E('trench-sheets', (m) => { m.trench.strut.family = 'PROP'; normalizeTrench(m.trench); }));
+    check(prop.all.issues.length === 0 && prop.marks.filter((k) => k.path === 'trench.strut.profile').length === 1 && prop.marks.some((k) => k.path === 'trench.strut.profile' && k.kind === 'bad' && k.list === 'messages'), 'Deckenstütze als Spriess: rot an der Auswahl, mit der Meldung dazu (nicht doppelt)');
+    const pit = marksOf(E('trench-pit', (m) => { m.trench.h = 6; }));
+    check(pit.marks.length >= 1 && pit.marks.every((k) => k.kind === 'error' && k.path.startsWith('trench.')), 'Baugrube h = 6 m: Eingabefehler am Feld');
+    const buoy = marksOf(E('buoy-pipes', (m) => { m.buoyancy.gammaG = 2; }));
+    check(buoy.marks.length === 1 && buoy.marks[0].path === 'buoyancy.gammaG' && buoy.marks[0].kind === 'error', 'Auftrieb: γ_G = 2 → Fehler am Feld');
+    setLanguage('en', { store: false });
+    const en = marksOf(E('single-panel', (m) => { m.pressure.H = 3.2; m.system.brace.frame = 'hb-sb325'; syncCatalog(m, 'system.brace.frame'); }));
+    check(/^Frame too low: .* only reaches 2\.81 m\.$/.test(en.marks[0].short), 'Englisch: Kurztext „Frame too low: … only reaches 2.81 m.“');
+    setLanguage('de', { store: false });
+  });
+}
+
 export async function allTestGroups() {
   const before = lang();
   // gespeicherte Wahl der Sprache und die im Browser gespeicherte Eingabe (schaler-model): Die Oberflächenprüfung lädt
@@ -4583,6 +4680,7 @@ export async function allTestGroups() {
   try {
     const groups = coreGroups();
     const cases = await loadCases();
+    groups.push(marksGroup());
     groups.push(await swGroup());
     groups.push(await round1412SourceGroup());
     // F3: Begriffe im Lösungsweg (Box je Schritt, Erklärung beim Überfahren), wie Grundbauer tests-terms.js

@@ -14,7 +14,7 @@ import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './s
 import { defaultModel, getPath, setPath, syncCatalog, toFile, readFile, toLink, readLink, restoreRaw, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml, newGurtHeight } from './inputs.js';
-import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
+import { computeAll, summaryHtml, messages, sourcesHtml, partsResults, fieldMarks } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 import { normalizeTrench, trenchAction, sheetWord } from './trench.js';
@@ -384,6 +384,7 @@ function update() {
     console.error(error);
     for (const id of ['figure', 'figureMore', 'summary', 'solution']) $(id).classList.add('is-stale');
     $('messages').innerHTML = '';
+    try { applyMarks({ marks: [], rows: {} }); } catch (e) { console.error(e); }
     $('inputIssues').innerHTML = `<li class="error"><span class="msg">${escapeHtml(L('Mit dieser Eingabe bricht die Rechnung ab. Zuletzt geänderten Wert prüfen oder mit ↶ zurück.', 'The calculation stops with these inputs. Check the value changed last or go back with ↶.'))}</span></li>`;
   }
 }
@@ -398,6 +399,62 @@ function withReason(issue) {
   const unit = el && el.dataset.unit;
   const why = numberIssue(raw, unit ? [unit] : undefined);
   return why ? `${why.charAt(0).toUpperCase()}${why.slice(1)} – ${issue.text}` : issue.text;
+}
+
+// Meldung direkt an der Eingabe (fieldMarks in results.js): Feld bzw. Auswahl rot (Fehler, Nachweis nicht erfüllt)
+// oder orange (Warnung) umrandet, Zeile hinterlegt, darunter der Kern der Meldung mit Sprung zur ganzen Meldung im
+// Ergebnis. Nach jeder Rechnung neu gesetzt: Ist das Problem behoben, ist die Markierung weg.
+const MARK_CLASSES = ['has-error', 'has-warn', 'sch-bad', 'sch-warn'];
+function applyMarks({ marks, rows }) {
+  const active = document.activeElement;
+  const refocus = active && active.classList && active.classList.contains('sch-mark-go') ? active.dataset.for : null;
+  for (const box of inputBoxes()) {
+    for (const el of box.querySelectorAll('.sch-mark')) el.remove();
+    for (const el of box.querySelectorAll(MARK_CLASSES.map((c) => `.${c}`).join(','))) el.classList.remove(...MARK_CLASSES);
+    for (const el of box.querySelectorAll('[data-marked]')) {
+      el.removeAttribute('aria-describedby');
+      el.removeAttribute('data-marked');
+    }
+  }
+  for (const [key, kind] of Object.entries(rows)) {
+    const row = document.getElementById(`part-${key}`);
+    if (row) row.classList.add(kind === 'warn' ? 'has-warn' : 'has-error');
+  }
+  marks.forEach((mk, i) => {
+    const el = findField(mk.path);
+    if (!el) return;
+    const rowKey = el.closest('.sch-part') && el.closest('.sch-part').dataset.part;
+    const kind = mk.kind === 'warn' && rowKey && rows[rowKey] === 'bad' ? 'bad' : mk.kind;
+    const red = kind !== 'warn';
+    const tone = red ? 'has-error' : 'has-warn';
+    if (mk.kind === 'error') el.setAttribute('aria-invalid', 'true');
+    else if (!el.classList.contains('sch-bad')) el.classList.add(red ? 'sch-bad' : 'sch-warn');
+    const host = el.closest('label') || el;
+    const row = el.closest('.sch-part');
+    for (const x of [host, row]) {
+      if (!x || x.classList.contains('has-error')) continue;
+      x.classList.remove('has-warn');
+      x.classList.add(tone);
+    }
+    // Fehler in zugeklappten „Weiteren Werten“ klappt showOutput auf; eine Warnung dort bleibt an der Zeile sichtbar
+    const note = document.createElement('p');
+    note.className = `sch-mark ${red ? 'error' : 'warn'}`;
+    note.id = `mark-${i}`;
+    const more = mk.list && mk.short !== mk.text
+      ? ` <button type="button" class="sch-mark-go" data-list="${mk.list}" data-index="${mk.index}" data-for="${escapeHtml(`${mk.path}#${i}`)}" aria-label="${escapeHtml(L('Ganze Meldung im Ergebnis zeigen', 'Show the full message in the result'))}">${escapeHtml(L('mehr', 'more'))} ↓</button>`
+      : '';
+    note.innerHTML = `<span class="sch-mark-ico" aria-hidden="true">${red ? '✕' : '!'}</span><span><span class="sch-mark-kind">${escapeHtml(kind === 'warn' ? L('Warnung: ', 'Warning: ') : kind === 'error' ? L('Fehler: ', 'Error: ') : '')}</span>${subs(escapeHtml(mk.short))}${more}</span>`;
+    // mehrere Meldungen am selben Feld: untereinander, in der Reihenfolge des Ergebnisses
+    let after = host;
+    while (after.nextElementSibling && after.nextElementSibling.classList.contains('sch-mark')) after = after.nextElementSibling;
+    after.insertAdjacentElement('afterend', note);
+    el.setAttribute('aria-describedby', [el.dataset.marked ? el.getAttribute('aria-describedby') : '', note.id].filter(Boolean).join(' '));
+    el.dataset.marked = '1';
+  });
+  if (refocus) {
+    const again = [...document.querySelectorAll('.sch-mark-go')].find((b) => b.dataset.for === refocus);
+    if (again) again.focus();
+  }
 }
 
 function showOutput() {
@@ -420,6 +477,7 @@ function showOutput() {
   for (const el of $('parts').querySelectorAll('[data-result]')) el.innerHTML = stale ? '<span class="sch-part-sub">–</span>' : res[el.dataset.result] || '';
   if (stale) {
     $('messages').innerHTML = '';
+    applyMarks(fieldMarks(m, all));
     return;
   }
   state.fw = all.fw || null;
@@ -449,6 +507,7 @@ function showOutput() {
   const msgs = messages(m, all);
   $('summary').innerHTML = summaryHtml(m, all, msgs);
   $('messages').innerHTML = msgs.map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}">${x.path ? `<button type="button" data-path="${escapeHtml(x.path)}">` : '<span class="msg">'}${subs(escapeHtml(x.text))}${x.path ? '</button>' : '</span>'}</li>`).join('');
+  applyMarks(fieldMarks(m, all, msgs));
   const explain = document.documentElement.dataset.solMode === 'explain';
   const raw = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy, { explain }) : pressureSolution(m, all.fw, { explain });
   // Stufe „Erklärt“: Box „Begriffe“ je Schritt (terms.js), dazu die Erklärung beim Überfahren der Formelzeichen
@@ -727,6 +786,19 @@ function start() {
     if (more) more.open = true;
     el.focus();
   };
+  // „mehr ↓“ an der Eingabe: zur ganzen Meldung im Ergebnis
+  const jumpToMessage = (event) => {
+    const b = event.target.closest('.sch-mark-go');
+    if (!b) return;
+    const li = $(b.dataset.list).children[Number(b.dataset.index)];
+    if (!li) return;
+    li.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const target = li.querySelector('button');
+    if (target) target.focus({ preventScroll: true });
+    li.classList.add('sch-flash');
+    setTimeout(() => li.classList.remove('sch-flash'), 1800);
+  };
+  for (const box of inputBoxes()) box.addEventListener('click', jumpToMessage);
   $('inputIssues').addEventListener('click', jumpToField);
   $('messages').addEventListener('click', jumpToField);
   $('exampleSelect').addEventListener('change', (event) => {

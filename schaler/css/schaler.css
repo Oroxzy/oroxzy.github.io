@@ -592,3 +592,44 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html[data-theme="dark"] .figure-box svg.sk-paperstyle line.dim-tick { stroke: #475569; }
   html[data-theme="dark"] .figure-box svg.sk-paperstyle text.dim-text { fill: #334155; }
 }
+
+/* Meldung direkt an der Eingabe (app.js applyMarks): Feld rot (Fehler, Nachweis nicht erfüllt) oder orange (Warnung)
+   umrandet, Zeile hinterlegt, darunter der Kern der Meldung. Zeichen ✕ bzw. ! und das Wort davor: nicht nur Farbe. */
+select[aria-invalid="true"], select.sch-bad, input[type="text"].sch-bad { border-color: var(--red) !important; background-color: #fff5f5; }
+select.sch-warn, input[type="text"].sch-warn { border-color: #d97706 !important; background-color: #fffbeb; }
+.sch-mark { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 3px 8px; border-radius: 7px; font-size: 12.3px; line-height: 1.35; font-weight: 400; text-align: left; }
+.sch-mark.error { background: #fdecec; color: #991b1b; }
+.sch-mark.warn { background: #fff7e6; color: #92400e; }
+.sch-mark-ico { flex: none; font-weight: 700; }
+.sch-mark-kind { font-weight: 600; }
+.sch-mark span { color: inherit; font-size: inherit; }
+.sch-mark-go { padding: 0 2px; border: none; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.sch-part-ctl > .sch-mark { flex: 0 0 100%; box-sizing: border-box; }
+td > .sch-mark { margin-top: 4px; }
+.sch-field.has-error > .sch-label, .sch-field.has-error > span:first-child, .sch-check.has-error { color: #991b1b; }
+.sch-field.has-warn > .sch-label, .sch-field.has-warn > span:first-child, .sch-check.has-warn { color: #92400e; }
+.sch-part.has-error, .sch-part.has-warn { padding-inline: 10px 8px; border-radius: 7px; }
+.sch-part.has-error { background: color-mix(in srgb, #dc2626 7%, transparent); box-shadow: inset 3px 0 0 #dc2626; }
+.sch-part.has-warn { background: color-mix(in srgb, #d97706 8%, transparent); box-shadow: inset 3px 0 0 #d97706; }
+.sch-part.has-error .sch-part-num { background: #fdecec; color: #991b1b; }
+.sch-part.has-warn .sch-part-num { background: #fef3c7; color: #92400e; }
+.issues li.sch-flash { outline: 2px solid currentColor; outline-offset: 2px; }
+@media screen {
+  html[data-theme="dark"] select[aria-invalid="true"], html[data-theme="dark"] select.sch-bad, html[data-theme="dark"] input[type="text"].sch-bad { background-color: #3a1d1d; }
+  html[data-theme="dark"] select.sch-warn, html[data-theme="dark"] input[type="text"].sch-warn { background-color: #33290f; }
+  html[data-theme="dark"] .sch-mark.error { background: #3a1d1d; color: #fca5a5; }
+  html[data-theme="dark"] .sch-mark.warn { background: #33290f; color: #fcd34d; }
+  html[data-theme="dark"] .sch-field.has-error > .sch-label, html[data-theme="dark"] .sch-field.has-error > span:first-child, html[data-theme="dark"] .sch-check.has-error { color: #fca5a5; }
+  html[data-theme="dark"] .sch-field.has-warn > .sch-label, html[data-theme="dark"] .sch-field.has-warn > span:first-child, html[data-theme="dark"] .sch-check.has-warn { color: #fcd34d; }
+  html[data-theme="dark"] .sch-part.has-error { background: color-mix(in srgb, #f87171 10%, transparent); box-shadow: inset 3px 0 0 #f87171; }
+  html[data-theme="dark"] .sch-part.has-warn { background: color-mix(in srgb, #fbbf24 9%, transparent); box-shadow: inset 3px 0 0 #fbbf24; }
+  html[data-theme="dark"] .sch-part.has-error .sch-part-num { background: #3a1d1d; color: #fca5a5; }
+  html[data-theme="dark"] .sch-part.has-warn .sch-part-num { background: #3a2f12; color: #fcd34d; }
+}
+@media (forced-colors: active) { .sch-mark { border: 1px solid CanvasText; } select[aria-invalid="true"], .sch-bad, .sch-warn { border: 2px dashed CanvasText !important; } }
+@media print {
+  .sch-mark-go { display: none; }
+  .sch-part select[aria-invalid="true"], .sch-part .sch-bad, .sch-part .sch-warn { background-color: transparent !important; }
+  .sch-mark { padding: 1px 0; background: none !important; break-inside: avoid; }
+  .sch-part.has-error, .sch-part.has-warn { background: none; }
+}
