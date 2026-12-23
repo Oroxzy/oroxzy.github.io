@@ -2,7 +2,7 @@
 // und in Sätze gefasst. Reine Funktionen ohne Browser.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, SIDE, germanSan, winChance, pieceOf } from './judge.js';
-import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase } from './phrases.js';
+import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, inTheEnd, MORE, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase } from './phrases.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -118,6 +118,14 @@ export function moveCost(fen, uci, best, reply) {
   return { lost, hit: chess.get(square) ? captureGain(chess, square, chess.turn()) : 0 };
 }
 
+// Was gewinnt der Zug auf der Stelle, in Bauern? Die geschlagene Figur, weniger was der Gegner auf demselben Feld
+// zurückschlägt und was er im Zug davor (last) selbst geschlagen hat
+export function prizeOf(fen, uci, reply, last = null) {
+  const move = new Chess(fen).move(toMove(uci));
+  if (!move.captured) return 0;
+  return VALUE[move.captured] - (reply?.pv[0].slice(2, 4) === move.to ? VALUE[move.promotion || move.piece] || 0 : 0) - (last?.captured ? VALUE[last.captured] : 0);
+}
+
 // was die ziehende Seite in der Variante schlägt oder durch Umwandlung bekommt (taken: nur Geschlagenes)
 function winnings(fen, pv, taken) {
   const chess = new Chess(fen), color = chess.turn(), out = new Set();
@@ -129,12 +137,25 @@ function winnings(fen, pv, taken) {
   return out;
 }
 
-// won: Figuren aus winnings(); genannt wird nur, was wirklich fällt, sonst „Material“
+// won: Figuren aus winnings(); genannt wird nur, was wirklich fällt, sonst heisst es „mehr, als du hergibst“
 function gainWords(gain, won) {
   if (gain >= 8 && won.has('q')) return 'eine Dame';
   if (gain >= 5 && gain < 8 && won.has('r')) return 'einen Turm';
   if (gain >= 3 && gain < 5 && (won.has('n') || won.has('b'))) return 'eine Figur';
-  return gain < 2 && won.has('p') ? 'einen Bauern' : 'Material';
+  return gain < 2 && won.has('p') ? 'einen Bauern' : MORE;
+}
+
+// so heisst der Verlust, wenn die Figur gleich mit dem ersten Zug fällt
+const FALLS = { q: 'eine Dame', r: 'einen Turm', b: 'eine Figur', n: 'eine Figur', p: 'einen Bauern' };
+
+// Züge nach dem ersten, bis der Gewinn auf dem Brett steht (höchstens vier), in deutscher Schreibweise
+function sequel(fen, pv, gain) {
+  const chess = new Chess(fen), color = chess.turn(), start = material(chess, color), sans = [];
+  for (const uci of pv.slice(0, 5)) {
+    try { sans.push(germanSan(chess.move(toMove(uci)).san)); } catch { break; }
+    if (sans.length > 1 && chess.turn() !== color && material(chess, color) - start >= gain) return sans.slice(1);
+  }
+  return [];
 }
 
 const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} und ${items[items.length - 1]}`);
@@ -188,9 +209,20 @@ export function reasons(fen, uci, { pv = [uci], score = null, last = null, who =
   }
   if (move.promotion) add('promotion', `${me} erreicht die letzte Reihe und wird ${move.promotion === 'q' ? 'zur Dame' : move.promotion === 'r' ? 'zum Turm' : move.promotion === 'b' ? 'zum Läufer' : 'zum Springer'}.`, []);
   if (gain >= 1) {
-    const words = gainWords(gain, winnings(fen, pv, his));
-    if (move.captured && VALUE[move.captured] <= gain + 1) add('wins', `${me} schlägt ${target(move.captured)}. ${gainPhrase(words, who)}`, gainPhrase(words, who));
-    else if (!move.promotion) add('wins', his ? gainPhrase(words, who) : `Mit dieser Zugfolge gewinnst du ${words}.`, gainPhrase(words, who));
+    // Fällt gleich mit dem ersten Zug eine Figur, die mehr wert ist als das, was sofort zurückgeschlagen wird, dann heisst
+    // sie auch so: Wer die Dame für einen Läufer verliert, verliert seine Dame und nicht „Material“
+    const back = move.captured && pv[1]?.slice(2, 4) === landed ? move.piece : '', prize = move.captured ? VALUE[move.captured] - (back ? VALUE[back] || 0 : 0) - lost : 0;
+    const named = prize >= 2 && gain >= (back ? 2 : 1) ? FALLS[move.captured] : '', words = named || gainWords(gain, winnings(fen, pv, his));
+    // was man selbst eben dafür geschlagen hat, gehört dazu
+    const paid = his && lost && !back ? ` Du hast dafür nur ${pieceOf(last.captured, 'gegner', true)} bekommen.` : back && back !== 'k' && !move.promotion ? ` ${his ? 'Du bekommst dafür nur' : 'Der Gegner bekommt dafür nur'} ${pieceOf(back, his ? 'gegner' : 'dein', true)}.` : '';
+    if (named) add('wins', `${me} schlägt ${target(move.captured)}. ${gainPhrase(words, who)}${paid}`, gainPhrase(words, who));
+    else if (move.captured && prize >= 1 && words === FALLS[move.captured]) add('wins', `${me} schlägt ${target(move.captured)}. ${gainPhrase(words, who)}`, gainPhrase(words, who));
+    else if (his) {
+      // Der Verlust kommt erst ein paar Züge später: Dann passt „Bauer schlägt Bauer, das kostet dich eine Figur“ nicht
+      const next = sequel(fen, pv, gain);
+      if (next.length || !move.promotion) add('wins', `${move.captured ? `${me} schlägt ${target(move.captured)}. ` : ''}${next.length ? `Dann folgt zum Beispiel ${next.join(', ')}. ` : ''}${inTheEnd(words)}`, inTheEnd(words));
+    } else if (!move.promotion) add('wins', words === MORE ? gainPhrase(words) : `Mit dieser Zugfolge gewinnst du ${words}.`, gainPhrase(words));
+    if (out.at(-1)?.kind === 'wins') out.at(-1).gain = gain;
   }
   if (inCheck && !(score && score.mate > 0)) add('evade', move.piece === 'k' ? WHY.kingOut : move.captured ? `${me} schlägt die Figur, die dir Schach gibt.` : `${me} stellt sich schützend vor deinen König.`, move.piece === 'k' ? WHY.kingOut : move.captured ? WHY.takeAttacker : WHY.block);
   const line = lineMotif(after, landed);
@@ -270,7 +302,17 @@ export function explainThreat(fen, now, line) {
   const sharp = found.find((r) => ['mate', 'forced-mate', 'fork', 'wins', 'promotion'].includes(r.kind));
   if (!sharp || gainForThem < 10) return null;
   const text = sharp.kind === 'forced-mate' ? `Das führt zum Matt in ${line.mate} Zügen, wenn du nichts dagegen tust.` : sharp.text;
-  return { uci: line.pv[0], mate: sharp.kind === 'mate', text, say: sharp.say };
+  return { uci: line.pv[0], mate: sharp.kind === 'mate', small: sharp.kind === 'wins' && sharp.gain < 2, text, say: sharp.say };
+}
+
+// Bleibt die bedrohte Figur nach dem Zug uci in Gefahr? Nur wo es sich sicher sagen lässt: Sie steht noch dort und hängt,
+// und der Angreifer lebt noch. Auch ein Schach dazwischen schiebt die Drohung nur auf
+export function threatStays(fen, uci, threatUci) {
+  const chess = new Chess(fen), target = threatUci.slice(2, 4), prize = chess.get(target), hunter = chess.get(threatUci.slice(0, 2));
+  if (!prize || VALUE[prize.type] < 3 || !hunter || prize.type === 'k') return false;
+  chess.move(toMove(uci));
+  const still = (square, piece) => { const now = chess.get(square); return now?.type === piece.type && now.color === piece.color; };
+  return still(target, prize) && still(threatUci.slice(0, 2), hunter) && isHanging(chess, target);
 }
 
 // Verhindert der Zug uci das drohende Matt threatUci?

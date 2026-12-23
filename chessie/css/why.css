@@ -55,6 +55,10 @@ html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); le
 .coach-strip [data-why="0"] { display: none; }
 .coach-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
 .coach-actions[hidden] { display: none; }
+/* man klickt aufs Brett, aber es braucht einen Knopf */
+.coach-actions.nudge button { animation: coach-nudge 0.45s ease-in-out 2; }
+@keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; } } }
 .coach-actions button { min-height: 32px; padding: 4px 10px; }
 html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size: var(--fs-s); font-weight: 700; }
 .coach-strip.single :is([data-why="-1"], .why-count) { display: none; }

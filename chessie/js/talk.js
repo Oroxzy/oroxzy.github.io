@@ -25,8 +25,12 @@ export function quiet(gently = false) {
   changed();
 }
 
-// texts: Bausteine (Leeres fällt weg); pause: Sekunden Vorrang für einen Klang; from: Abschnitt, zu dem sie gehören
-export function tell(texts, pause = 0.2, from = round) {
+// Es geht weiter (der Gegner zieht): Was noch nicht angefangen hat und nicht gleich drankommt, wäre bald veraltet
+export const hurry = (soon = 0) => windDown(soon);
+
+// texts: Bausteine (Leeres fällt weg); pause: Sekunden Vorrang für einen Klang; from: Abschnitt, zu dem sie gehören;
+// late: Kommt es so viele Sekunden zu spät (ein Lob, ein Eröffnungsname), bleibt es weg
+export function tell(texts, pause = 0.2, from = round, late = Infinity) {
   const list = [texts].flat().filter(Boolean);
   if (from !== round || !list.length || said.join('|').includes(list.join('|'))) return;
   said.push(...list);
@@ -34,7 +38,7 @@ export function tell(texts, pause = 0.2, from = round) {
   // vor dem ersten Klick in die Seite bleibt es still, statt dass später alles auf einmal losgeht
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   if (isOn()) variety.note(list);
-  follow(list, pause);
+  follow(list, pause, late, () => { if (from === round) { said = said.filter((text) => !list.includes(text)); changed(); } });
 }
 
 export const again = () => say(said);

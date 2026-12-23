@@ -10,6 +10,7 @@ export class CoachShow extends WhyShow {
   constructor(options) {
     super(options);
     this.onStep = options.onStep;
+    this.onNudge = options.onNudge;
     this.row = make('div', 'coach-actions');
     this.strip.classList.add('coach-strip');
     this.strip.append(this.row);
@@ -52,8 +53,22 @@ export class CoachShow extends WhyShow {
     return run;
   }
 
-  // Klick aufs Brett: weiter; am Ende schliesst er einen Rückblick, sonst entscheiden die Knöpfe
-  tap() { if (this.index < this.why.steps.length - 1) this.go(1); else this.close(); }
+  // Klick aufs Brett: weiter; am Ende schliesst er einen Rückblick. Entscheiden die Knöpfe, dann leuchten sie kurz auf,
+  // damit niemand vergeblich zu ziehen versucht
+  tap() {
+    const { steps } = this.why, last = this.index === steps.length - 1;
+    if (!last && !steps[this.index].wait) this.go(1);
+    else if (last && this.closing) this.close();
+    else {
+      this.row.classList.remove('nudge');
+      void this.row.offsetWidth;                            // sonst beginnt die Bewegung nicht von vorn
+      this.row.classList.add('nudge');
+      this.onNudge();
+    }
+  }
+
+  // Knopf „Besseren Zug zeigen“ im Rückblick: weiter, und danach läuft er von selbst
+  next() { this.play(this.index + 1, true); }
 
   close() { if (this.closing && this.stop()) this.closing(); }
 

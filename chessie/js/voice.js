@@ -136,14 +136,15 @@ export function hush() {
   until = 0;
 }
 
-export function windDown() {
+// Der laufende Satz kommt noch zu Ende, alles Weitere fällt weg; soon: auch, was in so vielen Sekunden anfinge, bleibt
+export function windDown(soon = 0) {
   turn++;
   queue = Promise.resolve();
   const now = context?.currentTime ?? 0;
   // was zu einem angefangenen Satz gehört („Der beste Zug ist:“ und der Zug), kommt noch
   let open = false;
   playing = playing.filter(({ source, at, lead, text }) => {
-    const stays = open || at <= now + (lead ? SEAM : 0);
+    const stays = open || at <= now + Math.max(lead ? SEAM : 0, soon);
     open = stays && text.endsWith(':');
     if (!stays) { try { source.stop(); } catch { /* schon zu Ende */ } }
     return stays;
@@ -174,16 +175,17 @@ export function say(texts, pause) {
   return follow(texts, pause);
 }
 
-export function follow(texts, pause = 0.05) {
+// late: Käme die Ansage so viele Sekunden später als gedacht, weil noch etwas anderes läuft, fällt sie weg (dropped)
+export function follow(texts, pause = 0.05, late = Infinity, dropped = () => {}) {
   if (!on || document.hidden) return queue;
   const mine = turn, since = performance.now();
   // sofort laden, aber der Reihe nach einplanen
   const clips = recordings(texts);
-  queue = queue.then(() => schedule(clips, pause, mine, since));
+  queue = queue.then(() => schedule(clips, pause, mine, since, late, dropped));
   return queue;
 }
 
-async function schedule(clips, pause, mine, since) {
+async function schedule(clips, pause, mine, since, late, dropped) {
   try {
     const list = await clips;
     // fehlt ein Stück, bleibt die ganze Ansage weg: „Der beste Zug ist:“ ohne den Zug wäre Unsinn
@@ -192,6 +194,7 @@ async function schedule(clips, pause, mine, since) {
     if (!context) return;
     // das Laden zählt zur Pause
     let at = Math.max(context.currentTime + Math.max(0.05, pause - (performance.now() - since) / 1000), until && until + REST);
+    if (at - context.currentTime + (performance.now() - since) / 1000 > pause + late) { dropped(); return; }
     let lead = false;
     for (const { text, buffer, start, length, parts } of list) {
       const source = context.createBufferSource(), volume = context.createGain();

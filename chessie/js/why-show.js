@@ -49,7 +49,7 @@ export class WhyShow {
     this.speak(step.say);
     this.draw(calm() ? Infinity : 0);
     if (!calm()) { await this.perform(step, alive); if (!alive()) return; }
-    if (!auto || last) return;
+    if (!auto || last || step.wait) return;                 // wait: Hier entscheidet ein Knopf, ob es weitergeht
     // lang genug zum Lesen, und die Stimme ausreden lassen
     await sleep(Math.max(700, 1300 + step.text.length * 34 - (performance.now() - since)));
     while (alive() && this.speaking()) await sleep(80);

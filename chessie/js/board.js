@@ -190,6 +190,8 @@ export function motionTiming(kind, distance) {
 export class Board {
   // options: movesFrom(square) → [{ to, capture, own, strong }] (own = spielbar, strong = kräftige Punkte auch ohne own),
   // onMove(from, to), onSelect(square | null), onSquare(square) → true, wenn der Klick damit erledigt ist
+  // onMiss(from, to, dragged): Die gewählte Figur sollte auf ein Feld, auf das sie nicht darf; onStuck(square): Eine Figur
+  // ohne einen erlaubten Zug ist angewählt
   constructor(svg, options) {
     this.svg = svg;
     this.options = options;
@@ -703,6 +705,7 @@ export class Board {
     if (event.button || (this.drag && event.pointerId !== this.drag.id)) return;   // ein zweiter Finger stört das Ziehen nicht
     this.stopCelebrating();
     this.settle();
+    this.pushed = null;                          // eine eingeklemmte Figur, die man trotzdem ziehen will
     const square = this.squareAt(event);
     if (!square || this.options.onSquare?.(square)) return;
     const targets = this.selected ? this.options.movesFrom(this.selected) : [];
@@ -713,12 +716,14 @@ export class Board {
       this.options.onMove(from, square);
       return;
     }
-    if (!this.pieces.has(square)) { if (this.selected) this.select(null); return; }
+    // daneben: leeres Feld oder Figur des Gegners (eine eigene Figur wechselt nur die Auswahl)
+    const from = this.selected, missed = from && this.pieces.get(square)?.color !== this.pieces.get(from)?.color;
+    if (!this.pieces.has(square)) { if (from) { this.select(null); if (missed) this.options.onMiss?.(from, square, false); } return; }
     // eine von selbst gewählte Figur (preselected) gilt beim ersten Klick als neu angewählt
     const again = this.selected === square && this.preselected !== square;
-    if (!again) this.select(square);
+    if (!again) { this.select(square); if (missed) this.options.onMiss?.(from, square, false); }
     // ziehen darf man nur Figuren, die jetzt einen eigenen Zug haben
-    if (!this.options.movesFrom(square).some((t) => t.own)) { if (again) this.select(null); return; }
+    if (!this.options.movesFrom(square).some((t) => t.own)) { if (again) this.select(null); else if (!missed) this.options.onStuck?.(square); this.pushed = { square, id: event.pointerId }; return; }
     event.preventDefault();
     this.svg.setPointerCapture(event.pointerId);
     this.drag = { square, again, id: event.pointerId, x: event.clientX, y: event.clientY, image: null };
@@ -753,7 +758,13 @@ export class Board {
   }
 
   up(event) {
-    const drag = this.drag;
+    const drag = this.drag, pushed = this.pushed;
+    if (pushed && event.pointerId === pushed.id) {
+      const to = this.squareAt(event);
+      this.pushed = null;
+      if (to && to !== pushed.square) this.options.onMiss?.(pushed.square, to, true);
+      return;
+    }
     if (!drag || event.pointerId !== drag.id) return;
     const square = this.squareAt(event);
     const moved = Boolean(drag.image);
@@ -761,7 +772,7 @@ export class Board {
     if (!moved) { if (drag.again) this.select(null); return; }
     const target = this.options.movesFrom(drag.square).find((t) => t.to === square && t.own);
     // gezogen: die Figur steht schon da und setzt nur noch auf (kein zweiter Weg vom Startfeld)
-    if (target) { this.selected = null; this.dropped = true; this.options.onMove(drag.square, square); this.dropped = false; }
+    if (target) { this.selected = null; this.dropped = true; this.options.onMove(drag.square, square); this.dropped = false; } else if (square && square !== drag.square) this.options.onMiss?.(drag.square, square, true);
   }
 
   endDrag() {

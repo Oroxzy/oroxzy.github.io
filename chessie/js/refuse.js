@@ -1,0 +1,46 @@
+// Warum geht dieser Zug nicht? Wer die Regeln erst lernt, soll nicht raten müssen, wenn eine Figur stehen bleibt. Rein, ohne
+// DOM; geprüft in tests-core.js, die Sätze stehen in phrases.js (REFUSE, HOW_IT_MOVES).
+const FILES = 'abcdefgh';
+const at = (square) => [FILES.indexOf(square[0]), Number(square[1])];
+
+// Käme die Figur so ans Ziel, wenn es den König nicht gäbe? 'ok' | 'blocked' (etwas steht im Weg) | 'castle' (König zwei
+// Felder zur Seite) | 'shape' (so zieht sie nicht)
+function reach(chess, from, to) {
+  const { type, color } = chess.get(from), [x1, y1] = at(from), [x2, y2] = at(to), dx = x2 - x1, dy = y2 - y1, ax = Math.abs(dx), ay = Math.abs(dy), goal = chess.get(to);
+  const free = () => { const sx = Math.sign(dx), sy = Math.sign(dy); for (let i = 1; i < Math.max(ax, ay); i++) if (chess.get(FILES[x1 + i * sx] + (y1 + i * sy))) return false; return true; };
+  const mine = goal?.color === color ? 'blocked' : 'ok';
+  if (type === 'n') return ax * ay === 2 ? mine : 'shape';
+  if (type === 'k') {
+    if (Math.max(ax, ay) === 1) return mine;
+    if (from !== (color === 'w' ? 'e1' : 'e8') || dy || ax !== 2) return 'shape';
+    return (dx > 0 ? ['f', 'g'] : ['d', 'c', 'b']).some((file) => chess.get(file + from[1])) ? 'blocked' : 'castle';
+  }
+  if (type === 'p') {
+    const step = color === 'w' ? 1 : -1;
+    if (ax === 1 && dy === step) return goal ? mine : 'shape';
+    if (dx || !(dy === step || (dy === 2 * step && y1 === (color === 'w' ? 2 : 7)))) return 'shape';
+    return goal || !free() ? 'blocked' : 'ok';
+  }
+  const straight = !dx || !dy, slanted = ax === ay;
+  if (!(type === 'r' ? straight : type === 'b' ? slanted : straight || slanted)) return 'shape';
+  return free() ? mine : 'blocked';
+}
+
+// 'check' | 'exposed' | 'blocked' | 'castle' | 'shape', oder null, wenn der Zug geht oder die Figur nicht am Zug ist
+export function whyNot(chess, from, to) {
+  const piece = chess.get(from);
+  if (!piece || piece.color !== chess.turn() || from === to || chess.moves({ square: from, verbose: true }).some((move) => move.to === to)) return null;
+  const how = reach(chess, from, to);
+  if (chess.inCheck()) return piece.type === 'k' && how === 'ok' ? 'exposed' : 'check';
+  // darf die Figur gar nirgends hin, weil sie den König schützt, dann ist das der Grund und nicht ihre Gangart
+  return how === 'ok' || whyIdle(chess, from) === 'exposed' ? 'exposed' : how;
+}
+
+// Eine Figur ohne erlaubten Zug: 'check' (im Schach hilft sie nicht), 'helpless' (der König selbst kann nicht ausweichen)
+// oder 'exposed' (sie schützt den König), sonst null (sie steht nur eingeklemmt)
+export function whyIdle(chess, square) {
+  const piece = chess.get(square);
+  if (!piece || piece.color !== chess.turn() || chess.isGameOver() || chess.moves({ square }).length) return null;
+  if (chess.inCheck()) return piece.type === 'k' ? 'helpless' : 'check';
+  return FILES.split('').some((file) => [1, 2, 3, 4, 5, 6, 7, 8].some((rank) => file + rank !== square && reach(chess, square, file + rank) === 'ok')) ? 'exposed' : null;
+}

@@ -138,34 +138,80 @@ const STRICT = [
   { inaccuracy: 5, missed: 10, mistake: 10, blunder: 15 },     // Stark, Voll
 ];
 const LOST_ANYWAY = 10, HOPELESS = 3;     // Gewinnchance (%), unter der die Partie schon vorher verloren war
+const GIFT = 8;                           // so viele Prozentpunkte schenkt ein Zug, der ein Fehler des Gegners war
+const BIG_PRIZE = 4;                      // Turm oder Dame gewonnen (auch gegen eine kleinere Figur)
+const LOSING = 25;                        // Gewinnchance (%), unter der man längst schlecht steht: Kleineres lehrt dann nichts mehr
+const FREE = 3, LEFT = 200;               // eine Figur umsonst (Bauern); so viel (Hundertstel) ist es wert, dass sie stehen blieb
+// ein verpasstes Matt in 1 oder 2 Zügen hört jeder; eines in 3 Zügen sieht ein Anfänger noch nicht, dort steht es nur da
+export const mateLimit = (level) => (level < 2 ? 2 : 3);
 
 // before: Bewertung des besten Zugs, after: nach dem gespielten Zug – beide aus Sicht des Spielers.
 // earlier: seine Gewinnchance vor dem letzten Zug des Gegners (null: unbekannt); daran sieht man, ob der etwas geschenkt hat.
-// lost, hit: moveCost() aus explain.js; level: Spielstufe
-export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, level = 2 } = {}) {
+// lost, hit: moveCost(), won: prizeOf() aus explain.js, offer: dasselbe für den besten Zug; level: Spielstufe
+// Ergebnis: grade; loss (Prozentpunkte); mate: Matt in 1 bis 3 Zügen, das man ausgelassen hat (sonst 0); free: verpasst nur,
+// weil eine Figur umsonst stehen blieb; gifted: Der Gegner hatte eben etwas geschenkt
+export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, won = 0, offer = 0, level = 2 } = {}) {
   const had = winChance(before), has = winChance(after), loss = Math.max(0, had - has);
   const limit = STRICT[Math.min(level >> 1, STRICT.length - 1)], gift = earlier === null ? 0 : had - earlier;
+  // ein Matt in 1 ist auch verpasst, wenn danach noch eines möglich bleibt; sonst zählt nur, dass es weg ist
+  const mate = !isBest && before.mate > 0 && before.mate <= 3 && (before.mate === 1 || !(after.mate > 0)) ? before.mate : 0;
+  // eine Figur stand frei zum Schlagen und blieb stehen: Das sagt Chessie auch, wenn man längst gewinnt
+  const ignored = !isBest && offer >= FREE && won < 1 && before.cp - after.cp >= LEFT;
   const rate = () => {
-    if ((isBest || loss < 2) && gift >= 12 && has >= earlier + 10) return 'found';
+    if ((isBest || loss < 2) && gift >= 12 && has >= earlier + 10 && !mate) return 'found';
+    // Dame oder Turm gewonnen, oder eine Figur fürs Matt geopfert: Das ist ein Lob wert, auch wenn man längst gewinnt
+    if (won >= BIG_PRIZE && loss < limit.inaccuracy && !mate && !(after.mate < 0)) return 'found';
+    if (isBest && after.mate > 0 && after.mate <= 3 && hit >= 3) return 'found';
     if (isBest) return 'best';
     if (after.mate > 0) return loss >= limit.inaccuracy ? 'inaccuracy' : 'good';
     if (after.mate < 0 && !(before.mate < 0)) return had >= LOST_ANYWAY ? 'blunder' : had >= HOPELESS ? 'mistake' : 'inaccuracy';
-    if (loss >= limit.missed && gift >= 8 && has >= earlier - 7 && lost < 2) return 'missed';
+    if (loss >= limit.missed && gift >= GIFT && has >= earlier - 7 && lost < 2) return 'missed';
+    if (had < LOSING && hit < 3) return loss >= limit.inaccuracy ? 'inaccuracy' : 'good';
     if (loss >= limit.blunder && (lost >= 3 || loss >= 30)) return 'blunder';
     if (loss >= limit.mistake) return 'mistake';
     // die Partie ist längst entschieden: Eine glatt eingestellte Figur ist nicht „gut“, aber auch kein Misston; die Dame schon
     if (lost >= 8 && hit >= 8 && had >= HOPELESS) return 'mistake';
     return loss >= limit.inaccuracy || (lost >= 3 && hit >= 3) ? 'inaccuracy' : 'good';
   };
-  return { grade: rate(), loss };
+  let grade = rate();
+  if (mate && !isNotable(grade)) grade = mate <= mateLimit(level) ? 'missed' : 'inaccuracy';
+  const free = ignored && !isNotable(grade);
+  if (free) grade = 'missed';
+  return { grade, loss, mate, free, gifted: gift >= GIFT };
+}
+
+// Unterbrechen darf Chessie nur, wenn sie auch sagen kann, warum. why: Gründe für den besseren Zug (explainMove), reason:
+// Antwort des Gegners (explainMistake). Droht nichts Greifbares, war es eine verpasste Chance, wenn der bessere Zug etwas
+// Greifbares gebracht hätte, und sonst nur ungenau. Hat sich die Partie gedreht, bleibt es beim Urteil
+const TANGIBLE = new Set(['mate', 'forced-mate', 'fork', 'wins', 'promotion', 'pin', 'skewer']);
+const TURNED = 30;
+export function tellable(grade, { why = [], reason = null, mate = 0, loss = 0 } = {}) {
+  if (!isNotable(grade)) return grade;
+  if (mate) return reason && !reason.text ? 'missed' : grade;
+  if (grade !== 'missed' && (!reason || reason.text)) return grade;        // ohne Antwort ist die Partie zu Ende (Patt)
+  if (why.some(({ kind }) => TANGIBLE.has(kind))) return 'missed';
+  return loss >= TURNED && grade !== 'missed' ? grade : 'inaccuracy';
+}
+
+// Hält Chessie nach dem Zug index an? grades: Einstufungen der Partie, offered: Der beste Zug stand schon da („Hilfen: immer“).
+// Eine Figur, die umsonst stehen blieb, ist kurz nach dem letzten Halt keinen neuen wert: Sonst steht die Partie bei Anfängern
+// alle paar Züge still (gemessen 13 statt 10 % der Züge)
+const RECENT = 3;                         // eigene Züge
+export function stopsFor(grades, index, offered = false) {
+  const made = grades[index];
+  if (!made || !isNotable(made.grade) || (offered && made.grade === 'missed')) return false;
+  if (!made.free) return true;
+  for (let i = 1; i <= RECENT; i++) if (grades[index - 2 * i]?.stopped) return false;
+  return true;
 }
 
 // Die wichtigsten eigenen Züge der Partie für den Rückblick, in der Reihenfolge der Partie: zuerst zählt, was am meisten
-// gekostet hat; bleibt Platz, kommen entdeckte Fehler des Gegners dazu. own(index): eigener Zug?
+// gekostet hat (ein verpasstes Matt wiegt schwer, auch wenn man weiter gewinnt); bleibt Platz, kommen entdeckte Fehler des
+// Gegners dazu, der grösste Gewinn zuerst. own(index): eigener Zug?
 export function keyMoments(grades, total, own, count = 3) {
   const all = Object.entries(grades).map(([index, grade]) => ({ index: Number(index), ...grade })).filter(({ index }) => index < total && own(index));
-  const by = (list) => list.sort((a, b) => (b.loss || 0) - (a.loss || 0) || a.index - b.index);
-  const bad = by(all.filter(({ grade }) => isNotable(grade))), good = all.filter(({ grade }) => grade === 'found');
+  const by = (list, weight) => list.sort((a, b) => weight(b) - weight(a) || a.index - b.index);
+  const bad = by(all.filter(({ grade }) => isNotable(grade)), ({ loss = 0, mate }) => loss + (mate ? 40 - 10 * mate : 0)), good = by(all.filter(({ grade }) => grade === 'found'), ({ won = 0 }) => won);
   return [...bad, ...good].slice(0, count).map(({ index }) => index).sort((a, b) => a - b);
 }
 

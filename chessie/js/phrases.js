@@ -69,9 +69,12 @@ export function forkPhrase(types, who = 'du') {
   const [a, b] = [...types].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y));
   return `Gabel! Das greift ${a === b ? TWO[a] : `${PIECE[a].den} und ${PIECE[b].den}`} gleichzeitig an.`;
 }
-export const GAINS = ['eine Dame', 'einen Turm', 'eine Figur', 'Material', 'einen Bauern'];
+export const GAINS = ['eine Dame', 'einen Turm', 'eine Figur', 'einen Bauern'];
+export const MORE = 'mehr';                  // mehr, als man hergibt: Mit „Material“ kann nichts anfangen, wer die Regeln erst lernt
 const lose = (words) => words.replace('eine Dame', 'deine Dame');
-export const gainPhrase = (words, who = 'du') => (who === 'du' ? `Damit gewinnst du ${words}.` : `Das kann dich ${lose(words)} kosten.`);
+export const gainPhrase = (words, who = 'du') => (who === 'er' ? `Das kann dich ${lose(words)} kosten.` : words === MORE ? 'Damit bekommst du mehr, als du hergibst.' : `Damit gewinnst du ${words}.`);
+// der Verlust kommt erst ein paar Züge nach der Antwort des Gegners
+export const inTheEnd = (words) => (words === MORE ? 'Am Ende verlierst du mehr, als du bekommst.' : `Am Ende kostet dich das ${lose(words)}.`);
 export const mateIn = (n, who = 'du') => (who === 'du' ? `Das führt zum Matt in ${n} Zügen.` : `Damit kann er dich in ${n} Zügen matt setzen.`);
 export const checkPhrase = (who = 'du') => (who === 'du' ? 'Damit gibst du Schach, und der Gegner muss sofort reagieren.' : 'Damit kann er dir Schach geben.');
 export const attackPhrase = (type, who = 'du') => (who === 'du' ? `Damit greifst du ${pieceOf(type, 'gegner', true)} an.` : `Damit kann er ${pieceOf(type, 'dein', true)} angreifen.`);
@@ -108,6 +111,7 @@ export const WHY = {
   threatMate: 'Das wäre matt!',
   stopsMate: 'Damit verhinderst du das Matt.',
   mateStays: 'Vorsicht, das Matt droht trotzdem weiter.',
+  threatStays: 'Die Drohung bleibt aber bestehen. Kümmere dich im nächsten Zug darum.',
 };
 // dieselben Gründe, wenn der Gegner zieht; nur was bei Drohungen und starken Antworten vorkommt
 export const THEIRS = {
@@ -143,19 +147,27 @@ const GRADE = {
   mistake: ['Das war ein Fehler.', 'Das war leider ein Fehler.', 'Das war nicht gut.', 'Da ist etwas schiefgegangen.', 'Schade, das war kein guter Zug.'],
   blunder: ['Das war ein Patzer.', 'Oh, das war ein grober Fehler.', 'Autsch, das kann teuer werden.', 'Das war ein schwerer Fehler.'],
 };
-export const gradeWords = (grade) => GRADE[grade] || [];
+// ohne Geschenk des Gegners (gifted falsch) passt nur, was nicht von seinem Fehler spricht
+const PLAIN = { missed: GRADE.missed.slice(0, 2), found: ['Gut gesehen!', 'Sehr aufmerksam!', 'Stark gespielt!', 'Ausgezeichnet!'] };
+export const gradeWords = (grade, gifted = true) => (!gifted && PLAIN[grade]) || GRADE[grade] || [];
+// ein ausgelassenes Matt, nach Zügen; welcher Zug es gewesen wäre, verrät der Satz nicht
+export const MISSED_MATE = { 1: 'Du hättest sofort mattsetzen können.', 2: 'Du hättest in zwei Zügen mattsetzen können.', 3: 'Du hättest in drei Zügen mattsetzen können.' };
+// eine Figur stand frei zum Schlagen und blieb stehen; welche, verrät der Satz ebenfalls nicht
+export const MISSED_PIECE = 'Du hättest eine Figur gewinnen können.';
 // „Fehler erklären“ (coach.js): nach einem Fehler, der die Partie nicht kippt; beim zweiten Versuch davor und danach; Rückblick
 export const STILL = 'Du stehst aber immer noch gut.';
 export const RETRY = ['Versuch es nochmals. Findest du einen besseren Zug?', 'Schau nochmals genau hin. Was könntest du besser machen?'];
 export const IMPROVED = ['Ja, das ist besser!', 'Genau, jetzt passt es.', 'Siehst du, es geht doch!'];
 export const MOMENTS = 'Schauen wir uns deine wichtigsten Züge nochmals an.';
 // better: Bausteine des besseren Zugs; reason: { phrase, say } der besten Antwort des Gegners; why: Gründe für den besseren Zug
-// (verpasste Chance: Da hat der eigene Zug nichts verdorben, zu erklären ist das Geschenk)
-export function gradePhrases({ grade, better = [], reason = null, why = [] }, pick = (list) => list[0]) {
-  const words = gradeWords(grade);
+// (verpasste Chance: Da hat der eigene Zug nichts verdorben, zu erklären ist das Geschenk); mate: ausgelassenes Matt
+export function gradePhrases({ grade, better = [], reason = null, why = [], mate = 0, free = false, gifted = true }, pick = (list) => list[0]) {
+  const words = gradeWords(grade, gifted);
   if (!words.length) return [];
   const out = [pick(words)];
   if (grade === 'best' || grade === 'found') return out;
+  if (mate) out.push(MISSED_MATE[mate]);
+  else if (free) out.push(MISSED_PIECE);
   const answer = grade !== 'missed' && reason?.phrase?.length && reason.say?.length;
   if (answer) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
   if (better?.length) out.push(pick(answer ? LEADS.instead : LEADS.better), ...better, ...(grade === 'missed' ? why : []));
@@ -236,6 +248,15 @@ export const HOW_IT_MOVES = {
   k: 'Der König zieht ein Feld in jede Richtung, aber nie auf ein angegriffenes Feld.',
 };
 
+// Warum geht ein Zug nicht? (refuse.js) Bewegt sich die Figur gar nicht so, steht hier HOW_IT_MOVES
+export const REFUSE = {
+  check: 'Dein König steht im Schach. Den musst du zuerst retten.',
+  helpless: 'Dein König kann nicht ausweichen. Eine andere Figur muss ihm helfen.',
+  exposed: 'Das geht nicht, sonst steht dein König im Schach.',
+  blocked: 'Da steht eine Figur im Weg.',
+  castle: 'Rochieren geht nur, wenn König und Turm noch nie gezogen haben und der König über kein angegriffenes Feld muss.',
+};
+
 // ---------- alle Bausteine ----------
 // [{ text, where, after }]; after: Satzanfang, auf den der Baustein folgt (Betonung, als Vortext an ElevenLabs)
 export function allPhrases() {
@@ -243,15 +264,15 @@ export function allPhrases() {
   const add = (where, ...texts) => { for (const text of texts.flat()) out.push({ where, text }); };
   const both = (list, phrase) => list.flatMap((item) => ['du', 'er'].map((who) => phrase(item, who)));
   add('Anfang', Object.values(LEADS).flat());
-  add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
+  add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), gainPhrase(MORE), [...GAINS, MORE].map(inTheEnd), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
   add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
-  add('Einstufung', Object.values(GRADE).flat(), STILL, RETRY, IMPROVED, MOMENTS);
+  add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, RETRY, IMPROVED, MOMENTS);
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));
   add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),
     [...'kqrbnp'].flatMap((type) => [SOLVE.guards(type), SOLVE.helps(type), ...['q', 'r'].map((attacker) => SOLVE.cover(type, attacker))]), ['q', 'r'].flatMap((type) => [SOLVE.also(type), SOLVE.beside(type)]));
-  add('Figur', Object.values(HOW_IT_MOVES));
+  add('Figur', Object.values(HOW_IT_MOVES), Object.values(REFUSE));
   add('Zusatz', Object.values(castle), PASSING, Object.keys(BECOMES).map(becomes), [...FILES].map(fromFile), [...RANKS].map(fromRank));
   for (const type of 'pnbrqk') for (const file of FILES) for (const rank of RANKS) for (const text of [nameOn(type, file + rank), taking(type, file + rank)]) out.push({ where: `Zug ${PIECE[type].name}`, text, after: SPOKEN_AFTER });
   return out;
