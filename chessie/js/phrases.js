@@ -135,23 +135,30 @@ export const OTHERS = {
 };
 
 // ---------- Einstufung des eigenen Zugs ----------
-// guter Zug: Schweigen. Welcher Satz drankommt, entscheidet pick (variety.js)
+// guter und ungenauer Zug: Schweigen. Welcher Satz drankommt, entscheidet pick (variety.js)
 const GRADE = {
+  found: ['Gut gesehen!', 'Stark, du hast den Fehler des Gegners genutzt.', 'Genau, so nutzt man einen Fehler aus.', 'Sehr aufmerksam!'],
   best: ['Sehr gut, das war der beste Zug.', 'Genau, besser ging es nicht.', 'Stark gespielt!', 'Ausgezeichnet!', 'Prima, genau richtig.', 'Den hätte ich auch gespielt.'],
-  good: [],
-  inaccuracy: ['Das war etwas ungenau.', 'Nicht schlecht, aber nicht ganz genau.', 'Knapp daneben.', 'Fast!', 'Beinahe, aber nicht ganz.'],
+  missed: ['Da hast du eine Chance verpasst.', 'Schade, da war mehr drin.', 'Der Gegner hat dir da etwas geschenkt.', 'Hier hast du einen Fehler des Gegners übersehen.'],
   mistake: ['Das war ein Fehler.', 'Das war leider ein Fehler.', 'Das war nicht gut.', 'Da ist etwas schiefgegangen.', 'Schade, das war kein guter Zug.'],
   blunder: ['Das war ein Patzer.', 'Oh, das war ein grober Fehler.', 'Autsch, das kann teuer werden.', 'Das war ein schwerer Fehler.'],
 };
-// better: Bausteine des besseren Zugs; reason: { phrase, say } der besten Antwort des Gegners
-export function gradePhrases({ grade, better = [], reason = null }, pick = (list) => list[0]) {
-  const words = GRADE[grade] || [];
+export const gradeWords = (grade) => GRADE[grade] || [];
+// „Fehler erklären“ (coach.js): nach einem Fehler, der die Partie nicht kippt; beim zweiten Versuch davor und danach; Rückblick
+export const STILL = 'Du stehst aber immer noch gut.';
+export const RETRY = ['Versuch es nochmals. Findest du einen besseren Zug?', 'Schau nochmals genau hin. Was könntest du besser machen?'];
+export const IMPROVED = ['Ja, das ist besser!', 'Genau, jetzt passt es.', 'Siehst du, es geht doch!'];
+export const MOMENTS = 'Schauen wir uns deine wichtigsten Züge nochmals an.';
+// better: Bausteine des besseren Zugs; reason: { phrase, say } der besten Antwort des Gegners; why: Gründe für den besseren Zug
+// (verpasste Chance: Da hat der eigene Zug nichts verdorben, zu erklären ist das Geschenk)
+export function gradePhrases({ grade, better = [], reason = null, why = [] }, pick = (list) => list[0]) {
+  const words = gradeWords(grade);
   if (!words.length) return [];
   const out = [pick(words)];
-  if (grade === 'best') return out;
-  const why = grade !== 'inaccuracy' && reason?.phrase?.length && reason.say?.length;
-  if (why) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
-  if (better?.length) out.push(pick(why ? LEADS.instead : LEADS.better), ...better);
+  if (grade === 'best' || grade === 'found') return out;
+  const answer = grade !== 'missed' && reason?.phrase?.length && reason.say?.length;
+  if (answer) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
+  if (better?.length) out.push(pick(answer ? LEADS.instead : LEADS.better), ...better, ...(grade === 'missed' ? why : []));
   return out;
 }
 
@@ -239,7 +246,7 @@ export function allPhrases() {
   add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
   add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
-  add('Einstufung', Object.values(GRADE).flat());
+  add('Einstufung', Object.values(GRADE).flat(), STILL, RETRY, IMPROVED, MOMENTS);
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));
   add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),

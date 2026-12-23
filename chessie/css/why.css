@@ -27,6 +27,8 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 
 /* Satz unter dem Brett, statt Namenszeile und Eingabe */
 .why-strip[hidden], .under-board.is-why > :not(.why-strip) { display: none; }
+/* beim zweiten Versuch darf man den Zug auch eintippen */
+.under-board.is-why > .coach-strip.trying ~ .type-form { display: flex; }
 .why-strip { box-sizing: border-box; display: flex; align-items: center; gap: 12px; flex: 1 1 100%; margin: 6px 0 0 34px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .why-text { flex: 1 1 auto; min-width: 0; min-height: 2.9em; margin: 0; font-size: var(--fs-m); line-height: 1.45; }
 .why-text strong { display: block; color: var(--accent); }
@@ -43,3 +45,21 @@ html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); le
   .why-text { flex-basis: 100%; min-height: 4.4em; }
   .why-buttons { flex: 1; justify-content: space-between; }
 }
+
+/* „Fehler erklären“ und Rückblick (js/coach-show.js): dieselbe Leiste, kompakter, darunter die Knöpfe zum Weitergehen */
+.coach-strip[id] { position: relative; flex-wrap: wrap; gap: 4px 10px; padding: 5px 10px 8px; }
+.coach-strip[id] .why-text { flex: 1 1 100%; min-height: 4.1em; line-height: 1.35; }
+.coach-strip .why-text strong { min-height: 30px; padding-right: 116px; }
+.coach-strip .why-buttons { position: absolute; top: 5px; right: 10px; gap: 3px; }
+.coach-strip .why-buttons button { min-width: 30px; min-height: 30px; padding: 2px 8px; }
+.coach-strip [data-why="0"] { display: none; }
+.coach-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
+.coach-actions[hidden] { display: none; }
+.coach-actions button { min-height: 32px; padding: 4px 10px; }
+html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size: var(--fs-s); font-weight: 700; }
+.coach-strip.single :is([data-why="-1"], .why-count) { display: none; }
+.coach-strip.single .why-text strong { padding-right: 40px; }
+.coach-strip.still .why-buttons { display: none; }
+#explain .moments { margin-top: 4px; }
+.arrow.mine { fill: #475569; }
+.arrow.gift { fill: #b45309; }

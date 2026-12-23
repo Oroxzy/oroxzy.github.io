@@ -126,6 +126,9 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .status { margin: 0 0 8px; font-size: var(--fs-l); font-weight: 600; }
 .settings { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: var(--fs-s); }
 .settings label { display: grid; gap: 3px; }
+.settings label.check { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 28px; cursor: pointer; }
+.settings label.check[hidden] { display: none; }
+.settings label.check input { margin: 0; }
 .note { color: var(--muted); font-size: var(--fs-s); margin: 6px 0 0; }
 /* Begrüssung beim ersten Besuch: mittig über allem, ruhig abgedunkelter Hintergrund (kein backdrop-filter: macht das Brett unscharf) */
 .welcome { width: min(440px, calc(100vw - 32px)); margin: auto; color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
@@ -174,8 +177,8 @@ html button.primary.primary:disabled, html button.primary.primary:disabled:hover
 
 #explain p, #feedback p { margin: 6px 0; font-size: var(--fs-m); line-height: 1.5; }
 .threat { margin: 8px 0 0; padding: 8px 10px; border-left: 4px solid var(--threat); background: var(--soft); border-radius: 4px; font-size: var(--fs-m); }
-.grade { font-weight: 700; } .grade.best, .grade.good { color: var(--green); } .grade.inaccuracy { color: #a16207; } .grade.mistake, .grade.blunder { color: var(--red); }
-html[data-theme="dark"] .grade.inaccuracy { color: #facc15; }
+.grade { font-weight: 700; } .grade.best, .grade.good, .grade.found { color: var(--green); } .grade.inaccuracy, .grade.missed { color: #a16207; } .grade.mistake, .grade.blunder { color: var(--red); }
+html[data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
 .opening { margin: 2px 0 6px; font-size: var(--fs-s); color: var(--muted); }
@@ -328,8 +331,8 @@ html[data-gfx="pixel"] .move-list button { font-weight: 400; background: none; b
 html[data-gfx="pixel"] .move-list button:hover { background: var(--soft); }
 html[data-gfx="pixel"] .move-list button.current { background: var(--hud-on); color: var(--hud-on-text); border-color: var(--hud-edge); font-weight: 700; }
 html[data-gfx="pixel"] .move-list button.current .grade { color: #fff; }
-html[data-gfx="pixel"] .grade.inaccuracy { color: #7a5200; }
-html[data-gfx="pixel"][data-theme="dark"] .grade.inaccuracy { color: #facc15; }
+html[data-gfx="pixel"] :is(.grade.inaccuracy, .grade.missed) { color: #7a5200; }
+html[data-gfx="pixel"][data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; }
 html[data-gfx="pixel"] .buttons button, html[data-gfx="pixel"] .type-form button { min-height: 34px; }
 html[data-gfx="pixel"] .chess-footer, html[data-gfx="pixel"] .chess-footer a { color: #fff; text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
 html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius: 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.4); }

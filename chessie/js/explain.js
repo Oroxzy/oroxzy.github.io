@@ -107,6 +107,17 @@ export function materialGain(fen, pv) {
   return Math.min(quiet[0].diff, quiet[quiet.length - 1].diff);
 }
 
+// Was kostet der gespielte Zug an Material, in Bauern? lost: gegenüber dem besten Zug (was auch der nicht rettet, zählt
+// nicht); hit: was der Gegner gleich mit seinem nächsten Zug holt. best, reply: Varianten { pv } vor und nach dem Zug
+export function moveCost(fen, uci, best, reply) {
+  const lost = Math.max(0, Math.min(0, materialGain(fen, best.pv)) - materialGain(fen, [uci, ...(reply?.pv || [])]));
+  if (!reply) return { lost, hit: 0 };
+  const chess = new Chess(fen);
+  chess.move(toMove(uci));
+  const square = reply.pv[0].slice(2, 4);
+  return { lost, hit: chess.get(square) ? captureGain(chess, square, chess.turn()) : 0 };
+}
+
 // was die ziehende Seite in der Variante schlägt oder durch Umwandlung bekommt (taken: nur Geschlagenes)
 function winnings(fen, pv, taken) {
   const chess = new Chess(fen), color = chess.turn(), out = new Set();

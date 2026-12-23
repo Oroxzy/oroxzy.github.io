@@ -1,6 +1,6 @@
 /* Info-Fenster im Brett (js/notice.js): Partieende als Fenster, besondere Züge als kurze Einblendung.
    Grundform für „Klassisch“, darunter die Tafeln im Pixel-Look. */
-.notice-result { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 10px; overflow: auto; background: rgba(10, 14, 24, 0.55); }
+.notice-result { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 10px; overflow: auto; background: rgba(10, 14, 24, 0.55); container: notice / size; }
 .notice-result[hidden], .notice-event[hidden] { display: none; }
 .notice-card { position: relative; box-sizing: border-box; width: min(400px, 100%); padding: 18px 20px 16px; text-align: center; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
 .notice-card p { margin: 0; }
@@ -71,20 +71,22 @@ html[data-gfx="pixel"] .notice-close, html[data-gfx="pixel"] .notice-close:hover
 html[data-gfx="pixel"] .notice-event { margin-top: 4px; }
 html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font); letter-spacing: 1px; color: var(--hud-title); }
 
-@container app (max-width: 900px) {
+/* Das Fenster richtet sich nach der Grösse des Bretts: Auf einem niedrigen Laptop ist es so klein wie auf dem Handy */
+@container app (max-width: 900px) { .notice-event span { font-size: 13px; } }
+@container notice (max-width: 440px) {
   .notice-card { padding: 12px 12px 10px; }
   .notice-king, html[data-gfx="pixel"] .notice-king { display: none; }
   .notice-dance { height: 50px; gap: 4px; margin-bottom: 4px; }
   .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 36px; }
   .notice-weeper { --u: 0.6px; }
   html[data-gfx="pixel"] .notice-title { font-size: 32px; }
-  .notice-text, .notice-event span { font-size: 13px; }
+  .notice-text { font-size: 13px; }
   .notice-count { margin-top: 8px; } .notice-buttons { margin-top: 10px; }
 }
 /* „Schachmatt“ und „Niederlage“ haben neben dem ✕ Platz */
-@container app (max-width: 430px) {
-  /* enger, damit alle drei Knöpfe ins kleine Brett passen */
-  .notice-result { padding: 4px; }
+@container app (max-width: 430px) { .notice-result { padding: 4px; } }
+@container notice (max-width: 385px) {
+  /* enger, damit alle vier Knöpfe ins kleine Brett passen */
   .notice-card { padding: 6px 10px 8px; }
   .notice-count, .notice-buttons { margin-top: 6px; }
   .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 36px; }

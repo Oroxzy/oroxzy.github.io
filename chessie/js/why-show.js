@@ -48,12 +48,17 @@ export class WhyShow {
     const since = performance.now();
     this.speak(step.say);
     this.draw(calm() ? Infinity : 0);
-    if (!calm()) for (let i = 0; i < step.tries.length; i++) { await this.flee(step.tries[i], step.tries.length > 3 ? 0.7 : 1, alive); if (!alive()) return; this.draw(i + 1); }
+    if (!calm()) { await this.perform(step, alive); if (!alive()) return; }
     if (!auto || last) return;
     // lang genug zum Lesen, und die Stimme ausreden lassen
     await sleep(Math.max(700, 1300 + step.text.length * 34 - (performance.now() - since)));
     while (alive() && this.speaking()) await sleep(80);
     if (alive()) this.play(index + 1, true);
+  }
+
+  // was sich in einem Schritt bewegt: Der König versucht ein Feld nach dem anderen
+  async perform({ tries }, alive) {
+    for (let i = 0; i < tries.length; i++) { await this.flee(tries[i], tries.length > 3 ? 0.7 : 1, alive); if (!alive()) return; this.draw(i + 1); }
   }
 
   go(by) {
@@ -80,18 +85,23 @@ export class WhyShow {
   // Brett gedreht oder Grafik gewechselt: den Schritt fertig neu zeichnen
   redraw() { if (this.why && (this.drawn !== this.board() || this.flipped !== this.board().flipped)) this.play(this.index, false); }
 
-  // alles bis zum jetzigen Schritt; done: so viele seiner Fluchtfelder sind schon durchgestrichen
-  draw(done) {
-    const board = this.board();
+  // frische Ebenen unter und über den Figuren
+  open(board) {
     this.clear();
     this.drawn = board;
     this.flipped = board.flipped;
-    const under = el('g', { class: 'layer-why under' }), over = el('g', { class: 'layer-why over' });
-    board.svg.insertBefore(under, board.layers.pieces);
-    board.svg.insertBefore(over, board.layers.drag);
-    this.layers = [under, over];
-    this.over = over;
-    const fill = (square, cls) => { const [x, y] = board.xy(square); el('rect', { x, y, width: 100, height: 100, class: cls }, under); };
+    this.under = el('g', { class: 'layer-why under' });
+    this.over = el('g', { class: 'layer-why over' });
+    board.svg.insertBefore(this.under, board.layers.pieces);
+    board.svg.insertBefore(this.over, board.layers.drag);
+    this.layers = [this.under, this.over];
+  }
+
+  // alles bis zum jetzigen Schritt; done: so viele seiner Fluchtfelder sind schon durchgestrichen
+  draw(done) {
+    const board = this.board();
+    this.open(board);
+    const fill = (square, cls) => { const [x, y] = board.xy(square); el('rect', { x, y, width: 100, height: 100, class: cls }, this.under); };
     const { king, steps, kind } = this.why, final = this.index === steps.length - 1;
     if (kind === 'mate') fill(king, 'why-king');
     const crosses = [];

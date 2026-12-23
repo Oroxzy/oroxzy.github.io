@@ -49,16 +49,16 @@ export function eventOf(move, chess, { mode, color }) {
   return event(CHECK, CHECK, mode !== 'play' ? eventWords.check(turn) : turn === color ? eventWords.ownKing : eventWords.theirKing);
 }
 
-// eigene Züge zählen: grades ist nach Zugnummer (0, 1, …) abgelegt, first = wer den ersten Zug hatte
-export function countGrades(grades, total, { mode, color, first = 'w' }) {
-  const own = (index) => mode !== 'play' || (index % 2 === 0 ? first : other(first)) === color;
-  const count = { moves: 0, best: 0, mistakes: 0, blunders: 0 };
+// eigene Züge zählen: grades ist nach Zugnummer (0, 1, …) abgelegt, own(index): eigener Zug? „Ungenau“ und eine verpasste
+// Chance sind keine Fehler; sie fehlen einfach bei den guten Zügen
+export function countGrades(grades, total, own) {
+  const count = { moves: 0, good: 0, mistakes: 0, blunders: 0 };
   for (let index = 0; index < total; index++) {
     if (!own(index)) continue;
-    count.moves++;
     const grade = grades[index]?.grade;
-    if (grade === 'best') count.best++;
-    if (grade === 'mistake' || grade === 'inaccuracy') count.mistakes++;
+    count.moves++;
+    if (['good', 'best', 'found'].includes(grade)) count.good++;
+    if (grade === 'mistake') count.mistakes++;
     if (grade === 'blunder') count.blunders++;
   }
   return count;
@@ -109,7 +109,7 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
   add(card, 'p', 'notice-text', result.text).id = 'noticeText';
   if (count && count.moves) {
     const list = add(card, 'dl', 'notice-count');
-    for (const [label, key] of [['Züge', 'moves'], ['Beste Züge', 'best'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
+    for (const [label, key] of [['Züge', 'moves'], ['Gute Züge', 'good'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
       const item = add(list, 'div');
       add(item, 'dt', '', label);
       add(item, 'dd', '').dataset.count = key;

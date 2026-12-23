@@ -11,6 +11,7 @@ import { encodeGame, decodeGame, readPosition, cleanStart, START_FEN } from './g
 import { planMotion, motionTiming } from './board.js';
 import { noticeTests } from './tests-notice.js';
 import { whyTests } from './tests-why.js';
+import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { levels } from './voice.js';
 import { VOICES } from './voices.js';
@@ -68,12 +69,6 @@ export async function runTests() {
   check('aus deiner Sicht', [forSide({ cp: 30 }, 'w', 'b'), forSide({ cp: 30 }, 'b', 'b'), scoreText(forSide({ cp: -250 }, 'w', 'b'))], [{ cp: -30 }, { cp: 30 }, '+2,5']);
   check('Worte gegen Stockfish', [scoreWords({ cp: -300 }, 'b'), scoreWords({ cp: -300 }, 'w'), scoreWords({ mate: 2 }, 'w'), scoreWords({ cp: 100 }, 'b')],
     ['Du stehst klar besser', 'Chessie steht klar besser', 'Du setzt matt in 2', 'Chessie steht leicht besser']);
-  check('bester Zug', gradeMove({ cp: 30 }, { cp: 25 }, true).grade, 'best');
-  check('guter Zug', gradeMove({ cp: 30 }, { cp: 10 }).grade, 'good');
-  check('ungenau', gradeMove({ cp: 30 }, { cp: -50 }).grade, 'inaccuracy');
-  check('Fehler', gradeMove({ cp: 30 }, { cp: -110 }).grade, 'mistake');
-  check('Patzer', gradeMove({ cp: 30 }, { cp: -600 }).grade, 'blunder');
-  check('auch im Verlust kein Patzer', gradeMove({ cp: -900 }, { cp: -1000 }).grade, 'good');
 
   // Stufen
   const lines = [{ cp: 50, pv: ['e2e4'] }, { cp: 40, pv: ['d2d4'] }, { cp: -400, pv: ['g2g4'] }];
@@ -214,7 +209,7 @@ export async function runTests() {
   check('Klang: Lautheit', Math.round(loud.gain * 100) / 100, 0.4);
   check('Klang: leise höchstens vierfach', measure(tone(0.02), 1000).gain, 4);
   check('Klang: nur Stille', measure(new Float32Array(100), 1000).length, 0);
-  check('Klänge für alle Ereignisse', Object.keys(SOUNDS).length, 24);
+  check('Klänge für alle Ereignisse', Object.keys(SOUNDS).length, 25);
 
   // Speichern und Link
   const game = { startFen: START, moves: ['e2e4', 'e7e5'] };
@@ -327,6 +322,7 @@ export async function runTests() {
   // Bausteine der Stimme: Züge, Einstufung, und zu allem, was gesagt wird, gibt es eine Aufnahme
   const voiced = new Set(allPhrases().map(({ text }) => text));
   whyTests(check, voiced);
+  coachTests(check, voiced);
   const phrase = (fen, san) => movePhrase(new Chess(fen).move(san)).join(' ');
   check('Stimme: Zug und Schlagen', [phrase(START, 'Nf3'), phrase('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5')], ['Springer f3.', 'Bauer schlägt d5.']);
   check('Stimme: zwei Springer können hin', phrase('4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1', 'Nbd2'), 'Springer d2. Von der b-Linie aus.');

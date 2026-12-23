@@ -85,6 +85,7 @@
     </div>
     <div class="under-board">
     <div id="why" class="why-strip" role="group" aria-label="Auflösung" hidden></div>
+    <div id="coach" class="why-strip" role="group" aria-label="Erklärung zum Zug" hidden></div>
     <div class="player-line" id="bottomPlayer"></div>
     <form id="typeForm" class="type-form">
       <label for="typeInput"><span class="only-game">Zug eintippen</span><span class="only-learn">Zug oder Feld</span></label>
@@ -105,6 +106,7 @@
         <label id="colorLabel">Du spielst <select id="colorSelect"><option value="w">Weiss</option><option value="b">Schwarz</option></select></label>
         <label id="helpLabel">Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
         <label>Bewegung <select id="motionSelect"><option value="on">an</option><option value="off">aus</option></select></label>
+        <label id="coachLabel" class="check" title="Nach einem Fehler zeigt Chessie auf dem Brett, was schiefging, und wartet mit ihrem Zug" hidden><input type="checkbox" id="coachToggle"> Fehler erklären</label>
       </div>
       <!-- Partie gegen ein Gegenüber (app.js, online.js): einladen und aufgeben -->
       <div id="friendBox" class="friend-box" hidden>

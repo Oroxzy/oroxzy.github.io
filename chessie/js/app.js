@@ -6,9 +6,9 @@ import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
-import { explainMove, varyStarts, explainThreat, explainMistake, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
-import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
+import { explainMove, varyStarts, explainThreat, explainMistake, moveCost, stopsMate, parries, nullMoveFen, lineText } from './explain.js';
+import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, IMPROVED, MOMENTS, movePhrase, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
@@ -21,6 +21,8 @@ import { tell, quiet, again, told, isNew, talkRound, onTalk, anythingSaid, varie
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
 import { WhyShow } from './why-show.js';
+import { coachSteps, betterStep, feedbackTexts } from './coach.js';
+import { CoachShow } from './coach-show.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, setCounts, hideResult, showEvent, hideEvent, danceRow } from './notice.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
@@ -36,10 +38,13 @@ const MIN_DEPTH = 8;          // so tief muss eine Bewertung sein, um einen Zug 
 const PROMOTION_MS = 200;     // Suche je Figur im Umwandlungs-Fenster
 const REPLY_DELAY = 450;      // der Computer zieht nicht schneller als das
 const RESULT_DELAY = 700;     // so lange bleibt das Schlussbild frei, bevor das Info-Fenster kommt
+const COACH_DELAY = 1100;     // so lange steht der Fehler auf dem Brett (und klingt), bevor die Erklärung beginnt
+const SAFE = 60;              // Gewinnchance (%), ab der man auch nach einem Fehler noch gut steht
 
 const state = {
-  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, count: 3, flipped: false, motion: true,
-  startFen: START_FEN, moves: [], cursor: 0, grades: {},
+  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, coach: true, count: 3, flipped: false, motion: true,
+  // grades: Einstufung je Zugnummer; rival: die Züge, die Chessie selbst gespielt hat (werden nie eingestuft)
+  startFen: START_FEN, moves: [], cursor: 0, grades: {}, rival: [],
 };
 let chess = new Chess();
 let fens = [];                // Stellung vor Zug i (fens[0] = Anfang)
@@ -61,6 +66,10 @@ const analysis = new Map();   // FEN → Rangliste
 let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land() }
 let landed = Promise.resolve(); // erfüllt, sobald der letzte Zug ganz zu Ende gelaufen ist (beim Matt: der König liegt)
 let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstufung, Partieende) gespielt ist
+let waiting = null;           // Chessie wartet mit ihrem Zug, bis die Erklärung zum Fehler vorbei ist: () => weiterspielen
+let retry = -1;               // Nummer des Zugs, den man gerade nochmals versucht
+let helped = false;           // stand der beste Zug schon da, als man zog? Dann gibt es kein Lob für ein gutes Auge
+let given = false;            // „Diesen Zug spielen“: Chessie hat ihn gewählt, dazu gibt es gar kein Lob
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
 
 const engine = new Engine();
@@ -87,7 +96,7 @@ const boardOptions = {
   movesFrom: (square) => (learning() ? learn.movesFrom(square) : movesFrom(square)),
   onMove: (from, to) => (learning() ? learn.onMove(from, to) : tryMove(from, to)),
   onSelect: (square) => (learning() ? learn.onSelect(square) : showPieceHelp(square)),
-  onSquare: (square) => (learning() ? learn.onSquare(square) : whyShow.active && (whyShow.go(1), true)),
+  onSquare: (square) => (learning() ? learn.onSquare(square) : whyShow.active ? (whyShow.go(1), true) : coachShow.holds && (coachShow.tap(), true)),
 };
 const board = new PixelBoard($('boardPixel'), boardOptions);
 const pieceImage = pixelPiece;
@@ -95,7 +104,9 @@ const pieceImage = pixelPiece;
 const learn = new Learn({ board: () => board, engine, askPromotion, closePromotion: () => closePromotion(), pieceImage, onPlay: () => { state.mode = 'play'; quiet(); refresh(); } });
 
 // Auflösung nach Matt oder Patt: wer dem König welchen Weg versperrt
-const whyShow = new WhyShow({ strip: $('why'), board: () => board, speaking, speak: (texts) => { quiet(); tell(texts, 0.1); }, onClose: () => { quiet(); const result = resultOf(chess, sides()); if (result && atEnd()) showEnd(result); } });
+const showing = { board: () => board, speaking, speak: (texts) => { quiet(); tell(texts, 0.1); } };
+const backToEnd = () => { quiet(); const result = endOf(); if (result) showEnd(result); };
+const whyShow = new WhyShow({ ...showing, strip: $('why'), onClose: backToEnd });
 function showWhy() {
   const why = whyOver(chess, sides());
   if (!why) return;
@@ -105,6 +116,88 @@ function showWhy() {
   prepare(why.steps.flatMap(({ say }) => say));
   whyShow.start(why, chess.turn());
   showBoard();
+}
+
+// ---------- Fehler erklären, nochmals versuchen, Rückblick (coach.js) ----------
+const coachShow = new CoachShow({ ...showing, strip: $('coach'), onStep: () => showCoach() });
+// Nach dem eigenen Fehler zeigt Chessie, was schiefging, und wartet so lange mit ihrem Zug. Das geht auch mit „Hilfen aus“
+const coaching = () => state.coach && state.mode === 'play' && !friend() && !engineError;
+const momentOf = (index) => ({ why: [], ...state.grades[index], uci: state.moves[index], san: sans[index], before: fens[index], after: fens[index + 1], gift: index ? { uci: state.moves[index - 1], san: sans[index - 1] } : null });
+const moments = () => keyMoments(state.grades, state.moves.length, ownMove);
+const moveNumber = (index) => Number(fens[0].split(' ')[5]) + Math.floor((index + (fens[0].split(' ')[1] === 'b' ? 1 : 0)) / 2);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// zum Zug, der gerade gespielt wurde; das Versprechen ist erfüllt, wenn es weitergeht (bei jeder anderen Wendung, etwa
+// zurücknehmen oder neue Partie, beginnt refresh() von vorn, und niemand braucht es mehr)
+function explainLast(current) {
+  const index = state.cursor - 1;
+  thinking = false;
+  return new Promise((resolve) => {
+    waiting = () => { waiting = null; coachShow.stop(); quiet(); thinking = true; draw(); resolve(); };
+    draw();
+    landed.then(async () => {
+      await pause(COACH_DELAY);
+      for (let i = 0; i < 30 && speaking() && current(); i++) await pause(80);       // „Schach!“ noch ausreden lassen
+      if (!current() || !waiting) return;
+      variety.begin();
+      const steps = coachSteps(momentOf(index), variety);
+      prepare(steps.flatMap(({ say }) => say));
+      coachShow.begin(steps, { actions: [{ label: 'Nochmals versuchen', run: () => tryAgain(index) }, { label: 'Besseren Zug zeigen', run: () => showBetter(index) }, { label: 'Weiterspielen', run: waiting }] });
+    });
+  });
+}
+
+// zurück vor den Zug; die Partie bleibt stehen, bis wirklich anders gezogen wird
+function tryAgain(index) {
+  sound('undo');
+  if (state.cursor !== index) goTo(index);
+  retry = index;
+  variety.begin();
+  const step = { title: 'Versuch es nochmals', text: `Findest du etwas Besseres als ${sans[index]}?`, say: [variety.pick(RETRY)] };
+  const stay = stayButton(index), show = { label: 'Besseren Zug zeigen', run: () => showBetter(index) };
+  const hint = () => {
+    const from = state.grades[index].betterUci.slice(0, 2), { type } = chess.get(from);
+    sound('tip');
+    variety.begin();
+    coachShow.begin([{ ...step, text: `Schau auf ${pieceOf(type, 'dein', true)} auf ${from}.`, say: [lookAt(from), ...variety.vary([tipPhrase(type)])] }], { trying: true, hint: from, actions: [show, stay] });
+    drawArrows();
+  };
+  coachShow.begin([step], { trying: true, actions: [{ label: 'Hinweis', run: hint }, show, stay] });
+}
+
+// der bessere Zug, vorgemacht in der Stellung davor: Man kann ihn gleich selbst ziehen, mit dem Knopf oder auf dem Brett
+function showBetter(index) {
+  if (state.cursor !== index) goTo(index);
+  retry = index;
+  helped = true;
+  variety.begin();
+  const playIt = () => { given = true; echo = 0; play(state.grades[index].betterUci, true); };
+  coachShow.begin([betterStep(momentOf(index), variety)], { trying: true, actions: [{ label: 'Diesen Zug spielen', run: playIt }, stayButton(index)] });
+  draw();
+}
+
+// doch nicht anders ziehen: zurück ans Ende der Partie; war es der letzte Zug, zieht dann Chessie
+const stayButton = (index) => ({ label: state.moves.length === index + 1 && !new Chess(fens[index + 1]).isGameOver() ? `Bei ${sans[index]} bleiben` : 'Zurück zur Partie', run: () => goTo(state.moves.length) });
+
+// Vorführung zu einem oder mehreren eigenen Zügen der Partie, jeweils mit dem besseren Zug
+function review(list) {
+  if (!list.length) return;
+  hideResult($('noticeResult'));
+  hideEvent($('noticeEvent'));
+  board.settle();
+  board.stopCelebrating();
+  board.selected = null;
+  variety.begin();
+  const steps = list.flatMap((index, i) => {
+    const moment = momentOf(index), own = coachSteps(moment, variety);
+    if (moment.grade !== 'found') own.push(betterStep(moment, variety));
+    if (list.length > 1 || i) Object.assign(own[0], { title: `Moment ${i + 1} von ${list.length}, Zug ${moveNumber(index)}`, text: `${own[0].title}. ${own[0].text}` });
+    if (!i && list.length > 1) own[0].say = [MOMENTS, ...own[0].say];
+    return own.filter(Boolean).map((step) => ({ ...step, index }));
+  });
+  prepare(steps.slice(0, 4).flatMap(({ say }) => say));
+  // gegen ein Gegenüber lässt sich nichts nochmals spielen
+  coachShow.begin(steps, { onClose: () => { backToEnd(); draw(); }, actions: ({ index }) => (friend() || state.grades[index].grade === 'found' ? [] : [{ label: 'Diesen Zug nochmals versuchen', run: () => tryAgain(index) }]) });
 }
 
 // ---------- Zustand ----------
@@ -134,6 +227,7 @@ function restore() {
     if (['learn', 'analyse'].includes(saved.mode)) state.mode = saved.mode;
     if (saved.color === 'b') state.color = 'b';
     if (LEVELS[saved.level]) state.level = saved.level;
+    if (saved.coach === false) state.coach = false;
     for (const mode of ['play', 'analyse']) if (['tip', 'always', 'off'].includes(saved.help?.[mode])) state.help[mode] = saved.help[mode];
     if ([1, 3, 5].includes(saved.count)) state.count = saved.count;
     state.flipped = Boolean(saved.flipped);
@@ -144,8 +238,10 @@ function restore() {
       // Zeiger und Einstufungen nur, wenn sie passen: ein kaputter Zeiger oder eine unbekannte Einstufung legte sonst
       // die ganze Seite lahm (fromUci, drawFeedback)
       const cursor = Number.isInteger(saved.cursor) ? Math.max(0, Math.min(saved.cursor, saved.moves.length)) : saved.moves.length;
-      const grades = Object.fromEntries(Object.entries(saved.grades || {}).filter(([, grade]) => GRADES[grade?.grade]));
-      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades });
+      // schlechte Züge aus der Zeit vor den neuen Stufen (23.12.2026) ebenso: Ihnen fehlt, was die Erklärung braucht
+      const grades = Object.fromEntries(Object.entries(saved.grades || {}).filter(([, grade]) => GRADES[grade?.grade] && (['best', 'good'].includes(grade.grade) || typeof grade.betterUci === 'string')));
+      const rival = Array.isArray(saved.rival) ? saved.rival.filter((index) => Number.isInteger(index) && index >= 0 && index < saved.moves.length) : [];
+      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades, rival });
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
@@ -163,7 +259,7 @@ function restore() {
   if (linked) {
     replaced = snapshot();
     const { startFen, moves, cut } = linked;
-    Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, mode: 'analyse' });
+    Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], mode: 'analyse' });
     if (cut) badLink = 'Der Link war nicht vollständig. Geladen ist die Partie bis zum letzten ganzen Zug.';
     history.replaceState(null, '', location.pathname + location.search);
   } else if (/^#(z=|fen=|partie-)/.test(location.hash)) {
@@ -175,7 +271,14 @@ function restore() {
   fresh = (!saved || (saved.mode === 'learn' && !saved.moves?.length)) && !lesson && !invited && !linked && !badLink;
 }
 
-const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades } });
+const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades }, rival: [...state.rival] });
+
+// ab der gezeigten Stellung geht die Partie anders weiter: Was danach kam, fällt weg
+function cutHere() {
+  state.moves.length = state.cursor;
+  for (const key of Object.keys(state.grades)) if (Number(key) >= state.cursor) delete state.grades[key];
+  state.rival = state.rival.filter((index) => index < state.cursor);
+}
 
 // Die Partie wurde ersetzt: Die alte lässt sich eine Weile zurückholen
 function offerBack(text, before) {
@@ -267,23 +370,29 @@ function advise() {
   tell([...warning, ...best], 0.5);
 }
 
-// den eigenen Zug kommentieren; beim Blättern in der Analyse nur die schlechten. Gelobt wird höchstens jeder dritte Zug
+// den eigenen Zug kommentieren; beim Blättern in der Analyse nur die schlechten. Gelobt wird höchstens jeder dritte Zug,
+// ein ausgenutzter Fehler des Gegners und ein geglückter zweiter Versuch jedes Mal
 let praised = -9;
 function comment(byPlayer) {
-  const index = state.cursor - 1, grade = state.grades[index];
-  if (!grade || !ownMove(index) || help() === 'off' || chess.isGameOver()) return;
+  const index = state.cursor - 1, grade = state.grades[index], improved = byPlayer && retriedWell(index);
+  if (!grade || given || !ownMove(index) || (help() === 'off' && !coaching()) || chess.isGameOver()) return;
   const always = help() === 'always';                         // dann hat sie den besten Zug schon vorher genannt: kein Lob
-  if ((!byPlayer && state.mode !== 'analyse') || ((!byPlayer || always || Math.abs(index - praised) < 6) && grade.grade === 'best')) return;
-  if (grade.grade === 'best') praised = index;
+  if (!byPlayer && (state.mode !== 'analyse' || !isNotable(grade.grade))) return;
+  // sind nur die Erklärungen an, bleibt es bei allem anderen still
+  if (!improved && grade.grade === 'best' && (always || help() === 'off' || Math.abs(index - praised) < 6)) return;
+  if (['best', 'found'].includes(grade.grade)) praised = index;
   // in der Analyse kommt die beste Antwort gleich danach als bester Zug der anderen Seite
   const reason = always && state.mode === 'analyse' ? null : grade.reason;
   const round = talkRound();
   // nach dem Aufsetzen und dem Klang der Einstufung
   landed.then(() => {
     variety.begin();
-    tell(gradePhrases({ grade: grade.grade, better: grade.betterPhrase, reason: reason && { ...reason, say: variety.vary(reason.say || []) } }, variety.pick), byPlayer ? 0.75 : 0.2, round);
+    const why = grade.grade === 'missed' ? variety.vary(grade.why.slice(0, 1).flatMap(({ say }) => say)) : [];
+    tell(improved ? variety.pick(IMPROVED) : gradePhrases({ grade: grade.grade, better: grade.betterPhrase, reason: reason && { ...reason, say: variety.vary(reason.say || []) }, why }, variety.pick), byPlayer ? 0.75 : 0.2, round);
   });
 }
+// der zweite Versuch ist geglückt
+const retriedWell = (index) => retry === index && Boolean(state.grades[index]) && !isNotable(state.grades[index].grade);
 
 // ---------- Züge ----------
 // Ziele einer Figur; own = jetzt spielbar. Für Figuren der anderen Seite: wohin sie ziehen könnten.
@@ -428,10 +537,11 @@ function play(uci, byPlayer) {
   if (byPlayer) quiet();
   // gegen ein Gegenüber: der Spielraum prüft den Zug und schickt ihn weiter (lehnt er ab, kommt der alte Stand zurück)
   if (byPlayer && friend()) online.move(uci, state.cursor);
-  if (!atEnd()) {
-    state.moves.length = state.cursor;
-    for (const key of Object.keys(state.grades)) if (Number(key) >= state.cursor) delete state.grades[key];
-  }
+  if (byPlayer) helped = helped || revealed();
+  // zweiter Versuch mitten in einer Partie, die schon weiter war: Sie lässt sich zurückholen
+  const whole = byPlayer && retry === state.cursor && state.moves.length > state.cursor + 1 ? snapshot() : null;
+  if (!atEnd()) cutHere();
+  if (!byPlayer && !friend()) state.rival.push(state.cursor);
   const prev = chess.fen();
   state.moves.push(uci);
   state.cursor++;
@@ -444,6 +554,7 @@ function play(uci, byPlayer) {
   motion = { kind: byPlayer ? 'fast' : 'slow', prev, cue, land: () => { cue('land'); done(); } };
   refresh(byPlayer);
   announce(move, game, ply);
+  if (whole) offerBack('Es geht ab hier weiter.', whole);
 }
 
 // Name der Eröffnung, die genau mit dem Zug zur Stellung ply neu erreicht ist (sonst null): wird einmal angesagt
@@ -480,10 +591,12 @@ function announce(move, game, ply) {
   });
 }
 
-const ownCounts = () => countGrades(state.grades, state.moves.length, { mode: state.mode, color: state.color, first: state.startFen.split(' ')[1] });
+const ownCounts = () => countGrades(state.grades, state.moves.length, ownMove);
+// Ergebnis der Partie, wenn ihr Ende auf dem Brett steht: matt, remis oder aufgegeben
+const endOf = () => (atEnd() ? resultOf(chess, sides()) || (resigned() ? resignResult(resigned(), state.color) : null) : null);
 
 function openResult(result) {
-  if (whyShow.active) return;                             // die Auflösung läuft schon (Knopf in der Tafel); danach kommt das Fenster
+  if (whyShow.active || coachShow.active) return;         // die Auflösung läuft schon (Knopf in der Tafel); danach kommt das Fenster
   quiet(true);
   tell(result.say, result.kind === 'draw' ? 0.6 : 1.4);      // zuerst klingt die Fanfare aus
   showEnd(result);
@@ -502,10 +615,13 @@ function showEnd(result) {
     actions: [
       { label: 'Neue Partie', run: () => $('newButton').click() },
       ...(why ? [{ label: why.title, run: showWhy }] : []),
+      ...(moments().length ? [{ label: momentsLabel(), run: () => review(moments()) }] : []),
       { label: 'Partie ansehen', run: () => { state.mode = 'analyse'; goTo(0); toast('Mit ↷ gehst du Zug für Zug durch die Partie.'); } },
     ],
   });
 }
+
+const momentsLabel = () => (moments().length > 1 ? 'Wichtigste Momente' : 'Wichtigster Moment');
 
 function goTo(cursor) {
   const next = Math.max(0, Math.min(state.moves.length, cursor));
@@ -532,7 +648,7 @@ function stepTarget(direction) {
 const step = (direction) => goTo(stepTarget(direction));
 
 function newGame(startFen = START_FEN, moves = []) {
-  Object.assign(state, { startFen, moves, cursor: moves.length, grades: {} });
+  Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [] });
   landed = Promise.resolve();
   quiet();
   echo = 0;
@@ -553,6 +669,9 @@ async function refresh(byPlayer = false) {
   if (!engine.failed) engineError = '';                     // nach einem Absturz ist Stockfish neu gestartet
   hideResult($('noticeResult'));
   whyShow.stop();
+  coachShow.stop();
+  waiting = null;
+  if (!byPlayer) { retry = -1; helped = given = false; }
   tipStage = 0; focusRank = 0; hoverRank = null; threat = null;
   thinking = !chess.isGameOver();
   engine.cancel();
@@ -563,7 +682,11 @@ async function refresh(byPlayer = false) {
   try {
     if (byPlayer || needsGrade()) await gradeLastMove(current, byPlayer);
     if (!current() || chess.isGameOver()) { if (current()) { thinking = false; draw(); setCounts($('noticeResult'), ownCounts()); } return; }
-    comment(byPlayer);
+    if (byPlayer && coaching() && isNotable(state.grades[state.cursor - 1]?.grade)) {
+      await explainLast(current);
+      if (!current()) return;
+    } else comment(byPlayer);
+    if (byPlayer) { retry = -1; helped = given = false; }
     if (computerTurn()) {
       if (atEnd() && !friend()) await computerMove(current);
       else { thinking = false; draw(); }
@@ -580,6 +703,7 @@ async function refresh(byPlayer = false) {
     if (!current()) return;
     thinking = false;
     draw();
+    if (coachShow.holds) return;                            // während einer Vorführung redet sie nicht dazwischen
     if (threatShown()) sfx('threat');
     advise();
   } catch (error) {
@@ -606,7 +730,9 @@ async function analyse(index, movetime, current) {
   return analysis.get(fen) || [];
 }
 
-const ownMove = (index) => index >= 0 && (state.mode === 'analyse' || fens[index].split(' ')[1] === state.color);
+// In der Analyse zählen beide Seiten, ausser was Chessie in der Partie selbst gezogen hat: Ihre Ausrutscher sind je nach
+// Spielstärke Absicht
+const ownMove = (index) => index >= 0 && (state.mode === 'analyse' ? !state.rival.includes(index) : fens[index].split(' ')[1] === state.color);
 const needsGrade = () => state.mode === 'analyse' && ownMove(state.cursor - 1) && !state.grades[state.cursor - 1];
 
 // eigenen Zug einstufen: Bewertung vorher (beste Wahl) gegen nachher
@@ -627,21 +753,35 @@ async function gradeLastMove(current, aloud = false) {
     reply = found[0];
     score = flip(reply);
   }
-  const best = lines[0];
-  const isBest = best.pv[0] === uci || chess.isCheckmate();
-  const { grade } = gradeMove(best, score, isBest);
-  const bad = grade === 'mistake' || grade === 'blunder' || grade === 'inaccuracy';
-  const better = isBest ? null : new Chess(before).move(fromUci(best.pv[0]));
-  const played = new Chess(before).move(fromUci(uci));
-  state.grades[index] = {
-    grade,
-    better: better ? germanSan(better.san) : '',
-    betterPhrase: better ? movePhrase(better) : [],
-    reason: bad && reply ? explainMistake(after, reply, played) : null,
-  };
-  const tone = { best: 'best', inaccuracy: 'mistake', mistake: 'mistake', blunder: 'blunder' }[grade];
+  // Hat der Gegner mit seinem Zug etwas geschenkt? Dazu die Gewinnchance davor; meist ist sie noch vom letzten Zug bekannt
+  let earlier = null;
+  if (index > 1) {
+    const past = depthOf(analysis.get(fens[index - 1])) >= MIN_DEPTH ? analysis.get(fens[index - 1]) : await analyse(index - 1, GRADE_MS, current);
+    if (!current()) return;
+    if (past.length) earlier = 100 - winChance(past[0]);
+  }
+  const best = lines[0], isBest = best.pv[0] === uci || chess.isCheckmate();
+  const played = new Chess(before).move(fromUci(uci)), last = index ? new Chess(fens[index - 1]).move(fromUci(state.moves[index - 1])) : null;
+  let { grade, loss } = gradeMove(best, score, { isBest, earlier, level: state.level, ...moveCost(before, uci, best, reply) });
+  // stand der Zug schon da (Tipp, „Hilfen: immer“), hat man ihn nicht selbst gesehen
+  if (aloud && helped && grade === 'found') grade = isBest ? 'best' : 'good';
+  const record = state.grades[index] = { grade, loss: Math.round(loss) };
+  if (!['good', 'best'].includes(grade)) {
+    // gelobt wird der gespielte Zug, auch wenn er nicht unter den berechneten war
+    const better = new Chess(before).move(fromUci(best.pv[0])), own = { ...score, pv: [uci, ...(reply?.pv || [])] };
+    const line = grade === 'found' ? lines.find(({ pv }) => pv[0] === uci) || own : best;
+    Object.assign(record, {
+      better: germanSan(better.san), betterUci: best.pv[0], betterPhrase: movePhrase(better),
+      why: explainMove(before, line, { best, last }).slice(0, 2).map(({ text, say }) => ({ text, say })),
+      reason: reply && ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? explainMistake(after, reply, played) : null,
+      reply: reply?.pv[0] || '', still: winChance(score) >= SAFE,
+    });
+  }
+  // Ungenaues steht nur da; mit „Hilfen aus“ klingt nur, was auch erklärt wird, und das Lob
+  const tone = retriedWell(index) ? 'best' : { found: 'best', best: 'best', missed: 'missed', mistake: 'mistake', blunder: 'blunder' }[grade];
+  const heard = !given && (help() !== 'off' || (coaching() && (grade !== 'best' || retriedWell(index))));
   // erst nach dem Aufsetzen; Schach und Partieende gehen vor
-  if (aloud && tone && help() !== 'off') landed.then(() => afterSound(tone, index + 1, 200));
+  if (aloud && tone && heard) landed.then(() => afterSound(tone, index + 1, 200));
   save();
   draw();
 }
@@ -705,7 +845,7 @@ function joinRoom(code) {
   state.mode = 'play';
   lastRoom = null;
   joining = !again;
-  if (!again) Object.assign(state, { startFen: START_FEN, moves: [], cursor: 0, grades: {} });
+  if (!again) Object.assign(state, { startFen: START_FEN, moves: [], cursor: 0, grades: {}, rival: [] });
   online.open(room);
 }
 
@@ -733,7 +873,7 @@ function adoptRoom(room) {
   const end = atEnd();
   if (!end && moves.length > keep) toast('Dein Gegenüber hat gezogen. Mit ↷ kommst du zum letzten Zug.');
   for (const key of Object.keys(state.grades)) if (Number(key) >= keep) delete state.grades[key];
-  Object.assign(state, { startFen: room.startFen, moves: [...moves], cursor: end ? moves.length : Math.min(state.cursor, keep) });
+  Object.assign(state, { startFen: room.startFen, moves: [...moves], rival: [], cursor: end ? moves.length : Math.min(state.cursor, keep) });
   rebuild();
   refresh();
   return true;
@@ -772,6 +912,20 @@ function draw() {
   const kings = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
   const mate = chess.isCheckmate() ? kings : null;
   board.flip(state.mode === 'play' ? (state.color === 'b') !== state.flipped : state.flipped);
+  if (coachShow.holds) motion = null;                       // die Vorführung zeigt ihre eigene Stellung
+  else drawBoard(last, kings, mate);
+  drawStatus();
+  drawPlayers();
+  drawMoves();
+  drawExplain();
+  drawFeedback();
+  drawHistory();
+  drawArrows();
+  whyShow.redraw();
+  coachShow.redraw();
+}
+
+function drawBoard(last, kings, mate) {
   const keep = board.selected, dragging = board.drag;
   const moving = motion;
   motion = null;
@@ -782,14 +936,6 @@ function draw() {
     board.shownFen = chess.fen();
     showPieceHelp(null);
   } else if (!dragging) { board.selected = keep; board.drawMarks(); }
-  drawStatus();
-  drawPlayers();
-  drawMoves();
-  drawExplain();
-  drawFeedback();
-  drawHistory();
-  drawArrows();
-  whyShow.redraw();
 }
 
 function drawStatus() {
@@ -805,8 +951,10 @@ function drawStatus() {
   else if (friend() && !online.ready) text = { full: 'Diese Partie ist schon voll.', gone: 'Diese Partie gibt es nicht mehr.', lost: 'Verbindung unterbrochen …' }[online.status] || 'Verbinde …';
   else if (friend() && !together()) text = 'Warte auf dein Gegenüber …';
   else if (friend() && computerTurn()) text = 'Dein Gegenüber ist am Zug.';
+  else if (retry >= 0 && retry === state.cursor) text = 'Zweiter Versuch: Du bist am Zug.';
   else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Chessie am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
   else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
+  else if (waiting) text = 'Chessie wartet, bis du weiterspielst.';
   else if (computerTurn()) text = engine.slow ? LOADING : 'Chessie überlegt …';
   else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
   else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
@@ -818,6 +966,8 @@ function drawStatus() {
   $('levelLabel').hidden = !playing || friend();
   $('colorLabel').hidden = !playing;
   $('helpLabel').hidden = friend();
+  $('coachLabel').hidden = !playing || friend();
+  $('coachToggle').checked = state.coach;
   $('opponentSelect').value = friend() ? 'friend' : 'stockfish';
   $('colorSelect').disabled = friend();
   $('friendBox').hidden = !friend();
@@ -967,6 +1117,15 @@ function drawExplain() {
     button.onclick = showWhy;
     box.append(list, button);
   }
+  // Partie zu Ende: der Rückblick steht auch hier, wenn das Fenster schon zu ist
+  if (endOf() && moments().length) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'moments';
+    button.textContent = momentsLabel();
+    button.onclick = () => review(moments());
+    box.append(button);
+  }
   $('threat').hidden = !threatShown();
   if (threatShown()) $('threat').textContent = `Achtung, der Gegner droht mit ${threat.san}. ${threat.text}`;
 }
@@ -979,21 +1138,16 @@ function drawFeedback() {
   if (!grade) return;
   const box = $('feedback');
   const { label, mark } = GRADES[grade.grade];
-  const bad = ['inaccuracy', 'mistake', 'blunder'].includes(grade.grade);
   box.innerHTML = `<p><strong>${sans[index]}</strong> <span class="grade ${grade.grade}">${mark} ${label}</span></p>`;
-  const say = (text) => { const p = document.createElement('p'); p.textContent = text; box.append(p); };
-  if (bad) {
-    if (grade.reason) say(grade.reason.text ? `Denn jetzt kann der Gegner ${grade.reason.san} spielen. ${grade.reason.text}` : `Am besten antwortet der Gegner darauf mit ${grade.reason.san}.`);
-    if (grade.better) say(`${grade.reason?.text ? 'Darum wäre' : 'Besser wäre'} ${grade.better} ${grade.reason?.text ? 'besser ' : ''}gewesen.`);
-    const row = document.createElement('div');
-    row.className = 'buttons';
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.textContent = 'Zurücknehmen und besseren Zug zeigen';
-    back.onclick = () => { sound('undo'); goTo(index); tipStage = 2; draw(); showBoard(); tellBest(0.5); };
-    row.append(back);
-    box.append(row);
-  }
+  const secret = coachShow.active || waiting || retry >= 0;       // solange die Erklärung läuft, verrät die Tafel nichts
+  for (const text of feedbackTexts(momentOf(index), secret)) box.append(Object.assign(document.createElement('p'), { textContent: text }));
+  if (secret || ['good', 'best'].includes(grade.grade)) return;
+  const row = document.createElement('div');
+  row.className = 'buttons';
+  const button = (label, run) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = run; row.append(b); };
+  if (grade.grade !== 'found' && !friend()) button('Zurücknehmen und besseren Zug zeigen', () => { sound('undo'); goTo(index); tipStage = 2; draw(); showBoard(); tellBest(0.5); });
+  if (grade.grade !== 'inaccuracy') button('Auf dem Brett zeigen', () => { review([index]); drawFeedback(); });
+  box.append(row);
 }
 
 function drawHistory() {
@@ -1026,6 +1180,8 @@ function drawHistory() {
 }
 
 function drawArrows() {
+  if (coachShow.holds) return;
+  if (coachShow.arrows.length && !board.selected) { board.setArrows(coachShow.arrows); board.setHint([]); return; }
   const lines = linesNow().slice(0, state.count);
   const arrows = [];
   if (revealed() && !thinking && !chess.isGameOver() && !computerTurn() && !board.selected) {
@@ -1034,11 +1190,12 @@ function drawArrows() {
   }
   if (!$('threat').hidden && !board.selected) arrows.unshift({ ...fromUci(threat.uci), kind: 'threat', faded: hoverRank !== null });
   board.setArrows(arrows);
-  const hint = help() === 'tip' && tipStage === 1 && !thinking && lines.length ? [lines[0].pv[0].slice(0, 2)] : [];
+  const hint = coachShow.hint ? [coachShow.hint] : help() === 'tip' && tipStage === 1 && !thinking && lines.length ? [lines[0].pv[0].slice(0, 2)] : [];
   board.setHint(hint);
 }
 
 function showPieceHelp(square) {
+  if (square) coachShow.rest();
   if (square && chess.get(square)?.color === chess.turn() && !computerTurn() && !chess.isGameOver()) {
     sound('select');
     const how = HOW_IT_MOVES[chess.get(square).type];
@@ -1052,6 +1209,13 @@ function showPieceHelp(square) {
 function showBoard() {
   const wrap = document.querySelector('.board-wrap'), { top, bottom, height } = wrap.getBoundingClientRect();
   if (Math.min(bottom, innerHeight) - Math.max(top, 0) < height * 0.9) wrap.scrollIntoView({ block: 'nearest', behavior: state.motion ? 'smooth' : 'auto' });
+}
+
+// Brett und Erklärung darunter zusammen ins Bild holen; reicht die Höhe nicht, geht die Erklärung mit ihren Knöpfen vor
+function showCoach() {
+  const { top } = document.querySelector('.board-wrap').getBoundingClientRect(), { bottom } = $('coach').getBoundingClientRect();
+  const below = bottom + 6 - innerHeight, by = below > 0 ? below : top < 0 ? Math.max(top - 6, below) : 0;
+  if (by) window.scrollBy({ top: by, behavior: state.motion ? 'smooth' : 'auto' });
 }
 
 // Bewegung an/aus (board.js calm, chessie.css [data-motion])
@@ -1071,6 +1235,8 @@ function setUp() {
   $('levelSelect').onchange = (e) => { state.level = Number(e.target.value); save(); draw(); };
   $('colorSelect').onchange = (e) => { state.color = e.target.value; state.flipped = false; quiet(); refresh(); };
   $('helpSelect').onchange = (e) => { const was = help(); state.help[state.mode] = e.target.value; tipStage = 0; advised = ''; save(); quiet(); if (was === 'off') { refresh(); return; } draw(); if (help() === 'always' && !thinking && !computerTurn()) advise(); };
+  // mitten in einer Erklärung ausgeschaltet: gleich weiterspielen
+  $('coachToggle').onchange = (e) => { state.coach = e.target.checked; save(); if (!state.coach && waiting) waiting(); };
   $('motionSelect').onchange = (e) => { setMotion(e.target.value === 'on'); save(); };
   $('countSelect').onchange = (e) => { state.count = Number(e.target.value); focusRank = 0; save(); draw(); };
   $('tipButton').onclick = () => {
@@ -1096,8 +1262,7 @@ function setUp() {
   $('resumeButton').onclick = () => {
     sound('newgame');
     const before = snapshot();
-    state.moves.length = state.cursor;
-    for (const key of Object.keys(state.grades)) if (Number(key) >= state.cursor) delete state.grades[key];
+    cutHere();
     quiet();
     rebuild();
     refresh();

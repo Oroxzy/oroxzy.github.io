@@ -115,23 +115,58 @@ export function scoreWords(white, you) {
 }
 
 // ---------- Einstufung des eigenen Zugs ----------
-// before: Bewertung des besten Zugs, after: Bewertung nach dem gespielten Zug – beide aus Sicht des Spielers.
-// Schwellen wie Lichess: 5, 10 und 15 Prozentpunkte Gewinnchance
+// Bis 23.12.2026 zählte nur der Abstand zum besten Zug, mit den Schwellen von Lichess. Für Anfänger war das zu streng: Bei
+// jedem vierten Zug kam ein Misston, und eine übersehene geschenkte Dame hiess genauso „Patzer“ wie ein eingestelltes Matt
+// (gemessen an 106 simulierten Partien, docs/konzept.md). Darum zählt jetzt auch, was der Zug wirklich angerichtet hat
 export const GRADES = {
+  found: { label: 'Gut gesehen', mark: '!' },          // einen Fehler des Gegners ausgenutzt
   best: { label: 'Bester Zug', mark: '★' },
   good: { label: 'Gut', mark: '✓' },
-  inaccuracy: { label: 'Ungenau', mark: '?!' },
+  inaccuracy: { label: 'Ungenau', mark: '?!' },        // es gab etwas Besseres; steht nur da, kein Klang, keine Stimme
+  missed: { label: 'Chance verpasst', mark: '◇' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben
   mistake: { label: 'Fehler', mark: '?' },
-  blunder: { label: 'Patzer', mark: '??' },
+  blunder: { label: 'Patzer', mark: '??' },            // Figur weg, Matt möglich oder die Partie gekippt
 };
-export function gradeMove(before, after, isBest = false) {
-  const loss = Math.max(0, winChance(before) - winChance(after));
-  let grade = 'good';
-  if (isBest || loss < 0.5) grade = isBest ? 'best' : 'good';
-  else if (loss >= 15) grade = 'blunder';
-  else if (loss >= 10) grade = 'mistake';
-  else if (loss >= 5) grade = 'inaccuracy';
-  return { grade, loss };
+// Züge, nach denen es etwas zu erklären gibt
+export const NOTABLE = ['missed', 'mistake', 'blunder'];
+export const isNotable = (grade) => NOTABLE.includes(grade);
+// Zu jeder Spielstufe (LEVELS) die Strenge, in Prozentpunkten Gewinnchance hinter dem besten Zug: Wer gegen „Anfänger“
+// spielt, hört nur, was wirklich zählt; bei „Stark“ und „Voll“ gelten die Schwellen von Lichess
+const STRICT = [
+  { inaccuracy: 7, missed: 14, mistake: 13, blunder: 22 },     // Anfänger, Leicht
+  { inaccuracy: 5, missed: 10, mistake: 10, blunder: 20 },     // Mittel, Geübt
+  { inaccuracy: 5, missed: 10, mistake: 10, blunder: 15 },     // Stark, Voll
+];
+const LOST_ANYWAY = 10, HOPELESS = 3;     // Gewinnchance (%), unter der die Partie schon vorher verloren war
+
+// before: Bewertung des besten Zugs, after: nach dem gespielten Zug – beide aus Sicht des Spielers.
+// earlier: seine Gewinnchance vor dem letzten Zug des Gegners (null: unbekannt); daran sieht man, ob der etwas geschenkt hat.
+// lost, hit: moveCost() aus explain.js; level: Spielstufe
+export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, level = 2 } = {}) {
+  const had = winChance(before), has = winChance(after), loss = Math.max(0, had - has);
+  const limit = STRICT[Math.min(level >> 1, STRICT.length - 1)], gift = earlier === null ? 0 : had - earlier;
+  const rate = () => {
+    if ((isBest || loss < 2) && gift >= 12 && has >= earlier + 10) return 'found';
+    if (isBest) return 'best';
+    if (after.mate > 0) return loss >= limit.inaccuracy ? 'inaccuracy' : 'good';
+    if (after.mate < 0 && !(before.mate < 0)) return had >= LOST_ANYWAY ? 'blunder' : had >= HOPELESS ? 'mistake' : 'inaccuracy';
+    if (loss >= limit.missed && gift >= 8 && has >= earlier - 7 && lost < 2) return 'missed';
+    if (loss >= limit.blunder && (lost >= 3 || loss >= 30)) return 'blunder';
+    if (loss >= limit.mistake) return 'mistake';
+    // die Partie ist längst entschieden: Eine glatt eingestellte Figur ist nicht „gut“, aber auch kein Misston; die Dame schon
+    if (lost >= 8 && hit >= 8 && had >= HOPELESS) return 'mistake';
+    return loss >= limit.inaccuracy || (lost >= 3 && hit >= 3) ? 'inaccuracy' : 'good';
+  };
+  return { grade: rate(), loss };
+}
+
+// Die wichtigsten eigenen Züge der Partie für den Rückblick, in der Reihenfolge der Partie: zuerst zählt, was am meisten
+// gekostet hat; bleibt Platz, kommen entdeckte Fehler des Gegners dazu. own(index): eigener Zug?
+export function keyMoments(grades, total, own, count = 3) {
+  const all = Object.entries(grades).map(([index, grade]) => ({ index: Number(index), ...grade })).filter(({ index }) => index < total && own(index));
+  const by = (list) => list.sort((a, b) => (b.loss || 0) - (a.loss || 0) || a.index - b.index);
+  const bad = by(all.filter(({ grade }) => isNotable(grade))), good = all.filter(({ grade }) => grade === 'found');
+  return [...bad, ...good].slice(0, count).map(({ index }) => index).sort((a, b) => a - b);
 }
 
 // ---------- Spielstufen ----------

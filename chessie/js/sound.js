@@ -29,6 +29,7 @@ export const SOUNDS = {
   threat: { files: ['threat'], gain: 0.6 },
   tip: { files: ['tip'], gain: 0.5 },
   best: { files: ['best'], gain: 0.5 },
+  missed: { files: ['missed'], gain: 0.5 },                 // Chance verpasst: nichts verdorben, also freundlich
   mistake: { files: ['mistake'], gain: 0.5 },
   blunder: { files: ['blunder'], gain: 0.65 },
   illegal: { files: ['illegal'], gain: 0.4 },
