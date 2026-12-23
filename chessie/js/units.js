@@ -5,8 +5,8 @@
 // Ein Bild ist 96 × 96 Bildpunkte, der Standpunkt der Figur (Mitte der Füsse) liegt bei (42, 82). Ein Feld misst wie im
 // Brettbild 50 Punkte; es liegt im Bild bei x 17…67, y 42…92. In Ruhe ragt keine Figur mehr als 10 Punkte darüber;
 // der Platz rundum ist für Waffen, Sprünge und liegende Figuren.
-export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50, frames: 19 };
-// Zeilen des Blatts: erst Weiss, dann Schwarz, je p n b r q k; darunter eine Zeile mit den Schatten
+export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50, frames: 27 };
+// Zeilen des Blatts: erst Weiss, dann Schwarz, je p n b r q k; darunter eine Zeile mit den Schatten und den Pfützen
 export const TYPES = ['p', 'n', 'b', 'r', 'q', 'k'];
 // Weihnachten (--xmas, im Dezember): nur die Bauern tragen eine Mütze; die anderen Figuren bleiben, wie sie sind
 export const HATS = ['p'];
@@ -25,10 +25,15 @@ export const ANIM = {
   die: [9, 10, 11, 12],     // zurückzucken, kippen, aufschlagen, liegen
   cheer: [13, 14],          // Jubel des Siegers gleich nach dem Mattzug
   jubel: [15, 16, 17, 18],  // grosser Jubel aller Figuren: Anlauf, hoch, Schwung hin, Schwung her (CHEER)
+  weep: [19, 20, 21, 22],   // Weinen der Verlierer: Kopf hängt, Schluchzer, eine Träne fällt, aufschauen und schniefen (WEEP)
+  sob: [23, 24],            // nur der König: liegt matt am Boden und weint
+  howl: [25, 26],           // kurz losheulen: feine Tröpfchen fliegen im Bogen
 };
 export const FLINCH = ANIM.die[0], DOWN = ANIM.die[3];
 // Schatten: Spalte 0 klein (Bauer), 1 mittel, 2 gross (König, Springer), 3 liegend
 export const shadowColumn = (type) => ({ p: 0, n: 2, k: 2 }[type] ?? 1);
+// kleine Pfütze unter weinenden Figuren in zwei Grössen (Spalten der Schattenzeile)
+export const PUDDLE = [19, 20];
 
 // Ruhe: jede Figur atmet zeitversetzt. tick zählt die langsamen Bilder des Bretts (4 je Sekunde), seed ist je Feld
 // verschieden. Von 12 Ticks ist die Figur 5 lang „eingeatmet“; die gewählte Figur atmet dreimal so schnell.
@@ -246,3 +251,46 @@ export function cheerAt(type, f, quiet = false) {
   const curve = !air ? 0 : style.float ? Math.sqrt(Math.sin(Math.PI * a)) : 4 * a * (1 - a);
   return { frame: step === null ? null : ANIM.jubel[step], lift: curve * height * (quiet ? 0.6 : 1), air };
 }
+
+// ---------- Weinen ----------
+// Nach dem Matt (und nach einer Aufgabe) lassen die Figuren des Verlierers den Kopf hängen und weinen, jede Art in ihrem
+// Takt: Sie schluchzen einmal (sob ms), schauen auf und schniefen (SNIFF ms), heulen kurz los (howl ms, Tröpfchen im Bogen)
+// und schluchzen dann ruhig weiter, im Ganzen sobs-mal. Bilder: ANIM.weep und ANIM.howl. Der Besitzer fand die Bögen
+// knuffig, aber in Dick und dauernd zu viel (23.12.2026)
+export const WEEP = {
+  p: { sob: 700, sobs: 4, howl: 760 },     // Speer und Schild hängen
+  n: { sob: 900, sobs: 3, howl: 950 },     // Kopf und Ohren hängen
+  b: { sob: 820, sobs: 4, howl: 760 },     // wischt sich mit dem Ärmel die Augen, die Mitra kippt
+  r: { sob: 1000, sobs: 3, howl: 950 },    // Banner auf halbmast, unter den Fenstern rinnen Tränen
+  q: { sob: 640, sobs: 5, howl: 760 },     // tupft sich mit dem Taschentuch die Augen
+  k: { sob: 860, sobs: 3, howl: 950 },     // stützt sich aufs Schwert; matt am Boden weint er im Liegen
+};
+export const SNIFF = 260;
+export const WEEP_BEAT = 190;       // beim Heulen wechselt das Bild so schnell (ms)
+export const WEEP_REST = 2;         // ruhiger Teil: einmal weinen, dann so viele Dauern (samt Weinen) still mit hängendem Kopf
+export const weepPeriod = (type) => WEEP[type].sob * WEEP[type].sobs + SNIFF + WEEP[type].howl;
+
+// Wer wann zu weinen beginnt: der mattgesetzte König (mate, Feld oder null) sofort, die andern nach und nach; jede Figur
+// hat eine etwas andere Dauer. pieces: [{ square, type }] der Verliererseite. Ergebnis: [{ square, type, delay, period, down }]
+export function weepPlan(pieces, mate = null) {
+  return pieces.map(({ square, type }) => {
+    const seed = squareSeed(square), down = type === 'k' && square === mate;
+    return { square, type, delay: down ? 0 : 120 + ((seed * 7) % 12) * 45, period: Math.round(weepPeriod(type) * (0.92 + ((seed * 5) % 12) / 60)), down };
+  }).sort((a, b) => a.delay - b.delay);
+}
+
+// Bild einer weinenden Figur. f = Zeit seit Beginn ihres Weinens in Dauern (ab 1: stille Pause des ruhigen Teils, nur
+// ab und zu ein Schluchzer), down = der König liegt
+export function weepAt(type, f, down = false) {
+  const { sob, howl } = WEEP[type], period = weepPeriod(type), t = f * period, [hang, heave, fall, sniff] = ANIM.weep;
+  if (down) return f >= 1 ? DOWN : ANIM.sob[Math.floor(t / WEEP_BEAT) % 2];
+  if (f >= 1) return (t - period) % (sob * 3) < sob / 4 ? heave : hang;
+  const loud = t - sob - SNIFF;                              // Zeit seit Beginn des Heulens
+  if (loud >= 0 && loud < howl) return ANIM.howl[Math.floor(loud / WEEP_BEAT) % 2];
+  if (loud < 0 && t >= sob) return sniff;
+  const beat = ((loud < 0 ? t : loud - howl) % sob) / sob;
+  return beat < 0.45 ? hang : beat < 0.7 ? heave : fall;
+}
+
+// Pfütze unter einer weinenden Figur: Stufe −1 (noch keine) … 1, nach der Zeit t (ms), die sie schon weint
+export function puddleAt(t) { return t < 3000 ? -1 : t < 7000 ? 0 : 1; }

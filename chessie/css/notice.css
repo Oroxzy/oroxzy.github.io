@@ -47,7 +47,23 @@ html:not([data-motion="off"]) .notice-dancer { animation: notice-dance 0.9s ease
 html:not([data-motion="off"]) .notice-dancer:nth-child(even) { animation-duration: 1.05s; }
 html:not([data-motion="off"]) .notice-dancer:nth-child(3n) { animation-duration: 0.8s; }
 html:not([data-motion="off"])[data-gfx="pixel"] .notice-dancer { animation-timing-function: steps(3, jump-none); }
-/* Niederlage: der eigene König liegt am Boden */
+/* Niederlage: eine Reihe eigener Figuren weint (notice.js). Jede ist ein Ausschnitt (66 × 72 ab Bildpunkt 13, 20) aus dem
+   Blatt der Pixel-Figuren; --u = Grösse eines Bildpunkts, --col = erstes der vier Bilder ANIM.weep, --row = Zeile der Figur.
+   Die Bilder wechseln über background-position: schluchzen, schniefen, kurz heulen (ANIM.howl, sechs Spalten weiter), schluchzen. Ohne Bewegung hängt nur der Kopf. */
+.notice-weeper { --u: calc(58px / 60); --x: calc((var(--col) * var(--cell) + 13) * var(--u) * -1); --step: calc(var(--cell) * var(--u) * -1); flex: none; display: block; width: calc(66 * var(--u)); height: calc(72 * var(--u)); margin: 0 calc(-4 * var(--u));
+  background-repeat: no-repeat; background-size: calc(var(--sheet-w) * var(--u)) calc(var(--sheet-h) * var(--u)); background-position: var(--x) calc((var(--row) * var(--cell) + 20) * var(--u) * -1); image-rendering: pixelated; }
+@keyframes notice-weep {
+  0%, 53%, 76% { background-position-x: var(--x); }
+  10%, 63%, 87% { background-position-x: calc(var(--x) + var(--step)); }
+  16%, 69%, 94% { background-position-x: calc(var(--x) + 2 * var(--step)); }
+  22% { background-position-x: calc(var(--x) + 3 * var(--step)); }
+  29%, 41% { background-position-x: calc(var(--x) + 6 * var(--step)); }
+  35%, 47% { background-position-x: calc(var(--x) + 7 * var(--step)); }
+}
+html:not([data-motion="off"]) .notice-weeper { animation: notice-weep 3.4s step-end infinite; animation-delay: calc(var(--i) * -0.61s); }
+html:not([data-motion="off"]) .notice-weeper:nth-child(even) { animation-duration: 4.1s; }
+html:not([data-motion="off"]) .notice-weeper:nth-child(3n) { animation-duration: 3s; }
+/* Niederlage ohne die Reihe: der eigene König liegt am Boden */
 .notice-result.lose .notice-king { transform: rotate(90deg); }
 html[data-gfx="pixel"] .notice-count div { border-radius: 0; border: 2px solid var(--hud-edge); background: var(--hud-inset); }
 html[data-gfx="pixel"] .notice-count dd { font: 400 24px/1.1 var(--px-font); }
@@ -60,6 +76,7 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   .notice-king, html[data-gfx="pixel"] .notice-king { display: none; }
   .notice-dance { height: 50px; gap: 4px; margin-bottom: 4px; }
   .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 36px; }
+  .notice-weeper { --u: 0.6px; }
   html[data-gfx="pixel"] .notice-title { font-size: 32px; }
   .notice-text, .notice-event span { font-size: 13px; }
   .notice-count { margin-top: 8px; } .notice-buttons { margin-top: 10px; }
@@ -73,9 +90,13 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 36px; }
   .notice-dance { height: 40px; margin-bottom: 2px; }
   .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 28px; }
+  .notice-weeper { --u: calc(28px / 60); }
   html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.4; letter-spacing: 1px; }
+  /* Niederlage: mit „Schachmatt“ und zwei Zeilen Text höher als der Sieg, darum rückt die Reihe an den Titel */
+  .notice-weep { height: 28px; margin-bottom: 0; }
+  html[data-gfx="pixel"] .notice-weep ~ .notice-title { line-height: 1.1; }
 }
-@container app (max-width: 350px) { .notice-count { display: none; } }
+@container app (max-width: 350px) { .notice-count, .notice-weep { display: none; } }
 
 /* Handy quer (chessie.css): Das Schlussfenster ist breiter als das kleine Brett, dafür flacher, und deckt auch die Spielerzeilen zu */
 @media (max-height: 500px) and (orientation: landscape) {
@@ -84,6 +105,7 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
     .notice-card { padding: 6px 12px 8px; }
     .notice-dance { height: 38px; margin-bottom: 0; }
     .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 28px; }
+    .notice-weeper { --u: calc(28px / 60); }
     html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.2; }
     .notice-count, .notice-buttons { margin-top: 5px; }
     .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 34px; }

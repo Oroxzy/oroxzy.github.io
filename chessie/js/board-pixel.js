@@ -1,16 +1,19 @@
 // Pixel-Brett: dasselbe flache Brett wie Board (board.js), gezeichnet im Stil der Strategiespiele der 90er –
-// Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel).
+// Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel,
+// Weinen).
 // Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/; mit
 // --xmas dieselben mit Weihnachtsmützen und Schnee, die im Dezember gelten (index.html setzt dann data-season="xmas").
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
-import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
+import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
 const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
 export const pixelPiece = (color, type) => `pixel/${XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
-const UNITS = XMAS ? 'pixel/units-xmas.png' : 'pixel/units.png';
+// die Zahl der Spalten in der Adresse: Ein Blatt aus dem Zwischenspeicher, das noch weniger hat, passt nicht zu diesem Code
+const UNITS = `pixel/${XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
+export const pixelSheet = UNITS;        // Blatt der Figuren, auch fürs Schlussfenster (notice.js)
 const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
 const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
@@ -60,10 +63,23 @@ export class PixelBoard extends Board {
     const body = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, lift);
     const turn = el('g', {}, body);
     const sheet = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art' }, turn);
+    let pool = null;
     const unit = {
-      piece, frame: -1, face: 0, seed: squareSeed(square), busy: false,
+      piece, frame: -1, face: 0, seed: squareSeed(square), busy: false, wet: -1,
       place(px, py) { at.setAttribute('transform', `translate(${snap(px)} ${snap(py)})`); },
       lift(height) { lift.setAttribute('transform', `translate(0 ${-snap(height)})`); },
+      // Pfütze unter einer weinenden Figur (Stufe aus puddleAt, −1 = keine): liegt zwischen Schatten und Figur
+      puddle(stage) {
+        if (stage === unit.wet) return;
+        unit.wet = stage;
+        if (stage < 0) { pool.remove(); pool = null; return; }
+        if (!pool) {
+          pool = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` });
+          el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, y: -SHADOW_ROW * UNIT.height, class: 'pixel-art' }, pool);
+          at.insertBefore(pool, lift);
+        }
+        pool.firstChild.setAttribute('x', -PUDDLE[stage] * UNIT.width);
+      },
       show(frame, face = unit.face) {
         if (frame !== unit.frame) { unit.frame = frame; sheet.setAttribute('x', -frame * UNIT.width); }
         if (face !== unit.face) {
@@ -313,6 +329,15 @@ export class PixelBoard extends Board {
     figure.busy = Boolean(pose);
     if (unit.lift !== lift) { unit.lift = lift; figure.lift(lift); }
     figure.show(pose?.frame ?? idleFrame(this.tick, figure.seed, false, unit.type));
+  }
+
+  // weinende Einheit: Bild aus ANIM.weep (der matte König liegt: ANIM.sob), darunter eine kleine Pfütze; ohne frame steht
+  // sie wieder in Ruhe (der matte König liegt wieder still)
+  weepPose(unit, frame, puddle = -1) {
+    const figure = unit.image.unit;
+    if (!unit.down) figure.busy = frame !== null;
+    figure.show(frame ?? (unit.down ? DOWN : idleFrame(this.tick, figure.seed, false, unit.type)));
+    figure.puddle(frame === null ? -1 : puddle);
   }
 
   // Absprung: am Stab von Dame und Läufer sprühen Funken; Aufsetzen: Turm und Springer wirbeln Staub auf.

@@ -4,7 +4,8 @@
 // flache Brett „Klassisch“ mit den SVG-Figuren gibt es seit dem 21.12.2026 nicht mehr).
 // Züge laufen sichtbar vom Start- zum Zielfeld (setPosition mit motion); was sich bewegt, rechnet planMotion aus.
 // Nach einem Sieg jubeln die Figuren (celebrate); wer wann wie hüpft, steht rein in units.js (cheerPlan, cheerAt).
-import { ANIM, CHEER, CHEER_FREE, CHEER_LIMIT, CHEER_REST, cheerPlan, cheerAt } from './units.js';
+// Die Verlierer weinen dazu (weepPlan, weepAt).
+import { ANIM, CHEER, CHEER_FREE, CHEER_LIMIT, CHEER_REST, WEEP_REST, cheerPlan, cheerAt, weepPlan, weepAt, puddleAt } from './units.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const FILES = 'abcdefgh';
@@ -200,7 +201,7 @@ export class Board {
     this.arrows = [];
     this.drag = null;
     this.running = null;       // laufende Zugbewegung: { animations, land }
-    this.party = null;         // laufender Jubel: { cast, started, … }
+    this.party = null;         // laufender Jubel samt Weinen der Verlierer: { cast, started, … }
     svg.setAttribute('viewBox', '0 0 800 800');
     this.layers = {};
     for (const name of ['squares', 'marks', 'flash', 'coords', 'dots', 'pieces', 'arrows', 'fx', 'drag']) this.layers[name] = el('g', { class: `layer-${name}` }, svg);
@@ -544,26 +545,30 @@ export class Board {
     running.land();
   }
 
-  // ---------- Jubel ----------
+  // ---------- Jubel und Weinen ----------
   // Alle Figuren der Farbe color jubeln: zuerst der Held auf dem Feld des letzten Zugs, dann als Welle die andern,
-  // danach jede in ihrem eigenen Takt. Nach free ms ruft das Brett onFree (Zeit fürs Schlussfenster) und die Figuren
-  // hüpfen ruhiger weiter, nach limit ms stehen sie wieder. Wird der Jubel vorher abgebrochen (stopCelebrating: neue
-  // Stellung, Drehen, Klick aufs Brett, Bewegung aus, verdeckter Tab), kommt onFree gleich danach.
-  // Ergebnis: true, wenn gejubelt wird; false, wenn nicht (Bewegung aus, Brett nicht zu sehen) – dann kommt onFree nie.
-  celebrate(color, onFree = null, { free = CHEER_FREE, limit = CHEER_LIMIT } = {}) {
+  // danach jede in ihrem eigenen Takt. Die Figuren der anderen Farbe weinen dazu (weep), der mattgesetzte König im Liegen.
+  // cheer: false = niemand jubelt, es wird nur geweint (eigene Niederlage: Der Gegner lacht einen nicht aus).
+  // Nach free ms ruft das Brett onFree (Zeit fürs Schlussfenster) und es geht ruhiger weiter, nach limit ms stehen alle
+  // wieder. Wird vorher abgebrochen (stopCelebrating: neue Stellung, Drehen, Klick aufs Brett, Bewegung aus, verdeckter
+  // Tab), kommt onFree gleich danach.
+  // Ergebnis: true, wenn gejubelt oder geweint wird; false, wenn nicht (Bewegung aus, Brett nicht zu sehen) – dann kommt onFree nie.
+  celebrate(color, onFree = null, { free = CHEER_FREE, limit = CHEER_LIMIT, cheer = true, weep = true } = {}) {
     this.stopCelebrating();
     this.settle();
     if (calm() || typeof requestAnimationFrame !== 'function' || document.hidden || !this.svg.getClientRects().length) return false;
-    const side = [...this.pieces].filter(([, piece]) => piece.color === color).map(([square, piece]) => ({ square, type: piece.type }));
-    const cast = cheerPlan(side, this.marks.last[1], (square) => this.xy(square).map((value) => value / 100))
-      .map((item) => ({ ...item, image: this.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${item.square}"]`), at: 0, len: item.period, quiet: false, air: false, on: false, over: false, key: '' }))
+    const side = (who) => [...this.pieces].filter(([, piece]) => piece.color === who).map(([square, piece]) => ({ square, type: piece.type }));
+    const cast = [
+      ...(cheer ? cheerPlan(side(color), this.marks.last[1], (square) => this.xy(square).map((value) => value / 100)) : []).map((item) => ({ ...item, sad: false })),
+      ...(weep ? weepPlan(side(color === 'w' ? 'b' : 'w'), this.marks.mate) : []).map((item) => ({ ...item, sad: true })),
+    ].map((item) => ({ ...item, image: this.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${item.square}"]`), at: 0, len: item.period, quiet: false, air: false, on: false, over: false, key: '' }))
       .filter((unit) => unit.image);
     if (!cast.length) return false;
     const party = { cast, color, started: performance.now(), drawn: 0, count: 0, frameId: 0, timer: 0, onFree, bits: [] };
     this.party = party;
     this.svg.classList.add('cheering');
     party.timer = setTimeout(() => { party.onFree = null; if (onFree) onFree(); }, free);
-    this.confetti(party);
+    if (cheer) this.confetti(party);
     // ein einziger Takt für alle; gezeichnet wird höchstens 30-mal je Sekunde und nur, was sich geändert hat
     const step = (now) => {
       if (this.party !== party) return;
@@ -580,13 +585,15 @@ export class Board {
         busy = true;
         if (local < 0) continue;
         unit.on = true;
-        // neuer Hüpfer: im ruhigen Teil mit Pause; nach der Zeit keiner mehr, wer gerade in der Luft ist, landet noch
-        if (t >= limit && local >= unit.at + unit.period) unit.over = true;
+        // neuer Hüpfer (oder neues Weinen): im ruhigen Teil mit Pause; nach der Zeit keiner mehr, wer gerade in der Luft
+        // ist, landet noch
+        if (t >= limit && (unit.sad || local >= unit.at + unit.period)) unit.over = true;      // Weinen hört sofort auf
         while (!unit.over && local >= unit.at + unit.len) {
           unit.at += unit.len;
           unit.quiet = quiet;
-          unit.len = unit.period * (quiet ? CHEER_REST : 1);
+          unit.len = unit.period * (quiet ? (unit.sad ? WEEP_REST : CHEER_REST) : 1);
         }
+        if (unit.sad) { this.weepPose(unit, unit.over ? null : weepAt(unit.type, (local - unit.at) / unit.period, unit.down), puddleAt(local)); continue; }
         if (unit.over) { this.cheerPose(unit, null); continue; }
         const pose = cheerAt(unit.type, (local - unit.at) / unit.period, unit.quiet);
         if (pose.air !== unit.air) { unit.air = pose.air; this.cheerBeat(unit, pose.air, unit.quiet); }
@@ -598,7 +605,7 @@ export class Board {
     return true;
   }
 
-  // Jubel sofort beenden: jede Figur steht wieder ruhig auf ihrem Feld
+  // Jubel und Weinen sofort beenden: jede Figur steht wieder ruhig auf ihrem Feld, Tränen und Pfützen sind weg
   stopCelebrating() {
     const party = this.party;
     if (!party) return;
@@ -606,7 +613,7 @@ export class Board {
     cancelAnimationFrame(party.frameId);
     clearTimeout(party.timer);
     this.svg.classList.remove('cheering');
-    for (const unit of party.cast) if (unit.on) this.cheerPose(unit, null);
+    for (const unit of party.cast) if (unit.on) { if (unit.sad) this.weepPose(unit, null); else this.cheerPose(unit, null); }
     for (const bit of party.bits) bit.remove();
     if (party.onFree) setTimeout(party.onFree, 0);
   }
@@ -621,6 +628,10 @@ export class Board {
     unit.key = key;
     unit.image.style.transform = lift || tilt || duck ? `translateY(${-lift}px) rotate(${tilt}deg)${duck ? ' scale(1.06, 0.9)' : ''}` : '';
   }
+
+  // eine weinende Figur zeichnen (frame aus weepAt; null = wieder in Ruhe; puddle = Stufe der Pfütze aus puddleAt): Die
+  // Bilder dazu hat nur das Pixel-Brett
+  weepPose() {}
 
   // Absprung (up) oder Aufsetzen einer jubelnden Figur: schwere Figuren setzen im freien Jubel mit Staub auf
   cheerBeat(unit, up, quiet) {

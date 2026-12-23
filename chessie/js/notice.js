@@ -3,6 +3,7 @@
 // (ohne DOM) und in tests-core.js geprüft.
 import { SIDE } from './judge.js';
 import { CHECK, eventWords, eventNames, resultWords, resultPhrase, FRIEND } from './phrases.js';
+import { UNIT, SHEET, ANIM, unitRow } from './units.js';
 
 const EVENT_MS = 3600;
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -75,9 +76,11 @@ function add(parent, name, className, text = '') {
 export const danceRow = (main) => { const others = ['p', 'n', 'b', 'r', 'q', 'k'].filter((type) => type !== main); return [...others.slice(0, 3), main, ...others.slice(3, 5)]; };
 
 // Fenster zum Partieende. box: <div hidden> über dem Brett; image: Bild des Königs; dancers: Bilder von Figuren, die
-// statt des Königs tanzen (ohne Bewegung stehen sie still); count: countGrades() oder null;
+// statt des Königs tanzen (ohne Bewegung stehen sie still); weepers: { sheet: Blatt der Pixel-Figuren, color, types }
+// – Figuren, die statt des Königs weinen (Niederlage; ohne Bewegung lassen sie nur den Kopf hängen);
+// count: countGrades() oder null;
 // actions: [{ label, run }], der erste ist der Hauptknopf. Jeder Knopf schliesst zuerst das Fenster.
-export function showResult(box, result, { image = '', dancers = [], count = null, actions = [] } = {}) {
+export function showResult(box, result, { image = '', dancers = [], weepers = null, count = null, actions = [] } = {}) {
   box.replaceChildren();
   box.className = `notice-result ${result.kind}`;
   const card = add(box, 'div', 'notice-card');
@@ -90,6 +93,16 @@ export function showResult(box, result, { image = '', dancers = [], count = null
   if (dancers.length) {
     const row = add(card, 'div', 'notice-dance');
     dancers.forEach((src, i) => { const picture = add(row, 'img', 'notice-dancer'); picture.src = src; picture.alt = ''; picture.style.setProperty('--i', i); });
+  } else if (weepers) {
+    // jede Figur ist ein Ausschnitt aus dem Blatt; die Bilder ANIM.weep wechseln in notice.css (notice-weep)
+    const row = add(card, 'div', 'notice-dance notice-weep');
+    for (const [name, value] of [['--cell', UNIT.width], ['--col', ANIM.weep[0]], ['--sheet-w', SHEET.width], ['--sheet-h', SHEET.height]]) row.style.setProperty(name, value);
+    weepers.types.forEach((type, i) => {
+      const figure = add(row, 'span', 'notice-weeper');
+      figure.style.backgroundImage = `url("${weepers.sheet}")`;
+      figure.style.setProperty('--i', i);
+      figure.style.setProperty('--row', unitRow(weepers.color, type));
+    });
   } else if (image) { const picture = add(card, 'img', 'notice-king'); picture.src = image; picture.alt = ''; }
   add(card, 'h2', 'notice-title', result.title).id = 'noticeTitle';
   add(card, 'p', 'notice-word', result.word);

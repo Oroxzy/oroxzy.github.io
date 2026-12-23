@@ -3,7 +3,7 @@
 // turnId verworfen.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { Engine } from './engine.js';
-import { PixelBoard, pixelPiece } from './board-pixel.js';
+import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, pickMove, pieceOf } from './judge.js';
@@ -462,9 +462,11 @@ function announce(move, game, ply) {
     const result = resultOf(game, sides());
     if (result) {
       hideEvent($('noticeEvent'));
-      // Sieg (oder Matt in der Analyse): erst jubeln die Figuren des Siegers frei auf dem Brett, dann kommt das Fenster
+      // Sieg (oder Matt in der Analyse): erst jubeln die Figuren des Siegers frei auf dem Brett und die des Verlierers
+      // weinen, dann kommt das Fenster. Niederlage: Die eigenen Figuren weinen, die des Gegners jubeln dabei nicht
       const open = () => { if (current()) openResult(result); };
-      if (!(['win', 'mate'].includes(result.kind) && board.celebrate(result.king === 'w' ? 'b' : 'w', open))) setTimeout(open, RESULT_DELAY);
+      const won = ['win', 'mate'].includes(result.kind);
+      if (!((won || result.kind === 'lose') && board.celebrate(result.king === 'w' ? 'b' : 'w', open, { cheer: won }))) setTimeout(open, RESULT_DELAY);
       return;
     }
     const event = eventOf(move, game, state), opening = newOpening(ply);
@@ -494,6 +496,8 @@ function showEnd(result) {
     image: pieceImage(won ? winner : result.king, 'k'),
     // gewonnen (oder matt in der Analyse): die Figuren der Gewinnerseite tanzen, der König in der Mitte
     dancers: won ? danceRow('k').map((type) => pieceImage(winner, type)) : [],
+    // verloren (matt oder aufgegeben): eine Reihe der eigenen Figuren weint, der König in der Mitte
+    weepers: result.kind === 'lose' ? { sheet: pixelSheet, color: result.king, types: danceRow('k') } : null,
     count: ownCounts(),
     actions: [
       { label: 'Neue Partie', run: () => $('newButton').click() },
@@ -735,14 +739,16 @@ function adoptRoom(room) {
   return true;
 }
 
-// jemand hat aufgegeben: Klang und gleich darauf das Fenster mit dem Ergebnis
+// jemand hat aufgegeben: Klang, die Figuren des Verlierers weinen (hat das Gegenüber aufgegeben, jubeln die eigenen dazu),
+// dann das Fenster mit dem Ergebnis – wie nach einem Matt
 function resignedNow(loser) {
   const result = resignResult(loser, state.color);
   quiet(true);
   hideEvent($('noticeEvent'));
   sfx(result.kind === 'win' ? 'win' : 'lose');
-  setTimeout(() => { if (friend() && resigned()) openResult(result); }, RESULT_DELAY);
   draw();
+  const open = () => { if (friend() && resigned()) openResult(result); };
+  if (!board.celebrate(loser === 'w' ? 'b' : 'w', open, { cheer: result.kind === 'win' })) setTimeout(open, RESULT_DELAY);
 }
 
 function onlineHint() {

@@ -15,7 +15,7 @@ import { lessonTests } from './tests-lessons.js';
 import { levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
-import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt } from './units.js';
+import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
 import { snowing, onLight, makeFlake, fall, place, KINDS, BOARD, COUNT } from './snow.js';
 import { emptyGame, seatFor, checkMove, canResign, CODE, ALPHABET } from './room-rules.js';
 import { codeIn } from './online.js';
@@ -246,7 +246,7 @@ export async function runTests() {
   check('Bewegung: eigener Zug ist schneller, ohne Vorlauf', [motionTiming('fast', 1), motionTiming('fast', 9.9).duration < motionTiming('slow', 1).duration], [{ delay: 0, duration: 266 }, true]);
 
   // Pixel-Figuren (units.js): Blatt, Bildwahl, Ablauf eines Zugs als Szene
-  check('Figuren: Blatt hat 12 Zeilen Figuren und eine Zeile Schatten', [SHEET.width, SHEET.height, unitRow('w', 'p'), unitRow('w', 'k'), unitRow('b', 'p'), unitRow('b', 'k')], [UNIT.width * 19, UNIT.height * 13, 0, 5, 6, 11]);
+  check('Figuren: Blatt hat 12 Zeilen Figuren und eine Zeile Schatten', [SHEET.width, SHEET.height, unitRow('w', 'p'), unitRow('w', 'k'), unitRow('b', 'p'), unitRow('b', 'k')], [UNIT.width * 27, UNIT.height * 13, 0, 5, 6, 11]);
   check('Figuren: jede Bewegung hat eigene Bilder', Object.values(ANIM).flat().sort((a, b) => a - b), [...Array(UNIT.frames).keys()]);
   const breath = (seed, lively) => [...Array(12).keys()].map((tick) => idleFrame(tick, seed, lively)).join('');
   check('Ruhe: zwei Bilder, 5 von 12 Ticks eingeatmet', breath(0), '111110000000');
@@ -295,6 +295,18 @@ export async function runTests() {
   const peak = (type, quiet) => Math.max(...samples(type, quiet).map((pose) => pose.lift));
   check('Jubel: der Turm hüpft kurz und niedrig, der Bauer hoch; im ruhigen Teil alle niedriger', [peak('r', false) < peak('p', false) / 2, CHEER.r.hop[1] - CHEER.r.hop[0] < 0.3, peak('p', true) < peak('p', false), peak('q', true) < peak('q', false)], [true, true, true, true]);
   check('Jubel: in der Pause steht alles am Boden – nur das Banner des Turms weht', [cheerAt('p', 1.5, true), cheerAt('n', CHEER_REST - 0.01, true), cheerAt('r', 1.1, true).lift, new Set([1.1, 1.3, 1.5, 1.7, 1.9, 2.1].map((f) => cheerAt('r', f, true).frame)).size, ANIM.jubel.includes(cheerAt('r', 1.7, true).frame)], [{ frame: null, lift: 0, air: false }, { frame: null, lift: 0, air: false }, 0, 2, true]);
+  // Weinen der Verlierer: dasselbe Heer, der König auf e1 ist matt
+  const mourners = weepPlan(army, 'e1'), fallen = mourners.find((unit) => unit.square === 'e1');
+  check('Weinen: der matte König beginnt sofort im Liegen, die andern setzen nach und nach ein', [mourners[0].square, fallen.delay, fallen.down, mourners.filter((unit) => unit.down).length, mourners.slice(1).every((unit) => unit.delay >= 120 && unit.delay <= 650), new Set(mourners.map((unit) => unit.delay)).size > 5, weepPlan(army).some((unit) => unit.down)], ['e1', 0, true, 1, true, true, false]);
+  check('Weinen: nicht im Gleichschritt, jede Dauer nah am Mass ihrer Art', [new Set(mourners.filter((unit) => unit.type === 'p').map((unit) => unit.period)).size > 1, mourners.every((unit) => unit.period >= weepPeriod(unit.type) * 0.9 && unit.period <= weepPeriod(unit.type) * 1.13)], [true, true]);
+  const tears = (type, down = false) => Array.from({ length: 100 }, (_, i) => weepAt(type, i / 100, down));
+  check('Weinen: jede Art schluchzt mit hängendem Kopf, schnieft, heult kurz los und schluchzt ruhig weiter', Object.keys(WEEP).map((type) => {
+    const all = tears(type), loud = all.filter((frame) => ANIM.howl.includes(frame)).length, first = all.findIndex((frame) => ANIM.howl.includes(frame)), calmly = [...all.slice(0, all.indexOf(ANIM.weep[3])), ...all.slice(first + loud)];
+    return [all[0] === ANIM.weep[0], all[first - 1] === ANIM.weep[3], new Set(all.slice(first, first + loud)).size === 2 && !all.slice(first + loud).some((frame) => ANIM.howl.includes(frame)), loud / 100 < 0.28, new Set(calmly).size === 3 && !calmly.includes(ANIM.weep[3])].every(Boolean);
+  }), [true, true, true, true, true, true]);
+  check('Weinen: ruhig – kein Bild wechselt schneller als nach 150 ms', Object.keys(WEEP).every((type) => { const all = Array.from({ length: Math.floor(weepPeriod(type) / 10) }, (_, i) => weepAt(type, (i * 10) / weepPeriod(type))), cuts = all.flatMap((frame, i) => (i && frame !== all[i - 1] ? [i * 10] : [])); return cuts.every((at, i) => !i || at - cuts[i - 1] >= 150); }), true);
+  check('Weinen: in der Pause hängt nur der Kopf, ab und zu ein Schluchzer; der matte König weint im Liegen und liegt in der Pause still', [new Set(Array.from({ length: 40 }, (_, i) => weepAt('p', 1 + i / 41))), new Set(tears('k', true)), weepAt('k', 1.4, true)].map((x) => (x instanceof Set ? [...x].sort((a, b) => a - b) : x)), [[ANIM.weep[0], ANIM.weep[1]], ANIM.sob, DOWN]);
+  check('Weinen: die Pfütze kommt spät und bleibt klein; alle Bilder liegen im Blatt', [[0, 2000, 4000, 8000, 60000].map(puddleAt), PUDDLE.length, [...Object.values(ANIM).flat(), ...PUDDLE].every((frame) => frame < UNIT.frames), new Set(Object.values(ANIM).flat()).size === Object.values(ANIM).flat().length, SHEET.width === UNIT.width * UNIT.frames], [[-1, -1, 0, 1, 1], 2, true, true, true]);
   const flippedScene = planScene(motion(START, 'e4'), 'slow', (square) => [7 - screen(square)[0], 7 - screen(square)[1]], { flipped: true });
   check('Umwandlung: Dame bei Gleichstand', ratePromotions({ q: { mate: 9 }, r: { mate: 12 }, b: { cp: 20 }, n: { cp: 0 } }), { best: 'q', words: { q: 'Beste Wahl', r: 'Auch gut', b: 'Viel schwächer', n: 'Viel schwächer' } });
   check('Umwandlung: bei Gleichstand wie die Rangliste', ratePromotions({ q: { cp: 0 }, r: { cp: -300 }, b: { cp: -700 }, n: { cp: 0 } }, 'n').best, 'n');
