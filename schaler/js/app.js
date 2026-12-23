@@ -8,13 +8,14 @@ import { enhanceSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
-import { toast } from '../shared/flash.js';
+import { toast, flash } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
 import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
 import { defaultModel, getPath, setPath, syncCatalog, toFile, readFile, toLink, readLink, restoreRaw, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml, newGurtHeight } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults, fieldMarks } from './results.js';
+import { fitState, fixSlotSteps, fitAllSteps, slowerFixSteps } from './fixit.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 import { normalizeTrench, trenchAction, sheetWord } from './trench.js';
@@ -385,6 +386,8 @@ function update() {
     for (const id of ['figure', 'figureMore', 'summary', 'solution']) $(id).classList.add('is-stale');
     $('messages').innerHTML = '';
     try { applyMarks({ marks: [], rows: {} }); } catch (e) { console.error(e); }
+    // laufende Suche abbrechen, sonst setzte sie die Knöpfe wieder hin
+    try { stopFixes(); showFitAll(null); placeFixes({ slots: [], held: [] }); dropFitToast(); } catch (e) { console.error(e); }
     $('inputIssues').innerHTML = `<li class="error"><span class="msg">${escapeHtml(L('Mit dieser Eingabe bricht die Rechnung ab. Zuletzt geänderten Wert prüfen oder mit ↶ zurück.', 'The calculation stops with these inputs. Check the value changed last or go back with ↶.'))}</span></li>`;
   }
 }
@@ -440,6 +443,7 @@ function applyMarks({ marks, rows }) {
     const note = document.createElement('p');
     note.className = `sch-mark ${red ? 'error' : 'warn'}`;
     note.id = `mark-${i}`;
+    note.dataset.path = mk.path; // Knopf „Lösung: … wählen“ (showFixes) findet so seine Meldung
     const more = mk.list && mk.short !== mk.text
       ? ` <button type="button" class="sch-mark-go" data-list="${mk.list}" data-index="${mk.index}" data-for="${escapeHtml(`${mk.path}#${i}`)}" aria-label="${escapeHtml(L('Ganze Meldung im Ergebnis zeigen', 'Show the full message in the result'))}">${escapeHtml(L('mehr', 'more'))} ↓</button>`
       : '';
@@ -454,6 +458,305 @@ function applyMarks({ marks, rows }) {
   if (refocus) {
     const again = [...document.querySelectorAll('.sch-mark-go')].find((b) => b.dataset.for === refocus);
     if (again) again.focus();
+  }
+}
+
+// ---------- Ein Klick zur passenden Auswahl (fixit.js) ----------
+// Je Teil, das nicht passt (Fehler oder über 100 %), an seiner Meldung bzw. unter dem Ergebnis der Zeile ein Knopf
+// „Lösung: ‹Name› wählen“ – nur mit einem Teil, das danach nachgewiesen passt (nicht bloss „prüfen“). Gibt es keins
+// (oder ist es die feste Rahmenschalung bzw. Schalhaut und Träger), steht dort „Langsamer betonieren: v = … m/h“,
+// sofern das Verfahren ein v hat. „Alles passend machen“ (im Ergebnis und im Kopf der Schalungsteile) erscheint nur,
+// wenn es etwas ändert, also ein Teil eine Lösung hat; es ändert v nie selbst, bietet den v-Knopf aber in seiner
+// Meldung an, wenn keine vollständige Lösung gelingt. Die Rahmenschalung (bzw. Schalhaut und Träger), Geometrie und
+// Beton bleiben fest. Jede Wahl ist ein Schritt für ↶; jeder Knopf trägt seine Wahl (ist die Eingabe inzwischen
+// anders, ändert er nichts und die Anzeige kommt neu).
+// Die Lösungen sucht fixit.js mit einigen Dutzend Rechnungen: kurz nach der Anzeige, in Stücken von höchstens SLICE ms
+// (der Browser bleibt bedienbar), gemerkt, solange die Eingabe gleich bleibt; neue Eingabe bricht die Suche ab.
+const fixes = { key: '', map: new Map(), slow: new Map(), run: 0, job: Promise.resolve(), fitJob: Promise.resolve(), fitting: false, timer: 0, done: null, barHtml: null, toast: null, toastSeq: 0 };
+const fixKey = (m) => `${lang()}|${JSON.stringify(m)}`;
+const fixRefs = new WeakMap(); // Knopf → { key, fix }
+
+const SLICE = 30;
+const STOP = Symbol('stop');
+const pause = () => (globalThis.scheduler && typeof globalThis.scheduler.yield === 'function' ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
+// Generator aus fixit.js in Stücken rechnen; alive() falsch (neue Eingabe, anderer Modus) bricht mit STOP ab. clock
+// teilen sich alle Generatoren einer Suche (sonst begänne jeder ein neues Stück, samt der Knöpfe dazwischen)
+async function runSteps(gen, alive, clock = { t0: performance.now() }) {
+  for (;;) {
+    if (performance.now() - clock.t0 > SLICE) {
+      await pause();
+      if (!alive()) throw STOP;
+      clock.t0 = performance.now();
+    }
+    const r = gen.next();
+    if (r.done) return r.value;
+  }
+}
+// wie runSteps, ein Fehler der Suche (Grenzfall) zählt als „keine Lösung“
+async function trySteps(gen, alive, clock) {
+  try {
+    return await runSteps(gen, alive, clock);
+  } catch (error) {
+    if (error === STOP) throw error;
+    console.error(error);
+    return null;
+  }
+}
+
+// laufende Suche abbrechen (ihr Versprechen gilt als erledigt, sonst wartete der Selbsttest ewig)
+function stopFixes() {
+  fixes.run++;
+  clearTimeout(fixes.timer);
+  if (fixes.done) fixes.done();
+  fixes.done = null;
+}
+
+function showFixes(m, ev) {
+  const st = fitState(m, ev);
+  const key = fixKey(m);
+  if (fixes.key !== key) {
+    fixes.key = key;
+    fixes.map = new Map();
+    fixes.slow = new Map();
+  }
+  // die stehende Meldung von „Alles passend machen“ gilt nur für die Eingabe, zu der sie gehört
+  if (fixes.toast && fixes.toast.key !== key) dropFitToast();
+  showFitAll(st);
+  placeFixes(st);
+  stopFixes();
+  const open = () => st.slots.some((s) => !fixes.map.has(s.id) || (!fixes.map.get(s.id) && !fixes.slow.has(`slot:${s.id}`))) || st.held.some((h) => !fixes.slow.has(`row:${h.row}`));
+  if (!open()) return;
+  const run = fixes.run;
+  const alive = () => run === fixes.run && fixKey(state.model) === key;
+  fixes.job = new Promise((resolve) => {
+    fixes.done = resolve;
+    fixes.timer = setTimeout(async () => {
+      try {
+        if (!alive()) throw STOP;
+        const clock = { t0: performance.now() };
+        const copy = structuredClone(state.model);
+        // zuerst die Teile (entscheidet „Alles passend machen“), dann „Langsamer betonieren“
+        for (const s of st.slots) {
+          if (fixes.map.has(s.id)) continue;
+          const fix = await trySteps(fixSlotSteps(copy, s.id, ev), alive, clock);
+          if (!alive()) throw STOP;
+          fixes.map.set(s.id, fix);
+          showFitAll(st);
+          placeFixes(st);
+        }
+        const slowTodo = [...st.slots.filter((s) => !fixes.map.get(s.id)).map((s) => [`slot:${s.id}`, s.id]), ...st.held.map((h) => [`row:${h.row}`, h.row])];
+        for (const [slowKey, target] of slowTodo) {
+          if (fixes.slow.has(slowKey)) continue;
+          const slow = await trySteps(slowerFixSteps(copy, target), alive, clock);
+          if (!alive()) throw STOP;
+          fixes.slow.set(slowKey, slow);
+          placeFixes(st);
+        }
+        showFitAll(st);
+      } catch (error) {
+        if (error !== STOP) console.error(error);
+      }
+      if (fixes.done === resolve) fixes.done = null;
+      resolve();
+    }, 80);
+  });
+}
+
+// Knopf an die rote Meldung des Teils, sonst unter das Ergebnis seiner Zeile (Anker, Gurt über 100 % ohne Meldung)
+function placeFix(button, paths, row) {
+  let host = null;
+  for (const path of paths) {
+    host = inputBoxes().map((b) => b.querySelector(`.sch-mark.error[data-path="${path}"]`)).find(Boolean);
+    if (host) break;
+  }
+  if (!host && !paths.length && row) host = document.querySelector(`#part-${row} .sch-mark.error`);
+  if (host) {
+    host.lastElementChild.append(button);
+    return;
+  }
+  const cell = row && document.querySelector(`#part-${row} [data-result]`);
+  if (!cell) return;
+  const wrap = document.createElement('span');
+  wrap.className = 'sch-fix-row';
+  wrap.append(button);
+  cell.append(wrap);
+}
+
+function fixButton(data, value, text, label, fix) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = data === 'slow' ? 'sch-fix sch-slow' : 'sch-fix';
+  button.dataset[data] = value;
+  button.textContent = text;
+  button.setAttribute('aria-label', label);
+  fixRefs.set(button, { key: fixes.key, fix });
+  return button;
+}
+
+function placeFixes(st) {
+  const active = document.activeElement;
+  const refocus = active && active.classList && active.classList.contains('sch-fix') ? (active.dataset.slow ? `[data-slow="${active.dataset.slow}"]` : `[data-fix="${active.dataset.fix}"]`) : null;
+  for (const box of inputBoxes()) for (const el of box.querySelectorAll('.sch-fix, .sch-fix-row')) el.remove();
+  for (const s of st.slots || []) {
+    const fix = fixes.map.get(s.id);
+    const slow = !fix && fixes.slow.get(`slot:${s.id}`);
+    if (fix) placeFix(fixButton('fix', s.id, L(`Lösung: ${fix.name} wählen`, `Fix: use ${fix.name}`), L(`${s.title}: ${fix.name} wählen`, `${s.title}: use ${fix.name}`), fix), s.paths, s.row);
+    else if (slow) placeFix(fixButton('slow', `slot:${s.id}`, slow.label, `${s.title}: ${slow.label}`, slow), s.paths, s.row);
+  }
+  for (const h of st.held || []) {
+    const slow = fixes.slow.get(`row:${h.row}`);
+    if (slow) placeFix(fixButton('slow', `row:${h.row}`, slow.label, `${h.title}: ${slow.label}`, slow), [], h.row);
+  }
+  if (refocus) {
+    const again = document.querySelector(`.sch-fix${refocus}`);
+    if (again) again.focus();
+  }
+}
+
+// „Alles passend machen“ ändert genau dann etwas, wenn ein Teil eine Lösung hat: true, false oder null (Suche läuft)
+function fitAllHelps(st) {
+  if (!st || !st.needed) return false;
+  if (st.slots.some((s) => fixes.map.get(s.id))) return true;
+  return st.slots.every((s) => fixes.map.has(s.id)) ? false : null;
+}
+
+// „Alles passend machen“ im Ergebnis und im Kopf der Schalungsteile; während der Suche bleibt es, wie es war (sonst
+// spränge das Ergebnis bei jedem Tastendruck)
+function showFitAll(st) {
+  const bar = $('fitAllBar');
+  const helps = fitAllHelps(st);
+  const need = helps === null ? !bar.hidden : helps;
+  const names = need ? [...st.slots.map((s) => s.title), ...st.held.map((h) => L(`${h.title} (bleibt fest)`, `${h.title} (stays fixed)`))] : [];
+  const label = L('Alles passend machen', 'Make everything fit');
+  bar.hidden = !need;
+  const html = need ? `<button type="button" class="sch-fitall-btn" data-fitall aria-describedby="fitAllNote">${escapeHtml(label)}</button><span class="sch-fitall-note" id="fitAllNote">${escapeHtml(L(`Passt nicht: ${names.join(', ')}`, `Not fitting: ${names.join(', ')}`))}</span>` : '';
+  // nur bei neuem Inhalt neu bauen (sonst verlöre der Knopf bei jeder Rechnung den Fokus)
+  if (fixes.barHtml !== html) {
+    fixes.barHtml = html;
+    bar.innerHTML = html;
+  }
+  const head = $('parts').querySelector('.sch-parts-head');
+  const old = head && head.querySelector('.sch-fitall-btn');
+  if (old && !need) old.remove();
+  if (head && need && !old) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sch-fitall-btn sch-fitall-head';
+    b.dataset.fitall = '';
+    b.textContent = label;
+    b.setAttribute('aria-describedby', 'fitAllNote');
+    head.insertBefore(b, head.querySelector('.sch-parts-form'));
+  }
+}
+
+// neue Eingabe aus fixit.js übernehmen: ein Schritt für ↶; ungültige Feldtexte der geänderten Felder fallen weg, die
+// der übrigen Felder bleiben (structuredClone behält ihr NaN, JSON machte daraus null)
+function adoptModel(next, changes) {
+  const before = state.model;
+  state.model = structuredClone(next); // eigene Kopie (die gemerkte Lösung bleibt unberührt)
+  for (const path of Object.keys(state.raw)) if (!Object.is(getPath(before, path), getPath(state.model, path))) delete state.raw[path];
+  renderInputs();
+  update();
+  commit();
+  const fields = changes.flatMap((c) => c.paths || []).map(findField).filter(Boolean);
+  flash(fields.map((el) => el.closest('label') || el));
+  return fields;
+}
+
+// stehende Meldung von „Alles passend machen“ schliessen; ist sie gerade von einer kurzen Meldung verdeckt, sobald sie
+// wieder erscheint (flash.js zeigt sie danach wieder an)
+function dropFitToast() {
+  const t = fixes.toast;
+  fixes.toast = null;
+  const el = document.getElementById('toast');
+  if (!t || !el) return;
+  const close = () => {
+    if (fixes.toastSeq !== t.seq) return true; // inzwischen eine neue
+    if (el.hidden || el.dataset.sticky !== '1' || !el.textContent.startsWith(t.message)) return false;
+    const button = el.querySelector('.toast-close');
+    if (button) button.click();
+    return true;
+  };
+  if (close()) return;
+  const watch = new MutationObserver(() => { if (close()) watch.disconnect(); });
+  watch.observe(el, { childList: true, attributes: true, attributeFilter: ['hidden', 'data-sticky'] });
+  setTimeout(() => watch.disconnect(), 30000);
+}
+
+function adoptFix(fix) {
+  dropFitToast();
+  const fields = adoptModel(fix.model, fix.changes);
+  if (fields[0]) fields[0].focus({ preventScroll: true });
+  const what = fix.changes.map((c) => `${c.title} → ${c.to}`).join('; ') || `${fix.title} → ${fix.name}`;
+  toast(L(`Geändert: ${what}.`, `Changed: ${what}.`), { duration: 6000, action: { label: L('Rückgängig', 'Undo'), run: undo } });
+}
+
+// Klick auf „Lösung“ bzw. „Langsamer betonieren“: die Wahl, die der Knopf trägt – nur zur Eingabe, für die sie
+// gesucht wurde (innert 120 ms nach dem Tippen ist die Anzeige noch alt); sonst nichts ändern, neu anzeigen
+function applyRef(ref) {
+  if (!ref || !ref.fix || ref.key !== fixKey(state.model)) {
+    update();
+    return;
+  }
+  flushCommit();
+  adoptFix(ref.fix);
+}
+
+// „Alles passend machen“: in Stücken gerechnet; ändert sich die Eingabe inzwischen, ändert es nichts
+function doFitAll(origin) {
+  if (fixes.fitting) return fixes.fitJob;
+  flushCommit();
+  dropFitToast();
+  const key = fixKey(state.model);
+  const alive = () => fixKey(state.model) === key;
+  const start = structuredClone(state.model);
+  const buttons = () => [...document.querySelectorAll('[data-fitall]')];
+  fixes.fitting = true;
+  for (const b of buttons()) b.setAttribute('aria-busy', 'true');
+  fixes.fitJob = (async () => {
+    let res;
+    let slow = null;
+    try {
+      const clock = { t0: performance.now() };
+      res = await runSteps(fitAllSteps(start), alive, clock);
+      // keine vollständige Lösung: der v-Knopf in der Meldung gilt für das Ergebnis (das gleich übernommen wird)
+      if (!res.ok) slow = await trySteps(slowerFixSteps(res.model), alive, clock);
+    } catch (error) {
+      if (error !== STOP) console.error(error);
+      return null;
+    } finally {
+      fixes.fitting = false;
+      for (const b of buttons()) b.removeAttribute('aria-busy');
+    }
+    if (!alive()) return null;
+    let fields = [];
+    if (res.changes.length) fields = adoptModel(res.model, res.changes);
+    // Knopf weg (alles passt): Fokus auf das erste geänderte Feld, sonst bleibt er am Knopf
+    if (origin && !document.body.contains(origin)) {
+      const again = document.querySelector(origin.classList.contains('sch-fitall-head') ? '.sch-fitall-head' : '#fitAllBar .sch-fitall-btn');
+      if (again && again.offsetParent) again.focus();
+      else if (fields[0]) fields[0].focus({ preventScroll: true });
+    }
+    if (res.ok) {
+      toast(res.message, { duration: 9000, action: res.changes.length ? { label: L('Rückgängig', 'Undo'), run: undo } : undefined });
+      return res;
+    }
+    // keine vollständige Lösung: Meldung bleibt stehen (bis zur nächsten Rechnung); v ändert nur der eigene Knopf darin
+    const ref = { key: fixKey(state.model), fix: slow };
+    fixes.toastSeq++;
+    fixes.toast = { key: ref.key, message: res.message, seq: fixes.toastSeq };
+    toast(res.message, { duration: 0, action: slow ? { label: slow.label, run: () => { fixes.toast = null; applyRef(ref); } } : undefined });
+    return res;
+  })();
+  return fixes.fitJob;
+}
+
+// für den Selbsttest: warten, bis Suche und „Alles passend machen“ fertig sind (auch die Suche danach)
+async function fixesSettled() {
+  for (;;) {
+    const { job, fitJob } = fixes;
+    await Promise.all([job, fitJob]);
+    if (job === fixes.job && fitJob === fixes.fitJob) return;
   }
 }
 
@@ -477,7 +780,9 @@ function showOutput() {
   for (const el of $('parts').querySelectorAll('[data-result]')) el.innerHTML = stale ? '<span class="sch-part-sub">–</span>' : res[el.dataset.result] || '';
   if (stale) {
     $('messages').innerHTML = '';
-    applyMarks(fieldMarks(m, all));
+    const fm = fieldMarks(m, all);
+    applyMarks(fm);
+    showFixes(m, { all, issues: all.issues, msgs: [], ...fm });
     return;
   }
   state.fw = all.fw || null;
@@ -507,7 +812,9 @@ function showOutput() {
   const msgs = messages(m, all);
   $('summary').innerHTML = summaryHtml(m, all, msgs);
   $('messages').innerHTML = msgs.map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}">${x.path ? `<button type="button" data-path="${escapeHtml(x.path)}">` : '<span class="msg">'}${subs(escapeHtml(x.text))}${x.path ? '</button>' : '</span>'}</li>`).join('');
-  applyMarks(fieldMarks(m, all, msgs));
+  const fm = fieldMarks(m, all, msgs);
+  applyMarks(fm);
+  showFixes(m, { all, issues: all.issues, msgs, ...fm });
   const explain = document.documentElement.dataset.solMode === 'explain';
   const raw = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy, { explain }) : pressureSolution(m, all.fw, { explain });
   // Stufe „Erklärt“: Box „Begriffe“ je Schritt (terms.js), dazu die Erklärung beim Überfahren der Formelzeichen
@@ -799,6 +1106,14 @@ function start() {
     setTimeout(() => li.classList.remove('sch-flash'), 1800);
   };
   for (const box of inputBoxes()) box.addEventListener('click', jumpToMessage);
+  const onFixClick = (event) => {
+    const fix = event.target.closest('.sch-fix');
+    if (fix) { applyRef(fixRefs.get(fix)); return; }
+    const all = event.target.closest('[data-fitall]');
+    if (all) doFitAll(all);
+  };
+  for (const box of inputBoxes()) box.addEventListener('click', onFixClick);
+  $('fitAllBar').addEventListener('click', onFixClick);
   $('inputIssues').addEventListener('click', jumpToField);
   $('messages').addEventListener('click', jumpToField);
   $('exampleSelect').addEventListener('change', (event) => {
@@ -869,7 +1184,7 @@ function start() {
   document.documentElement.classList.remove('i18n-wait');
   initServiceWorker();
   // für den Selbsttest der Oberfläche
-  window.schaler = { state, update, loadExample, renderAll };
+  window.schaler = { state, update, loadExample, renderAll, fixesDone: fixesSettled };
 }
 
 // KaTeX wird mit defer geladen: Module laufen danach, katex steht also bereit

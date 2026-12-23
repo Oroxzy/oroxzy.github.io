@@ -614,6 +614,31 @@ td > .sch-mark { margin-top: 4px; }
 .sch-part.has-error .sch-part-num { background: #fdecec; color: #991b1b; }
 .sch-part.has-warn .sch-part-num { background: #fef3c7; color: #92400e; }
 .issues li.sch-flash { outline: 2px solid currentColor; outline-offset: 2px; }
+/* Ein Klick zur passenden Auswahl (app.js showFixes/showFitAll, js/fixit.js): „Lösung: … wählen“ an der roten Meldung
+   bzw. unter dem Ergebnis der Zeile; „Alles passend machen“ oben im Ergebnis und im Kopf der Schalungsteile */
+.sch-fix { display: block; width: fit-content; max-width: 100%; margin: 4px 0 1px; padding: 2px 9px; border: 1px solid currentColor; border-radius: 7px; background: #ffffff; color: inherit; font: inherit; font-weight: 600; line-height: 1.45; text-align: left; white-space: normal; cursor: pointer; }
+.sch-fix:hover { border-color: currentColor; background: color-mix(in srgb, currentColor 10%, #ffffff); }
+.sch-fix-row { display: block; margin-top: 3px; color: #991b1b; font-size: 12.3px; }
+.sch-part-res .sch-fix { text-align: inherit; }
+.sch-fitall { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: var(--r-ctl); background: var(--accent-soft); }
+.sch-fitall[hidden] { display: none; }
+.sch-fitall-btn { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
+.sch-fitall-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 88%, #000000); }
+.sch-fitall-btn:active:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 76%, #000000); }
+/* rechnet gerade (in Stücken, die Seite bleibt bedienbar) */
+.sch-fitall-btn[aria-busy="true"] { cursor: progress; opacity: 0.75; }
+.sch-fitall-note { color: var(--text); font-size: var(--fs-s); }
+.sch-parts-head .sch-fitall-head { align-self: center; padding: 3px 10px; font-size: var(--fs-s); }
+@media screen {
+  html[data-theme="dark"] .sch-fix { background: transparent; }
+  html[data-theme="dark"] .sch-fix:hover { border-color: currentColor; background: color-mix(in srgb, currentColor 16%, transparent); }
+  html[data-theme="dark"] .sch-fix-row { color: #fca5a5; }
+  html[data-theme="dark"] .sch-fitall-btn { border-color: var(--accent); background: var(--accent); color: #0f141b; }
+  html[data-theme="dark"] .sch-fitall-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 85%, #ffffff); }
+  html[data-theme="dark"] .sch-fitall-btn:active:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 90%, #000000); }
+}
+@media (forced-colors: active) { .sch-fix, .sch-fitall-btn { border: 1px solid ButtonText; } .sch-fitall { border: 1px solid CanvasText; } }
+@media print { .sch-fix, .sch-fix-row, .sch-fitall, .sch-fitall-btn { display: none !important; } }
 @media screen {
   html[data-theme="dark"] select[aria-invalid="true"], html[data-theme="dark"] select.sch-bad, html[data-theme="dark"] input[type="text"].sch-bad { background-color: #3a1d1d; }
   html[data-theme="dark"] select.sch-warn, html[data-theme="dark"] input[type="text"].sch-warn { background-color: #33290f; }

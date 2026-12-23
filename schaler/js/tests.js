@@ -40,6 +40,8 @@ import { profileRecord } from '../shared/steel-sections.js';
 import { BACK_BASES, getPath, setPath } from './model.js';
 import { newGurtHeight } from './inputs.js';
 import { hatchPaths, shiftPath } from './print-hatch.js';
+import { evaluate as fitEvaluate, fitState, fixSlot, fitAll, vLimit, slowerFix, fixSlotSteps, fitAllSteps, slowerFixSteps } from './fixit.js';
+import { ANCHOR_BASES } from './catalog.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const fmt = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) : String(v));
@@ -4606,6 +4608,173 @@ async function uiGroup() {
       check(!!mk && row.classList.contains('has-error') && mk.classList.contains('error') && !mk.classList.contains('warn') && row.querySelector('[data-path="system.panel.type"]').classList.contains('sch-bad'), 'Rahmenelemente überlastet (hydrostatisch): Warnung am Feld rot wie die Zeile, nicht orange');
       win.schaler.loadExample('single-panel');
     }
+    {
+      // Ein Klick (fixit.js): „Lösung: … wählen“ bzw. „Langsamer betonieren“ an der roten Meldung, ein Schritt für ↶,
+      // „Alles passend machen“
+      const setField = (path, value) => {
+        const el = doc.querySelector(`[data-path="${path}"]`);
+        el.value = value;
+        el.dispatchEvent(new win.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        if (el.tagName !== 'SELECT') el.dispatchEvent(new win.Event('change', { bubbles: true }));
+        win.schaler.update();
+      };
+      const st = win.schaler.state;
+      const bar = doc.getElementById('fitAllBar');
+      win.schaler.loadExample('single-panel');
+      check(bar.hidden && !doc.querySelector('.sch-fix, .sch-parts-head [data-fitall]'), 'Beispiel passt: weder „Lösung“ noch „Alles passend machen“');
+      setField('system.panel.type', 'peri-trio83');
+      setField('pressure.H', '3.2');
+      setField('system.brace.frame', 'hb-sb325');
+      setField('pressure.rate.v', '3.3');
+      await win.schaler.fixesDone();
+      // nur nachgewiesene Teile: kein Bock mit Belastungstabelle reicht – statt „Lösung“ der v-Knopf an der Meldung
+      const toastText = () => doc.getElementById('toast').textContent;
+      const closeToast = () => { const c = doc.querySelector('#toast .toast-close'); if (c) c.click(); };
+      const slow = doc.querySelector('#part-frame .sch-mark.error .sch-fix[data-slow]');
+      check(!!slow && slow.tagName === 'BUTTON' && slow.type === 'button' && slow.textContent === 'Langsamer betonieren: v = 2.4 m/h' && slow.getAttribute('aria-label') === 'Stützbock: Langsamer betonieren: v = 2.4 m/h' && doc.querySelectorAll('.sch-fix').length === 1 && !doc.querySelector('.sch-fix[data-fix]'), `Bildfall: kein Knopf „Lösung“ (nur „prüfen“ wäre möglich), dafür „Langsamer betonieren: v = 2.4 m/h“ in der roten Meldung am Bock (${slow && slow.textContent})`);
+      // Prüfrunde 23.12. (1): „Alles passend machen“ nur, wenn es etwas ändert – im Bildfall hat kein Teil eine Lösung
+      check(bar.hidden && !doc.querySelector('.sch-parts-head [data-fitall]'), 'Bildfall: kein „Alles passend machen“ (es änderte nichts), weder im Ergebnis noch im Kopf der Schalungsteile');
+      const steps = st.undo.length;
+      slow.click();
+      check(st.model.pressure.rate.v === 2.4 && st.model.system.brace.frame === 'hb-sb325' && st.model.system.panel.type === 'peri-trio83' && st.undo.length === steps + 1 && doc.activeElement === doc.querySelector('[data-path="pressure.rate.v"]') && /^Geändert: Steiggeschwindigkeit → 2\.4 m\/h\./.test(toastText()) && !doc.querySelector('.sch-pill.bad, .sch-fix') && bar.hidden, 'v-Knopf: nur v = 2.4 m/h gesetzt, Bock bleibt, ein Schritt für ↶, Fokus auf v, nichts mehr rot');
+      doc.getElementById('undoButton').click();
+      check(st.model.pressure.rate.v === 3.3 && st.undo.length === steps, '↶ holt v = 3.3 m/h in einem Schritt zurück');
+      // Bock zu niedrig: es gibt einen nachgewiesenen Bock – Knopf „Lösung“, ein Schritt für ↶, Fokus auf der Auswahl
+      win.schaler.loadExample('single-panel');
+      setField('pressure.H', '3.2');
+      setField('system.brace.frame', 'hb-sb325');
+      await win.schaler.fixesDone();
+      const fix = doc.querySelector('#part-frame .sch-mark.error .sch-fix[data-fix]');
+      check(!!fix && fix.textContent === 'Lösung: Doka Abstützbock Variabel, Typ B (aufgestockt) wählen' && fix.getAttribute('aria-label') === 'Stützbock: Doka Abstützbock Variabel, Typ B (aufgestockt) wählen' && !doc.querySelector('[data-slow]') && !bar.hidden, `Bock zu niedrig: Knopf „Lösung: … wählen“ in der roten Meldung, kein v-Knopf, „Alles passend machen“ da (${fix && fix.textContent})`);
+      // (8): alter Knopf, gleich nach dem Tippen geklickt (Anzeige noch nicht neu): ändert nichts, die Anzeige kommt neu
+      const typed = doc.querySelector('[data-path="pressure.H"]');
+      typed.value = '4.6';
+      typed.dispatchEvent(new win.Event('input', { bubbles: true }));
+      const steps0 = st.undo.length;
+      fix.click();
+      const fresh = doc.querySelector('#part-frame .sch-fix');
+      check(st.model.system.brace.frame === 'hb-sb325' && st.model.pressure.H === 4.6 && st.undo.length === steps0 && !doc.body.contains(fix), `Knopf nach neuer Eingabe (H = 4.6 m, Anzeige noch alt): wählt nichts anderes als beschriftet, ändert nichts, Anzeige neu (${fresh ? fresh.textContent : 'Suche läuft'})`);
+      setField('pressure.H', '3.2');
+      await win.schaler.fixesDone();
+      const fix2 = doc.querySelector('#part-frame .sch-mark.error .sch-fix[data-fix]');
+      const steps2 = st.undo.length;
+      if (fix2) fix2.click();
+      check(st.model.system.brace.frame === 'doka-variabel-b' && st.undo.length === steps2 + 1 && doc.activeElement === doc.querySelector('[data-path="system.brace.frame"]') && /^Geändert: Stützbock → Doka Abstützbock Variabel, Typ B \(aufgestockt\)\.Rückgängig$/.test(toastText()), 'Klick: Bock gewählt, ein Schritt für ↶, Fokus auf der Auswahl, Meldung unten');
+      doc.getElementById('undoButton').click();
+      check(st.model.system.brace.frame === 'hb-sb325' && st.undo.length === steps2, '↶ holt den Hünnebeck 325 in einem Schritt zurück');
+      // (6): ungültiger Text in einem verdeckten Feld (Betonierleistung „abc“) bleibt nach dem Klick erhalten
+      win.schaler.loadExample('single-panel');
+      setField('pressure.rate.mode', 'output');
+      setField('pressure.rate.Q', 'abc');
+      setField('pressure.rate.mode', 'direct');
+      setField('pressure.H', '3.2');
+      setField('system.brace.frame', 'hb-sb325');
+      await win.schaler.fixesDone();
+      const rawFix = doc.querySelector('.sch-fix[data-fix]');
+      if (rawFix) rawFix.click();
+      setField('pressure.rate.mode', 'output');
+      const qField = doc.querySelector('[data-path="pressure.rate.Q"]');
+      check(!!rawFix && st.model.system.brace.frame === 'doka-variabel-b' && st.raw['pressure.rate.Q'] === 'abc' && Number.isNaN(st.model.pressure.rate.Q) && qField.value === 'abc' && qField.getAttribute('aria-invalid') === 'true', `Lösung geklickt: ungültige Betonierleistung „abc“ bleibt als Text und als Fehler stehen (Rohtext ${st.raw['pressure.rate.Q']}, Feld ${qField && qField.value})`);
+      // Anker über 100 % ohne Meldung am Feld: Knopf unter dem Ergebnis der Zeile
+      win.schaler.loadExample('wall-din');
+      setField('system.tie.spacingMode', 'given');
+      setField('system.tie.spacing', '1.6');
+      await win.schaler.fixesDone();
+      const tieFix = doc.querySelector('#part-tie [data-result] .sch-fix');
+      check(!!tieFix && tieFix.textContent === 'Lösung: Doka Ankerstab 20,0 wählen', 'Anker überlastet: Knopf unter dem Ergebnis der Zeile');
+      // keine vollständige Lösung: Meldung bleibt stehen, sagt, was hilft, und hat den v-Knopf
+      const overCase = () => {
+        win.schaler.loadExample('single-panel');
+        setField('system.panel.type', 'peri-trio');
+        setField('pressure.rate.v', '4');
+      };
+      overCase();
+      await win.schaler.fixesDone();
+      const panelSlow = doc.querySelector('#part-panel .sch-fix[data-slow]');
+      check(!!panelSlow && panelSlow.textContent === 'Langsamer betonieren: v = 2.4 m/h' && !!doc.querySelector('#part-frame .sch-fix[data-fix]') && !bar.hidden, 'Rahmenelemente über p_zul (bleiben fest): v-Knopf dort, am Bock der Knopf „Lösung“, „Alles passend machen“ da');
+      doc.querySelector('#fitAllBar [data-fitall]').click();
+      await win.schaler.fixesDone();
+      const action = doc.querySelector('#toast .toast-action');
+      check(st.model.system.panel.type === 'peri-trio' && st.model.system.brace.frame === 'meva-stb300' && st.model.pressure.rate.v === 4 && /keine vollständige Lösung.*v ≤ 2\.4 m\/h/.test(toastText()) && !!action && action.textContent === 'Langsamer betonieren: v = 2.4 m/h' && !!doc.querySelector('#toast .toast-close'), `keine Lösung: Bock gewählt, Rahmenschalung und v bleiben, Meldung bleibt stehen (✕) mit v ≤ 2.4 m/h und dem v-Knopf (${st.model.system.brace.frame})`);
+      const steps3 = st.undo.length;
+      action.click();
+      check(st.model.pressure.rate.v === 2.4 && st.undo.length === steps3 + 1 && /^Geändert: Steiggeschwindigkeit → 2\.4 m\/h\./.test(toastText()) && bar.hidden && !doc.querySelector('.sch-pill.bad'), 'v-Knopf in der Meldung: v = 2.4 m/h, ein Schritt für ↶, danach passt alles');
+      doc.getElementById('undoButton').click();
+      check(st.model.pressure.rate.v === 4 && st.undo.length === steps3, '↶ nach dem v-Knopf der Meldung: ein Schritt zurück');
+      // (3): stehende Meldung gilt nur für ihre Eingabe – nach neuer Eingabe bzw. Wechsel zum Graben weg
+      overCase();
+      await win.schaler.fixesDone();
+      doc.querySelector('#fitAllBar [data-fitall]').click();
+      await win.schaler.fixesDone();
+      const stuck = !doc.getElementById('toast').hidden && /keine vollständige Lösung/.test(toastText());
+      setField('pressure.H', '2.0');
+      await win.schaler.fixesDone();
+      const afterH = doc.getElementById('toast').hidden || !/keine vollständige Lösung/.test(toastText());
+      overCase();
+      await win.schaler.fixesDone();
+      doc.querySelector('#fitAllBar [data-fitall]').click();
+      await win.schaler.fixesDone();
+      win.schaler.loadExample('trench-sheets');
+      await win.schaler.fixesDone();
+      const afterMode = doc.getElementById('toast').hidden || !/keine vollständige Lösung/.test(toastText());
+      check(stuck && afterH && afterMode, 'Meldung „keine vollständige Lösung“ mit v-Knopf fällt weg nach H = 2.0 m und nach dem Wechsel zum Graben (kein Klick ins Leere)');
+      closeToast();
+      // ohne v im Verfahren (hydrostatisch): kein v-Knopf, auch nicht in der Meldung
+      win.schaler.loadExample('single-panel');
+      const method = doc.querySelector('[data-path="pressure.method"]');
+      method.value = 'hydro';
+      method.dispatchEvent(new win.Event('change', { bubbles: true }));
+      win.schaler.update();
+      await win.schaler.fixesDone();
+      doc.querySelector('#fitAllBar [data-fitall]').click();
+      await win.schaler.fixesDone();
+      check(!doc.querySelector('[data-slow]') && !doc.querySelector('#toast .toast-action') && /in niedrigeren Abschnitten betonieren/.test(toastText()), 'hydrostatisch: kein v-Knopf, die Meldung rät zu niedrigeren Abschnitten');
+      closeToast();
+      // (7): Rechnung bricht ab – Knöpfe weg, die laufende Suche setzt sie nicht wieder hin, kein Absturz in placeFixes
+      overCase();
+      await win.schaler.fixesDone();
+      const sol = doc.getElementById('solution');
+      const errs = [];
+      const keepError = win.console.error;
+      win.console.error = (...args) => { errs.push(args.map((x) => String(x && x.message ? x.message : x)).join(' ')); };
+      Object.defineProperty(sol, 'innerHTML', { configurable: true, set() { throw new Error('Testabsturz'); } });
+      try {
+        setField('pressure.rate.v', '3.4');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await win.schaler.fixesDone();
+      } finally {
+        delete sol.innerHTML;
+        win.console.error = keepError;
+      }
+      check(!doc.querySelector('.sch-fix') && bar.hidden && !doc.querySelector('.sch-parts-head [data-fitall]') && !errs.some((x) => /not iterable|placeFixes/.test(x)), `Rechnung bricht ab: keine Knöpfe, auch nicht nach der Suche; kein Folgefehler (${errs.length} Meldungen: ${errs.map((x) => x.slice(0, 40)).join(' | ')})`);
+      win.schaler.update();
+      // (2): Suche in Stücken – keine lange Aufgabe, während sie läuft (vorher bis 795 ms bei single-brace mit v = 8)
+      win.schaler.loadExample('single-brace');
+      await win.schaler.fixesDone();
+      const longTasks = [];
+      const canWatch = win.PerformanceObserver && (win.PerformanceObserver.supportedEntryTypes || []).includes('longtask');
+      const watch = canWatch ? new win.PerformanceObserver((list) => { for (const e of list.getEntries()) longTasks.push(Math.round(e.duration)); }) : null;
+      setField('pressure.rate.v', '8');
+      // erst nach dem Zeichnen der neuen Anzeige messen (die Suche beginnt 80 ms später): gemessen wird nur die Suche
+      await new Promise((resolve) => { win.requestAnimationFrame(() => setTimeout(resolve, 0)); setTimeout(resolve, 40); });
+      if (watch) watch.observe({ type: 'longtask' });
+      await win.schaler.fixesDone();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (watch) watch.disconnect();
+      check(!canWatch || Math.max(0, ...longTasks) < 150, canWatch ? `Suche nach v = 8 m/h in Stücken: längste Aufgabe ${Math.max(0, ...longTasks)} ms (${longTasks.length} über 50 ms)` : 'Suche in Stücken: Browser meldet keine langen Aufgaben (nicht messbar)');
+      // Graben: zwei Knöpfe an den Profilen, danach nichts mehr rot
+      win.schaler.loadExample('trench-sheets');
+      setField('trench.h', '5.6');
+      await win.schaler.fixesDone();
+      check(doc.querySelectorAll('#inputCards .sch-mark.error .sch-fix').length === 2 && !bar.hidden, 'Graben h = 5.6 m: Knöpfe an Wand und Longarine, „Alles passend machen“ im Ergebnis');
+      doc.querySelector('#fitAllBar [data-fitall]').click();
+      await win.schaler.fixesDone();
+      check(st.model.trench.h === 5.6 && !doc.querySelector('.sch-mark.error') && bar.hidden, 'Graben: alles passend, Tiefe bleibt');
+      // Druck: Knöpfe nicht im Ausdruck
+      const css = [...doc.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch { return []; } }).map((r) => r.cssText).join('\n');
+      check(/@media print \{\s*\.sch-fix, \.sch-fix-row, \.sch-fitall, \.sch-fitall-btn \{ display: none !important; \}/.test(css), 'Ausdruck ohne Knöpfe „Lösung“ und „Alles passend machen“');
+      win.schaler.loadExample('single-panel');
+    }
     for (const [key, value] of keep) {
       if (value === null) win.localStorage.removeItem(key);
       else win.localStorage.setItem(key, value);
@@ -4666,6 +4835,188 @@ function marksGroup() {
   });
 }
 
+// Ein Klick zur passenden Auswahl (fixit.js; Wunsch des Nutzers 23.12.: „meistens hat man die gewählte Rahmenschalung,
+// alles andere könnte man dazu mieten oder besorgen“): Lösung je Teil, „Alles passend machen“, keine Lösung mit Hinweis
+function fixitGroup() {
+  return asyncGroup('Ein Klick: Lösung je Teil und „Alles passend machen“', async (check) => {
+    const E = (id, fn = () => {}) => { const m = exampleModel(exampleById(id)); fn(m); return m; };
+    const ANCHOR_BASES_KIND = (id) => ANCHOR_BASES[id] && ANCHOR_BASES[id].kind;
+    // alles ≤ 100 % und ohne Fehler: keine rote Zeile, keine rote Markierung
+    const fits = (m) => { const ev = fitEvaluate(m); return !ev.issues.length && !Object.values(ev.rows).includes('bad') && !ev.marks.some((k) => k.kind === 'bad' || k.kind === 'error'); };
+    // nur mietbare Teile geändert: jedes geänderte Blatt des Modells liegt unter einem erlaubten Pfad
+    const RENT = ['system.brace.frame', 'system.brace.spacingMode', 'system.brace.anchor', 'system.brace.count', 'system.brace.b', 'system.brace.hd', 'system.brace.anchorAngle', 'system.tie.type', 'system.back.base', 'system.tie.spacingMode', 'members.waler.family', 'members.waler.profile', 'members.waler.count', 'members.waler.length', 'members.waler.layout', 'trench.sheet.family', 'trench.sheet.profile', 'trench.post.family', 'trench.post.profile', 'trench.waler.family', 'trench.waler.profile', 'trench.waler.count', 'trench.strut.family', 'trench.strut.profile', 'trench.box.type', 'trench.box.L', 'trench.box.H', 'trench.box.top'];
+    const diff = (a, b, at = '') => {
+      if (a && b && typeof a === 'object' && typeof b === 'object') return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => diff(a[k], b[k], at ? `${at}.${k}` : k));
+      return Object.is(a, b) ? [] : [at];
+    };
+    const onlyRent = (a, b) => diff(a, b).filter((x) => !RENT.some((r) => x === r || x.startsWith(`${r}.`)));
+    // nur nachgewiesene Teile: keine Zeile zeigt danach neu „prüfen“
+    const newChecks = (a, b) => { const ra = fitEvaluate(a).rows; return Object.entries(fitEvaluate(b).rows).filter(([k, x]) => x === 'warn' && !ra[k]).map(([k]) => k); };
+    // Prüfrunde 23.12. (5): neue Warnungen (auch ohne Feld, z. B. „Sehr enge Bockstellung“) schliessen eine Lösung aus
+    const warnKeys = (m) => fitEvaluate(m).msgs.filter((x) => x.kind === 'warn').map((x) => `${x.path || ''}|${x.text.replace(/[−-]?\d+(?:[.,]\d+)*/g, '#')}`);
+    const newWarns = (a, b) => { const wa = warnKeys(a); return warnKeys(b).filter((k) => !wa.includes(k)); };
+    const ok = (label, m, more = () => true) => {
+      const before = JSON.stringify(m);
+      const r = fitAll(m);
+      const other = onlyRent(m, r.model);
+      const warn = [...newChecks(m, r.model), ...newWarns(m, r.model).map((k) => k.slice(0, 50))];
+      check(r.ok && fits(r.model) && !other.length && !warn.length && JSON.stringify(m) === before && more(r), `${label}: alles ≤ 100 % ohne Fehler, nur mietbare und nachgewiesene Teile geändert${other.length ? ` (auch ${other.join(', ')})` : ''}${warn.length ? ` („prüfen“: ${warn.join(', ')})` : ''} – ${r.message}`);
+      return r;
+    };
+
+    // Bildfall des Nutzers: PERI TRIO 330 mit DW 20 und Hünnebeck-Stützbock 325, H = 3.20 m, v = 3.3 m/h → σ = 74 kN/m²
+    // > 60 kN/m² des Bocks (123 %)
+    const bild = E('single-panel', (m) => {
+      m.system.panel.type = 'peri-trio83'; syncCatalog(m, 'system.panel.type');
+      m.pressure.H = 3.2; m.system.brace.frame = 'hb-sb325'; syncCatalog(m, 'system.brace.frame'); m.pressure.rate.v = 3.3;
+    });
+    const st = fitState(bild);
+    check(st.needed && st.slots.map((x) => x.id).join() === 'frame' && !st.held.length && fitEvaluate(bild).rows.frame === 'bad', 'Bildfall: nur der Stützbock passt nicht (rot, 123 %), Knopf nötig');
+    // nur nachgewiesene Teile (Rückmeldung 23.12.): ein Bock ohne Belastungstabelle (Doka Universal, nur „prüfen“) ist
+    // keine Lösung – kein Teileknopf, „Alles passend machen“ lässt den Bock stehen
+    const before = JSON.stringify(bild);
+    check(fixSlot(bild, 'frame') === null && JSON.stringify(bild) === before, 'Bildfall: kein Bock mit Belastungstabelle reicht für σ = 74 kN/m² – kein Knopf „Lösung“ (Doka Universal wäre nur „prüfen“)');
+    const all = fitAll(bild);
+    check(!all.ok && !all.changes.length && JSON.stringify(all.model) === before && /^Keine vollständige Lösung – über 100 % bleibt: Stützbock\. Was hilft: langsamer betonieren: v ≤ 2\.4 m\/h\.$/.test(all.message), `Bildfall: „Alles passend machen“ ändert nichts (auch v nicht) und nennt v (${all.message})`);
+    const v24 = (v) => { const c = cloneModel(bild); c.pressure.rate.v = v; return fitEvaluate(c).rows.frame; };
+    check(vLimit(bild, (ev) => !ev.issues.length && ev.rows.frame !== 'bad') === 2.4 && v24(2.4) !== 'bad' && v24(2.5) === 'bad', 'v-Grenze stimmt: bei 2.4 m/h passt Hünnebeck 325, bei 2.5 m/h nicht');
+    // eigener Knopf „Langsamer betonieren: v = 2.4 m/h“: setzt nur v, danach passt es (am Bock und für alles)
+    const slowFrame = slowerFix(bild, 'frame');
+    const slowAll = slowerFix(bild);
+    check(!!slowFrame && slowFrame.v === 2.4 && slowFrame.label === 'Langsamer betonieren: v = 2.4 m/h' && slowFrame.model.pressure.rate.v === 2.4 && diff(bild, slowFrame.model).join() === 'pressure.rate.v' && fits(slowFrame.model) && slowFrame.changes.length === 1 && slowFrame.changes[0].title === 'Steiggeschwindigkeit' && slowFrame.changes[0].to === '2.4 m/h' && JSON.stringify(bild) === before, `v-Knopf am Bock: ${slowFrame && slowFrame.label}, nur pressure.rate.v geändert, danach passt alles`);
+    check(!!slowAll && slowAll.v === 2.4 && slowAll.model.pressure.rate.v === 2.4, 'v-Knopf in der Meldung (für alles): ebenfalls v = 2.4 m/h');
+    check(slowerFix(E('single-panel')) === null && slowerFix(cloneModel(slowFrame.model), 'frame') === null, 'v-Knopf nur, wenn etwas nicht passt (Beispiel, nach dem Klick: keiner)');
+    // Bock zu niedrig (Fehler am Bock): kleinster Bock desselben Herstellers wie die Rahmenschalung (Doka Framax)
+    const low = E('single-panel', (m) => { m.pressure.H = 3.2; m.system.brace.frame = 'hb-sb325'; syncCatalog(m, 'system.brace.frame'); });
+    const lowFix = fixSlot(low, 'frame');
+    check(fitEvaluate(low).issues.length === 1 && lowFix && lowFix.model.system.brace.frame === 'doka-variabel-b' && fits(lowFix.model), `Bock zu niedrig: Lösung ${lowFix && lowFix.name} (Doka wie die Framax, nicht der grösste)`);
+    ok('Bock zu niedrig', low, (r) => r.model.system.brace.frame === 'doka-variabel-b');
+    // vorgegebener Bockabstand über Tabelle, Anker und Gurt überlastet: erst „berechnen“ – das reicht für alles
+    ok('Bockabstand 2.50 m', E('single-brace', (m) => { m.system.brace.spacingMode = 'given'; m.system.brace.spacing = 2.5; }), (r) => r.changes.length === 1 && r.model.system.brace.spacingMode === 'calc' && r.model.system.brace.frame === 'doka-variabel-b' && /^Geändert: Bockabstand → berechnen\.$/.test(r.message));
+    // Anker in der Bodenplatte: Abstand höchstens 1.2 m mit einem EFCO BA 15 (32 kN) je Bock → stärker, gleiche Art
+    const slab = E('single-brace', (m) => { m.system.brace.spacingMode = 'given'; m.system.brace.spacing = 1.2; m.system.brace.anchor = 'ba15gfk'; });
+    const slabFix = fixSlot(slab, 'slab');
+    check(fitState(slab).slots.some((x) => x.id === 'slab') && slabFix && ANCHOR_BASES_KIND(slabFix.model.system.brace.anchor) === 'cast' && slabFix.model.system.brace.count === 2 && slabFix.model.system.brace.anchor === 'loop20' && fitEvaluate(slabFix.model).rows.slab === undefined, `Anker in der Bodenplatte überlastet (319 %): ${slabFix && slabFix.name} – einbetoniert wie bisher, 2 je Bock, die kleinste Tragkraft, die reicht (2 × DW 15 mit 180 kN reicht nicht)`);
+    // zweihäuptig, Abstand höchstens 1.60 m: stärkerer Stab, zuerst vom Hersteller der Träger (Doka H 20 top)
+    const tie = ok('Anker a ≤ 1.60 m', E('wall-din', (m) => { m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 1.6; }), (r) => r.model.system.tie.type === 'doka20' && r.model.system.tie.spacingMode === 'given');
+    check(tie.changes.map((c) => c.to).join() === 'Doka Ankerstab 20,0', 'Anker: Doka-Stab 20,0 (Hersteller der Träger), Abstand bleibt „höchstens“');
+    // v-Knopf bei Angabe „aus Betonierleistung“: v = Q/A, also Q = v·A (Wand 16 × 0.30 m: 1.6 · 4.8 = 7.68 m³/h)
+    const outM = E('wall-din', (m) => { m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 1.6; });
+    const outS = slowerFix(outM, 'tie');
+    const atQ = (Q) => { const c = cloneModel(outM); c.pressure.rate.Q = Q; return fitEvaluate(c).rows.tie; };
+    check(!!outS && outS.v === 1.6 && outS.model.pressure.rate.Q === 7.68 && outS.model.pressure.rate.mode === 'output' && diff(outM, outS.model).join() === 'pressure.rate.Q' && atQ(7.68) === undefined && atQ(1.7 * 4.8) === 'bad' && outS.changes[0].title === 'Betonierleistung' && outS.changes[0].to === '7.68 m³/h (v = 1.6 m/h)', `v-Knopf aus Betonierleistung: ${outS && outS.label} setzt Q = 7.68 m³/h (bei 1.7 m/h wäre der Anker über 100 %)`);
+    // … bei „Kübel“: Q = V_K·60/t_K, also t_K = V_K·60/(v·A), aufgerundet (Stütze 0.45 × 0.45 m, Kübel 0.75 m³)
+    const bucketM = E('column-bucket', (m) => { m.members.waler.profile = 'UPN 80'; m.members.waler.count = 1; });
+    const bucketS = slowerFix(bucketM);
+    check(!!bucketS && bucketS.v === 0.7 && bucketS.model.pressure.rate.bucketMinutes === 317.5 && diff(bucketM, bucketS.model).join() === 'pressure.rate.bucketMinutes' && fits(bucketS.model) && bucketS.changes[0].title === 'ein Kübel alle', `v-Knopf bei Kübeln: ${bucketS && bucketS.label} setzt nur die Zeit je Kübel (${bucketS && bucketS.changes[0].to}), der Kübelinhalt bleibt`);
+    // rückverankert: Stab und Dübel mit gleichem Gewinde, Fels bleibt Fels
+    const back = E('back-rock', (m) => { m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 3; });
+    const backFix = fixSlot(back, 'tie');
+    check(fitState(back).slots.some((x) => x.id === 'tie') && !!backFix && ANCHOR_BASES_KIND(backFix.model.system.back.base) === 'rock' && backFix.model.system.tie.type === 'dw20' && backFix.model.system.back.base === 'fels20' && fitEvaluate(backFix.model).rows.tie === undefined, `rückverankert überlastet: ${backFix && backFix.name} (Felsanker mit passendem Stab)`);
+    ok('rückverankert a ≤ 3 m', back, (r) => r.model.system.back.base === 'fels20' && r.changes.length === 2);
+    // Prüfrunde 23.12. (5): „berechnen“ beim Bock gäbe „Sehr enge Bockstellung“ – keine Lösung; an der Bodenplatte
+    // 2 × DW 20 Ankerschlaufe, am Bock einer, dessen Tabelle 1.20 m erlaubt
+    const calc = cloneModel(slab); calc.system.brace.spacingMode = 'calc';
+    const slabFrame = fixSlot(slab, 'frame');
+    check(newWarns(slab, calc).some((k) => /^\|Sehr enge Bockstellung/.test(k)) && !!slabFrame && slabFrame.model.system.brace.spacingMode === 'given' && !newWarns(slab, slabFrame.model).length, `Bock bei a = 1.20 m: „berechnen“ macht „Sehr enge Bockstellung“ – gewählt ${slabFrame && slabFrame.name}, Abstand bleibt`);
+    ok('Bodenplatte und Bock', slab, (r) => r.model.system.brace.spacingMode === 'given' && r.model.system.brace.anchor === 'loop20' && r.model.system.brace.count === 2);
+    // Gurt UPN 80 einzeln: kleinstes Profil, das reicht (UPN 120 reicht noch nicht)
+    const weak = E('wall-members', (m) => { m.members.waler.profile = 'UPN 80'; m.members.waler.count = 1; });
+    const weakR = ok('Gurt UPN 80', weak, (r) => r.model.members.waler.profile === 'UPN 140' && r.model.members.waler.count === 1 && r.model.members.waler.family === 'UPN');
+    const just = cloneModel(weak); just.members.waler.profile = 'UPN 120'; syncCatalog(just);
+    check(fitEvaluate(just).rows.waler === 'bad' && weakR.changes[0].to === 'UPN 140', 'Gurt: das nächstkleinere Profil (UPN 120) reicht nicht – gewählt wird das kleinste passende, nicht das grösste');
+
+    // keine Lösung mit fester Rahmenschalung: PERI TRIO 330 mit DW 15 (p_zul = 60), v = 4 m/h → σ = 67.5 kN/m²
+    const over = E('single-panel', (m) => { m.system.panel.type = 'peri-trio'; syncCatalog(m, 'system.panel.type'); m.pressure.rate.v = 4; });
+    const overR = fitAll(over);
+    check(fitState(over).held.some((h) => h.row === 'panel') && !overR.ok && overR.model.system.panel.type === 'peri-trio' && fitEvaluate(overR.model).rows.panel === 'bad' && fitEvaluate(overR.model).rows.frame !== 'bad', 'keine Lösung: Rahmenschalung bleibt (über p_zul), der Bock wird trotzdem passend');
+    check(/^Geändert: Stützbock → MEVA STB 300\. Mit PERI TRIO 330, Ankerstab DW 15 keine vollständige Lösung – über 100 % bleibt: Rahmenelemente\. Was hilft: langsamer betonieren: v ≤ 2\.4 m\/h oder PERI TRIO 330, Ankerstab DW 20 wählen \(zulässig 83 kN\/m²\)\.$/.test(overR.message), `keine Lösung: Meldung sagt es klar und nennt v und die Variante mit DW 20 (${overR.message})`);
+    check(overR.model.pressure.rate.v === 4 && slowerFix(over, 'panel').v === 2.4 && slowerFix(overR.model).v === 2.4 && fits(slowerFix(overR.model).model), '„Alles passend machen“ lässt v = 4 m/h stehen; v-Knopf an den Rahmenelementen und in der Meldung: v = 2.4 m/h, danach passt alles');
+    const hydro = E('single-panel', (m) => { m.pressure.method = 'hydro'; });
+    check(/In niedrigeren Abschnitten betonieren/i.test(fitAll(hydro).message) && !fitAll(hydro).ok, 'keine Lösung, hydrostatisch (ohne v): Hinweis „in niedrigeren Abschnitten betonieren“');
+    check(slowerFix(hydro) === null && slowerFix(hydro, 'panel') === null && slowerFix(hydro, 'frame') === null && slowerFix(E('water-tank')) === null, 'ohne v im Verfahren (hydrostatisch, Flüssigkeit): kein v-Knopf');
+
+    // Graben: Kanaldielen h = 5.6 m – Wand und Longarine, Geometrie bleibt
+    const deep = E('trench-sheets', (m) => { m.trench.h = 5.6; });
+    check(fitState(deep).slots.map((x) => x.id).join() === 'sheet,twaler', 'Graben h = 5.6 m: Wand und Longarine passen nicht');
+    const deepR = ok('Graben h = 5.6 m', deep, (r) => r.model.trench.waler.profile === 'HEB 160' && r.model.trench.waler.family === 'HEB' && r.model.trench.h === 5.6);
+    check(fixSlot(deep, 'twaler').name === 'HEB 160' && deepR.changes.some((c) => c.title === 'Wand'), 'Graben: Longarine HEB 160 (gleiche Reihe, leichteste passende)');
+    ok('Rühlwand h = 6 m', E('trench-soldier', (m) => { m.trench.h = 6; }), (r) => r.model.trench.post.family === 'HEB' && r.model.trench.wall === 'soldier');
+    ok('Baugrube tiefer', E('trench-pit', (m) => { m.trench.h += 1.5; }), (r) => r.model.trench.layout === 'pit' && ['ROR', 'HEB', 'HEA', 'HEM'].includes(r.model.trench.strut.family));
+    ok('Verbaubox p = 80', E('trench-box', (m) => { m.trench.p = 80; }), (r) => r.model.trench.box.type === 'sbh-600' && r.model.trench.box.L === 2.5);
+    ok('Deckenstütze als Spriess', E('trench-sheets', (m) => { m.trench.strut.family = 'PROP'; normalizeTrench(m.trench); }), (r) => r.model.trench.strut.family !== 'PROP');
+    // Auftrieb: Halter zählt die App schon passend ab – nichts zu tun, kein Knopf
+    for (const id of ['buoy-pipes', 'buoy-water']) {
+      const m = E(id);
+      const r = fitAll(m);
+      check(!fitState(m).needed && r.ok && !r.changes.length && JSON.stringify(r.model) === JSON.stringify(m), `${id}: Auftrieb – nichts zu tun, kein Knopf`);
+    }
+    // alle Beispiele passen schon: kein Knopf; Eingabefehler an anderen Feldern sperren den Knopf
+    check(EXAMPLES.every((ex) => !fitState(E(ex.id)).needed), 'Beispiele: kein Knopf „Alles passend machen“');
+    check(fitState(E('single-panel', (m) => { m.pressure.H = NaN; m.system.brace.frame = 'hb-sb325'; })).blocked, 'Eingabefehler an einem festen Feld (H): kein Knopf');
+    // Prüfrunde 23.12. (1): „Alles passend machen“ ändert genau dann etwas, wenn ein Teil eine Lösung hat – app.js zeigt
+    // den Knopf nur dann (Bildfall, Verfahren mit hohem v oder H: kein Teil passt nachgewiesen → kein Knopf)
+    const many = [['Bildfall', bild], ['Bock zu niedrig', low], ['Bodenplatte', slab], ['Anker', E('wall-din', (m) => { m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 1.6; })], ['keine Lösung', over], ['hydrostatisch', hydro], ['Graben', deep]];
+    for (const ex of EXAMPLES) {
+      const m0 = E(ex.id);
+      if (m0.mode === 'pressure') many.push([`${ex.id} H × 1.5`, E(ex.id, (m) => { m.pressure.H = Math.round(m.pressure.H * 15) / 10; if (m.pressure.liquid) m.pressure.liquid.level = Math.min(m.pressure.H, m.pressure.liquid.level * 1.5); })]);
+      if (m0.mode === 'pressure' && ['din', 'es'].includes(m0.pressure.method)) many.push([`${ex.id} v = 8`, E(ex.id, (m) => { m.pressure.rate.mode = 'direct'; m.pressure.rate.v = 8; })]);
+      if (m0.mode === 'trench') many.push([`${ex.id} h × 1.6`, E(ex.id, (m) => { m.trench.h = Math.round(m.trench.h * 16) / 10; })]);
+    }
+    const helpsWrong = [];
+    const noFix = [];
+    for (const [name, m] of many) {
+      const st1 = fitState(m);
+      if (!st1.needed) continue;
+      const any = st1.slots.some((x) => !!fixSlot(m, x.id));
+      const changes = fitAll(m).changes.length > 0;
+      if (any !== changes) helpsWrong.push(`${name}: Lösung je Teil ${any}, Änderungen ${changes}`);
+      if (!any) noFix.push(name);
+    }
+    check(!helpsWrong.length && ['Bildfall', 'wall-es v = 8', 'wall-din H × 1.5', 'column-bucket H × 1.5', 'water-tank H × 1.5'].every((x) => noFix.includes(x)), `„Alles passend machen“ bringt genau dann eine Änderung, wenn ein Teil eine Lösung hat (${many.length} Fälle${helpsWrong.length ? `; abweichend: ${helpsWrong.join('; ')}` : ''}; ohne Knopf: ${noFix.join(', ')})`);
+    // (2): Suche in Stücken – nach jeder Rechnung gibt sie ab; kein Stück dauert lange, Ergebnis wie in einem Zug
+    const heavy = E('single-brace', (m) => { m.pressure.rate.v = 8; });
+    const gaps = [];
+    let steps = 0;
+    const stepRun = (gen) => { let t = performance.now(); for (;;) { const r = gen.next(); const now = performance.now(); gaps.push(now - t); t = now; if (r.done) return r.value; steps++; } };
+    const heavyEv = fitEvaluate(heavy);
+    const stepped = fitState(heavy, heavyEv).slots.map((x) => stepRun(fixSlotSteps(heavy, x.id, heavyEv)));
+    const steppedAll = stepRun(fitAllSteps(heavy));
+    const steppedSlow = stepRun(slowerFixSteps(heavy, 'frame'));
+    check(steps > 50 && Math.max(...gaps) < 100 && JSON.stringify(stepped.map((x) => x && x.name)) === JSON.stringify(fitState(heavy).slots.map((x) => { const r = fixSlot(heavy, x.id); return r && r.name; })) && steppedAll.message === fitAll(heavy).message && steppedSlow.v === slowerFix(heavy, 'frame').v, `Suche in Stücken: ${steps} Stücke, das längste ${Math.round(Math.max(...gaps))} ms (vorher eine Aufgabe bis 795 ms), Ergebnis wie in einem Zug`);
+    // (4): „langsamer betonieren“ nur, wenn es wirklich hilft (v gefunden, danach passt alles)
+    const noSlow = [];
+    for (const [name, m] of many) {
+      if (m.mode !== 'pressure' || !['din', 'es'].includes(m.pressure.method) || !fitState(m).needed) continue;
+      const r = fitAll(m);
+      if (r.ok) continue;
+      const slow = slowerFix(r.model);
+      if (/langsamer betonieren/i.test(r.message) !== !!slow) noSlow.push(`${name}: ${r.message}`);
+    }
+    const wdH = fitAll(many.find((x) => x[0] === 'wall-din H × 1.5')[1]);
+    check(!noSlow.length && !/langsamer|kleineres v/i.test(wdH.message) && /Trägerabstand verkleinern/.test(wdH.message), `„langsamer betonieren“ nur mit einem v, das hilft (wall-din H × 1.5: ${wdH.message}${noSlow.length ? `; abweichend: ${noSlow.join(' | ')}` : ''})`);
+    // (6): ungültige Eingabe in einem anderen Feld (NaN) bleibt NaN – app.js behält so ihren Rohtext
+    const nan = cloneModel(low); nan.pressure.rate.Q = NaN;
+    const nanFix = fixSlot(nan, 'frame');
+    const nanAll = fitAll(nan);
+    const nanSlow = slowerFix((() => { const c = cloneModel(bild); c.pressure.rate.Q = NaN; return c; })(), 'frame');
+    check(!!nanFix && Number.isNaN(nanFix.model.pressure.rate.Q) && Number.isNaN(nanAll.model.pressure.rate.Q) && !!nanSlow && Number.isNaN(nanSlow.model.pressure.rate.Q) && nanFix.model.system.brace.frame === 'doka-variabel-b', 'ungültige Betonierleistung (NaN, verdeckt): bleibt NaN in „Lösung“, „Alles passend machen“ und „Langsamer betonieren“');
+    // (2, 3, 7, 8) in app.js: Suche in Stücken mit Abbruch, Meldung nur zur eigenen Eingabe, Fehlerzweig, Knopf trägt Wahl
+    const app = await readText('./app.js');
+    check(/const SLICE = (\d+);/.test(app) && Number(app.match(/const SLICE = (\d+);/)[1]) <= 50 && /scheduler\.yield/.test(app) && /if \(!alive\(\)\) throw STOP;/.test(app) && !/fixSlot\(copy/.test(app), 'app.js: Suche in Stücken (höchstens 50 ms, scheduler.yield), neue Eingabe bricht ab');
+    check(/if \(fixes\.toast && fixes\.toast\.key !== key\) dropFitToast\(\);/.test(app), 'app.js: stehende Meldung „keine vollständige Lösung“ fällt nach jeder Rechnung mit anderer Eingabe weg');
+    check(/try \{ stopFixes\(\); showFitAll\(null\); placeFixes\(\{ slots: \[\], held: \[\] \}\); dropFitToast\(\); \}/.test(app), 'app.js: Rechnung bricht ab → Suche gestoppt, Knöpfe weg, ohne Absturz in placeFixes');
+    check(/fixRefs\.set\(button, \{ key: fixes\.key, fix \}\)/.test(app) && /ref\.key !== fixKey\(state\.model\)\) \{\n    update\(\);\n    return;/.test(app) && !/: fixSlot\(state\.model, id\)/.test(app), 'app.js: Knopf trägt seine Wahl; veraltet → nichts ändern, neu anzeigen (kein Ersatz-Teil)');
+
+    // Englisch
+    setLanguage('en', { store: false });
+    const en = fitAll(bild);
+    const enSlow = slowerFix(bild, 'frame');
+    check(/^No complete solution – still above 100 %: Brace frame\. What helps: pour more slowly: v ≤ 2\.4 m\/h\.$/.test(en.message) && enSlow.label === 'Pour slower: v = 2.4 m/h' && enSlow.changes[0].title === 'Rate of rise' && /^Changed: Frame spacing → calculate\.$/.test(fitAll(E('single-brace', (m) => { m.system.brace.spacingMode = 'given'; m.system.brace.spacing = 2.5; })).message), `Englisch: ${en.message} / ${enSlow.label}`);
+    setLanguage('de', { store: false });
+  });
+}
+
 export async function allTestGroups() {
   const before = lang();
   // gespeicherte Wahl der Sprache und die im Browser gespeicherte Eingabe (schaler-model): Die Oberflächenprüfung lädt
@@ -4681,6 +5032,7 @@ export async function allTestGroups() {
     const groups = coreGroups();
     const cases = await loadCases();
     groups.push(marksGroup());
+    groups.push(await fixitGroup());
     groups.push(await swGroup());
     groups.push(await round1412SourceGroup());
     // F3: Begriffe im Lösungsweg (Box je Schritt, Erklärung beim Überfahren), wie Grundbauer tests-terms.js
