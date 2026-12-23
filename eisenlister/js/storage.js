@@ -3,7 +3,7 @@
 //   p:<id>    Satz des Projekts (Modell, Entwurf, gesicherter Stand, Zähler rev) – Autosave pro Projekt
 //   i:<id>    Indexeintrag (klein, abgeleitet aus p:) für «Zuletzt» und die Übersicht
 //   d:<id>    Datei-Verweis (Strg+S schreibt in dieselbe Datei)
-// Dazu: profil (Firmenkopf, Logo, Excel-Vorlagen, Lieblingsformen) und migriert-bis (Stand der Übernahme).
+// Dazu: profil (Firmenkopf, Logo, Excel-Vorlagen, Favoriten) und migriert-bis (Stand der Übernahme).
 // Ältere Fassungen schrieben arbeit (eine Arbeit für alle Tabs), zuletzt (6 Projekte) und dateien; library.migrate()
 // übernimmt sie, solange noch alte Tabs laufen. Die alten Schlüssel bleiben vorerst stehen.
 // Alle Apps unter oroxzy.github.io teilen sich Speicherplatz und localStorage: darum eine eigene Datenbank und

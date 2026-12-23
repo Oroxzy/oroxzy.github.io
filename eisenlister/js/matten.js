@@ -22,7 +22,7 @@ import { kgPerM, legMinDetail, rollDiameter } from './rebar-core.js';
 // Lage der Stäbe einer Lagermatte (Kreisbezug ist unbedenklich: beide Module rufen einander erst in Funktionen auf)
 import { mattenLage } from './matten-svg.js';
 
-export const MATTEN_QUELLE = 'Lagermatten nach Händlerlisten (Debrunner Acifer, bewehrungstechnik.ch) – Gewichte vor der Bestellung prüfen';
+export const MATTEN_QUELLE = 'Lagermatten nach Händlerlisten (Debrunner Acifer, Stand 2021–2026; bewehrungstechnik.ch) – Gewichte vor der Bestellung prüfen';
 export const UE_MIN = 25; // kleinster Überstand der Stäbe (mm), Listenmatten-Programm Debrunner Acifer
 export const LISTE_MAX = { L: 12000, B: 3000 }; // übliches Höchstformat für Listenmatten
 
@@ -237,14 +237,14 @@ export function matteText(m) {
 export function checkMatte(m, { sorte = null } = {}) {
   const out = [];
   const push = (level, t) => out.push({ level, text: t });
-  if (!(num(m.stk) > 0)) push('error', 'Stückzahl fehlt.');
-  if (!(num(m.L) > 0) || !(num(m.B) > 0)) { push('error', 'Länge und Breite fehlen.'); return out; }
+  if (!(num(m.stk) > 0)) push('error', 'Stückzahl fehlt oder ist 0 – mindestens 1 Stk. eingeben.');
+  if (!(num(m.L) > 0) || !(num(m.B) > 0)) { push('error', !(num(m.L) > 0) && !(num(m.B) > 0) ? 'Länge und Breite fehlen – beide in cm eingeben.' : `${num(m.L) > 0 ? 'Breite' : 'Länge'} fehlt – in cm eingeben.`); return out; }
   if (m.art === 'liste') {
     for (const [label, b] of [['längs', m.laengs], ['quer', m.quer]]) {
-      if (!(b.ds >= 4 && b.ds <= 16)) push('error', `Stäbe ${label}: Ø ${b.ds} mm – üblich 4 bis 16 mm.`);
-      if (!(b.e >= 50 && b.e <= 500)) push('error', `Stäbe ${label}: Abstand ${b.e} mm – üblich 50 bis 500 mm.`);
+      if (!(b.ds >= 4 && b.ds <= 16)) push('error', `Stäbe ${label}: Ø ${b.ds} mm – möglich sind 4 bis 16 mm.`);
+      if (!(b.e >= 50 && b.e <= 500)) push('error', `Stäbe ${label}: Abstand ${b.e} mm – möglich sind 50 bis 500 mm.`);
     }
-    if (Math.max(m.L, m.B) > LISTE_MAX.L || Math.min(m.L, m.B) > LISTE_MAX.B) push('warn', `Grösser als ${mT(LISTE_MAX.L)} × ${mT(LISTE_MAX.B)} m: Listenmatten nur nach Rücksprache mit dem Werk.`);
+    if (Math.max(m.L, m.B) > LISTE_MAX.L || Math.min(m.L, m.B) > LISTE_MAX.B) push('warn', `Grösser als ${mT(LISTE_MAX.L)} × ${mT(LISTE_MAX.B)} m: Listenmatten nur nach Rücksprache mit dem Mattenlieferanten.`);
     const f = matteFigures(m);
     if (f.nL < 2 || f.nQ < 2) push('error', 'Zu klein für den Stababstand: je Richtung braucht es mindestens 2 Stäbe.');
     if (m.B > m.L) push('hint', 'Breite grösser als Länge: Längsstäbe laufen parallel zur Länge – sind die Masse vertauscht?');
@@ -268,15 +268,18 @@ function checkBiegung(m, push) {
   const ds = biegeDs(m);
   const stab = BIEGE_STAB[b.stab];
   const D = b.stab === 'quer' ? m.B : m.L;
-  if (Math.abs(biegeSumme(b) - D) > 0.5) push('error', `Summe der Schenkel ${cmT(biegeSumme(b))} cm passt nicht zur ${b.stab === 'quer' ? 'Breite' : 'Länge'} ${cmT(D)} cm (höchstens 2000 cm).`);
+  if (Math.abs(biegeSumme(b) - D) > 0.5) push('error', biegeSumme(b) > 20000
+    ? `Summe der Schenkel ${cmT(biegeSumme(b))} cm: höchstens 2000 cm – Schenkel kürzen.`
+    : `Summe der Schenkel ${cmT(biegeSumme(b))} cm passt nicht zur ${b.stab === 'quer' ? 'Breite' : 'Länge'} ${cmT(D)} cm – Schenkel anpassen.`);
   if (!ds) { push('hint', `Ø der gebogenen ${stab} unbekannt: Mindestschenkel nicht geprüft.`); return; }
   const short = [];
   legs.forEach((x, i) => {
     const d = legMinDetail(legs, i, ds, 'd3');
-    if (d && x.L < d.need - 0.5) short.push(`Schenkel ${i + 1}: ${cmT(x.L)} cm (mind. ${cmT(Math.ceil(d.need / 10) * 10)})`);
+    if (d && x.L < d.need - 0.5) short.push(`Schenkel ${i + 1}: ${cmT(x.L)} cm (mind. ${cmT(Math.ceil(d.need / 10) * 10)} cm)`);
   });
-  if (short.length) push('warn', `Zu kurz für Ø ${ds} mit Biegerolle d3 (${cmT(rollDiameter(ds, 'd3'))} cm): ${short.join(', ')}.`);
-  if (legs.slice(0, -1).some((x) => Math.abs(x.A) > 135)) push('hint', 'Knick über 135°: mit dem Mattenbieger klären.');
+  if (short.length) push('warn', `Zu kurz für Ø ${ds} mm mit Biegerolle d3 = ${cmT(rollDiameter(ds, 'd3'))} cm (RL 3.2, Tabelle 1): ${short.join(', ')} – Schenkel verlängern.`);
+  const sharp = legs.slice(0, -1).map((x, i) => ({ i, a: Math.abs(x.A) })).filter((k) => k.a > 135);
+  if (sharp.length) push('hint', `${sharp.map((k) => `Knick ${k.i + 1}: ${k.a}°`).join(', ')} – über 135°, mit dem Mattenlieferanten klären.`);
   if (m.art === 'liste') {
     // Stäbe der anderen Richtung (die Schweisspunkte) über die gebogene Richtung
     const other = b.stab === 'quer' ? m.laengs : m.quer;
@@ -286,7 +289,7 @@ function checkBiegung(m, push) {
       for (let j = 0; j < lay.n; j++) if (Math.abs(lay.ue + j * other.e - s) < zone) return true;
       return false;
     });
-    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt. Knick zwischen zwei Stäbe legen (Teilung ${other.e} mm) oder mit dem Werk klären.`);
+    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt. Knick zwischen zwei Stäbe legen (Teilung ${other.e} mm) oder mit dem Mattenlieferanten klären.`);
   } else {
     // Lagermatte: Stäbe nach Katalog (eigener Typ ohne Katalog: Lage unbekannt, keine Prüfung)
     const lay = mattenLage(m);
@@ -296,7 +299,7 @@ function checkBiegung(m, push) {
     const angenommen = lay.zmatte && ((b.stab === 'laengs') !== lay.gedreht);
     const r = rollDiameter(ds, 'd3') / 2 + ds;
     const hits = biegeStellen(b).map((s, i) => ({ s, i })).filter(({ s }) => bars.some((x) => Math.abs(x.p - s) < r + x.ds));
-    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt${angenommen ? ' (Lage der Querstäbe angenommen)' : ''}. Knick zwischen zwei Stäbe legen oder mit dem Werk klären.`);
+    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt${angenommen ? ' (Lage der Querstäbe angenommen)' : ''}. Knick zwischen zwei Stäbe legen oder mit dem Mattenlieferanten klären.`);
   }
 }
 
@@ -320,8 +323,10 @@ export function summarizeMatten(liste) {
     lagerKg = r2(lagerKg + kg);
   }
   const rows = [...byTyp.values()];
-  // gleicher Name, anderes Format: Format dazuschreiben, sonst sähe man beim Bestellen nur eine Zeile
-  for (const r of rows) if (rows.some((o) => o !== r && o.typ === r.typ)) r.typ = `${r.typ} (${r.format})`;
+  // gleicher Name, anderes Format: Format dazuschreiben, sonst sähe man beim Bestellen nur eine Zeile. Die doppelten
+  // Namen zuerst sammeln – in der Schleife umbenannt, fände die zweite Zeile keinen Namensgleichen mehr
+  const doppelt = new Set(rows.filter((r) => rows.some((o) => o !== r && o.typ === r.typ)).map((r) => r.typ));
+  for (const r of rows) if (doppelt.has(r.typ)) r.typ = `${r.typ} (${r.format})`;
   const lager = rows.sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true }));
   return { lager, liste: { stk: listeStk, m2: listeM2, kg: listeKg }, lagerKg, listeKg, totalKg: r2(lagerKg + listeKg), anzahl: list.length };
 }

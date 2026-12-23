@@ -8,7 +8,7 @@
 // compactSvg()  kleine Skizze für Liste, Druck, Excel und Formkacheln: feste Box, lange Schenkel gestaucht,
 //               Beschriftung in cm (nicht mm wie in BenderPro), jedes Mass nur einmal.
 // Farben stehen als Attribute im SVG (Export, Druck, Excel); Klassen erlauben Anpassungen im Dark Mode.
-import { cleanLegs, rollDiameter, legRoll, rollLabel, isCustomRoll } from './rebar-core.js';
+import { cleanLegs, rollDiameter, legRoll, rollLabel, rollFormLabel, isCustomRoll } from './rebar-core.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const DEG = Math.PI / 180;
@@ -1284,7 +1284,7 @@ function sketchParts(g, view, stroke, o) {
     let gi = 0;
     for (const list of groups.values()) {
       const { roll, own, rIn } = list[0];
-      const txt = isCustomRoll(roll) ? rollLabel(roll) : `${rollLabel(roll)} · ⌀${Math.round((2 * rIn) / k)}`;
+      const txt = isCustomRoll(roll) ? rollLabel(roll) : `${rollLabel(roll)} · Ø ${Math.round((2 * rIn) / k)} mm`;
       const w = textW(txt, 11.5) + 6;
       const cands = [];
       for (const q of list) {
@@ -1764,6 +1764,13 @@ export function compressLen(L) {
   return Math.max(L, 120);
 }
 
+// Miniskizze der Positionsliste am Bildschirm: 280 × 100 Einheiten, angezeigt LISTE_MINI_PX bis 208 px breit (Spalte
+// «Form»: in der Tabelle mindestens 190 px abzüglich Rand, zweizeilig 208 px). Schrift 18 = mindestens 11 px, auch für
+// Winkel und Rollen (minFont). Am Handy (zweizeilig, um 145 px) bleibt sie kleiner – siehe tests-sketch.js.
+export const LISTE_MINI = { width: 280, height: 100, fontSize: 18, minFont: 18, fixedSize: false };
+export const LISTE_MINI_PX = 172;
+
+// opts.minFont: Winkel und Rollen (sonst 0.85 bzw. 0.8 der Masszahlen) nie kleiner als diese Schrift
 export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
   const width = opts.width || 420;
   const height = opts.height || 150;
@@ -1815,6 +1822,9 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
   const parts = [`<path d="${pathD(drawPath, view)}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`];
   if (labels) {
     const size = opts.fontSize || 15;
+    const sA = Math.max(size * 0.85, opts.minFont || 0); // Winkel und Rollen an Biegungen
+    const sR = Math.max(size * 0.8, opts.minFont || 0); // eigene Rolle der Position in der Ecke
+    const grow = sA / (size * 0.85); // grösser als üblich: Winkel und Rolle rücken entsprechend weiter von der Biegung weg
     // gleiche Beschriftung dicht beieinander nur einmal (zwei Haken eines Bügels an derselben Ecke)
     const placed = [];
     const boxes = []; // Rechtecke der gesetzten Beschriftungen
@@ -1842,26 +1852,54 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       const dx = m.x - c.x;
       const dy = m.y - c.y;
       const len = Math.hypot(dx, dy) || 1;
-      const off = size * 0.9;
+      const off = size * 0.9 * grow;
       const txt = `${Math.round(Math.abs(bend.A) * 10) / 10}°`; // wie im Editor: 22.5° bleibt 22.5°
-      const hw = textW(txt, size * 0.85) / 2 + 1;
+      const hw = textW(txt, sA) / 2 + 1;
       // im Bild halten (im Druck schneidet der Rand sonst «135°» an)
-      const x = Math.min(width - hw, Math.max(hw, m.x + (dx / len) * off));
-      const y = Math.min(height - size * 0.45, Math.max(size * 0.55, m.y + (dy / len) * off));
-      angles.push({ x, y, txt });
+      const clampY = (v) => Math.min(height - Math.max(size * 0.45, sA * 0.5), Math.max(size * 0.55, sA * 0.55, v));
+      const at = (o) => ({ x: Math.min(width - hw, Math.max(hw, m.x + (dx / len) * o)), y: clampY(m.y + (dy / len) * o) });
+      let p = at(off);
+      // Haken am Stabende: die Zahl ist breiter als der Abstand zur Biegung, und das Festhalten am Rand schiebt sie
+      // zurück – sie läge auf dem Stab («135°» durchgestrichen, OZ-2). Dann weiter hinaus und, wo das nicht reicht, quer
+      // dazu, bis sie frei neben dem Stab steht.
+      const w2 = textW(txt, sA) / 2;
+      const h2 = sA * 0.37; // Ziffernhöhe um die Mitte (dy 0.35em)
+      const onBar = (q) => {
+        const k = [{ x: q.x - w2, y: q.y - h2 }, { x: q.x + w2, y: q.y - h2 }, { x: q.x + w2, y: q.y + h2 }, { x: q.x - w2, y: q.y + h2 }];
+        const inside = (pt) => pt.x > k[0].x && pt.x < k[2].x && pt.y > k[0].y && pt.y < k[2].y;
+        return pathPx.some((pt, j) => j > 0 && (inside(pt) || k.some((e, i) => segSeg(e, k[(i + 1) % 4], pathPx[j - 1], pt) < sw / 2 + 1)));
+      };
+      if (onBar(p)) {
+        const step = sA * 0.25;
+        const tries = [];
+        for (let k = 1; k <= 12; k++) tries.push(at(off + k * step));
+        for (let k = 1; k <= 12; k++) tries.push({ x: p.x, y: clampY(p.y + (dy > 0 ? 1 : -1) * k * step) }, { x: p.x, y: clampY(p.y - (dy > 0 ? 1 : -1) * k * step) });
+        p = tries.find((q) => !onBar(q)) || p;
+      }
+      angles.push({ x: p.x, y: p.y, txt });
     }
-    // Biegungen mit einer anderen Rolle als die Position: Kurzbezeichnung innen an der Biegung («d1», «⌀120»)
+    // Biegungen mit einer anderen Rolle als die Position: Kurzbezeichnung innen an der Biegung («d1»; eigener Ø als
+    // Biegerollenradius in cm, «r = 6», RL 4.3.3)
     const rollMarks = [];
     for (const bend of g.bends) {
       if (bend.roll === undefined || String(bend.roll) === String(rolle)) continue;
       const c = toPx(view, bend.c);
       const m = toPx(view, bend.mid);
       const len = Math.hypot(c.x - m.x, c.y - m.y) || 1;
-      const off = size * 0.75;
-      rollMarks.push({ x: c.x + ((c.x - m.x) / len) * off, y: c.y + ((c.y - m.y) / len) * off, txt: rollLabel(bend.roll) });
+      const off = size * 0.75 * grow;
+      rollMarks.push({ x: c.x + ((c.x - m.x) / len) * off, y: c.y + ((c.y - m.y) / len) * off, txt: rollFormLabel(bend.roll), ux: (c.x - m.x) / len, uy: (c.y - m.y) / len });
     }
-    const reserved = [...angles.map((q) => boxAt(q.x, q.y, q.txt, size * 0.85)), ...rollMarks.map((q) => boxAt(q.x, q.y, q.txt, size * 0.85))];
     const overlap = (p, q, m = -1) => p.x0 < q.x1 + m && p.x1 > q.x0 - m && p.y0 < q.y1 + m && p.y1 > q.y0 - m;
+    // grössere Winkel und Rollen (minFont): berührt eine Rolle eine Gradzahl (spitze Biegung), rückt sie weiter hinein
+    if (grow > 1) {
+      for (const q of rollMarks) {
+        for (let k = 0; k < 8 && angles.some((p) => overlap(boxAt(q.x, q.y, q.txt, sA), boxAt(p.x, p.y, p.txt, sA), 1)); k++) {
+          q.x += q.ux * sA * 0.25;
+          q.y += q.uy * sA * 0.25;
+        }
+      }
+    }
+    const reserved = [...angles.map((q) => boxAt(q.x, q.y, q.txt, sA)), ...rollMarks.map((q) => boxAt(q.x, q.y, q.txt, sA))];
     // Masse: neben dem Schenkel, entlang des Schenkels gedreht – die langen zuerst. Läge ein Mass dort auf fremden
     // Stabteilen, einer Gradzahl oder einem anderen Mass (Haken in der Bügelecke: die Zahl klemmt zwischen den
     // Hakenstrichen; kurze Schräge einer Kröpfung), kommt es später waagrecht an einen freien Platz in der Nähe, mit
@@ -1904,13 +1942,14 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
         once(T.x, T.y, txt, { size, angle });
       }
     }
-    for (const q of angles) once(q.x, q.y, q.txt, { size: size * 0.85, color: COLORS.angle, cls: 'lbl angle' });
-    for (const q of rollMarks) once(q.x, q.y, q.txt, { size: size * 0.85, color: COLORS.angle, cls: 'lbl roll' }); // so gross wie die Winkel
+    for (const q of angles) once(q.x, q.y, q.txt, { size: sA, color: COLORS.angle, cls: 'lbl angle' });
+    for (const q of rollMarks) once(q.x, q.y, q.txt, { size: sA, color: COLORS.angle, cls: 'lbl roll' }); // so gross wie die Winkel
     if (opts.rollLabel !== false && rolle && rolle !== 'd3' && g.bends.length) {
-      const rt = rollLabel(rolle);
-      const x = width - 4 - textW(rt, size * 0.8) / 2;
-      boxes.push(boxAt(x, height - 10, rt, size * 0.8));
-      parts.push(label(x, height - 10, rt, { size: size * 0.8, color: COLORS.angle, cls: 'lbl roll' }));
+      const rt = rollFormLabel(rolle);
+      const x = width - 4 - textW(rt, sR) / 2;
+      const y = height - Math.max(10, sR * 0.6);
+      boxes.push(boxAt(x, y, rt, sR));
+      parts.push(label(x, y, rt, { size: sR, color: COLORS.angle, cls: 'lbl roll' }));
     }
     for (const mv of moved) {
       const w = textW(mv.txt, size) + 2;

@@ -99,10 +99,13 @@ export function indexEntry(rec) {
   };
 }
 
-// Vergleichsform einer Position im Editor (Entwurf): Pos., Stück, Ø, Rolle, Form, Bemerkung
+// Vergleichsform einer Position im Editor (Entwurf): Pos., Stück, Ø, Rolle, Form, Bemerkung; eine ungültige Eingabe
+// im Stk.-Feld (stkText) zählt als Änderung – nur dann angehängt, damit gesicherte Vergleichsstände gleich bleiben
 export const draftKey = (d) => {
   const p = sanitizePosition({ ...d, id: 'x', pos: d.pos || 1 });
-  return JSON.stringify([d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung]);
+  const key = [d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung];
+  if (typeof d.stkText === 'string') key.push(d.stkText);
+  return JSON.stringify(key);
 };
 
 // Vergleichsform einer Matte im Editor (wie key in matten-ui.js)

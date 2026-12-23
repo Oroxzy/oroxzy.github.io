@@ -1,5 +1,5 @@
 // Tests SSHV-Figur und Bearbeitungsgrad (RL 2025 Anhang B und Ziff. 7)
-import { sshvFigure, figureText, weightByBg } from './figure.js';
+import { sshvFigure, figureText, weightByBg, checkWithFigure } from './figure.js';
 import { TEMPLATES, templateById, toSchenkel, defaultParams } from './shapes.js';
 import { summarize } from './rebar-core.js';
 import { exampleModel } from './example.js';
@@ -34,5 +34,11 @@ export function testGroups() {
   const s = summarize(l);
   const sum = Math.round((w.Fix + w[1] + w[2] + w.S) * 100) / 100;
   checks.push({ ok: Math.abs(sum - s.totalKg) < 0.05 && Math.abs(w.Fix - s.totalFixKg) < 0.05 && w[2] > 0 && w.S > 0, text: `Beispielliste: Gewicht je BG (Fix ${w.Fix}, 1: ${w[1]}, 2: ${w[2]}, S: ${w.S} kg) ergibt das Gesamttotal ${s.totalKg} kg` });
+  // Rechnungsprüfung 23.12.2026, RA-6: frei erfasste Form, die als SSHV-Figur erkannt wird – kein Hinweis «Freie Form»
+  const freiZ = { stk: 2, ds: 12, rolle: 'd3', form: { vorlage: null, params: null, schenkel: [{ L: 300, A: -90 }, { L: 400, A: 90 }, { L: 300, A: 0 }] } };
+  const zHints = checkWithFigure(freiZ).filter((m) => m.text.includes('Freie Form'));
+  checks.push({ ok: figureText(sshvFigure(freiZ)) === 'SSHV 231 · BG 2' && zHints.length === 0, text: `freie Form Z gespiegelt (30 / −90° / 40 / 90° / 30 cm): «SSHV 231 · BG 2» ohne widersprüchlichen Hinweis «Freie Form» (${zHints.map((m) => m.text).join(' | ') || 'kein Hinweis'})` });
+  const wirr = { stk: 2, ds: 12, rolle: 'd3', form: { vorlage: null, params: null, schenkel: [{ L: 300, A: 30 }, { L: 400, A: 70 }, { L: 250, A: -110 }, { L: 300, A: 0 }] } };
+  checks.push({ ok: !sshvFigure(wirr).known && checkWithFigure(wirr).some((m) => m.text.includes('Freie Form')), text: 'Form ausserhalb der Figurenliste: Hinweis «Freie Form» bleibt' });
   return [{ title: 'SSHV-Figur und Bearbeitungsgrad', checks }];
 }

@@ -83,7 +83,8 @@ export function mattenLage(m) {
   const cut = L !== FL || B !== FB;
   // Stäbe des Stücks: was ganz im Stück liegt (ein Stab genau auf der Schnittkante fällt weg)
   const px = xs.filter((b) => b.p + b.ds / 2 <= L + 1e-6), py = ys.filter((b) => b.p + b.ds / 2 <= B + 1e-6);
-  return { FL, FB, L, B, ys, xs, px, py, sicher, cut, gedreht, schematisch: !k, zmatte, txtL, txtQ };
+  // Zuschnitt grösser als die Matte (checkMatte: Fehler): gezeichnet wird nur die Matte – L0/B0 für den Hinweis
+  return { FL, FB, L, B, ys, xs, px, py, sicher, cut, gedreht, schematisch: !k, zmatte, txtL, txtQ, zuGross: L0 > L || B0 > B, L0, B0 };
 }
 
 // Ecke unten rechts des Stücks: letzte Teilung (e) und Überstand (ue) je Richtung in mm; x = längs L (Querstäbe),
@@ -182,11 +183,21 @@ function dimV(x, ya, yb, txt, o = {}) {
   return `<path d="M${r1(x)} ${r1(ya)}V${r1(yb)}M${r1(x - 5)} ${r1(ya)}h10M${r1(x - 5)} ${r1(yb)}h10" fill="none" stroke="${o.line || DIM}" stroke-width="1"/>${pill(x + (o.dx || 0), (ya + yb) / 2 + (o.dy || 0), txt, o)}`;
 }
 const label = (x, y, txt, { size = 11.5, color = '#526071', anchor = 'start', weight = 400 } = {}) => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}" font-weight="${weight}" fill="${color}">${esc(txt)}</text>`;
-// Textstücke [{ t, icon?: 'h' | 'v', strong? }] auf Zeilen der Breite maxW verteilen (ein Stück bricht nie um)
+// Textstücke [{ t, icon?: 'h' | 'v', strong?, join? }] auf Zeilen der Breite maxW verteilen (ein Stück bricht nie um).
+// join: Fortsetzung des vorigen Stücks – passt sie noch auf dessen Zeile, steht sie mit einem Leerschlag dahinter im
+// selben Text (nach der geschätzten Breite blieb sonst eine breite Lücke, als fehle ein Wert: «Zuschnitt grösser als
+// die Matte: … gezeichnet 5.00 × 2.00 m», AO-8), sonst beginnt sie die nächste Zeile
 function flow(items, maxW, size = 11.5, gap = 14) {
   const lines = [[]];
   let x = 0;
   for (const it of items) {
+    const line = lines[lines.length - 1], prev = line[line.length - 1];
+    if (it.join && prev && !prev.icon && prev.x + tw(`${prev.t} ${it.t}`, size) <= maxW) {
+      prev.t = `${prev.t} ${it.t}`;
+      prev.w = tw(prev.t, size);
+      x = prev.x + prev.w + gap;
+      continue;
+    }
     const w = (it.icon ? 22 : 0) + tw(it.t, size);
     if (x > 0 && x + w > maxW) { lines.push([]); x = 0; }
     lines[lines.length - 1].push({ ...it, x, w });
@@ -239,7 +250,11 @@ const ueTeile = (lay) => {
   if (!out.length) out.push({ t: 'Kein Stab im Stück' });
   return out;
 };
-const hinweise = (lay) => [
+// m: gebogene Matte – Knicke ausserhalb des gezeichneten Stücks nennen, statt sie still wegzulassen (OZ-3)
+const knickeAusserhalb = (m, lay) => (m && m.biegung ? biegeStellen(m.biegung).map((p, i) => [p, i + 1]).filter(([p]) => p >= (m.biegung.stab === 'quer' ? lay.B : lay.L)).map(([, n]) => n) : []);
+const hinweise = (lay, m = null) => [
+  ...(lay.zuGross ? [{ t: 'Zuschnitt grösser als die Matte:' }, { t: `gezeichnet ${mT(lay.L)} × ${mT(lay.B)} m`, join: true }] : []),
+  ...(knickeAusserhalb(m, lay).length ? [{ t: `${knickeAusserhalb(m, lay).length > 1 ? 'Knicke' : 'Knick'} ${knickeAusserhalb(m, lay).join(', ')} ausserhalb der Matte` }] : []),
   ...(lay.gedreht ? [{ t: 'Stück liegt quer in der Matte' }] : []),
   ...(lay.sicher ? [] : [{ t: 'Querfelder 30 cm: Lage angenommen' }]),
   ...(lay.schematisch ? [{ t: 'Stäbe schematisch (Typ ohne Katalog)' }] : []),
@@ -254,7 +269,7 @@ function varA(m, { width = 560, height = 360 } = {}) {
   const { L, B } = lay;
   const padL = 26, padR = 58, padB = 46;
   const kenn = lay.schematisch ? [] : [{ icon: 'h', strong: true, t: `längs ${lay.py.length} × ${lay.txtL}` }, { icon: 'v', strong: true, t: `quer ${lay.px.length} × ${lay.txtQ}` }];
-  const items = [...kenn, ...(lay.cut ? [{ t: `Zuschnitt aus ${titleOf(m)} ${mT(lay.gedreht ? lay.FB : lay.FL)} × ${mT(lay.gedreht ? lay.FL : lay.FB)} m` }] : []), ...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay)];
+  const items = [...kenn, ...(lay.cut ? [{ t: `Zuschnitt aus ${titleOf(m)} ${mT(lay.gedreht ? lay.FB : lay.FL)} × ${mT(lay.gedreht ? lay.FL : lay.FB)} m` }] : []), ...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay, m)];
   const lines = flow(items, width - padL - 12);
   const padT = 10 + lines.length * 15 + 12;
   const k = Math.max(1e-4, Math.min((width - padL - padR) / lay.FL, (height - padT - padB) / lay.FB));
@@ -279,7 +294,7 @@ function varB(m, { width = 560, height = 360 } = {}) {
   const lay = mattenLage(m);
   const { L, B } = lay;
   const head = 44;
-  const footLines = flow([...ueTeile(lay), ...hinweise(lay)], width - 32, 11);
+  const footLines = flow([...ueTeile(lay), ...hinweise(lay, m)], width - 32, 11);
   const foot = 8 + footLines.length * 14;
   // Unterschrift der Lupe: Ø je Richtung (eine Zeile, wenn sie unter die Lupe passt)
   const dsList = (list) => [...new Set(list.map((b) => b.ds))];
@@ -388,7 +403,7 @@ export function zoomRahmen(m, { width = 560, height = 360 } = {}) {
   const kenn = lay.schematisch ? [{ t: 'Stäbe schematisch (Typ ohne Katalog)' }] : [{ icon: 'h', strong: true, t: `längs ${lay.py.length} × ${lay.txtL}` }, { icon: 'v', strong: true, t: `quer ${lay.px.length} × ${lay.txtQ}` }];
   const headLines = flow([...(groesseOben ? [] : [{ t: groesse }]), ...kenn], textW);
   const head = 31 + headLines.length * 15;
-  const footLines = flow([...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay)], width - 32, 11);
+  const footLines = flow([...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay, m)], width - 32, 11);
   const foot = 10 + footLines.length * 14;
   const area = { x0: 0, y0: head, x1: width, y1: Math.max(head + 60, height - foot) };
   const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
@@ -622,7 +637,10 @@ function knickLinien(m, X, Y, L, B, { width = 1.4, label = false } = {}) {
     s += `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${r1(width + 2)}" stroke-opacity="0.75"/><path d="${d}" fill="none" stroke="${RUST}" stroke-width="${width}" stroke-dasharray="${r1(width * 4)} ${r1(width * 2.5)}"/>`;
     if (label) {
       const [x, y] = quer ? [X(0) + 12, Y(p) - 5] : [X(p) + 4, Y(0) + 14 + (eng && i % 2 && gaps[i - 1] < 14 ? 13 : 0)];
-      s += `<text x="${r1(x)}" y="${r1(y)}" font-size="11" font-weight="700" fill="${RUST}" paint-order="stroke" stroke="#ffffff" stroke-width="3">${eng ? '' : 'Knick '}${i + 1}</text>`;
+      // auf hellem Grund: nur mit dem weissen Rand um die Buchstaben kreuzten die Stäbe die Schrift (AO-8)
+      const txt = `${eng ? '' : 'Knick '}${i + 1}`;
+      s += `<rect x="${r1(x - 2)}" y="${r1(y - 10)}" width="${r1(tw(txt, 11) + 3)}" height="13" rx="2" fill="#ffffff" fill-opacity="0.94"/>`
+        + `<text x="${r1(x)}" y="${r1(y)}" font-size="11" font-weight="700" fill="${RUST}">${txt}</text>`;
     }
   });
   return s;

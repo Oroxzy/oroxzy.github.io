@@ -117,7 +117,7 @@ function mattenToBvbs(proj, l) {
   if (skipped.length) notes.push(`Pos. ${skipped.join(', ')}: nicht in der ABS-Datei (Stückzahl oder Mass 0).`);
   if (lager) notes.push('Lagermatten stehen mit Typ und Zuschnittmass (ohne Stäbe), wie in der BVBS-Richtlinie.');
   if (liste) notes.push('Listenmatten mit allen Stäben (Typ «LM» + Pos.).');
-  if (bent.length) notes.push(`Gebogen: Pos. ${bent.join(', ')} mit Biegeblock (Gy = Längsstäbe, Gx = Querstäbe gebogen) – Annahme mit dem Mattenbieger klären.`);
+  if (bent.length) notes.push(`Gebogen: Pos. ${bent.join(', ')} mit Biegeblock (Gy = Längsstäbe, Gx = Querstäbe gebogen) – Annahme mit dem Mattenlieferanten klären.`);
   if (noDs.length) notes.push(`Pos. ${noDs.join(', ')}: Ø der gebogenen Stäbe unbekannt, Biegerolle (s) leer.`);
   return { text: lines.map((line) => `${line}\r\n`).join(''), notes };
 }

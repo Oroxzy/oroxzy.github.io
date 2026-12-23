@@ -131,9 +131,33 @@ export function createRevision(liste, { index, datum = '', text = '', gez = '', 
   };
 }
 
-// Dreieck mit Revisionsbuchstabe (wie auf Plänen) als SVG; size in px bzw. mit unit in mm
-export function revMarkSvg(index, { size = 16, unit = 'px', color = 'currentColor' } = {}) {
+// Dreieck mit Revisionsbuchstabe (wie auf Plänen) als SVG; size in px bzw. mit unit in mm.
+// minPx (Bildschirm, px): das Dreieck wird so gross, dass der Buchstabe mindestens minPx misst (REV_MARK_PX)
+export const REV_MARK_PX = 11;
+// Bildschirm: das Dreieck hat immer die Grösse für einen Buchstaben; ein längerer Index («ab», «2026a») bleibt gleich
+// gross und läuft durch die offenen Seiten des Dreiecks hinaus (die viewBox wird so breit wie der Text) – sonst wuchs
+// das Dreieck bei «2026a» auf 50 px und machte jede geänderte Zeile dreimal so hoch (Ä-3).
+const r2 = (v) => Math.round(v * 100) / 100;
+const markTextW = (t) => [...t].reduce((w, ch) => w + (/[mwMW]/.test(ch) ? 0.9 : /[A-Z]/.test(ch) ? 0.72 : 0.6), 0);
+export function revMarkSvg(index, { size = 16, unit = 'px', color = 'currentColor', minPx = 0 } = {}) {
   const t = String(index).slice(0, 5).replace(/[<>&"]/g, '');
-  const fs = t.length > 4 ? 4.4 : t.length > 3 ? 5.4 : t.length > 1 ? 7.5 : 9.5; // «2026a» passt noch ins Dreieck
-  return `<svg class="rev-mark" viewBox="0 0 20 18" width="${size}${unit === 'px' ? '' : unit}" height="${(size * 0.9).toFixed(2)}${unit === 'px' ? '' : unit}" role="img" aria-label="rev. ${t}"><path d="M10 1.2 L18.8 16.8 L1.2 16.8 Z" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/><text x="10" y="14.6" font-size="${fs}" font-weight="700" text-anchor="middle" fill="${color}" font-family="Arial, Helvetica, sans-serif">${t}</text></svg>`;
+  let fs = t.length > 4 ? 4.4 : t.length > 3 ? 5.4 : t.length > 1 ? 7.5 : 9.5; // «2026a» passt noch ins Dreieck
+  let path = 'M10 1.2 L18.8 16.8 L1.2 16.8 Z';
+  let vx = 0;
+  let vw = 20;
+  if (unit === 'px' && minPx) {
+    fs = 9.5;
+    size = Math.max(size, Math.ceil((minPx * 20 / fs) * 10) / 10); // viewBox 20 breit
+    if (t.length > 1) {
+      // Seiten nur oberhalb und unterhalb der Schrift (Ziffernhöhe 0.72 em über der Grundlinie 14.6)
+      const top = 14.6 - 0.72 * fs - 0.9;
+      const bottom = 15.6;
+      const side = (y) => (8.8 * (y - 1.2)) / 15.6;
+      path = `M${r2(10 - side(top))} ${r2(top)} L10 1.2 L${r2(10 + side(top))} ${r2(top)} M${r2(10 - side(bottom))} ${bottom} L1.2 16.8 L18.8 16.8 L${r2(10 + side(bottom))} ${bottom}`;
+      vw = Math.max(20, markTextW(t) * fs + 2);
+      vx = (20 - vw) / 2;
+    }
+  }
+  const w = (size * vw) / 20;
+  return `<svg class="rev-mark" viewBox="${r2(vx)} 0 ${r2(vw)} 18" width="${r2(w)}${unit === 'px' ? '' : unit}" height="${(size * 0.9).toFixed(2)}${unit === 'px' ? '' : unit}" role="img" aria-label="rev. ${t}"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"${path.includes('M', 1) ? ' stroke-linecap="round"' : ''}/><text x="10" y="14.6" font-size="${fs}" font-weight="700" text-anchor="middle" fill="${color}" font-family="Arial, Helvetica, sans-serif">${t}</text></svg>`;
 }

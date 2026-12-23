@@ -1,6 +1,6 @@
 // Tests Schneideskizze der Lagermatten-Zuschnitte: Packen, Drehregel, ganze Matten, Reste, Schnittbilder, Zeichnung,
 // Karte der Oberfläche und Druckseiten mit Seitenumbruch
-import { schnittPlan, schnittSvg, bildText, zuschnitte, MAX_TEILE } from './matten-schnitt.js';
+import { schnittPlan, schnittSvg, bildText, zuschnitte, MAX_TEILE, SCHNITT_BILDSCHIRM } from './matten-schnitt.js';
 import { sanitizeMatte } from './matten.js';
 import { createModel } from './model.js';
 import { renderPrint, planCutPages } from './print.js';
@@ -99,6 +99,56 @@ export function testGroups() {
   checks.push({ ok: hx.matten === 4 && hx.bilder.some((b) => b.anzahl === 2), text: `HX 257.63: 7 Streifen 6.30 × 0.60 und 2 × 2.50 × 2.10 m in ${hx.matten} Matten (gleiche Bilder zusammengefasst)` });
   const svgs = pm.gruppen.flatMap((g) => g.bilder.map((b, i) => schnittSvg(g, b, { width: 340, id: `t${i}` })));
   checks.push({ ok: svgs.every((s) => s.startsWith('<svg') && s.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(s)), text: `${svgs.length} Zeichnungen ohne NaN/undefined` });
+
+  // Bildschirm: jede Beschriftung mindestens 11 px in der schmalsten Spalte (SCHNITT_BILDSCHIRM.anzeige), ganz in ihrem
+  // Stück bzw. Rest, keine auf einer anderen – auch mit vielen kleinen Zuschnitten; zu kleine Felder bleiben leer
+  {
+    const S = SCHNITT_BILDSCHIRM;
+    const AW = { '.': 0.278, ' ': 0.278, '×': 0.584, '↻': 1 }; // Arial-Breiten (em), Buchstaben fett grosszügig 0.611
+    const tw = (t, s) => [...t].reduce((a, c) => a + (AW[c] ?? (/\d/.test(c) ? 0.556 : 0.611)), 0) * s;
+    const texts = (svg) => [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"([^>]*)>([^<]*)<\/text>/g)].map(([, x, y, s, rest, t]) => {
+      x = +x; y = +y; s = +s;
+      const w = tw(t, s);
+      let b = { x0: x - w / 2, x1: x + w / 2, y0: y - 0.72 * s, y1: y + 0.05 * s }; // Ziffern: Versalhöhe über der Grundlinie
+      const r = /rotate\(-90 ([\d.]+) ([\d.]+)\)/.exec(rest);
+      if (r) {
+        const cx = +r[1], cy = +r[2];
+        const p = [[b.x0, b.y0], [b.x1, b.y1]].map(([px, py]) => [cx + (py - cy), cy - (px - cx)]);
+        b = { x0: Math.min(p[0][0], p[1][0]), x1: Math.max(p[0][0], p[1][0]), y0: Math.min(p[0][1], p[1][1]), y1: Math.max(p[0][1], p[1][1]) };
+      }
+      return { t, s, ...b };
+    });
+    const felder = (svg) => [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="(?:#dbeafe|url\([^)]*\))"/g)].map(([, x, y, w, h]) => ({ x0: +x, y0: +y, x1: +x + +w, y1: +y + +h }));
+    const klein = liste(...Array.from({ length: 12 }, (_, i) => lager(100 + i, 2, 'K188', 150 + i * 37, 120 + i * 23)), lager(7, 30, 'K188', 400, 300), lager(1, 25, 'K335', 300, 250), lager(2, 9, 'K335', 120, 4800), lager(3, 6, 'K335', 5000, 140), lager(8, 12, 'Z348.5', 250, 2000));
+    let n = 0, minPx = Infinity, bilder = 0;
+    const bad = [];
+    const viele = liste(...Array.from({ length: 40 }, (_, i) => lager(20 + i, 1 + (i % 3), 'K283', 1100 + ((i * 370) % 3300), 400 + ((i * 230) % 1500))));
+    for (const l of [mix, viele, klein]) {
+      for (const g of schnittPlan(l).gruppen) {
+        g.bilder.forEach((b, i) => {
+          bilder++;
+          const svg = schnittSvg(g, b, { ...S, id: `s${i}` });
+          const [vw, vh] = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg).slice(1).map(Number);
+          const T = texts(svg), F = felder(svg);
+          T.forEach((a, k) => {
+            n++;
+            minPx = Math.min(minPx, (a.s * S.anzeige) / S.width);
+            if (a.x0 < -0.5 || a.y0 < -0.5 || a.x1 > vw + 0.5 || a.y1 > vh + 0.5) bad.push(`${a.t} ragt hinaus`);
+            if (k > 0) { // ausser dem Gesamtmass oben: ganz im eigenen Stück bzw. Rest
+              const cx = (a.x0 + a.x1) / 2, cy = (a.y0 + a.y1) / 2;
+              const f = F.find((q) => cx >= q.x0 && cx <= q.x1 && cy >= q.y0 && cy <= q.y1);
+              if (!f || a.x0 < f.x0 - 0.5 || a.x1 > f.x1 + 0.5 || a.y0 < f.y0 - 0.5 || a.y1 > f.y1 + 0.5) bad.push(`${a.t} über den Rand des Felds`);
+            }
+            for (const c of T.slice(k + 1)) if (Math.min(a.x1, c.x1) - Math.max(a.x0, c.x0) > 0.5 && Math.min(a.y1, c.y1) - Math.max(a.y0, c.y0) > 0.5) bad.push(`${a.t} × ${c.t}`);
+          });
+        });
+      }
+    }
+    checks.push({ ok: !bad.length && minPx >= 11 && n > 3 * bilder, text: `Bildschirm: Schrift der Schneideskizze mindestens 11 px bei ${S.anzeige} px Breite (kleinste ${minPx.toFixed(2)} px, ${n} Beschriftungen in ${bilder} Bildern), jede ganz in ihrem Feld, keine über einer anderen${bad.length ? ` – ${bad.slice(0, 4).join('; ')}` : ''}` });
+    // Druck unverändert: ohne anzeige/minPx die bisherigen Grössen (Rest 9.5, Pos. 12, Mass 10)
+    const druck = new Set(svgs.join('').match(/font-size="[\d.]+"/g));
+    checks.push({ ok: [...druck].every((x) => /^font-size="(9|9\.5|10|11|12)"$/.test(x)) && druck.has('font-size="9.5"') && druck.has('font-size="10"') && druck.has('font-size="12"'), text: 'Druck: Schneideskizze mit den bisherigen Schriftgrössen (am Bildschirm grösser)' });
+  }
 
   // Grenze der Rechenzeit
   const big = schnittPlan(liste(lager(1, MAX_TEILE + 1, 'K188', 500, 500)));

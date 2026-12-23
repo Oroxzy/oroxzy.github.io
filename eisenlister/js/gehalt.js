@@ -28,22 +28,28 @@ export function listeGehalt(l, kg = listeKg(l)) {
   return { kg, m3, ungueltig: Number.isNaN(v), kgm3: m3 ? kg / m3 : null };
 }
 
-// Projekt: alles Stahlgewicht durch alles Volumen; mit = Listen mit Volumen, ohne = Listen mit Stahl, aber ohne Volumen
+// Projekt: alles Stahlgewicht durch alles Volumen; mit = Listen mit Volumen, ohne = Listen mit Stahl, aber ohne Volumen;
+// falsch = Listen mit ungültigem Volumen [{ name, beton }] – ihr Volumen fehlt im Projektwert (gehaltHinweis meldet es)
 export function projektGehalt(projekt) {
   let kg = 0;
   let m3 = 0;
   let mit = 0;
   let ohne = 0;
-  for (const l of projekt.listen) {
+  const falsch = [];
+  projekt.listen.forEach((l, i) => {
     const g = listeGehalt(l);
     kg += g.kg;
-    if (g.m3) { m3 += g.m3; mit++; } else if (g.kg > 0) ohne++;
-  }
-  return { kg, m3: mit ? m3 : null, kgm3: mit ? kg / m3 : null, mit, ohne };
+    if (g.m3) { m3 += g.m3; mit++; } else if (g.ungueltig) falsch.push({ name: l.listeNr || `Liste ${i + 1}`, beton: l.beton }); else if (g.kg > 0) ohne++;
+  });
+  return { kg, m3: mit ? m3 : null, kgm3: mit ? kg / m3 : null, mit, ohne, falsch };
 }
 
 export function gehaltHinweis(g) {
   if (!g || g.kgm3 === null || !(g.kg > 0)) return '';
+  // Projekt: eine Liste mit ungültigem Volumen zählt sonst still wie «ohne Volumen» – der Wert wäre zu hoch
+  if (Array.isArray(g.falsch) && g.falsch.length) {
+    return `Betonvolumen ${g.falsch.map((f) => `${f.name} «${f.beton}»`).join(', ')} ist ungültig (Zahl in m³ über 0 bis 100 000 oder Rechnung) und fehlt im Projektwert – Volumen in der Liste korrigieren`;
+  }
   if (g.kgm3 < GEHALT_SPANNE.min) return 'auffallend wenig Stahl je m³ – Betonvolumen prüfen';
   if (g.kgm3 > GEHALT_SPANNE.max) return 'auffallend viel Stahl je m³ – Betonvolumen prüfen (m³, nicht dm³)';
   return '';
@@ -53,7 +59,7 @@ export const kgm3Text = (v) => `${fixed(v, 1)} kg/m³`;
 
 // Zeile für den Zusammenzug der App (leer ohne Volumen)
 export function gehaltHtml(g) {
-  if (g.ungueltig) return '<span class="gehalt warn">Bewehrungsgehalt: Betonvolumen ist keine gültige Zahl</span>';
+  if (g.ungueltig) return '<span class="gehalt warn">Bewehrungsgehalt: Betonvolumen ungültig – Zahl in m³ über 0 bis 100 000 oder Rechnung wie 12.5×8×0.25 eingeben</span>';
   if (g.kgm3 === null) return '';
   const hint = gehaltHinweis(g);
   return `<span class="gehalt${hint ? ' warn' : ''}" title="${esc(`Stahlgewicht dieser Liste ${fixed(g.kg, 2)} kg / Betonvolumen ${fixed(g.m3, 2)} m³${hint ? ` – ${hint}` : ''}`)}">Bewehrungsgehalt <b>${kgm3Text(g.kgm3)}</b> <span class="muted">(${fixed(g.m3, 2)} m³ Beton)</span>${hint ? ` <span class="gehalt-hint">${esc(hint)}</span>` : ''}</span>`;

@@ -1,7 +1,7 @@
 // Dateien von Eisenlister Web (ohne DOM):
 //   .eisenliste   Projekt mit Liste(n) als JSON { format: 'eisenlister', v: 1, projekt }
-//   .eisenprofil  Firmenkopf, Logo, Excel-Vorlagen, Lieblingsformen { format: 'eisenlister-profil', v: 1, … }
-import { looksLikeModel, sanitizeModel, newId } from './model.js';
+//   .eisenprofil  Firmenkopf, Logo, Excel-Vorlagen, Favoriten { format: 'eisenlister-profil', v: 1, … }
+import { looksLikeModel, sanitizeModel, replacedNote, newId } from './model.js';
 import { DIAMETERS } from './rebar-core.js';
 import { tr } from '../shared/i18n.js';
 
@@ -77,7 +77,11 @@ export function parseFile(text) {
   if (!looksLikeModel(raw)) throw new Error(tr`Die Datei ist keine Eisenliste.`);
   const notes = [];
   if (Number(raw.v) > 1) notes.push(tr`Die Datei stammt aus einer neueren Version – unbekannte Angaben fallen weg.`);
-  return { kind: 'model', model: sanitizeModel(raw), meta: sanitizeMeta(raw.meta), notes };
+  const model = sanitizeModel(raw);
+  // unsinnige Zahlen (von Hand veränderte Datei) nicht still ersetzen: melden, welche
+  const replaced = replacedNote(raw, model);
+  if (replaced) notes.push(replaced);
+  return { kind: 'model', model, meta: sanitizeMeta(raw.meta), notes };
 }
 
 // sicherer Dateiname aus Projekt und Liste

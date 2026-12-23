@@ -4,6 +4,15 @@ import { lengthFromDrag, angleFromDrag, nearestChoice } from './sketch.js';
 import { applyLegLength, applyBendAngle } from './editor.js';
 import { templateById, toSchenkel, defaultParams } from './shapes.js';
 
+const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
+async function eigenesCss() {
+  if (isNode) {
+    const { readFileSync } = await import('node:fs');
+    return readFileSync(new URL('../css/eisenlister.css', import.meta.url), 'utf8');
+  }
+  return (await fetch('css/eisenlister.css', { cache: 'no-store' })).text();
+}
+
 export async function testGroups() {
   const checks = [];
   const h = new HistoryStack();
@@ -46,5 +55,13 @@ export async function testGroups() {
   const hf2 = { vorlage: hook.id, params: { ...defaultParams(hook), H: 60 }, schenkel: toSchenkel(hook, { ...defaultParams(hook), H: 60 }) };
   const fixed = applyLegLength(hf2, 0, 100);
   checks.push({ ok: fixed.vorlage === 'buegel135' && fixed.schenkel[0].L === 100 && fixed.schenkel[5].L === 100, text: 'Doppelklick-Korrektur am Bügel: beide Haken auf das Mindestmass (gleicher Parameter H)' });
+
+  // Schrift in eisenlister.css nie unter 11 px: Einheiten in Beschriftungen («cm», «°», «nur in diesem Browser» – Standard
+  // «smaller» gäbe 10.4 px), Abzeichen «Matten» in der Listenübersicht, Taste «U» beim Ummass
+  const css = await eigenesCss();
+  const klein = [...css.matchAll(/font(?:-size)?:[^;}]*?(\d+(?:\.\d+)?)px/g)].map((x) => Number(x[1])).filter((v) => v < 11);
+  const regel = (sel) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? '' : css.slice(i, css.indexOf('}', i)); };
+  const px11 = (body) => /font(?:-size)?:[^;]*\b11px/.test(body);
+  checks.push({ ok: klein.length === 0 && /max\(11px,/.test(regel('label small, th small')) && px11(regel('.lists-table .list-art')) && px11(regel('.sketch-roll kbd')), text: `CSS: Schrift überall mindestens 11 px – Einheiten in Beschriftungen und Tabellenköpfen, Abzeichen «Matten», Taste «U»${klein.length ? ` (kleiner: ${klein.join(', ')} px)` : ''}` });
   return [{ title: 'Oberflächenlogik', checks }];
 }

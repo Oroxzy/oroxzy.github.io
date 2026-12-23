@@ -119,7 +119,7 @@ export function createStartUi(d) {
     renderBar(counts, many || counts.archiv > 0 || ui.chip !== 'aktiv', { searching: Boolean(q), sort: many, withTermin });
     renderFoot();
     const filtered = ui.chip !== 'aktiv' ? ` (Filter «${CHIP_NAMES[ui.chip]}»)` : '';
-    say(q ? (list.length ? `${list.length} von ${all.length} Projekten gefunden${filtered}.` : `Nichts gefunden für «${q}»${filtered}.`) : filtered ? `${list.length} Projekte${filtered}.` : '');
+    say(q ? (list.length ? `${list.length} von ${all.length} Projekten gefunden${filtered}.` : `Nichts gefunden für «${q}»${filtered}.`) : filtered ? `${list.length} ${list.length === 1 ? 'Projekt' : 'Projekte'}${filtered}.` : '');
     const body = $('startBody');
     if (!all.length) {
       ui.visible = [];
@@ -244,7 +244,7 @@ export function createStartUi(d) {
     // ganz abgegeben und lange unverändert – oder (gleich welcher Status) sehr lange unverändert
     const issued = rows.filter((r) => r.nListen > 0 && r.nAb === r.nListen).length;
     const why = issued === rows.length ? `ganz abgegeben und seit über ${months} Monaten unverändert`
-      : issued ? `ganz abgegeben und seit über ${months} Monaten bzw. seit über ${idle} unverändert`
+      : issued ? `lange unverändert: ${issued} ganz abgegeben und seit über ${months} Monaten, ${rows.length - issued} seit über ${idle}`
         : `seit über ${idle} unverändert`;
     el.innerHTML = `<span title="${esc(names)}">${rows.length === 1 ? `«${esc(rowTitle(rows[0]))}» ist` : `${rows.length} Projekte sind`} ${why} – archivieren? Archivierte Projekte findet die Suche weiterhin.</span> <button type="button" data-act="suggest-archive">Archivieren</button> <button type="button" class="linkish" data-act="suggest-quiet">Nicht mehr fragen</button>`;
   }
@@ -749,6 +749,8 @@ export function createStartUi(d) {
       if (s.action === 'papierkorb') lines.push(`${s.name}: lag beim Sichern im Papierkorb – wieder dort`);
       if (s.papierkorbDa) lines.push(`${s.name}: lag beim Sichern im Papierkorb; das Projekt gibt es hier schon – nicht übernommen`);
       if (s.keepCopy && s.action === 'ersetzen') lines.push(`${s.name}: neuerer Stand übernommen; der bisherige aus dem Browser bleibt als Kopie «Browser-Stand»`);
+      // Hinweise beim Lesen (unsinnige Werte ersetzt, neuere Version) – nur, wo der Stand übernommen wurde
+      if (['neu', 'ersetzen', 'kopie', 'papierkorb'].includes(s.action)) for (const note of s.notes || []) lines.push(`${s.name}: ${note}`);
     }
     lines.push(...skipped);
     return new Promise((resolve) => {
@@ -843,7 +845,7 @@ export function createStartUi(d) {
     if (navigator.storage && typeof navigator.storage.estimate === 'function') {
       navigator.storage.estimate().then(({ usage }) => {
         if (!usage) return;
-        ui.usage = `${usage < 1e6 ? `${Math.max(1, Math.round(usage / 1e3))} KB` : `${(usage / 1e6).toFixed(1)} MB`} im Browser belegt`;
+        ui.usage = `${usage < 1e6 ? `${Math.max(1, Math.round(usage / 1e3))} kB` : `${(usage / 1e6).toFixed(1)} MB`} im Browser belegt`;
         if (ui.open && ui.view === 'list') renderFoot();
       }).catch(() => {});
     }

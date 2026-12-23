@@ -1,5 +1,5 @@
 // Tests Revisionen: nächster Index, Stand einfrieren, Änderungen markieren, Zusammenfassung
-import { nextRevIndex, revisionState, revisionSummary, createRevision, revMarkSvg } from './revision.js';
+import { nextRevIndex, revisionState, revisionSummary, createRevision, revMarkSvg, REV_MARK_PX } from './revision.js';
 import { createModel, createPosition, sanitizeModel } from './model.js';
 import { renderPrint } from './print.js';
 import { listToCsv } from './csv.js';
@@ -53,6 +53,19 @@ export function testGroups() {
   back.revisionen.pop();
   checks.push({ ok: revisionState(back).marks.get(p1.id) === 'a', text: 'letzte Revision entfernt: ihre Änderungen zählen zur vorherigen' });
   checks.push({ ok: revMarkSvg('b').includes('>b</text>') && !revMarkSvg('<s>').includes('<s>'), text: 'Revisionsdreieck als SVG, Text maskiert' });
+  // Bildschirm (Liste, Revisionstabelle): das Dreieck wächst, bis der Buchstabe mindestens 11 px misst
+  // (Schrift in der viewBox 20 breit × Breite / 20); der Druck (mm) behält seine Grösse
+  const markPx = (svg) => Number(/font-size="([\d.]+)"/.exec(svg)[1]) * Number(/width="([\d.]+)"/.exec(svg)[1]) / Number(/viewBox="[-\d.]+ 0 ([\d.]+)/.exec(svg)[1]);
+  const marks = ['a', 'B', 'aa', '12', '2026', '2026a'].map((t) => [t, markPx(revMarkSvg(t, { size: 15, minPx: REV_MARK_PX })), markPx(revMarkSvg(t, { size: 17, minPx: REV_MARK_PX }))]);
+  const druck = revMarkSvg('a', { size: 4.2, unit: 'mm', color: '#000', minPx: REV_MARK_PX });
+  checks.push({ ok: REV_MARK_PX >= 11 && marks.every(([, a, b]) => a >= 11 && b >= 11 && a < 11.1) && markPx(revMarkSvg('a', { size: 15 })) < 11 && druck.includes('width="4.2mm"'), text: `Revisionszeichen am Bildschirm: Buchstabe mindestens 11 px (${marks.map(([t, a]) => `${t} ${a.toFixed(1)}`).join(', ')}), ohne minPx und im Druck wie bisher` });
+
+  // Ä-3: langer Index («2026a», bis 8 Zeichen erlaubt) – das Dreieck bleibt so gross wie bei einem Buchstaben, der Text
+  // läuft seitlich hinaus (bisher 50 px gross, Zeilen dreimal so hoch)
+  const dims = (svg) => [Number(/ width="([\d.]+)"/.exec(svg)[1]), Number(/ height="([\d.]+)"/.exec(svg)[1])];
+  const one = dims(revMarkSvg('a', { size: 15, minPx: REV_MARK_PX }));
+  const long = ['ab', '10', '2026', '2026a'].map((t) => [t, ...dims(revMarkSvg(t, { size: 15, minPx: REV_MARK_PX }))]);
+  checks.push({ ok: long.every(([, w, h]) => h === one[1] && w >= one[0] && w <= 36) && /M[\d.]+ [\d.]+ L10 1.2/.test(revMarkSvg('2026a', { size: 15, minPx: REV_MARK_PX })), text: `Revisionsdreieck mit langem Index gleich hoch wie mit einem Buchstaben (${one[1]} px), höchstens 36 px breit: ${long.map(([t, w]) => `${t} ${w}`).join(', ')}` });
 
   // Ausgaben: Druck, CSV, Excel-Daten
   const html = renderPrint(m);

@@ -29,6 +29,8 @@ button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
 .head-card > summary h2::before { content: "▸ "; color: var(--muted); }
 .head-card[open] > summary h2::before { content: "▾ "; }
 .head-summary { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+/* Projekt mit ungültigem Betonvolumen: der Hinweis bricht um statt abgeschnitten zu werden (Ä-5) */
+.head-summary.has-warn { white-space: normal; text-align: right; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin-top: 6px; }
 .form-grid label, .pos-fields label, .param-fields label, label.wide { display: flex; flex-direction: column; gap: 2px; font-size: 12.3px; color: var(--muted); }
 .form-grid .wide, label.wide { grid-column: 1 / -1; }
@@ -149,7 +151,7 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 .pos-table .cell-stk { width: 52px; }
 .pos-table .cell-ds { width: 58px; }
 .pos-table .cell-bem { width: 100%; min-width: 150px; }
-.pos-table td.form { width: 210px; min-width: 190px; }
+.pos-table td.form { width: 210px; min-width: 190px; } /* min-width ↔ LISTE_MINI_PX in sketch.js (Schrift der Miniskizze ≥ 11 px) */
 .pos-table td.form svg { width: 100%; height: auto; display: block; overflow: visible; } /* «135°» am Rand nicht abschneiden */
 .pos-table td.tools { white-space: nowrap; }
 .pos-table td.tools .icon { min-width: 24px; }
@@ -254,8 +256,9 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
   html[data-theme="dark"] .brand h1 span { color: #fb923c; }
   html[data-theme="dark"] textarea { background: var(--card); }
   html[data-theme="dark"] .pos-table tr.row-sel td.pos { background: #1e2a44; }
-  /* Kacheln und Miniskizzen im Dunkelmodus ohne grelle weisse Fläche */
-  html[data-theme="dark"] .pos-table td.form svg { background: none; filter: invert(1) hue-rotate(180deg); }
+  /* Kacheln und Miniskizzen im Dunkelmodus ohne grelle weisse Fläche (nur das äussere SVG: ein verschachteltes würde
+     sonst ein zweites Mal umgekehrt und stünde wieder dunkel auf dunkel, OZ-1) */
+  html[data-theme="dark"] .pos-table td.form > svg { background: none; filter: invert(1) hue-rotate(180deg); }
 }
 
 /* Biegerollen je Biegung (Sonderfall, Bearbeitungsgrad S): aufklappbar unter Ø/Rolle */
@@ -263,9 +266,10 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 .bend-rolls > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .bend-rolls[open] > summary { color: inherit; margin-bottom: 6px; }
 .bend-roll-fields { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.bend-roll { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+/* schmale Karte (Handy, Schrift 150 %): Auswahl und mm-Feld brechen in die nächste Zeile statt aus der Karte (Ä-2) */
+.bend-roll { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
 .bend-roll small { font-weight: 400; color: var(--muted); }
-.bend-roll select { width: auto; min-width: 8.5em; }
+.bend-roll select { width: auto; min-width: min(8.5em, 100%); max-width: 100%; }
 .bend-roll input { width: 5.5em; }
 .bend-roll.own select, .bend-roll.own input { border-color: #c2410c; box-shadow: 0 0 0 1px rgba(194, 65, 12, 0.25); }
 .bend-rolls .help { margin: 6px 0 0; }
@@ -320,7 +324,9 @@ table.rev-table td.tools { padding-top: 6px; }
 .form-text input { font-variant-numeric: tabular-nums; letter-spacing: 0.2px; }
 .link-button { border: none; background: none; box-shadow: none; padding: 0; min-height: 0; color: var(--accent); font: inherit; font-style: normal; text-decoration: underline; cursor: pointer; }
 .spacing-dialog .form-grid { margin: 6px 0; }
-.spacing-dialog label.check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+/* Kästchen links vor dem Text: die Regel für Felder im Formularraster (.form-grid label) stellt sonst Beschriftung und
+   Feld untereinander, das Kästchen stand mittig über seinem Text (AO-4) */
+.spacing-dialog label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
 .spacing-dialog label.check input { width: auto; }
 .spacing-result { margin: 4px 0 8px; min-height: 1.4em; }
 /* Stk. mit Knopf «e=» braucht mehr Breite (Rechnung «2×14+3») */
@@ -406,7 +412,10 @@ table.rev-table td.tools { padding-top: 6px; }
 .lists-table tbody tr { cursor: pointer; }
 .lists-table tbody tr:hover td { background: #f8fafc; }
 .lists-table tr.list-cur td, .lists-table tbody tr.list-cur:hover td { background: #fff7ed; font-weight: 600; }
-.lists-table td:nth-child(2) { white-space: nowrap; padding-right: 10px; }
+/* Listen-Nr. bleibt ganz; das Abzeichen «Matten» rutscht bei wenig Platz darunter (linke Spalte mit «ungültig» beim
+   Betonvolumen und langem rev.: sonst stand der Status ausserhalb der Karte, Ä-5) */
+.lists-table td:nth-child(2) { padding-right: 10px; }
+.lists-table td:nth-child(2) > .list-nr { white-space: nowrap; }
 .lists-table td.list-mark { width: 14px; color: #c2410c; }
 .lists-table tfoot td { font-weight: 700; border-top: 1px solid var(--line); }
 .list-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -493,14 +502,15 @@ table.rev-table td.tools { padding-top: 6px; }
 .cut-facts { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
 .cut-facts b { color: var(--text); }
 .cut-warn { margin: 4px 0 8px; padding: 6px 9px; border-radius: 8px; background: #fef3c7; color: #78350f; font-size: 12.5px; }
+/* 320 px = schmalste Spalte, für die schnittSvg die Schrift bemisst (SCHNITT_BILDSCHIRM.anzeige in matten-schnitt.js) */
 .cut-figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px 14px; }
 .cut-fig { margin: 0; }
 .cut-fig svg { width: 100%; height: auto; display: block; background: #f8fafc; border-radius: 6px; }
 .cut-fig figcaption { margin-top: 3px; font-size: 12px; line-height: 1.35; }
-.lists-table .list-art { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 10.5px; font-weight: 600; vertical-align: 1px; }
+.lists-table .list-art { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 600; vertical-align: 1px; }
 @media screen {
   html[data-theme="dark"] .mat-sketch { background: #f8fafc; }
-  html[data-theme="dark"] .mat-table td.mat-mini svg { filter: invert(1) hue-rotate(180deg); }
+  html[data-theme="dark"] .mat-table td.mat-mini > svg { filter: invert(1) hue-rotate(180deg); } /* gebogene Matte: zwei innere SVG (OZ-1) */
 }
 @container app (min-width: 1400px) { html.wide #matSketchCard { position: sticky; top: calc(var(--topbar-h, 62px) + 12px); z-index: 2; } }
 @container app (max-width: 640px) {
@@ -548,7 +558,7 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 }
 
 /* Ummass-Ansicht der Skizze (Taste U) */
-.sketch-roll kbd { font: 600 10.5px/1 system-ui, sans-serif; padding: 1px 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); margin-left: 2px; }
+.sketch-roll kbd { font: 600 11px/1 system-ui, sans-serif; padding: 1px 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); margin-left: 2px; }
 .sketch-box.envelope { cursor: default; }
 
 /* Mattenliste: keine Auswahl-Spalte vorne – Pos. klebt ganz links (die Regel der Stabliste setzt left: 30px und liesse
@@ -574,51 +584,89 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 /* Bewehrungsgehalt (gehalt.js): Betonvolumen im Listenkopf mit Ergebnis daneben, Zeile im Zusammenzug, Spalte im Projekt */
 .beton-row { display: flex; gap: 10px; align-items: center; }
 .beton-row > input { flex: 0 1 190px; min-width: 0; }
-#betonOut { color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* bricht um statt abzuschneiden: «ungültig: über 0 bis 100 000 m³» passt am Handy nicht in eine Zeile (Ä-4) */
+#betonOut { color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.3; }
 .sum-total .gehalt-hint { font-size: 12px; }
 :is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #b45309; }
 @media screen { html[data-theme="dark"] :is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #fbbf24; } }
 
 /* ---------- Prüfrunde 05.12.: Optik und Bedienung ---------- */
 /* Positionsliste mit wenig Platz (Handy, Tablet, Breitbild-Spalte): jede Zeile zweizeilig statt seitlich scrollen –
-   oben Auswahl, Pos., Stk., Ø, Längen, kg und Knöpfe, darunter Form und Bemerkung. Gebunden an die Breite der Liste. */
+   oben Auswahl, Pos., Stk., Ø, Längen, kg und Knöpfe, darunter Form und Bemerkung. Ob die einzeilige Tabelle in die
+   Liste passt, misst app.js (initListFit) und setzt dann .raster an der Tabelle: Der Platzbedarf hängt vom Inhalt ab
+   (Stäbe mit dem Beispiel 884 px, mit Revisionsdreieck und Warnpunkt 902 px, mit grossen Totalen 926 px; Matten 808 bis
+   878 px), eine feste Grenze war darum zu eng (✕ ausserhalb, OU-2) oder zu weit (Raster trotz Platz, Ä2-1). Die
+   Schrift (CSS zoom auf <html>) ändert den Bedarf nicht: Liste und Tabelle messen in CSS-px des gezoomten Dokuments.
+   :where(.raster) hält die Spezifität wie zuvor in der Container-Abfrage (die Regeln weiter unten gelten wie bisher). */
 .list-col { container: liste / inline-size; }
-@container liste (max-width: 760px) {
-  #posTable, #posTable > thead, #posTable > tbody, #matTable, #matTable > thead, #matTable > tbody { display: block; }
-  #posTable tr, #matTable tr { display: grid; align-items: center; border-bottom: 1px solid var(--soft); }
-  :is(#posTable, #matTable) thead tr { border-bottom-color: var(--line); }
-  :is(#posTable, #matTable) :is(th, td) { border-bottom: none; position: static; background: transparent; }
-  :is(#posTable, #matTable) td.tools { grid-column: -2 / -1; grid-row: 1; justify-self: end; }
-  :is(#posTable, #matTable) td.empty { grid-column: 1 / -1; }
-  /* jede Zeile ist ein eigenes Raster: nur feste oder gleich verteilte Spalten, damit Kopf und Zeilen übereinander
-     stehen (Knopfspalte: 5 × 28 px + Abstand vor ✕ + Rand; Touch 5 × 40 px, Handy nur ✎ ✕) */
-  :is(#posTable, #matTable) tr { --tools: 154px; }
-  /* Stäbe: Auswahl | Pos. | Stk. | Ø | abgew. L | Total | kg | Knöpfe – darunter Form | Bemerkung */
-  #posTable tr { grid-template-columns: 30px 58px 62px 70px repeat(3, minmax(46px, 1fr)) var(--tools); }
-  #posTable thead th:nth-child(8), #posTable thead th:nth-child(9) { display: none; }
-  #posTable td.form { grid-row: 2; grid-column: 1 / 5; width: auto; min-width: 0; max-width: 250px; padding: 0 4px 6px 8px; }
-  #posTable td:nth-child(9) { grid-row: 2; grid-column: 5 / -1; padding-bottom: 6px; }
-  /* Matten: Pos. | Stk. | Typ | L | B | kg/Stk. | kg total | Knöpfe – darunter Skizze | Bemerkung */
-  #matTable tr { grid-template-columns: 58px 62px minmax(64px, 1.4fr) repeat(4, minmax(44px, 1fr)) var(--tools); }
-  #matTable thead th:nth-child(8), #matTable thead th:nth-child(9) { display: none; }
-  #matTable td.mat-mini { grid-row: 2; grid-column: 1 / 4; width: auto; min-width: 0; max-width: 200px; padding: 0 4px 6px; }
-  #matTable td:nth-child(9) { grid-row: 2; grid-column: 4 / -1; padding-bottom: 6px; }
-  :is(#posTable, #matTable) .cell-bem { min-width: 0; }
-  /* Hintergrund an der Zeile statt an den Zellen (sonst Lücken zwischen den Rasterzellen) */
-  :is(#posTable, #matTable) tbody tr:hover { background: #f8fafc; }
-  :is(#posTable, #matTable) tr.row-picked { background: #eef6ff; }
-  :is(#posTable, #matTable) tr.row-sel { background: #e6efff; }
-  html[data-theme="dark"] :is(#posTable, #matTable) tbody tr:hover { background: #1f2732; }
-  html[data-theme="dark"] :is(#posTable, #matTable) tr.row-picked { background: #18263b; }
-  html[data-theme="dark"] :is(#posTable, #matTable) tr.row-sel { background: #1e2a44; }
-}
+#posTable:where(.raster), #posTable:where(.raster) > thead, #posTable:where(.raster) > tbody, #matTable:where(.raster), #matTable:where(.raster) > thead, #matTable:where(.raster) > tbody { display: block; }
+#posTable:where(.raster) tr, #matTable:where(.raster) tr { display: grid; align-items: center; border-bottom: 1px solid var(--soft); }
+:is(#posTable, #matTable):where(.raster) thead tr { border-bottom-color: var(--line); }
+:is(#posTable, #matTable):where(.raster) :is(th, td) { border-bottom: none; position: static; background: transparent; }
+:is(#posTable, #matTable):where(.raster) td.tools { grid-column: -2 / -1; grid-row: 1; justify-self: end; }
+:is(#posTable, #matTable):where(.raster) td.empty { grid-column: 1 / -1; }
+/* Pos. mit Revisionsdreieck (11-px-Buchstabe) und Warnpunkt: Stäbe bis 70 px breit (unten), so steht «19 △a !» in einer
+   Zeile; wo das Raster ganz knapp ist (und bei dreistelliger Nummer) rutscht der Punkt unter die Nummer statt ins Feld «Stk.» */
+:is(#posTable, #matTable):where(.raster) td.pos { white-space: normal; }
+/* jede Zeile ist ein eigenes Raster: nur feste oder gleich verteilte Spalten, damit Kopf und Zeilen übereinander
+   stehen (Knopfspalte: 5 × 28 px + Abstand vor ✕ + Rand; Touch 5 × 40 px, Handy nur ✎ ✕) */
+:is(#posTable, #matTable):where(.raster) tr { --tools: 154px; }
+/* Stäbe: Auswahl | Pos. | Stk. | Ø | abgew. L | Total | kg | Knöpfe – darunter Form | Bemerkung. Pos. 58 bis 70 px:
+   Nummer, Revisionsdreieck und Warnpunkt in einer Zeile («19 △a !» braucht 68 px; AO-6). Die Spur wächst zuerst, sobald
+   Platz ist, aber nur um 12 px: bei 1024 px bleiben den Zahlen je 46 px («223.20» mit 8 px Abstand zur Zahl davor). Die
+   Mindestbreite des Rasters (und damit die Grenzen für ↑ ↓) bleibt */
+#posTable:where(.raster) tr { grid-template-columns: 30px minmax(58px, 70px) 62px 70px repeat(3, minmax(46px, 1fr)) var(--tools); }
+#posTable:where(.raster) thead th:nth-child(8), #posTable:where(.raster) thead th:nth-child(9) { display: none; }
+#posTable:where(.raster) td.form { grid-row: 2; grid-column: 1 / 5; width: auto; min-width: 0; max-width: 250px; padding: 0 4px 6px 8px; }
+#posTable:where(.raster) td:nth-child(9) { grid-row: 2; grid-column: 5 / -1; padding-bottom: 6px; }
+/* die Skizze darunter bleibt höchstens 220 px breit wie mit der festen Pos.-Spur (sonst wüchse sie mit, jede Zeile
+   würde einige px höher); am Handy eigene Spalten */
+@container app (width > 640px) { #posTable:where(.raster) td.form { max-width: 220px; } }
+/* Matten: Pos. | Stk. | Typ | L | B | kg/Stk. | kg total | Knöpfe – darunter Skizze | Bemerkung */
+#matTable:where(.raster) tr { grid-template-columns: 58px 62px minmax(64px, 1.75fr) repeat(2, minmax(44px, 0.8fr)) repeat(2, minmax(44px, 1fr)) var(--tools); }
+#matTable:where(.raster) thead th:nth-child(8), #matTable:where(.raster) thead th:nth-child(9) { display: none; }
+#matTable:where(.raster) td.mat-mini { grid-row: 2; grid-column: 1 / 4; width: auto; min-width: 0; max-width: 200px; padding: 0 4px 6px; }
+#matTable:where(.raster) td:nth-child(9) { grid-row: 2; grid-column: 4 / -1; padding-bottom: 6px; }
+:is(#posTable, #matTable):where(.raster) .cell-bem { min-width: 0; }
+/* Typ in der schmalen Rasterspalte: «Listenmatte», «Ø 10/150 · Ø 8/200», «gebogen 50/500/50» brechen um statt in die
+   Spalte «Länge» zu laufen (Handy, Schrift 125 %, OU-3) – nur wo nötig (Ä2-7): nach «·», vor den Massen der Biegung
+   (eigener Block, darin nach «/»), «Listen-matte» mit weichem Trennstrich, «Ø 10» nie getrennt (matten-ui.js). Damit
+   «HX 424.63» und «Listenmatte» öfter ganz passen: Typ 1.75 Teile, L und B (höchstens «12.00») nur 0.8, kg 1 Teil – bei
+   1024 px stand «Listen-matte» getrennt und «HX 424.63» eng an der Länge (AO-7); «Listenmatte» braucht 76 px, «597.78»
+   mit 8 px Abstand zur Zahl davor 46 px – und ohne Rand rechts (die Zahlen daneben stehen rechtsbündig mit eigenem Rand) */
+#matTable:where(.raster) td.mat-typ-cell { white-space: normal; min-width: 0; padding-right: 0; }
+#matTable td.mat-typ-cell .mat-masse { display: inline-block; }
+/* Hintergrund an der Zeile statt an den Zellen (sonst Lücken zwischen den Rasterzellen) */
+:is(#posTable, #matTable):where(.raster) tbody tr:hover { background: #f8fafc; }
+:is(#posTable, #matTable):where(.raster) tr.row-picked { background: #eef6ff; }
+:is(#posTable, #matTable):where(.raster) tr.row-sel { background: #e6efff; }
+html[data-theme="dark"] :is(#posTable, #matTable):where(.raster) tbody tr:hover { background: #1f2732; }
+html[data-theme="dark"] :is(#posTable, #matTable):where(.raster) tr.row-picked { background: #18263b; }
+html[data-theme="dark"] :is(#posTable, #matTable):where(.raster) tr.row-sel { background: #1e2a44; }
 @container app (max-width: 980px) { :is(#posTable, #matTable) tr { --tools: 214px; } }
-/* sehr schmale Liste am Desktop (z. B. 1024 px, zwei Spalten): ↑ ↓ weg wie am Handy, sonst lägen ✎ ✕ ausserhalb */
-@container liste (max-width: 520px) {
-  :is(#posTable, #matTable) tr { --tools: 98px; }
-  :is(#posTable, #matTable) td.tools button:is([data-act="up"], [data-act="down"]) { display: none; }
-  #posTable tr { grid-template-columns: 30px 58px 62px 70px repeat(3, minmax(44px, 1fr)) var(--tools); }
-  #matTable tr { grid-template-columns: 58px 62px minmax(60px, 1.4fr) repeat(4, minmax(42px, 1fr)) var(--tools); }
+/* sehr schmale Liste am Desktop (z. B. 1024 px, zwei Spalten): ↑ ↓ weg wie am Handy, sonst lägen ✎ ✕ ausserhalb.
+   Das Raster mit allen fünf Knöpfen hat feste Spuren (unabhängig von Inhalt und Schrift): Stäbe 512 px, Matten 514 px,
+   dazu 30 px Rand der Liste – ↑ ↓ also ab 542 bzw. 544 px Listenbreite, nicht erst ab 550 (Ä2-2). 1280 px mit Schrift
+   120 % gibt 541 px: 1 px zu wenig, dort zeigte 86d7359 ↑ ↓ mit 1 bzw. 3 px Scrollleiste. */
+@container liste (width < 542px) {
+  #posTable tr { --tools: 98px; grid-template-columns: 30px minmax(58px, 70px) 62px 70px repeat(3, minmax(44px, 1fr)) var(--tools); }
+  #posTable td.tools button:is([data-act="up"], [data-act="down"]) { display: none; }
+}
+@container liste (width < 544px) {
+  #matTable tr { --tools: 98px; grid-template-columns: 58px 62px minmax(60px, 1.75fr) repeat(2, minmax(40px, 0.8fr)) repeat(2, minmax(42px, 1fr)) var(--tools); }
+  #matTable td.tools button:is([data-act="up"], [data-act="down"]) { display: none; }
+}
+/* noch schmaler – zweispaltig ab 981 px Seitenbreite ist die Liste nur 455 px breit (z. B. 1280 px mit Schrift 130 %,
+   1100 px mit 110 %): ohne ⧉ wie am Handy (Duplizieren über die Auswahl bzw. «Als neue …» im Editor). Das Raster mit
+   ✎ ✕ braucht 422 px (Stäbe) bzw. 414 px (Matten) und passt in 425 px; mit ⧉ (Stäbe 450, Matten bisher 446 px) lag ✕
+   bis 22 px ausserhalb der Liste (AO-2). Grenze: Raster mit ⧉ (450 bzw. 442 px) + 30 px Rand der Liste */
+@container liste (width < 480px) {
+  #posTable tr { --tools: 70px; }
+  #posTable td.tools button[data-act="dup"] { display: none; }
+}
+@container liste (width < 472px) {
+  #matTable tr { --tools: 70px; }
+  #matTable td.tools button[data-act="dup"] { display: none; }
 }
 /* Handy: Längen und kg sind ausgeblendet (Regel weiter oben) – Spalten entsprechend, Form neben der Bemerkung;
    Matten: Knöpfe in die zweite Zeile */
@@ -627,7 +675,7 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   #posTable tr { grid-template-columns: 30px minmax(40px, 1fr) 62px 70px var(--tools); }
   #posTable td.form { grid-column: 1 / 4; }
   #posTable td:nth-child(9) { grid-column: 4 / -1; }
-  #matTable tr { grid-template-columns: minmax(40px, 1fr) 56px minmax(56px, 1.3fr) repeat(3, minmax(40px, 1fr)); }
+  #matTable tr { grid-template-columns: minmax(40px, 1fr) 56px minmax(56px, 1.5fr) repeat(3, minmax(40px, 1fr)); }
   #matTable td.tools { grid-row: 2; grid-column: 5 / -1; }
   #matTable td:nth-child(9) { grid-column: 1 / 5; }
 }
@@ -636,7 +684,12 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 @container app (max-width: 430px) {
   .unsaved .unsaved-short { display: none; }
   .unsaved { font-size: 17px; line-height: 1; }
-  .topbar .actions { min-width: 0; }
+  /* ↶ ↷, Projekte, Neu, Speichern ▾, ⋯ und Punkt brauchen 413 px: schmaler brechen sie um (rechtsbündig, damit «⋯» und
+     sein Menü am rechten Rand bleiben) – sonst war die Seite 409–425 px breit und «⋯» lag ausserhalb (OU-1) */
+  .topbar .actions { min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: 6px 4px; }
+  /* Menü hinter «⋯» an der Seitenbreite messen (cqi, abzüglich Rand und Punkt rechts vom «⋯»), nicht an 100vw – mit
+     Schrift 150 % ragte es sonst links hinaus */
+  .more-menu > .more-body { width: min(280px, calc(100cqi - 40px)); }
 }
 @container app (max-width: 640px) { .brand p .credit { display: none; } }
 
@@ -682,6 +735,8 @@ button.icon:not(.del, [data-acc-del], [data-rev-del]):hover { color: var(--accen
 :is(.form-grid, .pos-fields, .param-fields) label:has(> small), label.wide:has(> small) { display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-items: baseline; }
 :is(.form-grid, .pos-fields, .param-fields) label:has(> small) > :is(input, select, textarea, .with-button, .beton-row), label.wide:has(> small) > :is(input, textarea) { grid-column: 1 / -1; }
 small.scope { color: var(--muted); font-size: 11px; font-weight: 400; }
+/* Einheiten und Zusätze in Beschriftungen («cm», «°», «nur in diesem Browser»): «smaller» gäbe 10.4 px, nie unter 11 px */
+label small, th small { font-size: max(11px, 0.83em); }
 
 /* Skizzen-Hilfe: im Breitbild auf eigener Zeile unter dem Titel; Tastenkürzel nicht auf Touch-Geräten */
 html.wide #sketchCard .card-head { flex-wrap: wrap; }
@@ -907,3 +962,14 @@ button.st-hit-list { font-size: inherit; }
 @media screen {
   html[data-theme="dark"] .st-l-st.changed { color: #fbbf24; }
 }
+
+/* ---------- Abnahme Optik 23.12. (AO-…) ---------- */
+/* AO-1: shared/app.css (seit 2e9e88b) macht jede «.inputs table.grid» zum Block und ihr tbody zur eigenen Tabelle (Rollen
+   in der Karte). Eisenlisters Tabellen in der Eingabe haben einen Kopf (Listen, Revisionen, Schenkel der freien Form und
+   der gebogenen Matte) – Kopf, Zeilen und Fuss zerfielen so in getrennte Tabellen mit eigenen Spaltenbreiten, die Köpfe
+   standen links zusammengeschoben. Sie bleiben eine Tabelle; gerollt wird in der Hülle .grid-scroll (index.html). Das
+   feste ✕ und der Rollschatten aus shared suchen den nächsten Rollbereich und wirken dort weiter. 4 px Innenrand (mit
+   −4 px aussen, also ohne Verschieben), damit der Fokusring am Rand nicht abgeschnitten wird. */
+.grid-scroll { overflow-x: auto; padding: 4px; margin: -4px; }
+.inputs .grid-scroll > table.grid { display: table; max-width: none; overflow: visible; }
+.inputs .grid-scroll > table.grid > tbody { display: table-row-group; width: auto; }

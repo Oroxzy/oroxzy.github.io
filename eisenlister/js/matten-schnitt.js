@@ -8,7 +8,8 @@
 //                       Platzwahl, Teilung des Rests) werden durchgerechnet; es gewinnt die mit den wenigsten Matten,
 //                       dann mit dem grössten zusammenhängenden Rest, dann mit den wenigsten verschiedenen Schnittbildern.
 //   schnittSvg(gruppe, bild, { width })  Zeichnung einer Matte: Format (Länge waagrecht), Stücke mit Pos. und Mass wie
-//                       gezeichnet (cm), Reste schraffiert; dünn im Hintergrund die Stäbe des Formats.
+//                       gezeichnet (cm), Reste schraffiert; dünn im Hintergrund die Stäbe des Formats. Am Bildschirm mit
+//                       SCHNITT_BILDSCHIRM (Schrift mindestens 11 px), im Druck ohne.
 //
 // Längen in mm. Ganze Matten (auch quer gelegte ganze Matte) brauchen keinen Schnitt und stehen nur in der Übersicht.
 import { katalogById } from './matten.js';
@@ -199,8 +200,18 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 // Textbreite grob (Arial): Ziffern und Kleinbuchstaben ≈ 0.56 em
 const textW = (s, size) => String(s).length * size * 0.56;
 
-export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true } = {}) {
-  const pad = { l: 8, r: 8, t: 24, b: 8 };
+// Bildschirm (Karte «Schneideskizze», matten-ui.js): die Zeichnung füllt eine Spalte von .cut-figs, die nie schmaler als
+// anzeige px ist (eisenlister.css: minmax(min(100%, 320px), 1fr)). Linien und Schraffur bleiben wie im Druck; nur die
+// Schrift wächst um g = width / anzeige (Einheiten je px) auf mindestens minPx. Passt ein Text dann nicht mehr in sein
+// Feld, wird er kürzer (nur Pos.) oder fällt weg – kleiner wird er nie. Ohne anzeige/minPx (Druck) wie bisher.
+export const SCHNITT_BILDSCHIRM = { width: 420, anzeige: 320, minPx: 11 };
+
+export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true, anzeige = width, minPx = 0 } = {}) {
+  const g = width / anzeige;
+  const f = (base) => Math.max(base, minPx) * g; // Schriftgrösse in Einheiten (Druck: base)
+  const fz = (v) => Math.ceil(v * 10 - 1e-9) / 10; // ins SVG aufgerundet: nie unter minPx
+  const fKopf = f(11), fRest = f(9.5), fTitel = f(12), fMass = f(10), fEin = f(10), fPos = f(9);
+  const pad = { l: 8, r: 8, t: 24 * g, b: 8 };
   const k = (width - pad.l - pad.r) / gruppe.FL;
   const H = gruppe.FB * k;
   const height = r1(pad.t + H + pad.b);
@@ -209,8 +220,9 @@ export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true }
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="Arial, Helvetica, sans-serif">`;
   s += `<defs><pattern id="${id}-rest" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#94a3b8" stroke-width="1.2"/></pattern></defs>`;
   // Gesamtmass oben
-  s += `<text x="${X(gruppe.FL / 2)}" y="${pad.t - 9}" font-size="11" text-anchor="middle" fill="#334155">${cmT(gruppe.FL)} × ${cmT(gruppe.FB)} cm</text>`;
-  s += `<path d="M${X(0)} ${pad.t - 6}V${pad.t - 2}M${X(gruppe.FL)} ${pad.t - 6}V${pad.t - 2}M${X(0)} ${pad.t - 4}H${X(gruppe.FL)}" stroke="#94a3b8" stroke-width="0.8" fill="none"/>`;
+  s += `<text x="${X(gruppe.FL / 2)}" y="${r1(pad.t - 9 * g)}" font-size="${fz(fKopf)}" text-anchor="middle" fill="#334155">${cmT(gruppe.FL)} × ${cmT(gruppe.FB)} cm</text>`;
+  const t6 = r1(pad.t - 6 * g), t2 = r1(pad.t - 2 * g), t4 = r1(pad.t - 4 * g);
+  s += `<path d="M${X(0)} ${t6}V${t2}M${X(gruppe.FL)} ${t6}V${t2}M${X(0)} ${t4}H${X(gruppe.FL)}" stroke="#94a3b8" stroke-width="0.8" fill="none"/>`;
   s += `<rect x="${X(0)}" y="${Y(0)}" width="${r1(gruppe.FL * k)}" height="${r1(H)}" fill="#ffffff"/>`;
   // Stäbe des Formats (Längsstäbe waagrecht), sehr hell
   if (stab) {
@@ -224,9 +236,31 @@ export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true }
     s += `<rect x="${X(r.x)}" y="${Y(r.y)}" width="${r1(r.w * k)}" height="${r1(r.h * k)}" fill="url(#${id}-rest)" fill-opacity="0.9" stroke="#94a3b8" stroke-width="0.6"/>`;
     const t = `Rest ${cmT(r.w)} × ${cmT(r.h)}`;
     const cx = X(r.x + r.w / 2), cy = Y(r.y + r.h / 2);
-    const halo = 'fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="3"';
-    if (r.w * k >= textW(t, 9.5) + 6 && r.h * k >= 14) s += `<text x="${cx}" y="${r1(cy + 3.3)}" font-size="9.5" text-anchor="middle" ${halo}>${t}</text>`;
-    else if (r.h * k >= textW(t, 9.5) + 6 && r.w * k >= 13) s += `<text x="${r1(cx + 3.3)}" y="${cy}" font-size="9.5" text-anchor="middle" transform="rotate(-90 ${r1(cx + 3.3)} ${cy})" ${halo}>${t}</text>`;
+    const halo = `fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="${r1(3 * g)}"`;
+    const dy = 3.3 * fRest / 9.5, fs = fz(fRest);
+    // Höhe quer zur Schrift: am Bildschirm nach der Ziffernhöhe (0.77 em, «Rest 320 × 20» hat keine Unterlängen) – mit
+    // der grösseren Schrift fiel sonst das Mass schmaler Reststreifen weg (Ä-9); im Druck wie bisher
+    const quer = minPx ? 0.77 * fRest + 2 * g : fRest + 4.5 * g;
+    const querHoch = minPx ? 0.77 * fRest + 2 * g : fRest + 3.5 * g;
+    // Bildschirm: heller Grund hinter dem Text statt des weissen Rands um die Buchstaben – die Schraffur lief durch die
+    // Beschriftung, und in schmalen Streifen reichte der Rand bis an die Kanten (AO-3). Der Grund bleibt im Streifen
+    // (0.8 Einheiten von den Kanten, deren Linien bleiben ganz sichtbar); der Text steht mit der Ziffernhöhe mittig.
+    const capH = 0.716 * fRest;
+    // laengs = Platz in Schreibrichtung, querP = Platz quer dazu
+    const grund = (laengs, querP, hoch) => {
+      const a = r1(Math.min(laengs - 1.6, textW(t, fRest) + 4 * g)), b = r1(Math.min(querP - 1.6, capH + 4 * g));
+      const [w, h] = hoch ? [b, a] : [a, b];
+      return `<rect x="${r1(cx - w / 2)}" y="${r1(cy - h / 2)}" width="${w}" height="${h}" rx="${r1(2 * g)}" fill="#ffffff" fill-opacity="0.92"/>`;
+    };
+    const ink = minPx ? 'fill="#475569"' : halo;
+    const d = minPx ? 0.358 * fRest : dy; // Bildschirm: Ziffernhöhe genau mittig
+    if (r.w * k >= textW(t, fRest) + 6 * g && r.h * k >= quer) {
+      if (minPx) s += grund(r.w * k, r.h * k, false);
+      s += `<text x="${cx}" y="${r1(cy + d)}" font-size="${fs}" text-anchor="middle" ${ink}>${t}</text>`;
+    } else if (r.h * k >= textW(t, fRest) + 6 * g && r.w * k >= querHoch) {
+      if (minPx) s += grund(r.h * k, r.w * k, true);
+      s += `<text x="${r1(cx + d)}" y="${cy}" font-size="${fs}" text-anchor="middle" transform="rotate(-90 ${r1(cx + d)} ${cy})" ${ink}>${t}</text>`;
+    }
   }
   // Stücke: Mass wie gezeichnet (waagrecht × senkrecht); ↻ = Stück einer Matte mit verschiedenen Stäben liegt quer
   for (const t of bild.teile) {
@@ -235,17 +269,19 @@ export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true }
     const cx = r1(x + w / 2), cy = r1(y + h / 2);
     const titel = `Pos. ${t.pos}`;
     const mass = `${cmT(t.w)} × ${cmT(t.h)}${t.gedreht && !gruppe.drehbar ? ' ↻' : ''}`;
-    const big = (a, b) => a >= textW(mass, 10) + 6 && b >= 30;
-    const mid = (a, b) => a >= textW(titel, 10) + 4 && b >= 14;
-    const two = (rot) => `<text x="${cx}" y="${r1(cy - 2)}" font-size="12" font-weight="700" text-anchor="middle" fill="#1e3a8a"${rot}>${esc(titel)}</text>`
-      + `<text x="${cx}" y="${r1(cy + 11)}" font-size="10" text-anchor="middle" fill="#1e293b"${rot}>${esc(mass)}</text>`;
-    const one = (rot) => `<text x="${cx}" y="${r1(cy + 3.5)}" font-size="10" font-weight="700" text-anchor="middle" fill="#1e3a8a"${rot}>${esc(titel)}</text>`;
+    const big = (a, b) => a >= textW(mass, fMass) + 6 * g && b >= fTitel + fMass + 8 * g;
+    const mid = (a, b) => a >= textW(titel, fEin) + 4 * g && b >= fEin + 4 * g;
+    const two = (rot) => `<text x="${cx}" y="${r1(cy - 2 * fTitel / 12)}" font-size="${fz(fTitel)}" font-weight="700" text-anchor="middle" fill="#1e3a8a"${rot}>${esc(titel)}</text>`
+      + `<text x="${cx}" y="${r1(cy + 11 * fMass / 10)}" font-size="${fz(fMass)}" text-anchor="middle" fill="#1e293b"${rot}>${esc(mass)}</text>`;
+    const one = (rot) => `<text x="${cx}" y="${r1(cy + 3.5 * fEin / 10)}" font-size="${fz(fEin)}" font-weight="700" text-anchor="middle" fill="#1e3a8a"${rot}>${esc(titel)}</text>`;
+    // nur die Nummer; am Bildschirm muss auch eine dreistellige ins Feld passen
+    const nurPos = w >= Math.max(fPos + 3 * g, minPx ? textW(t.pos, fPos) + 2 * g : 0) && h >= fPos + 3 * g;
     const rot = ` transform="rotate(-90 ${cx} ${cy})"`;
     if (big(w, h)) s += two('');
     else if (big(h, w)) s += two(rot); // hoch und schmal: Schrift senkrecht
     else if (mid(w, h)) s += one('');
     else if (mid(h, w)) s += one(rot);
-    else if (w >= 12 && h >= 12) s += `<text x="${cx}" y="${r1(cy + 3.5)}" font-size="9" font-weight="700" text-anchor="middle" fill="#1e3a8a">${esc(t.pos)}</text>`;
+    else if (nurPos) s += `<text x="${cx}" y="${r1(cy + 3.5 * fPos / 9)}" font-size="${fz(fPos)}" font-weight="700" text-anchor="middle" fill="#1e3a8a">${esc(t.pos)}</text>`;
   }
   s += `<rect x="${X(0)}" y="${Y(0)}" width="${r1(gruppe.FL * k)}" height="${r1(H)}" fill="none" stroke="#0f172a" stroke-width="1.4"/>`;
   return `${s}</svg>`;

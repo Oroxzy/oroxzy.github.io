@@ -29,6 +29,9 @@ const MODULES = [
   './tests-overview.js', // Startseite: Zeilen, Suche, Filter, Abschnitte
   './tests-backup.js', // Sicherung als ZIP, Import mehrerer Dateien
   './tests-status.js', // Status je Liste und Liefertermin
+  './tests-sw.js', // Offline-Speicher: Seitenabruf mit Zeitlimit, Serverfehler, späte Seite
+  './tests-texte.js', // Textprüfung vom 23.12.2026: Meldungen, Beschriftungen, Ausgaben
+  './tests-optik.js', // Darstellungs- und Änderungsprüfung vom 23.12.2026: Skizzen, Kopfleiste, Zellen, Druckspalten
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

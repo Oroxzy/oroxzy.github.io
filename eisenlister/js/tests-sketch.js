@@ -1,5 +1,5 @@
 // Tests Skizzen: Geometrie, grosse und kleine Skizze
-import { MIN_BAR_PX, overlaps, geometry, editorSvg, steelBar, compactSvg, cmText, readableAngle, formText, fitView, toPx, toMm, compressLen, lengthFromDrag, angleFromDrag, angleDragOffset, envelopeSvg } from './sketch.js';
+import { MIN_BAR_PX, overlaps, geometry, editorSvg, steelBar, compactSvg, cmText, readableAngle, formText, fitView, toPx, toMm, compressLen, lengthFromDrag, angleFromDrag, angleDragOffset, envelopeSvg, LISTE_MINI, LISTE_MINI_PX } from './sketch.js';
 import { TEMPLATES, toSchenkel, defaultParams } from './shapes.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
@@ -110,8 +110,8 @@ export function testGroups() {
   const rollC = [...rollOn.svg.matchAll(/<g class="roll"[^>]*><circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)].map((mm) => mm.slice(1).map(Number));
   const c0 = toPx(rollOn.view, rollOn.geometry.bends[0].c);
   checks.push({ ok: rollC.length === 2 && near(rollC[0][2], 24 * rollOn.view.k, 0.06) && near(rollC[0][0], c0.x, 0.06) && near(rollC[0][1], c0.y, 0.06), text: 'Biegerolle: Kreis je Biegung um den Bogenmittelpunkt, Radius = Innenradius (Ø 12, d3: 24 mm) im Massstab' });
-  checks.push({ ok: (rollOn.svg.match(/>d3 · ⌀48</g) || []).length === 1 && !editorSvg(uForm).svg.includes('class="roll"') && !editorSvg(uForm).svg.includes('⌀'), text: 'Biegerolle: einmal beschriftet («d3 · ⌀48»); ohne showRoll kein Kreis' });
-  checks.push({ ok: editorSvg({ ds: 20, rolle: 'd1', form: uForm.form }, { showRoll: true }).svg.includes('>d1 · ⌀300<') && (editorSvg({ ds: 12, form: { schenkel: kinds[0][2] } }, { showRoll: true }).svg.match(/<g class="roll"/g) || []).length === 4, text: 'Biegerolle: d1 = 15 Ø; Bügel mit zwei Haken an einer Ecke zeigt dort eine Rolle (4 statt 5)' });
+  checks.push({ ok: (rollOn.svg.match(/>d3 · Ø 48 mm</g) || []).length === 1 && !editorSvg(uForm).svg.includes('class="roll"') && !editorSvg(uForm).svg.includes(' · Ø '), text: 'Biegerolle: einmal beschriftet («d3 · Ø 48 mm»); ohne showRoll kein Kreis' });
+  checks.push({ ok: editorSvg({ ds: 20, rolle: 'd1', form: uForm.form }, { showRoll: true }).svg.includes('>d1 · Ø 300 mm<') && (editorSvg({ ds: 12, form: { schenkel: kinds[0][2] } }, { showRoll: true }).svg.match(/<g class="roll"/g) || []).length === 4, text: 'Biegerolle: d1 = 15 Ø; Bügel mit zwei Haken an einer Ecke zeigt dort eine Rolle (4 statt 5)' });
   // Ziehen am Winkel mit Startversatz: kein Sprung beim Anfassen
   const corner = { x: 100, y: 0 };
   const grab = { x: 140, y: -25 }; // Griff neben der Richtung des Schenkels (roh 32°)
@@ -355,6 +355,35 @@ export function testGroups() {
   const bg = compactSvg(toSchenkel(TEMPLATES.find((x) => x.id === 'buegel135'), { A: 400, B: 250, H: 80 }), 8, 'd3');
   checks.push({ ok: (bg.match(/>135°</g) || []).length === 1 && (bg.match(/>8</g) || []).length === 1 && (bg.match(/>40</g) || []).length === 2, text: 'Bügel: Haken an derselben Ecke nur einmal beschriftet, Breite oben und unten' });
   checks.push({ ok: !compactSvg([{ L: 600, A: 0 }], 10, 'd3', { labels: false }).includes('<text'), text: 'Kachel ohne Beschriftung' });
+  {
+    // Miniskizze der Positionsliste (LISTE_MINI): jede Beschriftung – Masse, Winkel, Rollen – mindestens 11 px, wenn die
+    // Skizze so schmal wie möglich angezeigt wird (LISTE_MINI_PX); keine ragt aus der Skizze, keine liegt auf einer anderen.
+    // Am Handy (zweizeilige Liste, um 145 px breit) bleibt sie kleiner: dafür bräuchte die Liste eine eigene Skizze.
+    const tw = (t, s) => [...t].reduce((w, ch) => w + (ch === '.' || ch === ' ' || ch === '·' ? 0.3 : ch === '°' ? 0.42 : 0.6), 0) * s;
+    const boxes = (svg) => [...svg.matchAll(/<text class="[^"]+" x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*?(?:transform="rotate\(([-\d.]+)[^"]*")?>([^<]*)<\/text>/g)].map(([, x, y, s, a, t]) => {
+      const S = Number(s), rad = (Number(a) || 0) * Math.PI / 180, w = tw(t, S), h = S * 0.8; // Ziffernhöhe mit etwas Luft
+      const bw = (w * Math.abs(Math.cos(rad)) + h * Math.abs(Math.sin(rad))) / 2, bh = (w * Math.abs(Math.sin(rad)) + h * Math.abs(Math.cos(rad))) / 2;
+      return { t, S, x0: Number(x) - bw, x1: Number(x) + bw, y0: Number(y) - bh, y1: Number(y) + bh };
+    });
+    const cases = [];
+    for (const tpl of TEMPLATES) for (const ds of [8, 12, 20, 26]) for (const rolle of ['d3', 'd1']) cases.push([`${tpl.id} Ø ${ds} ${rolle}`, toSchenkel(tpl, defaultParams(tpl)), ds, rolle]);
+    for (const [name, schenkel] of freeForms) cases.push([name, schenkel, 12, 'd3']);
+    for (const a of [120, 150]) cases.push([`eigene Rolle ${a}°`, [{ L: 300, A: a }, { L: 150, A: a, R: 'd1' }, { L: 300, A: 90 }, { L: 200, A: 0 }], 12, 140]);
+    const px = LISTE_MINI_PX / LISTE_MINI.width;
+    let n = 0, minPx = Infinity;
+    const bad = [];
+    for (const [name, schenkel, ds, rolle] of cases) {
+      const B = boxes(compactSvg(schenkel, ds, rolle, LISTE_MINI));
+      B.forEach((a, i) => {
+        n++;
+        minPx = Math.min(minPx, a.S * px);
+        if (a.x0 < -0.5 || a.y0 < -0.5 || a.x1 > LISTE_MINI.width + 0.5 || a.y1 > LISTE_MINI.height + 0.5) bad.push(`${name}: «${a.t}» ragt hinaus`);
+        for (const c of B.slice(i + 1)) if (Math.min(a.x1, c.x1) - Math.max(a.x0, c.x0) > 0.5 && Math.min(a.y1, c.y1) - Math.max(a.y0, c.y0) > 0.5) bad.push(`${name}: «${a.t}» × «${c.t}»`);
+      });
+    }
+    const alt = [...compactSvg([{ L: 600, A: 45 }, { L: 600, A: 0 }], 12, 'd1', { width: 280, height: 100, fontSize: 17, fixedSize: false }).matchAll(/font-size="([\d.]+)"/g)].map((x) => Math.round(x[1] * 100) / 100).join();
+    checks.push({ ok: !bad.length && minPx >= 11 && n > 2 * cases.length && alt === '17,17,14.45,13.6', text: `Liste: Miniskizze mit Schrift mindestens 11 px bei ${LISTE_MINI_PX} px Breite (kleinste ${minPx.toFixed(2)} px, ${n} Beschriftungen in ${cases.length} Formen), nichts ragt hinaus oder liegt übereinander; ohne minFont (Druck, Excel) wie bisher${bad.length ? ` – ${bad.slice(0, 4).join('; ')}` : ''}` });
+  }
   for (const tpl of TEMPLATES) {
     const s = compactSvg(toSchenkel(tpl, defaultParams(tpl)), 10, 'd3');
     checks.push({ ok: /^<svg[^>]*>.*<\/svg>$/.test(s) && !s.includes('NaN'), text: `${tpl.id}: kompakte Skizze ohne NaN` });
@@ -370,16 +399,20 @@ export function testGroups() {
     const gu = geometry(u, 12, 'd3', { rotate: 0 });
     checks.push({ ok: gu.bends[0].rAx === 30 && gu.bends[1].rAx === 96 && gu.bends[1].roll === 'd1', text: 'Geometrie: Achsradius je Biegung (d3 30 mm, d1 96 mm bei Ø 12)' });
     const plain = editorSvg({ ds: 12, rolle: 'd3', form: { schenkel: u } }, { width: 760, height: 420 }).svg;
-    checks.push({ ok: (plain.match(/class="roll-label own"/g) || []).length === 1 && plain.includes('d1 · ⌀180') && !plain.includes('class="roll"'), text: 'Editor ohne «Biegerolle zeigen»: nur die abweichende Biegung mit Schild «d1 · ⌀180», keine Scheibe' });
+    checks.push({ ok: (plain.match(/class="roll-label own"/g) || []).length === 1 && plain.includes('d1 · Ø 180 mm') && !plain.includes('class="roll"'), text: 'Editor ohne «Biegerolle zeigen»: nur die abweichende Biegung mit Schild «d1 · Ø 180 mm», keine Scheibe' });
     const shown = editorSvg({ ds: 12, rolle: 'd3', form: { schenkel: u } }, { width: 760, height: 420, showRoll: true }).svg;
-    checks.push({ ok: (shown.match(/class="roll"/g) || []).length === 2 && shown.includes('d3 · ⌀48') && shown.includes('d1 · ⌀180'), text: 'mit «Biegerolle zeigen»: zwei Scheiben, ein Schild je Rolle' });
+    checks.push({ ok: (shown.match(/class="roll"/g) || []).length === 2 && shown.includes('d3 · Ø 48 mm') && shown.includes('d1 · Ø 180 mm'), text: 'mit «Biegerolle zeigen»: zwei Scheiben, ein Schild je Rolle' });
     const live = editorSvg({ ds: 12, rolle: 'd3', form: { schenkel: u } }, { width: 760, height: 420, showRoll: true, interactive: true }).svg;
     checks.push({ ok: live.includes('data-roll-bend="0"') && live.includes('data-roll-bend="1"') && !shown.includes('data-roll-bend'), text: 'Editor: Rollenscheiben anklickbar (data-roll-bend), ohne Bedienung nicht' });
     const custom = editorSvg({ ds: 12, rolle: 140, form: { schenkel: [{ L: 500, A: 90 }, { L: 500, A: 0 }] } }, { width: 760, height: 420, showRoll: true }).svg;
-    checks.push({ ok: custom.includes('>⌀140<') && !custom.includes('140 · '), text: 'eigener Ø: Schild «⌀140» (ohne doppelte Angabe)' });
+    checks.push({ ok: custom.includes('>Ø 140 mm<') && !custom.includes('140 · '), text: 'eigener Ø im Editor: Schild «Ø 140 mm» (mit Einheit, ohne doppelte Angabe)' });
     const mini = compactSvg(u, 12, 'd3', { width: 280, height: 100, fontSize: 14 });
     checks.push({ ok: /class="lbl roll"[^>]*>d1</.test(mini) && !/class="lbl roll"[^>]*>d3</.test(mini), text: 'Miniskizze: «d1» an der abweichenden Biegung, d3 bleibt ohne Angabe' });
-    checks.push({ ok: /class="lbl roll"[^>]*>⌀140</.test(compactSvg([{ L: 500, A: 90 }, { L: 500, A: 0 }], 12, 140, { width: 280, height: 100 })), text: 'Miniskizze: eigene Rolle der Position als «⌀140» in der Ecke' });
+    // TA-18: in der Biegeform steht bei speziellen Abbiegeradien der Biegerollenradius in cm (RL 4.3.3, Anhang A «r = 30»)
+    const own140 = compactSvg([{ L: 500, A: 90 }, { L: 500, A: 0 }], 12, 140, { width: 280, height: 100 });
+    checks.push({ ok: /class="lbl roll"[^>]*>r = 7</.test(own140) && !own140.includes('⌀') && !/>[^<]*140</.test(own140), text: 'Miniskizze (Biegeform): eigene Rolle Ø 140 mm der Position als Radius in cm «r = 7» in der Ecke, nicht «⌀140»' });
+    const ownBend = compactSvg([{ L: 500, A: 90 }, { L: 300, A: 90, R: 125 }, { L: 500, A: 0 }], 12, 'd3', { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false });
+    checks.push({ ok: /class="lbl roll"[^>]*>r = 6\.25</.test(ownBend) && !ownBend.includes('⌀'), text: 'Druck (Biegeform): eigene Rolle Ø 125 mm an einer Biegung als «r = 6.25» (cm), nicht «⌀125»' });
   }
   {
     // Haken gegen den Uhrzeigersinn (negativ) auf 180° ziehen: bleibt auf seiner Seite, über 180° hinaus stehen

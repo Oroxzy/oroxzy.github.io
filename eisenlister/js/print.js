@@ -25,6 +25,28 @@ export function paginate(items, perPage = ROWS_PER_PAGE) {
 const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 // lange Bemerkung (bis 200 Zeichen) in kleinerer Schrift, damit sie in die 21 mm hohe Zelle passt
 const bemClass = (n) => (n > 140 ? ' class="xs"' : n > 90 ? ' class="s"' : '');
+// Zeilen eines Textes bei höchstens n Zeichen je Zeile: Umbruch an Leerzeichen (nicht am geschützten), lange Wörter
+// irgendwo (print.css: overflow-wrap: anywhere)
+const wrapRows = (text, n) => lines(text).reduce((sum, line) => {
+  let rows = 0;
+  let used = n + 1;
+  for (const word of line.split(/ +/).filter(Boolean)) {
+    if (used + 1 + word.length <= n) { used += 1 + word.length; continue; }
+    const k = Math.ceil(word.length / n);
+    rows += k;
+    used = word.length - (k - 1) * n;
+  }
+  return sum + Math.max(1, rows);
+}, 0);
+// Bemerkung der Positionsliste (30 mm breit, 21 mm hoch): Biegerolle auf eigener Zeile, darunter der Text. Die Stufe
+// richtet sich nach den Zeilen, nicht nach den Zeichen – die Zeile der Biegerolle bricht für sich um. Zeichen je Zeile
+// und Zeilen je Stufe im Browser nachgemessen (8.5 pt: 5 Zeilen, s: 6, xs: 8; Arial, deutsche Bemerkungen).
+const BEM_STEPS = [['', 18, 5], [' class="s"', 21, 6]];
+export const posBemClass = (roll, bem) => {
+  const text = String(bem || '').replace(/\s*\n\s*/g, ' ');
+  const step = BEM_STEPS.find(([, n, max]) => wrapRows(roll, n) + wrapRows(text, n) <= max);
+  return step ? step[0] : ' class="xs"';
+};
 const br = (text) => lines(text).map(esc).join('<br>');
 
 // Platz auf dem Deckblatt in mm, nach css/print.css und im Browser nachgemessen (mit etwas Reserve): Was nicht
@@ -117,9 +139,10 @@ export function planCover(model, profile = {}, s = summarize(model.projekt.liste
 }
 
 const dkTable = (list) => (list.length ? `<h3>Distanzkörbe (DK) und Zubehör <span>Länge 2.50 m, Bund à 10 Stück</span></h3>
-    <table class="pp-dk"><thead><tr><th>Typ</th><th class="n">Stück</th><th class="n">Höhe [cm]</th><th class="n">Gesamt Länge [m]</th><th>Bemerkungen</th></tr></thead><tbody>${list.map((z) => `<tr><td>${esc(z.art)}</td><td class="n">${z.stk || ''}</td><td class="n">${z.hoehe ? fixed(z.hoehe / 10, z.hoehe % 10 ? 1 : 0) : ''}</td><td class="n">${z.laengeM !== null ? fixed(z.laengeM, 2) : ''}</td><td>${esc(z.bemerkung)}</td></tr>`).join('')}</tbody></table>` : '');
+    <table class="pp-dk"><thead><tr><th>Typ</th><th class="n">Stück</th><th class="n">Höhe [cm]</th><th class="n">Gesamtlänge [m]</th><th>Bemerkungen</th></tr></thead><tbody>${list.map((z) => `<tr><td>${esc(z.art)}</td><td class="n">${z.stk || ''}</td><td class="n">${z.hoehe ? fixed(z.hoehe / 10, z.hoehe % 10 ? 1 : 0) : ''}</td><td class="n">${z.laengeM !== null ? fixed(z.laengeM, 2) : ''}</td><td>${esc(z.bemerkung)}</td></tr>`).join('')}</tbody></table>` : '');
 const noteBlock = (list, label = 'Bemerkung:') => (list.length ? `<p class="pp-note"><strong>${label}</strong> ${list.map(esc).join('<br>')}</p>` : '');
-const FOOT_TEXT = 'Ohne besondere Angaben: Biegerolle d3 nach SSHV-Richtlinie Betonstahlverarbeitung 2025 · abgewickelte Länge = Summe der Aussenmasse';
+// eine Zeile (7.5 pt auf 169 mm neben «Seite x/n», mit den Arial-Breiten nachgerechnet): nicht länger machen
+const FOOT_TEXT = 'SSHV-Richtlinie Betonstahlverarbeitung 2025: ohne Angabe Biegerolle d3 (RL 3.1.2) · abgew. Länge = Summe der Aussenmasse (RL 4.2.1)';
 const listLabel = (l) => (l.art === 'matten' ? 'Mattenliste Nr.' : 'Betonstahlliste Nr.');
 const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>${listLabel(l)}</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
 
@@ -193,10 +216,19 @@ function coverMorePage(model, part, continued, pageNo, pages) {
 </section>`;
 }
 
-// Biegerolle ≠ d3 in die Bemerkung (die Richtlinie verlangt die Rolle an der Form)
-const rollNote = (p, sep) => {
-  const t = rollText(p);
-  return t ? `${sep}${t.includes(';') ? 'Biegerollen' : 'Biegerolle'} ${esc(t)}` : '';
+// Biegerolle ≠ d3 in die Bemerkung (die Richtlinie verlangt die Rolle an der Form); «Ø 120 mm» und «Biegung 2» brechen
+// nicht zwischen Zahl und Zeichen um (geschützte Leerzeichen)
+const rollPlain = (p) => {
+  const t = rollText(p).replace(/(Ø|Biegung) (\d)/g, '$1\u00a0$2').replace(/(\d) mm/g, '$1\u00a0mm');
+  return t ? `${t.includes(';') ? 'Biegerollen' : 'Biegerolle'} ${t}` : '';
+};
+
+// Längen in den 16-mm-Spalten «abgew. Länge» und «Totallänge»: bis 7 Zeichen («1234.56») in der Grundschrift, länger
+// kleiner, damit die Zahl in der Zelle bleibt und Luft zur Linie hat – «12000.00» stand an der Linie, «108000.00» darüber
+// (AO-5; 99 999 Stk. × bis 600 m gibt höchstens 11 Zeichen). Spaltenbreite und Zeilenhöhe bleiben.
+const lenTd = (v) => {
+  const t = fixed(v, 2);
+  return `<td class="n${t.length >= 8 ? ` n${Math.min(t.length, 11)}` : ''}">${t}</td>`;
 };
 
 function positionsPage(model, items, pageNo, pages, marks = new Map()) {
@@ -204,19 +236,20 @@ function positionsPage(model, items, pageNo, pages, marks = new Map()) {
   const rows = items.map((p) => {
     const f = positionFigures(p);
     const mark = marks.get(p.id);
-    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div${bemClass(rollNote(p, '').length + String(p.bemerkung || '').length)}>${rollNote(p, '')}${rollNote(p, '') && p.bemerkung ? '<br>' : ''}${esc(p.bemerkung)}</div></td></tr>`;
+    const roll = rollPlain(p);
+    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td>${lenTd(f.lengthM)}${lenTd(f.totalM)}<td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div${posBemClass(roll, p.bemerkung)}>${esc(roll)}${roll && p.bemerkung ? '<br>' : ''}${esc(p.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
   <table class="pp-pos">
-    <thead><tr><th>Position</th><th>Anzahl</th><th>Ø<br>mm</th><th class="n">abgew.<br>Länge m</th><th class="n">Total-<br>länge m</th><th>Form (Aussenmasse in cm, Winkel in °)</th><th>Bemerkungen</th></tr></thead>
+    <thead><tr><th>Position</th><th>Stk.</th><th>Ø<br>mm</th><th class="n">abgew.<br>Länge m</th><th class="n">Total-<br>länge m</th><th>Form (Aussenmasse in cm, Winkel in °)</th><th>Bemerkungen</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
 </section>`;
 }
 
 // ---------- Mattenliste ----------
-const FOOT_TEXT_MAT = 'Mattenliste (RL 2025 Ziff. 4.2.3: Matten auf eigener Liste) · Masse in m · Lagermatten-Gewicht nach Händlerliste, Zuschnitt nach Fläche';
+const FOOT_TEXT_MAT = 'SSHV-Richtlinie 2025: Mattenliste (RL 4.2.3) · Länge und Breite in m · Lagermatten-Gewicht nach Händlerliste, Zuschnitt nach Fläche';
 export const MAT_ROWS_PER_PAGE = 10;
 
 // Höhen der Mattentabelle (print.css .pp-mat: Zeile 22.5 mm) – sicher gerechnet
@@ -255,10 +288,10 @@ function matTable(items, marks = new Map()) {
     const mark = marks.get(m.id);
     const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
     const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
-    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${bemClass(String(m.bemerkung || '').length)}>${esc(m.bemerkung)}</div></td></tr>`;
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)} kg/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${bemClass(String(m.bemerkung || '').length)}>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<table class="pp-mat${items.some((m) => m.biegung) ? '' : ' pp-flat'}">
-    <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>
+    <thead><tr><th>Position</th><th>Stk.</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }

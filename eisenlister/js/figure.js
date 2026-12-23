@@ -9,7 +9,7 @@
 // zeichnerisch: 102 mit gleich langen Schenkeln, 103 mit ungleichen – wie 205/206 beim U (Fassungen 2014 und 2025
 // gleich; aus den Zeichnungen abgeleitet, nicht als Text belegt). Beide sind BG 1.
 import { templateById, matchTemplate, recognize } from './shapes.js';
-import { cleanLegs, legRoll, positionFigures, isCustomRoll, kgPerM } from './rebar-core.js';
+import { cleanLegs, legRoll, positionFigures, isCustomRoll, kgPerM, checkPosition } from './rebar-core.js';
 
 export const SSHV_SOURCE = 'Figurenliste SSHV (Richtlinie Betonstahlverarbeitung 2025, Anhang B)';
 export const BG_ORDER = ['Fix', '1', '2', 'S'];
@@ -83,6 +83,14 @@ export function sshvFigure(position) {
   if (f.closed && f.lengthMm < 210) reasons.push('geschlossener Bügel unter 21 cm (RL 7.4)');
   if (!base) return { nr: null, bg: 'S', reasons: ['Form nicht in der Palette: die Biegerei ordnet sie der Figurenliste zu, sonst BG S (RL 7.3)', ...reasons], known: false };
   return { nr: base[0], bg: reasons.length ? 'S' : base[1], reasons, known: true };
+}
+
+// Prüfungen einer Position (checkPosition) mit der erkannten Figur: «Freie Form: Die Biegerei ordnet die Figur zu»
+// nur, wenn die Form weder aus der Palette stammt noch als SSHV-Figur erkannt wird (auch gespiegelt oder rückwärts
+// erfasst) – sonst stünde der Hinweis neben «SSHV 231 · BG 2»
+export function checkWithFigure(position) {
+  const fromPalette = Boolean(position && position.form && position.form.vorlage) || sshvFigure(position).known;
+  return checkPosition(position, { fromPalette });
 }
 
 // kurzer Text für Liste, Editor, CSV: «SSHV 205 · BG 1», «freie Form · BG S?»

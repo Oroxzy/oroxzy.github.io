@@ -13,7 +13,8 @@
 //   {{IMG}} / {{LOGO}}  Bild der Form bzw. Logo aus dem Profil, eingepasst in die (verbundene) Zelle.
 // Gegenüber BenderPro: Werte landen in der Zelle, in der der Platzhalter steht (keine festen Spalten), Schleifen
 // sind allgemein, Bilder als PNG mit SVG daneben (Excel zeigt das SVG, ältere Programme das PNG).
-// Unbekannte Platzhalter werden entfernt und gemeldet.
+// Unbekannte Platzhalter werden entfernt und gemeldet. Eine Beschriftung mit leerem Wert («Liefertermin: {{LIEFERTERMIN}}»
+// ohne Liefertermin) ergibt eine leere Zelle.
 import { text as decode, utf8 } from './zip.js';
 
 const TOKEN = /\{\{\s*([#A-Za-z0-9_]+)\s*\}\}/g; // «{{ Stk }}» gilt wie «{{STK}}»
@@ -250,6 +251,10 @@ function fillText(raw, lookup, unknown) {
     if (v === undefined) unknown.add(name);
     return { value: v === undefined || v === null ? '' : v, changed: true, token: name };
   }
+  // Beschriftung mit leerem Wert («Liefertermin: {{LIEFERTERMIN}}» ohne Liefertermin): die Zelle bleibt leer, statt
+  // «Liefertermin: » allein zu zeigen (wie im Druck, der solche Zeilen weglässt)
+  const empty = (v) => v === '' || v === null;
+  if (/:\s*$/.test(source.replace(TOKEN, '').trim()) && tokens.every((t) => empty(lookup(t[1].toUpperCase())))) return { value: '', changed: true };
   const value = odd(source.replace(TOKEN, (_, n) => {
     const name = n.toUpperCase();
     const v = lookup(name);

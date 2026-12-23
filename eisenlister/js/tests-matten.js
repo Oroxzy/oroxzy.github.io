@@ -1,5 +1,5 @@
 // Tests Bewehrungsmatten: Katalog, Listenmatten, Zuschnitt, Zusammenzug, Modell und Revisionen
-import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText } from './matten.js';
+import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText, mitBiegung, biegeForm } from './matten.js';
 import { matteSvg, mattenLage, eckMasse, kontaktFolge, ausduennen, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang } from './matten-svg.js';
 import { createListe, sanitizeModel, createModel } from './model.js';
 import { kgPerM } from './rebar-core.js';
@@ -201,6 +201,24 @@ export function testGroups() {
     }
   }
   checks.push({ ok: zSchlecht.length === 0, text: `Zoom streng: ${faelle.length} Matten × 3 Flächen × 5 Ansichten – nichts ragt hinaus, keine Pille über einer anderen${zSchlecht.length ? ` (${zSchlecht.length} Fehler, z. B. ${[...new Set(zSchlecht)].slice(0, 6).join(' | ')})` : ''}` });
+  // Schrift der Zoom-Skizze: matten-ui.js zeichnet sie so breit wie ihre Box (mindestens 300), eine Einheit ist also ein
+  // px – jede Beschriftung (Kopf, Masse, Knicke, Fuss) mindestens 11, auch schmal (Handy) und gezoomt
+  {
+    const gebogen = mitBiegung({ ...withKatalog(createMatte(), 'K188'), L: 6000, biegung: { stab: 'laengs', schenkel: biegeForm('u', 6000) } });
+    let klein = Infinity, wo = '', n = 0;
+    for (const [name, mm] of [...faelle, ['U-Matte', gebogen]]) {
+      for (const [w, h] of [[300, 240], [330, 240], [468, 290], [724, 449], [1364, 460]]) {
+        const fr = zoomRahmen(mm, { width: w, height: h });
+        for (const view of [null, zoomUm(null, 6, w - 60, fr.area.y1 - 50, fr), zoomUm(null, 1e4, w / 2, (fr.area.y0 + fr.area.y1) / 2, fr)]) {
+          for (const [, s, t] of matteZoomSvg(mm, { width: w, height: h, view }).matchAll(/<text[^>]*font-size="([\d.]+)"[^>]*>([^<]*)</g)) {
+            n++;
+            if (+s < klein) { klein = +s; wo = `${name} ${w} px: «${t}»`; }
+          }
+        }
+      }
+    }
+    checks.push({ ok: klein >= 11 && n > 1000, text: `Zoom-Skizze im Editor: Schrift mindestens 11 px (kleinste ${klein} bei ${wo}, ${n} Beschriftungen, Breite 300 bis 1364 px)` });
+  }
   // Druck und CSV der Mattenliste
   const pm = createModel();
   pm.projekt.listen[0] = createListe({ art: 'matten', listeNr: 'M-1', matten: Array.from({ length: 12 }, (_, i) => sanitizeMatte({ ...(i % 2 ? lm : k188), id: 'p' + i, pos: i + 1 })) });
@@ -209,5 +227,13 @@ export function testGroups() {
   checks.push({ ok: pagesN === 3 && html.includes('Mattenliste Nr.') && html.includes('Zusammenfassung der Mattenliste') && (html.match(/<tr><td class="c strong">/g) || []).length === 12, text: 'Druck Mattenliste: Deckblatt mit Zusammenfassung je Typ, 12 Matten auf 2 Seiten (10 pro Seite)' });
   const csv = listToCsv(pm).split(/\r\n/);
   checks.push({ ok: csv[0].includes('Typ;Länge m;Breite m;Ø längs mm') && csv[1].startsWith('1;;4;Lagermatte;K 188;5.00;2.00') && csv[2].startsWith('2;;3;Listenmatte;;4.20;2.30;8;150;8;150'), text: 'CSV Mattenliste: Art, Typ, Masse, Stäbe der Listenmatte, Gewicht' });
+  // Rechnungsprüfung 23.12.2026, RB-11: zwei freie Typen gleichen Namens – beide Zeilen mit Format
+  const frei2 = summarizeMatten({ matten: [
+    sanitizeMatte({ pos: 1, stk: 2, art: 'lager', katalog: 'frei', typ: 'Q 257', L: 5000, B: 2150, formatL: 5000, formatB: 2150, kgFormat: 44 }),
+    sanitizeMatte({ pos: 2, stk: 3, art: 'lager', katalog: 'frei', typ: 'Q 257', L: 6000, B: 2150, formatL: 6000, formatB: 2150, kgFormat: 52.8 }),
+    sanitizeMatte({ pos: 3, stk: 1, art: 'lager', katalog: 'frei', typ: 'Q 257', L: 4000, B: 2150, formatL: 4000, formatB: 2150, kgFormat: 35.2 }),
+  ] });
+  const typen = frei2.lager.map((r) => r.typ);
+  checks.push({ ok: typen.length === 3 && typen.every((t) => /^Q 257 \(\d\.00 × 2\.15 m\)$/.test(t)) && new Set(typen).size === 3, text: `Zusammenzug: drei freie Typen «Q 257» mit verschiedenem Format – jede Zeile mit Format (${typen.join(' | ')})` });
   return [{ title: 'Bewehrungsmatten', checks }];
 }

@@ -64,9 +64,18 @@
 .pp-pos td.pp-form { padding: 0.5mm; }
 .pp-pos td.pp-form svg { width: 100%; height: 21mm; display: block; }
 .pp-pos td.pp-bem { width: 30mm; font-size: 8.5pt; }
-.pp-pos th:nth-child(1), .pp-pos th:nth-child(2), .pp-pos th:nth-child(3) { width: 13mm; }
+/* «Position» (8.5 pt fett, 11.8 mm) braucht mit dem Zellenrand 15 mm (OU-12). Stk. bis 99 999 (9.3 mm) mit Rand und
+   Luft 14 mm (Ä2-6); dafür Ø 11 mm (höchstens «40», 5.3 mm) und 1 mm von der Form (Spalte ohne feste Breite) */
+.pp-pos th:nth-child(1) { width: 15mm; }
+.pp-pos th:nth-child(2) { width: 14mm; }
+.pp-pos th:nth-child(3) { width: 11mm; }
 .pp-pos th:nth-child(4), .pp-pos th:nth-child(5) { width: 16mm; }
 .pp-pos th:nth-child(7) { width: 30mm; }
+/* lange Längen kleiner (print.js lenTd, AO-5): Inhalt der 16-mm-Spalte 12.7 mm, Ziffer 0.556 em */
+.pp-pos td.n8 { font-size: 8.2pt; }
+.pp-pos td.n9 { font-size: 7.4pt; }
+.pp-pos td.n10 { font-size: 6.6pt; }
+.pp-pos td.n11 { font-size: 6pt; }
 /* Prüfrunde: Fusszeile ohne Umbruch der Seitenzahl, Bemerkung begrenzt, Ø-Spalten gleich breit */
 .pp-foot span:last-child { white-space: nowrap; flex: none; }
 .pp-foot span:first-child { min-width: 0; }
@@ -109,10 +118,12 @@
 .print-area .pp-mat { table-layout: fixed; }
 .pp-mat th { text-align: center; }
 .pp-mat tbody td { height: 22.5mm; }
-.pp-mat th:nth-child(1), .pp-mat th:nth-child(2) { width: 13mm; }
+.pp-mat th:nth-child(1) { width: 15mm; } /* «Position» mit Luft (OU-12) */
+/* Stk. bis 99 999 (9.3 mm) mit Rand und Luft 14 mm (Ä2-6) – die 3 mm von Länge und Breite («12.00» 8.4 mm) */
+.pp-mat th:nth-child(2) { width: 14mm; }
 .pp-mat th:nth-child(3) { width: 28mm; }
-.pp-mat th:nth-child(4), .pp-mat th:nth-child(5) { width: 15mm; }
-.pp-mat th:nth-child(6) { width: 19mm; }
+.pp-mat th:nth-child(4), .pp-mat th:nth-child(5) { width: 13.5mm; }
+.pp-mat th:nth-child(6) { width: 21mm; } /* «119.56 kg/Stk.» in einer Zeile (Ä-7) */
 .pp-mat th:nth-child(8) { width: 30mm; }
 /* flache Matten: die Miniskizze braucht keine 55 mm, die Bemerkung mehr Platz */
 .pp-mat.pp-flat th:nth-child(7) { width: 42mm; }

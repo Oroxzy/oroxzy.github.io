@@ -1,12 +1,17 @@
 // Eingabehilfen von Eisenlister Web (ohne DOM, in Node testbar):
 //   evalExpr       Stückzahl als Rechnung: «2×14+3», «4*12», «(3+2)x8», Dezimalkomma erlaubt
+//   stkCheck       Stk.-Feld prüfen: ganze Zahl, sonst Meldung mit Wert und Grund (nie still gerundet)
 //   barsFromSpacing Stückzahl aus Verteillänge und Abstand (e): ⌈L / e⌉ Abstände, mit Randstab +1, mal Felder
+//   spacingFromFields Felder des Dialogs «Verteilung» prüfen und rechnen
+//   legLengthCheck, accessoryHeight  Schenkellänge (freie Form) und Zubehör-Höhe prüfen, nie still 0
+//   angleCheck     Winkel eines Felds (Vorlage, Schenkeltabelle) prüfen: über 180° rot mit Meldung, nie still gekappt
 //   parseFormText  Masse als Text wie in BenderPro: «45-15-54-50» (cm), Winkel nach «/»: «45/90-15/-90-50»
 //   applyFormText  Text auf eine Form anwenden: fehlende Winkel und Biegerollen bleiben von der bisherigen Form,
 //                  passt das Ergebnis noch zur Vorlage, bleibt sie; sonst die Palettenform, die genau passt (sonst frei)
 import { TEMPLATES, templateById, matchTemplate } from './shapes.js';
 import { DIAMETERS, rollText, rollLabel, sanitizeRoll } from './rebar-core.js';
 import { LIMITS } from './model.js';
+import { parseNumber } from '../shared/format.js';
 
 // ---------- Rechnung ----------
 // kleiner Parser für + − × ÷ und Klammern (kein eval); null = leer, NaN = ungültig
@@ -65,16 +70,117 @@ export function evalExpr(text) {
 // Ist der Text eine Rechnung (nicht bloss eine Zahl)?
 export const isExpression = (text) => /[+\-×xX·*÷/:()]/.test(String(text ?? '').trim().replace(/^[+-]/, ''));
 
+// Eingabe für eine Meldung: getrimmt, mit echtem Minus
+const shown = (text) => String(text ?? '').trim().replace(/-/g, '−');
+// ganze Zahl trotz Rundungsrest einer Rechnung (0.1×30 = 3.0000000000000004)
+const whole = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : null);
+const num3 = (v) => String(Math.round(v * 1000) / 1000);
+
+// ---------- Stückzahl prüfen ----------
+// Text eines Stk.-Felds (auch als Rechnung) → { value, error }: value = ganze Zahl von 0 bis max, null = leer;
+// error = Meldung mit Feld, Wert und Grund – dann gilt kein Wert (nie still gerundet oder gekappt, wie der
+// Tabellen-Import: «Stk. «2,5» ist keine ganze Zahl»)
+export function stkCheck(text, { label = 'Stk.', max = LIMITS.stk } = {}) {
+  const v = evalExpr(text);
+  if (v === null) return { value: null, error: '' };
+  const t = shown(text);
+  if (Number.isNaN(v)) return { value: null, error: `${label} «${t}» ist keine gültige Zahl – eine ganze Zahl oder eine Rechnung eingeben (z. B. 2×14).` };
+  if (v < 0) return { value: null, error: `${label} «${t}» ist negativ – eine ganze Zahl ab 0 eingeben.` };
+  const w = whole(v);
+  if (w === null) return { value: null, error: `${label} «${t}» ist keine ganze Zahl${isExpression(text) ? ` (= ${num3(v)})` : ''} – ganze Stückzahl eingeben.` };
+  if (w > max) return { value: null, error: `${label} «${t}» ist mehr als die Höchstzahl ${max} – Stückzahl prüfen.` };
+  return { value: w, error: '' };
+}
+
+// Stk.-Feld des Entwurfs: eine ungültige Eingabe (draft.stkText) bleibt mit ihrer Meldung stehen, auch nach dem
+// Neuladen – sonst zeigte das Feld still den letzten gültigen Wert, und «Hinzufügen» nähme ihn
+export function stkFieldText(draft) {
+  const d = draft || {};
+  if (typeof d.stkText === 'string') {
+    const c = stkCheck(d.stkText);
+    if (c.error) return { text: d.stkText, error: c.error };
+  }
+  return { text: d.stk === null || d.stk === undefined ? '' : String(d.stk), error: '' };
+}
+
+// Schenkellänge in cm aus der Schenkeltabelle (freie Form) → { mm, error }: −5, 0 oder 0.000001 sind nicht still 0 mm
+// (die Meldung hiesse sonst nur «Länge fehlt»), sondern rot mit Wert und Grund. n = Nummer des Schenkels.
+export function legLengthCheck(text, n) {
+  const v = parseNumber(text);
+  const t = shown(text);
+  if (v === null) return { mm: null, error: `Schenkel ${n}: Länge fehlt – Länge in cm eingeben oder den Schenkel löschen.` };
+  if (Number.isNaN(v)) return { mm: null, error: `Schenkel ${n}: «${t}» ist keine gültige Länge – Länge in cm eingeben.` };
+  const mm = Math.round(v * 10);
+  if (mm < 1) return { mm: null, error: `Schenkel ${n}: Länge «${t}» cm ist nicht grösser als 0 – mindestens 0.1 cm eingeben oder den Schenkel löschen.` };
+  if (mm > LIMITS.laenge) return { mm: null, error: `Schenkel ${n}: Länge «${t}» cm ist länger als ${LIMITS.laenge / 10} cm.` };
+  return { mm, error: '' };
+}
+
+// Zubehör: Höhe in cm → { mm, error }; leer = keine Höhe (0); «12a», −5 und über 500 cm sind nicht still 0 bzw. 500 cm
+export function accessoryHeight(text) {
+  const v = parseNumber(text);
+  if (v === null) return { mm: 0, error: '' };
+  const t = shown(text);
+  if (Number.isNaN(v)) return { mm: null, error: `Zubehör Höhe «${t}» cm ist keine gültige Zahl – Höhe in cm eingeben oder leer lassen.` };
+  if (v < 0) return { mm: null, error: `Zubehör Höhe «${t}» cm ist negativ – Höhe in cm eingeben oder leer lassen.` };
+  const mm = Math.round(v * 10);
+  if (mm > 5000) return { mm: null, error: `Zubehör Höhe «${t}» cm ist höher als 500 cm – Höhe prüfen.` };
+  return { mm, error: '' };
+}
+
+// Winkel in Grad aus einem Feld (Vorlage «Winkel α», Schenkeltabelle «Winkel danach») → { value, error }: 200 oder −200
+// sind nicht still ±180, sondern rot mit Feld, Wert und Grund (wie das Biegefeld und die Eingabe in der Skizze).
+// min/max: engere Grenzen einer Vorlage (falls eine sie angibt), ebenso gemeldet statt gekappt. label = Feldname.
+export function angleCheck(text, { label = 'Winkel', min = -180, max = 180 } = {}) {
+  const v = parseNumber(text);
+  const t = shown(text);
+  const how = 'Winkel in Grad eingeben (höchstens 180°, die Gegenrichtung mit −)';
+  if (v === null) return { value: null, error: `${label} fehlt – ${how}.` };
+  if (Number.isNaN(v)) return { value: null, error: `${label} «${t}» ist keine gültige Zahl – ${how}.` };
+  if (Math.abs(v) > 180) return { value: null, error: `${label} «${t}°» ist mehr als 180° – höchstens 180° eingeben, die Gegenrichtung mit −.` };
+  if (v < min || v > max) return { value: null, error: `${label} «${t}°» liegt ausserhalb von ${shown(String(min))} bis ${shown(String(max))}° – einen Winkel in diesem Bereich eingeben.` };
+  return { value: v, error: '' };
+}
+
 // ---------- Verteilung ----------
 // lengthMm = Verteillänge, spacingMm = Abstand e; ends = Stab an beiden Rändern (+1); times = Felder bzw. Lagen
+// (ganze Zahl ab 1, sonst kein Ergebnis)
 export function barsFromSpacing(lengthMm, spacingMm, { ends = true, times = 1 } = {}) {
   const L = Number(lengthMm);
   const e = Number(spacingMm);
-  const n = Math.max(1, Math.round(Number(times) || 1));
-  if (!(L > 0) || !(e > 0)) return null;
+  const n = Number(times);
+  if (!(L > 0) || !(e > 0) || !Number.isInteger(n) || n < 1) return null;
   const gaps = Math.ceil(L / e - 1e-9);
   const each = Math.max(1, gaps + (ends ? 1 : 0));
   return { gaps, each, total: each * n, real: L / gaps }; // real = tatsächlicher Abstand
+}
+
+// Dialog «Stückzahl aus Verteilung»: Texte der Felder (Länge in m, Abstand in cm, Felder/Lagen) → { r, e, errors,
+// error }. errors je Feld (laenge, abstand, mal) mit Wert und Grund, error = die erste Meldung; r nur ohne Fehler.
+// Nie still ersetzt: Felder 0, −5, «12a», «2,5» und ein Ergebnis über der Höchstzahl (LIMITS.stk) sind Fehler.
+// ds = Ø des Stabs (mm): ein Abstand kleiner als der Stab geht nicht (die Stäbe lägen ineinander).
+export function spacingFromFields({ laenge = '', abstand = '', mal = '', ends = true, ds = 0 } = {}) {
+  const errors = {};
+  const L = evalExpr(laenge);
+  const e = evalExpr(abstand);
+  const n = evalExpr(mal);
+  if (L !== null && !(L > 0)) errors.laenge = `Verteillänge «${shown(laenge)}» m ist ${Number.isNaN(L) ? 'keine gültige Zahl' : 'nicht grösser als 0'} – Länge in m eingeben (z. B. 6.40).`;
+  if (e !== null && !(e > 0)) errors.abstand = `Abstand e «${shown(abstand)}» cm ist ${Number.isNaN(e) ? 'keine gültige Zahl' : 'nicht grösser als 0'} – Abstand in cm eingeben (z. B. 15).`;
+  else if (e > 0 && ds > 0 && e * 10 < ds) errors.abstand = `Abstand e «${shown(abstand)}» cm ist kleiner als der Stab (Ø ${ds} mm) – die Stäbe lägen ineinander. Abstand in cm eingeben (z. B. 15).`;
+  if (n !== null) {
+    const w = Number.isNaN(n) ? null : whole(n);
+    if (Number.isNaN(n)) errors.mal = `Felder/Lagen «${shown(mal)}» ist keine gültige Zahl – eine ganze Zahl ab 1 eingeben.`;
+    else if (w === null) errors.mal = `Felder/Lagen «${shown(mal)}» ist keine ganze Zahl – eine ganze Zahl ab 1 eingeben.`;
+    else if (w < 1) errors.mal = `Felder/Lagen «${shown(mal)}» – mindestens 1 eingeben.`;
+  }
+  const first = () => errors.laenge || errors.abstand || errors.mal || '';
+  if (first() || L === null || e === null) return { r: null, e, errors, error: first() };
+  const r = barsFromSpacing(L * 1000, e * 10, { ends, times: n === null ? 1 : whole(n) });
+  if (r && r.total > LIMITS.stk) {
+    errors.abstand = `= ${r.total} Stk. – mehr als die Höchstzahl ${LIMITS.stk}: Abstand e «${shown(abstand)}» cm und Verteillänge prüfen.`;
+    return { r: null, e, errors, error: errors.abstand };
+  }
+  return { r, e, errors, error: '' };
 }
 
 // ---------- Masse als Text ----------
@@ -97,6 +203,21 @@ export function parseFormText(text) {
     legs.push({ L, A });
   }
   return legs.length ? legs : null;
+}
+
+// Warum ein Mass-Text nicht lesbar ist (für die Meldung der Schnelleingabe): der erste ungültige Teil mit Grund
+function formTextProblem(text) {
+  const src = String(text ?? '').trim().replace(/−/g, '-');
+  const tokens = src.split(/(?<=\d)\s*-\s*(?=\d)|[\s;]+/).filter(Boolean);
+  for (const [k, t] of tokens.entries()) {
+    const m = TOKEN.exec(t);
+    if (!m) return `«${t}» ist keine Länge in cm – Längen als Zahlen mit «-» dazwischen, Winkel nach «/» (z. B. «45/90-15/-90-50»).`;
+    const v = Number(m[1].replace(',', '.'));
+    if (!(Math.round(v * 10) > 0)) return `Schenkel ${k + 1} ist ${m[1]} cm lang, ${v > 0 ? 'auf ganze mm gerundet 0' : 'nicht grösser als 0'} – Länge in cm eingeben (mindestens 0.1 cm).`;
+    const A = m[2] === undefined ? null : Number(m[2].replace(',', '.'));
+    if (A !== null && !(Math.abs(A) <= 180)) return `der Winkel nach Schenkel ${k + 1} ist ${shown(m[2])}°, mehr als 180° – höchstens 180° eingeben, die Gegenrichtung mit −.`;
+  }
+  return 'Längen in cm eingeben, z. B. «4 Ø12 45-15-54-50».';
 }
 
 // Text als Form: Längen aus dem Text; Winkel aus dem Text, sonst vom bisherigen Schenkel, sonst 90°; am letzten
@@ -145,6 +266,8 @@ const ROLL_WORD = /^d[123]$/i;
 const DS_WORD = /^(?:[ØøΦφ∅⌀]|d)\s*(\d{1,4}(?:[.,]\d)?)$/i;
 const STK_WORD = /^(?:stk|stück)\.?$/i;
 const MULTI_LEG = /\d[-/]/; // Massangabe mit mehreren Schenkeln oder Winkel
+// sieht aus wie eine Zahl (Ziffer, Vorzeichen −/-/+, auch «1e400», «12a»): vor Ø oder Massen keine Bemerkung
+const NUM_LIKE = /^[-−+]?(?:\d|[.,]\d)/;
 const stkValue = (w) => {
   const m = /^(.+?)\s*(?:x|×|stk\.?)?$/i.exec(w);
   const v = m && /^[\d+×xX*()]+$/.test(m[1]) && !/^\d+-/.test(w) ? evalExpr(m[1]) : NaN;
@@ -154,6 +277,7 @@ export function parseQuickLine(text, defaults = {}) {
   const src = String(text ?? '').trim()
     .replace(/[ØøΦφ∅⌀]\s+(?=\d)/g, 'Ø') // «Ø 12» → «Ø12»
     .replace(/(^|\s)d\s+(?=\d)/gi, '$1d') // «d 12» → «d12»
+    .replace(/^([-−])\s+(?=\d)/, '$1') // «- 5 Ø12 300» → «-5 …»: das Vorzeichen gehört zur Zahl (wird gemeldet)
     .replace(/(\d)\s*([-/])\s*(?=-?\d)/g, '$1$2') // «45 - 15 - 54» → «45-15-54»
     .replace(/(\d)\s*([×*+])\s*(?=\d)/g, '$1$2'); // «2 × 14» → «2×14»
   if (!src) return { error: 'Leere Zeile.' };
@@ -177,20 +301,49 @@ export function parseQuickLine(text, defaults = {}) {
       const v = Number(d[1].replace(',', '.'));
       if (out.ds === null && DIAMETERS.includes(v)) { out.ds = v; return; }
       if (out.ds !== null && out.rolle === null && sanitizeRoll(v, null) !== null) { out.rolle = Math.round(v); return; } // «⌀120» = eigene Biegerolle
-      out.error = `Ø ${d[1]} gibt es nicht – üblich sind ${DIAMETERS.join(', ')} mm.`;
+      out.error = `Ø ${d[1]} mm ist kein Stab-Ø – möglich sind ${DIAMETERS.join(', ')} mm.`;
       return;
     }
     // «4 12 45-15-54»: blosse Zahl vor den Massen = Ø, wenn sie einer der üblichen Durchmesser ist
     if (out.ds === null && out.stk !== null && nextIsForm && /^\d{1,2}$/.test(w) && DIAMETERS.includes(Number(w))) { out.ds = Number(w); return; }
-    if (parseFormText(w)) { out.formText = w; return; }
+    if (parseFormText(w)) { out.formText = w; out.vorne = out.bemerkung.length; return; } // vorne: Bemerkungswörter vor den Massen
+    // Eine Zahl vor Ø oder Massen wird nie still zur Bemerkung (die Position bekäme sonst Stk. oder Masse von
+    // anderswo): an der Stelle der Stückzahl («-5 Ø12 300», «12a Ø12 300», «1e400 Ø12 300») gemeldet wie im Stk.-Feld,
+    // sonst und bei einer Massangabe («45/200-30 Rand 2», «4 Ø12 0 Rand 2») als ungültiges Mass mit Grund
+    if (NUM_LIKE.test(w) && words.slice(i + 1).some((x) => DS_WORD.test(x) || parseFormText(x))) {
+      const massLike = MULTI_LEG.test(w.replace(/^[-−+]/, '')) || /[-−/]$/.test(w);
+      if (!out.error) {
+        out.error = out.stk === null && !massLike
+          ? stkCheck(w).error || `Stk. «${shown(w)}» ungültig – eine ganze Zahl von 1 bis ${LIMITS.stk}.`
+          : `Masse «${w}» ungültig: ${formTextProblem(w)}`;
+      }
+      return;
+    }
+    // «Ø12 -5 300» wird oben zu «Ø12-5»: ein Wort mit Ø vorne, das kein Ø ist, nie still zur Bemerkung (sonst gälte
+    // der Ø der Vorgaben)
+    if (/^[ØøΦφ∅⌀]/.test(w) && !out.error) {
+      out.error = `«${w}» ist kein Ø – Ø, Stk. und Masse mit Leerzeichen trennen, z. B. «4 Ø12 45-15-54».`;
+      return;
+    }
     out.bemerkung.push(w);
   });
   if (out.error) return { error: out.error };
-  if (out.formText === null) return { error: 'Masse fehlen – z. B. «4 Ø12 45-15-54-50 untere Lage».' };
-  if (parseFormText(out.formText).some((p) => p.L > LIMITS.laenge)) return { error: `Ein Schenkel ist länger als ${LIMITS.laenge / 1000} m.` };
+  if (out.formText === null) {
+    // «4 Ø12 0», «4 Ø12 1e400», «4 Ø12 45/200-30»: steht an der Stelle der Masse eine Zahl, das ungültige Mass mit
+    // Grund nennen; «45-» (noch am Tippen) und keine Zahl dort («4 Ø12 Rand»): «Masse fehlen»
+    const bad = out.bemerkung[0];
+    if (bad && NUM_LIKE.test(bad) && !/[-−/.,]$/.test(bad)) return { error: `Masse «${bad}» ungültig: ${formTextProblem(bad)}` };
+    return { error: 'Masse fehlen – z. B. «4 Ø12 45-15-54-50 untere Lage».' };
+  }
+  const tooLong = parseFormText(out.formText).findIndex((p) => p.L > LIMITS.laenge);
+  if (tooLong >= 0) return { error: `Schenkel ${tooLong + 1}: ${parseFormText(out.formText)[tooLong].L / 10} cm – höchstens ${LIMITS.laenge / 10} cm.` };
   const second = out.bemerkung[0];
-  // «2,5 Ø12 300»: die Kommazahl wurde als Mass gelesen, Ø und Masse landeten in der Bemerkung
-  if (second && out.ds === null && DS_WORD.test(second)) return { error: `«${out.formText}» vor «${second}»: Stk. als ganze Zahl zuerst, dann Ø und Masse (z. B. «4 Ø12 300»).` };
+  // «2,5 Ø12 300»: die Kommazahl wurde als Mass gelesen, Ø und Masse landeten in der Bemerkung; ebenso «Rand 4 Ø12 300»
+  // (Bemerkung vorne: «4» wurde Mass). Massgebend ist das erste Wort nach den Massen – ein Ø weiter hinten in der
+  // Bemerkung bleibt Bemerkung («6 120 Zulage zu Ø16», Ä3-1)
+  const afterForm = out.bemerkung[out.vorne || 0];
+  const dsInBem = out.ds === null && afterForm && DS_WORD.test(afterForm) ? afterForm : undefined;
+  if (dsInBem) return { error: `«${out.formText}» vor «${dsInBem}»: Stk. als ganze Zahl zuerst, dann Ø und Masse (z. B. «4 Ø12 300»).` };
   if (second && MULTI_LEG.test(second) && parseFormText(second)) return { error: `Zwei Massangaben («${out.formText}» und «${second}») – Ø als «Ø12» schreiben, Stk. zuerst.` };
   const form = applyFormText({ vorlage: null, params: null, schenkel: [] }, out.formText);
   return {
@@ -285,7 +438,8 @@ function headColumns(cells) {
   return cols;
 }
 
-// Zelle Biegerolle: «d3», «⌀120» bzw. «d3; B2 d1; B4 ⌀120» (wie rollText) → { base, perBend: [[k, rolle]] }; null = unlesbar
+// Zelle Biegerolle: «d3», «Ø 120 mm» bzw. «d3; Biegung 2 d1; Biegung 4 Ø 120 mm» (wie rollText; ältere Dateien:
+// «⌀120», «B2 d1») → { base, perBend: [[k, rolle]] }; null = unlesbar
 function parseRollCell(text) {
   const parts = String(text ?? '').split(';').map((s) => s.trim().toLowerCase()).filter(Boolean);
   const one = (t) => {
@@ -300,7 +454,7 @@ function parseRollCell(text) {
   if (base === undefined) return null;
   const perBend = [];
   for (const p of parts.slice(1)) {
-    const m = /^b\s*(\d+)\s+(.+)$/.exec(p);
+    const m = /^(?:biegung|b)\s*(\d+)\s+(.+)$/.exec(p);
     const r = m ? one(m[2]) : undefined;
     if (r === undefined) return null;
     perBend.push([Number(m[1]), r]);
@@ -313,7 +467,7 @@ function parseRollCell(text) {
 // positionsToTsv. Unlesbare Zeilen kommen nicht in die Liste, sondern in errors – nie ein stiller Standardwert.
 export function tsvToPositions(text) {
   const { rows } = parseTable(text);
-  if (!rows.length) return { positions: [], errors: ['Leer.'], warnings: [] };
+  if (!rows.length) return { positions: [], errors: ['Tabelle leer'], warnings: [] };
   let cols = null;
   let body = rows;
   // eine Zeile mit blossen Zahlen oder Massen («4», «45-15-54») ist eine Datenzeile, kein Kopf (auch wenn «Ø12» darin steht)
@@ -351,10 +505,12 @@ export function tsvToPositions(text) {
     const parsed = parseFormText(formTxt);
     const form = parsed && applyFormText({ vorlage: null, params: null, schenkel: [] }, formTxt);
     if (!form) { errors.push(`Zeile ${line}: Form «${formTxt || '–'}» nicht lesbar`); continue; }
-    const stk = evalExpr(get('stk'));
     if (parsed.some((p) => p.L > LIMITS.laenge)) { errors.push(`Zeile ${line}: Schenkel über ${LIMITS.laenge / 1000} m`); continue; }
-    if (!(Number.isFinite(stk) && stk >= 0 && stk <= LIMITS.stk)) { errors.push(`Zeile ${line}: Stk. «${get('stk') || '–'}» nicht lesbar`); continue; }
-    if (!Number.isInteger(stk)) { errors.push(`Zeile ${line}: Stk. «${get('stk')}» ist keine ganze Zahl`); continue; }
+    // Stk. mit Grund wie im Stk.-Feld (negativ, keine ganze Zahl, über der Höchstzahl, keine gültige Zahl); ohne
+    // Schlusspunkt, die Meldung des Einfügens setzt ihn
+    const sc = stkCheck(get('stk'));
+    if (sc.value === null) { errors.push(`Zeile ${line}: ${sc.error ? sc.error.replace(/\.$/, '') : 'Stk. fehlt – eine ganze Zahl ab 0 eingeben'}`); continue; }
+    const stk = sc.value;
     const dm = /^[øØ⌀∅φΦd]?\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?$/i.exec(get('ds'));
     const ds = dm ? Number(dm[1].replace(',', '.')) : NaN;
     if (!(ds >= 4 && ds <= 60)) { errors.push(`Zeile ${line}: Ø «${get('ds') || '–'}» nicht lesbar`); continue; }
@@ -363,7 +519,7 @@ export function tsvToPositions(text) {
     const bends = form.schenkel.map((s, i) => i).filter((i) => i < form.schenkel.length - 1 && Math.abs(form.schenkel[i].A) >= 0.5);
     for (const [k, r] of roll.perBend) if (bends[k - 1] !== undefined && String(r) !== String(roll.base)) form.schenkel[bends[k - 1]].R = r;
     if (parsed.length > 2 && parsed.slice(0, -1).every((p) => p.A === null)) warnings.push(`Zeile ${line}: «${formTxt}» ohne Winkel – alle Biegungen mit 90° angenommen`);
-    positions.push({ stk: Math.round(stk), ds, rolle: roll.base, form, bemerkung: get('bem') });
+    positions.push({ stk, ds, rolle: roll.base, form, bemerkung: get('bem') });
   }
   return { positions, errors, warnings };
 }

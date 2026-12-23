@@ -7,21 +7,21 @@ import { initZoom, initJumpBar } from '../shared/ui-prefs.js';
 import { parseNumber, escapeHtml, fixed } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
 import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, newProjectId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS, MAX_LISTEN } from './model.js';
-import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
+import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, legMinDetail, minLegSource, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
-import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
+import { editorSvg, compactSvg, cmText, formText, envelopeSvg, LISTE_MINI } from './sketch.js';
 import { HistoryStack } from './history.js';
 import { kvGet, kvSet, kvList, kvSetMany, saveProject, storageOk, storageLost, requestPersist, prefGet, prefSet, sessionGet, sessionSet } from './storage.js';
 import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, getAnsicht, draftKey, pKey, iKey, dKey } from './library.js';
-import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE, KETTE_MAX } from './files.js';
+import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE, KETTE_MAX, TEMPLATES_MAX } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
 import { renderPrint } from './print.js';
-import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, contentStamp, changedSinceIssue } from './revision.js';
+import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, REV_MARK_PX, contentStamp, changedSinceIssue } from './revision.js';
 import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
-import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
+import { evalExpr, isExpression, stkCheck, stkFieldText, spacingFromFields, legLengthCheck, accessoryHeight, angleCheck, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
-import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
+import { sshvFigure, figureText, checkWithFigure, SSHV_SOURCE } from './figure.js';
 import { summarizeMatten } from './matten.js';
 import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
@@ -499,7 +499,7 @@ async function showTaken() {
       title: 'In einem anderen Tab übernommen',
       text: lost
         ? `«${projectTitle(state.model, state.listIndex)}» wird jetzt in einem anderen Tab bearbeitet. Der Stand von hier liess sich im Browser nicht sichern (Speicher voll oder gesperrt) – der andere Tab hat einen älteren. Am besten zuerst als Datei speichern.`
-        : `«${projectTitle(state.model, state.listIndex)}» wird jetzt in einem anderen Tab bearbeitet. Der Stand von hier ist gesichert; hier weiterzuarbeiten ergäbe zwei Stände.`,
+        : `«${projectTitle(state.model, state.listIndex)}» wird jetzt in einem anderen Tab bearbeitet. Der Stand von hier ist gesichert. «Hier weiterarbeiten» holt das Projekt mit dem zuletzt gesicherten Stand hierher zurück – der andere Tab gibt es dann ab.`,
       choices: [
         ...(lost ? [{ value: 'file', label: 'Als Datei speichern', primary: true }] : []),
         { value: 'here', label: 'Hier weiterarbeiten', primary: !lost },
@@ -989,11 +989,17 @@ function renderDraftFields({ force = false } = {}) {
   const editing = Boolean(state.editingId);
   $('posTitle').textContent = editing ? `Position ${d.pos} bearbeiten` : 'Neue Position';
   $('addButton').textContent = editing ? 'Übernehmen' : 'Hinzufügen';
+  $('addButton').title = editing ? 'Änderung in die Liste übernehmen (Strg+Enter)' : 'Position zur Liste hinzufügen (Strg+Enter)';
   $('saveAsNewButton').hidden = !editing;
   $('cancelEditButton').hidden = !editing;
   $('posCard').classList.toggle('editing', editing);
   if (!typing($('posInput'))) { $('posInput').value = d.pos ?? ''; plain($('posInput')); }
-  if (!typing($('stkInput'))) { $('stkInput').value = d.stk ?? ''; plain($('stkInput')); }
+  if (!typing($('stkInput'))) {
+    const stk = stkFieldText(d); // ungültige Eingabe (auch nach dem Neuladen) bleibt rot mit ihrer Meldung
+    $('stkInput').value = stk.text;
+    $('stkInput').classList.toggle('invalid', Boolean(stk.error));
+    $('stkInput').title = stk.error;
+  }
   if (!typing($('formTextInput'))) { $('formTextInput').value = formText(d.form.schenkel); $('formTextInput').classList.remove('invalid'); }
   $('dsSelect').innerHTML = dsOptions(d.ds);
   const customRoll = isCustomRoll(d.rolle);
@@ -1064,7 +1070,7 @@ function renderBendRolls(force = false) {
     const custom = isCustomRoll(R);
     const val = R === null ? '' : custom ? 'eigen' : R;
     const opt = (v, label) => `<option value="${v}"${val === v ? ' selected' : ''}>${label}</option>`;
-    return `<label class="bend-roll${R !== null ? ' own' : ''}" data-bend-row="${i}">B${k + 1} <small>${esc(String(Math.abs(Number(s.A))))}°</small>`
+    return `<label class="bend-roll${R !== null ? ' own' : ''}" data-bend-row="${i}">Biegung ${k + 1} <small>${esc(String(Math.abs(Number(s.A))))}°</small>`
       + `<select data-bend-roll="${i}" aria-label="Biegerolle Biegung ${k + 1}">${opt('', `wie Position (${esc(rollLabel(d.rolle))})`)}${opt('d3', 'd3')}${opt('d1', 'd1')}${opt('d2', 'd2')}${opt('eigen', 'eigener Ø …')}</select>`
       + `<input type="text" inputmode="numeric" data-bend-mm="${i}" value="${custom ? R : ''}" placeholder="mm" aria-label="Rollen-Ø Biegung ${k + 1} in mm"${custom ? '' : ' hidden'}></label>`;
   }).join('');
@@ -1175,9 +1181,9 @@ function updateBendPopover() {
   if (!leg || i >= legs.length - 1 || !(Math.abs(Number(leg.A) || 0) >= 0.5)) { closeBendPopover(); return; }
   const R = leg.R ?? null;
   const cur = R === null ? '' : isCustomRoll(R) ? 'eigen' : R;
-  el.querySelector('.bp-title').textContent = `Biegung B${bendNumber(legs, i)}`;
+  el.querySelector('.bp-title').textContent = `Biegung ${bendNumber(legs, i)}`;
   el.querySelectorAll('[data-roll]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.roll === cur)));
-  el.querySelector('[data-roll=""]').textContent = `wie Pos. (${rollLabel(d.rolle)})`;
+  el.querySelector('[data-roll=""]').textContent = `wie Position (${rollLabel(d.rolle)})`;
   const angle = el.querySelector('.bp-angle');
   if (document.activeElement !== angle) { angle.value = String(Math.abs(Number(leg.A))); angle.classList.remove('invalid'); }
   const mmRow = el.querySelector('.bp-mm');
@@ -1465,7 +1471,7 @@ function copyPicked() {
 }
 
 function pasteText(text) {
-  if (isMatList()) { toast('Positionen lassen sich nur in eine Betonstahlliste einfügen – diese Liste ist eine Mattenliste.'); return; }
+  if (isMatList()) { toast('Positionen lassen sich nur in eine Stabliste einfügen – diese Liste ist eine Mattenliste.'); return; }
   if (!text || !text.trim()) { toast('Die Zwischenablage ist leer.'); return; }
   let list;
   let notes = [];
@@ -1549,7 +1555,7 @@ function initPicking() {
     if (!tsv) return;
     try {
       await navigator.clipboard.writeText(tsv);
-      toast(`${state.clip.positions.length} Position(en) kopiert – mit Strg+V hier oder in einer anderen Liste einfügen, auch in Excel.`, 5000);
+      toast(`${state.clip.positions.length} Position${state.clip.positions.length === 1 ? '' : 'en'} kopiert – mit Strg+V hier oder in einer anderen Liste einfügen, auch in Excel.`, 5000);
     } catch {
       toast('Kopieren in die Zwischenablage ging nicht – mit Strg+C versuchen.');
     }
@@ -1594,7 +1600,7 @@ function initPicking() {
     if (!tsv) return;
     event.clipboardData.setData('text/plain', tsv);
     event.preventDefault();
-    toast(`${state.clip.positions.length} Position(en) kopiert.`);
+    toast(`${state.clip.positions.length} Position${state.clip.positions.length === 1 ? '' : 'en'} kopiert.`);
   });
   // Schnelleingabe
   const quick = $('quickInput');
@@ -1637,7 +1643,8 @@ function renderBetonOut() {
   out.title = '';
   if (v === null) { out.textContent = ''; return; }
   if (Number.isNaN(v)) {
-    out.textContent = 'keine gültige Zahl';
+    out.textContent = 'ungültig: über 0 bis 100\u00a0000\u00a0m³'; // geschützt: «100 000 m³» bricht nicht um
+    out.title = `Betonvolumen «${l.beton}»: Zahl in m³ über 0 bis 100 000 oder Rechnung wie 12.5×8×0.25 eingeben.`;
     out.classList.add('warn');
     return;
   }
@@ -1664,21 +1671,27 @@ function renderLists() {
     total += s.totalKg;
     const cur = i === state.listIndex;
     const g = withG ? listeGehalt(l, s.totalKg) : null;
-    const gCell = withG ? `<td class="num${gehaltHinweis(g) ? ' warn' : ''}"${g.m3 ? ` title="${esc(`${fixed(g.kg, 2)} kg / ${fixed(g.m3, 2)} m³ Beton`)}"` : ''}>${g.kgm3 !== null ? fixed(g.kgm3, 1) : ''}</td>` : '';
+    const gCell = !withG ? '' : g.ungueltig
+      ? `<td class="num warn" title="${esc(`Betonvolumen «${l.beton}» ist ungültig (Zahl in m³ über 0 bis 100 000 oder Rechnung) – fehlt im Projektwert`)}">ungültig</td>`
+      : `<td class="num${gehaltHinweis(g) ? ' warn' : ''}"${g.m3 ? ` title="${esc(`${fixed(g.kg, 2)} kg / ${fixed(g.m3, 2)} m³ Beton`)}"` : ''}>${g.kgm3 !== null ? fixed(g.kgm3, 1) : ''}</td>`;
     return `<tr data-list="${i}" class="${cur ? 'list-cur' : ''}" tabindex="0" title="${cur ? 'Offene Liste' : 'Liste öffnen'}">`
-      + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}${mat ? '<span class="list-art" title="Mattenliste">Matten</span>' : ''}</td><td>${esc(l.bauteil || '–')}</td>`
+      + `<td class="list-mark">${cur ? '●' : ''}</td><td><span class="list-nr">${esc(l.listeNr || `Liste ${i + 1}`)}</span>${mat ? '<span class="list-art" title="Mattenliste">Matten</span>' : ''}</td><td>${esc(l.bauteil || '–')}</td>`
       + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td>${gCell}<td class="num">${esc(l.rev || '')}</td><td class="list-status">${statusChip(l, i)}</td></tr>`;
   });
   const nAb = all.filter((l) => l.status === 'abgegeben').length;
   const nPos = all.reduce((n, l) => n + (l.art === 'matten' ? l.matten.length : l.positionen.length), 0);
   const ohne = pg.ohne ? ` – ${pg.ohne} Liste${pg.ohne === 1 ? '' : 'n'} ohne eigenes Volumen mitgezählt` : '';
-  const gFoot = withG ? `<td class="num${gehaltHinweis(pg) ? ' warn' : ''}" title="${esc(`Projekt: ${fixed(pg.kg, 2)} kg Stahl aller Listen / ${fixed(pg.m3, 2)} m³ Beton${ohne}`)}">${fixed(pg.kgm3, 1)}</td>` : '';
+  const pHint = gehaltHinweis(pg);
+  const gFoot = withG ? `<td class="num${pHint ? ' warn' : ''}" title="${esc(`Projekt: ${fixed(pg.kg, 2)} kg Stahl aller Listen / ${fixed(pg.m3, 2)} m³ Beton${ohne}${pHint ? ` – ${pHint}` : ''}`)}">${fixed(pg.kgm3, 1)}</td>` : '';
+  const nFalsch = pg.falsch.length;
+  const falschText = nFalsch ? ` (${nFalsch === 1 ? 'ein\u00a0Betonvolumen' : `${nFalsch}\u00a0Betonvolumen`} ungültig)` : '';
   $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th>${withG ? '<th class="num" title="Bewehrungsgehalt: kg Stahl je m³ Beton">kg/m³</th>' : ''}<th class="num">rev.</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody>`
     + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${nPos}</td><td class="num">${fixed(total, 1)}</td>${gFoot}<td></td><td class="list-status">${nAb ? `${nAb} von ${all.length} abgegeben` : ''}</td></tr></tfoot>` : '');
   renderBetonOut();
   // mit mehreren Listen aufgeklappt, solange man die Karte nicht selbst zugeklappt hat
   if (all.length > 1 && !$('projectCard').dataset.userToggled) $('projectCard').open = true;
-  $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg${withG ? ` · ${kgm3Text(pg.kgm3)}` : ''}` : '1 Liste';
+  $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg${withG ? ` · ${kgm3Text(pg.kgm3)}${falschText}` : ''}` : '1 Liste';
+  $('projectSummary').classList.toggle('has-warn', all.length > 1 && withG && Boolean(falschText));
   $('deleteListButton').disabled = all.length < 2;
   $('newListButton').disabled = all.length >= 50;
   $('newMatListButton').disabled = all.length >= 50;
@@ -1847,14 +1860,18 @@ function initDraftFields() {
     renderSketch();
   });
   $('bendRollFields').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
-  // Stückzahl auch als Rechnung («2×14+3»); beim Verlassen steht das Ergebnis im Feld
+  // Stückzahl auch als Rechnung («2×14+3»); beim Verlassen steht das Ergebnis im Feld. Keine ganze Zahl («2,5»),
+  // Tippfehler, negativ oder über der Höchstzahl: Feld rot mit Meldung, nie still gerundet (stkCheck). Die ungültige
+  // Eingabe kommt als stkText in den Entwurf: nach dem Neuladen steht sie wieder rot da, nicht still der alte Wert.
   $('stkInput').addEventListener('input', () => {
-    const v = evalExpr($('stkInput').value);
-    const bad = Number.isNaN(v) || (v !== null && (v < 0 || v > LIMITS.stk));
-    $('stkInput').classList.toggle('invalid', bad);
-    $('stkInput').title = !bad && v !== null && isExpression($('stkInput').value) ? `= ${Math.round(v)} Stk.` : '';
-    if (bad) return;
-    changeDraft((d) => { d.stk = v === null ? 0 : Math.max(0, Math.round(v)); }, { key: 'stk' });
+    const text = $('stkInput').value;
+    const c = stkCheck(text);
+    $('stkInput').classList.toggle('invalid', Boolean(c.error));
+    $('stkInput').title = c.error || (c.value !== null && isExpression(text) ? `= ${c.value} Stk.` : '');
+    changeDraft((d) => {
+      if (c.error) d.stkText = text;
+      else { delete d.stkText; d.stk = c.value === null ? 0 : c.value; }
+    }, { key: 'stk' });
   });
   $('stkInput').addEventListener('change', () => {
     if (!$('stkInput').classList.contains('invalid') && isExpression($('stkInput').value)) {
@@ -1884,10 +1901,12 @@ function initDraftFields() {
     // Längen der Vorlage mindestens 1 cm (0 zerlegte die Form); das Feld zeigt den zu kleinen Wert als ungültig
     const tooShort = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 < 10;
     const tooLong = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 > LIMITS.laenge;
-    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort || tooLong);
-    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : '';
-    if (raw === null || Number.isNaN(raw)) return;
-    const value = def.kind === 'angle' ? Math.max(-180, Math.min(180, raw)) : Math.min(LIMITS.laenge, Math.max(10, Math.round(raw * 10)));
+    // Winkel über 180° (oder ausserhalb der Grenzen der Vorlage): rot mit Wert und Grund, der Entwurf bleibt (nie still gekappt)
+    const ang = def.kind === 'angle' ? angleCheck(el.value, { label: def.label, min: def.min, max: def.max }) : null;
+    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort || tooLong || Boolean(ang && ang.error));
+    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : (ang ? ang.error : '');
+    if (raw === null || Number.isNaN(raw) || (ang && ang.error)) return;
+    const value = ang ? ang.value : Math.min(LIMITS.laenge, Math.max(10, Math.round(raw * 10)));
     changeDraft((d) => {
       d.form.params = { ...(d.form.params || defaultParams(tpl)), [def.key]: value };
       d.form.schenkel = carryRolls(toSchenkel(tpl, d.form.params), d.form.schenkel);
@@ -1912,19 +1931,24 @@ function initDraftFields() {
   $('paramFields').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
   $('legsTable').addEventListener('input', (event) => {
     const el = event.target;
-    const raw = parseNumber(el.value);
-    const tooLong = el.dataset.legL !== undefined && raw !== null && raw * 10 > LIMITS.laenge;
-    const bad = raw === null || Number.isNaN(raw) || tooLong;
-    el.classList.toggle('invalid', bad);
-    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : '';
-    if (bad) return;
     if (el.dataset.legL !== undefined) {
+      // Länge: leer, Tippfehler, 0, negativ oder zu lang → rot mit Meldung (nie still 0 mm)
       const i = Number(el.dataset.legL);
-      changeDraft((d) => { d.form.schenkel[i].L = Math.max(0, Math.round(raw * 10)); }, { key: `leg:${i}` });
-    } else if (el.dataset.legA !== undefined) {
-      const i = Number(el.dataset.legA);
-      changeDraft((d) => { d.form.schenkel[i].A = Math.max(-180, Math.min(180, raw)); }, { key: `ang:${i}` });
+      const c = legLengthCheck(el.value, i + 1);
+      el.classList.toggle('invalid', Boolean(c.error));
+      el.title = c.error;
+      if (c.error) return;
+      changeDraft((d) => { d.form.schenkel[i].L = c.mm; }, { key: `leg:${i}` });
+      return;
     }
+    if (el.dataset.legA === undefined) return;
+    // Winkel: leer, Tippfehler oder über 180° → rot mit Wert und Grund, der Entwurf bleibt (nie still auf ±180° gekappt)
+    const i = Number(el.dataset.legA);
+    const c = angleCheck(el.value, { label: `Winkel nach Schenkel ${i + 1}` });
+    el.classList.toggle('invalid', Boolean(c.error));
+    el.title = c.error;
+    if (c.error) return;
+    changeDraft((d) => { d.form.schenkel[i].A = c.value; }, { key: `ang:${i}` });
   });
   $('legsTable').addEventListener('focusin', (event) => {
     const row = event.target.closest('tr[data-leg]');
@@ -1992,12 +2016,26 @@ function toggleFavorite(id) {
 }
 
 // ---------- Position hinzufügen / übernehmen ----------
+// Meldung zu einem rot markierten Feld: Feld (aria-label oder Text der Beschriftung ohne Einheit) und Wert
+function badFieldText(el) {
+  let name = el.getAttribute('aria-label');
+  if (!name) {
+    const label = el.closest('label');
+    const copy = label ? label.cloneNode(true) : null;
+    if (copy) copy.querySelectorAll('input, select, button, textarea, small').forEach((x) => x.remove());
+    name = copy ? copy.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+  const value = String(el.value || '').trim();
+  const shown = value.length > 40 ? `${value.slice(0, 40)} …` : value;
+  return value ? `Eingabe prüfen: ${name || 'Feld'} «${shown}» ist ungültig oder ausserhalb des erlaubten Bereichs.` : `Eingabe prüfen: ${name || 'Feld'} ist leer.`;
+}
+
 function addOrUpdate(asNew) {
   const d = state.draft;
   // rot markiertes Feld (unfertige Rechnung, Tippfehler): sonst gälte still der letzte gültige Wert, der nirgends steht
   const bad = [...document.querySelectorAll('#posCard .invalid, .bend-pop .invalid')].find((el) => !el.closest('[hidden]'));
   if (bad) {
-    toast('Eingabe prüfen: Das rot markierte Feld enthält keinen gültigen Wert.', 5000);
+    toast(bad.title && bad.title.includes('«') ? `Eingabe prüfen: ${bad.title}` : badFieldText(bad), 6000);
     bad.focus();
     return false;
   }
@@ -2192,7 +2230,7 @@ function renderSketch(view = null) {
     if (svgEl) svgEl.setAttribute('aria-label', `Ummass ${cmText(env.wMm)} × ${cmText(env.hMm)} cm`);
     return;
   }
-  const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
+  const issues = checkWithFigure(d);
   const bad = new Set(issues.filter((m) => m.leg !== null && m.level !== 'hint').map((m) => m.leg));
   // Zeichenfläche an die Breite der Box anpassen (Handy): Pillen und Griffe behalten so ihre Pixelgrösse
   const size = view ? { width: view.width, height: view.height } : sketchSize();
@@ -2221,7 +2259,7 @@ function renderDraftViews() {
     parts.push(`<span class="sshv-fig${fig.bg === 'S' ? ' bg-s' : ''}" title="${esc(`Figur und Bearbeitungsgrad nach ${SSHV_SOURCE} – zum Nachschlagen; verrechnet wird nach Gewicht und Bearbeitungsgrad (RL 7).${why}`)}">${esc(figureText(fig))}</span>`);
   }
   $('posFigures').innerHTML = parts.join(' · ');
-  const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
+  const issues = checkWithFigure(d);
   $('posIssues').innerHTML = issues.map((m) => `<li class="${m.level}"><button type="button"${m.leg !== null ? ` data-focus-leg="${m.leg}"` : ''}>${esc(m.text)}</button></li>`).join('');
 }
 
@@ -2238,9 +2276,9 @@ function rowParts(p) {
     r = {
       fig,
       f: positionFigures(p),
-      issues: checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint'),
+      issues: checkWithFigure(p).filter((m) => m.level !== 'hint'),
       title: `${formText(p.form.schenkel)} cm${rt ? ` · ${rt}` : ''} · ${figureText(fig)}`,
-      svg: compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 280, height: 100, fontSize: 17, fixedSize: false }),
+      svg: compactSvg(p.form.schenkel, p.ds, p.rolle, LISTE_MINI), // Schrift am Bildschirm mindestens 11 px
     };
     rowCache.set(key, r);
   }
@@ -2255,7 +2293,7 @@ function rowHtml(p, i, n, rs) {
     const cls = [p.id === state.editingId ? 'row-sel' : '', state.picked.has(p.id) ? 'row-picked' : ''].filter(Boolean).join(' ');
     return `<tr data-id="${p.id}"${cls ? ` class="${cls}"` : ''}>`
       + `<td class="pick"><label class="pick-hit"><input type="checkbox" class="row-pick" aria-label="Pos. ${p.pos} auswählen"${state.picked.has(p.id) ? ' checked' : ''}></label></td>`
-      + `<td class="pos">${p.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((m) => m.text).join('\n'))}">!</span>` : ''}</td>`
+      + `<td class="pos">${p.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in Revision ${esc(mark)}">${revMarkSvg(mark, { size: 15, minPx: REV_MARK_PX })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((m) => m.text).join('\n'))}">!</span>` : ''}</td>`
       + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${p.stk}" aria-label="Stückzahl Pos. ${p.pos}"></td>`
       + `<td><select class="cell-ds" aria-label="Ø Pos. ${p.pos}">${dsOptions(p.ds)}</select></td>`
       + `<td class="num">${fixed(f.lengthM, 2)}</td><td class="num">${fixed(f.totalM, 2)}</td><td class="num">${fixed(f.kgTotal, 2)}</td>`
@@ -2271,7 +2309,7 @@ function renderList() {
   const rs = listRevState();
   const rows = l.positionen.map((p, i) => rowHtml(p, i, l.positionen.length, rs));
   $('posTable').innerHTML = `<thead><tr><th class="pick"><input type="checkbox" id="pickAll" aria-label="Alle Positionen auswählen" title="Alle auswählen"></th><th>Pos.</th><th>Stk.</th><th>Ø</th><th class="num">abgew. L<br>m</th><th class="num">Total<br>m</th><th class="num">kg</th><th>Form (cm)</th><th>Bemerkung</th><th></th></tr></thead>`
-    + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielliste laden</button></td></tr>'}</tbody>`;
+    + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielprojekt laden</button></td></tr>'}</tbody>`;
   $('posCount').textContent = l.positionen.length ? `(${l.positionen.length})` : '';
   $('renumberButton').disabled = l.positionen.length < 2;
   $('sortButton').disabled = l.positionen.length < 2;
@@ -2339,15 +2377,16 @@ function initList() {
     const editing = state.editingId === p.id;
     let field = null;
     if (event.target.classList.contains('cell-stk')) {
-      const v = evalExpr(event.target.value);
-      if (!Number.isFinite(v) || v === null || v < 0) {
-        toast(`Stk. «${event.target.value}» ist keine gültige Zahl – Pos. ${p.pos} behält ${p.stk} Stk.`, 5000);
+      // wie das Stk.-Feld: keine ganze Zahl oder über der Höchstzahl melden, nicht still runden oder kappen
+      const c = stkCheck(event.target.value);
+      if (c.error || c.value === null) {
+        toast(`${c.error || `Stk. «${event.target.value}» ist keine gültige Zahl.`} Pos. ${p.pos} behält ${p.stk} Stk.`, 6000);
         event.target.value = p.stk;
         return;
       }
       field = 'stk';
-      p.stk = Math.min(LIMITS.stk, Math.round(v));
-      if (editing) state.draft.stk = p.stk;
+      p.stk = c.value;
+      if (editing) { state.draft.stk = p.stk; delete state.draft.stkText; }
     } else if (event.target.classList.contains('cell-ds')) {
       field = 'ds';
       p.ds = Number(event.target.value);
@@ -2451,15 +2490,17 @@ function initAccessories() {
     if (!z || !key) return;
     if (key === 'art') z.art = event.target.value.slice(0, 60);
     if (key === 'bemerkung') z.bemerkung = event.target.value.slice(0, 200);
-    if (key === 'hoehe') {
-      const v = parseNumber(event.target.value);
-      z.hoehe = Number.isFinite(v) && v > 0 ? Math.min(5000, Math.round(v * 10)) : 0; // wie die Datei: höchstens 500 cm
-      event.target.value = z.hoehe ? cmText(z.hoehe) : '';
-    }
-    if (key === 'stk') {
-      const v = parseNumber(event.target.value);
-      z.stk = Number.isFinite(v) && v > 0 ? Math.min(LIMITS.stk, Math.round(v)) : 0;
-      event.target.value = z.stk || '';
+    if (key === 'hoehe' || key === 'stk') {
+      // «12a», −5, «2,5» Stk. oder über 500 cm: Feld rot mit Meldung, die Zeile behält ihren Wert (nie still 0); leer = 0
+      const c = key === 'stk' ? stkCheck(event.target.value, { label: 'Zubehör Stk.' }) : accessoryHeight(event.target.value);
+      event.target.classList.toggle('invalid', Boolean(c.error));
+      event.target.title = c.error;
+      if (c.error) {
+        toast(`${c.error} Die Zeile behält ${key === 'stk' ? `${z.stk} Stk.` : z.hoehe ? `${cmText(z.hoehe)} cm.` : 'keine Höhe.'}`, 6000);
+        return;
+      }
+      if (key === 'stk') { z.stk = c.value || 0; event.target.value = z.stk || ''; }
+      else { z.hoehe = c.mm; event.target.value = z.hoehe ? cmText(z.hoehe) : ''; }
     }
     committed();
     // die Tabelle nicht neu bauen (Tab und Klick ins nächste Feld gingen sonst ins Leere): Infozelle und Zusammenzug
@@ -2482,7 +2523,7 @@ function renderRevisions() {
   const rs = listRevState();
   const last = rs.perRev.length - 1;
   const row = (r, k) => `<tr data-rev="${k}">`
-    + `<td class="rev-idx">${revMarkSvg(r.index, { size: 17 })}</td>`
+    + `<td class="rev-idx">${revMarkSvg(r.index, { size: 17, minPx: REV_MARK_PX })}</td>`
     + `<td><input type="text" data-rev-field="datum" value="${esc(r.datum)}" maxlength="20" aria-label="Datum rev. ${esc(r.index)}"></td>`
     + `<td><input type="text" data-rev-field="text" value="${esc(r.text)}" maxlength="200" placeholder="Grund der Änderung" aria-label="Änderung rev. ${esc(r.index)}"><div class="rev-sum">${esc(revisionSummary(r))}</div></td>`
     + `<td><input type="text" data-rev-field="gez" value="${esc(r.gez)}" maxlength="20" aria-label="gez. rev. ${esc(r.index)}"></td>`
@@ -2670,7 +2711,7 @@ function ago(at) {
   if (min < 60) return `vor ${min} min`;
   const h = Math.round(min / 60);
   if (h < 24) return `vor ${h} h`;
-  return new Date(at).toLocaleDateString('de-CH');
+  return `am ${new Date(at).toLocaleDateString('de-CH')}`;
 }
 
 // Übersicht «Projekte» neu zeichnen, wenn sie offen ist (Bibliothek oder Team-Ordner geändert)
@@ -2853,9 +2894,10 @@ function applyFormTextInput() {
   if (!text || text === formText(state.draft.form.schenkel)) { el.classList.remove('invalid'); return true; }
   const form = applyFormText(state.draft.form, text);
   el.classList.toggle('invalid', !form);
-  if (!form) { toast('Masse als Text: z. B. 45-15-54-50 (cm); Winkel nach «/», z. B. 45/90-15/-90-50.', 6000); return false; }
+  if (!form) { toast(`Masse als Text «${text.length > 40 ? `${text.slice(0, 40)} …` : text}» nicht lesbar – z. B. 45-15-54-50 (cm), Winkel nach «/»: 45/90-15/-90-50.`, 6000); return false; }
   if (form.schenkel.length > LIMITS.schenkel) { el.classList.add('invalid'); toast(`Eine Form hat höchstens ${LIMITS.schenkel} Schenkel.`); return false; }
-  if (form.schenkel.some((s) => s.L > LIMITS.laenge)) { el.classList.add('invalid'); toast(`Ein Schenkel ist länger als ${LIMITS.laenge / 1000} m.`); return false; }
+  const tooLong = form.schenkel.findIndex((s) => s.L > LIMITS.laenge);
+  if (tooLong >= 0) { el.classList.add('invalid'); toast(`Schenkel ${tooLong + 1}: ${cmText(form.schenkel[tooLong].L)} cm – höchstens ${LIMITS.laenge / 10} cm.`, 6000); return false; }
   changeDraft((d) => { d.form = form; }, { fields: true });
   return true;
 }
@@ -2878,18 +2920,18 @@ function spacingDialog() {
     <div class="dialog-actions"><button value="ok" class="primary">Übernehmen</button><button value="cancel">Abbrechen</button></div></form>`;
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
-  const read = () => {
-    const L = evalExpr(form.elements.laenge.value);
-    const e = evalExpr(form.elements.abstand.value);
-    const n = evalExpr(form.elements.mal.value);
-    return { r: barsFromSpacing(L * 1000, e * 10, { ends: form.elements.rand.checked, times: n || 1 }), e };
-  };
+  // ungültige Felder und mehr als die Höchstzahl: rot mit Meldung am Feld, kein Ergebnis (spacingFromFields)
+  const read = () => spacingFromFields({ laenge: form.elements.laenge.value, abstand: form.elements.abstand.value, mal: form.elements.mal.value, ends: form.elements.rand.checked, ds: state.draft.ds });
   const show = () => {
-    const { r } = read();
+    const { r, errors, error } = read();
+    for (const key of ['laenge', 'abstand', 'mal']) {
+      form.elements[key].classList.toggle('invalid', Boolean(errors[key]));
+      form.elements[key].title = errors[key] || '';
+    }
     const ds = state.draft.ds;
     dlg.querySelector('.spacing-result').innerHTML = r
       ? `= <b>${r.total} Stk.</b> (${r.gaps} Abstände à ${fixed(r.real / 10, 1)} cm${r.total !== r.each ? `, ${r.each} pro Feld` : ''})${ds <= 16 && r.total % 2 ? ' · bis Ø 16 verrechnet die Biegerei gerade Stückzahlen' : ''}`
-      : 'Verteillänge und Abstand eingeben.';
+      : error ? `⚠ ${esc(error)}` : 'Verteillänge und Abstand eingeben.';
     dlg.querySelector('button[value="ok"]').disabled = !r;
   };
   form.addEventListener('input', show);
@@ -2904,6 +2946,7 @@ function spacingDialog() {
       const note = form.elements.notiz.checked ? `e = ${String(Math.round(e * 10) / 10).replace(/\.0$/, '')} cm` : null;
       changeDraft((d) => {
         d.stk = r.total;
+        delete d.stkText;
         if (note) {
           const bem = String(d.bemerkung || '');
           d.bemerkung = /\be\s*=\s*[\d.,]+\s*cm\b/.test(bem) ? bem.replace(/\be\s*=\s*[\d.,]+\s*cm\b/, note) : [bem, note].filter(Boolean).join(', ');
@@ -3922,7 +3965,7 @@ async function openShareHash() {
     const known = await kvGet(pKey(id));
     if (known && known.model && JSON.stringify(sanitizeModel(known.model)) === JSON.stringify(opened)) {
       // derselbe Stand liegt schon im Browser: diesen öffnen
-      if (await openLibraryProject(id)) toast('Geteiltes Projekt geöffnet – derselbe Stand war schon im Browser.', 6000);
+      if (await openLibraryProject(id)) toast(['Geteiltes Projekt geöffnet – derselbe Stand war schon im Browser.', ...(shared.notes || [])].join(' '), shared.notes && shared.notes.length ? 12000 : 6000);
       return;
     }
     // andere Fassung eines Projekts von hier (oder hier mit einer Datei verknüpft): eigene id, sonst ersetzte sie den
@@ -3933,7 +3976,8 @@ async function openShareHash() {
     loadModel(opened, { listIndex: shared.offen });
     const l = liste();
     const name = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ');
-    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${left.saved ? ' Die bisherige Arbeit steht unter «Projekte».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
+    const notes = shared.notes || [];
+    toast([`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${left.saved ? ' Die bisherige Arbeit steht unter «Projekte».' : ''} Mit «Speichern» als eigene Datei ablegen.`, ...notes].join(' '), notes.length ? 12000 : 7000);
   } finally {
     openingShare = false;
   }
@@ -3993,7 +4037,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
   try {
     const text = await file.text();
     const result = parseFile(text, file.name);
-    if (profileOnly && result.kind !== 'profile') { toast(`«${file.name}» ist kein Profil (${EXT_PROFILE}) – Listen über «Öffnen» laden.`, 6000); return; }
+    if (profileOnly && result.kind !== 'profile') { toast(`«${file.name}» ist kein Profil (${EXT_PROFILE}) – Projekte (${EXT_LIST}) über «Öffnen» laden.`, 6000); return; }
     if (result.kind === 'profile') {
       const cur = state.profile;
       const n = (cur.vorlagen || []).length;
@@ -4001,7 +4045,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       if (lost.length) {
         const choice = await askChoice({
           title: 'Profil ersetzen?',
-          text: `«${file.name}» ist ein Profil. Es ersetzt das jetzige mit ${lost.join(', ')} und den Lieblingsformen – das lässt sich nicht rückgängig machen.`,
+          text: `«${file.name}» ist ein Profil. Es ersetzt das jetzige mit ${lost.join(', ')} und den Favoriten – das lässt sich nicht rückgängig machen.`,
           choices: [{ value: 'go', label: 'Profil ersetzen' }, { value: 'cancel', label: 'Abbrechen', primary: true }],
         });
         if (choice !== 'go') return;
@@ -4047,7 +4091,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
           if (linked) { setBasis(json); rememberFile(linked, id); }
           updateChrome();
           scheduleAutosave();
-          toast('Projekt geöffnet (derselbe Stand war schon im Browser).', 4000);
+          toast(['Projekt geöffnet (derselbe Stand war schon im Browser).', ...result.notes].join(' '), result.notes.length ? 12000 : 4000);
         } else {
           toast(`Stand aus dem Browser geöffnet. «${file.name}» ist unverändert und nicht verknüpft.`, 7000);
         }
@@ -4074,7 +4118,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
     const savedAt = (result.meta && Date.parse(result.meta.gespeichert)) || 0;
     loadModel(opened, { saved: json, file: linked, fileId: id, basis: linked ? json : null, geaendert: savedAt || file.lastModified || 0 });
     const by = inTeam && result.meta && result.meta.von ? ` (zuletzt gespeichert von ${result.meta.von}${result.meta.gespeichert ? `, ${timeText(result.meta.gespeichert)}` : ''})` : '';
-    toast([`Projekt geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+    toast([`Projekt geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 12000 : 3200);
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
   }
@@ -4167,9 +4211,13 @@ function initProfile() {
     let binary = '';
     for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
     const entry = { id: newId(), name: file.name.replace(/\.xlsx$/i, ''), data: btoa(binary), arten };
+    const full = state.profile.vorlagen.length >= TEMPLATES_MAX;
     state.profile.vorlagen.push(entry);
     state.profile = sanitizeProfile(state.profile);
-    if (!state.profile.vorlagen.some((v) => v.id === entry.id)) { toast('Vorlage zu gross oder zu viele Vorlagen.'); return; }
+    if (!state.profile.vorlagen.some((v) => v.id === entry.id)) {
+      toast(full ? `Vorlage nicht übernommen: höchstens ${TEMPLATES_MAX} Vorlagen – zuerst eine entfernen.` : `Vorlage nicht übernommen: «${file.name}» ist zu gross (höchstens rund 3 MB) – die Datei verkleinern.`, 7000);
+      return;
+    }
     if (arten.includes('stab')) state.profile.standardVorlage = entry.id;
     if (arten.includes('matten')) state.profile.standardVorlageMatten = entry.id;
     saveProfile();
@@ -4658,11 +4706,16 @@ async function init() {
     // Doppelklick auf einen Längengriff: zu kurzen Schenkel auf den Mindestschenkel (RL 2025 Tabelle 1/2) setzen
     minLeg(i) {
       const need = minLegFor(state.draft, i);
-      const leg = cleanLegs(state.draft.form.schenkel)[i];
-      if (need === null || !leg) { toast('Für diesen Schenkel gilt kein Mindestschenkel (gerader Stab oder d2).'); return; }
-      if (leg.L >= need) { toast(`Schenkel ${i + 1} erfüllt den Mindestschenkel (${cmText(need)} cm) schon.`); return; }
+      const legs = cleanLegs(state.draft.form.schenkel);
+      const leg = legs[i];
+      if (need === null || !leg) { toast('Für diesen Schenkel gilt kein Mindestschenkel (gerader Stab, kein Winkel zum Nachbarschenkel oder Ø fehlt).'); return; }
+      // Nummer wie in der Schenkeltabelle und in den Prüfmeldungen (Schenkel ohne Länge mitgezählt); i ist der Index der Skizze
+      const no = (state.draft.form.schenkel.map((s, k) => (Number(s && s.L) > 0 ? k : -1)).filter((k) => k >= 0)[i] ?? i) + 1;
+      // massgebende Rolle der Biegung(en) neben dem Schenkel, nicht die der Position
+      const src = minLegSource(legMinDetail(legs, i, Number(state.draft.ds) || 0, state.draft.rolle || 'd3'));
+      if (leg.L >= need) { toast(`Schenkel ${no} erfüllt den Mindestschenkel (${cmText(need)} cm) schon.`); return; }
       changeDraft((d) => { d.form = applyLegLength(d.form, i, need); }, { fields: true });
-      toast(`Schenkel ${i + 1} auf den Mindestschenkel ${cmText(need)} cm gesetzt (${rollLabel(state.draft.rolle)}).`);
+      toast(`Schenkel ${no} auf den Mindestschenkel ${cmText(need)} cm gesetzt (${src}).`);
     },
   });
   $('showEnvelope').addEventListener('change', () => setEnvelope($('showEnvelope').checked));
@@ -4748,6 +4801,7 @@ async function init() {
   // ohne Datei-Schnittstelle (Firefox, Safari) laden «Speichern», «Speichern unter …» und «Als Kopie» dasselbe herunter
   if (!canPickFiles()) document.querySelectorAll('[data-save="as"], [data-save="copy"]').forEach((b) => { b.hidden = true; });
   watchSketchSize();
+  watchListFit();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
   window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });
   if (rec && !startFirst) scheduleAutosave(); // geöffnet: für die Übersicht festhalten (nicht, solange nur die Übersicht offen ist)
@@ -5034,6 +5088,126 @@ function watchSketchSize() {
   ro.observe($('sketchBox'));
   ro.observe($('matSketch'));
   window.addEventListener('resize', check); // zusätzlich: Fensterbreite (falls der Beobachter einmal nicht meldet)
+}
+
+// Positions- und Mattenliste einzeilig, solange die Tabelle in die Liste passt, sonst das zweizeilige Raster (.raster,
+// eisenlister.css). Gemessen statt einer festen Grenze: Der Platzbedarf hängt vom Inhalt ab (Pos. mit Revisionsdreieck
+// und Warnpunkt, grosse Totale, Typ der Matte), mit der Schrift (CSS zoom) ändert er sich nicht (Ä2-1). Beobachtet wird
+// der Kopf der Karte – so breit wie die Tabelle, aber seine Höhe hängt nicht vom Raster ab (kein Kreislauf).
+// leere Liste: zur Probe eine übliche erste Zeile (4 Ø12 300 bzw. eine Lagermatte) einzeilig messen – leer und mit der
+// ersten Position gleich entschieden (Ä3-4: die feste Breite 854 px galt nur fürs breite Fenster; bei 860–900 und
+// 1380–1400 px zeigte die leere Liste den Raster-Kopf und sprang mit «4 Ø12 300» auf einzeilig)
+const LIST_FIT_PROBE = {
+  posTable: () => rowHtml({ id: '', pos: 1, stk: 4, ds: 12, rolle: 'd3', form: { vorlage: 'gerade', params: { A: 3000 }, schenkel: [{ L: 3000, A: 0 }] }, bemerkung: '' }, 0, 1, { marks: new Map() }),
+  matTable: () => matUi.probeRow(),
+};
+function watchListFit() {
+  // je Tabelle der einzeilige Bedarf (px) der letzten Messung, mit Seitenbreite (key) und Inhaltsmerkmal (sig): solange
+  // beide gleich bleiben, entscheidet die Zahl ohne neues Messen (Breitbild-Griff ziehen, Stk. ändern, Zeile schieben)
+  const need = new Map();
+  const changed = new Set(); // Inhalt neu gezeichnet, seit zuletzt entschieden wurde
+  const observers = new Map();
+  // Inhaltsmerkmal: je Spalte die längste Zelle in Zeichen. Skizzen, Felder und Knöpfe haben feste Breiten; einzeilig
+  // richtet sich die Tabelle nach der längsten Zahl, dem Typ und der Pos. mit Dreieck und Warnpunkt. Gleiches Merkmal:
+  // einzeilig wäre sie gleich breit wie gemessen – im Raster also nicht für jede Änderung neu messen (Ä3-2: zweimal die
+  // ganze Liste gesetzt, bei 999 Positionen 0.8 s je geänderter Stückzahl)
+  const sig = (table) => {
+    const max = [];
+    for (const tr of table.tBodies[0] ? table.tBodies[0].rows : []) {
+      for (let i = 0; i < tr.cells.length; i++) {
+        const c = tr.cells[i];
+        if (!c.classList.contains('form') && !c.classList.contains('mat-mini')) max[i] = Math.max(max[i] || 0, c.textContent.length);
+      }
+    }
+    return max.join(' ');
+  };
+  // das Feld mit dem Fokus (sonst die oberste sichtbare Zeile) bleibt beim Umschalten am Bildschirm, wo es war (Ä3-3:
+  // Stk. 99999 bei 1440 px kippte die Liste ins Raster, die bearbeitete Zeile rutschte 416 px nach unten)
+  const setRaster = (table, on, flip = () => table.classList.toggle('raster', on)) => {
+    if (table.classList.contains('raster') === on) return;
+    const a = document.activeElement;
+    const anchor = a && a !== document.body && a.isConnected ? a
+      : [...(table.tBodies[0] ? table.tBodies[0].rows : [])].find((tr) => tr.getBoundingClientRect().bottom > 0);
+    const y0 = anchor ? anchor.getBoundingClientRect().top : 0;
+    flip();
+    if (!anchor) return;
+    const dy = anchor.getBoundingClientRect().top - y0;
+    if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
+  };
+  // leere Liste: Probezeile kurz einsetzen (eigene Änderung, der Beobachter vergisst sie wieder); Bedarf in px, 0 = passt
+  const probeNeed = (table, wrap) => {
+    const body = table.tBodies[0];
+    const make = LIST_FIT_PROBE[table.id];
+    if (!body || !make) return 0;
+    const had = table.classList.contains('raster');
+    const tmp = document.createElement('tbody');
+    tmp.innerHTML = make();
+    const row = tmp.firstElementChild;
+    if (!row) return 0;
+    const rest = [...body.rows];
+    rest.forEach((tr) => { tr.style.display = 'none'; });
+    body.append(row);
+    table.classList.remove('raster');
+    const px = wrap.scrollWidth > wrap.clientWidth ? wrap.scrollWidth : 0;
+    row.remove();
+    rest.forEach((tr) => { tr.style.display = ''; });
+    table.classList.toggle('raster', had);
+    const mo = observers.get(table);
+    if (mo) mo.takeRecords();
+    return px;
+  };
+  const check = (table) => {
+    const wrap = table.parentElement;
+    if (!wrap || !wrap.offsetParent) return; // ausgeblendet (andere Listenart): beim Einblenden meldet der Beobachter
+    const fresh = changed.delete(table);
+    // Handy (Seite bis 640 px wie @container app): immer das Raster mit seinen eigenen Spalten, Knöpfe der Matten unten
+    if (parseFloat(getComputedStyle(document.body).width) <= 640) { table.classList.add('raster'); return; }
+    const avail = wrap.clientWidth;
+    const key = document.body.clientWidth; // andere Schrift oder Handy/Tablet: andere Spalten und Knöpfe – neu messen
+    let known = need.get(table);
+    if (known && known.key !== key) known = null;
+    if (!table.querySelector('tbody tr[data-id]')) {
+      // passte die Probe, gilt das nur ab dieser Breite (schmaler gezogen: neu proben)
+      if (!known || !known.leer || (!known.px && avail < known.at)) need.set(table, known = { key, leer: true, at: avail, px: probeNeed(table, wrap) });
+      setRaster(table, known.px > avail);
+      return;
+    }
+    if (known && known.leer) known = null;
+    const raster = table.classList.contains('raster');
+    if (!raster) {
+      // einzeilig: die Breite liest sich ohne Umschalten (dasselbe Layout, das ohnehin gezeichnet wird)
+      const over = wrap.scrollWidth > wrap.clientWidth;
+      if (over) {
+        need.set(table, { key, px: wrap.scrollWidth, sig: sig(table) });
+        setRaster(table, true, () => table.classList.toggle('raster', over));
+      }
+      return;
+    }
+    // im Raster: der gemerkte Bedarf gilt, solange Seitenbreite und Inhaltsmerkmal gleich sind
+    if (known && fresh && sig(table) !== known.sig) known = null;
+    if (known) {
+      if (known.px <= avail) setRaster(table, false);
+      return;
+    }
+    // einzeilig messen (kurz ausgeschaltet – in derselben Aufgabe, dazwischen wird nichts gezeichnet)
+    table.classList.remove('raster');
+    const over = wrap.scrollWidth > wrap.clientWidth;
+    if (over) need.set(table, { key, px: wrap.scrollWidth, sig: sig(table) }); else need.delete(table);
+    table.classList.add('raster');
+    setRaster(table, over);
+  };
+  const tables = [$('posTable'), $('matTable')];
+  tables.forEach((t) => {
+    const mo = new MutationObserver(() => { changed.add(t); check(t); });
+    mo.observe(t, { childList: true, subtree: true });
+    observers.set(t, mo);
+    changed.add(t);
+    check(t);
+  });
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => tables.forEach((t) => check(t)));
+    tables.forEach((t) => ro.observe(t.closest('.card').querySelector('.card-head')));
+  } else window.addEventListener('resize', () => tables.forEach((t) => check(t)));
 }
 
 init();

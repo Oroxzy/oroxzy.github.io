@@ -1,5 +1,5 @@
 // Tests Drucklayout: Seitenumbruch, Deckblatt, Positionsseiten
-import { paginate, renderPrint, planCover, ROWS_PER_PAGE } from './print.js';
+import { paginate, renderPrint, planCover, ROWS_PER_PAGE, posBemClass } from './print.js';
 import { createModel, createPosition } from './model.js';
 
 export function testGroups() {
@@ -48,5 +48,15 @@ export function testGroups() {
   mid.projekt.listen[0].bemerkung = 'x'.repeat(1900);
   const mp = planCover(mid);
   checks.push({ ok: mp.cover.dk.length === 8 && mp.more.length === 1 && mp.more[0].note.length === 1, text: 'Distanzkörbe passen, lange Bemerkung nicht: nur die Bemerkung auf die Folgeseite' });
+  // Ä-1: die Zeile der Biegerolle bricht für sich um; die Schriftstufe zählt Zeilen statt Zeichen (im Browser nachgemessen:
+  // «Biegerolle Ø 120 mm» + 54 Zeichen brauchten in 8.5 pt 6 Zeilen, die Zelle fasst 5)
+  const NB = String.fromCharCode(160);
+  const bem54 = 'Wandanschluss Achse 1 bis 4, nach dem Betonieren aufbi';
+  checks.push({ ok: posBemClass(`Biegerolle Ø${NB}120${NB}mm`, bem54) === ' class="s"' && posBemClass('', bem54) === '' && posBemClass('Biegerolle d1', 'Sonderform') === '', text: 'Bemerkung mit Biegerolle Ø 120 mm und 54 Zeichen: kleinere Schrift (6 Zeilen), ohne Rolle normal' });
+  checks.push({ ok: posBemClass(`Biegerollen d3; Biegung${NB}1 d1; Biegung${NB}3 Ø${NB}200${NB}mm; Biegung${NB}4 d2`, 'x '.repeat(30).trim()) === ' class="xs"', text: 'Rollen je Biegung (4 Zeilen) und 60 Zeichen Bemerkung: kleinste Schrift' });
+  const rm = createModel();
+  rm.projekt.listen[0].positionen.push(createPosition({ pos: 7, stk: 2, ds: 12, rolle: 120, form: { schenkel: [{ L: 400, A: 90, R: 'd1' }, { L: 600, A: 90 }, { L: 300, A: 0 }] }, bemerkung: bem54 }));
+  const rhtml = renderPrint(rm);
+  checks.push({ ok: rhtml.includes(`Biegerollen Ø${NB}120${NB}mm; Biegung${NB}1 d1<br>${bem54}`) && rhtml.includes('<div class="s">Biegerollen'), text: 'Druck: «Ø 120 mm» und «Biegung 1» ohne Umbruch zwischen Zahl und Zeichen, Stufe nach Zeilen' });
   return [{ title: 'Drucklayout', checks }];
 }

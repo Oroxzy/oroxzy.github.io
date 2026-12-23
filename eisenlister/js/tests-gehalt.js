@@ -28,7 +28,7 @@ export function testGroups() {
   const leer = listeGehalt(staebe(''));
   checks.push({ ok: leer.m3 === null && leer.kgm3 === null && !leer.ungueltig && gehaltHtml(leer) === '', text: 'ohne Volumen: kein Wert und keine Zeile im Zusammenzug' });
   const bad = listeGehalt(staebe('zwölf'));
-  checks.push({ ok: bad.ungueltig && bad.kgm3 === null && gehaltHtml(bad).includes('keine gültige Zahl'), text: 'ungültiges Volumen: Meldung im Zusammenzug' });
+  checks.push({ ok: bad.ungueltig && bad.kgm3 === null && gehaltHtml(bad).includes('Betonvolumen ungültig') && gehaltHtml(bad).includes('über 0 bis 100 000'), text: 'ungültiges Volumen: Meldung im Zusammenzug' });
   const m = matten('6');
   const mg = listeGehalt(m);
   checks.push({ ok: mg.kg === summarizeMatten(m).totalKg && mg.kg > 0 && near(mg.kgm3, mg.kg / 6), text: 'Mattenliste: Gewicht wie im Zusammenzug der Matten, durch das Volumen' });
@@ -47,6 +47,12 @@ export function testGroups() {
   checks.push({ ok: near(pg.kg, kgAll, 0.01) && pg.m3 === 1 && near(pg.kgm3, kgAll, 0.01) && pg.mit === 1 && pg.ohne === 2, text: 'Projekt: Stahl aller Listen / eingetragenes Volumen; 2 Listen mit Stahl ohne eigenes Volumen (leere Liste zählt nicht)' });
   const none = projektGehalt({ listen: [staebe(''), matten('x')] });
   checks.push({ ok: none.m3 === null && none.kgm3 === null && none.mit === 0, text: 'Projekt ohne gültiges Volumen: kein Wert' });
+  // Rechnungsprüfung 23.12.2026, RB-4: ungültiges Volumen zählt nicht still wie «ohne Volumen»
+  const badVol = sanitizeListe({ ...staebe('6.2×4.6×0.24m'), listeNr: 'B-2' });
+  const pf = projektGehalt({ listen: [staebe('10'), badVol] });
+  const pfHint = gehaltHinweis(pf);
+  checks.push({ ok: pf.falsch.length === 1 && pf.ohne === 0 && near(pf.kgm3, 2 * 114.98 / 10, 0.01) && pfHint.includes('B-2 «6.2×4.6×0.24m» ist ungültig (Zahl in m³ über 0 bis 100 000') && pfHint.includes('korrigieren'), text: `Projekt mit einer Liste mit ungültigem Volumen: Hinweis beim Projektwert (${pfHint || 'kein Hinweis'})` });
+  checks.push({ ok: !gehaltHinweis(projektGehalt({ listen: [staebe('10'), staebe('')] })).includes('ungültig'), text: 'Liste ohne Volumen (leer): kein Hinweis «ungültig»' });
 
   // Modell und Speichern
   checks.push({ ok: createListe().beton === '' && sanitizeListe({ beton: 42 }).beton === '42' && sanitizeListe({ beton: 'x'.repeat(100) }).beton.length === 60 && sanitizeListe({}).beton === '', text: 'Liste: beton als Text (höchstens 60 Zeichen), fehlt = leer' });

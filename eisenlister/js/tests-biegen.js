@@ -37,7 +37,7 @@ export function testGroups() {
   // Ø und Prüfungen
   checks.push({ ok: biegeDs(u) === 8 && biegeDs(q) === 7 && biegeDs(kz) === 6 && biegeDs(sanitizeMatte({ art: 'lager', katalog: 'frei', typ: 'X', formatL: 5000, formatB: 2000, kgFormat: 30, biegung: { stab: 'laengs', schenkel: U(500, 4000) } })) === null, text: 'Ø der gebogenen Stäbe: Listenmatte 8, HX 257.63 7, K 188 6, freier Typ unbekannt' });
   const short = checkMatte(liste({ L: 1, B: 2300, biegung: { stab: 'laengs', schenkel: [{ L: 50, A: 90 }, { L: 2000, A: 0 }] } }));
-  checks.push({ ok: short.some((x) => x.level === 'warn' && x.text.includes('Schenkel 1: 5 cm (mind. 7)')), text: 'Ø 8 mit d3: Endschenkel 5 cm zu kurz (8 Ø = 6.4 → 7 cm)' });
+  checks.push({ ok: short.some((x) => x.level === 'warn' && x.text.includes('Schenkel 1: 5 cm (mind. 7 cm)') && x.text.includes('(RL 3.2, Tabelle 1)') && x.text.includes('Ø 8 mm mit Biegerolle d3 = 3.2 cm')), text: 'Ø 8 mit d3: Endschenkel 5 cm zu kurz (8 Ø = 6.4 → 7 cm)' });
   const weld = checkMatte(u);
   checks.push({ ok: weld.some((x) => x.level === 'hint' && x.text.includes('Knick 1 (bei 45 cm)') && x.text.includes('Querstab im Biegebereich')), text: 'Listenmatte: Knick bei 45 cm trifft den Querstab bei 47.5 cm – Hinweis auf den Schweisspunkt' });
   const free = checkMatte(liste({ L: 1, B: 2300, biegung: { stab: 'laengs', schenkel: U(400, 2000) } }));

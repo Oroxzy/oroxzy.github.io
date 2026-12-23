@@ -2,8 +2,8 @@
 // nie an einen Server – auch nicht an GitHub Pages –, er bleibt im Browser von Absender und Empfänger.
 //   Format: #e1.<base64url>  (e = Eisenlister, 1 = Version des Link-Formats)
 //   Inhalt: dasselbe JSON wie in der Datei .eisenliste, dazu «offen» (Index der offenen Liste), gepackt mit deflate-raw
-// Nicht im Link: das Profil (Logo, eigene Excel-Vorlagen, Lieblingsformen) – das bleibt bei jedem selbst.
-import { sanitizeModel, looksLikeModel } from './model.js';
+// Nicht im Link: das Profil (Logo, eigene Excel-Vorlagen, Favoriten) – das bleibt bei jedem selbst.
+import { sanitizeModel, looksLikeModel, replacedNote } from './model.js';
 import { deflateRaw, utf8, text } from './zip.js';
 import { tr } from '../shared/i18n.js';
 
@@ -62,7 +62,8 @@ export async function shareLink(model, base, opts = {}) {
   return { url, length: url.length, warn: url.length > LINK_WARN, tooLong: url.length > LINK_MAX };
 }
 
-// Teil nach «#» → { model, offen }; Fehler mit verständlicher Meldung
+// Teil nach «#» → { model, offen, notes }; notes: ersetzte unsinnige Werte (wie beim Öffnen einer Datei); Fehler mit
+// verständlicher Meldung
 export async function decodeShare(hash) {
   const body = String(hash || '').replace(/^#/, '');
   if (!body.startsWith(LINK_PREFIX)) throw new Error(tr`Der Link enthält keine Eisenliste.`);
@@ -79,5 +80,6 @@ export async function decodeShare(hash) {
   if (!looksLikeModel(raw)) throw new Error(tr`Der Link enthält keine Eisenliste.`);
   const model = sanitizeModel(raw);
   const offen = Number.isInteger(raw.offen) && raw.offen > 0 && raw.offen < model.projekt.listen.length ? raw.offen : 0;
-  return { model, offen };
+  const replaced = replacedNote(raw, model, 8, 'im Link');
+  return { model, offen, notes: replaced ? [replaced] : [] };
 }

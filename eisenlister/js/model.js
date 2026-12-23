@@ -271,6 +271,103 @@ export function sanitizeModel(raw) {
   };
 }
 
+// ---------- Ersetzte Werte melden ----------
+// Welche Zahlen hat sanitizeModel in einer Datei (Link, Import) ersetzt? Unsinnige Werte stehen nur in einer von Hand
+// oder von einem anderen Programm veränderten Datei (Stk. «12a» → 1, Matte Stk. −5 → 1, Abstand 0 → 150 mm) – sie
+// werden beim Öffnen gemeldet statt still übernommen. Fehlende Angaben zählen nicht (ältere Fassungen), Rundung auf
+// ganze mm bzw. 0.1° auch nicht. model = das bereinigte Modell (gleiche Reihenfolge der Listen und Positionen).
+// Ergebnis: Texte wie «Pos. 3: Stk. «12a» → 1» (mit «Liste B-2,» davor, wenn das Projekt mehrere Listen hat).
+export function replacedValues(raw, model = sanitizeModel(raw)) {
+  return replacedEntries(raw, model).map((x) => x.text);
+}
+
+// wie replacedValues, je Wert mit der Liste (Index im Projekt) und dem Vorsatz «Liste …, » – zwei Listen können
+// dieselbe Listen-Nr. haben, zusammengefasst wird darum nach dem Index, nicht nach dem Text (Ä2-5)
+function replacedEntries(raw, model) {
+  const out = [];
+  const listen = raw && raw.projekt && Array.isArray(raw.projekt.listen) ? raw.projekt.listen : [];
+  const absent = (v) => v === undefined || v === null || v === '';
+  const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v) ?? String(v)).slice(0, 24).replace(/-/g, '−');
+  const fmt = (v) => String(v).replace(/-/g, '−');
+  // gleich, wenn die Datei eine Zahl hatte, die bis auf die Rundung (tol) dem bereinigten Wert entspricht
+  const same = (v, now, tol) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+    return Number.isFinite(n) && Math.abs(n - now) <= tol;
+  };
+  listen.slice(0, MAX_LISTEN).forEach((rl, li) => {
+    const l = model.projekt.listen[li];
+    if (!rl || typeof rl !== 'object' || !l) return;
+    const head = model.projekt.listen.length > 1 ? `Liste ${l.listeNr || li + 1}, ` : '';
+    const add = (text) => out.push({ liste: li, head, text: head + text });
+    const check = (where, label, v, now, tol, unit = '') => {
+      if (!absent(v) && !same(v, now, tol)) add(`${where}: ${label} «${show(v)}»${unit} → ${fmt(now)}${unit}`);
+    };
+    const positionen = Array.isArray(rl.positionen) ? rl.positionen.slice(0, LIMITS.positionen) : [];
+    positionen.forEach((rp, pi) => {
+      const p = l.positionen[pi];
+      if (!rp || typeof rp !== 'object' || !p) return;
+      const at = `Pos. ${p.pos}`;
+      check(at, 'Pos.-Nr.', rp.pos, p.pos, 0);
+      check(at, 'Stk.', rp.stk, p.stk, 0);
+      check(at, 'Ø', rp.ds, p.ds, 0, ' mm');
+      if (!absent(rp.rolle) && sanitizeRoll(rp.rolle, null) === null) add(`${at}: Biegerolle «${show(rp.rolle)}» → ${p.rolle}`);
+      const legs = rp.form && Array.isArray(rp.form.schenkel) ? rp.form.schenkel.slice(0, LIMITS.schenkel) : [];
+      legs.forEach((rs, si) => {
+        const s = p.form.schenkel[si];
+        if (!rs || typeof rs !== 'object' || !s) return;
+        check(at, `Schenkel ${si + 1} Länge`, rs.L, s.L, 0.5, ' mm');
+        check(at, `Schenkel ${si + 1} Winkel`, rs.A, s.A, 0.05, '°');
+        if (si < legs.length - 1 && !absent(rs.R) && sanitizeRoll(rs.R, null) === null) add(`${at}: Biegerolle nach Schenkel ${si + 1} «${show(rs.R)}» → wie die Position (${p.rolle})`);
+      });
+    });
+    const matten = Array.isArray(rl.matten) ? rl.matten.slice(0, LIMITS.positionen) : [];
+    matten.forEach((rm, mi) => {
+      const m = l.matten[mi];
+      if (!rm || typeof rm !== 'object' || !m) return;
+      const at = `Matte Pos. ${m.pos}`;
+      check(at, 'Pos.-Nr.', rm.pos, m.pos, 0);
+      check(at, 'Stk.', rm.stk, m.stk, 0);
+      // die gebogene Richtung ist die Summe der Schenkel (so gewollt), der Katalog gibt Format und Gewicht vor
+      const bent = m.biegung ? (m.biegung.stab === 'quer' ? 'B' : 'L') : '';
+      if (bent !== 'L') check(at, 'Länge', rm.L, m.L, 0.5, ' mm');
+      if (bent !== 'B') check(at, 'Breite', rm.B, m.B, 0.5, ' mm');
+      if (m.art === 'lager' && m.katalog === 'frei') {
+        check(at, 'Format Länge', rm.formatL, m.formatL, 0.5, ' mm');
+        check(at, 'Format Breite', rm.formatB, m.formatB, 0.5, ' mm');
+        check(at, 'Gewicht der Matte', rm.kgFormat, m.kgFormat, 0.005, ' kg');
+      }
+      if (m.art === 'liste') {
+        for (const [key, name] of [['laengs', 'längs'], ['quer', 'quer']]) {
+          const rb = rm[key] && typeof rm[key] === 'object' ? rm[key] : {};
+          check(at, `Stäbe ${name} Ø`, rb.ds, m[key].ds, 0, ' mm');
+          check(at, `Stäbe ${name} Abstand`, rb.e, m[key].e, 0.5, ' mm');
+        }
+      }
+      if (rm.biegung && typeof rm.biegung === 'object' && !m.biegung) add(`${at}: Biegung unlesbar → flache Matte`);
+    });
+    const zubehoer = Array.isArray(rl.zubehoer) ? rl.zubehoer.slice(0, LIMITS.zubehoer) : [];
+    zubehoer.forEach((rz, zi) => {
+      const z = l.zubehoer[zi];
+      if (!rz || typeof rz !== 'object' || !z) return;
+      check(`Zubehör Zeile ${zi + 1}`, 'Stk.', rz.stk, z.stk, 0);
+      check(`Zubehör Zeile ${zi + 1}`, 'Höhe', rz.hoehe, z.hoehe, 0.5, ' mm');
+    });
+  });
+  return out;
+}
+
+// Meldung beim Öffnen (Datei, Link, Import) – höchstens max Werte, dann «und n weitere»; '' ohne ersetzte Werte.
+// wo: «in der Datei» bzw. «im Link» (Ä-8). Folgen mehrere Werte derselben Liste, steht «Liste …,» nur beim ersten –
+// die Meldung wird so am Handy deutlich kürzer. Dieselbe Liste heisst derselbe Index: zwei Listen mit gleicher Nr.
+// bekommen je ihren Vorsatz (Ä2-5).
+export function replacedNote(raw, model, max = 8, wo = 'in der Datei') {
+  const list = replacedEntries(raw, model || sanitizeModel(raw));
+  if (!list.length) return '';
+  const more = list.length > max ? `; und ${list.length - max} weitere` : '';
+  const shown = list.slice(0, max).map((x, i) => (x.head && i > 0 && list[i - 1].liste === x.liste ? x.text.slice(x.head.length) : x.text));
+  return `Unsinnige Werte ${wo} ersetzt (von Hand oder mit einem anderen Programm verändert?): ${shown.join('; ')}${more}. Bitte diese Positionen prüfen.`;
+}
+
 // Ist das eine Eisenlister-Datei? (nicht {} oder [] oder eine fremde JSON-Datei)
 export function looksLikeModel(raw) {
   return Boolean(raw && typeof raw === 'object' && !Array.isArray(raw) && raw.format === FORMAT && raw.projekt && typeof raw.projekt === 'object');

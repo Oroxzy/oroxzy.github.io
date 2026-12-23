@@ -9,16 +9,25 @@ import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMa
 import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang, biegeProfilSvg } from './matten-svg.js';
 import { outlinePoints, rollDiameter } from './rebar-core.js';
 import { listeGehalt, gehaltHtml } from './gehalt.js';
-import { evalExpr } from './inputs.js';
-import { revMarkSvg } from './revision.js';
-import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
+import { stkCheck, stkFieldText } from './inputs.js';
+import { revMarkSvg, REV_MARK_PX } from './revision.js';
+import { schnittPlan, schnittSvg, bildText, MAX_TEILE, SCHNITT_BILDSCHIRM } from './matten-schnitt.js';
 
 const $ = (id) => document.getElementById(id);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const mText = mMass; // m mit 2 Stellen, mit Millimetern 3
-const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
+// eine ungültige Eingabe im Stk.-Feld (stkText) zählt als Änderung – nur dann angehängt (gleiche Vergleichsstände wie bisher)
+const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null, ...(typeof d.stkText === 'string' ? [d.stkText] : [])]);
+
+// «gebogen 50/500/50 · 135°, 135°» für die Typspalte: bricht zuerst nach «gebogen», die Masse (eigener Block) erst nach
+// «/», wenn sie allein keine Zeile finden; «·» bleibt am Zeilenende (Ä2-7)
+function bentHtml(text) {
+  const m = /^(\S+) (\S+)(.*)$/.exec(text);
+  if (!m) return esc(text);
+  return `${esc(m[1])} <span class="mat-masse">${esc(m[2]).replace(/\//g, '/<wbr>')}</span>${esc(m[3]).replace(/ · /g, '&nbsp;· ')}`;
+}
 
 export function createMattenUi({ liste, changeModel, commit, toast, revState, newId, LIMITS, askChoice, draftChanged = () => {} }) {
   let draft = createMatte();
@@ -34,8 +43,10 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   const setVal = (id, v) => { const el = $(id); if (!focused(el)) { el.value = v; el.classList.remove('invalid'); } };
 
   function fresh(from = draft) {
-    // nächste Matte: Art, Typ, Format und Stäbe bleiben stehen, Pos.-Nr. und Bemerkung nicht
+    // nächste Matte: Art, Typ, Format und Stäbe bleiben stehen, Pos.-Nr., Bemerkung und eine ungültige Stk.-Eingabe
+    // nicht (sonst stünde nach «Abbrechen» bei «Neue Matte» weiter rot «4x» da und «Hinzufügen» ginge nicht, Ä2-3)
     draft = { ...clone(from), id: null, pos: null, bemerkung: '' };
+    delete draft.stkText;
     editingId = null;
     base = key(draft);
   }
@@ -43,7 +54,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   function dirty() {
     if (editingId) {
       const m = liste().matten.find((x) => x.id === editingId);
-      return !m || key(sanitizeMatte(draft)) !== key(m);
+      return !m || typeof draft.stkText === 'string' || key(sanitizeMatte(draft)) !== key(m);
     }
     return key(draft) !== base;
   }
@@ -114,7 +125,12 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     $('matSizeHelp').textContent = lager ? (cut ? 'Zuschnitt aus der Lagermatte' : 'Format der ganzen Matte – für ein Stück «Zuschnitt» wählen') : `Stäbe mittig verteilt, Überstand mindestens ${UE_MIN} mm`;
     renderBend();
     setVal('matPos', draft.pos ? String(draft.pos) : '');
-    setVal('matStk', String(draft.stk));
+    if (!focused($('matStk'))) {
+      const stk = stkFieldText(draft); // ungültige Eingabe bleibt rot mit ihrer Meldung, auch nach dem Umschalten (Ä-6)
+      $('matStk').value = stk.text;
+      $('matStk').classList.toggle('invalid', Boolean(stk.error));
+      $('matStk').title = stk.error;
+    }
     setVal('matBem', draft.bemerkung || '');
     const editing = Boolean(editingId);
     $('matTitle').textContent = editing ? `Matte Pos. ${draft.pos ?? ''} bearbeiten` : 'Neue Matte';
@@ -499,11 +515,17 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       $('matPos').classList.toggle('invalid', !ok);
       if (ok) change((d) => { d.pos = t ? v : null; });
     });
+    // wie bei Stäben: keine ganze Zahl («2,5»), Tippfehler, negativ oder über der Höchstzahl → rot mit Meldung, nie still gerundet.
+    // Die ungültige Eingabe kommt als stkText in den Entwurf: beim Umschalten und nach dem Neuladen steht sie wieder rot da.
     $('matStk').addEventListener('input', () => {
-      const v = evalExpr($('matStk').value);
-      const ok = Number.isFinite(v) && v >= 0 && v <= LIMITS.stk;
-      $('matStk').classList.toggle('invalid', !ok && $('matStk').value.trim() !== '');
-      if (ok) change((d) => { d.stk = Math.round(v); });
+      const text = $('matStk').value;
+      const c = stkCheck(text);
+      $('matStk').classList.toggle('invalid', Boolean(c.error));
+      $('matStk').title = c.error;
+      change((d) => {
+        if (c.error) d.stkText = text;
+        else { delete d.stkText; if (c.value !== null) d.stk = c.value; }
+      });
     });
     $('matBem').addEventListener('input', () => change((d) => { d.bemerkung = $('matBem').value.slice(0, 200); }));
     $('matAdd').addEventListener('click', () => addOrUpdate(false));
@@ -518,12 +540,26 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     ready = true;
   }
 
+  // Meldung zu einem rot markierten Feld: Feld (aria-label oder Text der Beschriftung ohne Einheit) und Wert
+  function badFieldText(el) {
+    let name = el.getAttribute('aria-label');
+    if (!name) {
+      const label = el.closest('label');
+      const copy = label ? label.cloneNode(true) : null;
+      if (copy) copy.querySelectorAll('input, select, button, textarea, small').forEach((x) => x.remove());
+      name = copy ? copy.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
+    const value = String(el.value || '').trim();
+    const shown = value.length > 40 ? `${value.slice(0, 40)} …` : value;
+    return value ? `Eingabe prüfen: ${name || 'Feld'} «${shown}» ist ungültig oder ausserhalb des erlaubten Bereichs.` : `Eingabe prüfen: ${name || 'Feld'} ist leer.`;
+  }
+
   function addOrUpdate(asNew) {
     const bad = badField();
     if (bad) {
       bad.classList.add('invalid');
       bad.focus();
-      toast('Eingabe prüfen: Das rot markierte Feld ist leer oder keine gültige Zahl.', 5000);
+      toast(bad.title && bad.title.includes('«') ? `Eingabe prüfen: ${bad.title}` : badFieldText(bad), 6000);
       return false;
     }
     const errors = checkMatte(draft, { sorte: liste().sorte }).filter((m) => m.level === 'error');
@@ -569,12 +605,14 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const f = matteFigures(m);
       const mark = rs.marks.get(m.id);
       const issues = checkMatte(m, { sorte: l.sorte }).filter((x) => x.level !== 'hint');
+      // schmale Spalte (Raster, Handy): Umbruch nur, wo nötig (OU-3, Ä2-7) – «Ø 10/150» bleibt beisammen, «·» am
+      // Zeilenende; «Listen-matte» nur mit weichem Trennstrich; Typname («HX 424.63») nur, wenn er allein keine Zeile findet
       const typ = m.art === 'liste'
-        ? `<span class="mat-typ">Listenmatte</span><small>Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}</small>`
+        ? `<span class="mat-typ">Listen&shy;matte</span><small>Ø&nbsp;${m.laengs.ds}/${m.laengs.e}&nbsp;· Ø&nbsp;${m.quer.ds}/${m.quer.e}</small>`
         : `<span class="mat-typ">${esc(m.typ || 'Lagermatte')}</span>${f.cut ? '<small>Zuschnitt</small>' : ''}`;
-      const bent = m.biegung ? `<small class="mat-bent">${esc(biegeText(m.biegung, { kurz: true }))}</small>` : '';
+      const bent = m.biegung ? `<small class="mat-bent">${bentHtml(biegeText(m.biegung, { kurz: true }))}</small>` : '';
       return `<tr data-id="${m.id}"${m.id === editingId ? ' class="row-sel"' : ''}>`
-        + `<td class="pos">${m.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((x) => x.text).join('\n'))}">!</span>` : ''}</td>`
+        + `<td class="pos">${m.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in Revision ${esc(mark)}">${revMarkSvg(mark, { size: 15, minPx: REV_MARK_PX })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((x) => x.text).join('\n'))}">!</span>` : ''}</td>`
         + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${m.stk}" aria-label="Stückzahl Pos. ${m.pos}"></td>`
         + `<td class="mat-typ-cell">${typ}${bent}</td>`
         + `<td class="num">${mText(m.L)}</td><td class="num">${mText(m.B)}</td><td class="num">${fixed(f.kgStk, 2)}</td><td class="num">${fixed(f.kgTotal, 2)}</td>`
@@ -599,7 +637,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     const n = l.matten.length;
     const rows = l.matten.map((m, i) => rowHtml(m, i, n, rs, l));
     $('matTable').innerHTML = '<thead><tr><th>Pos.</th><th>Stk.</th><th>Typ</th><th class="num">Länge<br>m</th><th class="num">Breite<br>m</th><th class="num">kg<br>je Stk.</th><th class="num">kg<br>total</th><th>Skizze</th><th>Bemerkung</th><th></th></tr></thead>'
-      + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Matten – links Lagermatte oder Listenmatte wählen, Stückzahl eingeben, «Hinzufügen».</td></tr>'}</tbody>`;
+      + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Matten – Lagermatte oder Listenmatte wählen, Stückzahl eingeben, «Hinzufügen».</td></tr>'}</tbody>`;
     $('matCount').textContent = n ? `(${n})` : '';
     $('matRenumber').disabled = n < 2;
     const removed = rs.perRev.flatMap((r) => r.removed.map((p) => `Pos. ${p} (rev. ${r.index})`));
@@ -644,9 +682,14 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const m = row && liste().matten.find((x) => x.id === row.dataset.id);
       if (!m) return;
       if (event.target.classList.contains('cell-stk')) {
-        const v = evalExpr(event.target.value);
-        if (!Number.isFinite(v) || v === null || v < 0) { event.target.value = m.stk; return; }
-        commit(() => { m.stk = Math.min(LIMITS.stk, Math.round(v)); if (editingId === m.id) draft.stk = m.stk; });
+        const c = stkCheck(event.target.value);
+        if (c.error || c.value === null) {
+          toast(`${c.error || `Stk. «${event.target.value}» ist keine gültige Zahl.`} Pos. ${m.pos} behält ${m.stk} Stk.`, 6000);
+          event.target.value = m.stk;
+          return;
+        }
+        // gültige Zahl aus der Zeile ersetzt auch eine ungültige Eingabe im Formular (wie bei Stäben, Ä2-4)
+        commit(() => { m.stk = c.value; if (editingId === m.id) { draft.stk = m.stk; delete draft.stkText; } });
       } else if (event.target.classList.contains('cell-bem')) {
         commit(() => { m.bemerkung = event.target.value.slice(0, 200); if (editingId === m.id) draft.bemerkung = m.bemerkung; });
       } else return;
@@ -687,7 +730,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   function renderSummary() {
     if (!ready) return;
     const s = summarizeMatten(liste());
-    const rows = s.lager.map((r) => `<tr><td>${esc(r.typ)}</td><td class="num">${r.stk}</td><td class="num muted">${r.zuschnitt ? `${r.ganz} ganz, ${r.zuschnitt} Zuschnitt` : ''}</td><td class="num">${fixed(r.m2, 2)}</td><td class="num">${fixed(r.kg, 2)}</td></tr>`);
+    const rows = s.lager.map((r) => `<tr><td>${esc(r.typ)}</td><td class="num">${r.stk}</td><td class="num muted">${r.zuschnitt ? `${r.ganz} ganz, ${r.zuschnitt} ${r.zuschnitt === 1 ? 'Zuschnitt' : 'Zuschnitte'}` : ''}</td><td class="num">${fixed(r.m2, 2)}</td><td class="num">${fixed(r.kg, 2)}</td></tr>`);
     if (s.liste.stk) rows.push(`<tr><td>Listenmatten</td><td class="num">${s.liste.stk}</td><td></td><td class="num">${fixed(s.liste.m2, 2)}</td><td class="num">${fixed(s.liste.kg, 2)}</td></tr>`);
     $('matSummary').innerHTML = `<table class="sum-table mat-sum"><thead><tr><th>Typ</th><th class="num">Stück</th><th></th><th class="num">Fläche m²</th><th class="num">Gewicht kg</th></tr></thead>`
       + `<tbody>${rows.join('') || '<tr><td colspan="5" class="empty">–</td></tr>'}</tbody>`
@@ -716,7 +759,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
         : `<p class="cut-facts"><b>${g.matten} ${g.matten === 1 ? 'Matte' : 'Matten'}</b> für ${g.stueck} ${g.stueck === 1 ? 'Zuschnitt' : 'Zuschnitte'}${g.ganz ? ` · dazu ${g.ganz} ganze` : ''} · Reste ${fixed(g.verschnittM2, 2)} m² · ${fixed(g.verschnittKg, 1)} kg (${fixed(g.verschnittPct, 0)} %)</p>`;
       const figs = g.bilder.map((b) => {
         const t = bildText(b);
-        return `<figure class="cut-fig">${schnittSvg(g, b, { width: 420, id: `cut${n++}` })}<figcaption><b>${esc(t.welche)}</b>: ${esc(t.teile)}</figcaption></figure>`;
+        return `<figure class="cut-fig">${schnittSvg(g, b, { ...SCHNITT_BILDSCHIRM, id: `cut${n++}` })}<figcaption><b>${esc(t.welche)}</b>: ${esc(t.teile)}</figcaption></figure>`;
       }).join('');
       return `<div class="cut-group"><h3>${esc(g.typ)} <span class="muted">${fixed(g.FL / 10, g.FL % 10 ? 1 : 0)} × ${fixed(g.FB / 10, g.FB % 10 ? 1 : 0)} cm</span></h3>${facts}${figs ? `<div class="cut-figs">${figs}</div>` : ''}</div>`;
     });
@@ -734,6 +777,8 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     dirty,
     confirmDraft,
     reset() { draft = firstDraft(); editingId = null; cutOn = false; base = key(draft); renderEditor(); },
+    // Probezeile für die leere Liste (app.js watchListFit): die erste Matte, wie sie der Editor vorschlägt
+    probeRow() { return rowHtml({ ...firstDraft(), id: '', pos: 1 }, 0, 1, { marks: new Map() }, liste()); },
     // Sicherung im Browser: Entwurf im Editor mit Vergleichsstand – eine halb erfasste Matte übersteht so das Neuladen
     getWork() { return ready ? { draft: clone(draft), editingId, base, cutOn } : null; },
     setWork(w) {
@@ -742,6 +787,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const d = sanitizeMatte(w.draft);
       const pos = w.draft.pos === null || w.draft.pos === undefined ? null : d.pos;
       draft = { ...d, id: editing, pos };
+      if (typeof w.draft.stkText === 'string' && stkCheck(w.draft.stkText).error) draft.stkText = w.draft.stkText.slice(0, 40);
       editingId = editing;
       base = !editing && typeof w.base === 'string' ? w.base : key(draft);
       cutOn = Boolean(w.cutOn) && draft.art === 'lager';
