@@ -15,8 +15,10 @@
 //   2 Bilder            höchstens 3 Blitze je Sekunde, überall (durch die Bauart)
 //   3 Bilder            bis 4,5 Blitze an rund 0,5 % der Brettfläche, im schlimmsten Blickfeld 1,4 %
 //   4 Bilder            bis 5,2 Blitze an rund 3 % der Brettfläche, im schlimmsten Blickfeld 8 %
-// Der Nutzer wählte am 24.12.2026 drei Bilder (flüssiger als eines, weit unter der Schwelle). Wer STEPS oder das Tempo
-// erhöht, misst neu (docs/konzept.md, Tanz-Knopf).
+//   6 Bilder            bis 7,6 Blitze an rund 8 % der Brettfläche, im schlimmsten Blickfeld 16 bis 19 %
+// Der Nutzer wählte am 24.12.2026 zuerst drei Bilder (weit unter der Schwelle), am selben Abend sechs („mach mal doppelt
+// so viel fps“). Sechs bleiben unter der Schwelle von 25 %, aber mit wenig Abstand: Mehr Bilder oder ein schnelleres
+// Stück gehen nicht ohne neue Messung (docs/konzept.md, Tanz-Knopf).
 import { ANIM, homeFacing } from './units.js';
 
 // Das Stück (web/sounds, gerechnet von tools/tanz-musik.mjs): bpm Schläge je Minute; beats Schläge bis zum Schlussschlag;
@@ -24,8 +26,8 @@ import { ANIM, homeFacing } from './units.js';
 // Trommel; tail: so viele Schläge klingt es aus. Schlag n liegt genau bei n · 60 / bpm Sekunden.
 export const TRACK = { file: 'tanz.mp3', gain: 0.5, bpm: 180, beats: 32, drop: 8, rests: [], tail: 4 };
 export const MAX_BPM = 180;        // schneller darf kein Stück sein: Dafür ist das Flimmern gemessen (drei Schläge je Sekunde)
-export const STEPS = 3;            // Bilder je Schlag: eines genau auf dem Schlag, die anderen auf dem Weg zum nächsten
-export const MAX_RATE = 9;         // mehr Bilder je Sekunde gibt es nie (MAX_BPM / 60 · STEPS)
+export const STEPS = 6;            // Bilder je Schlag: eines genau auf dem Schlag, die anderen auf dem Weg zum nächsten
+export const MAX_RATE = 18;        // mehr Bilder je Sekunde gibt es nie (MAX_BPM / 60 · STEPS)
 export const SPINNERS = 5;         // so viele Figuren drehen sich höchstens zur selben Zeit
 const REACH = 0.16;                // so weit (in Feldern) tanzt eine Figur höchstens von ihrem Feld weg
 const [RUN, UP, SWING, SWAY] = ANIM.jubel;      // Anlauf, hoch, Schwung hin, Schwung her
@@ -38,10 +40,10 @@ export const danceSeconds = (track = TRACK) => ((track.beats + track.tail) * 60)
 // gut eine halbe Bildlänge (MIN_PART; bei einem Bild je Schlag MIN_GAP Schläge) – auch wenn die Uhr der Musik springt (der Browser schätzt laufend neu, wie spät man den Ton hört)
 // oder der Rechner ruckelt. So bleibt es bei höchstens steps Wechseln je Schlag; ist der Tanz einmal hintennach, holt er
 // wieder auf. Vor dem ersten Schlag stehen die Figuren still, da gibt es nichts aufzuhalten.
-// MIN_GAP gilt für ein Bild je Schlag (333 ms), MIN_PART für Zwischenbilder: Ein Zwischenbild steht nur 111 ms, der
-// Bildschirm zeichnet aber nur alle 16 bis 33 ms. Zwei Wechsel liegen darum von selbst mal 93, mal 124 ms auseinander.
-// Mit 0,9 wäre jeder kurze Abstand verboten, der Tanz käme Bild um Bild ins Hintertreffen und liesse Bilder aus
-// (gemessen bei 32 Bildern je Sekunde: bis 110 ms zu spät).
+// MIN_GAP gilt für ein Bild je Schlag (333 ms), MIN_PART für Zwischenbilder: Ein Zwischenbild steht nur 56 ms (bei sechs
+// Bildern je Schlag), der Bildschirm zeichnet aber nur alle 16 bis 33 ms. Zwei Wechsel liegen darum von selbst mal 31,
+// mal 62 ms auseinander. Mit 0,9 wäre jeder kurze Abstand verboten, der Tanz käme Bild um Bild ins Hintertreffen und
+// liesse Bilder aus (gemessen mit drei Bildern je Schlag bei 32 Bildern je Sekunde: bis 110 ms zu spät).
 export const MIN_GAP = 0.9, MIN_PART = 0.55;
 export function beatKeeper(track = TRACK, steps = STEPS) {
   const gap = ((steps > 1 ? MIN_PART : MIN_GAP) * 60000) / (track.bpm * steps);
