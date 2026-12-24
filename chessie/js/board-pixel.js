@@ -18,6 +18,7 @@ const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekund
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
 const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
 const FOOT_Y = 80;                      // Standpunkt im Feld: Mitte, 80 von 100 nach unten
+const SPIN_Y = 40;                      // um diese Höhe im Feld dreht sich eine Figur beim Überschlag (etwa ihre Mitte)
 // Stern der Lernaufgaben: Bild aus tools/make-pixel-star.mjs, 40 × 40 Punkte zu 2 Einheiten wie die Figuren, Mitte (50, 50)
 // star-shine: nur das Innere, ganz hell – liegt über dem Stern und leuchtet im Takt auf
 const STAR_IMAGE = 'pixel/star.png', STAR_FLASH = 'pixel/star-white.png', STAR_SHINE = 'pixel/star-shine.png';
@@ -63,11 +64,14 @@ export class PixelBoard extends Board {
     const body = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, lift);
     const turn = el('g', {}, body);
     const sheet = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art' }, turn);
-    let pool = null;
+    let pool = null, high = 0, quarter = 0;
+    // Höhe und Überschlag zusammen: gedreht wird in Vierteln um die Mitte der Figur, so bleibt jeder Bildpunkt im Raster
+    const raise = () => lift.setAttribute('transform', `translate(0 ${-high})${quarter ? ` rotate(${quarter * 90} 50 ${SPIN_Y})` : ''}`);
     const unit = {
       piece, frame: -1, face: 0, seed: squareSeed(square), busy: false, wet: -1,
       place(px, py) { at.setAttribute('transform', `translate(${snap(px)} ${snap(py)})`); },
-      lift(height) { lift.setAttribute('transform', `translate(0 ${-snap(height)})`); },
+      lift(height) { high = snap(height); raise(); },
+      spin(quarters) { quarter = quarters % 4; raise(); },      // Vierteldrehungen im Uhrzeigersinn (Tanz)
       // Pfütze unter einer weinenden Figur (Stufe aus puddleAt, −1 = keine): liegt zwischen Schatten und Figur
       puddle(stage) {
         if (stage === unit.wet) return;
@@ -320,6 +324,46 @@ export class PixelBoard extends Board {
     unit.show(FLINCH);
     play(image, [{ transform: 'translate(-4px, 0px)' }, { transform: 'translate(4px, 0px)' }, { transform: 'translate(-2px, 0px)' }, { transform: 'translate(0px, 0px)' }], { duration: 260, easing: 'steps(4, end)' });
     setTimeout(() => { unit.busy = false; if (image.isConnected) unit.show(idleFrame(this.tick, unit.seed, false, unit.piece.type)); }, 320);
+  }
+
+  // ---------- Tanz ----------
+  // tanzende Einheit (pose aus danceAt, n = Nummer des Schlags): Ort, Höhe, Bild, Blick und Überschlag; schwere Figuren
+  // setzen mit etwas Staub auf. Auch der Staub hält sich an den Takt: Er steht einen Schlag lang still neben dem Fuss und
+  // ist beim nächsten Schlag weg. Flöge er wie sonst davon, wechselte dort die Helligkeit öfter als dreimal je Sekunde.
+  // Zurück in die Ruhe stellt stopDancing alle Figuren neu aufs Brett.
+  dancePose(unit, pose, n) {
+    if (unit.puff && unit.thud !== n) this.clearPuff(unit);
+    const figure = unit.image.unit, key = `${snap(pose.x * 100)}/${snap(pose.y * 100)}/${snap(pose.lift * 100)}/${pose.frame}/${pose.face}/${pose.turn}`;
+    if (key !== unit.key) {
+      const [x, y] = this.xy(unit.square);
+      if (!unit.key) { figure.busy = true; figure.flat(false); }          // auch ein matter König steht zum Tanzen auf
+      unit.key = key;
+      figure.place(x + pose.x * 100, y + pose.y * 100);
+      figure.lift(pose.lift * 100);
+      figure.spin(pose.turn);
+      figure.show(pose.frame ?? ANIM.idle[0], pose.face);
+    }
+    if (pose.thud && unit.thud !== n) { unit.thud = n; unit.puff = this.puff(unit.square, pose.x * 100); }
+  }
+
+  // Staub im Tanz: vier Teilchen links und rechts vom Fuss, etwas verweht, ohne Bewegung (shift: so weit steht die
+  // Figur neben ihrem Feld)
+  puff(square, shift) {
+    const [x, y] = this.xy(square);
+    return [0, 1, 2, 3].map((i) => {
+      const side = i % 2 ? -1 : 1;
+      return el('rect', { x: snap(x + shift + 46 + side * (30 + i * 4)), y: snap(y + 80 - (i % 3) * 4), width: 8, height: 8, class: 'dust', opacity: 0.6 }, this.layers.fx);
+    });
+  }
+
+  clearPuff(unit) {
+    for (const dot of unit.puff || []) dot.remove();
+    unit.puff = null;
+  }
+
+  stopDancing() {
+    for (const unit of this.rave?.units ?? []) this.clearPuff(unit);
+    super.stopDancing();
   }
 
   // ---------- Jubel ----------

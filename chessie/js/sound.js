@@ -139,6 +139,54 @@ export function moveCues(move, after = () => {}) {
   };
 }
 
+// ---------- Musik zum Tanz ----------
+// Ein längeres Stück (dance.js), erst beim Drücken geladen. Zurück kommt { time(), stop() } oder null (Ton aus, kein Ton
+// möglich, Datei fehlt): Dann tanzen die Figuren stumm. time(): Sekunden seit dem ersten Schlag, so wie man ihn hört
+// (vorher negativ), und null, sobald nichts mehr läuft. Der Ton-Schalter beendet das Stück sofort.
+let tune = null;              // was gerade läuft: { source, volume }
+const fetching = new Map();   // Datei → Versprechen, solange sie lädt
+const WAKE_MS = 400;          // länger wartet der Tanz nicht darauf, dass der Browser den Ton freigibt
+
+function stopMusic() {
+  if (!tune) return;
+  const { source, volume } = tune;
+  tune = null;
+  // kurz ausblenden, damit nichts knackt
+  try { volume.gain.setTargetAtTime(0, context.currentTime, 0.012); source.stop(context.currentTime + 0.07); } catch { /* schon zu Ende */ }
+}
+
+// schon beim Niederdrücken des Knopfs laden: Bis zum Loslassen ist das Stück meist da
+export function readyMusic(file) {
+  if (!on || clips.has(file)) return Promise.resolve();
+  if (!fetching.has(file)) fetching.set(file, loadClip(file).finally(() => fetching.delete(file)));
+  return fetching.get(file);
+}
+
+export async function music(file, gain) {
+  stopMusic();
+  if (!on || typeof AudioContext === 'undefined') return null;
+  try {
+    wake();
+    await readyMusic(file);
+    if (context.state !== 'running') await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, WAKE_MS))]);
+    const clip = clips.get(file);
+    if (!on || context.state !== 'running' || !clip?.length) return null;
+    stopMusic();
+    const source = context.createBufferSource(), volume = context.createGain(), mine = { source, volume };
+    source.buffer = clip.buffer;
+    volume.gain.value = clip.gain * gain;
+    source.connect(volume).connect(context.destination);
+    // Was man hört, hinkt der Uhr des Tons etwas nach (Lautsprecher, Kopfhörer am Funk). Wie viel, weiss der Browser erst,
+    // wenn Ton fliesst – beim allerersten Klick auf der Seite also noch nicht. Darum bei jedem Blick auf die Uhr neu
+    // fragen; springt sie dabei, hält der Tanz den Takt selbst (dance.js beatKeeper)
+    const at = context.currentTime + 0.08, late = () => Math.min(0.25, context.outputLatency || context.baseLatency || 0);
+    source.start(at, clip.start, clip.length);
+    source.onended = () => { if (tune === mine) tune = null; };
+    tune = mine;
+    return { time: () => (tune === mine && context.state === 'running' ? context.currentTime - at - late() : null), stop: () => { if (tune === mine) stopMusic(); } };
+  } catch (error) { console.warn('Musik:', error.message); return null; }
+}
+
 export function sfx(name) {
   try {
     const sound = SOUNDS[name];
@@ -167,7 +215,7 @@ export function initSound(button) {
     on = !on;
     try { localStorage.setItem(STORE, on ? '1' : '0'); } catch { /* gilt dann nur bis zum Neuladen */ }
     show();
-    if (on) { load(); sfx('click'); } else if (context) context.suspend().catch(() => {});
+    if (on) { load(); sfx('click'); } else { stopMusic(); if (context) context.suspend().catch(() => {}); }
   });
   show();
   // Browser erlauben Ton erst nach dem ersten Klick oder Tastendruck, beim Tippen mit dem Finger erst beim Loslassen

@@ -15,6 +15,7 @@ import { endgameTests } from './tests-endgame.js';
 import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
+import { danceTests } from './tests-dance.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
@@ -409,6 +410,7 @@ export async function runTests() {
   check('Ruhe: der Turm steht still', [...Array(12).keys()].map((tick) => idleFrame(tick, 0, true, 'r')).join(''), '000000000000');
   lessonTests(check);
   await glowTests(check);
+  danceTests(check);
   check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);
   // Stimme: zwei Sätze, der zweite doppelt so laut → am Schluss gleich laut
   const hum = (seconds, height) => Array.from({ length: seconds * 8000 }, (_, i) => height * Math.sin(i / 3));
@@ -425,6 +427,7 @@ export async function runTests() {
   // Schnee im Wintermodus (snow.js): nur dann, nur mit Bewegung, nur im sichtbaren Tab
   const winter = { season: 'xmas', motion: 'on', hidden: false };
   check('Schnee: nur im Wintermodus, mit Bewegung und im sichtbaren Tab', [winter, { ...winter, season: undefined }, { ...winter, motion: 'off' }, { ...winter, hidden: true }, { ...winter, motion: undefined }].map(snowing), [true, false, false, false, true]);
+  check('Schnee: solange die Figuren tanzen, stehen die Flocken still', [{ ...winter, dancing: true }, { ...winter, dancing: false }].map(snowing), [false, true]);
   check('Schnee: 10 bis 20 Flocken; Farbe nach dem Feld darunter (a8 und h1 hell, a1 dunkel)', [COUNT >= 10 && COUNT <= 20, onLight(0, 0), onLight(399, 399), onLight(0, 399), onLight(50, 0)], [true, true, true, false, false]);
   let dice = 1; const roll = () => (dice = (dice * 16807) % 2147483647) / 2147483647; // fester Zufall
   const flakes = Array.from({ length: 40 }, () => makeFlake(roll)), tops = flakes.map((f) => f.y);

@@ -4,7 +4,8 @@
 // flache Brett „Klassisch“ mit den SVG-Figuren gibt es seit dem 21.12.2026 nicht mehr).
 // Züge laufen sichtbar vom Start- zum Zielfeld (setPosition mit motion); was sich bewegt, rechnet planMotion aus.
 // Nach einem Sieg jubeln die Figuren (celebrate); wer wann wie hüpft, steht rein in units.js (cheerPlan, cheerAt).
-// Die Verlierer weinen dazu (weepPlan, weepAt).
+// Die Verlierer weinen dazu (weepPlan, weepAt). Auf Knopfdruck tanzen alle im Takt (dance; die Schritte stehen in dance.js).
+import { danceAt, beatKeeper } from './dance.js';
 import { ANIM, CHEER, CHEER_FREE, CHEER_LIMIT, CHEER_REST, WEEP_REST, cheerPlan, cheerAt, weepPlan, weepAt, puddleAt } from './units.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -218,6 +219,7 @@ export class Board {
     this.drag = null;
     this.running = null;       // laufende Zugbewegung: { animations, land }
     this.party = null;         // laufender Jubel samt Weinen der Verlierer: { cast, started, … }
+    this.rave = null;          // laufender Tanz auf Knopfdruck: { units, frameId, timer, onEnd }
     svg.setAttribute('viewBox', '0 0 800 800');
     this.layers = {};
     for (const name of ['squares', 'marks', 'flash', 'coords', 'dots', 'pieces', 'arrows', 'fx', 'drag']) this.layers[name] = el('g', { class: `layer-${name}` }, svg);
@@ -643,8 +645,10 @@ export class Board {
     return true;
   }
 
-  // Jubel und Weinen sofort beenden: jede Figur steht wieder ruhig auf ihrem Feld, Tränen und Pfützen sind weg
+  // Jubel und Weinen sofort beenden: jede Figur steht wieder ruhig auf ihrem Feld, Tränen und Pfützen sind weg.
+  // Ein Tanz hört mit auf.
   stopCelebrating() {
+    this.stopDancing();
     const party = this.party;
     if (!party) return;
     this.party = null;
@@ -655,6 +659,51 @@ export class Board {
     for (const bit of party.bits) bit.remove();
     if (party.onFree) setTimeout(party.onFree, 0);
   }
+
+  // ---------- Tanz auf Knopfdruck ----------
+  // Alle Figuren tanzen im Takt (dance.js) und stehen danach wieder genau auf ihrem Feld; Stellung, Auswahl und Pfeile
+  // bleiben, wie sie sind. cast: Ergebnis von dancePlan; track: das Stück; clock(): Sekunden seit dem ersten Schlag (die
+  // Musik gibt den Takt an); still(): false = sofort aufhören; onEnd(): danach, auch nach einem Abbruch. Abgebrochen wird
+  // wie der Jubel (stopCelebrating): neue Stellung, Drehen, Klick aufs Brett, Bewegung aus, verdeckter Tab.
+  // Zurück: true, wenn getanzt wird.
+  dance(cast, track, clock, { still = () => true, onEnd = null } = {}) {
+    this.stopCelebrating();
+    this.settle();
+    if (calm() || this.drag || typeof requestAnimationFrame !== 'function' || document.hidden || !this.svg.getClientRects().length) return false;
+    const units = cast.map((item) => ({ ...item, image: this.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${item.square}"]`), key: '', thud: -1 })).filter((unit) => unit.image);
+    if (!units.length) return false;
+    const rave = { units, frameId: 0, timer: 0, count: 0, onEnd }, keep = beatKeeper(track);
+    this.rave = rave;
+    this.svg.classList.add('dancing');
+    // ein einziger Takt für alle; gezeichnet wird nur, was sich geändert hat, also höchstens einmal je Schlag (dance.js)
+    const step = () => {
+      if (this.rave !== rave) return;
+      rave.frameId = requestAnimationFrame(step);
+      const beat = (clock() * track.bpm) / 60;
+      if (calm() || !still() || beat >= track.beats + track.tail || (rave.count++ % 15 === 0 && !this.svg.getClientRects().length) || units.some((unit) => !unit.image.isConnected)) { this.stopDancing(); return; }
+      const n = keep(beat, performance.now());      // nie zurück und nie schneller als der Takt
+      for (const unit of units) this.dancePose(unit, danceAt(unit.type, n, track, unit), n);
+    };
+    rave.frameId = requestAnimationFrame(step);
+    // hält der Browser die Bilder an, ist trotzdem nach der Länge des Stücks Schluss
+    rave.timer = setTimeout(() => { if (this.rave === rave) this.stopDancing(); }, ((track.beats + track.tail) * 60000) / track.bpm + 1500);
+    return true;
+  }
+
+  // Tanz sofort beenden: Die Figuren werden neu aufs Brett gestellt, jede genau auf ihr Feld
+  stopDancing() {
+    const rave = this.rave;
+    if (!rave) return;
+    this.rave = null;
+    cancelAnimationFrame(rave.frameId);
+    clearTimeout(rave.timer);
+    this.svg.classList.remove('dancing');
+    this.drawPieces();
+    if (rave.onEnd) rave.onEnd();
+  }
+
+  // eine tanzende Figur zeichnen (pose aus danceAt): Die Bilder dazu hat nur das Pixel-Brett
+  dancePose() {}
 
   // eine jubelnde Figur zeichnen (pose aus cheerAt; null = wieder in Ruhe). Klassisch: hüpfen, in die Knie gehen und
   // sich beim Schwung leicht neigen – der Turm bleibt dabei gerade

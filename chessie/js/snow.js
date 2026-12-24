@@ -2,7 +2,9 @@
 // die 8 × 8 Felder, über Figuren und Pfeilen, aber unter dem Umwandlungsfenster und den Einblendungen (chessie.css
 // .snow). Geladen wird die Datei nur im Wintermodus (app.js); ohne ihn gibt es weder Canvas noch Last. Ist die Bewegung
 // aus (Schalter „Bewegung“ der App, wie bei den Figuren; die Systemeinstellung „Animationen aus“ zählt hier wie sonst
-// in Chessie nicht) oder der Tab versteckt, steht alles still.
+// in Chessie nicht) oder der Tab versteckt, steht alles still. Auch solange die Figuren auf Knopfdruck tanzen (board.js
+// dance), bleiben die Flocken stehen, wo sie sind: Zöge eine über eine tanzende Figur, wechselte dort die Helligkeit öfter
+// als dreimal je Sekunde.
 
 // Farben aus dem Schnee auf dem Brett (tools/make-pixel-art.mjs): weiss mit Blautönen, die Schattenseite eisblau
 const ICE = '#7fb2ef', PALE = '#b5daff', FROST = '#e2f2ff', WHITE = '#ffffff';
@@ -19,9 +21,9 @@ export const KINDS = [
 ];
 const EDGE = 3; // so weit über und unter dem Brett entstehen und verschwinden die Flocken
 
-// Soll es schneien? Nur im Wintermodus, mit Bewegung und im sichtbaren Tab
-export function snowing({ season, motion, hidden }) {
-  return season === 'xmas' && motion !== 'off' && !hidden;
+// Soll es schneien? Nur im Wintermodus, mit Bewegung und im sichtbaren Tab, und nicht, solange die Figuren tanzen
+export function snowing({ season, motion, hidden, dancing = false }) {
+  return season === 'xmas' && motion !== 'off' && !hidden && !dancing;
 }
 
 // Liegt der Bildpunkt über einem hellen Feld? Oben links ist es immer hell, auch bei gedrehtem Brett
@@ -93,9 +95,9 @@ export function startSnow() {
     draw();
   }
   function update() {
-    // erlaubt: Wintermodus und Bewegung an; im versteckten Tab bleibt das Bild bloss stehen
+    // erlaubt: Wintermodus und Bewegung an; im versteckten Tab und während des Tanzes bleibt das Bild bloss stehen
     const state = { season: root.dataset.season, motion: root.dataset.motion };
-    const on = snowing({ ...state, hidden: document.hidden });
+    const on = snowing({ ...state, hidden: document.hidden, dancing: board.classList.contains('dancing') });
     canvas.hidden = !snowing({ ...state, hidden: false });
     if (on && !frame) { last = performance.now(); frame = requestAnimationFrame(tick); }
     else if (!on && frame) { cancelAnimationFrame(frame); frame = 0; }
@@ -110,6 +112,7 @@ export function startSnow() {
     draw();
   }).observe(canvas);
   new MutationObserver(update).observe(root, { attributes: true, attributeFilter: ['data-motion', 'data-season'] });
+  new MutationObserver(update).observe(board, { attributes: true, attributeFilter: ['class'] });      // Tanz beginnt oder endet
   document.addEventListener('visibilitychange', update);
   update();
 }

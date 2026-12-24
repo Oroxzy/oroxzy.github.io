@@ -12,7 +12,8 @@ import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, impr
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
-import { sfx, moveCues, initSound, glowSound } from './sound.js';
+import { sfx, moveCues, initSound, glowSound, music, readyMusic } from './sound.js';
+import { TRACK, dancePlan } from './dance.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
 import { SAYINGS } from './lesson-rules.js';
@@ -1571,6 +1572,46 @@ function arrange() {
   if (held) $('typeInput').focus({ preventScroll: true });
 }
 
+// ---------- Tanz auf Knopfdruck ----------
+// Die Figuren tanzen rund zehn Sekunden im Takt (dance.js, board.dance): mit Ton zu Musik (sound.js music), ohne Ton stumm.
+// Stellung, Zugrecht und gespeicherte Partie bleiben unberührt. Getanzt wird nicht, solange etwas anderes dran ist: Die
+// Erklärtafel wartet auf eine Antwort, Chessie zieht, ein Fenster ist offen. Nochmals drücken, ein Klick aufs Brett oder
+// ein Zug beendet den Tanz sofort (stopCelebrating im Brett). Stimme und Musik laufen nie zusammen: Der Tanz bringt die
+// Stimme zum Schweigen, und sobald sie wieder spricht, hört er auf. Ohne Bewegung gibt es den Knopf nicht (chessie.css).
+let dancing = null;           // lädt oder läuft gerade: { tune }
+const danceBusy = () => (!board.pieces.size ? 'Hier steht noch keine Figur, die tanzen könnte.'
+  : board.party?.onFree ? 'Die Figuren feiern gerade schon.'                 // gleich kommt das Fenster mit dem Ergebnis
+  : coachShow.active || whyShow.active || waiting ? 'Zuerst geht es bei der Erklärung weiter.'
+  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open ? 'Schliess zuerst das Fenster auf dem Brett.'
+  : !learning() && !friend() && (computerTurn() || (state.mode === 'play' && board.running)) ? 'Chessie ist am Zug. Danach wird getanzt.' : '');
+function endDance(run) {
+  if (dancing !== run) return;
+  dancing = null;
+  run.tune?.stop();
+  $('danceButton').setAttribute('aria-pressed', 'false');
+}
+async function toggleDance() {
+  soundAt = performance.now();                                             // kein Klick über der Musik
+  if (dancing) { const run = dancing; board.stopDancing(); endDance(run); return; }
+  const busy = danceBusy();
+  if (busy || !state.motion) { sfx('illegal'); if (busy) toast(busy); return; }
+  const run = dancing = { tune: null };
+  $('danceButton').setAttribute('aria-pressed', 'true');
+  hush();
+  hideEvent($('noticeEvent'));
+  const tune = run.tune = await music(TRACK.file, TRACK.gain);
+  if (dancing !== run) { tune?.stop(); return; }                           // inzwischen wieder gedrückt
+  if (danceBusy()) { endDance(run); return; }
+  // Uhr des Tanzes: was man gerade hört. Ohne Ton, oder wenn er mittendrin ausgeht, läuft sie nach der Uhr der Seite weiter
+  const begun = performance.now() + 150;
+  let ahead = 0;
+  const clock = () => { const now = (performance.now() - begun) / 1000, heard = tune?.time(); if (heard == null) return now + ahead; ahead = heard - now; return heard; };
+  const cast = dancePlan([...board.pieces].map(([square, piece]) => ({ square, ...piece })), { seed: Math.floor(Math.random() * 2 ** 31), flipped: board.flipped });
+  showBoard();                                                             // am Handy kam der Knopf aus dem Menü ganz oben
+  // Schluss auch, sobald die Stimme spricht, ein Fenster aufgeht oder die Erklärtafel kommt
+  if (!board.dance(cast, TRACK, clock, { still: () => !speaking() && !danceBusy(), onEnd: () => endDance(run) })) endDance(run);
+}
+
 // Bewegung an/aus (board.js calm, chessie.css [data-motion])
 function setMotion(on) {
   state.motion = on;
@@ -1658,6 +1699,8 @@ function setUp() {
     if (!online.resign()) toast('Keine Verbindung. Versuch es gleich nochmals.');
   };
   $('flipButton').onclick = () => { sound('flip'); state.flipped = !state.flipped; save(); draw(); };
+  $('danceButton').onclick = toggleDance;
+  $('danceButton').addEventListener('pointerdown', () => { if (!dancing && state.motion) readyMusic(TRACK.file).catch(() => {}); });
   $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, 'Link kopiert.');
   $('copyFen').onclick = () => copy(chess.fen(), 'FEN kopiert.');
   $('copyPgn').onclick = () => copy(replay(state).pgn(), 'PGN kopiert.');

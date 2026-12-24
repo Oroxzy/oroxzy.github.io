@@ -227,6 +227,11 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="d
   .topbar .hdr-long, .topbar .theme-word { display: none; }
   .topbar .hdr-short { display: inline; }
 }
+/* Knapp darüber reicht der Platz seit dem Knopf „Tanz“ nicht mehr für die ganze Zeile unter dem Namen: Bis 1580 px bleibt
+   sie kurz wie in der gedrängten Kopfzeile, statt abgeschnitten zu werden. Knöpfe und Abstände sind schon die grossen */
+@container app (min-width: 1500.02px) and (max-width: 1580px) {
+  .topbar .brand p > span:not(.home-wrap, .credit) { display: none; }
+}
 .chess-footer { text-align: center; color: var(--muted); font-size: var(--fs-s); padding: 8px 12px 20px; }
 
 /* Tablet hoch und Handy: Seitenleiste unter dem Brett */
@@ -337,6 +342,9 @@ html[data-gfx="pixel"] button.primary.primary:disabled, html[data-gfx="pixel"] b
 html[data-gfx="pixel"] .voice-button[aria-pressed="true"] { background: var(--hud-btn); }
 .voice-button[aria-pressed="false"] :is(svg, .voice-word) { opacity: 0.65; }
 @container app (max-width: 1480px) { .voice-button .voice-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+/* Tanz auf Knopfdruck (app.js toggleDance): gedrückt, solange getanzt wird; ohne Bewegung gibt es den Knopf nicht */
+html[data-motion="off"] #danceButton { display: none; }
+html[data-gfx="pixel"] .dance-button[aria-pressed="true"] { background: var(--hud-on); color: var(--hud-on-text); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.25); }
 /* Ton aus: Knopf erhaben und blass, Note durchgestrichen */
 .sound-button[aria-pressed="false"] > span:first-child { text-decoration: line-through; opacity: 0.6; }
 html[data-gfx="pixel"] .sound-button[aria-pressed="true"] { background: var(--hud-btn); }
