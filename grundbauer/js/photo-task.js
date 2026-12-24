@@ -6,13 +6,14 @@
 //     layers: [{ seite: 'aktiv' | 'passiv', h, gamma, phi, c, ME (0 = ohne) }],
 //     werte: [{ feld, wert }], optionen: [{ feld, wert }],          Pfade im Modell (model.js), nur was auf dem Blatt steht
 //     bermen: [{ z, b, neigung, n }],                               neigung bzw. n 0 = wie der unterste Teil
+//     anker: [Tiefe unter OK Gelände],                              nur Spundwand, von oben nach unten; -1 = Tiefe fehlt
 //     Böschung mit Koten: H und z bleiben Höhen über dem Fuss, dazu "slope.toeLevel" (Kote des Fusses) → Koten-Eingabe
 //     nicht_uebertragen: [Text], hinweise: [Text] }
 // Zahlen und Auswahlen kommen als Paare, weil strukturierte Ausgaben höchstens 16 Felder „Zahl oder null“ erlauben.
 // Statt "erkannt" meldet "aufgabe": "keine", dass nichts erkannt wurde: Die gemeinsame Meldung des Dialogs spricht
 // von einer Trägeraufgabe, darum nimmt isPhotoTask jede Antwort an und photoTaskModel wirft eine eigene Meldung.
 import { L } from './i18n.js';
-import { emptyModel, wallSuggestion, clone, LIMITS, WALL_CM_FIELDS } from './model.js';
+import { emptyModel, wallSuggestion, suggestAnchors, clone, LIMITS, WALL_CM_FIELDS } from './model.js';
 import { wallDimSymbol } from './wall-editor.js';
 import { chooseSoil, soilsFromText, soilLayers, soilPhotoNote } from './soil-classes.js';
 
@@ -224,6 +225,8 @@ export function photoTaskModel(task, base = null) {
     given.add(item.feld);
   }
 
+  const foreign = mode === 'sheetPile' || !Array.isArray(task.anker) ? [] : task.anker.filter(isNum);
+  if (foreign.length) unused.push(foreign.length === 1 ? L('1 Anker', '1 anchor') : L(`${foreign.length} Ankerlagen`, `${foreign.length} anchor levels`));
   if (unused.length) {
     const why = mode === 'atRest'
       ? L('wirkt beim Ruhedruck nicht (gerechnet mit waagrechtem Gelände, lotrechter Wand und ohne Wandreibung)', 'has no effect for at-rest pressure (calculated with level ground, vertical wall and no wall friction)')
@@ -235,6 +238,7 @@ export function photoTaskModel(task, base = null) {
   }
   if (mode === 'slope') slopeBerms(model, task, lost);
   if (mode === 'wall') wallDimensions(model, given, lost);
+  if (mode === 'sheetPile') sheetAnchors(model, task, given, lost);
   if (mode === 'footing') footingShape(model, given, lost);
 
   // fehlende Hauptgrössen: Vorgabe der App, im Hinweis genannt
@@ -259,6 +263,64 @@ function slopeBerms(model, task, lost) {
     berms = berms.slice(0, LIMITS.berms);
   }
   model.slope.berms = berms;
+}
+
+// Ankerlagen der Spundwand (Worker seit 24.12.2026; ältere liefern das Feld nicht): Ab zwei Lagen rechnet Grundbauer den
+// Durchlaufträger mit den Tiefen vom Blatt. Eine einzelne bleibt beim Weg nach Kap. 8 mit dem Anker auf 0.2 · H – liegt
+// sie auf dem Blatt woanders, sagt es der Hinweis; die Tiefe steht bereit, wenn der Nutzer umstellt. Die Tiefe -1 heisst
+// „nicht auf dem Blatt“: Solche Lagen verteilen sich gleichmässig zwischen ihren Nachbarn.
+const NO_DEPTH = -1;
+function sheetAnchors(model, task, given, lost) {
+  const all = Array.isArray(task.anker) ? task.anker.filter(isNum) : [];
+  if (!all.length) return;
+  const sheet = model.sheetPile;
+  sheet.anchored = true;
+  given.add('sheetPile.anchored');
+  const count = Math.min(all.length, LIMITS.anchors);
+  const known = all.filter((z) => z !== NO_DEPTH).sort((a, b) => a - b);
+  const sorted = all.map((z) => (z === NO_DEPTH ? null : known.shift()));
+  const depth = (z) => `${num(z)} m`;
+  const table = round(0.2 * model.H, 2);
+  if (count === 1 && sorted[0] === null) {
+    lost.push(L(`Die Tiefe des Ankers steht nicht auf dem Blatt: Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)}.`,
+      `The depth of the anchor is not on the sheet: the method of chapter 8 places it at 0.2 · H = ${depth(table)}.`));
+    return;
+  }
+  // zuerst alle Lagen verteilen, dann kürzen: sonst rückten die obersten fünf bis zur Sohle auseinander
+  const anchors = all.some((z) => z !== NO_DEPTH) || all.length > count ? fillDepths(sorted, model.H).slice(0, count) : suggestAnchors(model.H, count);
+  sheet.anchors = anchors;
+  if (count === 1) {
+    if (Math.abs(sorted[0] - table) > 0.1 + 1e-9) {
+      lost.push(L(`Der Anker liegt auf dem Blatt ${depth(sorted[0])} unter OK Gelände. Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)} und gilt nicht für diese Tiefe; dafür bei „Anker“ „1 bis 5 Anker in freier Tiefe“ wählen.`,
+        `On the sheet the anchor lies ${depth(sorted[0])} below ground level. The method of chapter 8 places it at 0.2 · H = ${depth(table)} and is not valid for this depth; for that, choose “1 to 5 anchors, any depth” under “Anchors”.`));
+    }
+    return;
+  }
+  sheet.method = 'beam';
+  given.add('sheetPile.anchors');
+  if (all.length > count) {
+    lost.push(L(`Auf dem Blatt sind ${all.length} Ankerlagen, Grundbauer rechnet höchstens ${count}: Nur die obersten ${count} sind übernommen, das Ergebnis gilt nicht für die ganze Wand.`,
+      `The sheet shows ${all.length} anchor levels, Grundbauer calculates at most ${count}: only the top ${count} are adopted, the result is not valid for the whole wall.`));
+  }
+  const filled = anchors.map((z, i) => (sorted[i] === null ? `${L('Anker', 'anchor')} ${i + 1}: ${depth(z)}` : '')).filter(Boolean);
+  if (filled.length) {
+    lost.push(L(`Ankertiefe nicht auf dem Blatt, gleichmässig verteilt: ${filled.join(', ')} – bitte prüfen.`, `Anchor depth not on the sheet, evenly spaced: ${filled.join(', ')} – please check.`));
+  }
+}
+
+// Fehlende Tiefen (null) gleichmässig zwischen die Nachbarn setzen; oben zählt OK Gelände, unten die Sohle
+function fillDepths(list, H) {
+  const out = list.slice();
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] !== null) continue;
+    let end = i;
+    while (end < out.length && out[end] === null) end++;
+    const top = i ? out[i - 1] : 0;
+    const bottom = end < out.length ? out[end] : Math.max(H, top);
+    const step = (bottom - top) / (end - i + 1);
+    for (let k = i; k < end; k++) out[k] = round(top + step * (k - i + 1), 1);
+  }
+  return out;
 }
 
 function wallDimText(key, value) {

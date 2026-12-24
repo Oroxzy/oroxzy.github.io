@@ -3,7 +3,8 @@
 // Kursunterlagen); geprüft wird, dass jede Grösse am richtigen Ort landet, das Modell ohne Eingabefehler rechnet und
 // der Hinweis nennt, was fehlt, ergänzt oder weggelassen wurde.
 import { PHOTO_APP, PHOTO_MODES, isPhotoTask, photoTaskModel } from './photo-task.js';
-import { sanitizeModel, inputIssues, emptyModel, wallSuggestion } from './model.js';
+import { sanitizeModel, inputIssues, emptyModel, wallSuggestion, suggestAnchors, isBeamWall } from './model.js';
+import { computeSheetPile } from './sheet-pile.js';
 import { newModel, modeAssumptions, setPath, slopeAngleOf } from './app.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -28,6 +29,54 @@ function run(task) {
   const result = photoTaskModel(task, base);
   const model = sanitizeModel(result.model);
   return { ...result, model, issues: inputIssues(model, { coefFromTable: true }) };
+}
+
+// Ankerlagen der Spundwand (Feld anker, Worker seit 24.12.2026)
+function anchorGroup() {
+  const checks = [];
+  const sheet = (anker, extra = {}) => run({ ...answer('spundwand', { layers: [layer('aktiv', 3, 19, 31), layer('aktiv', 4.5, 21, 36)], werte: [w('H', 7.5), w('q', 10)], optionen: [w('sheetPile.anchored', 'ja')], ...extra }), ...(anker ? { anker } : {}) });
+  const two = sheet([1.5, 4.5]);
+  checks.push(check(isBeamWall(two.model) && two.model.sheetPile.anchors.join() === '1.5,4.5' && !two.lost.length && !two.issues.length && two.given.includes('sheetPile.anchors'),
+    `zwei Lagen 1.50 und 4.50 m: Durchlaufträger mit den Tiefen vom Blatt, nichts zu melden (${two.lost.join(' | ')})`));
+  const result = computeSheetPile(two.model);
+  checks.push(check(result.method === 'beam' && !result.errors.length && result.beam.anchors.length === 2, `zwei Lagen rechnen ohne Fehler (${result.errors.map((e) => e.code).join()})`));
+  const mixed = sheet([4.5, 1.5], { optionen: [w('sheetPile.anchored', 'nein')] });
+  checks.push(check(mixed.model.sheetPile.anchored && mixed.model.sheetPile.anchors.join() === '1.5,4.5', 'Lagen nach der Tiefe geordnet, die Liste zählt vor der Auswahl „nein“'));
+  // älterer Worker ohne das Feld, unverankert: alles wie bisher
+  const old = sheet(null);
+  const free = sheet([], { optionen: [w('sheetPile.anchored', 'nein')] });
+  checks.push(check(old.model.sheetPile.method === 'kap8' && old.model.sheetPile.anchored && !old.model.sheetPile.anchors.length && !free.model.sheetPile.anchored && free.model.sheetPile.method === 'kap8',
+    'ohne das Feld (älterer Worker) bzw. mit leerer Liste: Kap. 8 bzw. unverankert wie bisher'));
+  // ein Anker: Kap. 8 auf 0.2 · H = 1.50 m; woanders mit Hinweis, die Tiefe steht für „1 bis 5 Anker“ bereit
+  const at = sheet([1.6]);
+  const off = sheet([2.5]);
+  const unknown = sheet([-1]);
+  checks.push(check(at.model.sheetPile.method === 'kap8' && !at.lost.length && off.model.sheetPile.method === 'kap8' && off.model.sheetPile.anchors.join() === '2.5'
+    && off.lost.length === 1 && off.lost[0].includes('2.5 m unter OK Gelände') && off.lost[0].includes('0.2 · H = 1.5 m'), `ein Anker bleibt bei Kap. 8; auf 2.50 m statt 1.50 m mit Hinweis (${off.lost.join(' | ')})`));
+  checks.push(check(unknown.model.sheetPile.method === 'kap8' && unknown.model.sheetPile.anchored && !unknown.model.sheetPile.anchors.length && unknown.lost.length === 1 && unknown.lost[0].includes('0.2 · H = 1.5 m'), `ein Anker ohne Tiefe: Kap. 8 mit Hinweis, ohne erfundene Tiefe (${unknown.lost.join(' | ')})`));
+  // fehlende Tiefen: verteilt und genannt, bekannte bleiben
+  const none = sheet([-1, -1]);
+  checks.push(check(none.model.sheetPile.anchors.join() === suggestAnchors(7.5, 2).join() && none.lost.length === 1 && none.lost[0].includes(suggestAnchors(7.5, 2).map((z, i) => `Anker ${i + 1}: ${z} m`).join(', ')) && !none.lost[0].includes('-1'),
+    `beide Tiefen fehlen: Vorschlag der App, genannt (${none.lost.join(' | ')})`));
+  const gap = sheet([1, -1, -1, 5.5]);
+  const low = sheet([1.5, -1]);
+  const top = sheet([-1, 4]);
+  checks.push(check(gap.model.sheetPile.anchors.join() === '1,2.5,4,5.5' && gap.lost[0].includes('Anker 2: 2.5 m, Anker 3: 4 m') && !gap.lost[0].includes('Anker 1') && low.model.sheetPile.anchors.join() === '1.5,4.5' && top.model.sheetPile.anchors.join() === '2,4',
+    `einzelne Tiefen fehlen: gleichmässig zwischen den Nachbarn, OK Gelände und Sohle (${gap.model.sheetPile.anchors.join(', ')})`));
+  // mehr als 5 Lagen, Unsinn, andere Aufgabe
+  const six = sheet([1, 2, 3, 4, 5, 6]);
+  checks.push(check(six.model.sheetPile.anchors.join() === '1,2,3,4,5' && six.lost.some((t) => t.includes('6 Ankerlagen') && t.includes('nicht für die ganze Wand')), 'sechs Lagen: die obersten fünf, mit deutlichem Hinweis'));
+  const sixOpen = sheet([1, -1, -1, -1, -1, -1]);
+  const sixNone = sheet([-1, -1, -1, -1, -1, -1]);
+  checks.push(check(sixOpen.model.sheetPile.anchors.length === 5 && near(sixOpen.model.sheetPile.anchors[1], 1 + 6.5 / 6, 0.06) && sixOpen.model.sheetPile.anchors[4] < 5.5 && sixNone.model.sheetPile.anchors.length === 5 && sixNone.model.sheetPile.anchors[4] < 5.5 && !sixNone.issues.length,
+    `sechs Lagen mit fehlenden Tiefen: zuerst alle verteilt, dann die obersten fünf (${sixOpen.model.sheetPile.anchors.join(', ')})`));
+  const deep = sheet([1.5, 9]);
+  checks.push(check(deep.model.sheetPile.anchors.join() === '1.5,9' && computeSheetPile(deep.model).errors.some((e) => e.code === 'spAnchorBelowBase'), 'Lage unter der Sohle: bleibt stehen, die Rechnung meldet sie'));
+  const junk = sheet(['x', null, 2, 5]);
+  checks.push(check(junk.model.sheetPile.anchors.join() === '2,5' && sheet('1.5').model.sheetPile.method === 'kap8', 'keine Zahlen in der Liste: übergangen'));
+  const other = run({ ...answer('erddruck', { layers: [layer('aktiv', 5, 19, 30)], werte: [w('H', 4)] }), anker: [1, 2.5] });
+  checks.push(check(other.lost.length === 1 && other.lost[0].includes('2 Ankerlagen') && !other.model.sheetPile.anchored, `Erddruck mit Ankern: genannt, nicht übernommen (${other.lost.join(' | ')})`));
+  return { title: 'Foto-Import: Ankerlagen der Spundwand', checks };
 }
 
 function mappingGroup() {
@@ -211,14 +260,17 @@ function languageGroup() {
     setLanguage('en', { store: false });
     const fn = run(answer('fundament', { layers: [layer('aktiv', 2, 19, 32), layer('passiv', 1, 19, 32)], werte: [w('footing.b', 1.2)], optionen: [w('footing.shape', 'rect')] }));
     const wb = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 32)], werte: [w('H', 3)] }));
-    const texts = [...fn.lost, ...wb.lost, fn.model.title];
+    const sheet = (anker) => run({ ...answer('spundwand', { layers: [layer('aktiv', 8, 19, 31)], werte: [w('H', 6), w('q', 10)] }), anker }).lost;
+    const anchors = [sheet([3]), sheet([-1]), sheet([-1, -1]), sheet([1, 2, 3, 4, 5, 5.6]), run({ ...answer('erddruck', { layers: [layer('aktiv', 5, 19, 30)], werte: [w('H', 4)] }), anker: [1] }).lost];
+    checks.push(check(anchors.every((lost) => lost.length === 1), `Englisch: je ein Hinweis zu den Ankern (${anchors.flat().join(' | ')})`));
+    const texts = [...fn.lost, ...wb.lost, ...anchors.flat(), fn.model.title];
     let message = '';
     try {
       photoTaskModel(answer('keine'));
     } catch (error) {
       message = error.message;
     }
-    const german = [...texts, message].join(' ').match(/[äöüÄÖÜß]|\b(Ohne|Angabe|Vorgabe|Schicht|Länge|quadratisch|Masse|Keine)\b/);
+    const german = [...texts, message].join(' ').match(/[äöüÄÖÜß]|\b(Ohne|Angabe|Vorgabe|Schicht|Länge|quadratisch|Masse|Keine|Anker|Ankerlagen|Sohle|unter)\b/);
     checks.push(check(!german && fn.model.title === 'Task from photo' && message === 'No geotechnical task was recognised in the photo.',
       `Englisch: Hinweise, Titel und Meldung ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
   } finally {
@@ -228,5 +280,5 @@ function languageGroup() {
 }
 
 export function testGroups() {
-  return [mappingGroup(), languageGroup()];
+  return [mappingGroup(), anchorGroup(), languageGroup()];
 }
