@@ -186,8 +186,9 @@ export class WhyShow extends Marks {
       node.append(row, ' ');
     }
     foot.prepend(`${long ? 'Am Ende ' : ''}${sum(gives)} ${sum(gives) === 1 ? 'Punkt' : 'Punkte'} für ${sum(gets) || 'nichts'}. ${calm ? '' : sum(gives) > sum(gets) ? 'Das ist zu wenig. ' : 'Das lohnt sich. '}`);
-    const open = this.lesson();
-    if (open) foot.append(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'to-lesson', textContent: 'Was Figuren wert sind', onclick: open }));
+    // steht die Lektion schon als Knopf darunter, nicht nochmals als Link
+    const name = 'Was Figuren wert sind', offered = Array.isArray(this.actions) && this.actions.some(({ label }) => label.includes(name)), open = offered ? null : this.lesson();
+    if (open) foot.append(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'to-lesson', textContent: name, onclick: open }));
   }
 
   // was sich in einem Schritt bewegt: Der König versucht ein Feld nach dem anderen

@@ -337,6 +337,45 @@ export const REFUSE = {
 export const refuseText = (why, square, moved = '') => (why === 'castlePath' && square ? `Dein König müsste über ${square} ziehen, und ${square} ist angegriffen.`
   : why === 'castleMoved' && moved ? `${moved === 'king' ? 'Dein König' : 'Dieser Turm'} hat schon gezogen. Darum geht die Rochade nicht mehr.` : REFUSE[why]);
 
+// ---------- Satz am Schluss der Partie (notebook.js closing, notice.js closingNote) ----------
+// Nur zu lesen, darum noch ohne Aufnahme (nicht in allPhrases). Jeder Satz sagt nur, was das Heft weiss: Chessie KONNTE eine Figur
+// nehmen (ob sie es tat, steht nirgends); ein Matt war nah, nicht immer sofort; eine Gabel, Fesselung oder ein Spiess traf einen
+// selbst oder blieb ungenutzt. when: CLOSING.when, often: „zweimal“ … (howOften)
+const OFTEN = { 2: 'zweimal', 3: 'dreimal', 4: 'viermal', 5: 'fünfmal' };
+export const howOften = (n) => OFTEN[n] || 'mehr als fünfmal';
+export const CLOSING = {
+  when: { game: 'In dieser Partie', recent: 'In deinen letzten Partien' },
+  again: {
+    piece: (when, often) => `${when} konnte Chessie dir ${often} eine Figur wegnehmen.`,
+    free: (when, often) => `${when} konntest du ${often} eine Figur von Chessie schlagen, hast aber anders gezogen.`,
+    missed: (when, often) => `${when} hast du ${often} ein Matt übersehen, das ganz nah war.`,
+    mated: (when, often) => `${when} hat dein Zug ${often} ein Matt gegen dich möglich gemacht.`,
+    fork: (when, often) => `${when} ging es ${often} um eine Gabel.`,
+    pin: (when, often) => `${when} ging es ${often} um eine Fesselung.`,
+    skewer: (when, often) => `${when} ging es ${often} um einen Spiess.`,
+  },
+  // ein zweiter Satz nur zu einem Fachwort: was es heisst. Sonst spricht der Knopf zur Lektion für sich
+  more: {
+    fork: 'Das ist ein Angriff auf zwei Figuren zugleich.',
+    pin: 'Dabei kann eine Figur nicht weg, weil sonst die hinter ihr fällt.',
+    skewer: 'Dabei muss die vordere Figur weichen, und die hintere fällt.',
+  },
+  undone: 'Zurückgenommene Züge zählen mit.',
+  // das Übliche blieb aus: Nur die verschenkte Figur ist nachgezählt (fallen), beim Rest steht fest, dass Chessie deswegen nie anhielt
+  praise: {
+    piece: 'Diesmal hast du keine Figur verschenkt. Bravo!',
+    free: 'Diesmal hat Chessie dich nie wegen einer freien Figur angehalten. Bravo!',
+    missed: 'Diesmal hat Chessie dich nie wegen eines übersehenen Matts angehalten. Bravo!',
+    mated: 'Diesmal hat Chessie dich nie wegen eines drohenden Matts angehalten. Bravo!',
+    fork: 'Diesmal hat Chessie dich nie wegen einer Gabel angehalten. Bravo!',
+    pin: 'Diesmal hat Chessie dich nie wegen einer Fesselung angehalten. Bravo!',
+    skewer: 'Diesmal hat Chessie dich nie wegen eines Spiesses angehalten. Bravo!',
+  },
+};
+// thought: closing() aus notebook.js. Die Zahl gilt für diese Partie (ab zweimal), sonst für die letzten fünf samt dieser
+export const closingText = ({ kind, theme, times = 0, all = 0, undone = false }) => (kind === 'praise' ? CLOSING.praise[theme]
+  : `${CLOSING.again[theme](times >= 2 ? CLOSING.when.game : CLOSING.when.recent, howOften(times >= 2 ? times : all))} ${CLOSING.more[theme] || (undone ? CLOSING.undone : '')}`.trim());
+
 // ---------- alle Bausteine ----------
 // [{ text, where, after }]; after: Satzanfang, auf den der Baustein folgt (Betonung, als Vortext an ElevenLabs)
 export function allPhrases() {

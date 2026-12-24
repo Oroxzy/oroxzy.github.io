@@ -3,7 +3,7 @@
 // Tafel „Dein letzter Zug“ steht. Rein, ohne DOM; geprüft in tests-coach.js.
 // moment: { grade, uci, san, before, after (FEN vor und nach dem Zug), reply (uci), reason (explainMistake), gift: { uci, san }
 // (der Zug des Gegners davor) oder null, better, betterUci, betterPhrase, why (Gründe aus explainMove), still (steht trotzdem
-// gut), mate (so viele Züge vor dem Matt stand man, 0: keins), gifted (falsch: der Gegner hatte nichts geschenkt), free (eine Figur blieb umsonst stehen), fades (aber der Gewinn bleibt nicht: dann behauptet Chessie ihn auch nicht), shift (beim Patzer: Bewertung in Worten vorher und nachher), letters (die Zugfolge steht auch in Buchstaben da) } – app.js legt ihn aus der Einstufung an. pick, vary: Abwechslung der Stimme (variety.js).
+// gut), mate (so viele Züge vor dem Matt stand man, 0: keins), gifted (falsch: der Gegner hatte nichts geschenkt), free (eine Figur blieb umsonst stehen), fades (aber der Gewinn bleibt nicht: dann behauptet Chessie ihn auch nicht), shift (beim Patzer: Bewertung in Worten vorher und nachher), letters (die Zugfolge steht auch in Buchstaben da), again (dieselbe Warnung wie beim Zug davor), short (das Thema ist in dieser Partie schon zweimal ganz erklärt, notebook.js wellKnown: nur noch ein Schritt; 'chance': was man verpasst hat, 'reply': was der Gegner jetzt kann) } – app.js legt ihn aus der Einstufung an. pick, vary: Abwechslung der Stimme (variety.js).
 import { Chess } from '../vendor/chess.js/chess.js';
 import { captureGain, varyStarts } from './explain.js';
 import { pieceOf } from './judge.js';
@@ -32,7 +32,7 @@ export function sameThreat(grades, index) {
 // Schritte { title, text, say, fen, last, arrows, move, line (Zugfolge zum Vorspielen) }. arrows: Pfeile auf dem Brett, mine eigener Zug, gift Fehler des
 // Gegners, threat was er jetzt kann, rank1 der bessere Zug; move: Den Zug macht eine durchscheinende Figur vor
 export function coachSteps(moment, { pick, vary } = plain) {
-  const { grade, uci, san, before, after, reply, reason, still, loss = 0, mate = 0, gifted = true } = moment, free = moment.piece || (moment.free && !moment.fades), gift = gifted && !mate ? moment.gift : null, more = mate ? MISSED_MATE[mate] : free && (!gift || grade !== 'missed') ? MISSED_PIECE : '', { letters, phrase } = moment;
+  const { grade, uci, san, before, after, reply, reason, still, loss = 0, mate = 0, gifted = true } = moment, free = moment.piece || (moment.free && !moment.fades), gift = gifted && !mate && !moment.short ? moment.gift : null, more = mate ? MISSED_MATE[mate] : free && (!gift || grade !== 'missed') ? MISSED_PIECE : '', { letters, phrase } = moment;
   // was die Stimme zum Zug sagt, steht genauso da. „Da war mehr drin“ passt nicht vor „Hier war viel mehr drin“
   const fitting = gradeWords(grade, Boolean(gift) || (!mate && gifted)).filter((words) => grade !== 'missed' || !words.includes('mehr drin') || (loss < MUCH && !gift));
   const own = { fen: after, last: field(uci), move: null }, mine = { ...square(uci), kind: 'mine' }, words = [pick(fitting), ...(more ? [more] : [])], told1 = words.join(' '), played = titled(letters, phrase, 'Dein Zug', `Du hast ${san} gespielt`);
@@ -55,8 +55,13 @@ export function coachSteps(moment, { pick, vary } = plain) {
   // „Vorher …, jetzt …“ steht bei gekippten Endspielen schon im Text
   const [was, now] = moment.shift || [], shift = was && was !== now && !reason.note ? `Vorher: ${was}. Jetzt: ${now}.` : '';
   const calm = still && !reason.note && !/[.!] /.test(told.text);
-  // dieselbe Warnung wie beim Zug davor: ein Schritt, ohne Vorführung der Zugfolge
-  if (moment.again) return [...(mate ? [first] : []), { ...own, title: titled(letters, reason.phrase, 'Der Gegner kann immer noch', `Der Gegner kann immer noch ${reason.san} spielen`), text: mate ? told.text : `${words[0]} ${told.text}`, say: [...(mate ? [] : words), ...vary(told.say)], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(reason) }];
+  // ein Schritt, ohne Vorführung der Zugfolge: Urteil und Antwort des Gegners in einem
+  // die Waage nur, wenn man sie ohne die Zugfolge versteht: Fällt eine ungedeckte Figur, sagt der Satz schon alles
+  const sum = reason.scales?.long && /Niemand deckt/.test(told.text) ? { ...reason, scales: null } : reason;
+  const can = (when) => `Der Gegner kann ${when}`, one = (when) => ({ ...own, title: reason.text ? titled(letters, reason.phrase, can(when), `${can(when)} ${reason.san} spielen`) : titled(letters, reason.phrase, 'Beste Antwort', `Beste Antwort: ${reason.san}`), text: mate && moment.again ? told.text : `${words[0]} ${told.text}`, say: [...(mate && moment.again ? [] : words.slice(0, 1)), ...vary(told.say)], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(sum) });
+  // dieselbe Warnung wie beim Zug davor
+  if (moment.again) return [...(mate ? [first] : []), one('immer noch')];
+  if (moment.short) return [more && moment.short === 'chance' ? first : one('jetzt')];
   // bleibt für den Trost kein Platz im Text, steht er klein darunter
   const foot = reason.scales ? '' : shift || (reason.line && moment.letters ? `Zum Beispiel ${reason.line.sans.join(', ')}.` : '') || (still && !calm && !reason.note ? STILL : '');
   return [first, {

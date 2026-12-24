@@ -16,6 +16,21 @@
 .notice-count dd { margin: 0; font-size: var(--fs-l); font-weight: 700; }
 .notice-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
 .notice-buttons button { min-height: 40px; }
+/* Gedanke aus Chessies Heft (notice.js setNote): ein eigenes Feld, der Knopf zur Lektion steht darin. Beim Lob wippt ein Stern
+   in zwei Bildern */
+.notice-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; margin-top: 12px; padding: 8px 10px; text-align: left; font-size: var(--fs-m); line-height: 1.4; background: var(--soft); border-radius: 8px; }
+.notice-note p { flex: 1 1 170px; min-width: 0; }
+.notice-note button { flex: none; max-width: 100%; min-height: 36px; }
+.notice-star { flex: none; width: 30px; height: 30px; image-rendering: pixelated; }
+.notice-note.praise { flex-wrap: nowrap; }
+/* im grossen Brett etwas breiter, damit der Satz zwei Zeilen braucht und das Fenster auch am niedrigen Laptop ins Brett passt */
+@container notice (min-width: 500px) { .notice-card:has(.notice-note) { width: min(440px, 100%); } }
+html[data-gfx="pixel"] .notice-note { border: 2px solid var(--hud-edge); border-radius: 0; background: var(--hud-inset); }
+html[data-gfx="pixel"] .notice-note.praise { box-shadow: inset 0 0 0 2px #c98a12; }
+html:not([data-motion="off"]) .notice-star { animation: notice-star 1.6s steps(1, end) infinite; }
+@keyframes notice-star { 50% { transform: translateY(-3px); filter: brightness(1.25); } }
+/* der Gedanke kam erst, als das Fenster offen war, und die Knöpfe mussten rücken: Sie nehmen kurz nichts an (notice.js LATE_MS) */
+.notice-buttons.is-late button { pointer-events: none; opacity: 0.45; }
 .notice-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; padding: 0; border: none; background: none; color: var(--muted); }
 
 .notice-event { position: absolute; left: 50%; top: 8px; z-index: 3; transform: translateX(-50%); box-sizing: border-box; width: min(440px, calc(100% - 16px)); display: grid; gap: 2px; padding: 8px 14px; text-align: center; pointer-events: none; color: var(--text); background: var(--card); border: 2px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
@@ -83,6 +98,9 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   html[data-gfx="pixel"] .notice-title { font-size: 32px; }
   .notice-text { font-size: 13px; }
   .notice-count { margin-top: 8px; } .notice-buttons { margin-top: 10px; }
+  .notice-note { margin-top: 8px; padding: 5px 8px; font-size: 13px; line-height: 1.35; }
+  .notice-note button { min-height: 34px; }
+  .notice-star { width: 26px; height: 26px; }
 }
 /* „Schachmatt“ und „Niederlage“ haben neben dem ✕ Platz */
 @container app (max-width: 430px) { .notice-result { padding: 4px; } }
@@ -100,6 +118,9 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   html[data-gfx="pixel"] .notice-weep ~ .notice-title { line-height: 1.1; }
 }
 @container app (max-width: 350px) { .notice-count, .notice-weep { display: none; } }
+/* Handy hoch: Mit dem Gedanken aus dem Heft ist das Fenster höher als das kleine Brett. Dann beginnt es oben und ragt unten über
+   die Spielerzeile, statt dass etwas wegfällt oder zu rollen ist */
+@media (orientation: portrait) { @container app (max-width: 600px) { .notice-result:has(.notice-note) { align-items: start; overflow: visible; } } }
 
 /* Handy quer (chessie.css): Das Schlussfenster ist breiter als das kleine Brett, dafür flacher, und deckt auch die Spielerzeilen zu */
 @media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) {
@@ -112,6 +133,14 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
     html[data-gfx="pixel"] .notice-title { font-size: 24px; line-height: 1.2; }
     .notice-count, .notice-buttons { margin-top: 5px; }
     .notice-buttons { gap: 6px; } .notice-buttons button { min-height: 34px; }
+    /* mit dem Gedanken aus dem Heft wird das Fenster breiter statt höher: alle Knöpfe in einer Zeile, der Satz neben seinem Knopf */
+    .notice-result:has(.notice-note) { width: min(100cqw - 70px, 640px); }
+    .notice-result:has(.notice-note) .notice-card { width: 100%; }
+    /* Remis: Der König ist höher als die Reihe der Tänzer */
+    .notice-result:has(.notice-note) .notice-king { height: 40px; margin-bottom: 0; }
+    .notice-note { flex-wrap: nowrap; margin-top: 5px; padding: 4px 8px; font-size: 13px; line-height: 1.35; }
+    .notice-note button { min-height: 32px; }
+    .notice-star { width: 26px; height: 26px; }
   }
   /* kleines Handy oder grosse Schrift: ohne Tanz und Zahlen, damit Text und Knöpfe Platz haben */
   @container app (min-width: 480px) and (max-width: 620px) { .notice-dance, .notice-count { display: none; } }

@@ -1,14 +1,16 @@
-// Die 21 Lektionen (die letzten vier: Taktik und Mattbilder): nur Inhalt, keine Logik (Regeln: lesson-rules.js, Ablauf: learn.js, Prüfung: tests-lessons.js).
+// Die 22 Lektionen (die letzten vier: Taktik und Mattbilder): nur Inhalt, keine Logik (Regeln: lesson-rules.js, Ablauf: learn.js, Prüfung: tests-lessons.js).
 // Lektion: id, title, learned (Satz am Schluss), piece (Figur im Schlussfenster, sonst der König), steps.
 // Schritt: { kind, text, fen, … }; text und done (Satz nach der Lösung) liest die Stimme vor, darum ganze, kurze Sätze.
 //   explain Kreuze auf den Feldern, auf die der König am Zug nicht darf, roter Pfeil vom Schach; bei Fragen und Aufgaben erst
 //           nach der Lösung, beim Vorführen erst am Schluss ('immer': von Anfang an)
-//   proof   Pfeile nach der Lösung: ['*' = gezogene Figur | von, nach, 'threat' | 'rank1']; ohne: Doppelangriff und Schach von selbst
+//   proof   Pfeile nach der Lösung: ['*' = gezogene Figur | von, nach, 'threat' | 'rank1']; ohne: Doppelangriff, Schach und (Ziel keep)
+//           Angreifer und Beschützer von selbst
 //   refute  was das Brett zu einem falschen Zug zeigt: { zug | default: [Pfeile, leuchtende Felder] } (Ziele safe, mate, attack: von selbst)
 //   names   Namensschilder: { Feld: Name }, zwei Felder am Stück = in ihrer Mitte
 //   show    zeigen: select (Figur mit ihren Punkten), hint (Felder leuchten), arrows ([von, nach] | [von, nach, 'threat']),
 //           demo (Züge laufen von selbst)
-//   find    Felder anklicken: ask = [{ say, squares }]; say steht in der Aufgabe
+//   find    Felder anklicken: ask = [{ say, squares, why }]; say steht in der Aufgabe, why: { Feld: Satz } für ein Feld, das fast stimmt
+//           (das Brett zeigt dazu, wer die Figur dort angreift und wer sie beschützt)
 //   stars   eine Figur sammelt Sterne: from, stars, par (kürzester Weg)
 //   move    ein Zug: goal (siehe meets in lesson-rules.js), solution, tip, wrong, lead (Züge davor), then (Züge danach)
 //   choice  Frage: options, answer, why (Satz je falscher Antwort), fact (Behauptung, die der Test nachrechnet), then (Züge danach)
@@ -16,6 +18,8 @@
 //   play    bis zum Matt gegen Stockfish: limit = höchstens so viele eigene Züge
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STRONGEST = 'Wähl die Dame, sie ist die stärkste Figur.';
+const TAKEN = 'Schau auf den roten Pfeil: So schlägt Schwarz eine deiner Figuren.';
+const PAWN_GUARDS = 'Dieses Feld bewacht ein Bauer. Er schlägt deinen Springer.';
 const file = (letter) => [1, 2, 3, 4, 5, 6, 7, 8].map((rank) => letter + rank);
 const rank = (number) => [...'abcdefgh'].map((letter) => letter + number);
 
@@ -183,6 +187,21 @@ export const LESSONS = [
       { kind: 'choice', fen: '6k1/5ppp/4p3/3n4/8/8/5PPP/3R2K1 w - - 0 1', options: ['Ja', 'Nein'], answer: 1, proof: [['e6', 'd5', 'threat']], text: 'Lohnt es sich, mit dem Turm den Springer zu schlagen?', why: ['Der Bauer auf e6 schlägt zurück. Rechne: Was gibst du her, was bekommst du?', ''], done: 'Du bekommst 3 und verlierst 5. Das ist ein schlechter Tausch.' },
       { kind: 'move', fen: '6k1/5ppp/3p4/2p1p3/3r4/5N2/PPP2PPP/R5K1 w - - 0 1', goal: { capture: 'd4' }, solution: 'f3d4', text: 'Such einen guten Tausch: Schlag mit dem Springer die Figur, die mehr wert ist als er selbst.', tip: 'Der Springer zählt 3. Such eine 5.', refute: { f3e5: [['d6', 'e5']] }, wrong: { f3e5: 'Der Bauer ist gedeckt. Du bekommst 1 und verlierst 3.', default: 'Such den Turm: Er zählt 5.' }, done: 'Auch wenn der Bauer zurückschlägt: Du bekommst 5 und gibst 3.' },
       { kind: 'move', fen: '3r2k1/5ppp/8/3n4/8/8/3R1PPP/3R2K1 w - - 0 1', goal: { capture: 'd5' }, solution: 'd2d5', then: ['d8d5', 'd1d5'], text: 'Zähl Angreifer und Verteidiger: Zwei Türme greifen den Springer an, nur einer deckt ihn. Dann darfst du zuschlagen.', tip: 'Schlag mit dem vorderen Turm auf d5.', wrong: 'Schlag den Springer auf d5. Du hast dort einen Angreifer mehr.', done: 'Zusammengezählt hast du 8 bekommen und 5 gegeben.' },
+    ],
+  },
+  {
+    id: 'sicher', title: 'Ist meine Figur sicher?', piece: 'n', learned: 'Frag dich vor jedem Zug: Sind meine Figuren sicher?',
+    steps: [
+      { kind: 'show', fen: '3r2k1/8/8/8/3N4/2P5/8/6K1 w - - 0 1', arrows: [['d8', 'd4', 'threat'], ['c3', 'd4']], text: 'Eine Figur ist angegriffen, wenn der Gegner sie schlagen kann. Sie ist beschützt oder gedeckt, wenn du danach zurückschlagen kannst. Der rote Pfeil zeigt: Der Turm greift deinen Springer an. Der blaue Pfeil zeigt: Dein Bauer beschützt ihn.' },
+      {
+        kind: 'find', fen: '4r1k1/2p2pp1/3p3p/n7/4N3/1B6/P4PPP/R5K1 w - - 0 1', proof: [['e8', 'e4', 'threat']], text: 'Schwarz greift zwei deiner Figuren an. Eine ist beschützt, die andere nicht.',
+        ask: [{ say: 'Klick die angegriffene Figur an, die niemand beschützt.', squares: ['e4'], why: { b3: 'Der Läufer ist angegriffen, aber dein Bauer beschützt ihn. Such die Figur ohne Beschützer.' } }],
+        done: 'Niemand beschützt diesen Springer. Der schwarze Turm kann ihn umsonst schlagen.',
+      },
+      { kind: 'move', fen: '4r1k1/2p2pp1/3p3p/n7/4N3/1B6/P4PPP/R5K1 w - - 0 1', arrows: [['e8', 'e4', 'threat']], goal: { keep: true }, solution: 'e4c3', text: 'Du bist am Zug. Bring den Springer in Sicherheit. Pass auf: Die schwarzen Bauern bewachen einige Felder.', tip: 'Geh mit dem Springer zurück, auf die zweite oder dritte Reihe.', wrong: { e4d6: 'Der Bauer war gedeckt. Ein anderer Bauer schlägt jetzt deinen Springer.', e4f6: 'Das ist Schach, aber der Bauer schlägt deinen Springer.', e4c5: PAWN_GUARDS, e4g5: PAWN_GUARDS, default: TAKEN }, done: 'Jetzt kann Schwarz keine Figur mehr umsonst schlagen.' },
+      { kind: 'move', fen: 'r5k1/5pp1/4b2p/4p3/8/P6N/1PP2P1P/3R2K1 w - - 0 1', arrows: [['e6', 'h3', 'threat']], goal: { keep: true }, solution: 'g1g2', text: 'Der Läufer greift deinen Springer an. Der Springer kann nur auf zwei Felder springen, und dort schlagen ihn die Bauern. Beschütz ihn mit einer anderen Figur.', tip: 'Dein König kann sich neben den Springer stellen. Auch der Turm kann ihn beschützen.', wrong: { h3f4: PAWN_GUARDS, h3g5: PAWN_GUARDS, default: TAKEN }, done: 'Wenn der Läufer jetzt schlägt, schlägst du zurück. Springer und Läufer zählen beide 3, das ist ein fairer Tausch.' },
+      { kind: 'choice', fen: '6k1/1b3ppp/8/3p4/8/8/5PPP/3Q2K1 w - - 0 1', options: ['Ja', 'Nein'], answer: 1, proof: [['b7', 'd5', 'rank1']], fact: { gives: 'd1d5' }, text: 'Deine Dame kann den Bauern in der Mitte schlagen. Ist das ein guter Zug?', why: ['Schau, wer den Bauern beschützt: Der Läufer würde deine Dame schlagen.', ''], done: 'Der Läufer beschützt den Bauern von weitem. Du würdest 1 bekommen und 9 verlieren.' },
+      { kind: 'move', fen: '5rk1/p4p1p/1np3p1/8/8/3B1N1P/1P3PP1/R5K1 b - - 0 1', lead: ['f8d8'], goal: { keep: true }, solution: 'd3e4', text: 'Jetzt wie in einer Partie: Schwarz hat gerade gezogen. Frag dich zuerst: Sind meine Figuren sicher? Mach dann deinen Zug.', tip: 'Der Turm greift deinen Läufer an. Zieh ihn weg, oder beschütz ihn.', wrong: { a1a7: 'Der Bauer war umsonst. Aber jetzt schlägt der schwarze Turm deinen Läufer. Du bekommst 1 und verlierst 3.', d3c4: 'Dort schlägt der Springer deinen Läufer.', d3b5: 'Dort schlägt ein Bauer deinen Läufer.', d3f5: 'Dort schlägt ein Bauer deinen Läufer.', d3g6: 'Der Bauer war gedeckt. Ein anderer Bauer schlägt jetzt deinen Läufer.', default: TAKEN }, done: 'Du hast die Gefahr gesehen. Frag dich das vor jedem Zug.' },
     ],
   },
   {

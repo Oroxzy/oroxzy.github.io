@@ -2,7 +2,7 @@
 // sich den Fortschritt. Das Brett gehört app.js; hier läuft alles über this.board(). Jeder Schritt hat eine eigene
 // Nummer (token): Was zu einem alten Schritt gehört und später fertig wird, verfällt.
 import { LESSONS } from './lessons.js';
-import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, refutation, proofArrows, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
+import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, refutation, proofArrows, guards, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
 import { findTypedMove, looksLikeMove, asksPromotion } from './judge.js';
 import { TYPE_HELP, findSaidMove } from './phrases.js';
@@ -304,6 +304,7 @@ export class Learn {
 
   find(square) {
     const ask = this.now.ask[this.asked];
+    this.arrows = this.given();
     if (ask.squares.includes(square)) {
       this.asked++;
       this.hint = [square];
@@ -316,6 +317,9 @@ export class Learn {
       return;
     }
     sfx('mistake');
+    // fast richtig (angegriffen, aber beschützt): ein eigener Satz, und das Brett zeigt Angreifer und Beschützer
+    if (ask.why?.[square]) { this.arrows = guards(this.chess, square); this.mark(); this.tell('bad', ask.why[square], AFTER.mistake); return; }
+    this.mark();
     if (namesPieces(this.chess)) this.tell('bad', `Das ist ${pieceName(this.chess.get(square))}.`, AFTER.mistake, pieceSaid(this.chess.get(square)));
     else this.tell('bad', `Das ist ${square}. ${squareHint(ask.squares[0])}`, AFTER.mistake, squareHint(ask.squares[0]));
   }

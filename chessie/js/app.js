@@ -27,8 +27,8 @@ import { canMate, drawnBy, mateReason, nearDraw, stuck as aimless, times, toward
 import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from './coach.js';
 import { CoachShow } from './coach-show.js';
 import { glow, glowing, onGlow } from './glow.js';
-import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow } from './notice.js';
-import { Notebook, themeOf, noteMove, report } from './notebook.js';
+import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
+import { Notebook, themeOf, noteMove, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
 
@@ -268,10 +268,16 @@ function explainLast(current, again = false) {
       if (!current() || !waiting) return;
       variety.begin();
       hideEvent($('noticeEvent'));                                                   // immer nur ein Gedanke aufs Mal
-      const steps = coachSteps({ ...momentOf(index), again: sameThreat(state.grades, index) || (tried?.index === index && tried.uci === state.moves[index]) }, variety);
+      // beim dritten Mal zum selben Thema reicht ein Schritt (vor dem Eintragen des Halts gefragt, sonst zählte er sich selbst mit);
+      // dazu der Knopf zur Lektion, solange sie nicht gelöst ist. Zurück aus der Lektion steht dieselbe Tafel wieder da
+      const same = sameThreat(state.grades, index) || (tried?.index === index && tried.uci === state.moves[index]), slip = book.game(state.game)?.slips.findLast(({ ply }) => ply === index);
+      const known = Boolean(slip) && (again ? Boolean(slip.short) : !same && wellKnown(book.game(state.game), slip.theme)), short = known && (['missed', 'free'].includes(slip.theme) ? 'chance' : 'reply'), lesson = short ? LESSONS.findIndex(({ id }) => id === THEMES[slip.theme].lesson) : -1;
+      const steps = coachSteps({ ...momentOf(index), again: same, short }, variety);
       prepare(steps.flatMap(({ say }) => say));
-      if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot(({ slips }) => Object.assign(slips.findLast(({ ply }) => ply === index) || {}, { halt: 1 })); }
-      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), actions: [{ label: 'Nochmals versuchen', run: () => { pressed('retry'); tryAgain(index); } }, { label: 'Besseren Zug zeigen', run: () => { pressed('show'); showBetter(index); } }, { label: 'Weiterspielen', run: () => { pressed('go'); waiting(); }, firm: true }] });
+      if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot(({ slips }) => Object.assign(slips.findLast(({ ply }) => ply === index) || {}, { halt: 1, ...(short && { short: 1 }) })); }
+      const toIt = lesson >= 0 && !learn.done(lesson) ? [{ label: `Lektion „${LESSONS[lesson].title}“`, run: () => toLesson(LESSONS[lesson].id) }] : [];
+      // Esc spielt den Zug nicht und öffnet auch keine Lektion: Es entscheidet ein Knopf
+      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), ...(toIt.length && { cancel: () => coachShow.nudge() }), actions: [{ label: 'Nochmals versuchen', run: () => { pressed('retry'); tryAgain(index); } }, { label: 'Besseren Zug zeigen', run: () => { pressed('show'); showBetter(index); } }, { label: 'Weiterspielen', run: () => { pressed('go'); waiting(); }, firm: true }, ...toIt] });
       drawStatus();
       drawFeedback();
     });
@@ -798,6 +804,7 @@ function showEnd(result) {
     // verloren (matt oder aufgegeben): eine Reihe der eigenen Figuren weint, der König in der Mitte
     weepers: result.kind === 'lose' ? { sheet: pixelSheet, color: result.king, types: danceRow('k') } : null,
     count: ownCounts(),
+    note: endNote(),
     actions: [
       // der zweite Versuch aus dem Rückblick hat die Partie gleich beendet
       ...(previous ? [{ label: 'Zurück zur alten Partie', run: () => bringBack(previous) }] : []),
@@ -809,11 +816,19 @@ function showEnd(result) {
   });
 }
 
+// Ein Gedanke aus Chessies Heft im Schlussfenster, nur gegen Chessie: was öfter geschah, mit dem Knopf zur Lektion, oder ein Lob
+function endNote() {
+  if (state.mode !== 'play' || friend() || !endOf()) return null;
+  const moves = state.moves.map((uci, i) => new Chess(fens[i]).move(fromUci(uci))), note = closingNote(closing(book.games, state.game, { fell: fallen(moves, state.color), kept: (ply) => isNotable(state.grades[ply]?.grade) }));
+  return note && { ...note, action: note.lesson ? { label: `Lektion dazu: „${LESSONS.find(({ id }) => id === note.lesson).title}“`, run: () => toLesson(note.lesson) } : null };
+}
+
 const momentsLabel = () => (moments().length > 1 ? 'Wichtigste Momente' : 'Wichtigster Moment');
 const momentsAction = () => ({ key: 'moments', label: momentsLabel(), run: () => review(moments()) });
 // das Schlussfenster geht auf langsamen Geräten auf, bevor der letzte Zug eingestuft ist: Zahlen und Knopf nachtragen
 function completeEnd() {
   setCounts($('noticeResult'), ownCounts());
+  setNote($('noticeResult'), endNote(), true);
   if (moments().length) addAction($('noticeResult'), momentsAction(), 'Partie ansehen');
 }
 

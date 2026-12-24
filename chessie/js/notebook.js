@@ -1,7 +1,7 @@
 // Chessies Heft: was in den letzten Partien gegen Chessie geschah, nur auf diesem Gerät (localStorage, ein einziger Schlüssel).
 // Daraus kommen der Satz am Schluss („das passiert dir öfter“), die kurze Erklärung beim dritten Mal und der Text für „Für Claude
 // kopieren“. Nichts davon verlässt das Gerät, ausser jemand kopiert es selbst. Rein, ohne DOM; geprüft in tests-notebook.js.
-import { GRADES, LEVELS, isNotable } from './judge.js';
+import { GRADES, LEVELS, VALUE, isNotable } from './judge.js';
 
 export const KEY = 'chessie-heft';
 export const GAMES = 20, BYTES = 40000;   // so viele Partien und so viel Platz höchstens
@@ -12,7 +12,7 @@ const OWN = 12;                           // so viele eigene Züge braucht eine 
 // Wovon handelt ein Fehler? name: für den kopierten Text; lesson: die Lektion dazu (fehlt sie, gibt es am Schluss keinen Satz).
 // „pawn“ (nur ein Bauer), „endgame“ und „other“ bekommen nie einen Satz: Dort wüsste Chessie keine Lektion, die sicher hilft
 export const THEMES = {
-  piece: { name: 'Figur verschenkt', lesson: 'werte' },
+  piece: { name: 'Figur verschenkt', lesson: 'sicher' },
   free: { name: 'freie Figur nicht geschlagen', lesson: 'werte' },
   missed: { name: 'Matt verpasst', lesson: 'matt' },
   mated: { name: 'Matt zugelassen', lesson: 'mattbilder' },
@@ -99,25 +99,37 @@ export function noteMove(game, { ply, move, own, theme = '', grade, depth, ms, s
   if (theme) game.slips.push({ ply, move, theme, grade, depth, ms, ...(same && { same: 1 }) });
 }
 
-// Wie oft kam jedes Thema vor? Dieselbe Warnung zweimal hintereinander zählt einmal
+// Wie oft kam jedes Thema vor? Dieselbe Warnung zweimal hintereinander zählt einmal, ein neuer Versuch an derselben Stelle auch
 export function countThemes(games) {
   const count = {};
-  for (const { slips } of games) for (const { theme, same } of slips) if (!same) count[theme] = (count[theme] || 0) + 1;
+  for (const { slips } of games) for (const { theme } of slips.filter((one, i) => !one.same && slips.findIndex((other) => !other.same && other.ply === one.ply && other.theme === one.theme) === i)) count[theme] = (count[theme] || 0) + 1;
   return count;
 }
+
+// So viele Figuren (ohne Bauern) sind den Zügen einer Seite wirklich hergegeben worden: Der Gegner schlägt gleich danach, und mit dem, was
+// der Zug selbst schlug und was man auf demselben Feld zurückholt, fehlen zwei Punkte oder mehr. moves: alle Züge der Partie (chess.js, verbose)
+export const fallen = (moves, color) => moves.filter((move, i) => {
+  const taken = moves[i + 1], back = moves[i + 2];
+  if (move.color !== color || !taken?.captured || taken.captured === 'p') return false;
+  return VALUE[taken.captured] - (VALUE[move.captured] || 0) - (back?.captured && back.to === taken.to ? VALUE[back.captured] : 0) >= 2;
+}).length;
 const ORDER = Object.keys(THEMES);
 const teachable = (count, least) => ORDER.filter((theme) => THEMES[theme].lesson && (count[theme] || 0) >= least).sort((a, b) => count[b] - count[a] || ORDER.indexOf(a) - ORDER.indexOf(b));
 
 // Ein Gedanke zum Schluss der Partie id: { kind: 'again', theme, times (in dieser Partie), all (in den letzten fünf) }, was öfter passiert,
-// oder { kind: 'praise', theme }: Das häufigste Thema der Partien davor blieb diesmal aus. Sonst null
-export function closing(games, id) {
+// oder { kind: 'praise', theme }: Das häufigste Thema der Partien davor blieb diesmal aus. Sonst null.
+// fell: fallen(). Steht man auf Verlust, hält Chessie nicht mehr an, wenn eine Figur fällt; ohne diese Zahl wäre das Lob in 57 von 85
+// gewonnenen Testpartien falsch gewesen. Ohne Erklärungen sagt das Ausbleiben nichts, und nach einem Matt lobt niemand vermiedene Matts
+// kept(ply): Steht an dieser Stelle auch am Ende noch ein Fehler? Sonst wurde der Zug zurückgenommen (undone: Das steht dann im Satz,
+// denn die Zahlen im Schlussfenster zählen nur, was am Ende dasteht)
+export function closing(games, id, { fell = 0, kept = () => true } = {}) {
   const at = games.findIndex((game) => game.id === id);
   if (at < 0) return null;
   const game = games[at], before = games.slice(Math.max(0, at - RECENT + 1), at), now = countThemes([game]), all = countThemes([...before, game]);
   const [usual] = teachable(countThemes(before), 3);
-  if (usual && !now[usual] && game.moves >= OWN) return { kind: 'praise', theme: usual };
+  if (usual && !now[usual] && game.moves >= OWN && game.coach && !(usual === 'piece' && fell) && !(usual === 'mated' && game.end === 'lose')) return { kind: 'praise', theme: usual };
   const [theme] = teachable(now, 1).filter((one) => now[one] >= 2 || all[one] >= 3);
-  return theme ? { kind: 'again', theme, times: now[theme], all: all[theme] } : null;
+  return theme ? { kind: 'again', theme, times: now[theme], all: all[theme], ...(now[theme] >= 2 && game.slips.some((slip) => slip.theme === theme && !slip.same && !kept(slip.ply)) && { undone: true }) } : null;
 }
 
 // Hat Chessie das Thema in dieser Partie schon zweimal ganz erklärt? Dann reicht beim dritten Mal ein Schritt. Ein drohendes Matt

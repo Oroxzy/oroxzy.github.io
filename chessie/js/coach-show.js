@@ -10,7 +10,8 @@ const WALK_MS = 620;
 // So lange nimmt ein Knopf nichts an, der eben an die Stelle eines anderen kam: Rasche Klicks auf dieselbe Stelle spielten sonst den Zug.
 // Er ist währenddessen blass (why.css .is-new); klickt man weiter, beginnt die Zeit von vorn
 const SWAP_MS = 450;
-const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Weiter', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Nächsten Zug zeigen': 'Zeigen', 'Lektion „Matt mit der Dame“': 'Lektion', 'Lektion „Matt mit dem Turm“': 'Lektion', 'Allein weiterspielen': 'Allein weiter' };
+const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Weiter', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Nächsten Zug zeigen': 'Zeigen', 'Allein weiterspielen': 'Allein weiter' };
+const shortOf = (label) => SHORT[label] || (label.startsWith('Lektion „') ? 'Lektion' : label);
 
 export class CoachShow extends WhyShow {
   constructor(options) {
@@ -68,7 +69,7 @@ export class CoachShow extends WhyShow {
     this.row.replaceChildren(...actions.map(({ label, run }, i) => {
       const button = make('button', i ? '' : 'primary');
       // am Handy hoch stehen alle Knöpfe in einer Zeile, dort mit kurzen Wörtern (why.css)
-      button.append(make('span', 'long', label), make('span', 'short', SHORT[label] || label));
+      button.append(make('span', 'long', label), make('span', 'short', shortOf(label)));
       button.setAttribute('aria-label', label);
       button.type = 'button';
       const swapped = before.length > 0 && before[i] !== label;

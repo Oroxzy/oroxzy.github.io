@@ -2,7 +2,7 @@
 // Die Lektionen selbst stehen in lessons.js, den Ablauf auf dem Brett macht learn.js. Geprüft in tests-lessons.js.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { uciOf, fromUci } from './game.js';
-import { PIECE } from './judge.js';
+import { PIECE, VALUE } from './judge.js';
 
 // Sätze, die in jeder Lektion vorkommen; vertont wie die Texte in lessons.js (tools/stimme-texte.mjs)
 export const SAYINGS = {
@@ -45,6 +45,7 @@ export function feedbackTexts(lessons) {
 }
 
 const other = (color) => (color === 'w' ? 'b' : 'w');
+const attackers = (chess, square, color) => chess.attackers(square, color).map((from) => ({ from, to: square, kind: 'threat' }));
 
 // Lernstellungen dürfen ohne Könige oder sonst unvollständig sein
 export const openPosition = (fen) => new Chess(fen, { skipValidation: true });
@@ -73,6 +74,23 @@ export function taskPosition(step) {
   return chess;
 }
 
+// Was kann der Gegner der Seite color einfach wegnehmen? Eine Figur (nie der König), die angegriffen ist und die niemand beschützt
+// oder die ein Angreifer von kleinerem Wert schlägt. Die wertvollste zuerst, by: ihr kleinster Angreifer. Mehr rechnet die Regel
+// nicht (zwei Angreifer gegen einen Beschützer, Schach dazwischen): Die Stellungen der Lektion sind so gebaut, dass das genügt
+export function loose(chess, color) {
+  const worth = (square) => VALUE[chess.get(square).type];
+  return chess.board().flat().filter((piece) => piece && piece.color === color && piece.type !== 'k').flatMap(({ square }) => {
+    const by = chess.attackers(square, other(color)).sort((a, b) => worth(a) - worth(b))[0];
+    return by && (!chess.attackers(square, color).length || worth(by) < worth(square)) ? [{ square, by }] : [];
+  }).sort((a, b) => worth(b.square) - worth(a.square));
+}
+
+// Wer greift die Figur auf square an (rot), und wer beschützt sie (blau)?
+export function guards(chess, square) {
+  const { color } = chess.get(square);
+  return [...attackers(chess, square, other(color)), ...chess.attackers(square, color).map((from) => ({ from, to: square, kind: 'rank1' }))];
+}
+
 // Erfüllt ein Zug das Ziel? goal: genau eine der Eigenschaften unten; move: Zug von chess.js, after: Stellung danach
 export function meets(goal, move, after) {
   if (goal.moves) return goal.moves.includes(uciOf(move));
@@ -81,6 +99,7 @@ export function meets(goal, move, after) {
   if (goal.capture) return Boolean(move.captured) && move.to === goal.capture;
   if (goal.attack) return goal.attack.every((square) => after.attackers(square, move.color).includes(move.to));
   if (goal.safe) return after.attackers(move.to, other(move.color)).length === 0;
+  if (goal.keep) return loose(after, move.color).length === 0;   // nach dem Zug kann der Gegner nichts einfach wegnehmen
   if (goal.block) return move.piece !== 'k' && !move.captured;
   if (goal.castle) return move.flags.includes(goal.castle);
   if (goal.promote) return move.promotion === goal.promote;
@@ -105,11 +124,10 @@ export function wrongText(step, move, after) {
 // Pfeile aus lessons.js: [von, nach, art = 'threat']; '*' = Feld, auf dem die eben gezogene Figur steht. Rot: greift an oder
 // schlägt, blau ('rank1'): geht dorthin
 const arrowOf = (move) => ([from, to, kind = 'threat']) => ({ from: from === '*' ? move.to : from, to, kind });
-const attackers = (chess, square, color) => chess.attackers(square, color).map((from) => ({ from, to: square, kind: 'threat' }));
 const WORTH = 'pnbrqk';
 
 // Was zeigt das Brett, solange ein falscher Zug steht? Der Satz sagt „Eine schwarze Figur nimmt dir die Dame“ – der Pfeil
-// zeigt, welche. step.refute: { zug | default: [Pfeile und Felder] }; bei den Zielen safe, mate und attack rechnet die Regel selbst.
+// zeigt, welche. step.refute: { zug | default: [Pfeile und Felder] }; bei den Zielen safe, keep, mate und attack rechnet die Regel selbst.
 // note: ein Satz zum Pfeil, nur auf dem Bildschirm (die Aufnahme sagt den Satz davor)
 export function refutation(step, move, after) {
   const given = step.refute?.[uciOf(move)] || step.refute?.default;
@@ -119,6 +137,8 @@ export function refutation(step, move, after) {
   if (step.goal?.safe) arrows = attackers(after, move.to, other(move.color)).sort((a, b) => WORTH.indexOf(after.get(a.from).type) - WORTH.indexOf(after.get(b.from).type)).slice(0, 1);
   // „nicht beide“: Was die Figur von dort aus doch angreift, bekommt einen Pfeil; so sieht man, wer fehlt
   if (step.goal?.attack) arrows = step.goal.attack.filter((square) => after.attackers(square, move.color).includes(move.to)).map((to) => ({ from: move.to, to, kind: 'threat' }));
+  // „So schlägt Schwarz eine deiner Figuren“: die wertvollste, die jetzt verloren geht
+  if (step.goal?.keep) arrows = loose(after, move.color).slice(0, 1).map(({ square, by }) => ({ from: by, to: square, kind: 'threat' }));
   if (step.goal?.mate && !after.isGameOver()) {
     // im Schach: irgendein Ausweg; ohne Schach nur, wohin der König gehen kann, ein fremder Bauernzug erklärt nichts
     const ways = after.moves({ verbose: true }), king = ways.filter((m) => m.piece === 'k');
@@ -130,10 +150,12 @@ export function refutation(step, move, after) {
 }
 
 // Pfeile nach der Lösung (bei Fragen ohne explain schon nach einer falschen Antwort): step.proof, bei Doppelangriff und Schach
-// gerechnet. move: der Lösungszug (fehlt bei Fragen)
+// gerechnet, beim Ziel keep der Beschützer. move: der Lösungszug (fehlt bei Fragen)
 export function proofArrows(step, move, after) {
   if (step.proof) return step.proof.map(arrowOf(move));
   if (step.goal?.attack) return step.goal.attack.map((to) => ({ from: move.to, to, kind: 'threat' }));
+  // beschützt statt weggezogen: Die Figur steht noch da. Blau, wer jetzt zurückschlägt (nur das: Zwei Spitzen verdecken die Figur)
+  if (step.goal?.keep) return loose(taskPosition(step), move.color).filter(({ square }) => after.get(square)?.color === move.color).flatMap(({ square }) => guards(after, square).filter((arrow) => arrow.kind === 'rank1'));
   if (step.goal?.check) return attackers(after, after.findPiece({ type: 'k', color: after.turn() })[0], move.color);
   return [];
 }

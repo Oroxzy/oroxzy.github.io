@@ -2,10 +2,12 @@
 // showEvent). Jedes nennt das Fachwort und erklärt es in einem Satz. resultOf, eventOf und countGrades sind rein
 // (ohne DOM) und in tests-core.js geprüft.
 import { SIDE } from './judge.js';
-import { CHECK, eventWords, eventNames, resultWords, resultPhrase, FRIEND } from './phrases.js';
+import { CHECK, eventWords, eventNames, resultWords, resultPhrase, FRIEND, closingText } from './phrases.js';
+import { THEMES } from './notebook.js';
 import { UNIT, SHEET, ANIM, unitRow } from './units.js';
 
 const EVENT_MS = 3600;
+const LATE_MS = 450;          // so lange nehmen die Knöpfe nichts an, wenn sie sich doch einmal verschieben mussten (setNote)
 const other = (color) => (color === 'w' ? 'b' : 'w');
 
 // Ende der Partie oder null. mode 'play': color ist die Farbe des Spielers.
@@ -65,6 +67,9 @@ export function countGrades(grades, total, own) {
   return count;
 }
 
+// Der Gedanke am Schluss in Worten: { kind: 'again' | 'praise', text, lesson (nur bei „again“) } oder null. thought: closing() aus notebook.js
+export const closingNote = (thought) => thought && { kind: thought.kind, text: closingText(thought), ...(thought.kind === 'again' && { lesson: THEMES[thought.theme].lesson }) };
+
 function add(parent, name, className, text = '') {
   const node = document.createElement(name);
   if (className) node.className = className;
@@ -79,9 +84,9 @@ export const danceRow = (main) => { const others = ['p', 'n', 'b', 'r', 'q', 'k'
 // Fenster zum Partieende. box: <div hidden> über dem Brett; image: Bild des Königs; dancers: Bilder von Figuren, die
 // statt des Königs tanzen (ohne Bewegung stehen sie still); weepers: { sheet: Blatt der Pixel-Figuren, color, types }
 // – Figuren, die statt des Königs weinen (Niederlage; ohne Bewegung lassen sie nur den Kopf hängen);
-// count: countGrades() oder null;
+// count: countGrades() oder null; note: Gedanke aus Chessies Heft (setNote);
 // actions: [{ label, run }], der erste ist der Hauptknopf. Jeder Knopf schliesst zuerst das Fenster.
-export function showResult(box, result, { image = '', dancers = [], weepers = null, count = null, actions = [] } = {}) {
+export function showResult(box, result, { image = '', dancers = [], weepers = null, count = null, note = null, actions = [] } = {}) {
   box.replaceChildren();
   box.className = `notice-result ${result.kind}`;
   const card = add(box, 'div', 'notice-card');
@@ -119,6 +124,7 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
   }
   const row = add(card, 'div', 'notice-buttons');
   actions.forEach((action) => addAction(box, action));
+  setNote(box, note);
   close.onclick = () => hideResult(box);
   box.onclick = (event) => { if (event.target === box) hideResult(box); };
   // die Tabulatortaste bleibt im Fenster
@@ -140,11 +146,43 @@ export function addAction(box, { label, run, key = label }, before = '') {
   if (!row) return;
   const all = [...row.children], same = all.find((node) => node.dataset.key === key);
   if (same) { same.textContent = label; return; }
-  const button = add(row, 'button', all.length ? '' : 'primary', label);
+  row.insertBefore(actionButton(box, row, { label, run, key }, all.length ? '' : 'primary'), all.find((node) => node.textContent === before) || null);
+}
+function actionButton(box, parent, { label, run, key }, className = '') {
+  const button = add(parent, 'button', className, label);
   button.type = 'button';
   button.dataset.key = key;
   button.onclick = () => { hideResult(box); run(); };
-  row.insertBefore(button, all.find((node) => node.textContent === before) || null);
+  return button;
+}
+
+// Ein Gedanke aus Chessies Heft in einem eigenen Feld über den Knöpfen: note { kind: 'again' | 'praise', text, action: { label, run }
+// (zur Lektion, der Knopf steht im Feld) oder null }, null nimmt ihn weg.
+// late: Das Fenster ist schon offen. Dann wächst es nach oben, und die Knöpfe bleiben unter dem Finger, wo sie sind; fehlt dafür der
+// Platz oder rücken sie in der Zeile zusammen, nehmen sie einen Augenblick lang nichts an
+export function setNote(box, note, late = false) {
+  const card = box.querySelector('.notice-card'), row = box.querySelector('.notice-buttons'), old = card?.querySelector('.notice-note');
+  if (!row || ((old?.dataset.kind || '') === (note?.kind || '') && (old?.dataset.text || '') === (note?.text || ''))) return;
+  const stay = [...row.children], spots = () => stay.map((button) => button.getBoundingClientRect()), before = late ? spots() : [];
+  old?.remove();
+  if (note) {
+    const field = document.createElement('div');
+    field.className = `notice-note ${note.kind}`;
+    Object.assign(field.dataset, { kind: note.kind, text: note.text });
+    if (note.kind === 'praise') { const star = add(field, 'img', 'notice-star'); star.src = 'pixel/star.png'; star.alt = ''; }
+    add(field, 'p', '', note.text);
+    card.insertBefore(field, row);
+    if (note.action) actionButton(box, field, { ...note.action, key: 'lesson' });
+  }
+  if (!late || !stay.length) return;
+  // getBoundingClientRect misst auf dem Bildschirm, translate in der Schriftgrösse der Seite (Zoom)
+  const zoom = card.getBoundingClientRect().height / card.offsetHeight || 1, lift = (px) => { card.style.translate = `0 ${Math.min(0, px)}px`; };
+  const shift = (parseFloat(card.style.translate.split(' ')[1]) || 0) + (before[0].top - spots()[0].top) / zoom;
+  lift(shift);
+  lift(shift + Math.max(0, box.getBoundingClientRect().top + 2 - card.getBoundingClientRect().top) / zoom);
+  if (!spots().some((now, i) => Math.abs(now.top - before[i].top) > 1 || Math.abs(now.left - before[i].left) > 1)) return;
+  row.classList.add('is-late');
+  setTimeout(() => row.classList.remove('is-late'), LATE_MS);
 }
 
 // der letzte Zug wird oft erst eingestuft, wenn das Fenster schon offen ist

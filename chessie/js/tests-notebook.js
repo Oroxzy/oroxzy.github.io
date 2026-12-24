@@ -1,5 +1,6 @@
 // Tests zu notebook.js (Chessies Heft); läuft in tests-core.js mit
-import { KEY, GAMES, BYTES, THEMES, Notebook, themeOf, noteMove, countThemes, closing, wellKnown, report } from './notebook.js';
+import { Chess } from '../vendor/chess.js/chess.js';
+import { KEY, GAMES, BYTES, THEMES, Notebook, themeOf, noteMove, countThemes, closing, fallen, wellKnown, report } from './notebook.js';
 import { LESSONS } from './lessons.js';
 
 export function notebookTests(check) {
@@ -20,7 +21,7 @@ export function notebookTests(check) {
   const shelf = (start = {}) => { const box = { ...start }; return { box, getItem: (key) => box[key] ?? null, setItem: (key, text) => { box[key] = text; } }; };
   const head = { level: 0, color: 'w', device: 'PC', voice: 'Magnus', help: 'tip', coach: true }, day = Date.UTC(2026, 11, 24, 12);
   const slip = (theme, more = {}) => ({ ply: 0, move: 1, theme, grade: 'blunder', depth: [15, 14], ms: 600, halt: 1, ...more });
-  const play = (id, themes, moves = 20) => ({ id, ...head, moves, end: 'win', tips: 0, lessons: [], depth: [moves, 15 * moves, 14 * moves], wait: [600 * moves, 900], slips: themes.map((theme) => slip(theme)) });
+  const play = (id, themes, moves = 20) => ({ id, ...head, moves, end: 'win', tips: 0, lessons: [], depth: [moves, 15 * moves, 14 * moves], wait: [600 * moves, 900], slips: themes.map((theme, i) => slip(theme, { ply: 2 * i })) });
   const store = shelf(), book = new Notebook(() => store);
   book.change(day, head, (game) => { game.slips.push(slip('piece')); });
   check('Heft: steht unter einem einzigen Schlüssel und ist nach dem Neuladen wieder da', [Object.keys(store.box), new Notebook(() => store).game(day).slips.length], [[KEY], 1]);
@@ -59,7 +60,7 @@ export function notebookTests(check) {
   check('Heft: Der letzte Zug zählt bei Tiefe und Zeit nicht mit, und das Ergebnis bleibt', [JSON.stringify([game.depth, game.wait]) === sums, game.end], [true, 'win']);
 
   // ---------- Schluss-Gedanke ----------
-  const last = (...games) => { const list = games.map((themes, i) => (Array.isArray(themes) ? play(i, themes) : { ...play(i, themes.slips), ...themes, slips: themes.slips.map((theme) => slip(theme)) })), found = closing(list, list.length - 1); return found && [found.kind, found.theme, found.times, found.all].filter((one) => one !== undefined); };
+  const last = (...games) => { const list = games.map((themes, i) => (Array.isArray(themes) ? play(i, themes) : { ...play(i, themes.slips), ...themes, slips: play(i, themes.slips).slips })), found = closing(list, list.length - 1, games.at(-1)); return found && [found.kind, found.theme, found.times, found.all].filter((one) => one !== undefined); };
   check('Schluss: zweimal in dieser Partie', last(['piece', 'free', 'piece']), ['again', 'piece', 2, 2]);
   check('Schluss: einmal genügt nicht, dreimal in fünf Partien schon', [last(['piece']), last(['piece'], ['piece'], ['piece'])], [null, ['again', 'piece', 1, 3]]);
   check('Schluss: Was mehr als vier Partien her ist, zählt nicht', last(['piece'], ['piece'], [], [], [], ['piece']), null);
@@ -67,7 +68,16 @@ export function notebookTests(check) {
   check('Schluss: kein Lob nach einer ganz kurzen Partie', last(['piece', 'piece', 'piece'], { slips: [], moves: 6 }), null);
   check('Schluss: „nur ein Bauer“, Endspiel und anderes bekommen keinen Satz', last(['pawn', 'pawn', 'pawn', 'other', 'other', 'endgame', 'endgame']), null);
   check('Schluss: das Häufigste gewinnt', last(['missed', 'missed', 'piece', 'piece', 'piece']), ['again', 'piece', 3, 3]);
-  check('Schluss: Dieselbe Warnung zweimal hintereinander zählt einmal', countThemes([{ slips: [slip('piece'), slip('piece', { same: 1 })] }]), { piece: 1 });
+  check('Schluss: Dieselbe Warnung zweimal hintereinander zählt einmal', countThemes([{ slips: [slip('piece'), slip('piece', { ply: 2, same: 1 })] }]), { piece: 1 });
+  check('Schluss: Zwei Versuche an derselben Stelle zählen einmal, verschiedene Themen dort einzeln', countThemes([{ slips: [slip('piece'), slip('piece'), slip('free'), slip('piece', { ply: 6 })] }]), { piece: 2, free: 1 });
+  check('Schluss: „keine Figur verschenkt“ nur, wenn wirklich keine fiel', [last(['piece', 'piece', 'piece'], { slips: [], fell: 1 }), last(['piece', 'piece', 'piece'], { slips: ['fork', 'fork'], fell: 2 }), last(['free', 'free', 'free'], { slips: [], fell: 3 })], [null, ['again', 'fork', 2, 2], ['praise', 'free']]);
+  check('Schluss: kein Lob ohne Erklärungen und keins für vermiedene Matts nach dem Matt', [last(['free', 'free', 'free'], { slips: [], coach: false }), last(['mated', 'mated', 'mated'], { slips: [], end: 'lose' }), last(['mated', 'mated', 'mated'], { slips: [], end: 'draw' })], [null, null, ['praise', 'mated']]);
+  const fell = (moves, color = 'w', fen) => { const chess = new Chess(fen); return fallen(moves.split(' ').map((san) => chess.move(san)), color); };
+  check('Hergegeben: Springer umsonst; gegen Bauer und Läufer getauscht nicht; Bauer nie', [fell('e4 e5 Nf3 d6 Nxe5 dxe5 d3'), fell('e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 Nxe5 f6'), fell('e4 d5 a3 dxe4 a4')], [1, 0, 0]);
+  check('Hergegeben: Dame weg, auch wenn man den Läufer zurückholt; für die andere Seite zählt es nicht', [fell('e4 e5 Qg4 d5 Qh4 Qxh4 g3'), fell('e4 e5 Qg4 d5 Qh4 Qxh4 g3', 'b')], [1, 0]);
+  const undone = (themes, stands) => closing([play(0, themes)], play(0, themes).id, { kept: (ply) => stands.includes(ply) })?.undone;
+  const plies = play(0, ['piece', 'piece']).slips.map(({ ply }) => ply);
+  check('Schluss: Zurückgenommene Züge zählen mit, und das steht dabei; steht noch jeder Fehler da, dann nicht', [undone(['piece', 'piece'], plies.slice(0, 1)), undone(['piece', 'piece'], plies)], [true, undefined]);
   check('Schluss: unbekannte Partie', closing([], 7), null);
 
   // ---------- drittes Mal ----------

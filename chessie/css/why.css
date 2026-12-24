@@ -65,7 +65,7 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 .coach-actions { display: grid; grid-template-columns: 1.35fr 1fr; gap: 6px; margin-top: 12px; }
 .coach-actions[hidden] { display: none; }
 .coach-actions button { min-height: 34px; padding: 4px 6px; font-size: 13px; }
-.coach-actions button:is(:first-child, :last-child:nth-child(2)) { grid-column: 1 / -1; }
+.coach-actions button:is(:first-child, :last-child:nth-child(2), :last-child:nth-child(4)) { grid-column: 1 / -1; }
 .coach-actions .short { display: none; }
 html[data-gfx="pixel"] .why-strip { border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); }
 html[data-gfx="pixel"] .why-head { margin: -6px -8px 8px; padding-left: 8px; min-height: 36px; line-height: 36px; border-bottom-color: var(--hud-edge); background: rgba(0, 0, 0, 0.18); }
@@ -123,6 +123,8 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
   html[data-gfx="pixel"] .why-text strong { font-size: 18px; margin-bottom: 2px; }
   .coach-actions { display: flex; margin-top: 8px; }
   .coach-actions button { flex: 1 1 auto; min-height: 44px; padding: 4px; }
+  /* „Weiter“ bleibt ganz rechts, wo es immer steht: Der vierte Knopf, die Lektion, rückt davor */
+  .coach-actions button:nth-child(3):not(:last-child) { order: 1; }
   @container app (max-width: 600px) { .coach-actions .long { display: none; } .coach-actions .short { display: inline; } }
   /* kleines Handy mit grosser Schrift: Überschrift kleiner, damit vom Brett mehr zu sehen bleibt */
   @container app (max-width: 300px) { html[data-gfx="pixel"] .why-text strong { font-size: 15px; } .why-text { min-height: 0; } }
@@ -140,6 +142,7 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
     .why-text { min-height: 0; }
     .coach-actions { display: flex; margin-top: 6px; }
     .coach-actions button { flex: 1 1 auto; min-height: 34px; }
+    .coach-actions button:nth-child(3):not(:last-child) { order: 1; }
     .coach-actions .long { display: none; } .coach-actions .short { display: inline; }
   }
 } }
