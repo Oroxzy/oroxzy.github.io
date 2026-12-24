@@ -5,4 +5,5 @@ export const VOICES = [
   // hiess bis 21.12.2026 „Alter Oswald“; id und Ordner bleiben, damit gespeicherte Wahl und Aufnahmen weiter gelten
   { id: 'oswald', name: 'Magnus', label: 'Grossmeister Magnus', folder: 'voice/de-oswald/', hello: 'Hallo, ich bin Grossmeister Magnus.' },
   { id: 'victoria', name: 'Victoria', label: 'Lady Victoria', folder: 'voice/de/', hello: 'Hallo, ich bin Lady Victoria.' },
+  { id: 'anna', name: 'Anna', label: 'Prinzessin Anna', folder: 'voice/de-anna/', hello: 'Hallo, ich bin Prinzessin Anna.' },
 ];

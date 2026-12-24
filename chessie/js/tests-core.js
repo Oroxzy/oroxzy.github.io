@@ -14,7 +14,8 @@ import { whyTests } from './tests-why.js';
 import { endgameTests } from './tests-endgame.js';
 import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
-import { levels } from './voice.js';
+import { glowTests } from './tests-glow.js';
+import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
 import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
@@ -125,6 +126,12 @@ export async function runTests() {
   check('Zurückschlagen: Dame für einen Bauern bleibt ein Gewinn', answer(new Chess(qxd8.before).fen(), after('e4', 'e5', 'd4', 'exd4', 'Qxd4', 'd6', 'Qxg7')[1], ['f8g7', 'g1f3', 'g8f6']), 'Dein Läufer schlägt die gegnerische Dame. Damit gewinnst du eine Dame.');
   check('Zurückschlagen: nur ein Teil kommt zurück', reasons('4k3/8/2p5/3N4/8/8/8/4K3 b - - 0 20', 'c6d5', { pv: ['c6d5', 'e1e2', 'e8e7'], score: { cp: 0 }, last: { captured: 'q', to: 'd5' } }).find((r) => r.kind === 'trade').say, [WHY.partly]);
 
+  // Kommt der Gewinn erst viel später, sagt Chessie wenigstens, was geschlagen wird, und nicht „Ein ruhiger Zug“
+  const taken = (fen, pv, last) => explainMove(fen, { cp: 60, pv }, { last }).map((r) => r.text).join(' ');
+  check('Schlagzug ist nie ein ruhiger Zug', taken('r3kb1r/pppbpppp/2n2n2/6P1/3P1B2/2N4P/PqP1NP2/R2QKB1R b KQkq - 0 9', 'c6d4 d1d4 b2a1 e1d2 f6e4 c3e4 a1d4 e2d4'.split(' ')), 'Dein Springer schlägt den gegnerischen Bauern.');
+  const [philidor, bxf6] = after('e4', 'e5', 'Nf3', 'd6', 'd4', 'Bg4', 'dxe5', 'Bxf3', 'Qxf3', 'dxe5', 'Bc4', 'Nf6', 'Qb3', 'Qe7', 'Nc3', 'c6', 'Bg5', 'b5', 'Bxf6');
+  check('Zurückschlagen ist nie ein ruhiger Zug', taken(philidor, 'e7f6 c3b5 c6b5 c4b5 b8c6'.split(' '), bxf6), 'Deine Dame schlägt zurück, es ist also ein Tausch.');
+
   // schlechte Stellungen und schwache Züge nicht schönreden
   const why = (fen, line, options) => explainMove(fen, line, options).map((r) => r.kind);
   const calm = { cp: 20, pv: ['a1b1'] }, quietFen = '4k3/p4pp1/7p/8/8/7P/P4PP1/R5K1 w - - 0 30';
@@ -215,7 +222,7 @@ export async function runTests() {
   check('Klang: Lautheit', Math.round(loud.gain * 100) / 100, 0.4);
   check('Klang: leise höchstens vierfach', measure(tone(0.02), 1000).gain, 4);
   check('Klang: nur Stille', measure(new Float32Array(100), 1000).length, 0);
-  check('Klänge für alle Ereignisse', Object.keys(SOUNDS).length, 25);
+  check('Klänge für alle Ereignisse', Object.keys(SOUNDS).length, 26);
 
   // Speichern und Link
   const game = { startFen: START, moves: ['e2e4', 'e7e5'] };
@@ -401,12 +408,19 @@ export async function runTests() {
   check('Stimme: kein Doppelpunkt vor einem ganzen Satz', [...voiced].filter((text) => /: [A-ZÄÖÜ]/.test(text)), []);
   check('Ruhe: der Turm steht still', [...Array(12).keys()].map((tick) => idleFrame(tick, 0, true, 'r')).join(''), '000000000000');
   lessonTests(check);
+  await glowTests(check);
   check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);
   // Stimme: zwei Sätze, der zweite doppelt so laut → am Schluss gleich laut
   const hum = (seconds, height) => Array.from({ length: seconds * 8000 }, (_, i) => height * Math.sin(i / 3));
   const parts = levels(Float32Array.from([...hum(1, 0.05), ...hum(0.5, 0), ...hum(1, 0.1)]), 8000);
   check('Stimme: jeder Satz für sich', parts.map((p) => [p.from, p.to]), [[0, 1], [1.5, 2.5]]);
   check('Stimme: danach gleich laut', parts.map((p, i) => (p.gain * [0.05, 0.1][i] / Math.SQRT2).toFixed(3)), ['0.080', '0.080']);
+  // Teile: leise und laut, mit Stille darum, 0,5 s Pause → gleich laut, die Pause wie bestellt, Anfang und Ende weich
+  const still = (seconds) => Array(seconds * 8000).fill(0), take = (height) => Float32Array.from([...still(0.3), ...hum(1, height), ...still(0.4)]);
+  const line = joined([take(0.05), take(0.2)], [0.5], 8000), power = (from, to) => Math.sqrt(line.slice(from * 8000, to * 8000).reduce((sum, v) => sum + v * v, 0) / ((to - from) * 8000)).toFixed(3);
+  check('Stimme: zwei Teile, Länge und Pause', [(line.length / 8000).toFixed(2), power(1.1, 1.5)], ['2.62', '0.000']);
+  check('Stimme: beide Teile gleich laut', [power(0.2, 0.9), power(1.7, 2.4)], ['0.080', '0.080']);
+  check('Stimme: Teile beginnen und enden still', [line[0], line.at(-1)].map(Math.abs), [0, 0]);
   check('Szene: Blick bei gedrehtem Brett', [pawnMove.actors[0].face, flippedScene.actors[0].face, takes.p.actors[0].face, takes.p.victims[0].face], [1, -1, -1, 1]);
   // Schnee im Wintermodus (snow.js): nur dann, nur mit Bewegung, nur im sichtbaren Tab
   const winter = { season: 'xmas', motion: 'on', hidden: false };

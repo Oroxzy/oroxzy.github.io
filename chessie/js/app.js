@@ -6,13 +6,13 @@ import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
 import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, keptGain, unanswered, stopsMate, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
-import { sfx, moveCues, initSound } from './sound.js';
+import { sfx, moveCues, initSound, glowSound } from './sound.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
 import { SAYINGS } from './lesson-rules.js';
@@ -23,8 +23,9 @@ import { whyOver } from './why.js';
 import { WhyShow, Marks } from './why-show.js';
 import { whyNot, whyIdle, guardOf } from './refuse.js';
 import { canMate, drawnBy, mateReason, nearDraw, stuck as aimless, times, towardsMate, winning } from './endgame.js';
-import { coachSteps, sameThreat, betterStep, feedbackTexts, MUCH } from './coach.js';
+import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from './coach.js';
 import { CoachShow } from './coach-show.js';
+import { glow, glowing, onGlow } from './glow.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow } from './notice.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
@@ -75,6 +76,7 @@ let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 's
 let landed = Promise.resolve(); // erfüllt, sobald der letzte Zug ganz zu Ende gelaufen ist (beim Matt: der König liegt)
 let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstufung, Partieende) gespielt ist
 let waiting = null;           // Chessie wartet mit ihrem Zug, bis die Erklärung zum Fehler vorbei ist: () => weiterspielen
+let signAsked = -1;           // Zug, dessen Zeichen gerade erklärt wird
 let retry = -1;               // Nummer des Zugs, den man gerade nochmals versucht
 let previous = null;          // die alte Partie, wenn der zweite Versuch aus dem Rückblick eine neue beginnt
 let helped = false;           // stand der beste Zug schon da, als man zog? Dann gibt es kein Lob für ein gutes Auge
@@ -122,7 +124,7 @@ const learn = new Learn({ board: () => board, engine, askPromotion, closePromoti
 // Lektion öffnen; mit „Zurück zur Partie“ oder „Spielen“ geht es danach in der Partie weiter
 let fromGame = false;
 const toLesson = (id) => { fromGame = true; learn.lesson = LESSONS.findIndex((one) => one.id === id); learn.step = 0; quiet(); state.mode = 'learn'; refresh(); };
-const showing = { pieceImage, lesson: () => (learn.done(LESSONS.findIndex(({ id }) => id === 'werte')) ? null : () => toLesson('werte')), board: () => board, speaking, voiced: () => isOn() && !$('gameSay').hidden, speak: (texts) => { quiet(); tell(texts, 0.1); } };
+const showing = { pieceImage, lesson: () => (learn.done(LESSONS.findIndex(({ id }) => id === 'werte')) ? null : () => toLesson('werte')), board: () => board, speaking, spoken, voiced: () => isOn() && !$('gameSay').hidden, speak: (texts) => { quiet(); tell(texts, 0.1); } };
 const backToEnd = () => { quiet(); const result = endOf(); if (result) showEnd(result); };
 const whyShow = new WhyShow({ ...showing, strip: $('why'), onClose: backToEnd });
 function showWhy() {
@@ -614,6 +616,7 @@ async function promotionHelp(options, prefer) {
 function askPromotion(color, { rate = null, now = false } = {}) {
   const box = $('promotion');
   closePromotion();
+  hideEvent($('noticeEvent'));                              // „Der Gegner hat umgewandelt“ stünde sonst über der eigenen Wahl
   return new Promise((resolve) => {
     let open = true;
     closePromotion = () => done(null);
@@ -694,6 +697,7 @@ function play(uci, byPlayer) {
   state.moves.push(uci);
   state.cursor++;
   rebuild();
+  if (chess.isGameOver()) endDue = state.moves.join();
   // der Zug läuft sichtbar übers Brett: der des Computers gemächlich, der eigene flott; Klang beim Aufsetzen
   const move = new Chess(prev).move(fromUci(uci)), game = chess, ply = state.cursor;
   let done;
@@ -739,7 +743,7 @@ function announce(move, game, ply) {
     tell([!(full && event.alone) && event.name, full && event.more, event.check && event.name !== CHECK && CHECK, opening && openingSaid(opening)], event.check ? 0.9 : 0.4, round);
     // die Einblendung weicht dem Geschehen aus: Spielt es oben, steht sie unten
     const square = game.inCheck() ? game.findPiece({ type: 'k', color: game.turn() })[0] : move.to;
-    showEvent($('noticeEvent'), event, { place: away(square), hold: speaking });
+    if ($('promotion').hidden) showEvent($('noticeEvent'), event, { place: away(square), hold: speaking });
   });
 }
 
@@ -1082,6 +1086,7 @@ function resignedNow(loser) {
   quiet(true);
   hideEvent($('noticeEvent'));
   sfx(result.kind === 'win' ? 'win' : 'lose');
+  endDue = state.moves.join();
   draw();
   const open = () => { if (friend() && resigned()) openResult(result); };
   if (!board.celebrate(loser === 'w' ? 'b' : 'w', open, { cheer: result.kind === 'win' })) setTimeout(open, RESULT_DELAY);
@@ -1103,7 +1108,7 @@ const onlineRefusal = () => (atEnd() ? onlineHint() : 'Geh mit ↷ zum letzten Z
 function draw() {
   document.documentElement.dataset.view = state.mode;
   document.querySelectorAll('button[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
-  if (learning()) { verdict.clear(); learn.enter(); return; }
+  if (learning()) { verdict.clear(); learn.enter(); shine(); return; }
   const last = state.cursor ? fromUci(state.moves[state.cursor - 1]) : null;
   const kings = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
   const mate = chess.isCheckmate() ? kings : null;
@@ -1121,6 +1126,18 @@ function draw() {
   drawVerdict();
   whyShow.redraw();
   coachShow.redraw();
+  shine();
+}
+
+// Wo es nur mit einem Knopf weitergeht, leuchtet er (glow.js): die Einladung, solange das Gegenüber fehlt, und „Neu“, wenn
+// die Partie zu Ende und ihr Schlussfenster zu ist (oder der Spielraum voll oder abgelaufen)
+let endDue = null;            // die Partie, deren Schlussfenster gleich aufgeht (zuerst jubeln die Figuren)
+function shine() {
+  const game = state.moves.join(), idle = state.mode === 'play' && !coachShow.active && !whyShow.active && $('noticeResult').hidden;
+  if (!$('noticeResult').hidden || !endOf()) endDue = null;      // offen oder zurückgenommen: Es geht nicht mehr gleich auf
+  const over = (endDue !== game && endOf()) || (friend() && ['full', 'gone'].includes(online.status));
+  glow('invite', idle && friend() && online.ready && !together() ? $('friendLink') : null, { key: online.room?.code });
+  glow('fresh', idle && over ? $('newButton') : null, { key: game });
 }
 
 function drawBoard(last, kings, mate) {
@@ -1359,15 +1376,20 @@ function drawFeedback() {
   let index = state.cursor - 1;
   if (state.mode === 'play' && index >= 0 && !ownMove(index)) index--;
   const grade = index >= 0 && ownMove(index) ? state.grades[index] : null;
+  if (signAsked !== index) signAsked = -1;                  // beim nächsten Zug geht die Erklärung wieder zu
   $('feedbackCard').hidden = !grade || help() === 'off';
   if (!grade) return;
   const box = $('feedback');
-  const { label, mark } = GRADES[grade.grade];
-  box.innerHTML = `<p><strong>${sans[index]}</strong> <span class="grade ${grade.grade}">${mark} ${label}</span></p>`;
+  const { label, mark } = GRADES[grade.grade], asked = signAsked === index, held = box.contains(document.activeElement) && document.activeElement.matches('.grade-ask');
+  box.innerHTML = `<p><strong>${sans[index]}</strong> <button type="button" class="grade-ask grade ${grade.grade}" aria-expanded="${asked}" title="Was heisst das?">${mark} ${label}<span aria-hidden="true">?</span></button></p>${asked ? `<p class="grade-means">${MEANS[grade.grade]}</p>` : ''}`;
+  const ask = box.querySelector('.grade-ask');
+  ask.onclick = () => { signAsked = asked ? -1 : index; drawFeedback(); };
+  if (held) ask.focus({ preventScroll: true });
   // bis die Erklärtafel kommt, steht hier nur das Urteil; solange sie läuft, verrät die Tafel nichts
   if (soon(index)) return;
   const secret = coachShow.active || waiting || retry >= 0;
-  for (const text of feedbackTexts(momentOf(index), secret)) box.append(Object.assign(document.createElement('p'), { textContent: text }));
+  const luck = state.mode === 'play' && !friend() && state.cursor === index + 2 ? luckOf(state.grades, state.moves, fens, index) : null;
+  for (const text of feedbackTexts({ ...momentOf(index), luck }, secret)) box.append(Object.assign(document.createElement('p'), { textContent: text }));
   if (secret || ['good', 'best'].includes(grade.grade)) return;
   const row = document.createElement('div');
   row.className = 'buttons';
@@ -1583,6 +1605,7 @@ function setUp() {
   };
   document.querySelectorAll('button[data-mode]').forEach((b) => { b.onclick = () => { if (state.mode !== b.dataset.mode) { state.mode = b.dataset.mode; board.stopCelebrating(); quiet(); hideEvent($('noticeEvent')); if (friend() && online.last && adoptRoom(online.last)) return; refresh(); } }; });
   $('lessonReturn').onclick = () => { state.mode = 'play'; quiet(); refresh(); };
+  new MutationObserver(shine).observe($('noticeResult'), { attributes: true, attributeFilter: ['hidden'] });
   $('newButton').onclick = () => {
     sound('newgame');
     // gegen ein Gegenüber: neue Partie heisst neuer Raum mit neuem Link
@@ -1646,6 +1669,7 @@ function setUp() {
     newGame(game.startFen, game.moves);
     $('positionInput').value = '';
     offerBack('Geladen.', before);
+    showBoard();            // Handy: Das Feld zum Laden steht weit unter dem Brett
   };
   $('moveList').onclick = (e) => { const b = e.target.closest('button'); if (b) { sound('undo'); goTo(Number(b.dataset.ply)); } };
   const rankOf = (e) => { const b = e.target.closest?.('button[data-rank]'); return b ? Number(b.dataset.rank) : null; };
@@ -1700,11 +1724,14 @@ function setUp() {
   initZoom($('zoomControl'));
   arrange();
   new ResizeObserver(arrange).observe(document.querySelector('.chess-layout'));
+  // nach dem Neuladen wie beim ersten Öffnen: Die alte Rollposition gälte für eine Seite, die noch wächst (Handy quer: 52 Punkte zu weit)
+  history.scrollRestoration = 'manual';
   const framed = () => requestAnimationFrame(() => requestAnimationFrame(frameBoard));
   window.addEventListener('load', () => { if (!window.scrollY) framed(); });
   matchMedia('(orientation: portrait)').addEventListener('change', framed);
   initTheme($('themeButton'));
   initSound($('soundButton'));
+  onGlow((spot) => glowSound(() => glowing() === spot));
   // Weihnachtsmodus: der Haken steht nur im Dezember da. Aus gilt für dieses Jahr; die Bilder werden beim Laden gewählt,
   // darum lädt die Seite neu (ohne ?weihnachten=…, das sonst Vorrang hätte)
   if (new Date().getMonth() === 11) {

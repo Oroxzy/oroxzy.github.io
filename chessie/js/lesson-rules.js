@@ -102,6 +102,42 @@ export function wrongText(step, move, after) {
   return step.wrong?.[uciOf(move)] || step.wrong?.default || SAYINGS.wrong;
 }
 
+// Pfeile aus lessons.js: [von, nach, art = 'threat']; '*' = Feld, auf dem die eben gezogene Figur steht. Rot: greift an oder
+// schlägt, blau ('rank1'): geht dorthin
+const arrowOf = (move) => ([from, to, kind = 'threat']) => ({ from: from === '*' ? move.to : from, to, kind });
+const attackers = (chess, square, color) => chess.attackers(square, color).map((from) => ({ from, to: square, kind: 'threat' }));
+const WORTH = 'pnbrqk';
+
+// Was zeigt das Brett, solange ein falscher Zug steht? Der Satz sagt „Eine schwarze Figur nimmt dir die Dame“ – der Pfeil
+// zeigt, welche. step.refute: { zug | default: [Pfeile und Felder] }; bei den Zielen safe, mate und attack rechnet die Regel selbst.
+// note: ein Satz zum Pfeil, nur auf dem Bildschirm (die Aufnahme sagt den Satz davor)
+export function refutation(step, move, after) {
+  const given = step.refute?.[uciOf(move)] || step.refute?.default;
+  if (given) return { arrows: given.filter(Array.isArray).map(arrowOf(move)), hint: given.filter((item) => typeof item === 'string') };
+  let arrows = [], note = '';
+  // ein Pfeil genügt, der von der kleinsten Figur: Drei Spitzen auf einem Feld verdecken die Dame darauf
+  if (step.goal?.safe) arrows = attackers(after, move.to, other(move.color)).sort((a, b) => WORTH.indexOf(after.get(a.from).type) - WORTH.indexOf(after.get(b.from).type)).slice(0, 1);
+  // „nicht beide“: Was die Figur von dort aus doch angreift, bekommt einen Pfeil; so sieht man, wer fehlt
+  if (step.goal?.attack) arrows = step.goal.attack.filter((square) => after.attackers(square, move.color).includes(move.to)).map((to) => ({ from: move.to, to, kind: 'threat' }));
+  if (step.goal?.mate && !after.isGameOver()) {
+    // im Schach: irgendein Ausweg; ohne Schach nur, wohin der König gehen kann, ein fremder Bauernzug erklärt nichts
+    const ways = after.moves({ verbose: true }), king = ways.filter((m) => m.piece === 'k');
+    const out = king.find((m) => !m.captured) || (after.inCheck() ? ways.find((m) => m.captured) || ways[0] : king[0]);
+    if (out) arrows = [{ from: out.from, to: out.to, kind: out.captured ? 'threat' : 'rank1' }];
+    if (out?.piece === 'k') note = `Der ${out.color === 'w' ? 'weisse' : 'schwarze'} König kann noch ${out.captured ? `auf ${out.to} schlagen` : `nach ${out.to}`}.`;
+  }
+  return { arrows, hint: [], note };
+}
+
+// Pfeile nach der Lösung (bei Fragen ohne explain schon nach einer falschen Antwort): step.proof, bei Doppelangriff und Schach
+// gerechnet. move: der Lösungszug (fehlt bei Fragen)
+export function proofArrows(step, move, after) {
+  if (step.proof) return step.proof.map(arrowOf(move));
+  if (step.goal?.attack) return step.goal.attack.map((to) => ({ from: move.to, to, kind: 'threat' }));
+  if (step.goal?.check) return attackers(after, after.findPiece({ type: 'k', color: after.turn() })[0], move.color);
+  return [];
+}
+
 // Kürzester Weg, auf dem die Figur von square alle Sterne einsammelt: Liste von Zügen (uci) oder null.
 // Breitensuche; auch geschlagene Figuren (Sterne auf Figuren) zählen.
 export function starPath(chess, square, stars) {

@@ -185,6 +185,11 @@ html button.primary.primary:disabled, html button.primary.primary:disabled:hover
 .threat { margin: 8px 0 0; padding: 8px 10px; border-left: 4px solid var(--threat); background: var(--soft); border-radius: 4px; font-size: var(--fs-m); }
 .grade { font-weight: 700; } .grade.best, .grade.good, .grade.found { color: var(--green); } .grade.inaccuracy { color: #a16207; } .grade.missed { color: #1d4ed8; } .grade.mistake, .grade.blunder { color: var(--red); }
 html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="dark"] .grade.missed { color: #7db4ff; }
+/* Zeichen antippen: „Was heisst das?“ */
+.grade-ask { min-height: 0; margin-left: 6px; padding: 2px 6px; font-size: inherit; }
+.grade-ask span { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; border: 2px solid currentColor; font-size: 12px; line-height: 1; }
+#feedback .grade-means { padding: 6px 10px; border-left: 4px solid var(--accent); background: var(--soft); }
+@media (pointer: coarse) { .grade-ask { min-height: 38px; padding: 6px 10px; } }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
 .opening { margin: 2px 0 6px; font-size: var(--fs-s); color: var(--muted); }
@@ -389,7 +394,7 @@ html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim
 .pixel-board :is(.layer-marks, .layer-dots, .layer-fx, .layer-flash) { shape-rendering: crispEdges; }
 .pixel-board .mark-last { fill: rgba(250, 204, 21, 0.42); stroke: #ffe14a; stroke-width: 6; stroke-dasharray: 0; paint-order: fill; }
 .pixel-board .mark-selected { fill: rgba(37, 99, 235, 0.42); }
-.pixel-board .mark-hint { fill: rgba(22, 163, 74, 0.55); }
+.pixel-board .mark-hint { fill: rgba(22, 163, 74, 0.55); stroke: #4ade80; stroke-width: 6; }
 .pixel-board .mark-check { fill: rgba(220, 38, 38, 0.62); }
 .pixel-board .blocked-x { stroke-width: 10; stroke-linecap: square; stroke-opacity: 0.9; }
 .pixel-board .select-ring { display: block; fill: rgba(10, 30, 80, 0.35); stroke: #9fd8ff; stroke-width: 5; }
@@ -439,7 +444,8 @@ html:not([data-motion="off"]) .pixel-board.beat .select-frame { transform: scale
 .pixel-board .target-diamond.best .line { fill: var(--best); stroke: #ffffff; stroke-width: 4; }
 .pixel-board .target-frame.best .line { stroke: var(--best); }
 
-/* „Weiter“ in den Lektionen pulsiert golden, sobald es weitergehen kann; ohne Bewegung leuchtet es nur */
+/* „Hier geht es weiter“: „Weiter“ in den Lektionen und der eine Knopf neben dem Brett, auf den es gerade ankommt (glow.js),
+   pulsieren golden; ohne Bewegung leuchten sie nur. --glow-t: Ein neu gezeichneter Knopf steigt mitten im Takt ein */
 @keyframes next-glow {
   0%, 100% { box-shadow: 0 0 0 2px rgba(255, 215, 122, 0.75), 0 0 10px 2px rgba(255, 190, 50, 0.45); }
   50% { box-shadow: 0 0 0 3px #ffe08a, 0 0 26px 10px rgba(255, 190, 50, 0.95); filter: brightness(1.18); }
@@ -448,11 +454,11 @@ html:not([data-motion="off"]) .pixel-board.beat .select-frame { transform: scale
   0%, 100% { background: #c98a12; box-shadow: inset 2px 2px 0 #ffd77a, inset -2px -2px 0 #7a4d05, 0 0 0 2px rgba(255, 215, 122, 0.6), 0 0 10px 3px rgba(255, 190, 50, 0.45); }
   50% { background: #ffc531; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 7px rgba(255, 200, 60, 0.75), 0 0 28px 12px rgba(255, 190, 50, 0.9); }
 }
-#lessonNext.glow { animation: next-glow 1.4s ease-in-out infinite; }
-html[data-gfx="pixel"] #lessonNext.glow { animation: px-next-glow 1.2s steps(4, jump-none) infinite; }
+:is(#lessonNext, button).glow { animation: next-glow 1.4s ease-in-out var(--glow-t, 0s) infinite; }
+html[data-gfx="pixel"] :is(#lessonNext, button).glow { color: #1a1203; animation: px-next-glow 1.2s steps(4, jump-none) var(--glow-t, 0s) infinite; }
 /* ohne Bewegung: ruhig, aber deutlich */
-html[data-motion="off"] #lessonNext.glow { animation: none; box-shadow: 0 0 0 3px #ffe08a, 0 0 18px 6px rgba(255, 190, 50, 0.8); }
-html[data-motion="off"][data-gfx="pixel"] #lessonNext.glow { background: #e8a91f; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 6px rgba(255, 200, 60, 0.7), 0 0 18px 6px rgba(255, 190, 50, 0.7); }
+html[data-motion="off"] :is(#lessonNext, button).glow { animation: none; box-shadow: 0 0 0 3px #ffe08a, 0 0 18px 6px rgba(255, 190, 50, 0.8); }
+html[data-motion="off"][data-gfx="pixel"] :is(#lessonNext, button).glow { background: #e8a91f; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 6px rgba(255, 200, 60, 0.7), 0 0 18px 6px rgba(255, 190, 50, 0.7); }
 
 /* ---- Bewertung als Anzeige-Säule ---- */
 html[data-gfx="pixel"] .eval-bar { height: 16px; border: 2px solid var(--hud-edge); background: #14161f; box-shadow: 0 0 0 1px #6d7a91; }

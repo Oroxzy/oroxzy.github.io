@@ -134,9 +134,19 @@ export const GRADES = {
   best: { label: 'Bester Zug', mark: '★' },
   good: { label: 'Gut', mark: '✓' },
   inaccuracy: { label: 'Ungenau', mark: '?!' },        // es gab etwas Besseres; steht nur da, kein Klang, keine Stimme
-  missed: { label: 'Chance verpasst', mark: '◆' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben
+  missed: { label: 'Chance verpasst', mark: '☆' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben; leer, weil der volle Stern der beste Zug ist
   mistake: { label: 'Fehler', mark: '?' },
   blunder: { label: 'Patzer', mark: '??' },            // Figur weg, Matt möglich oder die Partie gekippt
+};
+// Was das Zeichen heisst, wenn man es in der Tafel „Dein letzter Zug“ antippt; nur zu lesen, darum ohne Aufnahme
+export const MEANS = {
+  found: 'Dein Gegner hat einen Fehler gemacht, und du hast ihn ausgenutzt.',
+  best: 'Besser kann man hier nicht ziehen.',
+  good: 'Ein guter Zug. Er macht nichts kaputt.',
+  inaccuracy: 'Das ist kein Fehler. Es gab nur einen etwas besseren Zug.',
+  missed: 'Dein Zug macht nichts kaputt. Aber ein anderer hätte dir viel mehr gebracht.',
+  mistake: 'Nach diesem Zug stehst du deutlich schlechter da als vorher.',
+  blunder: 'Das ist der schlimmste Fehler: Du verlierst dadurch viel oder sogar die Partie.',
 };
 // Züge, nach denen es etwas zu erklären gibt
 export const NOTABLE = ['missed', 'mistake', 'blunder'];

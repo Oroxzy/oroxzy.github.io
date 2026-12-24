@@ -4,7 +4,9 @@
 // moment: { grade, uci, san, before, after (FEN vor und nach dem Zug), reply (uci), reason (explainMistake), gift: { uci, san }
 // (der Zug des Gegners davor) oder null, better, betterUci, betterPhrase, why (Gründe aus explainMove), still (steht trotzdem
 // gut), mate (so viele Züge vor dem Matt stand man, 0: keins), gifted (falsch: der Gegner hatte nichts geschenkt), free (eine Figur blieb umsonst stehen), fades (aber der Gewinn bleibt nicht: dann behauptet Chessie ihn auch nicht), shift (beim Patzer: Bewertung in Worten vorher und nachher), letters (die Zugfolge steht auch in Buchstaben da) } – app.js legt ihn aus der Einstufung an. pick, vary: Abwechslung der Stimme (variety.js).
-import { varyStarts } from './explain.js';
+import { Chess } from '../vendor/chess.js/chess.js';
+import { captureGain, varyStarts } from './explain.js';
+import { pieceOf } from './judge.js';
 import { LEADS, STILL, MISSED_MATE, MISSED_PIECE, gradeWords, moveWords } from './phrases.js';
 
 const square = (uci) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
@@ -71,13 +73,33 @@ export function betterStep({ before, better, betterUci, betterPhrase = [], why =
     fen: before, last: gift ? field(gift.uci) : [], arrows: [{ ...square(betterUci), kind: 'rank1' }], move: square(betterUci), ...(why[0]?.trap && { trap: why[0].trap }), ...marks(why[0]), ...sequence(why[0]?.line, 'rank1'), ...(letters && why[0]?.line && { shift: `Zum Beispiel ${why[0].line.sans.join(', ')}.` }) };
 }
 
+// Chessie hat vor dem Verlust von Dame oder Turm gewarnt und dann etwas anderes gespielt („Anfänger“: in zwei von drei Fällen).
+// Hängt die Figur immer noch, sagt es die Tafel „Dein letzter Zug“: { type, square }, sonst null. Je Feld einmal, höchstens
+// zweimal je Partie. index: der eigene Zug, fens und moves der ganzen Partie, grades mit stopped (Chessie hat angehalten)
+function spared(grades, moves, fens, index) {
+  const { stopped, grade, reply } = grades[index] || {}, square = reply?.slice(2, 4);
+  if (!stopped || !['mistake', 'blunder'].includes(grade) || !square || !fens[index + 2] || moves[index + 1].slice(2, 4) === square) return null;
+  const chess = new Chess(fens[index + 2]), piece = chess.get(square), foe = chess.turn() === 'w' ? 'b' : 'w';
+  if (piece?.color !== chess.turn() || !'qr'.includes(piece.type) || captureGain(chess, square, foe) < 3) return null;
+  return { type: piece.type, square };
+}
+export function luckOf(grades, moves, fens, index) {
+  const now = spared(grades, moves, fens, index);
+  if (!now) return null;
+  const told = [];
+  for (let i = index % 2; i < index; i += 2) { const then = spared(grades, moves, fens, i); if (then && !told.includes(then.square)) told.push(then.square); }
+  return told.length < 2 && !told.includes(now.square) ? now : null;
+}
+const luckText = ({ type, square }) => `Glück gehabt: Chessie hat ${pieceOf(type, 'dein', true)} nicht geschlagen. ${type === 'q' ? 'Sie' : 'Er'} steht immer noch auf ${square} in Gefahr.`;
+
 // Absätze der Tafel „Dein letzter Zug“; secret: der bessere Zug bleibt noch verdeckt (die Erklärung läuft, vielleicht
 // versucht man es nochmals)
-export function feedbackTexts({ grade, reason, better, gift, why, loss = 0, mate = 0, free = false, fades = false, piece = false, gifted = true, shift = [] }, secret = false) {
+export function feedbackTexts({ grade, reason, better, gift, why, loss = 0, mate = 0, free = false, fades = false, piece = false, gifted = true, shift = [], luck = null }, secret = false) {
   free = piece || (free && !fades);
   if (grade === 'found') return [!gifted ? texts(why?.slice(0, 1)) || 'Damit bist du klar im Vorteil.' : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht, und du hast ihn ausgenutzt.` : 'Du hast einen Fehler des Gegners ausgenutzt.'];
   if (grade === 'missed') return [mate ? MISSED_MATE[mate] : !gifted ? (free ? MISSED_PIECE : loss < MUCH ? 'Da war mehr drin.' : 'Hier war viel mehr drin.') : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht.` : 'Der Gegner hat einen Fehler gemacht.', !secret && better && `Besser wäre ${better} gewesen. ${texts(why)}`.trim()].filter(Boolean);
   if (!['inaccuracy', 'mistake', 'blunder'].includes(grade)) return [];
+  if (luck) return [luckText(luck)];
   // ungenau: kein Grund, der nicht trägt, und keine Antwort des Gegners, die nichts erklärt. Kostet der Zug viel, steht wenigstens da, was sich geändert hat
   if (grade === 'inaccuracy') return [!secret && better && `${loss >= MUCH ? 'Viel' : 'Etwas'} besser war ${better}${why?.length ? `: ${texts(why)}` : '.'}`, loss >= MUCH && shift[0] !== shift[1] && `Vorher: ${shift[0]}. Jetzt: ${shift[1]}.`].filter(Boolean);
   return [mate ? MISSED_MATE[mate] : free && MISSED_PIECE, reason && (reason.text ? `Denn jetzt kann der Gegner ${reason.san} spielen. ${reason.text}` : reason.note?.text || ''),

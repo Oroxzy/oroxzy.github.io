@@ -2,19 +2,21 @@
 // sich den Fortschritt. Das Brett gehört app.js; hier läuft alles über this.board(). Jeder Schritt hat eine eigene
 // Nummer (token): Was zu einem alten Schritt gehört und später fertig wird, verfällt.
 import { LESSONS } from './lessons.js';
-import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
+import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, refutation, proofArrows, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
 import { findTypedMove, looksLikeMove, asksPromotion } from './judge.js';
 import { TYPE_HELP, findSaidMove } from './phrases.js';
 import { sfx, moveCues } from './sound.js';
 import { say, follow, hush, prepare, spoken } from './voice.js';
+import { glow } from './glow.js';
 import { showResult, hideResult, danceRow } from './notice.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-learn';
 const DEMO_FIRST = 1100, DEMO_STEP = 650;    // Pause vor dem ersten und zwischen den vorgeführten Zügen (ms)
+const PROOF = 2000;                          // Pause vor dem ersten Zug, wenn nach der Lösung erst noch Pfeile zu sehen sind
 const AFTER = { best: 0.55, mistake: 0.4, draw: 0.9, tip: 0.35, win: 1.7 };  // so lange hat der Klang Vorrang vor der Stimme (s)
-const SHOW_WRONG = 1300;                     // so lange bleibt ein falscher Zug stehen
+const SHOW_WRONG = 1300, SHOW_WHY = 2600;    // so lange bleibt ein falscher Zug stehen; länger, wenn Pfeile zeigen, warum
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // sechs Figuren, die Hauptfigur der Lektion in der Mitte
 
@@ -69,12 +71,14 @@ export class Learn {
   leave() {
     this.active = false;
     this.token++;
+    glow('lesson', null);
     this.closePromotion();
     hush();
     hideResult($('noticeResult'));
     const board = this.board();
     board.selected = null;
     board.marks.goals = [];
+    board.marks.names = {};
     board.shownFen = null;
   }
 
@@ -84,7 +88,7 @@ export class Learn {
     this.chess = openPosition(step.fen);
     this.side = taskPosition(step).turn();
     this.last = [];
-    this.arrows = (step.arrows || []).map(([from, to, kind = 'rank1']) => ({ from, to, kind }));
+    this.arrows = this.given();
     this.hint = step.hint || [];
     this.left = [...(step.stars || [])];
     this.from = step.from || null;
@@ -94,7 +98,12 @@ export class Learn {
     this.count = 0;
     this.tips = 0;
     this.wrongChoices = [];
+    this.takeBack = null;                           // solange ein falscher Zug steht: nimmt ihn sofort zurück
+    this.right = false;                             // der Zug läuft noch, löst die Aufgabe aber schon
   }
+
+  // die Pfeile, die zur Aufgabe gehören
+  given() { return (this.now.arrows || []).map(([from, to, kind = 'rank1']) => ({ from, to, kind })); }
 
   async start() {
     this.reset();
@@ -120,17 +129,33 @@ export class Learn {
     if (step.demo) await this.run(step.demo, token);
   }
 
-  // Handy hoch: Das Brett kommt ins Bild (aus der Liste gewählt, steht man weiter unten), und der Text steht über den Knöpfen
+  // Jeder Schritt beginnt beim Brett (aus der Liste gewählt, steht man am Handy weiter unten)
   reveal() {
-    const place = (id) => $(id).getBoundingClientRect(), wrap = () => document.querySelector('.board-wrap').getBoundingClientRect();
-    if (wrap().top < -wrap().height * 0.3) window.scrollBy(0, wrap().top - 6);
-    if (place('lessonCard').top < 0) window.scrollBy(0, place('lessonCard').top - 6);
-    const by = Math.min(Math.max(place('lessonText').bottom, place('lessonAsk').bottom, place('lessonChoices').bottom) + 6 - place('lessonNext').top, wrap().top - 4);
-    if (by > 0) window.scrollBy(0, by);
+    const place = (element) => element.getBoundingClientRect(), wrap = document.querySelector('.board-wrap'), card = $('lessonCard');
+    if (place(wrap).top < 0) window.scrollBy(0, place(wrap).top - 4);
+    if (place(card).top < 0) window.scrollBy(0, place(card).top - 6);
+    this.uncover();
+  }
+
+  // Verdecken die Knöpfe den Text, oder ist das Brett unten abgeschnitten, beginnt die Seite beim Brett. Immer ganz, nie nur ein
+  // Stück: Sonst stünde das Brett in jedem Schritt woanders. Nur wenn auch das nicht reicht (kleines Handy, sehr grosse Schrift),
+  // rutscht es für den Text oder die Meldung noch höher, höchstens um zwei Fünftel
+  uncover() {
+    // beim Öffnen der Seite ist noch nicht alles an seinem Platz (app.js arrange)
+    if (document.readyState !== 'complete') { window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => { if (this.active) this.uncover(); })), { once: true }); return; }
+    const place = (element) => element.getBoundingClientRect(), wrap = document.querySelector('.board-wrap'), top = place(wrap).top - 4;
+    const under = () => Math.max(...['lessonText', 'lessonAsk', 'lessonChoices', 'lessonResult'].map((id) => place($(id)).bottom)) + 6 - place($('lessonNext')).top;
+    const end = place(document.querySelector('.board-rim') || wrap).bottom;
+    // Handy quer: Das Brett klebt 6 Punkte unter dem Rand, weiter hinauf geht es nicht
+    if (top > 4 && (under() > 0 || end + 4 > innerHeight)) window.scrollBy(0, top);
+    const more = Math.min(under(), place(wrap).top - 4 + place(wrap).height * 0.4);
+    if (more > 0 && place($('lessonCard')).top >= place(wrap).bottom) window.scrollBy(0, more);
   }
 
   next() {
-    if (this.step + 1 < this.here.steps.length) { this.step++; this.start(); } else this.finish();
+    if (this.step + 1 < this.here.steps.length) { this.step++; this.start(); return; }
+    // „Fertig“, während der letzte Zug noch läuft: zuerst steht er, dann kommt der Schluss
+    if (this.right && this.status === 'busy') { this.board().settle(); setTimeout(() => this.finish()); } else this.finish();
   }
 
   back() {
@@ -138,9 +163,9 @@ export class Learn {
   }
 
   // vorführen: ein Zug nach dem anderen; false, wenn der Schritt inzwischen gewechselt hat
-  async run(moves, token) {
+  async run(moves, token, first = DEMO_FIRST) {
     for (const [index, uci] of moves.entries()) {
-      await wait(index ? DEMO_STEP : DEMO_FIRST);
+      await wait(index ? DEMO_STEP : first);
       if (token !== this.token) return false;
       await this.move(uci, 'slow');
       if (token !== this.token) return false;
@@ -167,7 +192,9 @@ export class Learn {
     const board = this.board(), chess = this.chess;
     const king = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
     board.flip(isTask(this.now) && this.side === 'b' && this.now.kind === 'move');
-    board.setPosition(chess.board(), { last: this.last, check: king, mate: king && chess.isCheckmate() ? king : null, ...options });
+    // bei einer offenen Frage steht der König noch: Läge er schon am Boden, wäre die Antwort verraten
+    const asking = this.now.kind === 'choice' && this.status !== 'solved';
+    board.setPosition(chess.board(), { last: this.last, check: king, mate: king && !asking && chess.isCheckmate() ? king : null, ...options });
     board.shownFen = null;       // app.js zeichnet seine Partie später ganz neu
     this.mark();
   }
@@ -182,9 +209,13 @@ export class Learn {
     // von selbst gewählt: Der erste Klick darauf wählt sie an (mit Klang), statt sie abzuwählen
     if (this.status === 'show' && this.now.select && !this.last.length) board.selected = board.preselected = this.now.select;
     if (this.status === 'open' && this.now.kind === 'stars') board.selected = board.preselected = this.from;
-    // explain: zeigt, warum es Schach, Matt oder Patt ist (gesperrte Felder und wer Schach gibt); bei Fragen erst nach der Antwort
-    const why = this.now.explain && ['show', 'solved'].includes(this.status) ? this.explain() : null;
+    // explain: zeigt, warum es Schach, Matt oder Patt ist (gesperrte Felder und wer Schach gibt); bei Fragen erst nach der
+    // Antwort, beim Vorführen erst am Schluss. Endet ein eigener Zug im Patt, zeigen die Kreuze es in jeder Aufgabe
+    const { explain, demo } = this.now, shown = this.status === 'solved' || (this.status === 'show' && (!demo || this.chess.isCheckmate()));
+    const stuck = (this.takeBack || this.status === 'lost') && this.chess.isStalemate();
+    const why = (explain && (shown || explain === 'immer')) || stuck ? this.explain() : null;
     board.marks.blocked = why ? why.blocked : [];
+    board.marks.names = this.now.names || {};
     board.drawMarks();
     board.setArrows(why ? [...this.arrows, ...why.checks] : this.arrows);
   }
@@ -243,6 +274,12 @@ export class Learn {
 
   // Klick auf ein Feld; true, wenn er hier schon erledigt ist
   onSquare(square) {
+    this.takeBack?.();         // steht noch ein falscher Zug da, geht er zurück, und der Klick gilt schon für die Aufgabe
+    // Sterne sammeln: Nur eine Figur zieht. Sie bleibt gewählt, auch wenn man danebenklickt
+    if (this.now.kind === 'stars' && this.status === 'open' && square !== this.from) {
+      if (this.board().selected !== this.from) this.mark();
+      return !this.movesFrom(this.from).some((move) => move.to === square);
+    }
     if (this.now.kind !== 'find') return false;
     if (this.status === 'open') this.find(square);
     return true;
@@ -250,6 +287,7 @@ export class Learn {
 
   // Feld oder Zug aus dem Textfeld; gibt eine Fehlermeldung oder '' zurück
   typed(text) {
+    this.takeBack?.();
     if (this.now.kind === 'find' && this.status === 'open') {
       const square = text.trim().toLowerCase();
       if (!/^[a-h][1-8]$/.test(square)) return 'Schreib ein Feld, zum Beispiel e4.';
@@ -287,14 +325,19 @@ export class Learn {
     if (index === this.now.answer) { this.solve(); if (this.now.then) this.run(this.now.then, this.token); return; }
     if (!this.wrongChoices.includes(index)) this.wrongChoices.push(index);
     sfx('mistake');
+    if (!this.now.explain) { this.arrows = proofArrows(this.now, null, this.chess); this.mark(); }
     this.tell('bad', this.now.why[index], AFTER.mistake);
   }
 
   // einen eigenen Zug ausführen und beurteilen
   async attempt(uci) {
-    const step = this.now, token = this.token, before = { chess: this.chess, last: this.last };
+    const step = this.now, token = this.token, before = { chess: this.chess, last: this.last, arrows: this.arrows, hint: this.hint };
+    const next = playOn(this.chess, uci);
     this.status = 'busy';
     this.message = null;
+    // richtig: zählt ab sofort. Ein Matt läuft über eine Sekunde (der König fällt), und so lange stünde sonst „Überspringen“ da
+    this.right = step.kind === 'move' ? meets(step.goal, next.move, next.chess) : step.kind === 'play' && next.chess.isCheckmate();
+    if (this.right) this.credit();
     this.engine.cancel();
     this.draw();
     const move = await this.move(uci, 'fast');
@@ -303,17 +346,25 @@ export class Learn {
     if (step.kind === 'stars') { this.collect(move); return; }
     if (step.kind === 'play') { await this.answer(token); return; }
     if (meets(step.goal, move, this.chess)) {
-      this.solve();
-      if (step.then) await this.run(step.then, token);
+      this.solve('', '', move);
+      if (step.then) await this.run(step.then, token, this.arrows.length ? PROOF : DEMO_FIRST);
       return;
     }
     sfx('mistake');
-    this.tell('bad', wrongText(step, move, this.chess), AFTER.mistake);
-    await wait(SHOW_WRONG);
-    if (token !== this.token) return;
-    Object.assign(this, before, { status: 'open' });
-    this.place({ motion: 'fast' });
-    this.draw();
+    // Pfeile und Felder zeigen, was der Satz sagt; danach geht der Zug zurück. Ein Klick aufs Brett nimmt ihn gleich zurück
+    const back = () => {
+      this.takeBack = null;
+      Object.assign(this, before, { status: 'open' });
+      this.place({ motion: 'fast' });
+      this.draw();
+    };
+    this.takeBack = back;
+    const { arrows, hint, note } = refutation(step, move, this.chess), text = wrongText(step, move, this.chess);
+    Object.assign(this, { arrows, hint });
+    this.mark();
+    this.tell('bad', note ? `${text} ${note}` : text, AFTER.mistake, text);
+    await wait(this.arrows.length || this.hint.length || this.chess.isStalemate() ? SHOW_WHY : SHOW_WRONG);
+    if (token === this.token && this.takeBack === back) back();
   }
 
   collect(move) {
@@ -329,6 +380,7 @@ export class Learn {
     if (hit) sfx('tip');
     this.chess = withTurn(this.chess, this.side);
     this.status = 'open';
+    this.arrows = this.given();                         // „Der Turm bewacht die dritte Reihe“ gilt auch nach dem ersten Schritt
     this.mark();
     this.draw();
   }
@@ -349,17 +401,26 @@ export class Learn {
     this.draw();
   }
 
-  // extra: Zusatz auf dem Bildschirm, spokenExtra: was davon vorgelesen wird (eine Aufnahme)
-  solve(extra = '', spokenExtra = '') {
-    const { id } = this.here, step = this.now;
-    this.status = 'solved';
+  // die Aufgabe gilt als gelöst
+  credit() {
+    const { id } = this.here;
     this.solved[id] = [...new Set([...(this.solved[id] || []), this.step])];
-    const praise = SAYINGS.praise[this.praise++ % SAYINGS.praise.length];
-    this.message = { tone: 'good', text: [praise, step.done, extra].filter(Boolean).join(' ') };
-    this.arrows = [];
-    this.board().selected = null;
-    this.mark();
     this.save();
+  }
+
+  // extra: Zusatz auf dem Bildschirm, spokenExtra: was davon vorgelesen wird (eine Aufnahme)
+  // move: der Lösungszug, von ihm gehen die Pfeile der Lösung aus
+  solve(extra = '', spokenExtra = '', move = null) {
+    const step = this.now;
+    this.status = 'solved';
+    this.credit();
+    // „Richtig! Richtig. Solange …“: dann das nächste Lob
+    const words = SAYINGS.praise, next = () => words[this.praise++ % words.length], first = next();
+    const praise = step.done?.startsWith(first.slice(0, -1)) ? next() : first;
+    this.message = { tone: 'good', text: [praise, step.done, extra].filter(Boolean).join(' ') };
+    this.arrows = proofArrows(step, move, this.chess);
+    this.board().selected = null;
+    if (step.kind === 'choice') this.place(); else this.mark();
     this.draw();
     if (this.chess.isCheckmate()) this.board().celebrate(this.chess.turn() === 'w' ? 'b' : 'w');      // gelöstes Matt: die Figuren jubeln
     sfx('best');
@@ -369,6 +430,7 @@ export class Learn {
 
   lose(text) {
     this.status = 'lost';
+    this.mark();
     sfx('draw');
     this.tell('bad', text, AFTER.draw);
   }
@@ -382,6 +444,7 @@ export class Learn {
 
   // Tipp: zuerst in Worten, beim zweiten Mal als Pfeil
   async tip() {
+    this.takeBack?.();
     const step = this.now, token = this.token;
     if (this.status !== 'open') return;
     sfx('tip');
@@ -397,7 +460,8 @@ export class Learn {
       if (token !== this.token || this.status !== 'open' || this.chess.fen() !== fen) return;
     }
     if (!uci) { this.tell('tip', SAYINGS.dead, AFTER.tip); return; }
-    this.arrows = [{ ...fromUci(uci), kind: 'rank1' }];
+    // rote Pfeile gehören zur Aufgabe („Der Turm greift deine Dame an“) und bleiben stehen, blass: „Der Pfeil“ ist jetzt der blaue
+    this.arrows = [...this.arrows.filter((arrow) => arrow.kind === 'threat').map((arrow) => ({ ...arrow, faded: true })), { ...fromUci(uci), kind: 'rank1' }];
     this.mark();
     this.tell('tip', SAYINGS.arrow, AFTER.tip);
   }
@@ -426,7 +490,7 @@ export class Learn {
   // ---------- Anzeige ----------
   draw() {
     const { here, now: step } = this, total = here.steps.length;
-    const task = isTask(step), solved = this.status === 'solved', lost = this.status === 'lost';
+    const task = isTask(step), solved = this.status === 'solved', lost = this.status === 'lost', ready = !task || solved || this.right;
     $('lessonTitle').textContent = here.title;
     $('lessonStep').textContent = `Schritt ${this.step + 1} von ${total}`;
     $('lessonKind').hidden = !task;
@@ -438,18 +502,21 @@ export class Learn {
     $('lessonAsk').hidden = !ask;
     const result = $('lessonResult');
     result.className = `lesson-result ${this.message?.tone || ''}`;
-    if (result.textContent !== (this.message?.text || '')) result.textContent = this.message?.text || '';
+    const said = this.message?.text || '', fresh = result.textContent !== said;
+    if (fresh) result.textContent = said;
     this.drawChoices(solved);
 
     $('lessonBack').disabled = this.step === 0 && this.lesson === 0;
     $('lessonTip').hidden = !['find', 'stars', 'move', 'play'].includes(step.kind) || solved || lost;
-    $('lessonTip').disabled = this.status === 'busy';
+    $('lessonTip').disabled = this.status === 'busy' && !this.takeBack;
     $('lessonAgain').hidden = !(step.demo || lost || ((step.kind === 'stars' || step.kind === 'play') && this.count > 0));
     $('lessonAgain').textContent = step.demo ? 'Nochmals zeigen' : 'Von vorn';
-    const next = $('lessonNext'), ready = !task || solved;
+    const next = $('lessonNext');
     next.textContent = ready ? (this.step + 1 < total ? 'Weiter' : 'Fertig') : 'Überspringen';
     next.classList.toggle('primary', ready);
-    this.glow(ready);
+    // „Weiter“ leuchtet golden, sobald es weitergehen kann und die Stimme ausgeredet hat. Ein neuer Schritt oder eine
+    // gelöste Aufgabe fängt von vorn an; „Nochmals hören“ löscht es nicht
+    glow('lesson', ready && !(task && !solved) ? next : null, { key: String(this.token), after: spoken() });
 
     this.drawList();
     $('topPlayer').innerHTML = `<strong>Lektion ${this.lesson + 1} von ${LESSONS.length}</strong>`;
@@ -458,22 +525,13 @@ export class Learn {
       stars: () => `Sterne: ${step.stars.length - this.left.length} von ${step.stars.length} · Züge: ${this.count}`,
       play: () => `Züge: ${this.count} von höchstens ${step.limit}`,
     };
-    $('bottomPlayer').innerHTML = `<strong>${counts[step.kind] ? counts[step.kind]() : task ? (solved ? 'Gelöst' : 'Du bist dran') : 'Schau zu'}</strong>`;
+    $('bottomPlayer').innerHTML = `<strong>${counts[step.kind] ? counts[step.kind]() : task ? (ready ? 'Gelöst' : 'Du bist dran') : 'Schau zu'}</strong>`;
     const bar = $('evalBar'), part = Math.round(((this.step + (ready ? 1 : 0)) / total) * 100);
     bar.className = 'eval-bar progress';
     bar.firstElementChild.style.width = `${part}%`;
     bar.lastElementChild.textContent = '';
     bar.setAttribute('aria-label', `Lektion zu ${part} Prozent durchgearbeitet`);
-  }
-
-  // „Weiter“ leuchtet golden, sobald es weitergehen kann und die Stimme ausgeredet hat. Ein neuer Schritt oder eine
-  // gelöste Aufgabe fängt von vorn an; „Nochmals hören“ löscht es nicht
-  glow(ready) {
-    const next = $('lessonNext'), key = `${this.token}|${ready}`;
-    if (key === this.glowKey) return;
-    this.glowKey = key;
-    next.classList.remove('glow');
-    if (ready) spoken().then(() => { if (key === this.glowKey) next.classList.add('glow'); });
+    if (fresh && said) this.uncover();
   }
 
   drawChoices(solved) {

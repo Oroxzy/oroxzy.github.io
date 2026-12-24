@@ -1,6 +1,7 @@
 // Die Stimme: spielt fertige Aufnahmen (erzeugt mit tools/stimme.ps1); wer spricht, kann man wählen (voices.js). Welche
-// Datei zu welchem Satz gehört, steht im manifest.json der Stimme unter dem Text, wie er auf dem Bildschirm steht. Gibt
-// es zu einem Text keine Aufnahme, bleibt es still. Nach aussen:
+// Datei zu welchem Satz gehört, steht im manifest.json der Stimme unter dem Text, wie er auf dem Bildschirm steht. Lange
+// Sätze sind in Teilen aufgenommen: „a.mp3 0.5 b.mp3“ heisst a, eine halbe Sekunde Pause, b. Gibt es zu einem Text keine
+// Aufnahme, bleibt es still. Nach aussen:
 //   initVoice(knopf, listen)   Knopf „Stimme an/aus“ und Auswahllisten (Victoria, Oswald, Stimme aus)
 //   say(text | [texte], pause) liest vor und bricht ab, was vorher lief; pause = Sekunden, in denen zuerst ein Klang
 //   ausklingen darf; follow(…) ebenso, aber erst nach dem, was gerade läuft; prepare([texte]) lädt im Voraus;
@@ -54,6 +55,34 @@ export function levels(samples, rate, target = LOUDNESS) {
   });
 }
 
+// Teile eines Satzes zu einem Stück: Stille abschneiden (ein Hauch davor und danach bleibt), jeden Teil gleich laut stellen,
+// weich ein- und ausblenden, dazwischen die Pausen (Sekunden). Darum bleibt Victoria sanft: In einem Zug gesprochen fiel sie
+// nach der ersten Pause aus dem Ton. Rein, ohne DOM: getestet in tests-core.js
+export function joined(sounds, pauses, rate, target = LOUDNESS) {
+  const size = Math.round(rate / 50), before = Math.round(rate * 0.04), after = Math.round(rate * 0.08), fade = Math.round(rate * 0.015);
+  let length = 0;
+  const pieces = sounds.map((samples, n) => {
+    const power = [];                                        // Stücke von 20 ms
+    let peak = 0;
+    for (let i = 0; i + size <= samples.length; i += size) {
+      let sum = 0;
+      for (let j = i; j < i + size; j++) { sum += samples[j] * samples[j]; peak = Math.max(peak, Math.abs(samples[j])); }
+      power.push(sum / size);
+    }
+    const top = Math.max(...power), loud = power.filter((p) => p > top * 0.01), heard = (p) => p > top * 0.0006;
+    const from = power.findIndex(heard) * size, to = (power.findLastIndex(heard) + 1) * size;
+    const piece = samples.slice(Math.max(0, from - before), Math.min(samples.length, to + after));
+    const gain = Math.min(target / Math.sqrt(loud.reduce((a, b) => a + b, 0) / loud.length), 0.95 / peak);
+    for (let i = 0; i < piece.length; i++) piece[i] *= gain * Math.min(1, i / fade, (piece.length - 1 - i) / fade);
+    const at = length;
+    length += piece.length + (n < sounds.length - 1 ? Math.max(0, Math.round(pauses[n] * rate) - before - after) : 0);
+    return { piece, at };
+  });
+  const whole = new Float32Array(length);
+  for (const { piece, at } of pieces) whole.set(piece, at);
+  return whole;
+}
+
 // Verzeichnis einer Stimme oder null. no-cache: Der Browser fragt nach, ob es neu ist; sonst zeigte es nach einer neuen
 // Fassung der Website noch bis zu 10 Minuten auf Aufnahmen, die es nicht mehr gibt
 async function fetchIndex(of) {
@@ -78,15 +107,27 @@ function renew(of) {
 
 let missing = () => {};       // eine Aufnahme lässt sich nicht laden (initVoice)
 
+async function load(file) {
+  let response = await fetch(file).catch(() => null);
+  // ein kurzer Aussetzer soll keinen Satz verschlucken
+  if (!response || response.status >= 500) { await new Promise((resolve) => setTimeout(resolve, 500)); response = await fetch(file); }
+  if (!response.ok) throw new Error(`${file}: ${response.status}`);
+  return new OfflineAudioContext(1, 1, 44100).decodeAudioData(await response.arrayBuffer());
+}
+
+// file: Pfad der Aufnahme, bei Teilen „voice/de/a.mp3 0.5 b.mp3“
 function clip(file) {
   if (!clips.has(file)) {
     clips.set(file, (async () => {
-      let response = await fetch(file).catch(() => null);
-      // ein kurzer Aussetzer soll keinen Satz verschlucken
-      if (!response || response.status >= 500) { await new Promise((resolve) => setTimeout(resolve, 500)); response = await fetch(file); }
-      if (!response.ok) throw new Error(`${file}: ${response.status}`);
-      const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await response.arrayBuffer());
-      const samples = buffer.getChannelData(0);
+      const folder = file.slice(0, file.lastIndexOf('/') + 1), takes = file.slice(folder.length).split(' ');
+      const buffers = await Promise.all(takes.filter((_, i) => i % 2 === 0).map((name) => load(folder + name)));
+      if (buffers.length > 1) {
+        const { sampleRate } = buffers[0], samples = joined(buffers.map((b) => b.getChannelData(0)), takes.filter((_, i) => i % 2).map(Number), sampleRate);
+        const buffer = new AudioBuffer({ length: samples.length, sampleRate });
+        buffer.copyToChannel(samples, 0);
+        return { buffer, start: 0, length: buffer.duration, parts: [] };      // schon gleich laut
+      }
+      const [buffer] = buffers, samples = buffer.getChannelData(0);
       return { buffer, ...measure(samples, buffer.sampleRate), parts: levels(samples, buffer.sampleRate) };
     })().catch((error) => { clips.delete(file); console.warn('Stimme fehlt:', error.message); return null; }));
   }

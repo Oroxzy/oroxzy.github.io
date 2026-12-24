@@ -8,6 +8,7 @@ const STORE = 'chessie-sound';
 const FOLDER = 'sounds/';
 const SILENCE = 0.012;        // darunter gilt ein Wert als Stille
 const LOUDNESS = 0.2;         // Ziel: Effektivwert der lautesten 50 ms
+const GLOW_GAP_MS = 4000;
 const LATE_MS = 600;          // ist ein Klang so spät noch nicht geladen, fällt er weg
 // im Wintermodus (index.html setzt data-season="xmas") springen die Springer als Rentiere: Schellen statt Hufe auf Stein
 const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
@@ -33,6 +34,7 @@ export const SOUNDS = {
   mistake: { files: ['mistake'], gain: 0.5 },
   blunder: { files: ['blunder'], gain: 0.65 },
   illegal: { files: ['illegal'], gain: 0.4 },
+  glow: { files: ['glow.wav'], gain: 0.3 },                 // „Feenstaub“, wenn ein Knopf zu leuchten beginnt (tools/leucht-klang.mjs)
   undo: { files: ['undo'], gain: 0.4 },
   flip: { files: ['flip'], gain: 0.5 },
   newgame: { files: ['newgame'], gain: 0.6 },
@@ -65,13 +67,14 @@ let loading = null;
 const clips = new Map();      // Datei → { buffer, start, length, gain }
 const lastFile = {};
 const lastTime = {};
+let ends = 0;                // wann der letzte Klang verklungen ist, ohne „glow“
 let quietUntil = 0;          // solange die Stimme spricht, sind die Klänge leiser
 
 // Klänge für ms Millisekunden zurücknehmen (voice.js); 0 = wieder normal
 export function soften(ms) { quietUntil = performance.now() + ms; }
 
 async function loadClip(file) {
-  const response = await fetch(`${FOLDER}${file}.mp3`);
+  const response = await fetch(FOLDER + (file.includes('.') ? file : `${file}.mp3`));
   if (!response.ok) throw new Error(`${file}: ${response.status}`);
   // entschlüsseln geht auch ohne Klick in die Seite; erst das Abspielen braucht ihn
   const decoder = new OfflineAudioContext(1, 1, 44100);
@@ -106,6 +109,14 @@ function start(name, file) {
   volume.gain.linearRampToValueAtTime(0, end);
   source.connect(volume).connect(context.destination);
   source.start(0, clip.start, clip.length);
+  if (name !== 'glow') ends = Math.max(ends, performance.now() + clip.length * 1000);
+}
+
+// Leiser Klang zum Leuchten (glow.js): erst nach den anderen Klängen, nicht vor dem ersten Klick in die Seite (der Browser holte
+// ihn sonst nach) und höchstens alle vier Sekunden, wer schnell weiterklickt, hört ihn nicht jedes Mal. still(): leuchtet es noch?
+export function glowSound(still) {
+  if (navigator.userActivation?.hasBeenActive === false) return;
+  setTimeout(() => { if (still() && performance.now() - (lastTime.glow ?? -GLOW_GAP_MS) >= GLOW_GAP_MS) sfx('glow'); }, Math.max(0, ends - performance.now()) + 60);
 }
 
 // Klänge eines sichtbaren Zugs: gibt die Funktion für onCue des Bretts zurück. Das Pixel-Brett meldet Schritte beim

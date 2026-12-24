@@ -367,7 +367,8 @@ function findReasons(fen, uci, { pv, score, last, who }) {
     if (castled || strong.some((p) => p.type === 'k')) add('check', `${castled ? actor('r') : now} gibt Schach, ${must}.`, checkPhrase(who));
     else add('check', his ? THEIRS.discovered : WHY.discovered);
   }
-  if (lost && gain < 1) { const even = VALUE[move.captured] >= lost; add('trade', even ? `${me} schlägt zurück, es ist also ein Tausch.` : `${me} schlägt zurück. ${WHY.partly}`, even ? WHY.swap : WHY.partly); }
+  const strikesBack = () => { const even = VALUE[move.captured] >= lost; add('trade', even ? `${me} schlägt zurück, es ist also ein Tausch.` : `${me} schlägt zurück. ${WHY.partly}`, even ? WHY.swap : WHY.partly); };
+  if (lost && gain < 1) strikesBack();
   else if (move.captured && gain < 1 && pv[1]?.slice(2, 4) === landed) { const gives = VALUE[move.piece] - VALUE[move.captured] >= 2; add('trade', `${me} schlägt ${target(move.captured)}. ${gives ? OFFERS : WHY.trade}`, gives ? [] : WHY.trade); }
   else if (move.captured && gain < 1) add('takes', `${me} schlägt ${target(move.captured)}.`, []);
   if (wasHanging && safe && !inCheck && !move.captured) add('rescue', rescuePhrase(move.piece));
@@ -387,6 +388,9 @@ function findReasons(fen, uci, { pv, score, last, who }) {
       if (watched.length) add('center', `${move.piece === 'p' ? 'Damit' : 'Von dort'} kontrolliert ${pieceOf(move.piece, 'dein')} ${watched.length > 1 ? 'die Felder' : 'das Feld'} ${list(watched)} im Zentrum.`, move.piece === 'p' ? WHY.watchPawn : WHY.watch);
     }
   }
+  // Der Gewinn kommt erst viel später und lässt sich nicht benennen: Dann steht wenigstens da, was geschieht (sonst hiesse ein
+  // Schlagzug „ein ruhiger Zug“)
+  if (!out.length && move.captured) { if (lost) strikesBack(); else add('takes', `${me} schlägt ${target(move.captured)}.`, []); }
   if (!out.length && move.piece === 'k' && !move.captured && squaresOf(after, color).length + squaresOf(after, enemy).length <= 12) add('king', WHY.king);
   if (score && score.mate > 5) add('forced-mate', `${his ? THEIRS.sure : WHY.sure} Chessie sieht ein Matt in ${score.mate} Zügen.`, his ? THEIRS.sure : WHY.sure);
   return out;

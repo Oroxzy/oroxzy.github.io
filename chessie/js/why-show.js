@@ -78,7 +78,9 @@ export class Marks {
       return;
     }
     el('polygon', { points }, group);
-    el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◆' ? '!' : mark;
+    // Chance verpasst: leerer Stern, gezeichnet statt geschrieben, damit er auf jedem Gerät gleich aussieht
+    if (grade === 'missed') el('polygon', { class: 'hollow', points: ring(10, 13, 5.5) }, group);
+    else el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark;
   }
 }
 

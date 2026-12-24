@@ -1,11 +1,11 @@
 // Tests zur Einstufung (judge.js), zu „Fehler erklären“ und zum Rückblick (coach.js); läuft in tests-core.js mit
 import { Chess } from '../vendor/chess.js/chess.js';
-import { findTypedMove, looksLikeMove, asksPromotion, gradeMove, tellable, explained, overlooked, stopsFor, keyMoments, GRADES, NOTABLE } from './judge.js';
+import { findTypedMove, looksLikeMove, asksPromotion, gradeMove, tellable, explained, overlooked, stopsFor, keyMoments, GRADES, MEANS, NOTABLE } from './judge.js';
 import { explainMove, explainMistake, mainReason, settled, whatTurned, trapped, traps, severalGood, explainThreat, threatStays, harmless, moveCost, prizeOf, keptGain, unanswered, reasons, exchange, isHanging, lineMotif } from './explain.js';
 import { improvedWords, deedTexts, gradePhrases, gradeWords, moveWords, findSaidMove, movePhrase, inTheEnd, MORE, STILL, MISSED_MATE, REFUSE, refuseText, HOW_IT_MOVES } from './phrases.js';
 import { whyNot, whyIdle, guardOf } from './refuse.js';
 import { OPENINGS } from './openings.js';
-import { coachSteps, sameThreat, betterStep, feedbackTexts } from './coach.js';
+import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf } from './coach.js';
 
 export function coachTests(check, voiced) {
   const rate = (before, after, more) => gradeMove(before, after, more).grade;
@@ -27,6 +27,7 @@ export function coachTests(check, voiced) {
   // 12 Prozentpunkte: gegen „Anfänger“ noch ungenau, ab „Mittel“ ein Fehler; 17 mit verlorener Figur erst bei „Stark“ ein Patzer
   const strict = (before, after, more) => [0, 2, 4].map((level) => rate(before, after, { ...more, level }));
   check('Stufen: Strenge nach Spielstärke', [strict({ cp: 30 }, { cp: -100 }), strict({ cp: 30 }, { cp: -160 }, { lost: 3 })], [['inaccuracy', 'mistake', 'mistake'], ['mistake', 'mistake', 'blunder']]);
+  check('Stufen: jedes Zeichen gibt es einmal, und jedes hat eine kurze Erklärung', [new Set(Object.values(GRADES).map(({ mark }) => mark)).size, Object.keys(MEANS).sort(), Object.values(MEANS).every((text) => text.length <= 90 && text.endsWith('.'))], [Object.keys(GRADES).length, Object.keys(GRADES).sort(), true]);
   check('Stufen: zu erklären sind nur drei', [NOTABLE.every((grade) => GRADES[grade]), NOTABLE], [true, ['missed', 'mistake', 'blunder']]);
   // ---------- der Hauptgrund: was den Unterschied ausmacht, und keine Nebensache ----------
   const main = (fen, played, best, reply, more) => { const { kind, text } = mainReason(fen, played, best, reply, more) || {}; return [kind, text]; };
@@ -295,5 +296,16 @@ export function coachTests(check, voiced) {
   check('Rückblick: nur bis zum Ende der Partie', keyMoments(grades, 5, mine), [2, 4]);
   check('Rückblick: bleibt Platz, kommt das Lob dazu', keyMoments({ 2: grades[2], 8: grades[8] }, 14, mine), [2, 8]);
   check('Rückblick: ein verpasstes Matt zählt mehr als ein kleiner Fehler, der grösste Gewinn kommt vor kleinen', [keyMoments({ 0: { grade: 'missed', loss: 0, mate: 1 }, 2: grades[2], 4: grades[2], 6: grades[6] }, 14, mine), keyMoments({ 0: { grade: 'found', won: 1 }, 2: { grade: 'found', won: 9 }, 4: { grade: 'found', won: 5 } }, 14, mine, 2)], [[0, 2, 6], [2, 4]]);
+  // ---------- Glück gehabt: gewarnt, aber nicht geschlagen ----------
+  const run = (list) => { const chess = new Chess(), all = [chess.fen()]; for (const uci of list) { chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) }); all.push(chess.fen()); } return all; };
+  // die Dame stellt sich dreimal vor den Läufer c8: g4, f5, h3; Chessie zieht jedes Mal nur den a-Bauern
+  const daring = ['e2e4', 'd7d5', 'd1g4', 'a7a6', 'g4f5', 'a6a5', 'f5h3', 'a5a4'], warned = (to) => ({ grade: 'blunder', stopped: true, reply: `c8${to}` });
+  const sins = { 2: warned('g4'), 4: warned('f5'), 6: warned('h3') }, lucky = (marks, list, index) => luckOf(marks, list, run(list), index);
+  check('Glück gehabt: je Feld einmal, höchstens zweimal je Partie', [2, 4, 6].map((index) => lucky(sins, daring, index)), [{ type: 'q', square: 'g4' }, { type: 'q', square: 'f5' }, null]);
+  check('Glück gehabt: dieselbe Dame auf demselben Feld nicht nochmals', lucky({ 2: warned('g4'), 4: warned('g4') }, ['e2e4', 'd7d5', 'd1g4', 'a7a6', 'a2a3', 'a6a5'], 4), null);
+  check('Glück gehabt: nicht, wenn Chessie schlägt, nicht ohne Halt, nicht vor ihrem Zug', [lucky(sins, ['e2e4', 'd7d5', 'd1g4', 'c8g4'], 2), lucky({ 2: { ...warned('g4'), stopped: false } }, daring, 2), lucky(sins, daring.slice(0, 3), 2)], [null, null, null]);
+  check('Glück gehabt: nicht, wenn der Läufer gar nicht mehr hinkommt', lucky(sins, ['e2e4', 'd7d5', 'd1g4', 'e7e6'], 2), null);
+  check('Glück gehabt: nicht für einen Springer', lucky({ 2: warned('h3') }, ['e2e4', 'd7d5', 'g1h3', 'a7a6'], 2), null);
+  check('Glück gehabt: der Satz', ['q', 'r'].map((type) => feedbackTexts({ ...hung, luck: { type, square: 'h1' } }, true)), [['Glück gehabt: Chessie hat deine Dame nicht geschlagen. Sie steht immer noch auf h1 in Gefahr.'], ['Glück gehabt: Chessie hat deinen Turm nicht geschlagen. Er steht immer noch auf h1 in Gefahr.']]);
   check('Rückblick: nichts Besonderes', keyMoments({ 0: grades[0] }, 14, mine), []);
 }

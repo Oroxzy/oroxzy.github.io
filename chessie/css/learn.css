@@ -103,6 +103,23 @@ html[data-gfx="pixel"] .lesson-list button.current { background: var(--accent-so
   .side .lesson-list button { padding: 2px 8px; min-height: 27px; }
 }
 
+/* „Weiter“ und „Überspringen“ bleiben in jedem Schritt am selben Ort: Alle Knöpfe passen in eine Zeile */
+@container app (min-width: 900.02px) and (max-width: 1560px) {
+  .side .lesson-buttons { gap: 5px; }
+  html .side .lesson-buttons button { padding-inline: 4px; }
+  .side .lesson-buttons #lessonNext { min-width: 86px; }
+}
+@container app (max-width: 420px) {
+  .lesson-buttons { gap: 6px; }
+  html .lesson-buttons button { padding-inline: 6px; }
+  .lesson-buttons #lessonNext { min-width: 90px; }
+}
+/* Handy mit sehr grosser Schrift: „Zurück“ als Pfeil, sonst verdeckt eine zweite Knopfzeile den Text */
+@container app (max-width: 300px) {
+  #lessonBack { font-size: 0; min-width: 34px; }
+  #lessonBack::before { content: '‹'; font-size: 20px; line-height: 1; }
+}
+
 /* schmal: Brett, dann gleich die Karte; Eingabefeld und obere Zeile brauchen hier nur Platz */
 @container app (max-width: 900px) {
   html[data-view="learn"] :is(#topPlayer, .type-form) { display: none; }

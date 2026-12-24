@@ -3,6 +3,7 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { WhyShow } from './why-show.js';
 import { el } from './board.js';
+import { glow } from './glow.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const WALK_MS = 620;
@@ -16,6 +17,8 @@ export class CoachShow extends WhyShow {
     super(options);
     this.onStep = options.onStep;
     this.onNudge = options.onNudge;
+    this.spoken = options.spoken;
+    this.halt = 0;                                          // zählt die Tafeln (für glow.js)
     this.row = make('div', 'coach-actions');
     this.strip.classList.add('coach-strip');
     this.strip.append(this.row);
@@ -41,6 +44,7 @@ export class CoachShow extends WhyShow {
   // cancel: was Esc tut (sonst der letzte Knopf, ausser er ist firm); head(Schritt): Kopf der Tafel; also: Schritte, die ein Knopf danach zeigt (nur für die Höhe); keep: Höhe der vorigen Tafel behalten; again: gleich beim letzten Schritt, ohne Stimme (zurück aus einer Lektion); sign(Schritt): Schild am Feld { square, grade, mark } oder null
   begin(steps, { actions = [], onClose = null, trying = false, hint = '', cancel = null, head = this.heading, sign = () => null, also = [], keep = false, again = false } = {}) {
     this.stop();
+    this.halt++;
     Object.assign(this, { actions, trying, hint, cancel, closing: onClose, heading: head, sign });
     this.why = { steps };
     this.strip.classList.toggle('single', steps.length < 2);
@@ -81,17 +85,24 @@ export class CoachShow extends WhyShow {
     this.row.hidden = !actions.length;
     if (held >= 0) (this.row.children[held] || this.row.firstElementChild)?.focus({ preventScroll: true });
     const run = super.play(index, auto);
+    // wartet das Brett auf einen Knopf, leuchtet der Hauptknopf, sobald fertig gezeigt und erklärt ist
+    glow('coach', !this.trying && this.decides ? this.row.firstElementChild : null, { key: `${this.halt}|${index}`, after: run.then(() => this.spoken()) });
     this.onStep();                                          // die Leiste ist je Schritt verschieden hoch
     return run;
+  }
+
+  // geht es nur mit den Knöpfen weiter? Sonst blättert ein Klick aufs Brett oder schliesst den Rückblick
+  get decides() {
+    const { steps } = this.why, last = this.index === steps.length - 1;
+    return last ? !this.closing : Boolean(steps[this.index].wait);
   }
 
   // Klick aufs Brett: weiter; am Ende schliesst er einen Rückblick. Entscheiden die Knöpfe, dann leuchten sie kurz auf,
   // damit niemand vergeblich zu ziehen versucht
   tap() {
-    const { steps } = this.why, last = this.index === steps.length - 1;
-    if (!last && !steps[this.index].wait) this.go(1);
-    else if (last && this.closing) this.close();
-    else this.nudge();
+    if (this.decides) this.nudge();
+    else if (this.closing && this.index === this.why.steps.length - 1) this.close();
+    else this.go(1);
   }
 
   nudge() {
@@ -149,7 +160,7 @@ export class CoachShow extends WhyShow {
     this.cross(line.cross);
   }
 
-  stop() { this.trying = this.rolling = false; this.hint = ''; return super.stop(); }
+  stop() { this.trying = this.rolling = false; this.hint = ''; glow('coach', null); return super.stop(); }
 
   // done: Ist eine Figur gefangen, so viele ihrer Fluchtfelder sind schon durchgestrichen (Infinity: ohne Bewegung alle zugleich)
   draw(done = 0) {

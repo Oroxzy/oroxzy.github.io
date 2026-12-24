@@ -503,6 +503,15 @@ export class Board {
       el('rect', { x: x - 19, y: y - 19, width: 38, height: 38 }, badge);
       el('text', { x, y: y + 1 }, badge).textContent = n;
     }
+    // Namensschilder der Figuren (Lektion 1): { a1: 'Turm', d3e3: 'Bauern' }, bei zwei Feldern in ihrer Mitte
+    for (const [squares, name] of Object.entries(this.marks.names || {})) {
+      const spots = squares.match(/../g).map((square) => this.xy(square)), x = spots.reduce((sum, [left]) => sum + left, 0) / spots.length + 50, y = spots[0][1] + 84;
+      const tag = el('g', { class: 'name-tag' }, layer), back = el('rect', { y: y - 16, height: 32 }, tag), word = el('text', { x, y: y + 1 }, tag);
+      word.textContent = name;
+      const width = (word.getComputedTextLength() || 14 * name.length) + 12;
+      back.setAttribute('x', x - width / 2);
+      back.setAttribute('width', width);
+    }
   }
 
   // ---------- Zugbewegung ----------
