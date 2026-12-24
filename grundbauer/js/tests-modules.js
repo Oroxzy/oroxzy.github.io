@@ -60,7 +60,7 @@ async function loadGroup() {
 
   // Was der Start nicht mehr lädt
   const others = MODES.flatMap((mode) => inJs(MODE_MODULES[mode])).filter((name) => !inJs(MODE_MODULES[START_MODE]).includes(name));
-  const late = [...new Set([...others, 'shared/photo-import.js', 'js/photo-task.js', 'shared/i18n-en.js'])];
+  const late = [...new Set([...others, 'shared/photo-import.js', 'js/photo-task.js', 'js/soil-dialog.js', 'shared/i18n-en.js'])];
   const early = late.filter((name) => start.has(name));
   checks.push(check(!early.length, `Start ohne die Module der anderen Berechnungen, ohne Foto-Dialog und ohne englisches Wörterbuch${early.length ? ` – lädt aber ${early.join(', ')}` : ''}`));
 
@@ -95,7 +95,7 @@ async function loadGroup() {
   }
 
   // Seite und Offline-Speicher (tools/stamp-web-version.mjs)
-  const all = await closure(['js/app.js', ...MODES.flatMap((mode) => inJs(MODE_MODULES[mode])), 'shared/photo-import.js', 'js/photo-task.js', 'shared/i18n-en.js']);
+  const all = await closure(['js/app.js', ...MODES.flatMap((mode) => inJs(MODE_MODULES[mode])), 'shared/photo-import.js', 'js/photo-task.js', 'js/soil-dialog.js', 'shared/i18n-en.js']);
   const html = await readWebFile('index.html');
   if (html) {
     const preload = [...html.matchAll(/<link rel="modulepreload" href="\.\/([^"?]+)\?v=\d+">/g)].map((m) => m[1]);

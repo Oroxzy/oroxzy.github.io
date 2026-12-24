@@ -40,7 +40,7 @@ import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import {
-  COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
+  COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, withSoil, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
   lineSvg, polySvg, arrowSvg,
   LINE_WEIGHTS, dimLine, extLine,
 } from './figure.js';
@@ -72,7 +72,7 @@ function readInput(model, ft) {
   }
   if (!input) return null;
   const strip = ft.shape === 'strip' || ft.shape === 'rect' ? ft.shape === 'strip' : input.strip;
-  const layers = input.layers.filter((x) => fin(x.top)).map((x) => ({ ...x }));
+  const layers = withSoil(input.layers.filter((x) => fin(x.top)).map((x) => ({ ...x })), model);
   if (!layers.length) return null;
   return {
     strip, b: d.b, l: strip ? 1 : fin(d.l) && d.l > 0 ? d.l : input.l, t: d.t,

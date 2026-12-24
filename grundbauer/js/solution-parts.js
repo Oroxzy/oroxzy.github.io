@@ -34,6 +34,7 @@ const TITLES = {
   moments: ['Momente', 'Moments'],
   proofs: ['Nachweise', 'Checks'],
   sheet: ['System und Beiwerte', 'System and coefficients'],
+  sheetBeam: ['System, Last und Bauzustände', 'System, load and construction stages'],
   design: ['Bemessung', 'Design'],
   heave: ['Hydraulischer Grundbruch', 'Hydraulic heave'],
   length: ['Einbindetiefe und Wandlänge', 'Embedment and wall length'],

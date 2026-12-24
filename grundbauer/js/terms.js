@@ -14,11 +14,14 @@
 // K_{\text{}}: Dort findet die Regel alle Zeichen dieser Form, und erst keys (Grundzeichen und Index der gerenderten
 // Formel, z. B. „K_ah1“) wählt die Erklärung. Darum haben solche Begriffe die Regel sub(…) und RegExp-keys.
 import { termsBox } from '../shared/design-terms.js';
+import { isBeamWall } from './model.js';
 
 const T = (de, en) => ({ de, en });
 const EW = ['earth', 'wall'];
 const EARTH = ['earth'];
-const SHEET = ['sheet'];
+const SHEET = ['sheet']; // Spundwand nach der Tabelle Kap. 8
+const BEAM = ['beam']; // Spundwand mehrfach verankert (Durchlaufträger)
+const PILE = ['sheet', 'beam'];
 const WALL = ['wall'];
 const SLOPE = ['slope'];
 const FOOT = ['footing'];
@@ -148,43 +151,90 @@ export const GRUND_TERMS = [
       'Required length of the sheet pile wall from ground level to its toe, in m (without the head projection u).') },
   { areas: SHEET, re: sub('T', 'erf|req'), sym: 'T<sub>erf</sub>', en: 'T<sub>req</sub>',
     text: T('Nötige Einbindetiefe aus der Statik: L<sub>erf</sub> − min(H, H′); mit H′ kleiner als H (wenig Auflast) zählt die fiktive Höhe H′.', 'Required embedment depth from statics: L<sub>req</sub> − min(H, H′); with H′ smaller than H (little surcharge) the fictitious height H′ counts.') },
-  { areas: SHEET, re: /M_\{\\max\}/, sym: 'M<sub>max</sub>',
+  { areas: PILE, re: /M_\{\\max\}/, sym: 'M<sub>max</sub>',
     text: T('Grösstes Biegemoment in der Wand je Meter, in kNm/m. Es bestimmt das Profil.', 'Largest bending moment in the wall per metre, in kNm/m. It decides the section.') },
   { areas: SHEET, re: /(?:^|[^A-Za-z\\])A(?=\s*=)/, sym: 'A',
     text: T('Ankerkraft je Meter Wand in kN/m: So viel muss der Anker halten.', 'Anchor force per metre of wall in kN/m: this is what the anchor has to hold.') },
   { areas: SHEET, re: /z_\{?A/, sym: 'z<sub>A</sub>',
     text: T('Tiefe des Ankers unter OK Gelände, in m.', 'Depth of the anchor below ground level, in m.') },
-  { areas: SHEET, re: sub('W', 'erf|req'), sym: 'W<sub>erf</sub>', en: 'W<sub>req</sub>',
+  { areas: PILE, re: sub('W', 'erf|req'), sym: 'W<sub>erf</sub>', en: 'W<sub>req</sub>',
     text: T('Nötiges Widerstandsmoment der Wand je Meter, in cm³/m: M<sub>max</sub> geteilt durch die zulässige Spannung; je Stahlsorte ein Wert.',
       'Required section modulus of the wall per metre, in cm³/m: M<sub>max</sub> divided by the allowable stress; one value per steel grade.') },
-  { areas: SHEET, re: alone('W'), sym: 'W',
+  { areas: PILE, re: alone('W'), sym: 'W',
     text: T('Widerstandsmoment des Profils aus der Profiltabelle, in cm³/m.', 'Section modulus of the profile from the section table, in cm³/m.') },
-  { areas: SHEET, re: sub('\\\\sigma', 'zul|allow'), sym: 'σ<sub>zul</sub>', en: 'σ<sub>allow</sub>',
+  { areas: PILE, re: sub('\\\\sigma', 'zul|allow'), sym: 'σ<sub>zul</sub>', en: 'σ<sub>allow</sub>',
     text: T('Zulässige Spannung des Stahls in N/mm²; sie hängt von der Stahlsorte ab.', 'Allowable stress of the steel in N/mm²; it depends on the steel grade.') },
-  { areas: SHEET, re: /(?<!_|_\{|,)\\sigma(?![_a-zA-Z])/, sym: 'σ',
+  { areas: PILE, re: /(?<!_|_\{|,)\\sigma(?![_a-zA-Z])/, sym: 'σ',
     text: T('Spannung im Stahl aus dem Moment, in N/mm².', 'Stress in the steel from the moment, in N/mm².') },
-  { areas: SHEET, re: /h_\{?w/, sym: 'h<sub>w</sub>',
+  { areas: PILE, re: /h_\{?w/, sym: 'h<sub>w</sub>',
     text: T('Wasserspiegeldifferenz: so hoch steht das Grundwasser hinter der Wand über der Baugrubensohle, in m.',
       'Head difference: how high the groundwater behind the wall stands above the excavation base, in m.') },
-  { areas: SHEET, re: /G'/, sym: 'G′', keys: ['G′', 'G', /^G_/],
+  { areas: PILE, re: /G'/, sym: 'G′', keys: ['G′', 'G', /^G_/],
     text: T('Gewicht des Bodens unter Auftrieb in der Einbindung je m², in kN/m²: (γ − γ<sub>w</sub>) · T. G′<sub>erf</sub>: so viel braucht es für die Sicherheit F<sub>min</sub>.',
       'Buoyant weight of the soil in the embedded part per m², in kN/m²: (γ − γ<sub>w</sub>) · T. G′<sub>req</sub>: the amount needed for the safety F<sub>min</sub>.') },
-  { areas: SHEET, re: alone('F'), sym: 'F',
+  { areas: PILE, re: alone('F'), sym: 'F',
     text: T('Sicherheit gegen hydraulischen Grundbruch: Gewicht des Bodens geteilt durch den Wasserdruck von unten.',
       'Factor of safety against hydraulic heave: weight of the soil divided by the water pressure from below.') },
-  { areas: SHEET, re: /F_\{\\?min/, sym: 'F<sub>min</sub>',
+  { areas: PILE, re: /F_\{\\?min/, sym: 'F<sub>min</sub>',
     text: T('Verlangte Mindestsicherheit gegen hydraulischen Grundbruch; sie hängt vom Boden ab.', 'Required minimum factor of safety against hydraulic heave; it depends on the soil.') },
-  { areas: SHEET, re: sub('t', 'erf|req'), sym: 't<sub>erf</sub>', en: 't<sub>req</sub>',
+  { areas: PILE, re: sub('t', 'erf|req'), sym: 't<sub>erf</sub>', en: 't<sub>req</sub>',
     text: T('Nötige Einbindetiefe gegen hydraulischen Grundbruch, in m.', 'Required embedment depth against hydraulic heave, in m.') },
-  { areas: SHEET, re: sub('L', 'hyd'), sym: 'L<sub>hyd</sub>',
+  { areas: PILE, re: sub('L', 'hyd'), sym: 'L<sub>hyd</sub>',
     text: T('Wandlänge, die der Grundbruch verlangt: H + t<sub>erf</sub>, dazu ein allfälliger Kopfüberstand u.',
       'Wall length required by the heave check: H + t<sub>req</sub>, plus any head projection u.') },
-  { areas: SHEET, re: sub('T', 'massg|gov'), sym: 'T<sub>massg</sub>', en: 'T<sub>gov</sub>',
+  { areas: PILE, re: sub('T', 'massg|gov'), sym: 'T<sub>massg</sub>', en: 'T<sub>gov</sub>',
     text: T('Massgebende Einbindetiefe: aus der Statik; muss auch der hydraulische Grundbruch nachgewiesen werden, die grössere von beiden.',
       'Governing embedment depth: from statics; where hydraulic heave has to be checked too, the larger of the two.') },
-  { areas: SHEET, re: sub('L', 'Profil|section'), sym: 'L<sub>Profil</sub>', en: 'L<sub>section</sub>',
+  { areas: PILE, re: sub('L', 'Profil|section'), sym: 'L<sub>Profil</sub>', en: 'L<sub>section</sub>',
     text: T('Länge der Profile: H + T<sub>massg</sub>, dazu ein allfälliger Kopfüberstand u.',
       'Length of the sections: H + T<sub>gov</sub>, plus any head projection u.') },
+
+  // ---------- Spundwand mehrfach verankert (Durchlaufträger, solution-anchored.js) ----------
+  { areas: BEAM, re: alone('H'), sym: 'H', text: T('Wandhöhe: Tiefe der Baugrubensohle unter OK Gelände, in m.', 'Wall height: depth of the excavation base below ground level, in m.') },
+  { areas: BEAM, re: alone('h'), sym: 'h', text: T('Aushubtiefe im gerechneten Bauzustand, in m; am Schluss gleich H.', 'Excavation depth in the stage considered, in m; at the end equal to H.') },
+  { areas: BEAM, re: /(?<!_|_\{|,)\\gamma_\{?G/, sym: 'γ<sub>G</sub>',
+    text: T('Teilsicherheitsbeiwert, mit dem Erddruck und Wasserdruck multipliziert werden (Eingabe). Mit 1.0 bleibt alles auf Gebrauchsniveau.',
+      'Partial factor by which earth and water pressure are multiplied (input). With 1.0 everything stays at service level.') },
+  { areas: BEAM, re: sub('E', 'ah'), sym: 'E<sub>ah</sub>', keys: [/^E_ah/],
+    text: T('Aktive Erddruckkraft: Summe des waagrechten Erddrucks von hinten je Meter Wand, in kN/m.', 'Active earth pressure force: sum of the horizontal earth pressure from behind per metre of wall, in kN/m.') },
+  { areas: BEAM, re: sub('E', 'ph'), sym: 'E<sub>ph</sub>', keys: [/^E_ph/],
+    text: T('Erdwiderstand: So viel kann der Boden vor der Wand unter der Sohle höchstens dagegenhalten, in kN/m.', 'Passive resistance: the most the soil in front of the wall below the base can resist, in kN/m.') },
+  { areas: BEAM, re: alone('f'), sym: 'f',
+    text: T('Faktor der Umlagerung: Die Lastfigur ist um so viel grösser als der aktive Erddruck, weil die Anker die Wand oben festhalten.',
+      'Redistribution factor: the load figure is larger than the active earth pressure by this factor because the anchors hold the wall back at the top.') },
+  { areas: BEAM, re: /e_\{?[RT]/, sym: 'e<sub>R</sub>, e<sub>T</sub>', keys: ['e_R', 'e_T'],
+    text: T('Druck der Lastfigur in kN/m²: R für das Rechteck, T für das Trapez.', 'Pressure of the load figure in kN/m²: R for the rectangle, T for the trapezium.') },
+  { areas: BEAM, re: alone('w'), sym: 'w', text: T('Wasserdruck in der Höhe der Sohle, in kN/m².', 'Water pressure at the level of the base, in kN/m².') },
+  { areas: BEAM, re: /z_\{?[1-5n]/, sym: 'z<sub>1</sub>, z<sub>n</sub>', keys: [/^z_[1-5n]$/],
+    text: T('Tiefe des ersten und des letzten Ankers unter OK Gelände, in m.', 'Depth of the first and the last anchor below ground level, in m.') },
+  { areas: BEAM, re: /A_\{?(?:\d|\\max)/, sym: 'A<sub>1</sub>, A<sub>max</sub>', keys: ['A', /^A_/],
+    text: T('Ankerkraft je Meter Wand in kN/m: So viel muss diese Ankerlage halten; A<sub>max</sub> ist die grösste.', 'Anchor force per metre of wall in kN/m: this is what this anchor level has to hold; A<sub>max</sub> is the largest.') },
+  { areas: BEAM, re: /M_\{?[j1-5]/, sym: 'M<sub>j</sub>, M<sub>1</sub>', keys: [/^M_[j1-5]/],
+    text: T('Stützmoment: Biegemoment der Wand über der Stütze j (Anker), in kNm/m. Minus heisst Zug auf der Erdseite.', 'Support moment: bending moment of the wall at support j (anchor), in kNm/m. Minus means tension on the soil side.') },
+  { areas: BEAM, re: /l_\{?j/, sym: 'l<sub>j</sub>', keys: [/^l_j/], text: T('Länge des Felds zwischen zwei Stützen, in m.', 'Length of the span between two supports, in m.') },
+  { areas: BEAM, re: /[RL]_\{?j/, sym: 'R<sub>j</sub>, L<sub>j</sub>', keys: [/^[RL]_j/],
+    text: T('Belastungsglieder des Felds j am unteren (R) und am oberen Ende (L), in kNm/m; bei gleichmässiger Last e · l²/4.', 'Load terms of span j at its lower (R) and upper end (L), in kNm/m; for a uniform load e · l²/4.') },
+  { areas: BEAM, re: alone('B'), sym: 'B', text: T('Kraft im Fussauflager der Wand, in kN/m: Der Boden vor der Wand muss sie halten.', 'Force in the toe support of the wall, in kN/m: the soil in front of the wall has to hold it.') },
+  { areas: BEAM, re: /M_\{?F/, sym: 'M<sub>F</sub>', keys: [/^M_F$/], text: T('Moment der ganzen Last um das Fussauflager, in kNm/m.', 'Moment of the whole load about the toe support, in kNm/m.') },
+  { areas: BEAM, re: /e_\{?[ap]h/, sym: 'e<sub>ah</sub>, e<sub>ph</sub>', keys: [/^e_[ap]h/],
+    text: T('Druck in der betrachteten Tiefe, in kN/m²: e<sub>ah</sub> der aktive Erddruck von hinten, e<sub>ph</sub> der Erdwiderstand vor der Wand.', 'Pressure at the depth considered, in kN/m²: e<sub>ah</sub> the active earth pressure from behind, e<sub>ph</sub> the passive resistance in front of the wall.') },
+  { areas: BEAM, re: /z_\{?F/, sym: 'z<sub>F</sub>, u', keys: ['z_F', 'u'],
+    text: T('Tiefe des Fussauflagers unter OK Gelände, in m. Im Lastnullpunkt hält der Erdwiderstand, geteilt durch 1.5, gerade den Druck von hinten; er liegt u unter der Sohle.', 'Depth of the toe support below ground level, in m. At the point of zero load the passive resistance divided by 1.5 just holds the pressure from behind; it is u below the base.') },
+  { areas: BEAM, re: /z_\{?0/, sym: 'z<sub>0</sub>', keys: ['z_0'],
+    text: T('Tiefe unter OK Gelände, in der Fusskraft, Druck von hinten und Erdwiderstand im Gleichgewicht sind, in m.', 'Depth below ground level at which toe force, pressure from behind and passive resistance are in equilibrium, in m.') },
+  { areas: BEAM, re: /M_\{?[RS](?![A-Za-z])/, sym: 'M<sub>R</sub>, M<sub>S</sub>', keys: ['M_R', 'M_S'],
+    text: T('Momente um die Tiefe z<sub>0</sub>, in kNm/m: M<sub>R</sub> aus dem Erdwiderstand durch 1.5, M<sub>S</sub> aus der Fusskraft und dem Druck von hinten.', 'Moments about the depth z<sub>0</sub>, in kNm/m: M<sub>R</sub> from the passive resistance divided by 1.5, M<sub>S</sub> from the toe force and the pressure from behind.') },
+  { areas: BEAM, re: /M_\{?(?:Eph|Eah|\\text\{(?:Wasser|water))/, sym: 'M<sub>Eph</sub>, M<sub>Eah</sub>, M<sub>Wasser</sub>', en: 'M<sub>Eph</sub>, M<sub>Eah</sub>, M<sub>water</sub>', keys: [/^M_(?:E[ap]h|Wasser|water)/],
+    text: T('Anteile dieser Momente aus Erdwiderstand, aktivem Erddruck und Wasserdruck unter dem Fussauflager, in kNm/m.', 'Parts of these moments from passive resistance, active earth pressure and water pressure below the toe support, in kNm/m.') },
+  { areas: BEAM, re: /Δ|\\Delta/, sym: 'Δ', keys: ['Δ'], text: T('Voraushub: so weit wird unter die nächste Ankerlage ausgehoben, bevor sie gesetzt ist, in m.', 'Over-excavation: the soil is dug this far below the next anchor level before it is installed, in m.') },
+  { areas: BEAM, re: alone('R'), sym: 'R', text: T('Widerstand des Bodens unter dem Fussauflager, in kN/m: Erdwiderstand geteilt durch 1.5.', 'Resistance of the soil below the toe support, in kN/m: passive resistance divided by 1.5.') },
+  { areas: BEAM, re: alone('S'), sym: 'S', text: T('Alles, was der Boden unter dem Fussauflager halten muss, in kN/m: die Kraft B und der Druck von hinten.', 'Everything the soil below the toe support has to hold, in kN/m: the force B and the pressure from behind.') },
+  { areas: BEAM, re: sub('W', 'Wasser|water'), sym: 'W<sub>Wasser</sub>', en: 'W<sub>water</sub>', keys: [/^W_(?:Wasser|water)/],
+    text: T('Wasserdruckkraft von hinten unter dem Fussauflager, in kN/m.', 'Water pressure force from behind below the toe support, in kN/m.') },
+  { areas: BEAM, re: sub('T', 'erf|req'), sym: 'T<sub>erf</sub>', en: 'T<sub>req</sub>',
+    text: T('Nötige Einbindetiefe, damit der Boden vor der Wand das Fussauflager hält, in m.', 'Required embedment depth so that the soil in front of the wall holds the toe support, in m.') },
+  { areas: BEAM, re: /(?:^|[^A-Za-z\\])t(?:_\{?0|(?=\s*=))/, sym: 't, t<sub>0</sub>', keys: ['t', 't_0'],
+    text: T('Einbindung unter dem Aushub des betrachteten Zustands, in m: t<sub>0</sub> bis zum Gleichgewicht, t mit 20 % Zuschlag.', 'Embedment below the excavation of the stage considered, in m: t<sub>0</sub> down to equilibrium, t with 20 % added.') },
 
   // ---------- Stützmauer ----------
   { areas: WALL, re: alone('H'), sym: 'H',
@@ -475,7 +525,10 @@ export const GRUND_TERMS = [
       'Constrained modulus of the soil in MN/m²: the larger, the less it can be compressed. M<sub>E,i</sub> of one layer, M<sub>E,m</sub> the mean value.') },
 ];
 
-const AREA = { earth: 'earth', atRest: 'earth', sheetPile: 'sheet', sheet: 'sheet', wall: 'wall', slope: 'slope', footing: 'footing' };
+const AREA = { earth: 'earth', atRest: 'earth', sheetPile: 'sheet', sheet: 'sheet', beam: 'beam', wall: 'wall', slope: 'slope', footing: 'footing' };
+
+// Bereich eines Modells: wie model.mode, die mehrfach verankerte Spundwand hat ihre eigene Liste
+export const termArea = (model) => (model && model.mode === 'sheetPile' && isBeamWall(model) ? 'beam' : model && model.mode);
 
 // Liste eines Bereichs (Modus der App wie model.mode oder Bereich wie oben); jedes Zeichen hat darin eine Erklärung
 const cache = new Map();

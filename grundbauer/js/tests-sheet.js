@@ -437,7 +437,7 @@ function messageGroup() {
     const enEmpty = fn({});
     setLanguage('de', { store: false });
     texts[code] = { de, en };
-    const good = [de, en, deEmpty, enEmpty].every((t) => typeof t === 'string' && t.length > 0 && !/undefined|NaN|null|\[object/.test(t));
+    const good = [de, en, deEmpty, enEmpty].every((t) => typeof t === 'string' && t.length > 0 && !/undefined|NaN|\bnull\b|\[object/.test(t)); // „Lastnullpunkt“ ist erlaubt
     checks.push(check(good && de !== en && code.startsWith('sp'), `Meldung ${code}: DE/EN, auch ohne Parameter`));
   }
   const missing = [...seenCodes].filter((code) => !MESSAGES[code]);

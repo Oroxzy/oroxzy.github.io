@@ -1,4 +1,6 @@
-// Spundwand nach Kap. 8 (unverankert und einfach verankert) und Nachweis gegen hydraulischen Grundbruch.
+// Spundwand nach Kap. 8 (unverankert und einfach verankert) und Nachweis gegen hydraulischen Grundbruch. Mit
+// sheetPile.method 'beam' rechnet statt der Tabelle ein Durchlaufträger mit 1 bis 5 Ankern (anchored-wall.js); W_erf,
+// Profilvorschlag, Grundbruch und massgebende Tiefe sind dieselben.
 // Läuft ohne DOM. Genaues Ergebnis-Schema: docs/web/schema-spundwand.md.
 //
 // Portiert aus der Desktop-App: ErddruckBerechnung (Falltyp, H', L, T, M, W), SpundwandBemessung (Zulässigkeit,
@@ -22,7 +24,8 @@
 //   q < 10 kN/m² ist H′ < H, und L = γ_G·α·H′ gilt für eine Wand der Höhe H′ – mit L − H fehlten 0.5 m − q/γ. Bei
 //   q ≥ 10 kN/m² bleibt T_erf = L − H (H′ ≥ H, sichere Seite).
 
-import { GAMMA_W, STEELS, activeLayers, passiveLayers } from './model.js';
+import { GAMMA_W, STEELS, activeLayers, passiveLayers, isBeamWall } from './model.js';
+import { computeAnchoredWall } from './anchored-wall.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
 import { KAP8 } from './kap8-table.js';
 import './messages-sheet.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
@@ -376,13 +379,14 @@ function emptyResult(model) {
   const sp = model.sheetPile || {};
   return {
     ok: false, errors: [], warnings: [],
+    method: isBeamWall(model) ? 'beam' : 'kap8', beam: null, // beam: Ergebnis von computeAnchoredWall
     mode: model.mode, anchored: Boolean(sp.anchored), H: model.H, T: model.T, gws: model.gws, q: model.q,
     u: sp.u, gammaG: sp.gammaG, sigma: { ...SIGMA_DEFAULT, ...(sp.sigma || {}) },
     profile: null, soil: null, phi: null, gamma: null,
     case: null, situation: null, need: Boolean(sp.anchored) ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'],
     coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false, source: null, table: null },
     Hfict: null, qStandard: false, surcharge: false, Hmin: null, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
-    anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
+    anchorDepth: Boolean(sp.anchored) && !isBeamWall(model) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
     W: null, profiles: [],
     hydraulic: null,
     Tgov: null, TgovBy: null, length: null, caseAtTgov: null, Tdelta: null, Tadopt: null,
@@ -427,6 +431,72 @@ export function coefPlausibility(situation, coef) {
   return out;
 }
 
+// W_erf je Stahlsorte aus r.M und der Profilvorschlag dazu
+function requiredModulus(r) {
+  r.W = {};
+  for (const steel of STEELS) {
+    const sigma = r.sigma[steel];
+    if (!finite(sigma) || sigma <= 0) {
+      r.errors.push({ code: 'spSigmaInvalid', params: { steel, value: sigma } });
+      r.W[steel] = null;
+    } else {
+      r.W[steel] = (r.M * 1000) / sigma; // M·10⁶ / σ / 1000 → cm³/m
+    }
+  }
+  r.profiles = suggestProfiles(r.W);
+}
+
+// Durchlaufträger mit 1 bis 5 Ankern statt der Tabelle Kap. 8: beliebige Schichten, Kohäsion und Ankerlagen. A und M sind
+// die grössten Werte aus allen Bauzuständen, T_erf ist die Tiefe, in der der Boden das Fussauflager hält.
+function beamDesign(r, model) {
+  const { H, T } = model;
+  const err = (code, params = {}) => r.errors.push({ code, params });
+  r.need = [];
+  r.coef.ready = true;
+  const profile = soilProfile(model, H + T);
+  r.profile = profile.layers;
+  if (!profile.ok) err('spProfileGap', { depth: H + T, covered: profile.covered });
+  const angles = ANGLE_FIELDS.filter((key) => finite(model[key]) && Math.abs(model[key]) > 1e-9);
+  if (angles.length) err('spAnchorAngles', { names: angles });
+  if (!(finite(r.gammaG) && r.gammaG > 0)) err('spValueInvalid', { name: 'gammaG', value: r.gammaG });
+  if (r.errors.length) return r;
+
+  const wall = computeAnchoredWall(model);
+  r.beam = wall;
+  r.errors.push(...wall.errors);
+  r.warnings.push(...wall.warnings);
+  if (finite(wall.M)) {
+    r.M = wall.M;
+    r.A = wall.A;
+    requiredModulus(r);
+  }
+  const hyd = r.hydraulic;
+  if (hyd.needed && !hyd.valid) err('spGovUndetermined', { reason: 'hydraulic' });
+  else if (finite(wall.Treq) && !r.errors.length) {
+    r.Treq = wall.Treq;
+    r.L = H + wall.Treq;
+    r.reserve = T - wall.Treq;
+    const tHyd = hyd.needed ? hyd.treq : null;
+    const deeper = tHyd !== null && tHyd > wall.Treq;
+    r.Tgov = deeper ? tHyd : wall.Treq;
+    r.TgovBy = deeper ? 'hydraulic' : 'support';
+    r.length = finite(r.Tgov) ? r.u + H + r.Tgov : Infinity;
+    // bis zum Wandfuss muss der Boden eingegeben sein, sonst liesse sich die Tiefe nicht übernehmen (wie spTargetInvalid)
+    const target = finite(r.Tgov) && r.Tgov > T + 1e-6 ? soilProfile(model, H + r.Tgov) : null;
+    if (target && !target.ok) {
+      err('spAnchorSoilShort', { depth: H + r.Tgov, covered: target.covered });
+      r.Tgov = null;
+      r.TgovBy = null;
+      r.length = null;
+    } else if (finite(r.Tgov)) {
+      r.Tdelta = T - r.Tgov;
+      if (T < r.Tgov - 1e-6) r.warnings.push({ code: 'spTBelowGov', params: { T, Tgov: r.Tgov } });
+    }
+  }
+  r.ok = r.errors.length === 0;
+  return r;
+}
+
 // Bemessung mit der eingegebenen Einbindetiefe model.T. ep (Ergebnis von computeEarthPressure) ist optional und wird
 // für die Bemessung nicht gebraucht (Kap. 8 rechnet mit H', α, β, δ, nicht mit dem schichtweisen Erddruck).
 // opts.nested: Aufruf aus solveSheetPileDepth (dann keine eigene Übernahme-Rechnung beim Fallwechsel).
@@ -463,6 +533,8 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
   r.hydraulic = hyd;
   for (const item of hyd.errors) r.errors.push(item);
   for (const item of hyd.warnings) r.warnings.push(item);
+
+  if (r.method === 'beam') return beamDesign(r, model);
 
   // Kap. 8: Voraussetzungen
   const angles = ANGLE_FIELDS.filter((key) => finite(model[key]) && Math.abs(model[key]) > 1e-9);
@@ -551,17 +623,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
     }
     if (finite(r.coef.beta) && !noEmbedment) {
       r.M = gammaG * r.coef.beta * gamma * r.Hfict ** 3 / 6;
-      r.W = {};
-      for (const steel of STEELS) {
-        const sigma = r.sigma[steel];
-        if (!finite(sigma) || sigma <= 0) {
-          err('spSigmaInvalid', { steel, value: sigma });
-          r.W[steel] = null;
-        } else {
-          r.W[steel] = (r.M * 1000) / sigma; // M·10⁶ / σ / 1000 → cm³/m
-        }
-      }
-      r.profiles = suggestProfiles(r.W);
+      requiredModulus(r);
     }
     if (r.anchored && finite(r.coef.delta) && !noEmbedment) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
     // Anwendungsbereich (Hinweise, keine Fehler): unverankert nur für kleine Höhen; Beiwerte für γ etwa 19 … 21 kN/m³
@@ -646,7 +708,7 @@ export function solveSheetPileDepth(model, { step = 0.01, maxSteps = 3 } = {}) {
   for (let i = 0; ; i += 1) {
     const result = computeSheetPile({ ...model, T }, null, { nested: true });
     steps.push({ T, Tgov: result.Tgov, case: result.case });
-    if (i > 0 && result.case !== startCase && result.coef.source !== 'table') return stop('caseChanged', computeSheetPile(model, null, { nested: true }), { caseNew: result.case });
+    if (i > 0 && result.method !== 'beam' && result.case !== startCase && result.coef.source !== 'table') return stop('caseChanged', computeSheetPile(model, null, { nested: true }), { caseNew: result.case });
     if (!result.ok || !finite(result.Tgov)) {
       if (i === 0) return stop(result.ok ? 'undetermined' : 'invalid', result);
       return stop('validation', computeSheetPile(model, null, { nested: true }), { failed: result });

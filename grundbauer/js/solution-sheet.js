@@ -25,6 +25,7 @@ import {
 } from './solution-base.js';
 import { sketchLast } from './solution-sketch.js';
 import './solution-sketch-sheet.js';
+import { anchoredSteps, footStep } from './solution-anchored.js';
 
 // Beiwerte wie in der Tabelle Kap. 8 mit Endnullen: α mit 2, β und δ mit 3 Stellen („2.10“, „0.170“); eingegebene Werte
 // mit mehr Stellen bleiben ungerundet
@@ -777,8 +778,11 @@ function hydraulicSteps(ctx, sheet) {
       ? eq(`L_{\\text{${hy}}} = u + H + t_{\\text{${erf}}} = ${hold(`${length(u, d)} + ${H} + ${t}`)} ${relation(Number(length(u, d)) + Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`)
       : eq(`L_{\\text{${hy}}} = H + t_{\\text{${erf}}} = ${hold(`${H} + ${t}`)} ${relation(Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`);
     if (ctx.explain) {
-      body2 += given(tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Massgebend ist die grössere Einbindetiefe aus Grundbruch und Kap. 8 (nächster Schritt).',
-        'L_hyd is the wall length that hydraulic heave alone requires. The larger embedment depth from heave and chapter 8 governs (next step).'));
+      body2 += given(sheet.method === 'beam'
+        ? tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Massgebend ist die grössere Einbindetiefe aus Grundbruch und Fussauflager.',
+          'L_hyd is the wall length that hydraulic heave alone requires. The larger embedment depth from heave and toe support governs.')
+        : tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Massgebend ist die grössere Einbindetiefe aus Grundbruch und Kap. 8 (nächster Schritt).',
+          'L_hyd is the wall length that hydraulic heave alone requires. The larger embedment depth from heave and chapter 8 governs (next step).'));
     }
   }
   addStep(ctx, L('Erforderliche Einbindetiefe (Grundbruch)', 'Required embedment depth (heave)'), body2);
@@ -804,11 +808,15 @@ function sectionLength(ctx, sheet, Tgov, value) {
 }
 
 // Welcher Nachweis die Tiefe bestimmt, und (Erklärt) warum die grössere zählt – nur wenn es zwei gibt
-const governedBy = (by) => note(by === 'hydraulic'
+const governedBy = (by, beam = null) => note(by === 'hydraulic'
   ? tx('Massgebend ist der hydraulische Grundbruch.', 'Hydraulic heave governs.')
+  : by === 'support' && beam && beam.TreqStage && beam.TreqStage.kind === 'cantilever' ? tx('Massgebend ist der Voraushub: Dort steht die Wand noch ohne Anker im Boden.', 'The first excavation governs: there the wall still stands in the soil without an anchor.')
+  : by === 'support' ? tx('Massgebend ist das Fussauflager der verankerten Wand.', 'The toe support of the anchored wall governs.')
   : tx('Massgebend ist die Spundwandbemessung nach Kap. 8.', 'The sheet pile design to chapter 8 governs.'));
-const whyLarger = (ctx) => (ctx.explain ? why(tx('Warum die grössere Tiefe?', 'Why the larger depth?'), [
-  tx('Die Wand muss beides können: im Boden stehen bleiben (Kap. 8) und den Grundbruch verhindern. Die tiefere Einbindung erfüllt den anderen Nachweis mit.',
+const whyLarger = (ctx, beam = false) => (ctx.explain ? why(tx('Warum die grössere Tiefe?', 'Why the larger depth?'), [
+  beam ? tx('Der Boden muss beides können: das Fussauflager halten und den Grundbruch verhindern. Die tiefere Einbindung erfüllt den anderen Nachweis mit.',
+    'The soil must do both: hold the toe support and prevent heave. The deeper embedment also satisfies the other check.')
+  : tx('Die Wand muss beides können: im Boden stehen bleiben (Kap. 8) und den Grundbruch verhindern. Die tiefere Einbindung erfüllt den anderen Nachweis mit.',
     'The wall must do both: stay in place in the soil (chapter 8) and prevent heave. The deeper embedment also satisfies the other check.'),
 ]) : '');
 
@@ -877,17 +885,20 @@ function governingStep(ctx, sheet) {
     body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = T_{\\text{${erf}}}`, '', sheet.Tgov, 'm', NaN, { up: true })));
   }
   body += sectionLength(ctx, sheet, sheet.Tgov, sheet.length);
-  body += governedBy(sheet.TgovBy);
+  body += governedBy(sheet.TgovBy, sheet.beam);
   if (finite(sheet.Tdelta)) {
     const ok = sheet.Tdelta >= -1e-6;
-    const [tIn, tGov] = compareShown(sheet.T, sheet.Tgov, ok, d);
+    let [tIn, tGov] = compareShown(sheet.T, sheet.Tgov, ok, d);
+    // aufgerundet wie T_massg darüber (es stand „T_massg = 2.22 m“ und hier „≥ 2.21 m“), solange der Vergleich stimmt
+    const up = fixedUp(sheet.Tgov, d);
+    if (ok ? Number(up) <= Number(tIn) : Number(up) > Number(tIn)) tGov = up;
     body += sk('Tin', given(ok
       ? tx(`Eingegeben ist T = ${tIn} m ≥ T_${gov} = ${tGov} m: Die Einbindetiefe reicht.`, `Entered T = ${tIn} m ≥ T_${gov} = ${tGov} m: the embedment depth is enough.`)
       : tx(`Eingegeben ist T = ${tIn} m < T_${gov} = ${tGov} m: Die Wand muss tiefer einbinden.`, `Entered T = ${tIn} m < T_${gov} = ${tGov} m: the wall has to be embedded deeper.`)));
   }
   const change = sheet.warnings.filter((w) => w.code === 'spCaseChangesAtTgov');
   if (change.length) body += given(htmlList(change, ctx.d));
-  if (hydUsed) body += whyLarger(ctx);
+  if (hydUsed) body += whyLarger(ctx, sheet.method === 'beam');
   addStep(ctx, title, body);
   sketchLast(ctx, 'embedment', skData(ctx, sheet, { which: 'governing' }));
 }
@@ -937,11 +948,40 @@ function openStep(ctx, sheet, kap8) {
 }
 
 // Hinweis oben bei 0/1 Stellen (wie beim Erddruck): Ergebnisse gerundet, weitergerechnet wird genauer
-export function sheetRoundingNote(d) {
-  const text = d === 1
+// beam: mehrfach verankert, dort gibt es weder H′ noch L_erf
+export function sheetRoundingNote(d, beam = false) {
+  const raw = d === 1
     ? L('Ergebnisse mit 1 Nachkommastelle wie in Kopf und Karte; weitergerechnet wird mit drei gültigen Ziffern (H′, L_erf, M_max, G′), damit sich die Rechnung nachvollziehen lässt.', 'Results with 1 decimal place as in the header and the card; the calculation continues with three significant digits (H′, L_req, M_max, G′) so that it can be followed.')
     : L('Ergebnisse ohne Nachkommastellen wie in Kopf und Karte; weitergerechnet wird mit drei gültigen Ziffern (H′, L_erf, M_max, G′), damit sich die Rechnung nachvollziehen lässt.', 'Results without decimal places as in the header and the card; the calculation continues with three significant digits (H′, L_req, M_max, G′) so that it can be followed.');
+  const text = beam ? raw.replace(/\(H′, L_\w+, M_max, G′\)/, L('(Kräfte, Momente, Tiefen)', '(forces, moments, depths)')) : raw;
   return `<p class="gb-muted sol-rounding">${subscripts(escapeHtml(text))}</p>`;
+}
+
+// Mehrfach verankert: Durchlaufträger mit allen Bauzuständen (solution-anchored.js), danach dieselben Schritte wie nach Kap. 8
+function beamSolution(ctx, sheet) {
+  part(ctx, 'sheetBeam');
+  const wall = sheet.beam;
+  if (!wall || !finite(wall.M)) {
+    const list = sheet.errors.filter((e) => !e.code.startsWith('spHyd') && e.code !== 'spGovUndetermined');
+    hintStep(ctx, L('Mehrfach verankerte Wand', 'Multi-anchored wall'), `${escapeHtml(L('Noch nicht berechenbar:', 'Not yet calculable:'))}<br>${htmlList(list.length ? list : sheet.errors, ctx.d)}`);
+  } else {
+    anchoredSteps(ctx, sheet);
+    part(ctx, 'design');
+    if (sheet.W && STEELS.some((steel) => finite(sheet.W[steel]))) {
+      modulusStep(ctx, sheet);
+      profileStep(ctx, sheet);
+    }
+  }
+  part(ctx, 'heave');
+  hydraulicSteps(ctx, sheet);
+  if (!wall || !finite(wall.M)) return;
+  part(ctx, 'length');
+  footStep(ctx, sheet);
+  if (finite(sheet.Tgov) || sheet.Tgov === Infinity) governingStep(ctx, sheet);
+  else {
+    const list = sheet.errors.filter((e) => ['spGovUndetermined', 'spAnchorNoSupport', 'spAnchorSoilShort'].includes(e.code));
+    if (list.length) hintStep(ctx, L('Massgebende Einbindetiefe', 'Governing embedment depth'), htmlList(list, ctx.d));
+  }
 }
 
 // ---------- Einstieg ----------
@@ -964,8 +1004,12 @@ export function sheetSolution(model, ep, sheet, opts = {}) {
     if (!Array.isArray(sheet.warnings)) sheet = { ...sheet, warnings: [] };
     if (!Array.isArray(sheet.profiles)) sheet = { ...sheet, profiles: [] };
     if (!sheet.coef || typeof sheet.coef !== 'object') sheet = { ...sheet, coef: { missing: [] } };
-    if (ctx.d < 2) ctx.blocks.push(sheetRoundingNote(ctx.d));
+    if (ctx.d < 2) ctx.blocks.push(sheetRoundingNote(ctx.d, sheet.method === 'beam'));
 
+    if (sheet.method === 'beam') {
+      beamSolution(ctx, sheet);
+      return finish(ctx);
+    }
     part(ctx, 'sheet');
     soilStep(ctx, sheet);
     const kap8 = sheet.soil && finite(sheet.Hfict);

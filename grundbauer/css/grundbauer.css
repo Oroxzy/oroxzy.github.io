@@ -197,6 +197,7 @@
 .gb-more { margin: 10px 0 0; font-size: 12.5px; }
 .gb-more > summary { display: inline-block; cursor: pointer; color: var(--accent); font-weight: 600; }
 .gb-more[open] > summary { margin-bottom: 4px; }
+#anchorDetails:not([open]):has(.invalid) > summary { color: var(--red); } /* ein Feld darin ist falsch */
 .gb-coef-for strong { color: var(--text); }
 /* Beiwerte aus der Tabelle Kap. 8: nur angezeigt, nicht eingegeben */
 .gb-coef-value { display: inline-block; padding: 4px 8px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
@@ -226,6 +227,72 @@
 .gb-layers tr.has-error td.gb-nr { color: var(--red); }
 .gb-layers tr.has-warn td.gb-nr { color: var(--gb-warn); }
 .gb-layers td.empty { text-align: left; }
+/* Zeile „Boden“ unter jeder Schicht (js/soil-classes.js): Bodenklasse, „Bestimmen …“ und der Hinweis zum Schätzwert,
+   eingerückt bis unter das erste Feld */
+.gb-layers tr.gb-soil > td { padding: 2px 2px 10px 40px; }
+.gb-soil-line { display: flex; align-items: center; gap: 8px; }
+.gb-soil-line label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.inputs .gb-layers .gb-soil-line select { flex: 1 1 0; min-width: 0; width: 0; max-width: none; color: var(--text); text-overflow: ellipsis; }
+.gb-soil-line button { flex: none; white-space: nowrap; }
+.gb-soil .help { margin: 5px 0 0; font-size: 12px; }
+.gb-soil .help[hidden] { display: none; }
+/* Schätzwert: gestrichelt und leicht getönt. Dasselbe Muster steht klein vor dem Hinweis (Legende). Ein Eingabefehler
+   (rot) geht vor. */
+.inputs .gb-layers input.gb-est:not(.invalid) { border-style: dashed; border-color: var(--gb-warn); background: #fff7ed; }
+.gb-est-key { display: inline-block; width: 15px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 1px dashed var(--gb-warn); border-radius: 3px; background: #fff7ed; }
+/* Schmale Karte: ohne Einzug und ohne sichtbares „Boden“, damit die Auswahl mehr vom Namen zeigt; ganz schmal steht der Knopf darunter */
+@container gbin (max-width: 420px) {
+  .gb-layers tr.gb-soil > td { padding-left: 2px; }
+  /* „Boden“ nur für Vorleser: Die Auswahl nennt die Klasse und braucht den Platz für ihren Namen */
+  .gb-soil-line label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container gbin (max-width: 280px) {
+  .inputs .gb-layers tr.gb-soil > td:first-child { flex: 1 0 100%; }
+  .gb-soil-line { flex-wrap: wrap; justify-content: flex-end; }
+  .gb-soil-line label { flex: 1 0 100%; }
+}
+/* Fenster „Boden bestimmen“ (js/soil-dialog.js) mit dem Plastizitätsdiagramm */
+.gb-soil-dialog .help { margin: 0 0 12px; }
+.gb-soil-in { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 12px; }
+.gb-soil-in label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.gb-soil-field { display: flex; align-items: center; gap: 6px; font-size: var(--fs-m); color: var(--text); }
+.gb-soil-in input[type="text"] { width: 84px; height: var(--ctl-h); text-align: right; font-variant-numeric: tabular-nums; }
+/* Platz für den Rechenweg schon vor der Eingabe: Das Fenster steht in der Mitte und spränge sonst beim Tippen */
+#soilOut { min-height: 134px; }
+@media (max-width: 520px) { #soilOut { min-height: 152px; } }
+#soilOut p { margin: 6px 0 0; }
+#soilOut .help { margin: 6px 0 0; }
+#soilOut .gb-soil-res { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: var(--accent-soft); font-weight: 700; font-size: 15px; }
+#soilOut .gb-soil-res span:last-child { font-weight: 600; }
+.gb-soil-dialog .gb-soil-src { margin: 10px 0 0; font-size: 12px; }
+.gb-soil-dialog .photo-actions { flex-wrap: wrap; }
+/* Höher als der Bildschirm (is-tall, soil-dialog.js): „übernehmen“ bleibt unten stehen, während das Diagramm rollt */
+.gb-soil-dialog.is-tall .photo-actions { position: sticky; bottom: -16px; margin: 14px -20px -16px; padding: 10px 20px 16px; background: var(--card); border-top: 1px solid var(--line); }
+.gb-chart { display: block; max-width: 100%; height: auto; fill: var(--text); font-family: inherit; }
+/* Annahme mit Quelle über dem Lösungsweg */
+.gb-soil-source { margin: 0 0 10px; }
+@media screen {
+  html[data-theme="dark"] :is(.inputs .gb-layers input.gb-est:not(.invalid), .gb-est-key) { background: #33290f; }
+  /* Diagramm dunkel: dieselben zwei Farbfamilien (Silt sandfarben, Ton blau), Linien und Schrift hell */
+  html[data-theme="dark"] .gb-chart .z-ml { fill: #453d2a; }
+  html[data-theme="dark"] .gb-chart .z-mh { fill: #5a4f33; }
+  html[data-theme="dark"] .gb-chart .z-clml { fill: #151b25; }
+  html[data-theme="dark"] .gb-chart .z-cl { fill: #22304a; }
+  html[data-theme="dark"] .gb-chart .z-cm { fill: #2c4270; }
+  html[data-theme="dark"] .gb-chart .z-ch { fill: #385596; }
+  html[data-theme="dark"] .gb-chart .h-ml { stroke: #453d2a; }
+  html[data-theme="dark"] .gb-chart .h-mh { stroke: #5a4f33; }
+  html[data-theme="dark"] .gb-chart .h-out { stroke: var(--card); }
+  html[data-theme="dark"] .gb-chart .h-cl { stroke: #22304a; }
+  html[data-theme="dark"] .gb-chart .h-cm { stroke: #2c4270; }
+  html[data-theme="dark"] .gb-chart .h-ch { stroke: #385596; }
+  html[data-theme="dark"] .gb-chart .l-k { stroke: #e5e7eb; }
+  html[data-theme="dark"] .gb-chart .l-g { stroke: #6b7a8f; }
+  html[data-theme="dark"] .gb-chart .l-w { stroke: rgba(255, 255, 255, 0.13); }
+  html[data-theme="dark"] .gb-chart .l-o { stroke: #fbbf24; }
+  html[data-theme="dark"] .gb-chart .t-axis { fill: var(--muted); }
+  html[data-theme="dark"] .gb-chart .dot { fill: #fbbf24; stroke: #171d26; }
+}
 @container app (max-width: 640px) {
   .gb-layers td.tools { width: 40px; }
   .gb-layers td.tools button.gb-move { display: none; }
@@ -363,6 +430,11 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-result { display: flex; flex-direction: column; gap: 12px; }
 .gb-result h3 { margin: 0 0 2px; font-size: 13.5px; }
 .gb-result h3 sub { font-size: 0.75em; }
+/* Mehrfach verankerte Wand: Kräfte und Momentenlinien nebeneinander, am Handy untereinander */
+.gb-wall-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px 18px; margin: 10px 0 6px; }
+.gb-wall-pics figure { display: flex; flex-direction: column; margin: 0; min-width: 0; }
+.gb-wall-pics svg { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto; }
+.gb-wall-pics figcaption { box-sizing: border-box; width: 100%; max-width: 420px; margin: auto auto 0; padding-top: 2px; color: var(--muted); font-size: 11.5px; }
 /* Was nicht passt, rollt – mit einem Schatten am Rand, an dem es weitergeht (wie im Lösungsweg, css/solution.css) */
 .gb-table-wrap { overflow-x: auto; }
 @media screen {

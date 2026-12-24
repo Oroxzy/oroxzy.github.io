@@ -115,6 +115,17 @@ export const EXAMPLES = [
       layer(0, 'active', 15, 20, 27.5, 0),
     ], { sheetPile: { anchored: true, soil: 'coarse' } }),
   },
+  // Mehrfach verankert, geschichtet: Durchlaufträger mit allen Bauzuständen
+  {
+    id: 'spundwand-mehrfach', ...SHEET,
+    title: 'Baugrube mehrfach verankert, drei Schichten mit Grundwasser',
+    titleEn: 'Multi-anchored excavation, three layers with groundwater',
+    model: make({ mode: 'sheetPile', H: 9, q: 10, gws: 6, T: 5.5, delta: '1/3' }, [
+      layer(0, 'active', 3, 21, 35, 0),
+      layer(1, 'active', 4, 19.5, 27.5, 0),
+      layer(2, 'active', 9, 22, 35, 0),
+    ], { sheetPile: { anchored: true, method: 'beam', anchors: [1.5, 4.5, 7.5], soil: 'coarse' } }),
+  },
   {
     id: 'stuetzmauer', ...WALL,
     title: 'Winkelstützmauer mit Vorschlagswerten',

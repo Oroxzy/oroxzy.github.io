@@ -28,6 +28,13 @@ const rUp = (value, o = {}) => {
   const d = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
   return fixedUp(value, d).replace('-', '−');
 };
+// Zwei Zahlen für „a ist tiefer als b“: a aufgerundet, b gerundet; sähen sie gleich aus, stehen beide mit mehr Stellen da
+const above = (a, b, o = {}) => {
+  const d0 = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
+  if (![a, b].every((v) => typeof v === 'number' && Number.isFinite(v))) return [rUp(a, o), r(b, o)];
+  for (let d = d0; d < 6; d++) if (Number(fixedUp(a, d)) > Number(fixed(b, d))) return [fixedUp(a, d), fixed(b, d)];
+  return [fixedUp(a, 6), fixed(b, 6)];
+};
 // Zwei Zahlen für „a ist nicht länger als b“: a als Mindestmass aufgerundet, b gerundet; passen die gezeigten Zahlen
 // nicht zum Satz (a knapp unter b), stehen beide mit mehr Stellen da
 const notAbove = (a, b, o = {}) => {
@@ -66,6 +73,13 @@ const VALUE_NAMES = {
 };
 const valueName = (name) => (VALUE_NAMES[name] ? VALUE_NAMES[name]() : s(name));
 
+// „Anker 2 und 3“, „Bauzustand 1 und 2“
+const listOf = (value) => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]).map(String);
+const count = (value) => listOf(value).length;
+const joined = (value) => { const all = listOf(value); return all.length < 2 ? all[0] || '–' : `${all.slice(0, -1).join(', ')} ${L('und', 'and')} ${all[all.length - 1]}`; };
+const anchorNames = (value) => `${L('Anker', count(value) > 1 ? 'Anchors' : 'Anchor')} ${joined(value)}`;
+const stageNames = (value) => `${L(count(value) > 1 ? 'den Bauzuständen' : 'Bauzustand', count(value) > 1 ? 'stages' : 'stage')} ${joined(value)}`;
+
 const ANGLE_NAMES = { alpha: 'α', beta: 'β', alphaP: 'α_p', betaP: 'β_p' };
 
 // Situation der Beiwerte aus dem Schlüssel 'unverankert|Fall 3|phi 30' (sheet-pile.js coefSituationKey)
@@ -102,6 +116,67 @@ export const MESSAGES = {
   spAnglesNotZero: (p) => L(
     `Die Spundwand nach Kap. 8 gilt für eine senkrechte Wand und waagrechtes Gelände. Bitte auf 0 setzen: ${Array.isArray(p.names) && p.names.length ? p.names.map((k) => ANGLE_NAMES[k] || k).join(', ') : 'α, β'}.`,
     `The sheet-pile method of chapter 8 assumes a vertical wall and horizontal ground. Please set to 0: ${Array.isArray(p.names) && p.names.length ? p.names.map((k) => ANGLE_NAMES[k] || k).join(', ') : 'α, β'}.`),
+  // ---------- Mehrfach verankert (anchored-wall.js) ----------
+  spAnchorCount: (p) => L(`Die Wand braucht 1 bis ${s(p.max)} Ankerlagen.`, `The wall needs 1 to ${s(p.max)} anchor levels.`),
+  spAnchorInvalid: (p) => L(`Tiefe von Anker ${s(p.nr)} fehlt oder ist ungültig.`, `The depth of anchor ${s(p.nr)} is missing or invalid.`),
+  spAnchorBelowBase: (p) => L(
+    `Anker ${s(p.nr)} liegt auf ${n(p.z)} m: Er muss mindestens ${n(p.min)} m über der Baugrubensohle (H = ${n(p.H)} m) sitzen.`,
+    `Anchor ${s(p.nr)} is at ${n(p.z)} m: it must sit at least ${n(p.min)} m above the excavation level (H = ${n(p.H)} m).`),
+  spAnchorOrder: (p) => L(
+    `Anker ${s(p.nr)} (${n(p.z)} m) muss mindestens ${n(p.min)} m unter Anker ${n(p.nr - 1)} (${n(p.above)} m) liegen. Die Lagen von oben nach unten eingeben.`,
+    `Anchor ${s(p.nr)} (${n(p.z)} m) must be at least ${n(p.min)} m below anchor ${n(p.nr - 1)} (${n(p.above)} m). Enter the levels from top to bottom.`),
+  spAnchorAngles: (p) => L(
+    `Die mehrfach verankerte Wand gilt für eine senkrechte Wand und waagrechtes Gelände. Bitte auf 0 setzen: ${Array.isArray(p.names) && p.names.length ? p.names.map((k) => ANGLE_NAMES[k] || k).join(', ') : 'α, β'}.`,
+    `The multi-anchored wall assumes a vertical wall and horizontal ground. Please set to 0: ${Array.isArray(p.names) && p.names.length ? p.names.map((k) => ANGLE_NAMES[k] || k).join(', ') : 'α, β'}.`),
+  spAnchorNoPressure: () => L(
+    'Mit dieser Kohäsion gibt es rechnerisch keinen Erddruck auf die Wand. Daraus lässt sich keine Baugrube bemessen: „Mindesterddruck“ einschalten oder c kleiner ansetzen.',
+    'With this cohesion there is no calculated earth pressure on the wall. An excavation cannot be designed from that: switch on “Minimum earth pressure” or use a smaller c.'),
+  spAnchorNoZero: () => L(
+    'Der Boden unter der Sohle ist zu weich für das Fussauflager: Der Erdwiderstand kommt nirgends sicher über den Druck von hinten hinaus. Boden und Grundwasser prüfen; das gehört in die Hände einer Fachperson.',
+    'The soil below the base is too soft for the toe support: nowhere does the passive resistance safely exceed the pressure from behind. Check soil and groundwater; this belongs to a specialist.'),
+  spAnchorSoilShort: (p, o) => L(
+    `Die massgebende Einbindetiefe reicht bis ${above(p.depth, p.covered, o)[0]} m unter Gelände, der eingegebene Boden aber nur bis ${above(p.depth, p.covered, o)[1]} m. Die unterste Schicht verlängern oder „Unterste Schicht fortsetzen“ einschalten.`,
+    `The governing embedment depth reaches ${above(p.depth, p.covered, o)[0]} m below ground, but the soil entered only reaches ${above(p.depth, p.covered, o)[1]} m. Extend the lowest layer or switch on “Continue the lowest layer”.`),
+  spAnchorPreDig: (p, o) => L(
+    `Der Voraushub von ${r(p.h, o)} m ohne Anker steht nicht: Der Boden darunter hält die Wand nicht. Den obersten Anker höher setzen.`,
+    `The first excavation of ${r(p.h, o)} m without an anchor does not stand: the soil below does not hold the wall. Place the top anchor higher.`),
+  spAnchorNoSupport: (p, o) => (p.short
+    ? L('Der eingegebene Boden reicht nicht so tief, wie die Wand im Boden Halt braucht. Die unterste Schicht verlängern oder „Unterste Schicht fortsetzen“ einschalten.',
+      'The soil entered does not reach as deep as the wall needs support in the ground. Extend the lowest layer or switch on “Continue the lowest layer”.')
+    : L(`Der Boden unter der Sohle hält das Fussauflager auch in ${r(p.depth, { ...o, decimals: 0 })} m Tiefe nicht.`, `The soil below the base does not hold the toe support even at a depth of ${r(p.depth, { ...o, decimals: 0 })} m.`)),
+  spAnchorSlack: (p) => L(
+    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'bekommen' : 'bekommt'} in ${stageNames(p.stages)} rechnerisch Druck. Ein Anker kann nur ziehen, darum trägt er dort nicht mit. Die Lage prüfen.`,
+    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'are' : 'is'} calculated to be in compression in ${stageNames(p.stages)}. An anchor can only pull, so it does not carry load there. Check its level.`),
+  spAnchorFootPull: (p) => L(
+    `In ${stageNames(p.stages)} zieht die Wand am Fuss nach hinten (Fusskraft B negativ): Der unterste gesetzte Anker bekommt rechnerisch zu viel Kraft. Ihn höher setzen oder die Lagen besser verteilen.`,
+    `In ${stageNames(p.stages)} the wall pulls backwards at the toe (toe force B negative): the lowest installed anchor is calculated to take too much force. Place it higher or spread the levels better.`),
+  spAnchorCohesion: (p) => L(
+    `Kohäsion senkt den Erddruck und erhöht den Erdwiderstand${p.deep ? '' : ', darum genügt rechnerisch eine kleine Einbindetiefe'}. Bei einer offenen Baugrube nur ansetzen, wenn sie nachgewiesen ist und erhalten bleibt.`,
+    `Cohesion lowers the earth pressure and raises the passive resistance${p.deep ? '' : ', so a small embedment is enough on paper'}. For an open excavation only use it if it is proven and lasts.`),
+  spAnchorSole: (p, o) => L(
+    `Mit dem Fussauflager im Lastnullpunkt werden die Kräfte deutlich grösser: A_max = ${r(p.A, o)} kN/m, M_max = ${r(p.M, o)} kNm/m. Das Auflager in der Sohle gilt nur, wenn der Boden darunter fest ist.`,
+    `With the toe support at the point of zero load the forces are clearly larger: A_max = ${r(p.A, o)} kN/m, M_max = ${r(p.M, o)} kNm/m. The support at the base only applies if the soil below it is firm.`),
+  spAnchorDigHigh: (p, o) => L(
+    `Der Voraushub von ${r(p.h, o)} m ohne Anker ist hoch: Frei stehende Spundwände eignen sich nur bis etwa ${n(p.max, 0)} m. Den obersten Anker höher setzen.`,
+    `The first excavation of ${r(p.h, o)} m without an anchor is high: free-standing sheet piles only suit up to about ${n(p.max, 0)} m. Place the top anchor higher.`),
+  // z: Tiefen aller genannten Bauzustände; gerundet gleiche nur einmal
+  spAnchorThin: (p, o, z = joined([...new Set([].concat(p.z).sort((a, b) => a - b).map((value) => r(value, o)))])) => L(
+    `In ${stageNames(p.stages)} stützt sich die Wand auf eine feste Lage, unter der der Boden in ${z} m Tiefe wieder weicher wird. Ist die Lage dünner als eingegeben, können Kräfte und Einbindetiefe deutlich grösser werden: Schichtgrenze prüfen.`,
+    `In ${stageNames(p.stages)} the wall is supported by a firm layer below which the soil gets softer again at a depth of ${z} m. If the layer is thinner than entered, forces and embedment can become clearly larger: check the layer boundary.`),
+  spAnchorSkip: (p, o) => L(
+    `In ${stageNames(p.stages)} ist eine feste Lage unter der Sohle zu dünn, um die Wand zu halten. Gerechnet ist mit dem nächsten Halt darunter (Fussauflager bis ${r(p.z, o)} m Tiefe): Schichtgrenzen prüfen.`,
+    `In ${stageNames(p.stages)} a firm layer below the base is too thin to hold the wall. The calculation uses the next support below it (toe support down to a depth of ${r(p.z, o)} m): check the layer boundaries.`),
+  spAnchorSoft: (p) => (p.behind ? L(
+    `Weicher Boden hinter der Wand (φ = ${n(p.phi)}°): Die Umlagerung des Erddrucks auf die Anker gilt dort nicht, und der Druck kann grösser werden. Das gehört in die Hände einer Fachperson.`,
+    `Soft soil behind the wall (φ = ${n(p.phi)}°): the redistribution of the earth pressure to the anchors does not hold there, and the pressure can be larger. This belongs to a specialist.`) : L(
+    `Weicher Boden unter der Sohle (φ = ${n(p.phi)}°): Die Sohle kann aufbrechen, und die Umlagerung des Erddrucks auf die Anker stimmt dort nicht. Das gehört in die Hände einer Fachperson.`,
+    `Soft soil below the base (φ = ${n(p.phi)}°): the base can heave, and the redistribution of the earth pressure to the anchors does not hold there. This belongs to a specialist.`)),
+  spAnchorDeepToe: (p, o) => L(
+    `Das Fussauflager braucht T = ${rUp(p.T, o)} m, mehr als die Baugrube tief ist.${p.more || p.water ? ` Weniger wird es meist mit ${[p.more ? 'einem zusätzlichen Anker' : '', p.water ? 'abgesenktem Grundwasser' : ''].filter(Boolean).join(' oder ')}.` : ''}`,
+    `The toe support needs T = ${rUp(p.T, o)} m, more than the depth of the excavation.${p.more || p.water ? ` ${[p.more ? 'an additional anchor' : '', p.water ? 'a lowered groundwater level' : ''].filter(Boolean).join(' or ').replace(/^a/, 'A')} usually reduces it.` : ''}`),
+  spAnchorLarge: (p) => L(
+    `${p.H > 10 ? `Bei ${n(p.H)} m Tiefe` : `Bei ${s(p.n)} Ankerlagen`} reicht diese Vorbemessung nicht: Verformungen und Bodensteifigkeit zählen mit. Das gehört in die Hände einer Fachperson.`,
+    `${p.H > 10 ? `At a depth of ${n(p.H)} m` : `With ${s(p.n)} anchor levels`} this preliminary design is not enough: deformations and soil stiffness matter. This belongs to a specialist.`),
   spSigmaInvalid: (p) => L(`Die zulässige Spannung für ${s(p.steel)} muss grösser als 0 sein.`, `The allowable stress for ${s(p.steel)} must be greater than 0.`),
   // Anwendungsbereich der Tabelle Kap. 8 (Hinweise, die Rechnung läuft weiter)
   spCantileverHigh: (p) => L(

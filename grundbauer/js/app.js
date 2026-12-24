@@ -12,6 +12,7 @@
 import {
   MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
   sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES, DEFAULT_SKETCH_STYLE, WALL_CM_FIELDS,
+  isBeamWall, suggestAnchors, resizeAnchors, defaultAnchorCount,
 } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
@@ -26,7 +27,7 @@ import { beforeRender, afterRender, forgetSteps } from './solution-ui.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
 import { initTermTips } from '../shared/term-tips.js';
-import { termsFor } from './terms.js';
+import { termsFor, termArea } from './terms.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
@@ -37,6 +38,7 @@ import {
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
 } from './wall-editor.js';
 import { expandHatches } from './print-hatch.js';
+import { SOIL_CLASSES, EST_FIELDS, soilName, isEstimated, chooseSoil, prefillSoil, soilFieldText, ownValue, refillEstimate, countedSoilLayers, soilHelp, soilNote, soilAssumption } from './soil-classes.js';
 
 export const STORAGE_KEY = 'grundbauer-web-model-v1';
 export const RECENT_KEY = 'grundbauer-web-recent';
@@ -136,7 +138,7 @@ export const UI_TEXTS = {
   modeAtRest: ['Ruhedruck', 'At rest'],
   modeAtRestTip: ['Ruhedruck mit K₀ = 1 − sin φ, ohne passive Seite', 'Earth pressure at rest with K₀ = 1 − sin φ, without a passive side'],
   modeSheet: ['Spundwand', 'Sheet pile'],
-  modeSheetTip: ['Spundwand unverankert oder einfach verankert, mit hydraulischem Grundbruch', 'Sheet pile wall, cantilever or with one anchor, with hydraulic heave'],
+  modeSheetTip: ['Spundwand unverankert oder mit 1 bis 5 Ankern, mit hydraulischem Grundbruch', 'Sheet pile wall, cantilever or with 1 to 5 anchors, with hydraulic heave'],
   modeWall: ['Stützmauer', 'Retaining wall'],
   modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, base pressure, settlement'],
   modeSlope: ['Böschung', 'Slope'],
@@ -153,6 +155,7 @@ export const UI_TEXTS = {
   layers: ['Bodenschichten', 'Soil layers'],
   sheetInput: ['Spundwand', 'Sheet pile wall'],
   coefTitle: ['Beiwerte α, β, δ', 'Coefficients α, β, δ'],
+  anchorTitle: ['Annahmen der Vorbemessung', 'Assumptions of the preliminary design'],
   hydTitle: ['Hydraulischer Grundbruch', 'Hydraulic heave'],
   sigmaTitle: ['Zulässige Spannung σ je Stahlsorte', 'Allowable stress σ per steel grade'],
   wallInput: ['Stützmauer', 'Retaining wall'],
@@ -228,7 +231,7 @@ export const UI_TEXTS = {
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freier Gleitfläche nach Spencer, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, base pressure and settlement, slope with infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8 oder mit bis zu 5 Ankern als Durchlaufträger (Vorbemessung), Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freier Gleitfläche nach Spencer, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table or with up to 5 anchors as a continuous beam (preliminary design), retaining wall with overturning, sliding, base pressure and settlement, slope with infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
   footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
@@ -391,7 +394,7 @@ export function applyModeDefaults(model) {
 
 export function modeDescription(mode) {
   if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
-  if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
+  if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Verankert auch mit 1 bis 5 Ankern in freier Tiefe und verschiedenen Schichten (Vorbemessung). Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Anchored also with 1 to 5 anchors at any depth and different layers (preliminary design). Assumptions: δ/φ = 1/3, α = β = 0.');
   if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer. Grundbruch unter der Sohle und Geländebruch sind nicht nachgewiesen.', 'Retaining wall: overturning, sliding, base pressure and settlement. The embedment depth follows from the wall geometry. Bearing failure below the base and overall stability are not checked.');
   if (mode === 'slope') return L('Standsicherheit einer Böschung: unendlich lange Böschung als Überschlag, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop (massgebend), auf Wunsch zusätzlich frei geformte Gleitflächen nach Spencer. Waagrechte Schichten ab der Krone.', 'Stability of a slope: infinite slope as a quick estimate, rigid body on a planar slip surface and slip circle by Bishop (governing), optionally also freely shaped slip surfaces by Spencer. Horizontal layers from the crest.');
   if (mode === 'footing') return L('Streifen- oder Einzelfundament: Sohldruck, Grundbruch nach der erweiterten Tragfähigkeitsformel mit reduzierter Fläche (Nachweis E_d ≤ R_d, Höchstlast) und Setzung am kennzeichnenden Punkt. Waagrechte Schichten ab Oberkante Gelände.', 'Strip or pad footing: base pressure, bearing failure by the extended bearing capacity formula with the reduced area (check E_d ≤ R_d, maximum load) and settlement at the characteristic point. Horizontal layers from ground level.');
@@ -953,6 +956,7 @@ export function sheetField(item) {
   if (item.code === 'spCoefInvalid') return SHEET_COEF_FIELD[p.name] || null;
   if (item.code === 'spSigmaInvalid') return p.steel ? `sheetPile.sigma.${p.steel}` : null;
   if (item.code === 'spHydFminInvalid') return 'sheetPile.Fmin';
+  if (['spAnchorBelowBase', 'spAnchorOrder'].includes(item.code)) return `sheetPile.anchors.${p.nr - 1}`; // leere Tiefen meldet inputIssues
   return null;
 }
 
@@ -1024,6 +1028,9 @@ export function statusOf(model, result, available = {}) {
     }
     if (sheet.caseOutdated) return { level: 'bad', html: sheetOutdatedHtml(sheet, d) };
     const parts = [];
+    const wall = sheet.method === 'beam' ? sheet.beam : null;
+    if (wall && Number.isFinite(wall.A)) parts.push(`A<sub>max</sub> = ${fx(wall.A, d)} kN/m (${esc(L('Anker', 'anchor'))} ${wall.Anr})`);
+    if (wall) parts.unshift(esc(L('Vorbemessung', 'Preliminary design')));
     if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
     if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
     if (Number.isFinite(sheet.M)) parts.push(`M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m`);
@@ -1309,14 +1316,49 @@ export function sheetOutdatedHtml(sheet, decimals = 2) {
   return `${head}. ${esc(L('Nach dem Übernehmen', 'After adopting it'))}: L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(a.length, decimals)} m · M<sub>max</sub> = ${fx(a.M, decimals)} kNm/m`;
 }
 
-export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = {}) {
+// Mehrfach verankerte Wand (sheet.beam aus anchored-wall.js): grösste Werte, Tabelle der Bauzustände (massgebende fett),
+// das andere Fussauflager zum Vergleich und der feste Satz zur Vorbemessung. picture: fertiges SVG der Momentenlinie
+export function anchoredHtml(sheet, d, picture = '') {
+  const wall = sheet.beam;
+  const has = (value) => Number.isFinite(value);
+  if (!wall || !has(wall.M) || !wall.table.length) return '';
+  const stageName = (stage) => (stage.nr === 0 ? L('Voraushub', 'first excavation') : L(`Bauzustand ${stage.nr}`, `stage ${stage.nr}`));
+  const top = wall.maxA[wall.Anr - 1];
+  const rows = [
+    kvRow(`${esc(L('Grösste Ankerkraft', 'Largest anchor force'))} A<sub>max</sub> <small>${esc(L(`(Anker ${wall.Anr}, ${stageName(top.stage)})`, `(anchor ${wall.Anr}, ${stageName(top.stage)})`))}</small>`, fx(wall.A, d), 'kN/m'),
+    kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub> <small>(${esc(stageName(wall.Mstage))}, ${esc(L('Tiefe', 'depth'))} ${fx(wall.Mz, 2)} m)</small>`, fx(wall.M, d), 'kNm/m'),
+  ];
+  if (has(wall.Treq)) rows.push(kvRow(`${esc(L('Einbindetiefe für das Fussauflager', 'Embedment for the toe support'))} T<sub>${esc(L('erf', 'req'))}</sub> <small>(${esc(stageName(wall.TreqStage))})</small>`, fx(wall.Treq, d), 'm'));
+  const n = wall.anchors.length;
+  const near = (a, b) => has(a) && has(b) && Math.abs(a - b) <= 1e-9;
+  const cell = (value, best) => `<td>${has(value) ? (best ? `<strong>${fx(value, d)}</strong>` : fx(value, d)) : '–'}</td>`;
+  const head = `<tr><th scope="col">${esc(L('Bauzustand', 'Stage'))}</th><th scope="col">${esc(L('Aushub', 'Depth'))} <small>m</small></th>${wall.anchors.map((_, i) => `<th scope="col">A<sub>${i + 1}</sub> <small>kN/m</small></th>`).join('')}<th scope="col">B <small>kN/m</small></th><th scope="col">M<sub>max</sub> <small>kNm/m</small></th></tr>`;
+  const body = wall.table.map((t) => `<tr><th scope="row">${t.nr === 0 ? esc(L('Voraushub', 'First dig')) : t.nr}</th><td>${fx(t.h, 2)}</td>${Array.from({ length: n }, (_, i) => cell(t.A[i], near(t.A[i], wall.maxA[i].A))).join('')}${cell(t.B, false)}${cell(t.M, near(t.M, wall.M))}</tr>`).join('');
+  const other = wall.other;
+  const footText = (kind, u) => (kind === 'zero' ? L(`im Lastnullpunkt (${fx(u, 2)} m unter der Sohle)`, `at the point of zero load (${fx(u, 2)} m below the base)`) : L('in der Sohle', 'at the base'));
+  const compare = other ? `<p class="gb-muted">${escSub(L(`Zum Vergleich mit Fussauflager ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m. Umstellen unter „Annahmen der Vorbemessung“.`,
+    `For comparison with the toe support ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m. Change it under “Assumptions of the preliminary design”.`))}</p>` : '';
+  return `<section><h3>${esc(L('Bemessung mit allen Bauzuständen', 'Design with all construction stages'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table>`
+    + `<div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
+    + `<p class="gb-muted">${esc(L('Fett: der grösste Wert, er zählt. B ist die Kraft im Fussauflager. Alle Kräfte waagrecht je Meter Wand.', 'Bold: the largest value, it governs. B is the force in the toe support. All forces horizontal per metre of wall.'))}</p>`
+    + (picture ? `<div class="gb-wall-pics">${picture}</div>` : '')
+    + `${compare}${wall.final && wall.final.w > 1e-9 ? `<p class="gb-muted">${esc(L('Wasserdruck ohne Umströmung des Wandfusses: innen bis zur Sohle abgesenkt, darunter gleich bleibender Überdruck.', 'Water pressure without flow around the toe: lowered to the base inside, constant excess pressure below.'))}</p>` : ''}`
+    + `<p class="gb-note">${esc(ANCHOR_NOTE())}</p></section>`;
+}
+const ANCHOR_NOTE = () => L('Vorbemessung, keine Ausführungsstatik: Länge und Tragkraft der Anker, lotrechte Kräfte, Geländebruch, Verformungen und die Umströmung des Wandfusses sind nicht nachgewiesen.',
+  'Preliminary design, not a construction design: anchor length and resistance, vertical forces, overall stability, deformations and flow around the toe are not checked.');
+
+export function sheetHtml(sheet, { decimals = 2, available = true, T = null, picture = '', earthReady = false } = {}) {
   if (!available) return pendingNote(L('Die Bemessung der Spundwand erscheint, sobald die Berechnung geladen ist.', 'The sheet pile design appears as soon as the calculation has been loaded.'));
+  if (!sheet && earthReady) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die rot markierten Felder ausfüllen oder berichtigen.', 'No result yet – first fill in or correct the fields marked in red.'))}</p>`;
   if (!sheet) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
   const d = decimals;
   const has = (value) => Number.isFinite(value);
   const parts = [];
   const rows = [];
-  if (has(sheet.case)) rows.push(kvRow(esc(L('Grundwasserfall', 'Groundwater case')), esc(String(sheet.case)), ''));
+  const beam = sheet.method === 'beam';
+  if (beam) parts.push(anchoredHtml(sheet, d, picture));
+  if (has(sheet.case) && !beam) rows.push(kvRow(esc(L('Grundwasserfall', 'Groundwater case')), esc(String(sheet.case)), ''));
   if (has(sheet.phi)) rows.push(kvRow('φ', fx(sheet.phi, 1), '°'));
   if (has(sheet.gamma)) rows.push(kvRow('γ', fx(sheet.gamma, 1), 'kN/m³'));
   if (has(sheet.Hfict)) rows.push(kvRow(`${esc(L('Fiktive Höhe', 'Fictitious height'))} H′`, fx(sheet.Hfict, d), 'm'));
@@ -1324,10 +1366,10 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   if (has(coef.alpha)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} α`, atLeast(coef.alpha, 2), ''));
   if (has(coef.beta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} β`, atLeast(coef.beta, 3), ''));
   if (has(coef.delta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} δ`, deltaText(coef.delta, coef.source === 'table' || coef.deltaPerMille), ''));
-  if (has(sheet.L)) rows.push(kvRow(`${esc(L('Erforderliche Länge', 'Required length'))} L<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.L, d), 'm'));
-  if (has(sheet.Treq)) rows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} T<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.Treq, d), 'm'));
-  if (has(sheet.M)) rows.push(kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub>`, fx(sheet.M, d), 'kNm/m'));
-  if (has(sheet.A)) rows.push(kvRow(`${esc(L('Ankerkraft', 'Anchor force'))} A`, fx(sheet.A, d), 'kN/m'));
+  if (has(sheet.L) && !beam) rows.push(kvRow(`${esc(L('Erforderliche Länge', 'Required length'))} L<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.L, d), 'm'));
+  if (has(sheet.Treq) && !beam) rows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} T<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.Treq, d), 'm'));
+  if (has(sheet.M) && !beam) rows.push(kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub>`, fx(sheet.M, d), 'kNm/m'));
+  if (has(sheet.A) && !beam) rows.push(kvRow(`${esc(L('Ankerkraft', 'Anchor force'))} A`, fx(sheet.A, d), 'kN/m'));
   if (sheet.caseOutdated) parts.push(`<p class="gb-verdict is-bad">${sheetOutdatedHtml(sheet, d)} ✗</p>`);
   for (const item of list(sheet.errors)) if (item.code === 'spWallTooShort') parts.push(`<p class="gb-verdict is-bad">${escSub(message(item, { decimals: d }))} ✗</p>`);
   if (rows.length) parts.push(`<section><h3>${esc(sheet.caseOutdated ? L(`Rechnung mit Fall ${sheet.case}`, `Calculation with case ${sheet.case}`) : L('Bemessung', 'Design'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table></section>`);
@@ -3082,7 +3124,7 @@ function afterStart() {
 let restRetry = false;
 function loadRest() {
   const idle = typeof window.requestIdleCallback === 'function' ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 }) : (fn) => setTimeout(fn, 200);
-  const jobs = [loadPhotoImport, ...MODES.map((mode) => () => loadMode(mode)), loadSharedEnglish];
+  const jobs = [loadPhotoImport, loadSoilDialog, ...MODES.map((mode) => () => loadMode(mode)), loadSharedEnglish];
   let failed = false;
   const next = () => {
     const job = jobs.shift();
@@ -3698,7 +3740,7 @@ function renderGeneral() {
   } else if (m.mode === 'sheetPile') {
     const hint = L('Kap. 8: Die Beiwerte gelten für q = 10 kN/m² (dann H′ = H); sonst rechnet die App mit H′ = H − 0.5 m + q/γ',
       'chapter 8: the coefficients apply to q = 10 kN/m² (then H′ = H); otherwise the app uses H′ = H − 0.5 m + q/γ');
-    rows.push(formRow('q', `${desc} · ${hint}`, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
+    rows.push(formRow('q', isBeamWall(m) ? desc : `${desc} · ${hint}`, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
   } else {
     rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
   }
@@ -3758,6 +3800,86 @@ const LAYER_FIELD_NAME = {
   c: () => L('Kohäsion c', 'Cohesion c'), ME: () => L('Steifemodul M_E', 'Constrained modulus M_E'),
 };
 
+// Zeile „Boden“ unter der Schicht: Auswahl der Klasse, „Bestimmen …“ (js/soil-dialog.js) und der Hinweis dazu (markSoil)
+export function soilRowHtml(layer, span, label) {
+  const options = SOIL_CLASSES.map(({ key }) => `<option value="${key}"${key === layer.soil ? ' selected' : ''}>${esc(`${key} · ${soilName(key)}`)}</option>`).join('');
+  return `<tr class="gb-soil" data-soil="${layer.id}"><td colspan="${span}"><div class="gb-soil-line"><label><span>${esc(L('Boden', 'Soil'))}</span>`
+    + `<select data-path="layer.soil" data-id="${layer.id}" data-kind="soil" aria-label="${esc(`${L('Bodenklasse', 'Soil class')}, ${label}`)}"><option value="">${esc(L('– Bodenklasse wählen –', '– choose soil class –'))}</option>${options}</select></label>`
+    + `<button type="button" class="small" data-action="soil-find" data-id="${layer.id}" title="${esc(L('Klasse aus Fliessgrenze und Ausrollgrenze bestimmen', 'Find the class from liquid limit and plastic limit'))}" aria-label="${esc(`${L('Bodenklasse bestimmen', 'Find the soil class')}, ${label}`)}">${esc(L('Bestimmen …', 'Find …'))}</button></div>`
+    + '<p class="help" hidden></p></td></tr>';
+}
+
+// Laborwerte des Fensters „Boden bestimmen“ je Schicht, damit sie beim zweiten Öffnen noch dastehen
+const labValues = new Map();
+
+// Schätzwerte markieren und den Hinweis der Zeile „Boden“ nachführen (nach jeder Eingabe, ohne neue Tabelle)
+function markSoil() {
+  for (const row of document.querySelectorAll('#layerTable tr[data-soil]')) {
+    const layer = state.model.layers.find((item) => String(item.id) === row.dataset.soil);
+    if (!layer) continue;
+    const invalid = [];
+    for (const field of EST_FIELDS) {
+      const input = document.querySelector(`#layerTable input[data-path="layer.${field}"][data-id="${layer.id}"]`);
+      if (!input) continue;
+      if (input.classList.contains('invalid')) invalid.push(field);
+      const on = isEstimated(layer, field);
+      if (input.classList.contains('gb-est') === on) continue;
+      input.classList.toggle('gb-est', on);
+      const label = input.getAttribute('aria-label').replace(/ · [^·]*$/, '');
+      input.setAttribute('aria-label', on ? `${label} · ${L('Schätzwert', 'estimate')}` : label);
+    }
+    const help = soilHelp(layer, invalid, state.model.mode);
+    const box = row.querySelector('.help');
+    setHtml(box, help ? `${EST_FIELDS.some((field) => isEstimated(layer, field)) ? '<span class="gb-est-key" aria-hidden="true"></span>' : ''}${escSub(help)}` : '');
+    box.hidden = !help;
+  }
+}
+
+// Fenster „Boden bestimmen“: kommt in Ruhe nach dem Start (loadRest) oder beim ersten Klick
+let soilDialogLoading = null;
+function loadSoilDialog() {
+  if (!soilDialogLoading) {
+    soilDialogLoading = import('./soil-dialog.js');
+    soilDialogLoading.catch(() => { soilDialogLoading = null; });
+  }
+  return soilDialogLoading;
+}
+function findSoil(id) {
+  loadSoilDialog().then(({ openSoilDialog }) => openSoilDialog({
+    values: labValues.get(id),
+    onTake: (key, values) => {
+      const select = document.querySelector(`#layerTable select[data-path="layer.soil"][data-id="${id}"]`);
+      if (!select) return;
+      labValues.set(id, values);
+      select.value = key;
+      select.focus();
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+  }), () => toast(L('Das Diagramm liess sich nicht laden – bitte die Internetverbindung prüfen oder die Seite neu laden.', 'The chart could not be loaded – please check the internet connection or reload the page.'), 5000));
+}
+
+// φ und γ nach der Wahl der Klasse nachführen, ohne neue Tabelle
+function showSoilValues(id) {
+  const layer = state.model.layers.find((item) => String(item.id) === id);
+  for (const field of EST_FIELDS) {
+    const input = document.querySelector(`#layerTable input[data-path="layer.${field}"][data-id="${id}"]`);
+    const text = layer && input ? soilFieldText(layer[field], parseNumber(input.value)) : null;
+    if (text !== null) input.value = text;
+  }
+}
+
+// φ oder γ leer verlassen, Bodenklasse gewählt: wieder der Schätzwert der Klasse
+function refillEmpty(target) {
+  if (!target.matches('input[data-path="layer.phi"], input[data-path="layer.gamma"]') || target.value.trim()) return false;
+  const layer = state.model.layers.find((item) => String(item.id) === target.dataset.id);
+  const field = target.dataset.path.slice(6);
+  if (!layer || Number.isFinite(layer[field]) || !refillEstimate(layer, field)) return false;
+  target.value = plain(layer[field]);
+  historyKey = `layer.${field}:${layer.id}`;
+  scheduleUpdate();
+  return true;
+}
+
 function renderLayers() {
   const m = state.model;
   const cols = layerColumns();
@@ -3777,7 +3899,8 @@ function renderLayers() {
       return `<tr data-layer="${layer.id}"><td class="gb-nr">${swatch(layerColorIndex(m, layer.id))}${nr}</td>${cells}<td class="tools">`
         + `<button type="button" class="icon gb-move" data-action="layer-up" data-id="${layer.id}"${index === 0 ? ' disabled' : ''} title="${esc(L('nach oben', 'Move up'))}" aria-label="${esc(`${label}: ${L('nach oben', 'move up')}`)}">↑</button>`
         + `<button type="button" class="icon gb-move" data-action="layer-down" data-id="${layer.id}"${index === layers.length - 1 ? ' disabled' : ''} title="${esc(L('nach unten', 'Move down'))}" aria-label="${esc(`${label}: ${L('nach unten', 'move down')}`)}">↓</button>`
-        + `<button type="button" class="icon" data-action="layer-remove" data-id="${layer.id}" title="${esc(L('Schicht entfernen', 'Remove layer'))}" aria-label="${esc(`${label}: ${L('entfernen', 'remove')}`)}">✕</button></td></tr>`;
+        + `<button type="button" class="icon" data-action="layer-remove" data-id="${layer.id}" title="${esc(L('Schicht entfernen', 'Remove layer'))}" aria-label="${esc(`${label}: ${L('entfernen', 'remove')}`)}">✕</button></td></tr>`
+        + soilRowHtml(layer, span, label);
     }).join('');
     return `<tr class="gb-side"><td colspan="${span}"><div class="gb-side-row"><strong>${esc(title)}</strong><button type="button" class="small" data-action="layer-add" data-side="${side}">${esc(L('+ Schicht', '+ Layer'))}</button></div></td></tr>`
       + (rows || `<tr><td class="empty" colspan="${span}">${esc(emptyText)}</td></tr>`);
@@ -3793,6 +3916,7 @@ function renderLayers() {
       L('Keine eigenen Schichten – siehe „Passivprofil aus Aktivprofil“.', 'No own layers – see “Passive profile from active profile”.'));
   }
   $('layerTable').innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+  markSoil();
   if (slope) {
     $('layerHelp').innerHTML = escSub(L('Waagrechte Schichten von der Krone nach unten, γ ist die Gesamtwichte (auch unter Wasser – den Porenwasserdruck rechnet die App getrennt).', 'Horizontal layers from the crest downwards, γ is the total unit weight (also below water – the app treats the pore water pressure separately).'));
     $('layerOptions').innerHTML = '';
@@ -3806,7 +3930,7 @@ function renderLayers() {
   }
   $('layerHelp').innerHTML = escSub(m.mode === 'wall'
     ? L('Von oben nach unten. Unter dem Grundwasserspiegel rechnet die App mit γ′ = γ − 10. M_E wird nur für die Setzung gebraucht.', 'From top to bottom. Below the groundwater level the app uses γ′ = γ − 10. M_E is only needed for the settlement.')
-    : m.mode === 'sheetPile'
+    : m.mode === 'sheetPile' && !isBeamWall(m)
       ? L('Von oben nach unten. Die Bemessung der Spundwand verlangt gleichmässigen Boden ohne Kohäsion bis zum Wandfuss.', 'From top to bottom. The sheet pile design requires uniform soil without cohesion down to the wall toe.')
       : L('Von oben nach unten. Unter dem Grundwasserspiegel rechnet die App mit γ′ = γ − 10.', 'From top to bottom. Below the groundwater level the app uses γ′ = γ − 10.'));
   const options = [checkInput('continueLast', L('Unterste Schicht fortsetzen', 'Continue the lowest layer'), L('Die unterste Schicht jeder Seite gilt bis zur Unterkante der Berechnung', 'The lowest layer on each side extends to the lower edge of the calculation'))];
@@ -3827,13 +3951,22 @@ function renderSheetInputs() {
   const card = $('sheetInputCard');
   card.hidden = m.mode !== 'sheetPile';
   if (card.hidden) return;
-  let desc = L('Einfach verankert (Anker auf 0.2 H)', 'One anchor (at 0.2 H)');
+  const beam = isBeamWall(m);
+  let desc = L('Einfach oder mehrfach verankert', 'One or several anchors');
   const rows = [formRow('', L('Statisches System', 'Structural system'), checkInput('sheetPile.anchored', L('verankert', 'anchored'), desc), { path: 'sheetPile.anchored' })];
+  if (m.sheetPile.anchored) {
+    desc = L('Anzahl und Lage der Anker, damit auch der Rechenweg', 'Number and position of the anchors, and with it the method');
+    rows.push(slopeWideRow(esc(L('Anker', 'Anchors')), selectInput('sheetPile.method', desc, [['kap8', L('1 Anker auf 0.2 · H (Tabelle Kap. 8)', '1 anchor at 0.2 · H (chapter-8 table)')], ['beam', L('1 bis 5 Anker in freier Tiefe', '1 to 5 anchors, any depth')]]), 'sheetPile.method'));
+  }
+  if (beam) rows.push(...anchorRows(m));
   desc = L('Kopfüberstand über Oberkante Gelände', 'Projection of the wall head above ground level');
   rows.push(formRow('u', desc, numInput('sheetPile.u', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'sheetPile.u' }));
   desc = L('Teilsicherheitsbeiwert', 'Partial factor');
   rows.push(formRow('γ<sub>G</sub>', desc, selectInput('sheetPile.gammaG', desc, [['1', '1.00'], ['1.35', '1.35']], { kind: 'selnum' }), { path: 'sheetPile.gammaG' }));
   $('sheetTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+  $('anchorDetails').hidden = !beam;
+  $('anchorTable').innerHTML = beam ? `<tbody>${anchorAssumptionRows().join('')}</tbody>` : '';
+  $('coefBlock').hidden = beam;
 
   coefTableSig = '';
   renderCoefTable();
@@ -3851,6 +3984,34 @@ function renderSheetInputs() {
     return formRow(steel, text, numInput(`sheetPile.sigma.${steel}`, 'N/mm²', text), { path: `sheetPile.sigma.${steel}` });
   }).join('')}</tbody>`;
   renderCoefNotice();
+}
+
+// Ankerlagen der mehrfach verankerten Wand: Anzahl, je Lage die Tiefe, Knopf „gleichmässig verteilen“
+function anchorRows(m) {
+  const list = m.sheetPile.anchors;
+  let desc = L('Anzahl der Ankerlagen', 'Number of anchor levels');
+  const options = Array.from({ length: LIMITS.anchors }, (_, i) => i + 1).map((n) => `<option value="${n}"${n === list.length ? ' selected' : ''}>${esc(n === 1 ? L('1 Lage', '1 level') : L(`${n} Lagen`, `${n} levels`))}</option>`).join('');
+  const rows = [slopeWideRow(esc(L('Lagen', 'Levels')), `<select data-path="sheetPile.anchors" data-kind="anchorcount" aria-label="${esc(desc)}">${options}</select>`, 'sheetPile.anchors')];
+  list.forEach((_, i) => {
+    desc = L(`Anker ${i + 1}: Tiefe unter OK Gelände`, `Anchor ${i + 1}: depth below ground level`);
+    rows.push(formRow(`z<sub>${i + 1}</sub>`, desc, numInput(`sheetPile.anchors.${i}`, 'm', desc), { path: `sheetPile.anchors.${i}` }));
+  });
+  rows.push(slopeWideRow('', `<button type="button" class="small" data-action="anchors-suggest" title="${esc(L('Setzt die Lagen so, dass jede gleich viel Wandhöhe trägt', 'Places the levels so that each carries the same wall height'))}">${esc(L('gleichmässig verteilen', 'distribute evenly'))}</button>`));
+  return rows;
+}
+
+// Annahmen der Vorbemessung (aufklappbar): Voraushub, Fussauflager, Lastfigur, Zuschlag
+function anchorAssumptionRows() {
+  const rows = [];
+  let desc = L('Voraushub unter die nächste Lage, bevor sie gesetzt wird', 'Excavation below the next level before it is installed');
+  rows.push(formRow('Δ', desc, numInput('sheetPile.overdig', 'm', desc), { path: 'sheetPile.overdig' }));
+  desc = L('Zuschlag auf den aktiven Erddruck bei der Umlagerung', 'Increase of the active earth pressure for the redistribution');
+  rows.push(formRow('f', desc, numInput('sheetPile.loadFactor', '', desc), { path: 'sheetPile.loadFactor' }));
+  desc = L('Fussauflager der Wand', 'Toe support of the wall');
+  rows.push(slopeWideRow(esc(L('Fuss', 'Toe')), selectInput('sheetPile.foot', desc, [['zero', L('Auflager im Lastnullpunkt unter der Sohle', 'Support at the point of zero load below the base')], ['sole', L('Auflager in der Sohle (nur fester Boden)', 'Support at the base (firm soil only)')]]), 'sheetPile.foot'));
+  desc = L('Lastfigur des umgelagerten Erddrucks', 'Load figure of the redistributed earth pressure');
+  rows.push(slopeWideRow(esc(L('Last', 'Load')), selectInput('sheetPile.loadFigure', desc, [['both', L('Rechteck und Trapez (grösserer Wert)', 'Rectangle and trapezium (larger value)')], ['rect', L('nur Rechteck', 'rectangle only')], ['trap', L('nur Trapez', 'trapezium only')]]), 'sheetPile.loadFigure'));
+  return rows;
 }
 
 // Beiwerte aus der Tabelle Kap. 8 für das Modell ({ found: true, alpha, beta, delta, deltaPerMille, … }) oder null, wenn
@@ -3884,7 +4045,7 @@ function sheetSoilFits(model) {
 let coefTableSig = '';
 function renderCoefTable() {
   const m = state.model;
-  if (m.mode !== 'sheetPile') return;
+  if (m.mode !== 'sheetPile' || isBeamWall(m)) return;
   const table = sheetTableCoef(m);
   const anchored = Boolean(m.sheetPile.anchored);
   const fits = sheetSoilFits(m);
@@ -3912,7 +4073,7 @@ function renderCoefTable() {
 // und der Hinweis, wenn die Beiwerte für eine andere Situation eingegeben wurden
 function renderCoefNotice() {
   const m = state.model;
-  if (m.mode !== 'sheetPile') return;
+  if (m.mode !== 'sheetPile' || isBeamWall(m)) return;
   renderCoefTable();
   // Rechenkern noch unterwegs: Ob φ in der Tabelle steht, ist noch offen – nicht „keine Zeile der Tabelle“ behaupten
   if (!mods.sheet) {
@@ -4132,7 +4293,7 @@ function applyField(target) {
   }
   let value;
   if (kind === 'check') value = target.checked;
-  else if (kind === 'sel') value = target.value;
+  else if (kind === 'sel' || kind === 'soil') value = target.value;
   else if (kind === 'selnum') value = Number(target.value);
   else if (kind === 'ratio') value = slopeAngleOf(parseNumber(target.value) ?? NaN);
   else if (kind === 'rationull') {
@@ -4144,6 +4305,7 @@ function applyField(target) {
     const l = readNumber(target.value, 'm').value;
     value = l === null && kind === 'partlennull' ? null : slopeAngleOfLength(l ?? NaN, slopePartHeight(state.model, Number(target.dataset.part)));
   } else if (kind === 'bermcount') value = resizeBerms(getPath(state.model, path), Number(target.value), state.model.H);
+  else if (kind === 'anchorcount') value = resizeAnchors(getPath(state.model, path), Number(target.value), state.model.H);
   else if (kind === 'owncircle') value = target.checked ? ownCirclePrefill(state.last && state.last.slope, state.model) : null;
   else {
     // mit der Einheit des Felds: „5 m“ gilt, „240 cm“ in einem m-Feld wird 2.4 (Prüfrunde 10.12.2026: vorher „Keine Zahl“)
@@ -4154,9 +4316,16 @@ function applyField(target) {
   if (path.startsWith('layer.')) {
     const layer = model.layers.find((item) => String(item.id) === target.dataset.id);
     if (!layer) return false;
-    layer[path.slice(6)] = value;
+    const field = path.slice(6);
+    if (kind === 'soil') chooseSoil(layer, target.value);
+    else {
+      layer[field] = value;
+      ownValue(layer, field);
+    }
   } else {
     setPath(model, path, value);
+    // Zum ersten Mal „1 bis 5 Anker“: Lagen vorschlagen, damit sofort ein Ergebnis dasteht
+    if (path === 'sheetPile.method' && value === 'beam' && !model.sheetPile.anchors.length) model.sheetPile.anchors = suggestAnchors(model.H, defaultAnchorCount(model.H));
     // „Wand gleich dick“ / „Fundament eben“: das eine Feld setzt die ausgeblendeten Masse mit
     if (path.startsWith('wall.')) applyWallValue(model.wall, path.slice(5), value, wallLink);
   }
@@ -4218,6 +4387,7 @@ function update() {
   drawFigure();
   renderResults();
   showIssues();
+  markSoil();
   drawWallEditor();
   setHtml($('modeNotice'), modeNoticeHtml(model, state.modeInfo));
   renderCoefNotice();
@@ -4304,7 +4474,7 @@ function renderResultHead() {
   const checking = isCovered() && !(state.last && state.last.blocked) && st.level !== 'hint';
   const covered = checking && hasResult(model, state.last);
   if (covered) st = { level: 'hint', html: esc(L('Ergebnis verdeckt, solange „Eigene Lösung prüfen“ offen ist.', 'Result hidden while “Check your own solution” is open.')) };
-  const fileNotes = covered ? [] : fileNotesNow();
+  const fileNotes = covered ? [] : [...fileNotesNow(), soilNote(countedSoilLayers(model), model.mode)].filter(Boolean);
   if (fileNotes.length && st.level === 'ok') st = { ...st, level: 'warn' };
   const mark = st.level === 'ok' ? '✓ ' : st.level === 'warn' ? '! ' : st.level === 'hint' ? '→ ' : '✕ ';
   setHtml($('taskTitle'), `<strong title="${esc(title)}">${esc(title || L('Eigene Aufgabe', 'Your task'))}</strong><span>${esc(sub)}</span>`
@@ -4802,6 +4972,17 @@ async function saveImage(format) {
   }
 }
 
+// Bilder der Ergebniskarte zur mehrfach verankerten Wand: Kräfte im Endzustand und Momentenlinien aller Zustände
+function anchoredPicture(sheet) {
+  if (!sheet || !sheet.beam || !sheet.beam.table.length || !mods.solution || typeof mods.solution.drawSketch !== 'function') return '';
+  // sehr schmales Handy: in der Breite der Karte zeichnen, sonst wird die Schrift zu klein
+  const wide = $('sheetBody').clientWidth || 0;
+  const room = wide > 0 && wide < 290 ? wide : 0;
+  const draw = (kind) => mods.solution.drawSketch(kind, { sheet, decimals: state.model.view.decimals }, { style: figureStyle(), uid: `card${kind}`, room });
+  const units = { wallLoad: L('Kräfte in kN/m, Spannungen in kN/m²', 'Forces in kN/m, stresses in kN/m²'), wallMoment: L('Momente in kNm/m', 'Moments in kNm/m') };
+  return Object.keys(units).map((kind) => [draw(kind), units[kind]]).filter(([svg]) => svg).map(([svg, text]) => `<figure>${svg}<figcaption>${esc(text)}</figcaption></figure>`).join('');
+}
+
 function renderResults() {
   const model = state.model;
   const last = state.last || {};
@@ -4809,7 +4990,7 @@ function renderResults() {
   const avail = available();
   $('epTitle').textContent = model.mode === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : T('epTitle');
   setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth }));
-  if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T }));
+  if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T, picture: anchoredPicture(last.sheet), earthReady: Boolean(last.ep && last.ep.ok && isBeamWall(model)) }));
   if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
   if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope, suggest: slopeSuggestRun() }));
   if (model.mode === 'footing') setHtml($('footingBody'), footingHtml(last.footing, { decimals: d, available: avail.footing, suggest: footingSuggestion() }));
@@ -4856,6 +5037,7 @@ function renderSolution() {
   box.classList.remove('gb-stale');
   const last = state.last || {};
   renderSolutionHint();
+  setHtml($('soilAssumption'), esc(soilAssumption(countedSoilLayers(state.model))));
   // Offene Schritte, Bildlauf und Ergebnisse merken; nach dem Aufbau stellt afterRender sie wieder her, setzt die
   // Urteile ✓/✗ und baut die Leiste der Abschnitte (js/solution-ui.js)
   const before = beforeRender(box);
@@ -4951,7 +5133,7 @@ function renderFootingSolution(box, last, finish) {
 // Fundament); neu nur, wenn der Bereich wechselt
 let termList = null;
 function syncTermTips() {
-  const list = termsFor(state.model.mode);
+  const list = termsFor(termArea(state.model));
   if (list === termList) return;
   termList = list;
   initTermTips({ terms: list });
@@ -5126,13 +5308,18 @@ function handleAction(action, button) {
     const same = model.layers.filter((layer) => layer.side === side);
     const last = same[same.length - 1] || activeLayers(model).slice(-1)[0];
     const layer = { id: nextId(model.layers), side, h: last && Number.isFinite(last.h) ? last.h : 2, gamma: last && Number.isFinite(last.gamma) ? last.gamma : 20, phi: last && Number.isFinite(last.phi) ? last.phi : 30, c: 0, ME: null };
+    prefillSoil(layer, last);
+    labValues.delete(layer.id); // die id kann von einer zurückgenommenen Schicht stammen
     model.layers.push(layer);
     renderLayers();
     changed();
     focusLayer(layer.id);
     flash(document.querySelector(`.inputs tr[data-layer="${layer.id}"]`));
+  } else if (action === 'soil-find') {
+    findSoil(Number(button.dataset.id));
   } else if (action === 'layer-remove') {
     const id = Number(button.dataset.id);
+    labValues.delete(id);
     model.layers = model.layers.filter((layer) => layer.id !== id);
     renderLayers();
     changed();
@@ -5173,6 +5360,12 @@ function handleAction(action, button) {
     renderInputs();
     changed();
     flash(result.applied.map((item) => fieldElement(item.path)));
+  } else if (action === 'anchors-suggest') {
+    model.sheetPile.anchors = suggestAnchors(model.H, model.sheetPile.anchors.length || defaultAnchorCount(model.H));
+    renderSheetInputs();
+    changed();
+    document.querySelector('[data-action="anchors-suggest"]')?.focus();
+    flash(model.sheetPile.anchors.map((_, i) => fieldElement(`sheetPile.anchors.${i}`)));
   } else if (action === 'coef-confirm') {
     model.sheetPile.coefFor = situationKey(model, mods.sheet);
     changed();
@@ -5501,10 +5694,18 @@ function setMode(mode) {
 
 // ---------- Zuletzt
 
+// Einträge mit neu gebildetem Schlüssel: Der gespeicherte stammt von der Fassung der App, die ihn schrieb; kam seither eine
+// Eingabe dazu, erkannte sie dieselbe Aufgabe sonst nicht wieder (Prüfung 24.12.2026)
+export function refreshRecent(items) {
+  if (!Array.isArray(items)) return [];
+  return items.filter((entry) => entry && entry.model && typeof entry.key === 'string').map((entry) => {
+    try { return { ...entry, key: contentKey(sanitizeModel(clone(entry.model))) }; } catch { return entry; }
+  });
+}
 function readRecent() {
   try {
     const items = parseSnapshot(localStorage.getItem(RECENT_KEY) || '[]');
-    return Array.isArray(items) ? items.filter((entry) => entry && entry.model && typeof entry.key === 'string') : [];
+    return refreshRecent(items);
   } catch {
     return [];
   }
@@ -5563,6 +5764,7 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
   resetImport();
   importDepth = null;
   state.model = model;
+  labValues.clear();
   state.fileNotes = fileNotesOf(model, warnings);
   state.exampleId = exampleId;
   state.touched = cleanTouched(touched);
@@ -6084,17 +6286,30 @@ function init() {
     }
     if (target.matches('input[type="text"][data-path]') && applyField(target)) scheduleUpdate();
   });
+  inputs.addEventListener('focusout', (event) => refillEmpty(event.target)); // auch ohne Eingabe, z. B. leer nach ↶
   inputs.addEventListener('change', (event) => {
     const target = event.target;
     if (target.matches('input[data-wall-link]')) {
       setWallLink(target.dataset.wallLink, target.checked);
       return;
     }
+    if (refillEmpty(target)) return;
     if (!target.matches('select[data-path], input[type="checkbox"][data-path]')) return;
     if (!applyField(target)) return;
     const path = target.dataset.path;
+    // Klasse mit der Tastatur: „C“, „M“ sind zwei Änderungen. Die Auswahl bleibt stehen (sonst fängt die Tippsuche des
+    // Browsers von vorne an und landet bei MH), und beide sind ein Schritt für ↶
+    if (path === 'layer.soil') {
+      showSoilValues(target.dataset.id);
+      scheduleUpdate();
+      return;
+    }
     // Felder, die von dieser Wahl abhängen
-    if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
+    if (['sheetPile.anchored', 'sheetPile.soil', 'sheetPile.method', 'sheetPile.anchors'].includes(path)) rerender(renderSheetInputs);
+    if (path === 'sheetPile.anchored' || path === 'sheetPile.method') { // Hinweis über den Schichten, Hilfe zur Auflast
+      renderLayers();
+      renderGeneral();
+    }
     if (path === 'slope.water' || path === 'slope.berms' || path === 'slope.heights' || path === 'slope.method' || path === 'slope.freeSurface' || path === 'slope.ownCircle' || path === 'footing.shape') rerender(renderGeneral);
     changed();
   });
@@ -6153,7 +6368,8 @@ function init() {
       next = column[column.indexOf(target) + 1] || null;
     }
     if (!next) {
-      const all = [...inputs.querySelectorAll('input[type="text"][data-path], select[data-path]')].filter((el) => el.offsetParent);
+      // ohne die Auswahl „Boden“: Dort führte Enter nicht mehr weiter
+      const all = [...inputs.querySelectorAll('input[type="text"][data-path], select[data-path]:not([data-path="layer.soil"])')].filter((el) => el.offsetParent);
       next = all[all.indexOf(target) + 1] || null;
     }
     if (next) {

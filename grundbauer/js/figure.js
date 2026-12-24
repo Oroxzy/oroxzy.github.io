@@ -31,7 +31,7 @@
 // vollen Farben. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage, Grösse, Zahlen und Koten bleiben
 // gleich (in „Lehrbuch“ und „Sepia“ misst der Browser die Serifenschrift, Beschriftungen können sich darum um wenige
 // Pixel anders setzen).
-// Bodensignatur aus φ und c (die App kennt keine Bodenart; angelehnt an DIN 4023, siehe soilKind):
+// Bodensignatur aus der Bodenklasse, ohne Klasse aus φ und c (angelehnt an DIN 4023, siehe soilKind):
 //   c = 0:  φ < 32.5° Sand (Punkte) · 32.5° ≤ φ < 35° kiesiger Sand (Punkte mit Kreisen) · φ ≥ 35° Kies (Kreise)
 //   c > 0:  φ < 20° Ton (waagrechte Striche) · 20° ≤ φ < 30° Silt (kurze Schrägstriche) · φ ≥ 30° sandiger Silt
 //           (Schrägstriche mit Punkten)
@@ -44,6 +44,7 @@ import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine as sharedDimLine, extLine as sharedExtLine } from '../shared/dimension.js';
 import { fixedUp } from './verdict.js';
+import { soilClass } from './soil-classes.js';
 
 // Helle Zeichenfarben (Attribute); die dunklen Gegenstücke stehen in css/figure.css
 export const COLORS = {
@@ -126,10 +127,18 @@ const ital = (text) => (ITALIC ? String(text).replace(/(^|[\s·(])([A-Za-zαβγ
 // Bodensignatur aus den Kennwerten, angelehnt an DIN 4023 (Kies Kreise, Sand Punkte, Schluff/Silt Schrägstriche, Ton
 // waagrechte Striche). Kohäsionslos (c = 0): φ ≥ 35° Kies, φ ≥ 32.5° kiesiger Sand, sonst Sand.
 // Bindig (c > 0): φ < 20° Ton, φ < 30° Silt, sonst sandiger Silt.
+// Mit gewählter Bodenklasse gilt deren Signatur (CL ohne Kohäsion ist Ton, nicht Sand).
 export function soilKind(layer) {
+  const soil = soilClass(layer && layer.soil);
+  if (soil) return soil.kind;
   const phi = fin(layer && layer.phi) ? layer.phi : 30;
   if (layer && fin(layer.c) && layer.c > 0) return phi < 20 ? 'clay' : phi < 30 ? 'silt' : 'sandsilt';
   return phi >= 35 ? 'gravel' : phi >= 32.5 ? 'gsand' : 'sand';
+}
+// Schichten aus einem Rechenkern (Fundament, Böschung) mit der Bodenklasse aus dem Modell, für soilKind
+export function withSoil(layers, model) {
+  const soil = new Map((model && Array.isArray(model.layers) ? model.layers : []).filter((l) => l && l.soil).map((l) => [l.id, l.soil]));
+  return soil.size ? layers.map((l) => (soil.has(l.id) ? { ...l, soil: soil.get(l.id) } : l)) : layers;
 }
 const DEG = Math.PI / 180;
 const EPS = 1e-9;
@@ -997,7 +1006,7 @@ function build(rawModel, ep, extraIn, viewIn) {
   }
 
   // ------------------------------------------------------------ Bauteile
-  let anchor = null;
+  const anchors = []; // Anker der Spundwand: { xa, ya, ex, ey, rod, nr (0 = der eine nach Kap. 8), A }
   const loadXs = []; // Pfeile der Auflast q (x): Das GWS-Zeichen steht zwischen ihnen, nicht auf ihnen
   if (geo) {
     const P = (p) => [xO + p.x * scale, y(geo.D - p.y)];
@@ -1020,9 +1029,11 @@ function build(rawModel, ep, extraIn, viewIn) {
     const pile = mode === 'sheetPile';
     mid.push(pile ? polySvg('gb-pile', wallPoly, { fill: COLORS.pile, stroke: COLORS.ink, width: 0.8 }) : concreteSvg(wallPoly));
     placer.add(Math.min(...wallPoly.map((p) => p[0])), yTopW, Math.max(...wallPoly.map((p) => p[0])), yFoot);
-    // Anker der Spundwand auf 0.2·H
-    if (sheetIn && sheetIn.anchored) {
-      const za = fin(sheet && sheet.anchorDepth) ? sheet.anchorDepth : 0.2 * H;
+    // Anker der Spundwand: einer auf 0.2·H (Tabelle Kap. 8) oder 1 bis 5 in freier Tiefe (Durchlaufträger)
+    const beamWall = Boolean(sheetIn && sheetIn.anchored && sheetIn.method === 'beam');
+    const rows = !sheetIn || !sheetIn.anchored ? [] : beamWall ? (Array.isArray(sheetIn.anchors) ? sheetIn.anchors : []) : [fin(sheet && sheet.anchorDepth) ? sheet.anchorDepth : 0.2 * H];
+    rows.forEach((za, index) => {
+      if (!fin(za) || za <= 0 || za >= H) return; // unfertige Eingabe: ohne diese Lage
       const ya = y(za);
       const xa = xBack(za);
       const len = clamp(secW * 0.55, 46, 130);
@@ -1045,8 +1056,9 @@ function build(rawModel, ep, extraIn, viewIn) {
         placer.add(box.x0, box.y0, box.x1, box.y1);
         rod.push(box);
       }
-      anchor = { za, ya, xa, ex, ey, rod };
-    }
+      const own = beamWall && sheet && sheet.beam && Array.isArray(sheet.beam.maxA) ? sheet.beam.maxA[index] : null;
+      anchors.push({ xa, ya, ex, ey, rod, nr: beamWall ? index + 1 : 0, A: beamWall ? (own ? own.A : NaN) : sheet ? sheet.A : NaN });
+    });
   }
 
   // ------------------------------------------------------------ Gelände- und Sohlenlinie (mit Lücke zum Bauteil)
@@ -1192,33 +1204,87 @@ function build(rawModel, ep, extraIn, viewIn) {
 
   // ------------------------------------------------------------ Anker: Beschriftung (vor dem GWS-Zeichen: Sie gehört an
   // den Ankerkopf, das Zeichen kann die Wasserlinie entlang ausweichen)
-  if (anchor) {
-    const hasA = !cover && sheet && fin(sheet.A);
+  let relabel = null; // mehrere Lagen im schmalen Bild: Zahlen neu setzen, wenn das GWS-Zeichen sonst keinen freien Platz findet
+  {
     const limit = stacked ? width - 3 : xSecR + 4;
-    let name = sym('A', '', hasA ? ` = ${fx(sheet.A)} kN/m` : '');
-    // sehr schmaler Schnitt (320 px, Schrift 150 %): ohne Einheit, sie steht in der Fusszeile
-    if (hasA && anchor.xa + 10 + textWidth(name.plain, fsS, 600) > limit) name = sym('A', '', ` = ${fx(sheet.A)}`);
-    const label = hasA ? name : { svg: esc(L('Anker', 'anchor')), plain: L('Anker', 'anchor') };
-    const w = textWidth(label.plain, fsS, 600);
-    const at = (x0, yy) => {
-      const x = Math.max(4, Math.min(x0, limit - w));
-      return { x, y: yy, box: textBox(x, yy, w, fsS) };
-    };
-    // über dem Zugglied am Kopf, sonst darunter (unter der Schräge), sonst hinter dem Verpresskörper
-    const cand = [at(anchor.xa + 10, anchor.ya - 5)];
-    for (const d of [0, 4, 8, 12]) cand.push(at(anchor.xa + 10, anchor.ya + (10 + w) * Math.tan(12 * DEG) + fsS * 0.82 + 5 + d));
-    if (anchor.ex + 8 + w < xSecR - 4) cand.push(at(anchor.ex + 8, anchor.ey + 4));
+    const yg = gwsVisible ? y(gws) : null;
     // nicht auf der Wasserlinie und nicht im Streifen, den GWS-Zeichen und Kote brauchen (Kote über der Linie, nahe am
     // Gelände darunter – wie unten beim Zeichen)
-    const yg = gwsVisible ? y(gws) : null;
     const band = yg === null ? null : yg - y(0) < fsS + 12 ? [yg - 9, yg + fsS + 6] : [yg - fsS - 5, yg + 8];
-    const clear = cand.filter((c) => !band || c.box.y1 < band[0] || c.box.y0 > band[1]);
-    let spot = placer.take(clear) || placer.take(cand);
-    if (!spot) {
-      spot = cand[0];
-      placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
-    }
-    (hasA ? res : over).push(textSvg(spot.x, spot.y, label.svg, { size: fsS, color: hasA ? COLORS.result : COLORS.ink, cls: hasA ? 'gb-res-text' : 'gb-anchor-text', weight: 600, halo: true }));
+    const offWater = (c) => !band || c.box.y1 < band[0] || c.box.y0 > band[1];
+    const offGround = (c) => c.box.y0 > yTerrain(c.x) + (tb ? 6 : 1);
+    const place = (anchor, belowWater) => {
+      const hasA = !cover && sheet && fin(anchor.A);
+      const index = anchor.nr ? String(anchor.nr) : '';
+      let name = sym('A', index, hasA ? ` = ${fx(anchor.A)} kN/m` : '');
+      // sehr schmaler Schnitt (320 px, Schrift 150 %): ohne Einheit, sie steht in der Fusszeile
+      if (hasA && anchor.xa + 10 + textWidth(name.plain, fsS, 600) > limit) name = sym('A', index, ` = ${fx(anchor.A)}`);
+      const plainName = `${L('Anker', 'anchor')}${index ? ` ${index}` : ''}`;
+      const label = hasA ? name : { svg: esc(plainName), plain: plainName };
+      const w = textWidth(label.plain, fsS, 600);
+      const at = (x0, yy) => {
+        const x = Math.max(4, Math.min(x0, limit - w));
+        return { x, y: yy, box: textBox(x, yy, w, fsS) };
+      };
+      // über dem Zugglied am Kopf, sonst darunter (unter der Schräge), sonst hinter dem Verpresskörper
+      const cand = [at(anchor.xa + 10, anchor.ya - 5)];
+      for (const d of [0, 4, 8, 12]) cand.push(at(anchor.xa + 10, anchor.ya + (10 + w) * Math.tan(12 * DEG) + fsS * 0.82 + 5 + d));
+      // mehrere Lagen: lieber hinter dem Verpresskörper als tief darunter (dort gehört die Zahl scheinbar zur nächsten Lage)
+      if (anchor.ex + 8 + w < xSecR - 4) cand.splice(anchor.nr ? 2 : cand.length, 0, at(anchor.ex + 8, anchor.ey + 4));
+      // belowWater: auch den Streifen unter der Wasserlinie frei lassen, damit die Kote dort Platz hat
+      const clear = cand.filter((c) => offWater(c) && !(belowWater && c.box.y1 > band[0] && c.box.y0 < yg + fsS + 8));
+      let spot = placer.take(anchor.nr ? clear.filter(offGround) : clear);
+      const good = Boolean(spot);
+      spot = spot || placer.take(cand);
+      if (!spot) {
+        spot = cand[0];
+        placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+      }
+      return { hasA, spot, svg: label.svg, good };
+    };
+    // Mehrere Lagen im schmalen Bild: Findet eine Zahl keinen freien Platz, stehen überall nur die Namen (die Zahlen stehen
+    // in der Tabelle der Bauzustände) – sonst läge sie auf dem GWS-Zeichen oder auf der Geländelinie. Alle Namen am
+    // gleichen Ort: hinter dem Verpresskörper, über dem Kopf oder je für sich
+    const nameSpots = () => {
+      const start = placer.mark();
+      const spotsOf = (anchor) => {
+        const own = sym('A', String(anchor.nr), '');
+        const w = textWidth(own.plain, fsS, 600);
+        return [[anchor.ex + 6, anchor.ey + 4], [anchor.xa + 10, anchor.ya - 5], [anchor.xa + 10, anchor.ya + (10 + w) * Math.tan(12 * DEG) + fsS * 0.82 + 5]]
+          .map(([px, py]) => ({ x: px, y: py, box: textBox(px, py, w, fsS), svg: own.svg }));
+      };
+      const fine = (c) => c.box.x1 <= limit && offWater(c) && offGround(c);
+      const every = (pick) => {
+        const out = anchors.map((anchor) => placer.take(pick(spotsOf(anchor)).filter(fine)));
+        if (out.every(Boolean)) return out;
+        placer.reset(start);
+        return null;
+      };
+      return every((c) => [c[0]]) || every((c) => [c[1]]) || anchors.map((anchor) => {
+        const spots = spotsOf(anchor);
+        const spot = placer.take(spots.filter(fine)) || spots.reduce((a, c) => (placer.cost(c.box) < placer.cost(a.box) ? c : a));
+        placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+        return spot;
+      });
+    };
+    const start = placer.mark();
+    const [resStart, overStart] = [res.length, over.length];
+    // false: Mit frei gelassenem Streifen finden nicht alle Zahlen Platz
+    const setLabels = (belowWater) => {
+      placer.reset(start);
+      let labels = anchors.map((anchor) => place(anchor, belowWater));
+      if (labels.length > 1 && labels.some((l) => l.hasA && !l.good)) {
+        if (belowWater) return false;
+        placer.reset(start);
+        labels = nameSpots().map((spot) => ({ hasA: true, spot, svg: spot.svg }));
+      }
+      res.length = resStart;
+      over.length = overStart;
+      for (const l of labels) (l.hasA ? res : over).push(textSvg(l.spot.x, l.spot.y, l.svg, { size: fsS, color: l.hasA ? COLORS.result : COLORS.ink, cls: l.hasA ? 'gb-res-text' : 'gb-anchor-text', weight: 600, halo: true }));
+      return true;
+    };
+    setLabels(false);
+    if (anchors.length > 1 && stacked && band && !cover && sheet) relabel = setLabels;
   }
 
   // ------------------------------------------------------------ Grundwasser: Symbol und Kote
@@ -1262,7 +1328,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       for (let x = base + tw + 4; x <= xSecR - 10; x += 6) xsLeft.push(x);
       const row = (below) => [...xs.map((xg) => ({ xg, below })), ...xsLeft.map((xg) => ({ xg, below, left: true }))];
       const cands = [...row(false), ...row(true)];
-      const onRod = (box) => !!anchor && anchor.rod.some((b) => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0);
+      const onRod = (box) => anchors.some((anchor) => anchor.rod.some((b) => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0));
       // kein freier Platz (schmaler Schnitt, Anker kreuzt die Wasserlinie): der Platz, der am wenigsten verdeckt. Auf dem
       // Anker steht das Dreieck nur, wenn es gar keine andere Stelle gibt (Fall 4: es lag auf dem Verpresskörper)
       const least = () => {
@@ -1280,7 +1346,12 @@ function build(rawModel, ep, extraIn, viewIn) {
         }
         return best;
       };
-      spot = cands.find(ok) || least();
+      let free = cands.find(ok);
+      if (!free && relabel) {
+        free = relabel(true) ? cands.find(ok) : null;
+        if (!free) relabel(false);
+      }
+      spot = free || least();
       // breiter als der Schnitt: Kote bündig mit dem rechten Rand, unter der Linie (das Dreieck steht darüber) oder darüber
       // (das Dreieck links davon); frei von Beschriftungen und Schichtgrenzen (Änderungsprüfung 20.12.2026: sie lag auf „α = 3°“
       // bzw. auf der Schichtgrenze)

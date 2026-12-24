@@ -9,6 +9,7 @@ const MODULES = [
   './tests-model.js', // Datenmodell, Eingabeprüfung, sanitizeModel, Meldungen zweisprachig
   './tests-earth.js', // Erddruck: Beiwerte (Coulomb), Teilschichten, Kohäsion, Wasser, Kräfteparallelogramm
   './tests-sheet.js', // Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl
+  './tests-anchored.js', // Mehrfach verankerte Wand: Durchlaufträger, Lastfiguren, Bauzustände, Grenzen, Meldungen
   './tests-wall.js', // Stützmauer: Geometrie, Kippen, Gleiten, Sohldruck, Setzung
   './tests-slope.js', // Böschung: unendliche Böschung, Starrkörper, Bishop mit Suche (Referenzfälle, Brute-Force)
   './tests-footing.js', // Fundament: Beiwerte, Faktoren, Sohldruck, Tragfähigkeit, J_s, Setzung, Wasser, Modell
@@ -26,6 +27,7 @@ const MODULES = [
   './tests-modules.js', // Laden: Der Start holt nur die Module der ersten Berechnung, der Rest kommt später
   './tests-suggest.js', // Lösungsvorschläge: Böschung flacher / Grundwasser tiefer, Fundament breiter, Abschnitte der Karten
   './tests-photo.js', // Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js), Hinweise DE/EN
+  './tests-soil.js', // Bodenklassen: Plastizitätsdiagramm, Schätzwerte φ und γ, Modell, Foto, Skizze, Texte DE/EN
   './tests-terms.js', // Stufe „Erklärt“: Box „Begriffe“ je Schritt und Erklärung beim Überfahren (terms.js, shared/term-tips.js)
   './tests-verdicts.js', // Urteile: Kopfzeile, Karte, Meldung und Lösungsweg sagen dasselbe
   './tests-drawing.js', // Zeichnungsregeln für alle Bilder: Schrift ab 11 px, Linienstärken wie auf einem Bauplan

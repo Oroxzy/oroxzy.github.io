@@ -14,6 +14,7 @@
 import { L } from './i18n.js';
 import { emptyModel, wallSuggestion, clone, LIMITS, WALL_CM_FIELDS } from './model.js';
 import { wallDimSymbol } from './wall-editor.js';
+import { chooseSoil, soilsFromText, soilLayers, soilPhotoNote } from './soil-classes.js';
 
 // Auftrag an den Worker
 export const PHOTO_APP = 'grundbauer';
@@ -126,12 +127,31 @@ export function photoTaskModel(task, base = null) {
   const lost = texts(task.nicht_uebertragen);
   const given = new Set();
 
-  // Schichten: Böschung, Fundament und Ruhedruck kennen nur die Erdseite
-  let layers = list(task.layers).map((layer) => ({
-    side: layer.seite === 'passiv' ? 'passive' : 'active',
-    h: layer.h, gamma: layer.gamma, phi: layer.phi, c: isNum(layer.c) ? layer.c : 0,
-    ME: isNum(layer.ME) && layer.ME > 0 ? layer.ME : null,
-  }));
+  // Schichten: Böschung, Fundament und Ruhedruck kennen nur die Erdseite. γ oder φ ohne Angabe auf dem Blatt kommt als −1
+  // (Worker seit 24.12.2026), beim älteren Worker als 0: φ = 0 ohne Kohäsion trägt nichts und gilt darum auch als
+  // fehlend; mit Kohäsion heisst es undrainiert. Steht eine Bodenklasse auf dem Blatt (boden, z. B. „CL / CM“; ältere
+  // Worker liefern das Feld nicht), füllt ihr Schätzwert, was fehlt; sonst bleibt das Feld leer und wird genannt.
+  const several = new Map(); // Schicht → alle Klassen auf dem Blatt, wenn es mehr als eine ist
+  const tied = new Map(); // Schicht → Klassen, zwischen denen der Nutzer wählen muss
+  let layers = list(task.layers).map((item) => {
+    const c = isNum(item.c) ? item.c : 0;
+    const layer = {
+      side: item.seite === 'passiv' ? 'passive' : 'active',
+      h: item.h, gamma: isNum(item.gamma) && item.gamma > 0 ? item.gamma : null,
+      phi: isNum(item.phi) && (item.phi > 0 || (item.phi === 0 && c > 0)) ? item.phi : null, c,
+      ME: isNum(item.ME) && item.ME > 0 ? item.ME : null,
+    };
+    const soils = soilsFromText(item.boden);
+    // Gleiches kleinstes φ (SC / ML) und kein γ auf dem Blatt: Schwer gibt mehr Erddruck, leicht weniger Widerstand –
+    // keine Wahl liegt immer auf der sicheren Seite. Die Klasse bleibt offen, der Nutzer entscheidet
+    const equal = soils.filter((soil) => soil.phi === soils[0].phi);
+    if (equal.length > 1 && layer.gamma === null) tied.set(layer, equal);
+    else {
+      if (soils.length) chooseSoil(layer, soils[0].key);
+      if (soils.length > equal.length) several.set(layer, soils); // sonst ist es gleich, welche
+    }
+    return layer;
+  });
   // φ = 0 (undrainiert) kennt nur das Fundament; die anderen Aufgaben verlangen φ ≥ 0.1° (Prüfrunde 5, O2: das Feld
   // wurde rot). Mit 0.1° rechnen und es sagen.
   const phiMin = LIMITS.phi[0];
@@ -158,7 +178,20 @@ export function photoTaskModel(task, base = null) {
     lost.push(L(`Nur die ersten ${LIMITS.layers} Schichten übernommen.`, `Only the first ${LIMITS.layers} layers adopted.`));
     layers = layers.slice(0, LIMITS.layers);
   }
-  model.layers = layers.map((layer, id) => ({ id, ...layer }));
+  layers.forEach((layer, id) => { layer.id = id; });
+  model.layers = layers;
+  const numbered = soilLayers(model).map((item) => ({ ...item, name: `${L('Schicht', 'layer')} ${item.nr}${item.side ? ` ${item.side}` : ''}` }));
+  const guessed = soilPhotoNote(numbered);
+  if (guessed) lost.push(guessed);
+  const keys = (soils) => soils.map((soil) => soil.key).sort().join(' / ');
+  const chosen = numbered.filter(({ layer }) => several.has(layer)).map(({ layer, name }) => `${name} ${keys(several.get(layer))} → ${layer.soil}`);
+  const open = numbered.filter(({ layer }) => tied.has(layer)).map(({ layer, name }) => `${name} ${keys(tied.get(layer))}`);
+  if (open.length) lost.push(L(`Bodenklassen mit gleichem φ, aber verschiedenem γ auf dem Blatt: ${open.join('; ')} – bitte die Klasse unter der Schicht wählen.`, `Soil classes with the same φ but different γ on the sheet: ${open.join('; ')} – please choose the class below the layer.`));
+  if (chosen.length) lost.push(L(`Mehrere Bodenklassen auf dem Blatt, genommen ist die mit dem kleineren φ: ${chosen.join('; ')}.`, `Several soil classes on the sheet, the one with the smaller φ is used: ${chosen.join('; ')}.`));
+  const absent = numbered.flatMap(({ layer, name }) => [['phi', 'φ'], ['gamma', 'γ']].filter(([field]) => layer[field] === null).map(([, sym]) => `${sym} (${name})`));
+  if (absent.length) lost.push(L(`Auf dem Blatt nicht gefunden: ${absent.join(', ')} – bitte eingeben oder die Bodenklasse wählen.`, `Not found on the sheet: ${absent.join(', ')} – please enter the value or choose the soil class.`));
+  const cu = mode === 'footing' ? numbered.filter(({ layer }) => layer.phi === 0 && (layer.soil || tied.has(layer))).map(({ name }) => name) : [];
+  if (cu.length) lost.push(L(`φ = 0 mit Kohäsion als undrainiert (c_u) gelesen: ${cu.join(', ')} – bitte prüfen.`, `φ = 0 with cohesion read as undrained (c_u): ${cu.join(', ')} – please check.`));
   if (!model.layers.some((layer) => layer.side === 'active')) {
     lost.push(L('Keine Bodenschicht erkannt – bitte die Schichten mit γ, φ und c eingeben.', 'No soil layer recognised – please enter the layers with γ, φ and c.'));
   }

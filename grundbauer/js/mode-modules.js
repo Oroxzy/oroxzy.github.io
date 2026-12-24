@@ -19,7 +19,7 @@ const EARTH = ['./earth-pressure.js', ...SHARED];
 export const MODE_MODULES = {
   earth: EARTH,
   atRest: EARTH,
-  sheetPile: [...EARTH, './sheet-pile.js', './messages-sheet.js', './kap8-table.js', './profiles.js', './solution-sheet.js', './solution-sketch-sheet.js'],
+  sheetPile: [...EARTH, './sheet-pile.js', './anchored-wall.js', './messages-sheet.js', './kap8-table.js', './profiles.js', './solution-sheet.js', './solution-sketch-sheet.js', './solution-anchored.js', './solution-sketch-anchored.js'],
   wall: [...EARTH, './retaining-wall.js', './messages-wall.js', './solution-wall.js', './solution-sketch-wall.js'],
   slope: [...SHARED, './slope.js', './messages-slope.js', './slope-figure.js', './solution-slope.js'],
   footing: [...SHARED, './footing.js', './messages-footing.js', './footing-figure.js', './solution-footing.js'],

@@ -51,6 +51,9 @@
   margin: 4px auto 12px;
 }
 
+/* Mehrfach verankerte Wand: einfache Bilder, die nicht grösser beschriftet sein sollen als die übrigen Schritte */
+#solution .sol-sk:is([data-sk="wallLoad"], [data-sk="wallMoment"]) { --sk-table: 1.5; }
+
 /* Einheitenzeile unter dem Bild */
 #solution .sol-sk > .sol-sk-units, .gb-sk-zoom-foot { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 /* mindestens so hoch wie der Knopf daneben: Er ragte am Handy in die Zeichnung und deckte „z = 5.00“ ab */

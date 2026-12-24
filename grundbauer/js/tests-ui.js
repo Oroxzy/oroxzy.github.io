@@ -262,7 +262,11 @@ async function exampleGroup() {
   const sheets = EXAMPLES.filter((e) => e.model.mode === 'sheetPile');
   checks.push(check(sheets.length >= 2 && sheets.some((e) => e.model.sheetPile.anchored) && sheets.some((e) => !e.model.sheetPile.anchored), 'Spundwand unverankert und verankert'));
   checks.push(check(sheets.every((e) => e.model.sheetPile.coefAlpha === null && e.model.sheetPile.coefBeta === null && e.model.sheetPile.coefDelta === null && e.model.delta === '1/3' && e.model.alpha === 0 && e.model.beta === 0), 'Spundwand-Beispiele: Beiwerte leer (kommen aus der eigenen Unterlage), δ/φ = 1/3, α = β = 0'));
-  checks.push(check(sheets.every((e) => e.model.layers.length === 1 && e.model.layers[0].c === 0), 'Spundwand-Beispiele: ein gleichmässiger Boden ohne Kohäsion'));
+  // die mehrfach verankerte Wand (Durchlaufträger) darf geschichtet sein, die Tabelle Kap. 8 nicht
+  const table = sheets.filter((e) => e.model.sheetPile.method === 'kap8');
+  checks.push(check(table.length >= 4 && table.every((e) => e.model.layers.length === 1 && e.model.layers[0].c === 0), 'Spundwand-Beispiele nach Kap. 8: ein gleichmässiger Boden ohne Kohäsion'));
+  const beams = sheets.filter((e) => e.model.sheetPile.method === 'beam');
+  checks.push(check(beams.length >= 1 && beams.every((e) => e.model.layers.length > 1 && e.model.sheetPile.anchors.length > 1 && e.model.layers.every((l) => l.c === 0)), 'Spundwand-Beispiel mehrfach verankert: mehrere Schichten und Ankerlagen'));
   checks.push(check(EXAMPLES.some((e) => e.model.gws !== null && e.model.layers.some((l) => l.c > 0)), 'Beispiel mit Kohäsion und Grundwasser'));
   checks.push(check(EXAMPLES.some((e) => e.model.mode === 'earth' && e.model.T > 0 && e.model.layers.some((l) => l.side === 'passive')), 'Beispiel mit passiver Seite'));
   const menu = exampleMenu(EXAMPLES);
@@ -1065,6 +1069,8 @@ function selfCheckGroup() {
   checks.push(check(spKeys === 'spHf,spL,spT,spM,spW,hydG,hydF', `Spundwand: H′, L, T, M, W_erf, Grundbruch, ohne Anker kein A (${spKeys})`));
   const spAnchored = selfCheckTargets(sm, ep, { sheetPile: { ...sheet, anchored: true, hydraulic: { needed: false } } }).map((t) => t.key).join(',');
   checks.push(check(spAnchored === 'spHf,spL,spT,spM,spA,spW', `Spundwand verankert: mit A, Grundbruch nicht nötig (${spAnchored})`));
+  const spBeam = selfCheckTargets(sm, ep, { sheetPile: { ...sheet, Hfict: null, L: 11.1, anchored: true, hydraulic: { needed: false }, beam: { maxA: [{ nr: 1, A: 90 }, { nr: 2, A: 120 }] } } });
+  checks.push(check(spBeam.map((t) => t.key).join() === 'spT,spM,spA1,spA2,spW' && spBeam.find((t) => t.key === 'spA2').value === 120, `Mehrfach verankert: jede Ankerlage ein Feld, ohne H′ und L_erf (${spBeam.map((t) => t.key).join()})`));
   checks.push(check(selfCheckTargets(sm, ep, {}).length === 0 && selfCheckTargets(sm, ep).length === 0, 'Spundwand ohne Ergebnis: keine Felder'));
   // Stützmauer: Erddruck und die Nachweise; Unendliches (ohne Antrieb) und ungültiger Sohldruck fallen weg
   const wm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model));

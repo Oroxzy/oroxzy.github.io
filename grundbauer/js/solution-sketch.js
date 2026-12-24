@@ -48,7 +48,9 @@ import { COLORS, FIGURE_STYLE_DEFS, LINE_WEIGHTS, dimLine, extLine, soilKind } f
 
 export const SKETCH_KINDS = ['coef', 'layer', 'total', 'dimensions', 'bodies', 'weight', 'soilLoad', 'surcharge', 'moments', 'tipping', 'sliding', 'base', 'settlement', 'sheetHeight', 'anchor', 'heave', 'embedment',
   // Prüfung 06.12.2026: Wasserdruck, Krafteck, Nachweis Erdwiderstand; Spundwand System, Grundwasserfälle, Tabellenschema, Moment, Profil, t_erf
-  'water', 'polygon', 'ratio', 'sheetSystem', 'sheetCase', 'sheetTable', 'sheetMoment', 'sheetProfile', 'heaveDepth'];
+  'water', 'polygon', 'ratio', 'sheetSystem', 'sheetCase', 'sheetTable', 'sheetMoment', 'sheetProfile', 'heaveDepth',
+  // Mehrfach verankerte Wand (solution-sketch-anchored.js): Bauzustände, Last und Kräfte, Momentenlinien, Fussauflager
+  'wallStages', 'wallLoad', 'wallMoment', 'wallFoot'];
 const STYLE_NAMES = ['simple', ...Object.keys(FIGURE_STYLE_DEFS)]; // wie FIGURE_STYLES in figure.js
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -1571,6 +1573,7 @@ function sketchKey(kind, data) {
   if (kind === 'total') return `total:${data && data.kind}`;
   // Schubnocke mit eigenem Schlüssel: Sie teilte ihn mit dem Fundament (zugeklappt das eine → beim Neuaufbau beide)
   if (kind === 'bodies') return `bodies:${data && (data.which === 'wall' || data.which === 'key') ? data.which : 'footing'}`;
+  if (kind.startsWith('wall') && data && data.id) return `${kind}:${data.id}`; // mehrere Zustände: je Bild ein eigener Schlüssel
   if (kind === 'embedment') return `embedment:${data && data.which === 'governing' ? 'governing' : 'length'}`;
   if (kind === 'polygon') return `polygon:${data && data.kind}`;
   return kind;
@@ -1636,6 +1639,10 @@ export const SKETCH_UNITS = {
   sheetHeight: ['len'], // p trägt seine Einheit; „p = 0“ zählte sonst als Spannung (B5b)
   heaveDepth: ['len'],
   sheetMoment: ['moment'],
+  wallStages: ['len'],
+  wallLoad: ['force', 'stress'],
+  wallMoment: ['moment'],
+  wallFoot: ['len', 'force'],
   ratio: [],
   sheetTable: [],
   sheetProfile: [],

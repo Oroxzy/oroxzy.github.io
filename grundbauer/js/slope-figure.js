@@ -83,7 +83,7 @@ import { fixed, escapeHtml } from '../shared/format.js';
 import { verdictDigits } from './verdict.js';
 import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import {
-  COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
+  COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, withSoil, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
   lineSvg, polySvg, arrowSvg,
   LINE_WEIGHTS, dimLine, extLine,
 } from './figure.js';
@@ -1906,6 +1906,7 @@ export function drawSlopeFigure(model, sl, view) {
   const v = view && typeof view === 'object' ? view : {};
   const width = Math.round(clamp(num(v.width, 700), 240, 2400));
   const geo = readGeo(sl && typeof sl === 'object' ? sl.geometry : null);
+  if (geo) geo.layers = withSoil(geo.layers, model);
   if (!geo) return { svg: '', frame: { width, height: 0, empty: true } };
   try {
     const out = build(model && typeof model === 'object' ? model : {}, sl, geo, v, width);

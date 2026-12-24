@@ -40,8 +40,19 @@
 //          side 'active' | 'passive'; h [m] > 0; gamma [kN/m³] (Gesamtwichte, unter GWS rechnet die App γ' = γ − 10);
 //          phi [°]; c [kN/m²] (0 = keine); ME [MN/m²] oder null (nur Setzung der Stützmauer).
 //          Aktive Schichten liegen ab OK Gelände übereinander, passive ab der Sohle (Tiefe H).
+//          Dazu, nur wenn nötig (js/soil-classes.js): soil 'CM' (gewählte USCS-Klasse), est ['phi', 'gamma'] (Felder, in
+//          denen der Schätzwert dieser Klasse steht) und pre ['phi', 'gamma'] (Felder einer neuen Schicht, die noch so
+//          sind, wie die App sie vorgefüllt hat). Fehlt in älteren Ständen.
 //   sheetPile: {
-//     anchored: false,        einfach verankert (Anker auf 0.2 H) statt unverankert
+//     anchored: false,        verankert statt unverankert
+//     method: 'kap8',         verankerte Wand: 'kap8' (ein Anker auf 0.2 H, Tabelle Kap. 8) | 'beam' (1 bis 5 Anker in freier
+//                             Tiefe, Durchlaufträger mit allen Bauzuständen, js/anchored-wall.js); zählt nur mit anchored
+//     anchors: [],            Ankerlagen von oben nach unten [m unter OK Gelände], höchstens 5; nur bei method 'beam'
+//     overdig: 0.5,           Voraushub unter die nächste Ankerlage, bevor sie gesetzt wird [m]
+//     loadFigure: 'both',     Lastfigur des umgelagerten Erddrucks: 'both' (grösserer Wert zählt) | 'rect' | 'trap'
+//     loadFactor: 1.3,        Zuschlag auf den aktiven Erddruck bei der Umlagerung
+//     foot: 'zero',           Fussauflager: 'zero' (im Lastnullpunkt unter der Sohle) | 'sole' (in der Aushubsohle)
+//                             Die sechs Felder fehlen in älteren Ständen: dann gelten diese Werte.
 //     u: 0,                   Kopfüberstand über OK Gelände [m]
 //     gammaG: 1.0,            Partialfaktor (Kap. 8: 1.0, wahlweise 1.35)
 //     coefAlpha: null,        Beiwert α (Länge), nur wenn φ keine Zeile der Tabelle Kap. 8 ist (sonst gilt die Tabelle)
@@ -119,6 +130,8 @@
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
+import { readSoil, soilClass } from './soil-classes.js';
+
 export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope', 'footing'];
 export const SLOPE_WATER = ['level', 'parallel'];
 // Nachweis der Böschung: Kap. 9 mit charakteristischen Werten (Standard) oder mit Bemessungswerten nach SIA 267
@@ -136,6 +149,10 @@ export const SKETCH_STYLES = ['simple', 'hatch', 'book', 'sepia', 'accent'];
 // Stil, mit dem die App beginnt und der ohne Angabe gilt (Wunsch des Nutzers vom 07.12.2026: Schraffur)
 export const DEFAULT_SKETCH_STYLE = 'hatch';
 export const SOIL_KINDS = ['fine', 'coarse', 'custom'];
+// Verankerte Spundwand: Rechenweg, Lastfigur und Fussauflager (js/anchored-wall.js)
+export const SHEET_METHODS = ['kap8', 'beam'];
+export const SHEET_FIGURES = ['both', 'rect', 'trap'];
+export const SHEET_FEET = ['zero', 'sole'];
 export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript
 
@@ -153,6 +170,8 @@ export const LIMITS = {
   crownDrop: [-1000, 1000], soleAngle: [0, 20],
   influenceDepth: [0.01, 200], Js: [0.001, 100],
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
+  // Mehrfach verankert: höchstens 5 Lagen, Voraushub 0 … 3 m, Zuschlag der Umlagerung 1 … 2
+  anchors: 5, anchorZ: [0, 100], overdig: [0, 3], loadFactor: [1, 2],
   // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 1 … 5 (unter 1 wäre die Böschung rechnerisch instabil), Auflast bis 1 km
   slopeAngle: [5, 85], Freq: [1, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
   // Bermen: höchstens 3, Höhe über dem Fuss und Breite wie Schichtdicken (0.01 … 100 m)
@@ -212,7 +231,8 @@ export function defaultWall(hWallM = 4) {
 
 export function defaultSheetPile() {
   return {
-    anchored: false, u: 0, gammaG: 1.0,
+    anchored: false, method: 'kap8', anchors: [], overdig: 0.5, loadFigure: 'both', loadFactor: 1.3, foot: 'zero',
+    u: 0, gammaG: 1.0,
     coefAlpha: null, coefBeta: null, coefDelta: null, coefFor: '',
     sigma: { S240: 160, S270: 180, S355: 240 },
     soil: 'fine', Fmin: null,
@@ -365,6 +385,9 @@ export function sanitizeModel(raw, report = null) {
       c: read(item.c, 0, `${at}.c`, true) ?? 0,
       ME: read(item.ME, null, `${at}.ME`, true),
     });
+    // Bodenklasse, Schätzwerte und Vorgaben: Felder nur, wenn es sie gibt
+    if (item.soil !== undefined && item.soil !== null && item.soil !== '' && !soilClass(item.soil)) bad(`${at}.soil`);
+    readSoil(item, m.layers[m.layers.length - 1]);
   });
 
   const sp = part(raw.sheetPile, 'sheetPile');
@@ -380,6 +403,12 @@ export function sanitizeModel(raw, report = null) {
   const sigma = part(sp.sigma, 'sheetPile.sigma');
   m.sheetPile = {
     anchored: flag(sp.anchored, false, 'sheetPile.anchored'),
+    method: choose(sp.method, SHEET_METHODS, 'kap8', 'sheetPile.method'),
+    anchors: [],
+    overdig: read(sp.overdig, spBase.overdig, 'sheetPile.overdig'),
+    loadFigure: choose(sp.loadFigure, SHEET_FIGURES, 'both', 'sheetPile.loadFigure'),
+    loadFactor: read(sp.loadFactor, spBase.loadFactor, 'sheetPile.loadFactor'),
+    foot: choose(sp.foot, SHEET_FEET, 'zero', 'sheetPile.foot'),
     u: read(sp.u, 0, 'sheetPile.u', true) ?? 0,
     gammaG: sheetGammaG(read(sp.gammaG, 1.0, 'sheetPile.gammaG')),
     coefAlpha: read(sp.coefAlpha, null, 'sheetPile.coefAlpha', true),
@@ -390,6 +419,13 @@ export function sanitizeModel(raw, report = null) {
     soil: choose(sp.soil, SOIL_KINDS, 'fine', 'sheetPile.soil'),
     Fmin: read(sp.Fmin, null, 'sheetPile.Fmin', true),
   };
+  if (sp.anchors !== undefined && !Array.isArray(sp.anchors)) bad('sheetPile.anchors');
+  (Array.isArray(sp.anchors) ? sp.anchors : []).forEach((z, index) => {
+    if (index >= LIMITS.anchors) bad('sheetPile.anchors');
+    else m.sheetPile.anchors.push(read(z, NaN, `sheetPile.anchors.${index}`));
+  });
+  // Rechenweg „1 bis 5 Anker“ ohne eine einzige Lage gibt es in der Eingabe nicht: Vorschlag wie beim Einschalten
+  if (m.sheetPile.method === 'beam' && !m.sheetPile.anchors.length) m.sheetPile.anchors = suggestAnchors(m.H, defaultAnchorCount(m.H));
 
   const w = part(raw.wall, 'wall');
   const wBase = defaultWall(Math.max(0.5, Number.isFinite(m.H) && m.H > 0 ? m.H : 5));
@@ -626,8 +662,14 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
   const sp = model.sheetPile && typeof model.sheetPile === 'object' ? model.sheetPile : null;
   if (model.mode === 'sheetPile' && sp) {
     if (!blank(sp.u)) range(sp.u, LIMITS.u, 'sheetPile.u', 'm');
+    const beam = isBeamWall(model);
+    if (beam) {
+      (Array.isArray(sp.anchors) ? sp.anchors : []).forEach((z, i) => range(z, LIMITS.anchorZ, `sheetPile.anchors.${i}`, 'm'));
+      if (!blank(sp.overdig)) range(sp.overdig, LIMITS.overdig, 'sheetPile.overdig', 'm');
+      if (!blank(sp.loadFactor)) range(sp.loadFactor, LIMITS.loadFactor, 'sheetPile.loadFactor', '');
+    }
     for (const [key, field] of [['coefAlpha', 'sheetPile.coefAlpha'], ['coefBeta', 'sheetPile.coefBeta'], ['coefDelta', 'sheetPile.coefDelta']]) {
-      if (coefFromTable || (key === 'coefDelta' && !sp.anchored)) continue;
+      if (coefFromTable || beam || (key === 'coefDelta' && !sp.anchored)) continue;
       if (!blank(sp[key])) range(sp[key], LIMITS.coef, field, '');
     }
     const sigma = sp.sigma && typeof sp.sigma === 'object' ? sp.sigma : {};
@@ -635,6 +677,43 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     if (sp.soil === 'custom' && !blank(sp.Fmin)) range(sp.Fmin, LIMITS.Fmin, 'sheetPile.Fmin', '');
   }
   return issues;
+}
+
+// Vorschlag für n Ankerlagen [m unter OK Gelände]: gleiche Einflusshöhen H/n, jede Lage in der Mitte der ihren, auf
+// 0.1 m gerundet
+export function suggestAnchors(H, n) {
+  const count = Math.max(1, Math.min(LIMITS.anchors, Math.round(n) || 1));
+  const height = Number.isFinite(H) && H > 0 ? H : 6;
+  return Array.from({ length: count }, (_, i) => Math.round(((height * (i + 0.5)) / count) * 10) / 10);
+}
+// Kleinster Abstand zweier Lagen und des untersten Ankers von der Sohle [m]
+export const ANCHOR_SPACING = 0.3;
+// Andere Anzahl Lagen: Wer nur den Vorschlag hatte, bekommt den neuen; eigene Tiefen bleiben, unten kommen Lagen gleich
+// verteilt bis zur Sohle dazu bzw. fallen die untersten weg
+export function resizeAnchors(anchors, n, H) {
+  const list = Array.isArray(anchors) ? anchors.slice() : [];
+  const count = Math.max(1, Math.min(LIMITS.anchors, Math.round(n) || 1));
+  const own = list.length && list.every((z) => Number.isFinite(z)) && list.join() !== suggestAnchors(H, list.length).join();
+  if (!own) return suggestAnchors(H, count);
+  const kept = list.slice(0, count);
+  const last = kept[kept.length - 1];
+  const known = Number.isFinite(H) && H > 0;
+  if (count <= list.length) return known && last > H - ANCHOR_SPACING ? suggestAnchors(H, count) : kept;
+  if (!known || last >= H) return suggestAnchors(H, count);
+  const add = count - list.length;
+  const rest = H - last;
+  for (let i = 1; i <= add; i++) list.push(Math.round((last + (rest * i) / (add + 0.5)) * 10) / 10);
+  // kein Platz mehr unter dem letzten eigenen Anker (zu nah beisammen oder an der Sohle): neu verteilen
+  const fits = list.every((z, i) => z <= H - ANCHOR_SPACING + 1e-9 && (i === 0 || z >= list[i - 1] + ANCHOR_SPACING - 1e-9));
+  return fits ? list : suggestAnchors(H, count);
+}
+// Wie viele Lagen die App zuerst vorschlägt: rund 3 m Einflusshöhe
+export const defaultAnchorCount = (H) => Math.max(1, Math.min(LIMITS.anchors, Math.round((Number.isFinite(H) && H > 0 ? H : 6) / 3)));
+
+// Spundwand als Durchlaufträger mit 1 bis 5 Ankern (statt nach der Tabelle Kap. 8)?
+export function isBeamWall(model) {
+  const sp = model && model.sheetPile;
+  return Boolean(model && model.mode === 'sheetPile' && sp && sp.anchored && sp.method === 'beam');
 }
 
 // J_s ist dimensionslos; Tabellen geben ihn oft in ‰. Ein Wert über der Grenze, der durch 1000 passt, ist dann

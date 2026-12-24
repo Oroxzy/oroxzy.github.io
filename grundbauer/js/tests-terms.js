@@ -3,7 +3,7 @@
 // Ohne Browser gibt es kein KaTeX und damit keine Annotationen, aus denen die Box die Zeichen liest: Die Lösungswege
 // laufen hier mit einem Ersatz, der nur die Annotation schreibt (fakeKatex). Im Browser (tests.html) prüft
 // termTipChecks zusätzlich das Markieren im DOM mit echtem KaTeX (window.katexForTests).
-import { GRUND_TERMS, termsFor, liftTex } from './terms.js';
+import { GRUND_TERMS, termsFor, termArea, liftTex } from './terms.js';
 import { termTipChecks, appTermsBoxCheck } from '../shared/tests-term-tips.js';
 import { termForKey } from '../shared/term-tips.js';
 import { texTerms } from '../shared/design-terms.js';
@@ -23,7 +23,7 @@ import './solution-sheet.js';
 import './solution-wall.js';
 
 const MODULES = { earth, sheet, wall, slope, footing };
-const AREAS = ['earth', 'sheet', 'wall', 'slope', 'footing'];
+const AREAS = ['earth', 'sheet', 'beam', 'wall', 'slope', 'footing'];
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const decode = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
@@ -182,7 +182,7 @@ function coverageChecks() {
         return m;
       });
       for (const model of [...EXAMPLES.map(exampleModel), ...wet]) {
-        const list = termsFor(model.mode);
+        const list = termsFor(termArea(model));
         const html = withFakeKatex(() => solutionOf(model, 'explain'));
         for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
           const tex = decode(m[1]);

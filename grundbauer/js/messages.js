@@ -35,13 +35,21 @@ const FIELD_NAMES = {
   freeSurface: () => L('Freie Gleitfläche (Spencer)', 'Free slip surface (Spencer)'),
   heights: () => L('Eingabe der Höhen', 'height input'), toeLevel: () => L('BUK', 'toe level'),
 };
+const SHEET_NAMES = {
+  method: () => L('Rechenweg der Verankerung', 'anchor method'), overdig: () => L('Voraushub', 'excavation below the next anchor'),
+  loadFigure: () => L('Lastfigur', 'load figure'), loadFactor: () => L('Zuschlag der Umlagerung', 'redistribution factor'), foot: () => L('Fussauflager', 'toe support'),
+};
 export function fieldPathText(path) {
   const parts = String(path).split('.');
   if (parts[0] === 'layers' && /^\d+$/.test(parts[1] || '')) {
     const nr = `${L('Schicht', 'layer')} ${Number(parts[1]) + 1}`;
+    if (parts[2] === 'soil') return `${nr}: ${L('Bodenklasse', 'soil class')}`;
     return parts[2] ? `${nr}: ${FIELD_NAMES[parts[2]] ? FIELD_NAMES[parts[2]]() : parts[2]}` : nr;
   }
   if (parts[0] === 'sheetPile' && parts[1] === 'sigma' && parts[2]) return `σ ${parts[2]}`;
+  // Ankerlagen: 'sheetPile.anchors.1' → „Anker 2: z“
+  if (parts[0] === 'sheetPile' && parts[1] === 'anchors') return /^\d+$/.test(parts[2] || '') ? `${L('Anker', 'anchor')} ${Number(parts[2]) + 1}: z` : L('Ankerlagen', 'anchor levels');
+  if (parts[0] === 'sheetPile' && SHEET_NAMES[parts[1]]) return SHEET_NAMES[parts[1]]();
   // Bermen der Böschung: 'slope.berms.0.z' → „Berme 1: z“
   if (parts[0] === 'slope' && parts[1] === 'berms') {
     if (!/^\d+$/.test(parts[2] || '')) return L('Bermen', 'berms');
