@@ -71,7 +71,7 @@ export class PixelBoard extends Board {
       piece, frame: -1, face: 0, seed: squareSeed(square), busy: false, wet: -1,
       place(px, py) { at.setAttribute('transform', `translate(${snap(px)} ${snap(py)})`); },
       lift(height) { high = snap(height); raise(); },
-      spin(quarters) { quarter = quarters % 4; raise(); },      // Vierteldrehungen im Uhrzeigersinn (Tanz)
+      spin(quarters) { quarter = quarters % 4; raise(); },      // Vierteldrehungen im Uhrzeigersinn (Tanz; im Zwischenbild auch Bruchteile)
       // Pfütze unter einer weinenden Figur (Stufe aus puddleAt, −1 = keine): liegt zwischen Schatten und Figur
       puddle(stage) {
         if (stage === unit.wet) return;

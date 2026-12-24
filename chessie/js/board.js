@@ -675,14 +675,14 @@ export class Board {
     const rave = { units, frameId: 0, timer: 0, count: 0, onEnd }, keep = beatKeeper(track);
     this.rave = rave;
     this.svg.classList.add('dancing');
-    // ein einziger Takt für alle; gezeichnet wird nur, was sich geändert hat, also höchstens einmal je Schlag (dance.js)
+    // ein einziger Takt für alle; gezeichnet wird nur, was sich geändert hat, also höchstens einmal je Bild (dance.js: STEPS je Schlag)
     const step = () => {
       if (this.rave !== rave) return;
       rave.frameId = requestAnimationFrame(step);
       const beat = (clock() * track.bpm) / 60;
       if (calm() || !still() || beat >= track.beats + track.tail || (rave.count++ % 15 === 0 && !this.svg.getClientRects().length) || units.some((unit) => !unit.image.isConnected)) { this.stopDancing(); return; }
-      const n = keep(beat, performance.now());      // nie zurück und nie schneller als der Takt
-      for (const unit of units) this.dancePose(unit, danceAt(unit.type, n, track, unit), n);
+      const at = keep(beat, performance.now()), n = Math.floor(at + 1e-6);      // nie zurück und nie schneller als der Takt; n: ganzer Schlag (Staub)
+      for (const unit of units) this.dancePose(unit, danceAt(unit.type, at, track, unit), n);
     };
     rave.frameId = requestAnimationFrame(step);
     // hält der Browser die Bilder an, ist trotzdem nach der Länge des Stücks Schluss

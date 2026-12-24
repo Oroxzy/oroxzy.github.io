@@ -3,17 +3,29 @@
 // ab, darum sitzt der Tanz von selbst im Takt. Abgespielt wird in board.js (dance), gezeichnet in board-pixel.js (dancePose),
 // die Musik kommt aus sound.js (music).
 //
-// Nichts blitzt, auch für Menschen mit Epilepsie: Jede Figur nimmt genau auf dem Schlag eine neue Haltung ein und bleibt
-// bis zum nächsten Schlag so stehen, Bild für Bild wie im Daumenkino. Zwischen zwei Schlägen ändert sich auf dem Brett
-// nichts. Bei höchstens 180 Schlägen je Minute wechselt darum keine Stelle öfter als dreimal je Sekunde die Helligkeit,
-// auch nicht beim Überschlag. Nichts leuchtet auf, der Takt kommt allein aus der Bewegung.
+// Bild für Bild wie im Daumenkino: Genau auf dem Schlag nimmt jede Figur eine neue Haltung ein (keyPose). Auf dem Weg
+// dorthin gibt es Zwischenbilder, STEPS Bilder je Schlag in gleichen Schritten (Ort, Höhe, Drehung), damit der Tanz
+// nicht ruckt. Zwischen zwei Bildern ändert sich auf dem Brett nichts.
+//
+// Kein Blitzen, auch für Menschen mit Epilepsie: Nichts leuchtet auf, der Takt kommt allein aus der Bewegung, und die
+// mittlere Helligkeit des Bretts bleibt gleich. Bewegte Ränder wechseln aber die Helligkeit, und je mehr Bilder, desto
+// öfter. Gemessen im Browser (Blitz = hell-dunkel-Paar an derselben Stelle, Massstab WCAG 2.3.1: mehr als drei Blitze je
+// Sekunde nur auf weniger als einem Viertel eines Zehn-Grad-Blickfelds):
+//   1 Bild je Schlag    höchstens 1,5 Blitze je Sekunde, überall
+//   2 Bilder            höchstens 3 Blitze je Sekunde, überall (durch die Bauart)
+//   3 Bilder            bis 4,5 Blitze an rund 0,5 % der Brettfläche, im schlimmsten Blickfeld 1,4 %
+//   4 Bilder            bis 5,2 Blitze an rund 3 % der Brettfläche, im schlimmsten Blickfeld 8 %
+// Der Nutzer wählte am 24.12.2026 drei Bilder (flüssiger als eines, weit unter der Schwelle). Wer STEPS oder das Tempo
+// erhöht, misst neu (docs/konzept.md, Tanz-Knopf).
 import { ANIM, homeFacing } from './units.js';
 
 // Das Stück (web/sounds, gerechnet von tools/tanz-musik.mjs): bpm Schläge je Minute; beats Schläge bis zum Schlussschlag;
 // drop: ab diesem Schlag läuft der volle Beat, vorher wippen die Figuren nur; rests: [von, bis] Schläge mittendrin ohne
 // Trommel; tail: so viele Schläge klingt es aus. Schlag n liegt genau bei n · 60 / bpm Sekunden.
 export const TRACK = { file: 'tanz.mp3', gain: 0.5, bpm: 180, beats: 32, drop: 8, rests: [], tail: 4 };
-export const MAX_BPM = 180;        // schneller darf kein Stück sein: sonst wären es mehr als drei Wechsel je Sekunde
+export const MAX_BPM = 180;        // schneller darf kein Stück sein: Dafür ist das Flimmern gemessen (drei Schläge je Sekunde)
+export const STEPS = 3;            // Bilder je Schlag: eines genau auf dem Schlag, die anderen auf dem Weg zum nächsten
+export const MAX_RATE = 9;         // mehr Bilder je Sekunde gibt es nie (MAX_BPM / 60 · STEPS)
 export const SPINNERS = 5;         // so viele Figuren drehen sich höchstens zur selben Zeit
 const REACH = 0.16;                // so weit (in Feldern) tanzt eine Figur höchstens von ihrem Feld weg
 const [RUN, UP, SWING, SWAY] = ANIM.jubel;      // Anlauf, hoch, Schwung hin, Schwung her
@@ -21,19 +33,23 @@ const ROLL = 3, TWIRL = 4;         // Schläge: Überschlag (drei gedrehte Bilde
 
 export const danceSeconds = (track = TRACK) => ((track.beats + track.tail) * 60) / track.bpm;
 
-// Hüter des Takts: Aus der Uhr der Musik (beat, in Schlägen) und der Uhr der Seite (now, in ms) wird die Nummer des
-// Schlags, den die Figuren zeigen. Sie geht nie zurück, und zwischen zwei Wechseln liegen mindestens MIN_GAP Schläge –
-// auch wenn die Uhr der Musik springt (der Browser schätzt laufend neu, wie spät man den Ton hört) oder der Rechner
-// ruckelt. So bleibt es bei höchstens einem Wechsel je Schlag; ist der Tanz einmal hintennach, holt er Schlag um Schlag
+// Hüter des Takts: Aus der Uhr der Musik (beat, in Schlägen) und der Uhr der Seite (now, in ms) wird das Bild, das die
+// Figuren zeigen: der Schlag samt Bruchteil k / steps. Es geht nie zurück, und zwischen zwei Wechseln liegt mindestens
+// gut eine halbe Bildlänge (MIN_PART; bei einem Bild je Schlag MIN_GAP Schläge) – auch wenn die Uhr der Musik springt (der Browser schätzt laufend neu, wie spät man den Ton hört)
+// oder der Rechner ruckelt. So bleibt es bei höchstens steps Wechseln je Schlag; ist der Tanz einmal hintennach, holt er
 // wieder auf. Vor dem ersten Schlag stehen die Figuren still, da gibt es nichts aufzuhalten.
-export const MIN_GAP = 0.9;
-export function beatKeeper(track = TRACK) {
-  const gap = (MIN_GAP * 60000) / track.bpm;
+// MIN_GAP gilt für ein Bild je Schlag (333 ms), MIN_PART für Zwischenbilder: Ein Zwischenbild steht nur 111 ms, der
+// Bildschirm zeichnet aber nur alle 16 bis 33 ms. Zwei Wechsel liegen darum von selbst mal 93, mal 124 ms auseinander.
+// Mit 0,9 wäre jeder kurze Abstand verboten, der Tanz käme Bild um Bild ins Hintertreffen und liesse Bilder aus
+// (gemessen bei 32 Bildern je Sekunde: bis 110 ms zu spät).
+export const MIN_GAP = 0.9, MIN_PART = 0.55;
+export function beatKeeper(track = TRACK, steps = STEPS) {
+  const gap = ((steps > 1 ? MIN_PART : MIN_GAP) * 60000) / (track.bpm * steps);
   let shown = -Infinity, changed = -Infinity;
   return (beat, now) => {
-    const n = Math.floor(beat);
+    const n = Math.floor(beat * steps);
     if (n > shown && (shown < 0 || now - changed >= gap)) { shown = n; changed = now; }
-    return shown;
+    return shown / steps;
   };
 }
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -51,6 +67,8 @@ export function wildParts(track = TRACK) {
 // Ruhe; side: Weiss und Schwarz tanzen spiegelbildlich; off: 0 | 1, Nachbarn tanzen um einen Schlag versetzt (springt
 // die eine Figur hoch, landet die daneben), so stampft auf jedem Schlag das halbe Brett; spins: zufällige Drehungen
 // [{ at, len, kind, dir }] in Schlägen – 'roll' überschlägt sich Viertel um Viertel, 'twirl' dreht sich um sich selbst.
+// Ein Überschlag beginnt auf dem zweiten Schlag seines Takts und landet auf der Eins des nächsten: So sind samt dem
+// Ein- und Ausdrehen in den Zwischenbildern nie mehr als SPINNERS Figuren zugleich gedreht.
 // seed: bei jedem Drücken ein anderer, damit sich jedes Mal andere Figuren drehen
 export function dancePlan(pieces, { seed = 1, flipped = false, track = TRACK } = {}) {
   const rnd = random(seed), pick = (count) => Math.floor(rnd() * count);
@@ -62,9 +80,9 @@ export function dancePlan(pieces, { seed = 1, flipped = false, track = TRACK } =
         const unit = cast[free.splice(pick(free.length), 1)[0]];
         // Turm und Dame überschlagen sich nur: Die Dame dreht sich ohnehin, der Turm ist rundum gleich
         const kind = unit.type === 'r' || unit.type === 'q' ? 'roll' : rnd() < 0.5 ? 'roll' : 'twirl', dir = rnd() < 0.5 ? 1 : -1;
-        const len = kind === 'roll' ? ROLL : TWIRL, room = Math.min(bar + 4, to) - bar - len;
-        if (room < 0) continue;                                              // der letzte Takt ist zu kurz dafür
-        unit.spins.push({ at: bar + pick(room + 1), len, kind, dir });
+        const len = kind === 'roll' ? ROLL : TWIRL, room = Math.min(bar + 4, to) - bar - len, lead = kind === 'roll' ? 1 : 0;
+        if (room < lead) continue;                                           // der letzte Takt ist zu kurz dafür
+        unit.spins.push({ at: bar + lead + pick(room - lead + 1), len, kind, dir });
       }
     }
   }
@@ -74,13 +92,26 @@ export function dancePlan(pieces, { seed = 1, flipped = false, track = TRACK } =
 // Haltung einer Figur im Schlag beat. unit: Eintrag aus dancePlan. Ergebnis:
 //   x, y   Weg vom eigenen Feld in Feldern;  lift   Höhe über dem Boden in Feldern
 //   frame  Bild aus units.js oder null (Ruhebild);  face   Blickrichtung 1 | −1
-//   turn   Vierteldrehungen 0…3 (Überschlag);  thud   setzt in diesem Schlag schwer auf (etwas Staub)
-// Die Haltung hängt nur vom ganzen Schlag ab (Bruchteile zählen nicht): Gewechselt wird genau auf dem Schlag.
+//   turn   Vierteldrehungen (Überschlag): auf dem Schlag 0…3, im Zwischenbild auch Bruchteile und unter null
+//   thud   setzt in diesem Schlag schwer auf (etwas Staub)
+// Die Haltung hängt nur vom Bild ab, in das beat fällt (steps Bilder je Schlag): Bei k / steps nach dem Schlag ist die
+// Figur diesen Teil des Wegs zur nächsten Haltung gegangen (Ort, Höhe und Drehung). Bild aus dem Blatt und Blickrichtung
+// wechseln nur auf dem Schlag, Staub gibt es nur dort. Mit steps = 1 gibt es nur die Haltungen auf dem Schlag.
 // Vor dem ersten und nach dem letzten Schlag steht die Figur genau auf ihrem Feld.
-export function danceAt(type, beat, track, unit) {
+export function danceAt(type, beat, track, unit, steps = STEPS) {
+  if (!(beat >= 0) || beat >= track.beats + track.tail) return keyPose(type, -1, track, unit);
+  const n = Math.floor(beat + 1e-6), k = Math.min(steps - 1, Math.max(0, Math.floor((beat - n) * steps + 1e-6))), from = keyPose(type, n, track, unit);
+  if (!k) return from;
+  const to = keyPose(type, n + 1, track, unit), part = k / steps, mix = (a, b) => a + (b - a) * part;
+  const quarters = ((to.turn - from.turn + 6) % 4) - 2;      // der kurze Weg rundum: von drei Vierteln weiter zur ganzen Drehung
+  return { ...from, x: mix(from.x, to.x), y: mix(from.y, to.y), lift: mix(from.lift, to.lift), turn: from.turn + quarters * part, thud: false };
+}
+
+// die Haltung genau auf dem Schlag n (ganze Zahl)
+function keyPose(type, n, track, unit) {
   const still = { x: 0, y: 0, lift: 0, frame: null, face: unit.home, turn: 0, thud: false };
-  if (!(beat >= 0) || beat >= track.beats + track.tail) return still;
-  const n = Math.floor(beat), last = track.beats, { side, home, off = 0 } = unit;
+  if (!(n >= 0) || n >= track.beats + track.tail) return still;
+  const last = track.beats, { side, home, off = 0 } = unit;
   // Schluss: in die Knie, alle springen gemeinsam, landen genau auf dem Schlussschlag und recken zwei Schläge die Waffe
   if (n >= last) return n < last + 2 ? { ...still, frame: UP, thud: type !== 'p' && n === last } : still;
   if (n === last - 1) return { ...still, frame: UP, lift: 0.5 };
