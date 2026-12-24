@@ -19,6 +19,7 @@ export class CoachShow extends WhyShow {
     this.onNudge = options.onNudge;
     this.spoken = options.spoken;
     this.halt = 0;                                          // zählt die Tafeln (für glow.js)
+    this.heard = false;                                     // der letzte Schritt ist fertig gezeigt und gesprochen
     this.row = make('div', 'coach-actions');
     this.strip.classList.add('coach-strip');
     this.strip.append(this.row);
@@ -84,9 +85,11 @@ export class CoachShow extends WhyShow {
     }));
     this.row.hidden = !actions.length;
     if (held >= 0) (this.row.children[held] || this.row.firstElementChild)?.focus({ preventScroll: true });
-    const run = super.play(index, auto);
+    this.heard = false;
+    const run = super.play(index, auto), turn = this.run, done = run.then(() => this.spoken());
+    done.then(() => { if (turn === this.run && index === steps.length - 1) this.heard = true; });
     // wartet das Brett auf einen Knopf, leuchtet der Hauptknopf, sobald fertig gezeigt und erklärt ist
-    glow('coach', !this.trying && this.decides ? this.row.firstElementChild : null, { key: `${this.halt}|${index}`, after: run.then(() => this.spoken()) });
+    glow('coach', !this.trying && this.decides ? this.row.firstElementChild : null, { key: `${this.halt}|${index}`, after: done });
     this.onStep();                                          // die Leiste ist je Schritt verschieden hoch
     return run;
   }

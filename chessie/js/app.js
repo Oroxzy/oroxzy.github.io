@@ -17,7 +17,7 @@ import { TRACK, dancePlan } from './dance.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
 import { SAYINGS } from './lesson-rules.js';
-import { initVoice, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken } from './voice.js';
+import { initVoice, voiceName, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken } from './voice.js';
 import { tell, quiet, hurry, again, told, isNew, talkRound, onTalk, anythingSaid, variety } from './talk.js';
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
@@ -28,6 +28,7 @@ import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from 
 import { CoachShow } from './coach-show.js';
 import { glow, glowing, onGlow } from './glow.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow } from './notice.js';
+import { Notebook, themeOf, noteMove, report } from './notebook.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
 
@@ -54,6 +55,7 @@ const state = {
   // grades: Einstufung je Zugnummer; rival: die Züge, die Chessie selbst gespielt hat (werden nie eingestuft)
   startFen: START_FEN, moves: [], cursor: 0, grades: {}, rival: [],
   mating: '',                // Hilfe beim Mattsetzen: 'asked' schon angeboten, 'on' angenommen
+  game: 0,                   // Partie in Chessies Heft (notebook.js), 0: noch keine
 };
 let chess = new Chess();
 let fens = [];                // Stellung vor Zug i (fens[0] = Anfang)
@@ -124,7 +126,7 @@ const learn = new Learn({ board: () => board, engine, askPromotion, closePromoti
 // Auflösung nach Matt oder Patt: wer dem König welchen Weg versperrt
 // Lektion öffnen; mit „Zurück zur Partie“ oder „Spielen“ geht es danach in der Partie weiter
 let fromGame = false;
-const toLesson = (id) => { fromGame = true; learn.lesson = LESSONS.findIndex((one) => one.id === id); learn.step = 0; quiet(); state.mode = 'learn'; refresh(); };
+const toLesson = (id) => { pressed('lesson'); jot((game) => game.lessons.push(id)); fromGame = true; learn.lesson = LESSONS.findIndex((one) => one.id === id); learn.step = 0; quiet(); state.mode = 'learn'; refresh(); };
 const showing = { pieceImage, lesson: () => (learn.done(LESSONS.findIndex(({ id }) => id === 'werte')) ? null : () => toLesson('werte')), board: () => board, speaking, spoken, voiced: () => isOn() && !$('gameSay').hidden, speak: (texts) => { quiet(); tell(texts, 0.1); } };
 const backToEnd = () => { quiet(); const result = endOf(); if (result) showEnd(result); };
 const whyShow = new WhyShow({ ...showing, strip: $('why'), onClose: backToEnd });
@@ -149,6 +151,27 @@ function chooseFirst() {
 }
 // Nach dem eigenen Fehler zeigt Chessie, was schiefging, und wartet so lange mit ihrem Zug. Das geht auch mit „Hilfen aus“
 const coaching = () => state.coach && state.mode === 'play' && !friend() && !engineError;
+
+// ---------- Chessies Heft (notebook.js) ----------
+const book = new Notebook();
+let playedAt = 0;             // wann der letzte eigene Zug gespielt wurde
+let halted = null;            // { game, ply, since }: Die Erklärung zu diesem Zug wartet auf einen Knopf
+const device = () => (!matchMedia('(pointer: coarse)').matches ? 'PC' : `${Math.min(innerWidth, innerHeight) < 600 ? 'Handy' : 'Tablet'} ${innerHeight > innerWidth ? 'hoch' : 'quer'}`);
+// Nur Partien gegen Chessie kommen ins Heft
+function jot(edit) {
+  if (state.mode !== 'play' || friend()) return;
+  state.game ||= Date.now();
+  book.change(state.game, { level: state.level, color: state.color, device: device(), voice: isOn() ? voiceName() : '', help: help(), coach: state.coach }, edit);
+}
+// „Für Claude kopieren“ (unter den Lektionen) gibt es erst, wenn etwas im Heft steht, und nicht neben der Rückfrage zum Löschen
+const drawHeft = () => { $('heftCopy').hidden = !$('resetAsk').hidden || !book.games.length; };
+// Womit ging es nach der Erklärung weiter? key wie KEYS in notebook.js
+function pressed(key) {
+  if (!halted) return;
+  const { game: id, ply, since } = halted, voiced = isOn() && !$('gameSay').hidden;
+  halted = null;
+  if (book.game(id)) book.change(id, {}, ({ slips }) => Object.assign(slips.findLast((slip) => slip.ply === ply) || {}, { key, sec: Math.round((performance.now() - since) / 1000), ...(voiced && { heard: coachShow.heard ? 1 : 0 }) }));
+}
 
 // ---------- Gewonnenes Endspiel (endgame.js) ----------
 let asking = false;           // die Rückfrage „Trotzdem ziehen?“ steht da
@@ -236,7 +259,7 @@ function explainLast(current, again = false) {
   const index = state.cursor - 1;
   thinking = false;
   return new Promise((resolve) => {
-    waiting = () => { waiting = null; coachShow.stop(); quiet(); thinking = true; draw(); resolve(); };
+    waiting = () => { waiting = null; pressed('else'); coachShow.stop(); quiet(); thinking = true; draw(); resolve(); };
     draw();
     landed.then(async () => {
       await pause(COACH_DELAY);
@@ -247,7 +270,8 @@ function explainLast(current, again = false) {
       hideEvent($('noticeEvent'));                                                   // immer nur ein Gedanke aufs Mal
       const steps = coachSteps({ ...momentOf(index), again: sameThreat(state.grades, index) || (tried?.index === index && tried.uci === state.moves[index]) }, variety);
       prepare(steps.flatMap(({ say }) => say));
-      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), actions: [{ label: 'Nochmals versuchen', run: () => tryAgain(index) }, { label: 'Besseren Zug zeigen', run: () => showBetter(index) }, { label: 'Weiterspielen', run: waiting, firm: true }] });
+      if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot(({ slips }) => Object.assign(slips.findLast(({ ply }) => ply === index) || {}, { halt: 1 })); }
+      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), actions: [{ label: 'Nochmals versuchen', run: () => { pressed('retry'); tryAgain(index); } }, { label: 'Besseren Zug zeigen', run: () => { pressed('show'); showBetter(index); } }, { label: 'Weiterspielen', run: () => { pressed('go'); waiting(); }, firm: true }] });
       drawStatus();
       drawFeedback();
     });
@@ -363,7 +387,7 @@ function restore() {
       // schlechte Züge aus der Zeit vor den neuen Stufen (23.12.2026) ebenso: Ihnen fehlt, was die Erklärung braucht
       const grades = Object.fromEntries(Object.entries(saved.grades || {}).filter(([, grade]) => GRADES[grade?.grade] && (['best', 'good'].includes(grade.grade) || typeof grade.betterUci === 'string')));
       const rival = Array.isArray(saved.rival) ? saved.rival.filter((index) => Number.isInteger(index) && index >= 0 && index < saved.moves.length) : [];
-      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades, rival });
+      Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades, rival, game: Number(saved.game) || 0 });
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
@@ -381,7 +405,7 @@ function restore() {
   if (linked) {
     replaced = snapshot();
     const { startFen, moves, cut } = linked;
-    Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], mode: 'analyse' });
+    Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], game: 0, mode: 'analyse' });
     if (cut) badLink = 'Der Link war nicht vollständig. Geladen ist die Partie bis zum letzten ganzen Zug.';
     history.replaceState(null, '', location.pathname + location.search);
   } else if (/^#(z=|fen=|partie-)/.test(location.hash)) {
@@ -393,7 +417,7 @@ function restore() {
   fresh = (!saved || (saved.mode === 'learn' && !saved.moves?.length)) && !lesson && !invited && !linked && !badLink;
 }
 
-const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades }, rival: [...state.rival], mating: state.mating });
+const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades }, rival: [...state.rival], mating: state.mating, game: state.game });
 
 // ab der gezeigten Stellung geht die Partie anders weiter: Was danach kam, fällt weg
 function cutHere() {
@@ -688,6 +712,7 @@ function play(uci, byPlayer) {
   if (byPlayer) quiet(); else hurry(0.8);
   // gegen ein Gegenüber: der Spielraum prüft den Zug und schickt ihn weiter (lehnt er ab, kommt der alte Stand zurück)
   if (byPlayer && friend()) online.move(uci, state.cursor);
+  if (byPlayer) playedAt = performance.now();
   if (byPlayer) helped = helped || revealed();
   // zweiter Versuch mitten in einer Partie, die schon weiter war: Sie lässt sich zurückholen
   const whole = byPlayer && retry === state.cursor && state.moves.length > state.cursor + 1 ? { ...snapshot(), cursor: state.moves.length } : null;
@@ -725,6 +750,7 @@ function announce(move, game, ply) {
     if (!current()) return;
     const result = resultOf(game, sides());
     if (result) {
+      jot((game) => { game.end = result.kind; });
       hideEvent($('noticeEvent'));
       // Sieg (oder Matt in der Analyse): erst jubeln die Figuren des Siegers frei auf dem Brett und die des Verlierers
       // weinen, dann kommt das Fenster. Niederlage: Die eigenen Figuren weinen, die des Gegners jubeln dabei nicht
@@ -817,7 +843,7 @@ const step = (direction) => goTo(stepTarget(direction));
 
 function newGame(startFen = START_FEN, moves = []) {
   previous = null;
-  Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], mating: '' });
+  Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], mating: '', game: 0 });
   asked = '';
   landed = Promise.resolve();
   quiet();
@@ -840,6 +866,7 @@ async function refresh(byPlayer = false) {
   $('typeError').textContent = '';
   if (!engine.failed) engineError = '';                     // nach einem Absturz ist Stockfish neu gestartet
   hideResult($('noticeResult'));
+  pressed('else');
   whyShow.stop();
   coachShow.stop();
   if (waiting && learning()) resume = state.cursor;
@@ -856,6 +883,7 @@ async function refresh(byPlayer = false) {
   if (learn.active && !learning()) learn.leave();
   if (!learning()) fromGame = false;
   $('lessonReturn').hidden = !fromGame;
+  drawHeft();
   draw();
   if (learning()) return;
   const back = resume > 0 && resume === state.cursor && atEnd() && coaching();
@@ -974,6 +1002,10 @@ async function gradeLastMove(current, aloud = false) {
       ...((grade === 'blunder' || loss >= MUCH) && { shift: [best, score].map((side) => scoreWords(forWhite(side, played.color), opponentNamed())) }),
       reply: reply?.pv[0] || '', still: winChance(score) >= SAFE,
     });
+  }
+  if (aloud) {
+    const theme = themeOf({ ...record, reason, main, left: unanswered(uci, best, last), ...cost }), repeated = tried?.index === index && tried.uci === uci;
+    jot((game) => noteMove(game, { ply: index, move: moveNumber(index), own: fens.slice(0, state.moves.length).filter((_, i) => ownMove(i)).length, theme, grade, depth: [depthOf(lines), depthOf(analysis.get(after))], ms: Math.round(performance.now() - playedAt), same: Boolean(theme) && (repeated || sameThreat(state.grades, index)), retried: retry === index && !helped, over: chess.isGameOver() }));
   }
   // Ungenaues steht nur da; mit „Hilfen aus“ klingt nur, was auch erklärt wird, und das Lob
   const tone = retriedWell(index) ? 'best' : { found: 'best', best: 'best', missed: 'missed', mistake: 'mistake', blunder: 'blunder' }[grade];
@@ -1635,6 +1667,7 @@ function setUp() {
   $('countSelect').onchange = (e) => { state.count = Number(e.target.value); focusRank = 0; save(); draw(); };
   $('tipButton').onclick = () => {
     sound('tip');
+    jot((game) => { game.tips++; });
     tipStage++;
     board.selected = null;
     draw();
@@ -1667,7 +1700,8 @@ function setUp() {
   $('undoButton').onclick = () => { sound('undo'); step(-1); };
   // Alles zurücksetzen (unter den Lektionen), erst nach Rückfrage. Gelöscht wird nur, was Chessie speichert (chessie-…),
   // nicht Hell/Dunkel und Zoom: Die teilen alle Web-Apps auf dieser Seite. Danach von vorn wie beim ersten Besuch.
-  const askReset = (open) => { $('resetAsk').hidden = !open; $('resetButton').hidden = open; $(open ? 'resetNo' : 'resetButton').focus(); };
+  const askReset = (open) => { $('resetAsk').hidden = !open; $('resetButton').hidden = open; drawHeft(); $(open ? 'resetNo' : 'resetButton').focus(); };
+  $('heftCopy').onclick = () => copy(report(book.games, { done: LESSONS.filter((_, index) => learn.done(index)).length }), 'Kopiert. Füg den Text im Gespräch mit Claude ein.');
   $('resetButton').onclick = () => askReset(true);
   $('resetNo').onclick = () => askReset(false);
   $('resetYes').onclick = () => {

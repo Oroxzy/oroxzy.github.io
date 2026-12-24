@@ -714,6 +714,7 @@ function nearQueen(chess, square) {
 }
 
 // Warum war der Zug schlecht? Antwort des Gegners auf die neue Stellung erklären
+// (kind, falls: die Art des Grunds und die Figur, die fällt; daraus macht notebook.js das Thema)
 export function explainMistake(fenAfter, line, last = null) {
   const chess = new Chess(fenAfter), hope = chess.get(line.pv[0].slice(2, 4))?.type === 'p' && nearQueen(chess, line.pv[0].slice(2, 4));
   const move = chess.move(toMove(line.pv[0]));
@@ -725,15 +726,15 @@ export function explainMistake(fenAfter, line, last = null) {
   // greift der Zug nur etwas an, und mit dem nächsten fällt eine Figur, dann ist das der Grund. (Fehlt jeder Grund, bleibt es dabei:
   // Was man auf den ersten Blick nicht sieht, ist kein Anlass, die Partie anzuhalten)
   const later = !trap && last?.before && ['attack', 'check'].includes(sharp?.kind) ? secondBlow(fenAfter, line.pv, last) : null;
-  if (later) return { san: germanSan(move.san), phrase: movePhrase(move), ...later };
+  if (later) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: later.line.type, ...later };
   // Endet die Variante mitten im Schlagen, ist die Figur trotzdem weg
   if (!sharp && move.captured && VALUE[move.captured] >= 3 && last?.before) {
     const all = [last.from + last.to + (last.promotion || ''), ...line.pv];
-    if (-materialGain(last.before, all) >= 2 && !swapped(last.before, all)({ type: move.captured, square: move.to, ply: 1 })) return { san: germanSan(move.san), phrase: movePhrase(move), text: `${upper(pieceOf(move.piece, 'gegner'))} schlägt ${pieceOf(move.captured, 'dein', true)}.`, say: [gainPhrase(FALLS[move.captured], 'er')] };
+    if (-materialGain(last.before, all) >= 2 && !swapped(last.before, all)({ type: move.captured, square: move.to, ply: 1 })) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: move.captured, text: `${upper(pieceOf(move.piece, 'gegner'))} schlägt ${pieceOf(move.captured, 'dein', true)}.`, say: [gainPhrase(FALLS[move.captured], 'er')] };
   }
   // nur ein Bauer (pawn): Fällt danach mehr, ist das der Grund; stand er kurz vor der Umwandlung, sagt Chessie das dazu
   const pawn = !trap && sharp?.kind === 'wins' && move.captured === 'p' && !sharp.line && sharp.text.endsWith('deinen Bauern.'), more = pawn ? afterPawn(fenAfter, line.pv, last) : null;
-  if (more) return { san: germanSan(move.san), phrase: movePhrase(move), ...more };
-  if (pawn && hope) return { san: germanSan(move.san), phrase: movePhrase(move), text: `${sharp.text} Er war kurz davor, eine Dame zu werden.`, say: sharp.say };
-  return { san: germanSan(move.san), text: sharp ? sharp.text : '', phrase: movePhrase(move), say: sharp ? sharp.say : [], ...(['attack', 'check'].includes(sharp?.kind) && { bare: true }), ...(pawn && { pawn }), ...(trap && { trap }), ...extras(sharp) };
+  if (more) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: more.line.type, ...more };
+  if (pawn && hope) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: 'p', text: `${sharp.text} Er war kurz davor, eine Dame zu werden.`, say: sharp.say };
+  return { san: germanSan(move.san), text: sharp ? sharp.text : '', phrase: movePhrase(move), say: sharp ? sharp.say : [], ...(sharp && { kind: sharp.kind }), ...((trap || sharp?.line || move.captured) && { falls: trap?.type || sharp?.line?.type || move.captured }), ...(['attack', 'check'].includes(sharp?.kind) && { bare: true }), ...(pawn && { pawn }), ...(trap && { trap }), ...extras(sharp) };
 }

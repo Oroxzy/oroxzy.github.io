@@ -194,6 +194,7 @@ export function windDown(soon = 0) {
 }
 
 export const isOn = () => on;
+export const voiceName = () => voice.name;
 export const speaking = () => Boolean(context && until > context.currentTime);
 
 // erfüllt, sobald alles gesprochen ist, was bis jetzt angestossen wurde (auch was im selben Durchlauf gleich noch kommt);

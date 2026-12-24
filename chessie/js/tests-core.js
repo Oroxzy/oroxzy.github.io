@@ -16,6 +16,7 @@ import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
 import { danceTests } from './tests-dance.js';
+import { notebookTests } from './tests-notebook.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
@@ -411,6 +412,7 @@ export async function runTests() {
   lessonTests(check);
   await glowTests(check);
   danceTests(check);
+  notebookTests(check);
   check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);
   // Stimme: zwei Sätze, der zweite doppelt so laut → am Schluss gleich laut
   const hum = (seconds, height) => Array.from({ length: seconds * 8000 }, (_, i) => height * Math.sin(i / 3));

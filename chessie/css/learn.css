@@ -71,6 +71,9 @@ html:not([data-motion="off"]) .pixel-board .goal-star[data-f="0"] .twinkle.b { o
 .reset-ask[hidden], .reset-button[hidden] { display: none; }
 .reset-row button { font-size: var(--fs-s); min-height: 28px; padding: 3px 9px; }
 .reset-button { color: var(--muted); }
+/* „Für Claude kopieren“ steht links, weg vom Löschen; die Rückfrage hat die Zeile für sich und bricht vor den Knöpfen um */
+.heft-copy { margin-right: auto; }
+.reset-ask > span { flex: 1 1 100%; text-align: right; }
 html .reset-row .reset-yes { background: #b91c1c; border-color: #7f1d1d; color: #fff; }
 html .reset-row .reset-yes:hover { background: #dc2626; }
 html[data-theme="dark"] .lesson-list .tick { color: #4ade80; }
