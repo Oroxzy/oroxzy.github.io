@@ -8,7 +8,7 @@ import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, mater
 import { parseInfo, finalLines, Engine } from './engine.js';
 import { measure, SOUNDS } from './sound.js';
 import { encodeGame, decodeGame, readPosition, cleanStart, START_FEN } from './game.js';
-import { planMotion, motionTiming } from './board.js';
+import { planMotion, motionTiming, layered } from './board.js';
 import { noticeTests } from './tests-notice.js';
 import { whyTests } from './tests-why.js';
 import { endgameTests } from './tests-endgame.js';
@@ -36,6 +36,10 @@ export async function runTests() {
   const hasNot = (name, fen, uci, kind, extra) => check(name, kinds(fen, uci, extra).includes(kind), false);
 
   // Schreibweise
+  const order = (...arrows) => layered(arrows.map((arrow) => ({ from: arrow.slice(0, 2), to: arrow.slice(2) }))).map(({ to, side }) => (side < 0 ? '-' : '') + to);
+  check('Pfeile: der beste zuletzt (oben)', order('h5e5', 'e2e4', 'g1f3'), ['f3', 'e4', 'e5']);
+  check('Pfeile: in dieselbe Richtung biegt sich der schwächere weg, der kürzere liegt über dem längeren', [order('h5e2', 'h5f3'), order('h5f3', 'h5e2'), order('g1f3', 'g1e2')], [['e2', '-f3'], ['-e2', 'f3'], ['e2', 'f3']]);
+  check('Pfeile: eine nummerierte Zugfolge liegt der Reihe nach aufeinander', layered([{ from: 'd7', to: 'd2', n: 1 }, { from: 'c2', to: 'd4', n: 2 }, { from: 'd2', to: 'f2', n: 3 }]).map(({ n }) => n), [1, 2, 3]);
   check('Sf3', germanSan('Nf3'), 'Sf3');
   check('Läufer schlägt mit Schach', germanSan('Bxf7+'), 'Lxf7+');
   check('Umwandlung', germanSan('exd8=Q#'), 'exd8=D#');

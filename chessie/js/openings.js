@@ -44,7 +44,7 @@ export const OPENINGS = [
   ['Falkbeer-Gegengambit', 'e4 e5 f4 d5', 'Schwarz antwortet auf das Gambit mit einem eigenen Bauernopfer.'],
   ['Mittelgambit', 'e4 e5 d4', 'Weiss öffnet sofort die Mitte.'],
   ['Nordisches Gambit', 'e4 e5 d4 exd4 c3', 'Weiss opfert Bauern für schnelle Entwicklung.'],
-  ['Parham-Angriff', 'e4 e5 Qh5', 'Die Dame kommt sehr früh und zielt auf f7. Pass auf deinen Bauern f7 auf!'],
+  ['Parham-Angriff', 'e4 e5 Qh5', 'Die Dame kommt sehr früh und zielt auf f7. Schwarz muss auf seinen Bauern f7 aufpassen!'],
   ['Schäfermatt', 'e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#', 'Dame und Läufer schlagen zusammen auf f7: matt nach vier Zügen.'],
   ['Schäfermatt', 'e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#'],
   // 1.e4, andere Antworten

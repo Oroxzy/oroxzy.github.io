@@ -4,7 +4,7 @@
 import { LESSONS } from './lessons.js';
 import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
-import { findTypedMove, looksLikeMove } from './judge.js';
+import { findTypedMove, looksLikeMove, asksPromotion } from './judge.js';
 import { TYPE_HELP, findSaidMove } from './phrases.js';
 import { sfx, moveCues } from './sound.js';
 import { say, follow, hush, prepare, spoken } from './voice.js';
@@ -260,7 +260,7 @@ export class Learn {
     const moves = withTurn(this.chess, this.side).moves({ verbose: true }).filter((m) => this.canMove(m.from));
     const move = findTypedMove(text, moves) || findSaidMove(text, moves);
     if (!move) return looksLikeMove(text) ? 'Diesen Zug gibt es hier nicht.' : TYPE_HELP;
-    this.attempt(uciOf(move));
+    if (asksPromotion(move, text)) this.onMove(move.from, move.to); else this.attempt(uciOf(move));
     return '';
   }
 

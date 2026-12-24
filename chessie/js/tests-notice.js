@@ -1,6 +1,7 @@
 // Tests zu notice.js; läuft in tests-core.js mit
 import { Chess } from '../vendor/chess.js/chess.js';
-import { resultOf, eventOf, countGrades } from './notice.js';
+import { signCorners } from './why-show.js';
+import { resultOf, eventOf, countGrades, eventPlace } from './notice.js';
 
 export function noticeTests(check) {
   const play = (color) => ({ mode: 'play', color });
@@ -25,5 +26,9 @@ export function noticeTests(check) {
   check('Einblendung: Matt hat ein eigenes Fenster', event('7k/8/6K1/8/8/8/8/R7 w - - 0 1', 'Ra8#'), null);
   const grades = { 0: { grade: 'best' }, 1: { grade: 'blunder' }, 2: { grade: 'mistake' }, 4: { grade: 'found' }, 6: { grade: 'inaccuracy' }, 8: { grade: 'missed' }, 10: { grade: 'good' } };
   check('eigene Züge zählen: Ungenaues und verpasste Chancen sind keine Fehler', countGrades(grades, 11, (index) => index % 2 === 0), { moves: 6, good: 3, loose: 2, mistakes: 1, blunders: 0 });
+  check('Einblendung: oben oder unten, weg vom Geschehen', [[0], [7], [3], [4], [7, 6, 2], []].map((rows) => eventPlace(rows)), ['low', '', 'low', '', '', '']);
+  check('Einblendung: läge sie oben wie unten auf einem der Felder, steht sie in der Mitte', [[6, 0, 7], [7, 7, 2, 7]].map((rows) => [eventPlace(rows), eventPlace(rows, true)]), [['mid', 'mid'], ['', 'mid']]);
+  // [Feld x, Blick, Figur] → der bessere Platz: Mitte des Bretts, linker Rand, rechter Rand
+  check('Urteilszeichen: im Rücken der Figur, am Rand davor, beim Springer immer im Rücken', [[400, 1, 'p'], [400, -1, 'q'], [0, 1, 'p'], [0, 1, 'n'], [0, -1, 'b'], [700, 1, 'r'], [700, -1, 'r'], [700, -1, 'n'], [700, 0, undefined]].map((where) => signCorners(...where)[0]), [407, 493, 93, 28, 93, 707, 707, 772, 772]);
   check('eigene Züge als Schwarz', countGrades(grades, 5, (index) => index % 2 === 1), { moves: 2, good: 0, loose: 0, mistakes: 0, blunders: 1 });
 }

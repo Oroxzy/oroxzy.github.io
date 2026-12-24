@@ -16,6 +16,13 @@ const MANY = { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern'
 let keyed = false;
 if (typeof document !== 'undefined') for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, () => { keyed = type === 'keydown'; }, true);
 
+// Wo das Urteil an der oberen Kante eines Felds steht (Mitte in Brettmass, der bessere Platz zuerst): im Rücken der Figur, denn vorne sind
+// Gesicht, Speer und Zepter. Am Brettrand rückte es dort über den Kopf; dann kommt es nach vorn, ausser beim Springer, der hinten nur Rücken hat
+export function signCorners(x, face, type) {
+  const left = Math.max(x + 7, 28), right = Math.min(x + 93, 772), edge = type !== 'n' && ((face > 0 && x === 0) || (face < 0 && x === 700));
+  return face > 0 !== edge ? [left, right] : [right, left];
+}
+
 // Zeichenmittel auf dem Brett: Felder einfärben oder einrahmen, Strahl vom Wächter, Kreuz. Auch einzeln zu brauchen (app.js: „Das geht nicht“)
 export class Marks {
   constructor(board) { this.board = board; }
@@ -46,25 +53,32 @@ export class Marks {
     for (const part of ['edge', 'core']) el('polyline', { points, class: `why-beam ${part} ${cls}` }, this.over);
   }
 
-  cross(square) {
+  cross(square, faded = false) {
     const [x, y] = this.board().xy(square), d = `M${x + 30},${y + 30}l40,40m0,-40l-40,40`;
-    for (const part of ['edge', 'core']) el('path', { d, class: `why-cross ${part}` }, this.over);
+    for (const part of ['edge', 'core']) el('path', { d, class: `why-cross ${part}${faded ? ' faded' : ''}` }, this.over);
   }
 
-  // Urteil als kleines Schild an der oberen Ecke des Zielfelds; jede Stufe hat eine eigene Form
+  // Urteil als kleines Schild an einer oberen Ecke des Zielfelds (signCorners); steht dort die Nummer eines Pfeils oder kommt dort ein kurzer
+  // Pfeil an, an der anderen. Jede Stufe hat eine eigene Form
   badge({ square, grade, mark }) {
-    const [x, y] = this.board().xy(square), cx = Math.min(x + 93, 772), cy = y < 50 ? y + 88 : y + 8, R = 22;
+    const board = this.board(), [x, y] = board.xy(square), cy = y < 50 ? y + 88 : y + 8, R = 22;
+    const numbers = [...board.layers.arrows.querySelectorAll('.arrow-number rect')].map((box) => [Number(box.getAttribute('x')) + 19, Number(box.getAttribute('y')) + 19]);
+    const unit = board.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${square}"]`)?.unit, sides = signCorners(x, unit?.face || 0, unit?.piece.type);
+    // ein Pfeil über ein einziges Feld verschwände ganz unter dem Schild
+    const short = board.arrows.filter((arrow) => arrow.to === square).map(({ from }) => board.xy(from)).filter(([fx, fy]) => Math.max(Math.abs(fx - x), Math.abs(fy - y)) === 100).map(([fx, fy]) => [(fx + x) / 2 + 50, (fy + y) / 2 + 50]);
+    const room = (side) => Math.min(50, ...[...numbers, ...short].map(([nx, ny]) => Math.hypot(nx - side, ny - cy)));
+    const cx = room(sides[1]) > room(sides[0]) ? sides[1] : sides[0];
     const ring = (n, a, b = a, turn = 0) => [...Array(n)].map((_, i) => { const w = turn + (i * 2 * Math.PI) / n, r = i % 2 ? b : a; return `${(cx + r * Math.sin(w)).toFixed(1)},${(cy - r * Math.cos(w)).toFixed(1)}`; }).join(' ');
     const points = { blunder: ring(4, R * 1.25, R * 1.25, Math.PI / 4), mistake: ring(8, R * 1.05, R * 1.05, Math.PI / 8), missed: ring(4, R * 1.15), found: ring(12, R * 1.15, R * 0.85) }[grade];
     if (!points && grade !== 'best') return;
     const group = el('g', { class: `verdict-sign ${grade}` }, this.over);
     if (grade === 'best') {
-      const left = cx - STAR[0].length, top = cy - STAR.length;
-      for (const tone of 'kogd') el('path', { class: tone, d: STAR.flatMap((row, j) => [...row].map((one, i) => (one === tone ? `M${left + 2 * i} ${top + 2 * j}h2v2h-2z` : ''))).join('') }, group);
+      const left = cx - 1.5 * STAR[0].length, top = cy - 1.5 * STAR.length;
+      for (const tone of 'kogd') el('path', { class: tone, d: STAR.flatMap((row, j) => [...row].map((one, i) => (one === tone ? `M${left + 3 * i} ${top + 3 * j}h3v3h-3z` : ''))).join('') }, group);
       return;
     }
     el('polygon', { points }, group);
-    el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◇' ? '!' : mark;
+    el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◆' ? '!' : mark;
   }
 }
 
@@ -156,7 +170,7 @@ export class WhyShow extends Marks {
     node.replaceChildren();
     node.hidden = !scales;
     if (!scales) return;
-    const { gives, gets, color } = scales, other = color === 'w' ? 'b' : 'w', sum = (types) => types.reduce((all, type) => all + VALUE[type], 0);
+    const { gives, gets, color, long } = scales, other = color === 'w' ? 'b' : 'w', sum = (types) => types.reduce((all, type) => all + VALUE[type], 0);
     for (const [label, types, side] of [['Du gibst', gives, color], ['Du bekommst', gets, other]]) {
       const row = document.createElement('span');
       row.append(Object.assign(document.createElement('b'), { textContent: label }));
@@ -169,7 +183,7 @@ export class WhyShow extends Marks {
       }
       node.append(row, ' ');
     }
-    foot.prepend(`${sum(gives)} ${sum(gives) === 1 ? 'Punkt' : 'Punkte'} für ${sum(gets) || 'nichts'}. ${calm ? '' : sum(gives) > sum(gets) ? 'Das ist zu wenig. ' : 'Das lohnt sich. '}`);
+    foot.prepend(`${long ? 'Am Ende ' : ''}${sum(gives)} ${sum(gives) === 1 ? 'Punkt' : 'Punkte'} für ${sum(gets) || 'nichts'}. ${calm ? '' : sum(gives) > sum(gets) ? 'Das ist zu wenig. ' : 'Das lohnt sich. '}`);
     const open = this.lesson();
     if (open) foot.append(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'to-lesson', textContent: 'Was Figuren wert sind', onclick: open }));
   }
@@ -208,7 +222,7 @@ export class WhyShow extends Marks {
     const fill = (square, cls) => this.fill(square, cls);
     const { king, steps, kind } = this.why, final = this.index === steps.length - 1;
     if (kind === 'mate') fill(king, 'why-king');
-    const crosses = [];
+    const crosses = new Map();
     steps.slice(0, this.index + 1).forEach((step, i) => {
       const now = i === this.index, tries = now ? step.tries.slice(0, done) : step.tries;
       for (const square of step.own) if (now || final) fill(square, 'why-own');
@@ -218,11 +232,11 @@ export class WhyShow extends Marks {
       for (const { square, by } of tries) {
         fill(square, `why-shut ${this.tones.get(by)}`);
         this.beam(by, square, `${this.tones.get(by)}${now || final ? '' : ' faded'}`);
-        crosses.push(square);
+        crosses.set(square, !now && !final);
       }
     });
-    // Kreuze zuoberst
-    for (const square of new Set(crosses)) this.cross(square);
+    // Kreuze zuoberst; die aus früheren Schritten blass wie ihr Strahl
+    for (const [square, faded] of crosses) this.cross(square, faded);
   }
 
   // Der König versucht es: Er hüpft auf das Feld, der Strahl des Wächters trifft ihn, er verschwindet

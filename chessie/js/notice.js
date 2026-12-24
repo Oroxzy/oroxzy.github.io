@@ -158,12 +158,21 @@ export function hideResult(box) {
 }
 
 let timer = 0;
-// kurze Einblendung; Klicks gehen durch sie hindurch aufs Brett. low: am unteren Rand, wenn oben gerade gespielt wird
+// Wo steht die Einblendung? rows: Reihen, um die es geht, 0 oben bis 7 unten auf dem Bildschirm. Oben oder unten, wo weniger davon
+// liegt (gleich viele: Das erste Feld zählt); verdeckte sie an beiden Orten eines davon, in der Mitte. tall: kleines Brett, dort
+// deckt sie drei Reihen statt zwei
+export function eventPlace(rows, tall = false) {
+  const upper = rows.filter((row) => row < 4).length * 2, low = upper === rows.length ? rows[0] < 4 : upper > rows.length;
+  const spots = { '': tall ? [0, 1, 2] : [0, 1], low: tall ? [5, 6, 7] : [6, 7], mid: [3, 4] }, hidden = (spot) => rows.filter((row) => spots[spot].includes(row)).length;
+  return [low ? 'low' : '', low ? '' : 'low', 'mid'].reduce((best, spot) => (hidden(spot) < hidden(best) ? spot : best));
+}
+
+// kurze Einblendung; Klicks gehen durch sie hindurch aufs Brett. place: '' oben, 'low' unten, 'mid' in der Mitte (eventPlace)
 // hold(): Solange die Stimme noch spricht, bleibt sie stehen, höchstens sechs Sekunden länger
-export function showEvent(box, event, { low = false, hold = () => false } = {}) {
+export function showEvent(box, event, { place = '', hold = () => false } = {}) {
   clearTimeout(timer);
   box.replaceChildren();
-  box.className = `notice-event${low ? ' low' : ''}`;
+  box.className = `notice-event ${place}`.trim();
   add(box, 'strong', '', event.title);
   add(box, 'span', '', event.text);
   box.hidden = false;

@@ -6,7 +6,7 @@ import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, looksLikeMove, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
 import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, keptGain, unanswered, stopsMate, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
@@ -25,7 +25,7 @@ import { whyNot, whyIdle, guardOf } from './refuse.js';
 import { canMate, drawnBy, mateReason, nearDraw, stuck as aimless, times, towardsMate, winning } from './endgame.js';
 import { coachSteps, sameThreat, betterStep, feedbackTexts, MUCH } from './coach.js';
 import { CoachShow } from './coach-show.js';
-import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, hideEvent, danceRow } from './notice.js';
+import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow } from './notice.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
 
@@ -65,6 +65,7 @@ let thinking = false;         // bis das Ergebnis feststeht; so lange zeigt die 
 let engineError = '';
 let lastMove = null;          // Zug vor der gezeigten Stellung (chess.js, verbose)
 let closePromotion = () => {}; // schliesst das offene Umwandlungs-Fenster ohne Wahl
+let typedPromotion = false;    // der Zug war getippt: Nach Esc geht es im Eingabefeld weiter
 let replaced = null;          // Partie, die ein Link beim Öffnen ersetzt hat
 let invited = null;           // Raumcode aus einem Einladungslink (#partie-…)
 let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
@@ -78,6 +79,8 @@ let retry = -1;               // Nummer des Zugs, den man gerade nochmals versuc
 let previous = null;          // die alte Partie, wenn der zweite Versuch aus dem Rückblick eine neue beginnt
 let helped = false;           // stand der beste Zug schon da, als man zog? Dann gibt es kein Lob für ein gutes Auge
 let given = false;            // „Diesen Zug spielen“: Chessie hat ihn gewählt, dazu gibt es gar kein Lob
+const proposed = new Set();   // Stellung und Zug, die Chessie als besser gezeigt hat: Rechnet sie später tiefer, tadelt sie ihren eigenen Rat nicht
+const propose = (uci) => { if (uci) proposed.add(`${chess.fen()} ${uci}`); };
 let teaching = -1;            // Abschnitt (talkRound), in dem die Stimme zum eigenen Zug eine Regel erklärt
 let helpTimer = 0;            // die Erklärung zur gewählten Figur kommt erst nach HELP_DELAY
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
@@ -139,7 +142,7 @@ const coachShow = new CoachShow({ ...showing, strip: $('coach'), onStep: () => {
 // Das Brett oder die Eingabe ist gerade nicht dran: sagen, was man tun soll, statt nur zu piepsen
 function chooseFirst() {
   sfx('illegal');
-  showEvent($('noticeEvent'), { title: 'Chessie wartet', text: CHOOSE_FIRST }, { low: away(state.cursor ? state.moves[state.cursor - 1].slice(2, 4) : 'e4') });
+  showEvent($('noticeEvent'), { title: 'Chessie wartet', text: CHOOSE_FIRST }, { place: away(state.cursor ? state.moves[state.cursor - 1].slice(2, 4) : 'e4') });
 }
 // Nach dem eigenen Fehler zeigt Chessie, was schiefging, und wartet so lange mit ihrem Zug. Das geht auch mit „Hilfen aus“
 const coaching = () => state.coach && state.mode === 'play' && !friend() && !engineError;
@@ -186,6 +189,7 @@ function showMate() {
   const why = reason && reason.text !== WHY.quiet ? reason : { text: TAILS[3], say: [TAILS[3]] };
   helped = true;
   shown = line.pv[0];
+  propose(shown);
   variety.begin();
   coachShow.begin([{ title: `Nächster Zug: ${letters() ? germanSan(move.san) : moveWords(movePhrase(move))}`, text: why.text, say: [variety.pick(LEADS.best), ...movePhrase(move), ...variety.vary(why.say)], fen, arrows: [{ ...at, kind: 'rank1' }], move: at }], {
     head: () => (line.mate > 0 ? `Matt in ${line.mate} ${line.mate > 1 ? 'Zügen' : 'Zug'}` : 'Mattsetzen'), trying: true, actions: [{ label: 'Diesen Zug spielen', run: () => choose(line.pv[0]) }, { label: 'Allein weiterspielen', run: () => endMating() }],
@@ -237,9 +241,12 @@ function explainLast(current, again = false) {
       for (let i = 0; i < 60 && speaking() && current(); i++) await pause(80);
       if (!current() || !waiting) return;
       variety.begin();
+      hideEvent($('noticeEvent'));                                                   // immer nur ein Gedanke aufs Mal
       const steps = coachSteps({ ...momentOf(index), again: sameThreat(state.grades, index) || (tried?.index === index && tried.uci === state.moves[index]) }, variety);
       prepare(steps.flatMap(({ say }) => say));
       coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), actions: [{ label: 'Nochmals versuchen', run: () => tryAgain(index) }, { label: 'Besseren Zug zeigen', run: () => showBetter(index) }, { label: 'Weiterspielen', run: waiting, firm: true }] });
+      drawStatus();
+      drawFeedback();
     });
   });
 }
@@ -255,9 +262,11 @@ function tryAgain(index) {
   tried = { index, uci: state.moves[index] };
   variety.begin();
   const step = { title: 'Versuch es nochmals', text: letters() ? `Findest du etwas Besseres als ${sans[index]}?` : 'Findest du einen besseren Zug?', say: [variety.pick(RETRY)] };
+  drawStatus();
   const stay = stayButton(index), show = { label: 'Besseren Zug zeigen', run: () => showBetter(index) };
   const hint = () => {
     const from = state.grades[index].betterUci.slice(0, 2), { type } = chess.get(from);
+    propose(state.grades[index].betterUci);
     sound('tip');
     variety.begin();
     coachShow.begin([{ ...step, text: `Schau auf ${pieceOf(type, 'dein', true)} auf ${from}.`, say: [lookAt(from), ...variety.vary([tipPhrase(type)])] }], { head: () => headOf(index), trying: true, keep: true, hint: from, actions: [show, stay] });
@@ -271,6 +280,7 @@ function showBetter(index) {
   if (state.cursor !== index) goTo(index);
   retry = index;
   helped = true;
+  propose(state.grades[index].betterUci);
   variety.begin();
   const playIt = () => { given = true; echo = 0; play(state.grades[index].betterUci, true); };
   coachShow.begin([betterStep(momentOf(index), variety)], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: 'Diesen Zug spielen', run: playIt }, stayButton(index)] });
@@ -447,7 +457,7 @@ function movePhrases(rank, { asked = true, after = false, warned = told(LEADS.th
 let bestTold = -1;            // Abschnitt (talkRound), in dem der beste Zug schon genannt wurde
 let advised = '';             // zuletzt von selbst genannter bester Zug
 let advisedAt = '';           // und die Stellung dazu
-function bestIsTold() { bestTold = talkRound(); variety.turn++; }
+function bestIsTold() { bestTold = talkRound(); variety.turn++; propose(linesNow()[0]?.pv[0]); }
 function tellBest(pause) {
   variety.begin();
   const texts = movePhrases(0);
@@ -607,8 +617,12 @@ function askPromotion(color, { rate = null, now = false } = {}) {
   return new Promise((resolve) => {
     let open = true;
     closePromotion = () => done(null);
+    typedPromotion = document.activeElement === $('typeInput');
     const done = (value) => { open = false; closePromotion = () => {}; box.hidden = true; box.replaceChildren(); box.onclick = box.onkeydown = box.onpointerdown = null; resolve(value); };
-    const words = {};
+    const words = {}, head = document.createElement('p');
+    head.className = 'head';
+    head.textContent = 'Was soll dein Bauer werden?';
+    box.append(head);
     for (const type of ['q', 'r', 'b', 'n']) {
       const choice = document.createElement('div');
       choice.className = 'choice';
@@ -617,9 +631,12 @@ function askPromotion(color, { rate = null, now = false } = {}) {
       button.setAttribute('aria-label', PIECE[type].name);
       button.innerHTML = `<img src="${pieceImage(color, type)}" alt="">`;
       button.onclick = (event) => { event.stopPropagation(); done(type); };
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = PIECE[type].name;
       words[type] = document.createElement('span');
       words[type].className = 'word';
-      choice.append(button, words[type]);
+      choice.append(button, name, words[type]);
       box.append(choice);
     }
     const foot = document.createElement('div');
@@ -633,7 +650,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
       for (const [type, word] of Object.entries(rated?.words || {})) {
         words[type].textContent = word;
         words[type].parentElement.classList.toggle('best', type === rated.best);
-        words[type].previousSibling.setAttribute('aria-label', `${PIECE[type].name}: ${word}`);
+        words[type].parentElement.firstChild.setAttribute('aria-label', `${PIECE[type].name}: ${word}`);
       }
     };
     if (rate && now) show();
@@ -649,7 +666,12 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     let inside = false;
     box.onpointerdown = () => { inside = true; };
     box.onclick = () => { if (inside) done(null); };
-    box.onkeydown = (event) => { if (event.key === 'Escape') done(null); };
+    box.onkeydown = (event) => {
+      if (event.key !== 'Tab') return;
+      const all = [...box.querySelectorAll('button')], next = all.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
+      all.at(next % all.length).focus();
+      event.preventDefault();
+    };
     box.hidden = false;
     box.querySelector('button').focus();
     // Geht das Fenster beim Drücken der Maus auf, holt sich danach die Seite den Fokus; Esc und Pfeiltasten brauchen ihn hier
@@ -717,16 +739,12 @@ function announce(move, game, ply) {
     tell([!(full && event.alone) && event.name, full && event.more, event.check && event.name !== CHECK && CHECK, opening && openingSaid(opening)], event.check ? 0.9 : 0.4, round);
     // die Einblendung weicht dem Geschehen aus: Spielt es oben, steht sie unten
     const square = game.inCheck() ? game.findPiece({ type: 'k', color: game.turn() })[0] : move.to;
-    showEvent($('noticeEvent'), event, { low: away(square), hold: speaking });
+    showEvent($('noticeEvent'), event, { place: away(square), hold: speaking });
   });
 }
 
-// Einblendung unten zeigen? Sie weicht den Feldern aus, um die es geht; gleich viele oben und unten: Das erste zählt
-function away(...squares) {
-  const upper = (square) => (board.flipped ? Number(square[1]) <= 4 : Number(square[1]) >= 5), list = squares.filter(Boolean);
-  const above = list.filter(upper).length * 2;
-  return above === list.length ? upper(list[0]) : above > list.length;
-}
+// Die Einblendung weicht den Feldern aus, um die es geht
+const away = (...squares) => eventPlace(squares.filter(Boolean).map(([, rank]) => (board.flipped ? rank - 1 : 8 - rank)), board.svg.clientWidth < 480);
 
 const ownCounts = () => countGrades(state.grades, state.moves.length, ownMove);
 // Ergebnis der Partie, wenn ihr Ende auf dem Brett steht: matt, remis oder aufgegeben
@@ -937,6 +955,7 @@ async function gradeLastMove(current, aloud = false) {
   }
   // stand der Zug schon da (Tipp, „Hilfen: immer“), hat man ihn nicht selbst gesehen
   if (aloud && helped && grade === 'found') grade = isBest ? 'best' : 'good';
+  if (proposed.has(`${before} ${uci}`) && !['good', 'best', 'found'].includes(grade)) grade = 'good';
   const record = state.grades[index] = { grade, loss: Math.round(loss), ...(best.mate > 0 && { away: best.mate }), ...(mate && { mate }), ...(free && grade === 'missed' && { free, ...(keptGain(before, best.pv) < 2 && { fades: true }) }), ...(behind && grade === 'mistake' && { behind }), ...(overlooked(grade, { free, offered, reason, main }) && keptGain(before, best.pv) >= 2 && { piece: true }), ...(grade === 'found' && { won }) };
   if (!['good', 'best'].includes(grade)) {
     // gelobt wird der gespielte Zug, auch wenn er nicht unter den berechneten war
@@ -1144,7 +1163,7 @@ function drawStatus() {
   else if (retry >= 0 && retry === state.cursor) text = 'Zweiter Versuch: Du bist am Zug.';
   else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Chessie am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
   else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
-  else if (waiting) text = 'Chessie wartet. Wähle, wie es weitergeht.';
+  else if (waiting) text = coachShow.active ? 'Chessie wartet. Wähle, wie es weitergeht.' : 'Chessie überlegt …';
   else if (computerTurn()) text = engine.slow ? LOADING : 'Chessie überlegt …';
   else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
   else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
@@ -1222,9 +1241,10 @@ function drawMoves() {
   $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? (engine.slow ? LOADING : 'Chessie rechnet …') : '';
   $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
-  button.hidden = help() !== 'tip' || tipStage >= 2 || computerTurn();
-  button.disabled = thinking || !lines.length;
-  button.textContent = thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
+  // ist Chessie am Zug, bleibt der Knopf blass stehen: Sonst hüpfen die Tafeln darunter bei jedem Zug
+  button.hidden = help() !== 'tip' || tipStage >= 2;
+  button.disabled = computerTurn() || thinking || !lines.length;
+  button.textContent = computerTurn() ? 'Chessie ist am Zug' : thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
   if (!tip.hidden && lines.length) {
@@ -1333,6 +1353,8 @@ function drawExplain() {
   if (threatShown()) $('threat').textContent = `Achtung, der Gegner droht mit ${threat.san}. ${threat.text}`;
 }
 
+// gleich hält Chessie zu diesem Zug an, aber die Knöpfe stehen noch nicht da
+const soon = (index) => state.mode === 'play' && coaching() && index === state.cursor - 1 && !coachShow.active && (Boolean(waiting) || (thinking && !state.grades[index].stopped && stopsFor(state.grades, index, help() === 'always')));
 function drawFeedback() {
   let index = state.cursor - 1;
   if (state.mode === 'play' && index >= 0 && !ownMove(index)) index--;
@@ -1342,7 +1364,9 @@ function drawFeedback() {
   const box = $('feedback');
   const { label, mark } = GRADES[grade.grade];
   box.innerHTML = `<p><strong>${sans[index]}</strong> <span class="grade ${grade.grade}">${mark} ${label}</span></p>`;
-  const secret = coachShow.active || waiting || retry >= 0;       // solange die Erklärung läuft, verrät die Tafel nichts
+  // bis die Erklärtafel kommt, steht hier nur das Urteil; solange sie läuft, verrät die Tafel nichts
+  if (soon(index)) return;
+  const secret = coachShow.active || waiting || retry >= 0;
   for (const text of feedbackTexts(momentOf(index), secret)) box.append(Object.assign(document.createElement('p'), { textContent: text }));
   if (secret || ['good', 'best'].includes(grade.grade)) return;
   const row = document.createElement('div');
@@ -1405,7 +1429,7 @@ function refuse(from, to, dragged) {
   const shape = why === 'shape', text = shape ? HOW_IT_MOVES[chess.get(from).type] : REFUSE[why];
   if (shape && !isNew(text) && !dragged) return;
   sound('illegal');
-  decline(shape ? text : refuseText(why, guardOf(chess, from, to, why)?.square, why === 'castleMoved' ? whoMoved(from, to) : ''), [from, to, guardOf(chess, from, to, why)?.by], text);
+  decline(shape ? text : refuseText(why, guardOf(chess, from, to, why)?.square, why === 'castleMoved' ? whoMoved(from, to) : ''), [from, to, ...guarded(guardOf(chess, from, to, why))], text);
   point(guardOf(chess, from, to, why));
 }
 
@@ -1445,12 +1469,13 @@ document.addEventListener('pointerdown', unpoint, true);
 // eine Figur angewählt, die gerade nicht ziehen darf, weil der König im Schach steht oder ohne sie im Schach stünde
 function stuck(square) {
   const why = computerTurn() || waitingOnline() ? null : whyIdle(chess, square);
-  if (why) { decline(REFUSE[why], [square, guardOf(chess, square, null, why)?.by]); point(guardOf(chess, square, null, why)); }
+  if (why) { decline(REFUSE[why], [square, ...guarded(guardOf(chess, square, null, why))]); point(guardOf(chess, square, null, why)); }
 }
 
+const guarded = (guard) => (guard ? [guard.by, guard.square] : []);
 function decline(text, squares, spoken = text) {
   clearTimeout(helpTimer);
-  showEvent($('noticeEvent'), { title: 'Das geht nicht', text: text.replace('Das geht nicht, sonst', 'Sonst') }, { low: away(...squares), hold: speaking });
+  showEvent($('noticeEvent'), { title: 'Das geht nicht', text: text.replace('Das geht nicht, sonst', 'Sonst') }, { place: away(...squares), hold: speaking });
   hurry();
   tell(spoken, 0.25, talkRound(), 2.5);
 }
@@ -1484,10 +1509,13 @@ function floatMenu() {
   }).observe(bar);
 }
 
+// Unterkante des Bretts samt Rahmen: Dort stehen die Buchstaben a bis h, und die Erklärung nennt Felder
+const boardEnd = () => (document.querySelector('.board-rim') || document.querySelector('.board-wrap')).getBoundingClientRect().bottom;
+
 // Rollt die Kopfzeile mit (Handy, grosse Schrift) und schneidet das Brett unten ab, beginnt die Seite beim Brett: beim Öffnen und
 // nach dem Drehen, nicht beim Ändern der Schriftgrösse, sonst liefen die Knöpfe dafür weg
 function frameBoard() {
-  const { top, bottom } = document.querySelector('.board-wrap').getBoundingClientRect(), by = Math.min(top - 4, bottom + 4 - innerHeight);
+  const { top } = document.querySelector('.board-wrap').getBoundingClientRect(), bottom = boardEnd(), by = Math.min(top - 4, bottom + 4 - innerHeight);
   if (by > 0) window.scrollBy(0, by);
 }
 
@@ -1499,7 +1527,7 @@ function showBoard() {
 
 // Neben dem Brett genügt es, dass die Tafel zu sehen ist. Darunter Brett und Erklärung zusammen ins Bild holen; reicht die Höhe nicht, geht die Erklärung mit ihren Knöpfen vor
 function showCoach(strip = $('coach')) {
-  const { top, right, bottom: end } = document.querySelector('.board-wrap').getBoundingClientRect(), slot = strip.getBoundingClientRect(), { bottom } = slot;
+  const { top, right } = document.querySelector('.board-wrap').getBoundingClientRect(), end = boardEnd(), slot = strip.getBoundingClientRect(), { bottom } = slot;
   if (slot.left >= right - 2) {
     // Handy quer: auch die unterste Reihe des Bretts, soweit oben nichts verschwindet
     const free = Math.min(top, slot.top) - 4, by = slot.top < 0 || bottom > innerHeight ? free : Math.max(0, Math.min(free, end + 4 - innerHeight));
@@ -1635,14 +1663,15 @@ function setUp() {
       return;
     }
     if (waiting && coachShow.active) { $('typeError').textContent = CHOOSE_FIRST; coachShow.nudge(); return; }
-    const move = computerTurn() || waitingOnline() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true })) || findSaidMove($('typeInput').value, chess.moves({ verbose: true }));
+    const text = $('typeInput').value, move = computerTurn() || waitingOnline() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true })) || findSaidMove($('typeInput').value, chess.moves({ verbose: true }));
     $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? 'Dein Gegenüber ist am Zug.' : 'Chessie ist am Zug.') : waitingOnline() ? onlineRefusal() : looksLikeMove($('typeInput').value) ? 'Diesen Zug gibt es hier nicht.' : TYPE_HELP;
-    if (move) { $('typeInput').value = ''; choose(uciOf(move)); } else sfx('illegal');
+    if (move) { $('typeInput').value = ''; if (asksPromotion(move, text)) tryMove(move.from, move.to); else choose(uciOf(move)); } else sfx('illegal');
   };
   // ein Link in den offenen Tab eingefügt: neu laden, restore() liest ihn
   window.addEventListener('hashchange', () => { if (/^#(z=|fen=|lernen|partie-)/.test(location.hash)) location.reload(); });
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest?.('input, textarea, select') && !(e.key === 'Escape' && e.target.id === 'typeInput'))) return;
+    if (e.key === 'Escape' && !$('promotion').hidden) { closePromotion(); if (typedPromotion) $('typeInput').focus(); e.preventDefault(); return; }
     // eine Erklärung läuft: Pfeiltasten blättern ihre Schritte, Esc beendet sie
     if (e.key === 'Escape' && !$('noticeResult').hidden) { hideResult($('noticeResult')); e.preventDefault(); return; }
     const show = coachShow.active ? coachShow : whyShow.active ? whyShow : null;

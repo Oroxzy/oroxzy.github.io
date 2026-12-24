@@ -35,7 +35,7 @@ export function findTypedMove(text, moves) {
   const clean = (s) => s.replace(/[x:+#=!?.\s-]/g, '').replace(/O/gi, '0');
   const typed = clean(inLetters(text));
   if (!typed) return null;
-  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || m.from + m.to + (m.promotion || '') === typed.toLowerCase());
+  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || m.from + m.to + (m.promotion || '') === typed.toLowerCase() || (m.promotion === 'q' && m.from + m.to === typed.toLowerCase()));
   if (exact.length === 1) return exact[0];
   const loose = moves.filter((m) => clean(germanSan(m.san)).toLowerCase() === typed.toLowerCase());
   if (loose.length === 1) return loose[0];
@@ -43,6 +43,9 @@ export function findTypedMove(text, moves) {
   const promo = moves.filter((m) => m.promotion === 'q' && clean(germanSan(m.san)).slice(0, -1).toLowerCase() === typed.toLowerCase());
   return promo.length === 1 ? promo[0] : null;
 }
+
+// Umwandlung getippt, ohne die neue Figur zu nennen („e8“, „e7e8“, „Bauer e8“)? Dann fragt dasselbe Fenster wie auf dem Brett
+export const asksPromotion = (move, text) => Boolean(move?.promotion) && !/[dtlsqrbn]$/i.test(text.replace(/[^a-z0-9]/gi, '')) && !/dame|turm|läufer|springer/i.test(text);
 
 // ---------- Bewertung ----------
 // score: { cp } oder { mate }, aus Sicht der Seite am Zug. flip dreht die Sicht um.
@@ -57,11 +60,13 @@ export function winChance(score) {
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * score.cp)) - 1);
 }
 
+// zum Vergleichen: Ein Matt zählt mehr als jede Figur, ein nahes mehr als ein fernes
+const worth = (score) => (score.mate === undefined ? score.cp : score.mate > 0 ? 100000 - score.mate : -100000 - score.mate);
+
 // Welche Figur bei der Umwandlung? scores: { q, r, b, n }, je eine Bewertung aus Sicht des Ziehenden ({ cp } oder
 // { mate }, mate 1 = sofort matt), dazu stalemate: true, wenn der Gegner danach patt ist.
 // Ergebnis { best, words }: die beste Wahl und zu jeder Figur zwei Worte. prefer: Figur, die bei Gleichstand gewinnt
 export function ratePromotions(scores, prefer = 'q') {
-  const worth = (s) => (s.mate === undefined ? s.cp : s.mate > 0 ? 100000 - s.mate : -100000 - s.mate);
   const types = Object.keys(scores).sort((a, b) => worth(scores[b]) - worth(scores[a]));
   const top = scores[types[0]], lost = (type) => winChance(top) - winChance(scores[type]);
   const best = scores[prefer] && lost(prefer) < 1 && (top.mate !== 1 || scores[prefer].mate === 1) ? prefer : types[0];
@@ -129,7 +134,7 @@ export const GRADES = {
   best: { label: 'Bester Zug', mark: '★' },
   good: { label: 'Gut', mark: '✓' },
   inaccuracy: { label: 'Ungenau', mark: '?!' },        // es gab etwas Besseres; steht nur da, kein Klang, keine Stimme
-  missed: { label: 'Chance verpasst', mark: '◇' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben
+  missed: { label: 'Chance verpasst', mark: '◆' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben
   mistake: { label: 'Fehler', mark: '?' },
   blunder: { label: 'Patzer', mark: '??' },            // Figur weg, Matt möglich oder die Partie gekippt
 };
@@ -165,9 +170,13 @@ export function gradeMove(before, after, { isBest = false, earlier = null, lost 
   const mate = !isBest && before.mate > 0 && before.mate <= 3 && (before.mate === 1 || !(after.mate > 0)) ? before.mate : 0;
   // eine Figur stand frei zum Schlagen und blieb stehen: Das sagt Chessie auch, wenn man längst gewinnt, aber nicht, wenn alles
   // verloren ist (dort war sie in 10 von 31 Fällen gar nicht zu gewinnen); gegen eine schwache Stufe lohnen sich Turm und Dame auch dann
-  const ignored = !isBest && (had >= HOPELESS || (level < 2 && offer >= BIG_PRIZE)) && offer >= FREE && won < 1 && before.cp - after.cp >= LEFT;
+  // (Sieht Stockfish beim längeren Rechnen schon ein fernes Matt, stand die Figur trotzdem frei. Ein Matt in 1 bis 3 geht vor)
+  const left = worth(before) - worth(after) >= LEFT, ignored = !isBest && !mate && (had >= HOPELESS || (level < 2 && offer >= BIG_PRIZE)) && offer >= FREE && won < 1 && left;
+  // Wer dabei selbst eine Figur weggibt, ohne dass es der beste Zug ist, hat nichts ausgenutzt: Steht man auf Gewinn, sieht man das der
+  // Gewinnchance nicht an (Dame für Springer kostet dort unter 2 %)
+  const wasted = !isBest && won <= -FREE;
   const rate = () => {
-    if ((isBest || loss < 2) && gift >= 12 && has >= earlier + 10 && !mate) return 'found';
+    if ((isBest || (loss < 2 && !wasted)) && gift >= 12 && has >= earlier + 10 && !mate) return 'found';
     // Dame oder Turm gewonnen, oder eine Figur fürs Matt geopfert: Das ist ein Lob wert, auch wenn man längst gewinnt
     if (won >= BIG_PRIZE && loss < limit.inaccuracy && !mate && !(after.mate < 0)) return 'found';
     if (isBest && after.mate > 0 && after.mate <= 3 && hit >= 3) return 'found';
@@ -193,7 +202,7 @@ export function gradeMove(before, after, { isBest = false, earlier = null, lost 
   const behind = level < 2 && !isNotable(grade) && had >= HOPELESS && had < LOSING && lost >= 4 && hit >= VALUE.r;
   if (behind) grade = 'mistake';
   // offered: Der bessere Zug hätte eine Figur gewonnen (für Fehler und Patzer, deren Antwort nur einen Bauern kostet)
-  return { grade, loss, mate, free, behind, offered: !isBest && offer >= FREE && before.cp - after.cp >= LEFT, gifted: gift >= GIFT };
+  return { grade, loss, mate, free, behind, offered: !isBest && offer >= FREE && left, gifted: gift >= GIFT };
 }
 
 // Unterbrechen darf Chessie nur, wenn sie auch sagen kann, warum. why: Gründe für den besseren Zug (explainMove), reason:

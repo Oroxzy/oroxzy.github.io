@@ -23,8 +23,8 @@ export const MUCH = 20;                          // Prozentpunkte: ab hier war d
 // Hat Chessie schon beim eigenen Zug davor wegen derselben Antwort des Gegners angehalten? Er hat sie nicht gespielt, und sie steht noch da.
 // Ein drohendes Matt erklärt sie jedes Mal ganz
 export function sameThreat(grades, index) {
-  const now = grades[index], then = grades[index - 2], bad = (made) => ['mistake', 'blunder'].includes(made?.grade) && made.reply && made.reason?.text;
-  return Boolean(then?.stopped && bad(now) && bad(then) && now.reply === then.reply && now.reason.text === then.reason.text && !now.mate && !/[Mm]att/.test(now.reason.text));
+  const now = grades[index], bad = (made) => ['mistake', 'blunder'].includes(made?.grade) && made.reply && made.reason?.text;
+  return bad(now) && !/[Mm]att/.test(now.reason.text) ? [index - 2, index - 4].map((at) => grades[at]).some((then) => Boolean(then?.stopped && bad(then) && now.reply === then.reply && now.reason.text === then.reason.text)) : false;
 }
 
 // Schritte { title, text, say, fen, last, arrows, move, line (Zugfolge zum Vorspielen) }. arrows: Pfeile auf dem Brett, mine eigener Zug, gift Fehler des
@@ -54,7 +54,7 @@ export function coachSteps(moment, { pick, vary } = plain) {
   const [was, now] = moment.shift || [], shift = was && was !== now && !reason.note ? `Vorher: ${was}. Jetzt: ${now}.` : '';
   const calm = still && !reason.note && !/[.!] /.test(told.text);
   // dieselbe Warnung wie beim Zug davor: ein Schritt, ohne Vorführung der Zugfolge
-  if (moment.again) return [{ ...own, title: titled(letters, reason.phrase, 'Der Gegner kann immer noch', `Der Gegner kann immer noch ${reason.san} spielen`), text: `${words[0]} ${told.text}`, say: [...words, ...vary(told.say)], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(reason) }];
+  if (moment.again) return [...(mate ? [first] : []), { ...own, title: titled(letters, reason.phrase, 'Der Gegner kann immer noch', `Der Gegner kann immer noch ${reason.san} spielen`), text: mate ? told.text : `${words[0]} ${told.text}`, say: [...(mate ? [] : words), ...vary(told.say)], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(reason) }];
   // bleibt für den Trost kein Platz im Text, steht er klein darunter
   const foot = reason.scales ? '' : shift || (reason.line && moment.letters ? `Zum Beispiel ${reason.line.sans.join(', ')}.` : '') || (still && !calm && !reason.note ? STILL : '');
   return [first, {

@@ -20,13 +20,14 @@
 
 .notice-event { position: absolute; left: 50%; top: 8px; z-index: 3; transform: translateX(-50%); box-sizing: border-box; width: min(440px, calc(100% - 16px)); display: grid; gap: 2px; padding: 8px 14px; text-align: center; pointer-events: none; color: var(--text); background: var(--card); border: 2px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
 .notice-event.low { top: auto; bottom: 8px; }
+.notice-event.mid { top: 50%; transform: translate(-50%, -50%); }
 .notice-event strong { font-size: var(--fs-l); }
 .notice-event span { font-size: var(--fs-m); line-height: 1.4; }
 
 html:not([data-motion="off"]) .notice-card { animation: notice-in 0.28s steps(5, end); }
 html:not([data-motion="off"]) .notice-event { animation: notice-slide 0.2s steps(4, end); }
 @keyframes notice-in { from { transform: translateY(24px) scale(0.85); opacity: 0; } }
-@keyframes notice-slide { from { transform: translate(-50%, -14px); opacity: 0; } }
+@keyframes notice-slide { from { translate: 0 -14px; opacity: 0; } }
 
 html[data-gfx="pixel"] .notice-card, html[data-gfx="pixel"] .notice-event { border: 3px solid var(--hud-edge); border-radius: 0; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 0 0 0 3px #c98a12, 0 0 0 6px var(--hud-edge), 6px 10px 0 4px rgba(0, 0, 0, 0.4); }
 html[data-gfx="pixel"] .notice-title { font: 400 40px/1.1 var(--px-font); letter-spacing: 2px; text-transform: uppercase; text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35); color: var(--hud-title); }

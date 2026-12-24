@@ -32,14 +32,14 @@ html { scrollbar-gutter: stable; }
 /* Rahmen ums Brett: links und unten breit (--rim, dort stehen Ziffern und Buchstaben), oben und rechts schmal (--rim-thin).
    Der Rahmen (.board-rim, von board.js eingesetzt) liegt unter dem Brett und ragt aus .board-wrap heraus; .board-wrap selbst
    bleibt genau so gross wie das Brett, damit Fenster im Brett, Klicks und Pfeile unverändert sitzen. */
-.board-row { display: flex; gap: 8px; --rim: 20px; --rim-thin: 5px; --rim-font: 600 13px system-ui, sans-serif; }
-.board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: 16px; margin: var(--rim-thin) var(--rim-thin) var(--rim) var(--rim); }
+.board-row { display: flex; gap: 8px; --rim: 20px; --rim-foot: var(--rim); --rim-thin: 5px; --rim-font: 600 13px system-ui, sans-serif; }
+.board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: 16px; margin: var(--rim-thin) var(--rim-thin) var(--rim-foot) var(--rim); }
 .board { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 3px; user-select: none; touch-action: pan-y; }
-.board-rim { position: absolute; inset: calc(0px - var(--rim-thin)) calc(0px - var(--rim-thin)) calc(0px - var(--rim)) calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
+.board-rim { position: absolute; inset: calc(0px - var(--rim-thin)) calc(0px - var(--rim-thin)) calc(0px - var(--rim-foot)) calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
 .board-rim div { position: absolute; display: flex; }
 .board-rim span { flex: 1; display: grid; place-items: center; }
-.rim-ranks { left: 0; top: var(--rim-thin); bottom: var(--rim); width: var(--rim); flex-direction: column; }
-.rim-files { left: var(--rim); right: var(--rim-thin); bottom: 0; height: var(--rim); }
+.rim-ranks { left: 0; top: var(--rim-thin); bottom: var(--rim-foot); width: var(--rim); flex-direction: column; }
+.rim-files { left: var(--rim); right: var(--rim-thin); bottom: 0; height: var(--rim-foot); }
 /* Figuren greifen und ziehen */
 .board .piece { cursor: grab; touch-action: none; }
 .board.dragging, .board.dragging .piece { cursor: grabbing; }
@@ -113,6 +113,8 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .promotion .choice button { display: block; width: 100%; aspect-ratio: 1; padding: 4px; background: var(--card); }
 /* Hinweise darunter: der Platz ist immer da, damit die Figuren nicht springen, wenn sie erscheinen */
 .promotion .word { display: block; min-height: 2.5em; padding-top: 5px; text-align: center; font-size: var(--fs-s); line-height: 1.2; color: #fff; text-shadow: 0 1px 2px #000; }
+.promotion .head { flex-basis: 100%; margin: 0 0 4px; text-align: center; font-size: var(--fs-l, 1.15rem); font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+.promotion .name { display: block; padding-top: 5px; text-align: center; font-size: var(--fs-s); font-weight: 700; line-height: 1.2; color: #fff; text-shadow: 0 1px 2px #000; }
 .promotion .best .word { font-weight: 700; color: #86efac; }
 .promotion .best button { outline: 4px solid #22c55e; }
 .promotion .foot { flex-basis: 100%; min-height: 36px; text-align: center; color: #fff; font-size: var(--fs-s); text-shadow: 0 1px 2px #000; }
@@ -181,8 +183,8 @@ html button.primary.primary:disabled, html button.primary.primary:disabled:hover
 
 #explain p, #feedback p { margin: 6px 0; font-size: var(--fs-m); line-height: 1.5; }
 .threat { margin: 8px 0 0; padding: 8px 10px; border-left: 4px solid var(--threat); background: var(--soft); border-radius: 4px; font-size: var(--fs-m); }
-.grade { font-weight: 700; } .grade.best, .grade.good, .grade.found { color: var(--green); } .grade.inaccuracy, .grade.missed { color: #a16207; } .grade.mistake, .grade.blunder { color: var(--red); }
-html[data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; }
+.grade { font-weight: 700; } .grade.best, .grade.good, .grade.found { color: var(--green); } .grade.inaccuracy { color: #a16207; } .grade.missed { color: #1d4ed8; } .grade.mistake, .grade.blunder { color: var(--red); }
+html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="dark"] .grade.missed { color: #7db4ff; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
 .opening { margin: 2px 0 6px; font-size: var(--fs-s); color: var(--muted); }
@@ -229,6 +231,8 @@ html[data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; 
   .board-row { --rim: 14px; --rim-thin: 3px; --rim-font: 600 11px system-ui, sans-serif; }
   .under-board { position: relative; }
   .eval-bar { position: absolute; left: 0; right: 0; bottom: -8px; height: 6px; } .eval-bar span { display: none; }
+  /* Handy quer steht er bei den Spielerzeilen (arrange), nicht unter dem Brett */
+  .players .eval-bar { position: relative; bottom: 0; }
   .player-line, .type-form { padding-left: 36px; }
   /* zuerst, was gerade hilft (letzter Zug, Tipp, Erklärung); Status und Einstellungen darunter */
   .side-now { order: -1; }
@@ -360,8 +364,8 @@ html[data-gfx="pixel"] .move-list button { font-weight: 400; background: none; b
 html[data-gfx="pixel"] .move-list button:hover { background: var(--soft); }
 html[data-gfx="pixel"] .move-list button.current { background: var(--hud-on); color: var(--hud-on-text); border-color: var(--hud-edge); font-weight: 700; }
 html[data-gfx="pixel"] .move-list button.current .grade { color: #fff; }
-html[data-gfx="pixel"] :is(.grade.inaccuracy, .grade.missed) { color: #7a5200; }
-html[data-gfx="pixel"][data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; }
+html[data-gfx="pixel"] .grade.inaccuracy { color: #7a5200; }
+html[data-gfx="pixel"][data-theme="dark"] .grade.inaccuracy { color: #facc15; }
 html[data-gfx="pixel"] .buttons button, html[data-gfx="pixel"] .type-form button { min-height: 34px; }
 html[data-gfx="pixel"] .chess-footer, html[data-gfx="pixel"] .chess-footer a { color: #fff; text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
 html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius: 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.4); }
@@ -373,7 +377,7 @@ html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1)
 /* Stahlleiste mit Nieten in den Ecken; Ziffern und Buchstaben wie eingeschlagen (heller Grund, dunkle Kante darunter).
    --rim-edge: dunkle Aussenkante, zählt zum Platz, den der Rahmen braucht */
 html[data-gfx="pixel"] .board-row { gap: 10px; --rim: 22px; --rim-thin: 8px; --rim-edge: 3px; --rim-font: 400 16px var(--px-font); }
-html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim) + var(--rim-edge) + 4px) calc(var(--rim) + var(--rim-edge)); }
+html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-foot) + var(--rim-edge) + 4px) calc(var(--rim) + var(--rim-edge)); }
 .pixel-board { border-radius: 0; overflow: visible; box-shadow: 0 0 0 2px var(--hud-edge); }
 .pixel-rim {
   border-radius: 0; color: #f5ebcd; text-shadow: 1px 1px 0 #10131c;
@@ -502,7 +506,8 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   html[data-gfx="pixel"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); }
   html[data-gfx="pixel"] .chess-layout { padding: 8px 4px; }
   html[data-gfx="pixel"] .eval-bar { height: 6px; border-width: 1px; box-shadow: none; }
-  html[data-gfx="pixel"] .board-row { gap: 5px; --rim: 15px; --rim-thin: 4px; --rim-edge: 2px; --rim-font: 400 16px var(--px-font); }
+  /* unten 20px: In 15px fehlte b, d, f und h die oberste Pixelreihe, das f sah aus wie ein t */
+  html[data-gfx="pixel"] .board-row { gap: 5px; --rim: 15px; --rim-foot: 20px; --rim-thin: 4px; --rim-edge: 2px; --rim-font: 400 16px var(--px-font); }
   html[data-gfx="pixel"] .pixel-rim { box-shadow: inset 1px 1px 0 #7d8aa1, inset -1px -1px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge); background: #3a4359; }
   html[data-gfx="pixel"] .player-line { margin: 2px 2px 4px; padding: 4px 6px; gap: 2px; }
   html[data-gfx="pixel"] .player-line .captured img { width: 20px; height: 24px; }

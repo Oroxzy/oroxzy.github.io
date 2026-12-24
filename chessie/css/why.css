@@ -19,6 +19,7 @@
 .why-cross { fill: none; stroke-linecap: round; }
 .why-cross.edge { stroke: #fff; stroke-width: 19; }
 .why-cross.core { stroke: var(--check); stroke-width: 11; }
+.why-cross.faded { opacity: 0.4; }
 .why-ghost { opacity: 0.9; }
 .why-ghost.is-hit { opacity: 0.35; filter: brightness(1.9); transition: opacity 0.2s steps(3, end); }
 .pixel-board :is(.why-beam, .why-cross) { stroke-linecap: square; stroke-linejoin: miter; shape-rendering: crispEdges; }
@@ -74,6 +75,9 @@ html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size:
 .coach-strip { animation: slot-in 0.5s steps(2, end) 2; }
 @keyframes slot-in { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 1px; } }
 html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(--accent, #ffc53d); outline-offset: 1px; }
+/* eben an die Stelle eines anderen Knopfs gekommen: Er nimmt noch nichts an (coach-show.js SWAP_MS) */
+.coach-actions button.is-new { animation: coach-new 0.45s steps(1, end); }
+@keyframes coach-new { from { opacity: 0.45; } to { opacity: 1; } }
 /* man klickt aufs Brett, aber es braucht einen Knopf */
 .coach-actions.nudge button { animation: coach-nudge 0.45s ease-in-out 2; }
 @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; transform: translateY(-2px); } }
@@ -119,6 +123,8 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
   .coach-actions { display: flex; margin-top: 8px; }
   .coach-actions button { flex: 1 1 auto; min-height: 44px; padding: 4px; }
   @container app (max-width: 600px) { .coach-actions .long { display: none; } .coach-actions .short { display: inline; } }
+  /* kleines Handy mit grosser Schrift: Überschrift kleiner, damit vom Brett mehr zu sehen bleibt */
+  @container app (max-width: 300px) { html[data-gfx="pixel"] .why-text strong { font-size: 15px; } .why-text { min-height: 0; } }
 } }
 /* Handy quer: rechts neben dem Brett */
 @media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) { @container app (min-width: 480px) and (max-width: 980px) {
@@ -143,4 +149,5 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 .arrow-number text { font: 700 27px system-ui, sans-serif; fill: #fff; text-anchor: middle; dominant-baseline: central; }
 .arrow-number.faded { opacity: 0.4; }
 .is-away { opacity: 0.2; }
+.why-stand { opacity: 0.75; }
 .arrow.gift { fill: #b45309; }

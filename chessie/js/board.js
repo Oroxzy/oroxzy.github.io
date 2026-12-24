@@ -26,11 +26,11 @@ const GLOW_MS = 1600;
 let glowCount = 0, fadeCount = 0;   // eigene Namen für Filter und Verlauf je Pfeil, auch bei zwei Brettern
 const glowClock = () => `animation-delay: -${Math.round((document.timeline?.currentTime ?? performance.now()) % GLOW_MS)}ms`;
 
-// Pfeil als leichter Bogen: quadratische Kurve von Feldmitte zu Feldmitte, der Bauch rechts der Zugrichtung, je länger,
-// desto mehr (höchstens 34). frame(s) gibt Punkt und Richtung nach der Bogenlänge s, at(s, quer) den Punkt quer nach
+// Pfeil als leichter Bogen: quadratische Kurve von Feldmitte zu Feldmitte, der Bauch rechts der Zugrichtung (side -1: links),
+// je länger, desto mehr (höchstens 34). frame(s) gibt Punkt und Richtung nach der Bogenlänge s, at(s, quer) den Punkt quer nach
 // rechts versetzt, line(von, bis) die Mittellinie als Pfad, box(rand) das Feld um den ganzen Bogen.
-function bend(x1, y1, x2, y2) {
-  const chord = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / chord, uy = (y2 - y1) / chord, bulge = Math.min(34, chord * 0.12);
+function bend(x1, y1, x2, y2, side = 1) {
+  const chord = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / chord, uy = (y2 - y1) / chord, bulge = side * Math.min(34, chord * 0.12);
   const cx = (x1 + x2) / 2 - uy * bulge, cy = (y1 + y2) / 2 + ux * bulge, N = 48, samples = [], lengths = [0];
   for (let i = 0; i <= N; i++) {
     const t = i / N, a = (1 - t) ** 2, m = 2 * (1 - t) * t, c = t * t;
@@ -51,6 +51,20 @@ function bend(x1, y1, x2, y2) {
   const xs = [x1, x2, cx], ys = [y1, y2, cy], low = (v) => Math.min(...v), high = (v) => Math.max(...v);
   const box = (pad) => ({ x: low(xs) - pad, y: low(ys) - pad, width: high(xs) - low(xs) + 2 * pad, height: high(ys) - low(ys) + 2 * pad });
   return { length: lengths[N], frame, at, line, box };
+}
+// Pfeile vom selben Feld in dieselbe Richtung, der eine weiter als der andere: Sie lägen aufeinander. arrows: der beste zuerst.
+// Ergebnis in der Reihenfolge des Zeichnens: der beste oben, aber der kürzere über dem längeren; side: Der schwächere biegt sich nach links.
+// Eine nummerierte Zugfolge liegt dagegen, wie sie gespielt wird: der spätere Zug über dem früheren
+export function layered(arrows) {
+  const step = ({ from, to }) => [to.charCodeAt(0) - from.charCodeAt(0), to[1] - from[1]], reach = (arrow) => Math.max(...step(arrow).map(Math.abs));
+  const ray = (arrow) => { const [x, y] = step(arrow); return x && y && Math.abs(x) !== Math.abs(y) ? null : arrow.from + Math.sign(x) + Math.sign(y); };
+  const same = (a, b) => ray(a) && ray(a) === ray(b), order = [];
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    const arrow = { ...arrows[i], side: arrows.some((other, k) => k < i && same(other, arrows[i])) ? -1 : 1 };
+    const shorter = order.findIndex((other) => same(other, arrow) && reach(other) < reach(arrow));
+    order.splice(shorter < 0 ? order.length : shorter, 0, arrow);
+  }
+  return order.sort((a, b) => (a.n || 0) - (b.n || 0));
 }
 export const calm = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'off';
 // ---------- Bewegung ohne eigene Ebenen ----------
@@ -437,10 +451,10 @@ export class Board {
     layer.replaceChildren();
     const numbers = [];
     // schwächere Pfeile zuerst, damit der beste oben liegt
-    for (const arrow of [...this.arrows].reverse()) {
+    for (const arrow of layered(this.arrows)) {
       const [x1, y1] = this.xy(arrow.from).map((v) => v + 50), [x2, y2] = this.xy(arrow.to).map((v) => v + 50);
       const strong = arrow.kind === 'rank1' || arrow.kind === 'threat', width = strong ? 17 : 11;
-      const curve = bend(x1, y1, x2, y2), head = width * 2.3, tip = curve.length - 12, start = 26, base = tip - head;
+      const curve = bend(x1, y1, x2, y2, arrow.side), head = width * 2.3, tip = curve.length - 12, start = 26, base = tip - head;
       // Spitze in Richtung ihres eigenen Stücks Bogen, Schaft als Streifen entlang der Kurve
       const end = curve.frame(tip), root = curve.frame(base), size = Math.hypot(end.x - root.x, end.y - root.y);
       const hx = (end.x - root.x) / size, hy = (end.y - root.y) / size;
@@ -480,8 +494,10 @@ export class Board {
     }
     // Zugfolge: die Nummer in der Mitte des Pfeils; liegt dort schon eine andere, weicht sie auf ihm aus
     const taken = [];
-    for (const { n, kind, faded, curve } of numbers) {
-      const spots = [0.5, 0.36, 0.64, 0.24].map((part) => curve.frame(curve.length * part)), { x, y } = spots.find((spot) => taken.every((other) => Math.hypot(spot.x - other.x, spot.y - other.y) > 46)) || spots[0];
+    for (const { n, kind, faded, curve } of numbers.sort((a, b) => a.n - b.n)) {
+      // ein Pfeil über ein einziges Feld verschwände unter seiner Nummer: Dann steht sie daneben
+      const beside = (across) => { const p = curve.frame(curve.length / 2); return { x: p.x - p.dy * across, y: p.y + p.dx * across }; };
+      const spots = curve.length < 150 ? [42, -42].map(beside) : [0.5, 0.36, 0.64, 0.24].map((part) => curve.frame(curve.length * part)), { x, y } = spots.find((spot) => taken.every((other) => Math.hypot(spot.x - other.x, spot.y - other.y) > 46)) || spots[0];
       taken.push({ x, y });
       const badge = el('g', { class: `arrow-number ${kind}${faded ? ' faded' : ''}` }, layer);
       el('rect', { x: x - 19, y: y - 19, width: 38, height: 38 }, badge);

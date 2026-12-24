@@ -39,15 +39,31 @@ function castling(chess, from, to) {
   return chess.isAttacked((short ? 'f' : 'd') + row, color === 'w' ? 'b' : 'w') ? 'castlePath' : 'exposed';
 }
 
+// Das Brett nach dem Zug, ob er erlaubt ist oder nicht
+function placed(chess, from, to) {
+  const board = new Chess(chess.fen(), { skipValidation: true }), piece = board.remove(from);
+  board.remove(to);
+  board.put(piece, to);
+  return board;
+}
+
+// Wehrte der Zug das Schach ab, wenn die Figur nicht selbst den König vor einem anderen schützte?
+function rescues(chess, from, to) {
+  const us = chess.turn(), them = us === 'w' ? 'b' : 'w', king = chess.findPiece({ type: 'k', color: us })[0], after = placed(chess, from, to).attackers(king, them);
+  return !chess.attackers(king, them).some((by) => after.includes(by));
+}
+
 // 'check' | 'exposed' | 'blocked' | 'castle…' | 'shape', oder null, wenn der Zug geht oder die Figur nicht am Zug ist
 export function whyNot(chess, from, to) {
   const piece = chess.get(from);
   if (!piece || piece.color !== chess.turn() || from === to || chess.moves({ square: from, verbose: true }).some((move) => move.to === to)) return null;
   const how = reach(chess, from, to), castle = piece.type === 'k' && Math.abs(at(to)[0] - at(from)[0]) === 2 && how !== 'shape' ? castling(chess, from, to) : null;
-  if (chess.inCheck()) return castle === 'castleCheck' ? castle : piece.type === 'k' && how === 'ok' ? 'exposed' : 'check';
+  if (chess.inCheck() && castle) return castle === 'castleCheck' ? castle : 'check';
+  // der König will sich ja retten: Dann zählt, warum er nicht auf dieses Feld darf
+  if (chess.inCheck() && piece.type !== 'k') return how === 'ok' && rescues(chess, from, to) ? 'exposed' : 'check';
   if (castle) return castle;
   // darf die Figur gar nirgends hin, weil sie den König schützt, dann ist das der Grund und nicht ihre Gangart
-  return how === 'ok' || whyIdle(chess, from) === 'exposed' ? 'exposed' : how;
+  return how === 'ok' || (piece.type !== 'k' && whyIdle(chess, from) === 'exposed') ? 'exposed' : how;
 }
 
 // Was das Brett dazu zeigt: Von by geht ein Strahl zu square. shut: Dorthin (oder darüber) dürfte der König nicht, das Feld
@@ -59,11 +75,8 @@ export function guardOf(chess, from, to, why) {
   if (why === 'castlePath') return hit(chess, (to[0] === 'g' ? 'f' : 'd') + from[1], true);
   if (why !== 'exposed') return null;
   const board = new Chess(chess.fen(), { skipValidation: true }), piece = board.remove(from);
-  if (piece.type !== 'k') return hit(board, king, false);
-  if (!to) return null;
-  board.remove(to);
-  board.put(piece, to);
-  return hit(board, to, true);
+  if (piece.type !== 'k') return (to && hit(placed(chess, from, to), king, false)) || hit(board, king, false);
+  return to ? hit(placed(chess, from, to), to, true) : null;
 }
 
 // Eine Figur ohne erlaubten Zug: 'check' (im Schach hilft sie nicht), 'helpless' (der König selbst kann nicht ausweichen)

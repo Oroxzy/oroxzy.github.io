@@ -6,6 +6,9 @@ import { el } from './board.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const WALK_MS = 620;
+// So lange nimmt ein Knopf nichts an, der eben an die Stelle eines anderen kam: Rasche Klicks auf dieselbe Stelle spielten sonst den Zug.
+// Er ist währenddessen blass (why.css .is-new); klickt man weiter, beginnt die Zeit von vorn
+const SWAP_MS = 450;
 const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Weiter', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Nächsten Zug zeigen': 'Zeigen', 'Lektion „Matt mit der Dame“': 'Lektion', 'Lektion „Matt mit dem Turm“': 'Lektion', 'Allein weiterspielen': 'Allein weiter' };
 
 export class CoachShow extends WhyShow {
@@ -55,13 +58,24 @@ export class CoachShow extends WhyShow {
     const { steps } = this.why, actions = [...(typeof this.actions === 'function' ? this.actions(steps[index]) : this.actions), ...(this.closing ? [{ label: 'Schliessen', run: () => this.close() }] : [])];
     const held = [...this.row.children].indexOf(document.activeElement);
     this.firm = Boolean(actions.at(-1)?.firm);
+    const before = [...this.row.children].map((one) => one.getAttribute('aria-label'));
+    let ready = before.length ? performance.now() + SWAP_MS : 0;
     this.row.replaceChildren(...actions.map(({ label, run }, i) => {
       const button = make('button', i ? '' : 'primary');
       // am Handy hoch stehen alle Knöpfe in einer Zeile, dort mit kurzen Wörtern (why.css)
       button.append(make('span', 'long', label), make('span', 'short', SHORT[label] || label));
       button.setAttribute('aria-label', label);
       button.type = 'button';
-      button.onclick = run;
+      const swapped = before.length > 0 && before[i] !== label;
+      button.classList.toggle('is-new', swapped);
+      button.onclick = () => {
+        if (!this.active) return;
+        if (!swapped || performance.now() > ready) { run(); return; }
+        ready = performance.now() + SWAP_MS;
+        button.classList.remove('is-new');
+        void button.offsetWidth;                            // sonst beginnt das Blasse nicht von vorn
+        button.classList.add('is-new');
+      };
       return button;
     }));
     this.row.hidden = !actions.length;
@@ -101,7 +115,39 @@ export class CoachShow extends WhyShow {
   close() { if (this.closing && this.stop()) this.closing(); }
 
   // man greift selbst zu einer Figur: Die durchscheinende stört dann nur
-  rest() { if (this.trying) { this.run++; this.over?.replaceChildren(); } }
+  rest() { if (this.trying) { this.run++; this.over?.replaceChildren(); this.lift(); } }
+
+  // Figur blass stellen, solange eine durchscheinende für sie zieht (sonst stünde sie zweimal da); lift: alles wieder wie es steht
+  leave(square) {
+    const piece = this.board().layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${square}"]`);
+    piece?.classList.add('is-away');
+    (this.gone ||= []).push(piece);
+  }
+
+  lift() {
+    for (const piece of this.gone || []) piece?.classList.remove('is-away');
+    this.stand?.remove();
+    this.gone = [];
+    this.stand = null;
+  }
+
+  clear() { super.clear(); this.lift(); }
+
+  // Ende einer Zugfolge: ein Kreuz auf dem Feld, wo die Figur fällt. Dort steht sie in der echten Stellung oft noch nicht (oder eine
+  // andere): Dann erscheint sie durchscheinend unter dem Kreuz
+  fall({ fen, line }) {
+    const chess = new Chess(fen), board = this.board(), here = chess.get(line.cross);
+    for (const uci of line.moves.slice(0, -1)) chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    const victim = chess.get(line.cross);
+    if (victim && (victim.type !== here?.type || victim.color !== here?.color)) {
+      this.leave(line.cross);
+      this.stand = board.image(line.cross, victim, board.layers.pieces);
+      this.stand.classList.add('ghost', 'why-stand');
+      delete this.stand.dataset.square;
+      if (this.stand.unit) this.stand.unit.busy = true;
+    }
+    this.cross(line.cross);
+  }
 
   stop() { this.trying = this.rolling = false; this.hint = ''; return super.stop(); }
 
@@ -112,20 +158,22 @@ export class CoachShow extends WhyShow {
     this.open(board);
     // die Figur, die niemand deckt, im Rahmen; ist sie gedeckt, eine gestrichelte Linie von dem, der sie deckt
     if (now.aim) this.fill(now.aim, 'why-from aim', 5);
-    if (now.line && done) this.cross(now.line.cross);
     if (this.trying) {
       if (rolled) this.place(now);
+      if (now.line && done) this.fall(now);
       if (now.line && !board.selected) board.setArrows(arrows);
       return;
     }
     if (now.guard) this.beam(now.guard, now.move.to, 'guard');
     const trap = done && now.trap, step = trap ? { fen: trap.fen, last: trap.last, arrows: [] } : { ...now, arrows };
     this.place(step);
+    if (now.line && done) this.fall(now);
     board.setHint([]);
     board.setArrows(step.arrows);
     if (trap) this.cage(trap, done);
     const sign = !trap && this.sign(now);
-    if (sign) this.badge(sign);
+    // fällt am Ende die gezogene Figur selbst, steht auf ihrem Feld schon das Kreuz; das Urteil steht oben in der Tafel
+    if (sign && !(now.line && done && now.line.cross === sign.square)) this.badge(sign);
   }
 
   place({ fen, last }) {
@@ -138,21 +186,23 @@ export class CoachShow extends WhyShow {
 
   // Zugfolge vorspielen: Zug um Zug auf einer vorübergehenden Stellung, jeder hinterlässt seinen nummerierten Pfeil. Am Ende
   // zerstiebt die Figur, um die es geht, und danach steht wieder die echte Stellung da
-  async roll({ fen, line, arrows }, alive) {
+  async roll({ fen, last: played, line, arrows }, alive) {
     const board = this.board(), chess = new Chess(fen);
     this.rolling = true;
     this.over.replaceChildren();
+    this.lift();
     for (const [i, uci] of line.moves.entries()) {
       const from = uci.slice(0, 2), to = uci.slice(2, 4), last = i === line.moves.length - 1;
       board.setArrows(arrows.slice(0, i + 1).map((arrow, k) => ({ ...arrow, faded: k < i - 2 })));
-      board.layers.pieces.querySelector(`[data-square="${from}"]`)?.classList.add('is-away');
+      this.leave(from);
       const ghost = await this.glide({ from, to }, chess.get(from));
       ghost.remove();
       if (!alive()) return;
       const move = chess.move({ from, to, promotion: uci[4] });
-      this.place({ fen: chess.fen(), last: [from, to] });
+      // gelb bleibt der wirklich gespielte Zug: Hier wird nur vorgespielt
+      this.place({ fen: chess.fen(), last: played });
       if (move.captured) board.burst(to);
-      if (last) this.cross(line.cross);
+      // das Kreuz kommt erst mit der echten Stellung: Hier träfe es die Figur, die geschlagen hat
       await sleep(last ? 1300 : 280);
       if (!alive()) return;
     }
@@ -191,12 +241,14 @@ export class CoachShow extends WhyShow {
   async walk(move, fen, rounds, alive) {
     const chess = new Chess(fen), board = this.board();
     for (let round = 0; round < rounds; round++) {
+      this.leave(move.from);
       const ghost = await this.glide(move, chess.get(move.from));
       if (!alive()) return;
       if (chess.get(move.to)) board.burst(move.to);
       await sleep(round ? 200 : 700);
-      ghost.remove();
       if (!alive()) return;
+      ghost.remove();
+      this.lift();
     }
   }
 }
