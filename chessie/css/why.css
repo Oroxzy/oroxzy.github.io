@@ -81,7 +81,8 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 /* Urteil als Schild am Feld */
 .verdict-sign polygon { fill: #c62828; stroke: #14161f; stroke-width: 5; paint-order: stroke; }
 .verdict-sign text { font: 700 26px system-ui, sans-serif; fill: #fff; }
-.verdict-sign.mistake polygon { fill: #c2620a; } .verdict-sign.missed polygon { fill: #2f6fd6; } .verdict-sign.found polygon { fill: #1f8a4c; } .verdict-sign.best polygon { fill: #f2b632; }
+.verdict-sign.mistake polygon { fill: #c2620a; } .verdict-sign.missed polygon { fill: #2f6fd6; } .verdict-sign.found polygon { fill: #1f8a4c; }
+.verdict-sign.best { shape-rendering: crispEdges; } .verdict-sign .k { fill: #14161f; } .verdict-sign .o { fill: #fff0a0; } .verdict-sign .g { fill: #ffc933; } .verdict-sign .d { fill: #d98a12; }
 /* dieselben Schritte zum Nachlesen in der Tafel „Warum matt?“ */
 .why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .why-list strong { display: block; }

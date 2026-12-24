@@ -7,6 +7,9 @@ import { PIECE, VALUE } from './judge.js';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TONES = 4;                                            // so viele Farben für Wächter (why.css .t0 … .t3)
 
+// Stern für „Bester Zug“ aus Punkten wie die Figuren (1 Punkt = 2 Einheiten): k Rand, o hell, g Gold, d Schatten
+const STAR = ['.....kk.....', '....kook....', '....kogk....', 'kkkkkogkkkkk', 'kooooggggggk', '.kogggggggk.', '..kggggggk..', '..kggggggk..', '.kggggggddk.', '.kggdkkdgdk.', '.kdkk..kkdk.', '..k......k..'];
+
 const MANY = { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern' };
 
 // kam die letzte Eingabe von der Tastatur?
@@ -52,11 +55,16 @@ export class Marks {
   badge({ square, grade, mark }) {
     const [x, y] = this.board().xy(square), cx = Math.min(x + 93, 772), cy = y < 50 ? y + 88 : y + 8, R = 22;
     const ring = (n, a, b = a, turn = 0) => [...Array(n)].map((_, i) => { const w = turn + (i * 2 * Math.PI) / n, r = i % 2 ? b : a; return `${(cx + r * Math.sin(w)).toFixed(1)},${(cy - r * Math.cos(w)).toFixed(1)}`; }).join(' ');
-    const points = { blunder: ring(4, R * 1.25, R * 1.25, Math.PI / 4), mistake: ring(8, R * 1.05, R * 1.05, Math.PI / 8), missed: ring(4, R * 1.35), found: ring(12, R * 1.35, R * 0.9), best: ring(5, R * 1.4, R * 0.62) }[grade];
-    if (!points) return;
+    const points = { blunder: ring(4, R * 1.25, R * 1.25, Math.PI / 4), mistake: ring(8, R * 1.05, R * 1.05, Math.PI / 8), missed: ring(4, R * 1.15), found: ring(12, R * 1.15, R * 0.85) }[grade];
+    if (!points && grade !== 'best') return;
     const group = el('g', { class: `verdict-sign ${grade}` }, this.over);
+    if (grade === 'best') {
+      const left = cx - STAR[0].length, top = cy - STAR.length;
+      for (const tone of 'kogd') el('path', { class: tone, d: STAR.flatMap((row, j) => [...row].map((one, i) => (one === tone ? `M${left + 2 * i} ${top + 2 * j}h2v2h-2z` : ''))).join('') }, group);
+      return;
+    }
     el('polygon', { points }, group);
-    if (grade !== 'best') el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◇' ? '!' : mark;
+    el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◇' ? '!' : mark;
   }
 }
 
