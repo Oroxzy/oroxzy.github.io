@@ -10,8 +10,8 @@
 .notice-result.lose .notice-title { color: var(--red); }
 .notice-card .notice-word { margin: 4px 0 8px; font-size: var(--fs-l); font-weight: 700; }
 .notice-text { font-size: var(--fs-m); line-height: 1.5; }
-.notice-count { display: flex; justify-content: center; gap: 8px; margin: 12px 0 0; }
-.notice-count div { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 4px; background: var(--soft); border-radius: 8px; }
+.notice-count { display: flex; justify-content: center; gap: 6px; margin: 12px 0 0; }
+.notice-count div { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 2px; background: var(--soft); border-radius: 8px; }
 .notice-count dt { font-size: var(--fs-xs); color: var(--muted); }
 .notice-count dd { margin: 0; font-size: var(--fs-l); font-weight: 700; }
 .notice-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
@@ -66,7 +66,7 @@ html:not([data-motion="off"]) .notice-weeper:nth-child(3n) { animation-duration:
 /* Niederlage ohne die Reihe: der eigene König liegt am Boden */
 .notice-result.lose .notice-king { transform: rotate(90deg); }
 html[data-gfx="pixel"] .notice-count div { border-radius: 0; border: 2px solid var(--hud-edge); background: var(--hud-inset); }
-html[data-gfx="pixel"] .notice-count dd { font: 400 24px/1.1 var(--px-font); }
+html[data-gfx="pixel"] .notice-count dd { font: 400 22px/1.2 var(--px-font); letter-spacing: -1px; }
 html[data-gfx="pixel"] .notice-close, html[data-gfx="pixel"] .notice-close:hover { border: none; background: none; box-shadow: none; }
 html[data-gfx="pixel"] .notice-event { margin-top: 4px; }
 html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font); letter-spacing: 1px; color: var(--hud-title); }
@@ -101,9 +101,9 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
 @container app (max-width: 350px) { .notice-count, .notice-weep { display: none; } }
 
 /* Handy quer (chessie.css): Das Schlussfenster ist breiter als das kleine Brett, dafür flacher, und deckt auch die Spielerzeilen zu */
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) {
   @container app (min-width: 480px) and (max-width: 980px) {
-    .notice-result { inset: -36px auto -60px 0; width: min(100cqw - 70px, 470px); padding: 2px; }
+    .notice-result { inset: 0 auto 0 0; width: min(100cqw - 70px, 470px); padding: 2px; }
     .notice-card { padding: 6px 12px 8px; }
     .notice-dance { height: 38px; margin-bottom: 0; }
     .notice-dancer, html[data-gfx="pixel"] .notice-dancer { height: 28px; }

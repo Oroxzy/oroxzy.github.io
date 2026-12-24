@@ -302,7 +302,7 @@ export class Board {
 
   setHint(squares) { this.marks.hint = squares; this.drawMarks(); }
 
-  // arrows: [{ from, to, kind: 'rank1'…'rank5' | 'threat', faded }]
+  // arrows: [{ from, to, kind: 'rank1'…'rank5' | 'threat' …, faded, n: Nummer in einer Zugfolge }]
   setArrows(arrows) { this.arrows = arrows; this.drawArrows(); }
 
   draw() { this.drawMarks(); this.drawPieces(); this.drawArrows(); }
@@ -435,6 +435,7 @@ export class Board {
   drawArrows() {
     const layer = this.layers.arrows;
     layer.replaceChildren();
+    const numbers = [];
     // schwächere Pfeile zuerst, damit der beste oben liegt
     for (const arrow of [...this.arrows].reverse()) {
       const [x1, y1] = this.xy(arrow.from).map((v) => v + 50), [x2, y2] = this.xy(arrow.to).map((v) => v + 50);
@@ -475,6 +476,16 @@ export class Board {
         el('polygon', { points: outline, class: 'glow-body', fill: `url(#arrowFade${id})`, style: clock }, front);
         el('polygon', { points: spike.join(' '), class: 'glow-tip', style: clock }, front);
       }
+      if (arrow.n) numbers.unshift({ ...arrow, curve });
+    }
+    // Zugfolge: die Nummer in der Mitte des Pfeils; liegt dort schon eine andere, weicht sie auf ihm aus
+    const taken = [];
+    for (const { n, kind, faded, curve } of numbers) {
+      const spots = [0.5, 0.36, 0.64, 0.24].map((part) => curve.frame(curve.length * part)), { x, y } = spots.find((spot) => taken.every((other) => Math.hypot(spot.x - other.x, spot.y - other.y) > 46)) || spots[0];
+      taken.push({ x, y });
+      const badge = el('g', { class: `arrow-number ${kind}${faded ? ' faded' : ''}` }, layer);
+      el('rect', { x: x - 19, y: y - 19, width: 38, height: 38 }, badge);
+      el('text', { x, y: y + 1 }, badge).textContent = n;
     }
   }
 

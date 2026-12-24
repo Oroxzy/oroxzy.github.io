@@ -4,7 +4,8 @@
 import { LESSONS } from './lessons.js';
 import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
-import { findTypedMove } from './judge.js';
+import { findTypedMove, looksLikeMove } from './judge.js';
+import { TYPE_HELP, findSaidMove } from './phrases.js';
 import { sfx, moveCues } from './sound.js';
 import { say, follow, hush, prepare, spoken } from './voice.js';
 import { showResult, hideResult, danceRow } from './notice.js';
@@ -108,6 +109,7 @@ export class Learn {
     if (step.lead) this.status = 'busy';
     this.place();
     this.draw();
+    this.reveal();
     this.speak();
     prepare([step.done, ...(step.ask || []).map((a) => a.say), this.here.steps[this.step + 1]?.text]);
     if (step.lead) {
@@ -116,6 +118,15 @@ export class Learn {
       this.draw();
     }
     if (step.demo) await this.run(step.demo, token);
+  }
+
+  // Handy hoch: Das Brett kommt ins Bild (aus der Liste gewählt, steht man weiter unten), und der Text steht über den Knöpfen
+  reveal() {
+    const place = (id) => $(id).getBoundingClientRect(), wrap = () => document.querySelector('.board-wrap').getBoundingClientRect();
+    if (wrap().top < -wrap().height * 0.3) window.scrollBy(0, wrap().top - 6);
+    if (place('lessonCard').top < 0) window.scrollBy(0, place('lessonCard').top - 6);
+    const by = Math.min(Math.max(place('lessonText').bottom, place('lessonAsk').bottom, place('lessonChoices').bottom) + 6 - place('lessonNext').top, wrap().top - 4);
+    if (by > 0) window.scrollBy(0, by);
   }
 
   next() {
@@ -247,8 +258,8 @@ export class Learn {
     }
     if (this.status !== 'open' || this.now.kind === 'choice') return 'Hier ist gerade kein Zug gefragt.';
     const moves = withTurn(this.chess, this.side).moves({ verbose: true }).filter((m) => this.canMove(m.from));
-    const move = findTypedMove(text, moves);
-    if (!move) return 'Diesen Zug gibt es hier nicht.';
+    const move = findTypedMove(text, moves) || findSaidMove(text, moves);
+    if (!move) return looksLikeMove(text) ? 'Diesen Zug gibt es hier nicht.' : TYPE_HELP;
     this.attempt(uciOf(move));
     return '';
   }
@@ -450,7 +461,7 @@ export class Learn {
     $('bottomPlayer').innerHTML = `<strong>${counts[step.kind] ? counts[step.kind]() : task ? (solved ? 'Gelöst' : 'Du bist dran') : 'Schau zu'}</strong>`;
     const bar = $('evalBar'), part = Math.round(((this.step + (ready ? 1 : 0)) / total) * 100);
     bar.className = 'eval-bar progress';
-    bar.firstElementChild.style.height = `${part}%`;
+    bar.firstElementChild.style.width = `${part}%`;
     bar.lastElementChild.textContent = '';
     bar.setAttribute('aria-label', `Lektion zu ${part} Prozent durchgearbeitet`);
   }
@@ -473,7 +484,8 @@ export class Learn {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      button.disabled = solved ? index !== step.answer : this.wrongChoices.includes(index);
+      // solange der Zug davor noch läuft, nimmt choose() keine Antwort an
+      button.disabled = this.status === 'busy' || (solved ? index !== step.answer : this.wrongChoices.includes(index));
       if (solved && index === step.answer) button.className = 'right';
       button.onclick = () => this.choose(index);
       return button;

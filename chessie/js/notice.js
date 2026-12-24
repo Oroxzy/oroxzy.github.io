@@ -50,14 +50,15 @@ export function eventOf(move, chess, { mode, color }) {
 }
 
 // eigene Züge zählen: grades ist nach Zugnummer (0, 1, …) abgelegt, own(index): eigener Zug? „Ungenau“ und eine verpasste
-// Chance sind keine Fehler; sie fehlen einfach bei den guten Zügen
+// Chance sind keine Fehler, stehen aber da (loose): Sonst liest man nach einer Niederlage „Fehler 0, Patzer 0“ und versteht sie nicht
 export function countGrades(grades, total, own) {
-  const count = { moves: 0, good: 0, mistakes: 0, blunders: 0 };
+  const count = { moves: 0, good: 0, loose: 0, mistakes: 0, blunders: 0 };
   for (let index = 0; index < total; index++) {
     if (!own(index)) continue;
     const grade = grades[index]?.grade;
     count.moves++;
     if (['good', 'best', 'found'].includes(grade)) count.good++;
+    if (['inaccuracy', 'missed'].includes(grade)) count.loose++;
     if (grade === 'mistake') count.mistakes++;
     if (grade === 'blunder') count.blunders++;
   }
@@ -109,7 +110,7 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
   add(card, 'p', 'notice-text', result.text).id = 'noticeText';
   if (count && count.moves) {
     const list = add(card, 'dl', 'notice-count');
-    for (const [label, key] of [['Züge', 'moves'], ['Gute Züge', 'good'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
+    for (const [label, key] of [['Züge', 'moves'], ['Gut', 'good'], ['Ungenau', 'loose'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
       const item = add(list, 'div');
       add(item, 'dt', '', label);
       add(item, 'dd', '').dataset.count = key;
@@ -117,16 +118,33 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
     setCounts(box, count);
   }
   const row = add(card, 'div', 'notice-buttons');
-  actions.forEach(({ label, run }, index) => {
-    const button = add(row, 'button', index ? '' : 'primary', label);
-    button.type = 'button';
-    button.onclick = () => { hideResult(box); run(); };
-  });
+  actions.forEach((action) => addAction(box, action));
   close.onclick = () => hideResult(box);
   box.onclick = (event) => { if (event.target === box) hideResult(box); };
-  box.onkeydown = (event) => { if (event.key === 'Escape') hideResult(box); };
+  // die Tabulatortaste bleibt im Fenster
+  box.onkeydown = (event) => {
+    if (event.key === 'Escape') { event.stopPropagation(); hideResult(box); }
+    if (event.key !== 'Tab') return;
+    const all = [...box.querySelectorAll('button')], at = all.indexOf(document.activeElement);
+    all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length]?.focus({ preventScroll: true });
+    event.preventDefault();
+  };
   box.hidden = false;
   row.querySelector('button')?.focus({ preventScroll: true });
+}
+
+// ein Knopf im Schlussfenster; key: Name, unter dem ihn ein zweiter Aufruf nur neu beschriftet; before: Beschriftung des
+// Knopfs, vor den er kommt (sonst ans Ende)
+export function addAction(box, { label, run, key = label }, before = '') {
+  const row = box.querySelector('.notice-buttons');
+  if (!row) return;
+  const all = [...row.children], same = all.find((node) => node.dataset.key === key);
+  if (same) { same.textContent = label; return; }
+  const button = add(row, 'button', all.length ? '' : 'primary', label);
+  button.type = 'button';
+  button.dataset.key = key;
+  button.onclick = () => { hideResult(box); run(); };
+  row.insertBefore(button, all.find((node) => node.textContent === before) || null);
 }
 
 // der letzte Zug wird oft erst eingestuft, wenn das Fenster schon offen ist
@@ -141,14 +159,16 @@ export function hideResult(box) {
 
 let timer = 0;
 // kurze Einblendung; Klicks gehen durch sie hindurch aufs Brett. low: am unteren Rand, wenn oben gerade gespielt wird
-export function showEvent(box, event, { low = false } = {}) {
+// hold(): Solange die Stimme noch spricht, bleibt sie stehen, höchstens sechs Sekunden länger
+export function showEvent(box, event, { low = false, hold = () => false } = {}) {
   clearTimeout(timer);
   box.replaceChildren();
   box.className = `notice-event${low ? ' low' : ''}`;
   add(box, 'strong', '', event.title);
   add(box, 'span', '', event.text);
   box.hidden = false;
-  timer = setTimeout(() => hideEvent(box), EVENT_MS);
+  const end = (left) => { if (left && hold()) timer = setTimeout(end, 250, left - 1); else hideEvent(box); };
+  timer = setTimeout(end, EVENT_MS, 24);
 }
 
 export function hideEvent(box) {

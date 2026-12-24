@@ -5,7 +5,7 @@
 .why-gap { fill: var(--check); opacity: 0.3; }
 .why-from { fill: none; stroke-width: 7; }
 .why-shut { opacity: 0.38; }
-.why-from.check { stroke: var(--check); }
+.why-from.check { stroke: var(--check); } .why-from.aim { stroke: var(--t0); } .why-shut.check { fill: var(--check); }
 .why-from.t0 { stroke: var(--t0); } .why-from.t1 { stroke: var(--t1); } .why-from.t2 { stroke: var(--t2); } .why-from.t3 { stroke: var(--t3); }
 .why-shut.t0 { fill: var(--t0); } .why-shut.t1 { fill: var(--t1); } .why-shut.t2 { fill: var(--t2); } .why-shut.t3 { fill: var(--t3); }
 .why-beam { fill: none; stroke-linejoin: round; stroke-linecap: round; }
@@ -14,6 +14,8 @@
 .why-beam.core.check { stroke: var(--check); }
 .why-beam.core.t0 { stroke: var(--t0); } .why-beam.core.t1 { stroke: var(--t1); } .why-beam.core.t2 { stroke: var(--t2); } .why-beam.core.t3 { stroke: var(--t3); }
 .why-beam.faded { opacity: 0.28; }
+/* wer die Figur deckt */
+.why-beam.guard { stroke-dasharray: 16 14; } .why-beam.core.guard { stroke: var(--t2); }
 .why-cross { fill: none; stroke-linecap: round; }
 .why-cross.edge { stroke: #fff; stroke-width: 19; }
 .why-cross.core { stroke: var(--check); stroke-width: 11; }
@@ -25,45 +27,119 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 @keyframes why-pulse { from { opacity: 0.3; } to { opacity: 0.7; } }
 @keyframes why-shot { from { opacity: 0; } }
 
-/* Satz unter dem Brett, statt Namenszeile und Eingabe */
-.why-strip[hidden], .under-board.is-why > :not(.why-strip) { display: none; }
-/* beim zweiten Versuch darf man den Zug auch eintippen */
-.under-board.is-why > .coach-strip.trying ~ .type-form { display: flex; }
-.why-strip { box-sizing: border-box; display: flex; align-items: center; gap: 12px; flex: 1 1 100%; margin: 6px 0 0 34px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
-.why-text { flex: 1 1 auto; min-width: 0; min-height: 2.9em; margin: 0; font-size: var(--fs-m); line-height: 1.45; }
-.why-text strong { display: block; color: var(--accent); }
-.why-buttons { flex: none; display: flex; align-items: center; gap: 6px; }
-.why-buttons button { min-height: 36px; min-width: 36px; }
-.why-count { min-width: 3.2em; text-align: center; font-size: var(--fs-s); color: var(--muted); }
-html[data-gfx="pixel"] .why-strip { margin: 0; background: var(--hud-bar); border: 2px solid var(--hud-edge); border-radius: 0; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo); color: var(--text); }
-html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); }
-/* dieselben Schritte zum Nachlesen in der Tafel „Warum matt?“ */
-.why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
-.why-list strong { display: block; }
-@container app (max-width: 900px) {
-  .why-strip { flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
-  .why-text { flex-basis: 100%; min-height: 4.4em; }
-  .why-buttons { flex: 1; justify-content: space-between; }
-}
-
-/* „Fehler erklären“ und Rückblick (js/coach-show.js): dieselbe Leiste, kompakter, darunter die Knöpfe zum Weitergehen */
-.coach-strip[id] { position: relative; flex-wrap: wrap; gap: 4px 10px; padding: 5px 10px 8px; }
-.coach-strip[id] .why-text { flex: 1 1 100%; min-height: 4.1em; line-height: 1.35; }
-.coach-strip .why-text strong { min-height: 30px; padding-right: 116px; }
-.coach-strip .why-buttons { position: absolute; top: 5px; right: 10px; gap: 3px; }
-.coach-strip .why-buttons button { min-width: 30px; min-height: 30px; padding: 2px 8px; }
-.coach-strip [data-why="0"] { display: none; }
-.coach-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
+/* Erklärung: eine Tafel für „Fehler erklären“, zweiten Versuch, Rückblick und „Warum matt?“. Im breiten Fenster und am Handy
+   quer steht sie neben dem Brett, am Handy hoch darunter. Solange sie da ist, fehlen die Tafeln, die die Lösung verraten. */
+.explain-slot { display: none; min-width: 0; }
+.chess-layout.is-why .explain-slot { display: block; }
+.chess-layout.is-why .side-now { display: none; }
+.why-strip { box-sizing: border-box; position: relative; display: flex; flex-direction: column; padding: 8px 10px 10px; background: var(--card); border: 1px solid var(--line); color: var(--text); }
+.why-strip[hidden] { display: none; }
+.why-head { margin: -8px -10px 8px; padding: 0 150px 0 10px; min-height: 38px; line-height: 38px; font-size: 14px; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--line); }
+.why-text { margin: 0; min-height: 9.2em; font-size: 14px; line-height: 1.45; }
+.why-text small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.why-text small:empty { display: none; }
+.why-text strong { display: block; margin-bottom: 4px; color: var(--accent); }
+/* Tausch-Waage: zwei Zeilen mit Figuren und ihrem Wert */
+.why-text .scales { display: grid; gap: 1px; margin-top: 4px; }
+.why-text .scales[hidden] { display: none; }
+.why-text .scales > span { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 26px; white-space: nowrap; }
+.why-text .scales b { min-width: 86px; font-weight: 400; color: var(--muted); }
+.why-text .scales i { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-weight: 700; }
+.why-text .scales img { width: 20px; height: 24px; object-fit: contain; }
+.why-text .to-lesson { min-height: 0; padding: 0; border: 0; box-shadow: none; background: none; font: inherit; text-decoration: underline; color: var(--accent); cursor: pointer; }
+/* Marke in der Farbe des Pfeils, um den es im Schritt geht */
+.why-text strong:not([data-kind=""], :not([data-kind]))::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; border: 2px solid var(--hud-edge, #14161f); background: var(--kind); vertical-align: 1px; }
+.why-text strong { --kind: var(--threat); } .why-text strong[data-kind="mine"] { --kind: #94a3b8; } .why-text strong[data-kind="gift"] { --kind: #f59e0b; } .why-text strong[data-kind="rank1"] { --kind: var(--rank2); }
+.why-buttons { position: absolute; top: 5px; right: 7px; display: flex; align-items: center; gap: 3px; }
+.why-buttons button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 2px 7px; }
+.why-buttons button[hidden] { display: none; }
+.why-count { min-width: 2.6em; text-align: center; font-size: 12px; color: var(--muted); }
+#why [data-why="0"] { order: 1; }
+.why-buttons .short { display: none; }
+/* schmale Spalte: ✕ statt „Schliessen“, sonst verdeckt der Knopf den Titel */
+@container app (min-width: 900.02px) { .why-buttons .long { display: none; } .why-buttons .short { display: inline; } }
+.coach-strip [data-why="0"], .coach-strip.single :is([data-why="-1"], .why-count) { display: none; }
+.coach-strip.still .why-buttons { display: none; }
+/* Hauptknopf über die ganze Breite, die anderen darunter: in jedem Schritt an derselben Stelle */
+.coach-actions { display: grid; grid-template-columns: 1.35fr 1fr; gap: 6px; margin-top: 12px; }
 .coach-actions[hidden] { display: none; }
+.coach-actions button { min-height: 34px; padding: 4px 6px; font-size: 13px; }
+.coach-actions button:is(:first-child, :last-child:nth-child(2)) { grid-column: 1 / -1; }
+.coach-actions .short { display: none; }
+html[data-gfx="pixel"] .why-strip { border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); }
+html[data-gfx="pixel"] .why-head { margin: -6px -8px 8px; padding-left: 8px; min-height: 36px; line-height: 36px; border-bottom-color: var(--hud-edge); background: rgba(0, 0, 0, 0.18); }
+html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); }
+html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size: 13px; font-weight: 700; }
+/* beim Erscheinen zweimal kurz ein heller Rand, ohne Bewegung ein bleibender */
+.coach-strip { animation: slot-in 0.5s steps(2, end) 2; }
+@keyframes slot-in { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 1px; } }
+html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(--accent, #ffc53d); outline-offset: 1px; }
 /* man klickt aufs Brett, aber es braucht einen Knopf */
 .coach-actions.nudge button { animation: coach-nudge 0.45s ease-in-out 2; }
 @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; } } }
-.coach-actions button { min-height: 32px; padding: 4px 10px; }
-html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size: var(--fs-s); font-weight: 700; }
-.coach-strip.single :is([data-why="-1"], .why-count) { display: none; }
-.coach-strip.single .why-text strong { padding-right: 40px; }
-.coach-strip.still .why-buttons { display: none; }
+/* Urteil als Schild am Feld */
+.verdict-sign polygon { fill: #c62828; stroke: #14161f; stroke-width: 5; paint-order: stroke; }
+.verdict-sign text { font: 700 26px system-ui, sans-serif; fill: #fff; }
+.verdict-sign.mistake polygon { fill: #c2620a; } .verdict-sign.missed polygon { fill: #2f6fd6; } .verdict-sign.found polygon { fill: #1f8a4c; } .verdict-sign.best polygon { fill: #f2b632; }
+/* dieselben Schritte zum Nachlesen in der Tafel „Warum matt?“ */
+.why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.why-list strong { display: block; }
+
+/* neben dem Brett, oben in der Spalte */
+@container app (min-width: 900.02px) {
+  .explain-slot { grid-column: 2; }
+  .chess-layout.is-why { grid-template-rows: auto 1fr; row-gap: 10px; }
+  .chess-layout.is-why .board-column { grid-row: 1 / span 2; }
+}
+/* nur eine Spalte daneben: Einstellungen und Zugliste machen der Erklärung Platz, damit nichts zu rollen ist */
+@container app (min-width: 900.02px) and (max-width: 1239.98px) {
+  .chess-layout.is-why :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
+}
+@container app (min-width: 1240px) { @media not all and (min-aspect-ratio: 8/5) {
+  .chess-layout.is-why :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
+} }
+@container app (min-width: 1240px) { @media (min-aspect-ratio: 8/5) {
+  .explain-slot { grid-column: 3; grid-row: 1 / span 3; }
+  .chess-layout.is-why { grid-template-rows: auto auto 1fr; }
+  .chess-layout.is-why .board-column { grid-row: 1 / span 3; }
+} }
+/* Handy hoch: unter dem Brett statt Spielerzeile und Eingabe, alle Knöpfe in einer Zeile */
+@container app (max-width: 900px) { @media (orientation: portrait) {
+  .chess-layout.is-why { gap: 6px; }
+  .chess-layout.is-why .under-board { display: none !important; }
+  html[data-gfx="pixel"] .why-strip { padding: 6px 8px 8px; }
+  html[data-gfx="pixel"] .why-head { margin: -4px -6px 4px; }
+  .why-text { min-height: 6.2em; }
+  .why-buttons { top: 2px; } .why-buttons button { min-width: 38px; min-height: 36px; }
+  html[data-gfx="pixel"] .why-head { min-height: 40px; line-height: 40px; padding-right: 180px; }
+  .why-text .scales { display: flex; flex-wrap: wrap; gap: 0 14px; } .why-text .scales b { min-width: 0; }
+  html[data-gfx="pixel"] .why-text strong { font-size: 18px; margin-bottom: 2px; }
+  .coach-actions { display: flex; margin-top: 8px; }
+  .coach-actions button { flex: 1 1 auto; min-height: 44px; padding: 4px; }
+  @container app (max-width: 600px) { .coach-actions .long { display: none; } .coach-actions .short { display: inline; } }
+} }
+/* Handy quer: rechts neben dem Brett */
+@media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) { @container app (min-width: 480px) and (max-width: 980px) {
+  .explain-slot { grid-column: 2; grid-row: 1; }
+  html .chess-layout.is-why .side { grid-column: 2; grid-row: 2; }
+  .chess-layout.is-why .board-column { grid-row: 1 / span 2; }
+  .why-text { min-height: 7.6em; }
+  .why-text .scales { display: flex; flex-wrap: wrap; gap: 0 12px; } .why-text .scales > span { gap: 0 6px; } .why-text .scales b { min-width: 0; }
+  .coach-actions button { min-height: 40px; }
+  /* grosse Schrift: Knöpfe mit kurzen Wörtern in einer Zeile, sonst passt die Tafel nicht auf den Bildschirm */
+  @container app (max-width: 640px) {
+    .why-text { min-height: 0; }
+    .coach-actions { display: flex; margin-top: 6px; }
+    .coach-actions button { flex: 1 1 auto; min-height: 34px; }
+    .coach-actions .long { display: none; } .coach-actions .short { display: inline; }
+  }
+} }
 #explain .moments { margin-top: 4px; }
-.arrow.mine { fill: #475569; }
+.arrow.mine, .arrow.reply { fill: #475569; }
+/* Zugfolge: Nummer auf dem Pfeil; die Figur, die gerade unterwegs ist, bleibt blass stehen */
+.arrow-number rect { stroke: #14161f; stroke-width: 4; fill: #475569; } .arrow-number.threat rect { fill: #c62828; } .arrow-number.rank1 rect { fill: #1d63c4; }
+.arrow-number text { font: 700 27px system-ui, sans-serif; fill: #fff; text-anchor: middle; dominant-baseline: central; }
+.arrow-number.faded { opacity: 0.4; }
+.is-away { opacity: 0.2; }
 .arrow.gift { fill: #b45309; }

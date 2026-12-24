@@ -6,6 +6,7 @@
   --target: rgba(20, 60, 150, 0.5);
   --rank1: #1e40af; --rank2: #3b82f6; --rank3: #60a5fa; --threat: #dc2626;
   --side-w: 350px;   /* Breite der Tafeln neben dem Brett */
+  --wide: 0;         /* 1: Spielerzeilen, Balken und Eingabe stehen an der Seite (app.js arrange) */
   --beside: calc(var(--side-w) + 76px);   /* was neben dem Brett Platz braucht: Tafeln, Abstand, Ränder, Rollbalken */
 }
 html[data-theme="dark"] {
@@ -77,14 +78,17 @@ html[data-motion="off"] .arrow-glow { display: none; }
 .confetti.c0 { fill: #ffe27a; } .confetti.c1 { fill: #f5b82e; } .confetti.c2 { fill: #fff6c8; } .confetti.c3 { fill: #d98a1c; }
 .board .piece { transform-box: fill-box; }
 
-.eval-bar { position: relative; width: 24px; margin: var(--rim-thin) 0 var(--rim); border-radius: 5px; background: #33373f; overflow: hidden; border: 1px solid var(--field-line); }
-.eval-bar .eval-white { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #fafafa; transition: height 0.35s; }
-.eval-bar.flipped .eval-white { bottom: auto; top: 0; }
-.eval-bar span { position: absolute; left: 0; right: 0; bottom: 3px; text-align: center; font-size: 10px; font-weight: 700; color: #1f2933; }
-.eval-bar.black-ahead span { bottom: auto; top: 3px; color: #fff; }
-.eval-bar.flipped span { bottom: auto; top: 3px; } .eval-bar.flipped.black-ahead span { top: auto; bottom: 3px; }
-.eval-bar.covered .eval-white, .eval-bar.covered span { visibility: hidden; }
-.eval-bar.covered { background: var(--soft); }
+/* Wer steht besser? Liegender Balken zwischen den Spielerzeilen und der Eingabe, die eigene Farbe links. Gibt es nichts zu
+   zeigen, fehlt er; neben dem Brett nähme er ihm nur Breite */
+.eval-bar { position: relative; height: 14px; background: #33373f; overflow: hidden; border: 1px solid var(--field-line); }
+.eval-bar .eval-white { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: #fafafa; transition: width 0.35s; }
+.eval-bar.flipped .eval-white { left: auto; right: 0; }
+.eval-bar span { position: absolute; inset: 0 5px; text-align: left; font-size: 11px; line-height: 14px; font-weight: 700; color: #1f2933; }
+.eval-bar.black-ahead span { text-align: right; color: #fff; }
+.eval-bar.flipped span { text-align: right; } .eval-bar.flipped.black-ahead span { text-align: left; }
+.eval-bar.covered { display: none; }
+/* an der Seite behält er mit Hilfen seinen Platz, sonst rutschte alles darunter bei jedem Zug */
+.players .eval-bar.covered.kept { display: block; visibility: hidden; }
 /* Schalter „Bewegung: aus“ (app.js setMotion) */
 html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 
@@ -192,6 +196,30 @@ html[data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; 
 .move-list .mark { font-size: var(--fs-xs); font-weight: 700; margin-left: 4px; }
 .exchange summary { cursor: pointer; font-size: var(--fs-s); color: var(--muted); }
 .exchange textarea { width: 100%; margin-top: 8px; font: 12px ui-monospace, Consolas, monospace; color: inherit; background: var(--card); border: 1px solid var(--field-line); border-radius: var(--r-ctl); padding: 6px 8px; }
+/* am Handy steht © nur in der Fusszeile: eine eigene Zeile im Kopf (shared/app.css) schöbe das Brett nach unten */
+@container app (max-width: 640px) { .topbar .brand .credit { display: none; } }
+
+/* offenes „☰ Menü“: Die Kopfzeile liegt über dem Brett (floatMenu in app.js) */
+.topbar.floating { z-index: 30; }
+
+/* Eine Kopfzeile statt zwei: Ihre Höhe bekommt das Brett. Dafür fehlt der Untertitel, und die Knöpfe sind kurz beschriftet */
+@container app (min-width: 640.02px) and (max-width: 1180px) {
+  .topbar .actions .hdr-menu-button { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; order: 1; }
+  .topbar .actions:not(.hdr-menu-open) :is(.hdr-menu-item, .pref-group) { display: none; }
+  .topbar .actions.hdr-menu-open .hdr-menu-button { border-color: var(--accent); color: var(--accent); }
+  .topbar .actions.hdr-menu-open :is(.hdr-menu-item, .pref-group) { order: 2; }
+}
+@container app (min-width: 640.02px) and (max-width: 1500px) {
+  .topbar .theme-button { min-width: 0; }
+  .topbar { gap: 6px 12px; padding: 6px 14px; }
+  .topbar .brand { flex: 0 1 auto; }
+  .topbar .brand p > span:not(.home-wrap, .credit) { display: none; }
+  .topbar .brand .home-wrap { white-space: nowrap; }
+  .topbar .actions { flex: 1 1 auto; gap: 4px; }
+  .topbar .actions > button { padding-left: 8px; padding-right: 8px; }
+  .topbar .hdr-long, .topbar .theme-word { display: none; }
+  .topbar .hdr-short { display: inline; }
+}
 .chess-footer { text-align: center; color: var(--muted); font-size: var(--fs-s); padding: 8px 12px 20px; }
 
 /* Tablet hoch und Handy: Seitenleiste unter dem Brett */
@@ -199,7 +227,8 @@ html[data-theme="dark"] :is(.grade.inaccuracy, .grade.missed) { color: #facc15; 
   .chess-layout { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 12px; }
   .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); min-width: 0; margin: 0 auto; }
   .board-row { --rim: 14px; --rim-thin: 3px; --rim-font: 600 11px system-ui, sans-serif; }
-  .eval-bar { width: 14px; } .eval-bar span { display: none; }
+  .under-board { position: relative; }
+  .eval-bar { position: absolute; left: 0; right: 0; bottom: -8px; height: 6px; } .eval-bar span { display: none; }
   .player-line, .type-form { padding-left: 36px; }
   /* zuerst, was gerade hilft (letzter Zug, Tipp, Erklärung); Status und Einstellungen darunter */
   .side-now { order: -1; }
@@ -340,7 +369,7 @@ html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius
 /* ---- Brett: füllt seinen schmalen Metallrahmen ganz aus ---- */
 /* so gross, wie Fensterhöhe und Spalte erlauben: Fenster minus Kopfzeile (--topbar-h + --topbar-hide aus shared/header.js),
    Spielerzeilen, Rahmen und Abstände */
-html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 106px)); }
+html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 62px)); }
 /* Stahlleiste mit Nieten in den Ecken; Ziffern und Buchstaben wie eingeschlagen (heller Grund, dunkle Kante darunter).
    --rim-edge: dunkle Aussenkante, zählt zum Platz, den der Rahmen braucht */
 html[data-gfx="pixel"] .board-row { gap: 10px; --rim: 22px; --rim-thin: 8px; --rim-edge: 3px; --rim-font: 400 16px var(--px-font); }
@@ -422,12 +451,11 @@ html[data-motion="off"] #lessonNext.glow { animation: none; box-shadow: 0 0 0 3p
 html[data-motion="off"][data-gfx="pixel"] #lessonNext.glow { background: #e8a91f; box-shadow: inset 2px 2px 0 #fff3c4, inset -2px -2px 0 #a8700a, 0 0 0 3px #fff3c4, 0 0 0 6px rgba(255, 200, 60, 0.7), 0 0 18px 6px rgba(255, 190, 50, 0.7); }
 
 /* ---- Bewertung als Anzeige-Säule ---- */
-html[data-gfx="pixel"] .eval-bar { width: 26px; margin: var(--rim-thin) 0 calc(var(--rim) + 4px) 4px; border: 3px solid var(--hud-edge); border-radius: 0; background: #14161f; box-shadow: 0 0 0 2px #6d7a91, 0 0 0 4px var(--hud-edge); }
-html[data-gfx="pixel"] .eval-bar .eval-white { background: #f4eedd; box-shadow: inset 3px 0 0 #ffffff, inset -3px 0 0 #b9b1ac; transition: height 0.35s steps(7); }
-html[data-gfx="pixel"] .eval-bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(12.5% - 2px), rgba(90, 100, 125, 0.75) calc(12.5% - 2px), rgba(90, 100, 125, 0.75) 12.5%); pointer-events: none; }
-html[data-gfx="pixel"] .eval-bar span { font: 700 11px system-ui, sans-serif; z-index: 1; color: #14161f; }
+html[data-gfx="pixel"] .eval-bar { height: 16px; border: 2px solid var(--hud-edge); background: #14161f; box-shadow: 0 0 0 1px #6d7a91; }
+html[data-gfx="pixel"] .eval-bar .eval-white { background: #f4eedd; box-shadow: inset 0 2px 0 #ffffff, inset 0 -2px 0 #b9b1ac; transition: width 0.35s steps(7); }
+html[data-gfx="pixel"] .eval-bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to right, transparent 0, transparent calc(12.5% - 2px), rgba(90, 100, 125, 0.75) calc(12.5% - 2px), rgba(90, 100, 125, 0.75) 12.5%); pointer-events: none; }
+html[data-gfx="pixel"] .eval-bar span { z-index: 1; color: #14161f; line-height: 12px; }
 html[data-gfx="pixel"] .eval-bar.black-ahead span { color: #f4eedd; }
-html[data-gfx="pixel"] .eval-bar.covered { background: repeating-linear-gradient(135deg, #2a2f3f 0 6px, #1d212e 6px 12px); }
 html[data-gfx="pixel"][data-motion="off"] .eval-bar .eval-white { transition: none; }
 
 /* Züge behalten ihre Schreibweise: ein grosses D wäre die Dame */
@@ -440,7 +468,7 @@ html[data-gfx="pixel"] .player-line strong { font-family: var(--px-font); font-s
 html[data-gfx="pixel"] .player-line strong { display: flex; flex-wrap: wrap; column-gap: 0.5em; min-width: 0; height: 1.3em; line-height: 1.3; overflow: hidden; white-space: nowrap; }
 html[data-gfx="pixel"] .player-line .who { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* feste Höhe, immer eine Zeile: sonst rutscht das Brett, sobald die erste Figur geschlagen ist */
-html[data-gfx="pixel"] .player-line .captured { min-width: 0; }
+html[data-gfx="pixel"] .player-line .captured { flex: none; max-width: 80%; }
 html[data-gfx="pixel"] .player-line .pieces { min-width: 0; padding-left: 4px; overflow: clip; }
 html[data-gfx="pixel"] .player-line strong { white-space: nowrap; }
 /* wer am Zug ist, zeigt der Pfeil ▶ (und die Statuszeile); ohne den Zusatz bleiben die geschlagenen Figuren in einer Zeile */
@@ -473,13 +501,12 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
 @container app (max-width: 900px) {
   html[data-gfx="pixel"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); }
   html[data-gfx="pixel"] .chess-layout { padding: 8px 4px; }
-  html[data-gfx="pixel"] .eval-bar { width: 12px; margin: var(--rim-thin) 0 calc(var(--rim) + 4px) 2px; border-width: 2px; box-shadow: 0 0 0 1px #6d7a91, 0 0 0 2px var(--hud-edge); }
-  html[data-gfx="pixel"] .eval-bar span { display: none; }
+  html[data-gfx="pixel"] .eval-bar { height: 6px; border-width: 1px; box-shadow: none; }
   html[data-gfx="pixel"] .board-row { gap: 5px; --rim: 15px; --rim-thin: 4px; --rim-edge: 2px; --rim-font: 400 16px var(--px-font); }
   html[data-gfx="pixel"] .pixel-rim { box-shadow: inset 1px 1px 0 #7d8aa1, inset -1px -1px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge); background: #3a4359; }
-  html[data-gfx="pixel"] .player-line { margin: 2px 4px 2px 20px; padding: 4px 6px; gap: 2px; }
+  html[data-gfx="pixel"] .player-line { margin: 2px 2px 4px; padding: 4px 6px; gap: 2px; }
   html[data-gfx="pixel"] .player-line .captured img { width: 20px; height: 24px; }
-  html[data-gfx="pixel"] .under-board { margin: 2px 4px 0 20px; }
+  html[data-gfx="pixel"] .under-board { margin: 2px 2px 0; }
   html[data-gfx="pixel"] .side { padding: 0 4px; }
   html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons) button { min-width: 42px; }
   html[data-gfx="pixel"] .topbar .actions { gap: 4px; }
@@ -491,15 +518,18 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
    Tafeln neben dem Brett: schmal und flach, damit das Brett die Hauptsache bleibt. Am Handy und Tablet (Tafeln unter dem
    Brett) bleiben die grossen Tippflächen.
    ==================================================================================================================== */
-@container app (min-width: 901px) {
+@container app (min-width: 900.02px) and (max-width: 1239.98px) { .chess-layout { --side-w: 312px; --beside: 382px; } }
+@container app (min-width: 900.02px) {
   .side { --fs-l: 14.5px; --fs-m: 13px; --fs-s: 12px; --fs-xs: 11px; gap: 10px; }
+  .chess-layout { --wide: 1; padding-top: 8px; padding-bottom: 4px; }
+  .under-board { display: none !important; }
   .side .card { padding: 10px 12px; }
   .side :is(button, select) { padding: 4px 9px; min-height: 28px; font-size: var(--fs-s); }
   .side select { padding: 2px 4px; }
   .side .settings { gap: 6px 5px; }
   .side .settings select { padding: 2px 1px; font-size: 11.5px; }
   .side .best-moves button { grid-template-columns: 12px 54px 40px minmax(0, 1fr); gap: 6px; padding: 3px 8px; min-height: 28px; }
-  .side .move-list { grid-template-columns: 28px 1fr 1fr; }
+  .side .move-list { grid-template-columns: 28px 1fr 1fr; max-height: 130px; }
   .side .move-list button { padding: 1px 7px; min-height: 24px; }
   .side :is(#explain, #feedback) p { margin: 4px 0; line-height: 1.4; }
   .side .threat { margin-top: 6px; padding: 6px 9px; }
@@ -519,6 +549,23 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   html[data-gfx="pixel"] .type-form input { padding: 2px 7px; }
 }
 
+/* Tablet hoch: in den Lektionen bleibt unter dem Brett Platz für zwei bis drei Zeilen Text über den Knöpfen */
+@container app (min-width: 640.02px) and (max-width: 900px) { @media (orientation: portrait) {
+  html[data-gfx="pixel"][data-view="learn"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 324px)); margin-inline: auto; }
+} }
+
+/* Spielerzeilen, Balken und Eingabe in einer Tafel an der Seite: So bekommt das Brett ihre Höhe */
+.players[hidden] { display: none; }
+.side .players { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+html[data-gfx="pixel"] .side .players { padding: 6px; }
+html[data-gfx="pixel"] .players .player-line { margin: 0; padding-inline: 8px; gap: 4px; }
+/* alle fünf Arten samt Vorsprung passen auch in die schmale Spalte: Die Bilder haben links und rechts leeren Rand */
+html[data-gfx="pixel"] .players .captured img { width: 20px; height: 24px; margin-inline: -2px; }
+html[data-gfx="pixel"] .players .captured .group { margin-right: 2px; } html[data-gfx="pixel"] .players .captured .group i { margin-left: -1px; font-size: 14px; }
+html[data-gfx="pixel"] .players .captured b { margin-left: 2px; font-size: 14px; } html[data-gfx="pixel"] .players .pieces { padding-left: 2px; }
+html[data-gfx="pixel"] .players .eval-bar { margin: 1px; }
+html[data-gfx="pixel"] .players .type-form { margin: 0; padding: 0 2px; border: 0; box-shadow: none; background: none; }
+
 /* ====================================================================================================================
    Breites Fenster: Brett in der Mitte. Links Status und alles zum Nachschauen (Zugliste, Lektionen), rechts, was gerade
    hilft (Aufgabe, letzter Zug, beste Züge, Erklärung). Das Brett richtet sich nach der Fensterhöhe; darum zählt auch das
@@ -527,37 +574,49 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
 @container app (min-width: 1240px) {
   @media (min-aspect-ratio: 8/5) {
     .chess-layout {
-      --beside: 676px;
-      grid-template-columns: minmax(290px, var(--side-w)) auto minmax(290px, var(--side-w)); grid-template-rows: auto 1fr; row-gap: 10px;   /* auto: zuerst bekommt das Brett seinen Platz */
+      --beside: 640px;
+      grid-template-columns: minmax(272px, var(--side-w)) auto minmax(272px, var(--side-w)); grid-template-rows: auto auto 1fr; row-gap: 10px;   /* auto: zuerst bekommt das Brett seinen Platz */
     }
     .side { display: contents; }
-    .board-column { grid-column: 2; grid-row: 1 / span 2; }
-    #statusCard { grid-column: 1; grid-row: 1; container: status / inline-size; }
+    .board-column { grid-column: 2; grid-row: 1 / span 3; }
+    #playersCard { grid-column: 1; grid-row: 1; }
+    #statusCard { grid-column: 1; grid-row: 2; container: status / inline-size; }
     /* schmale Spalte: die vier Einstellungen zwei und zwei statt einer allein in der zweiten Zeile */
     @container status (max-width: 318px) {
       .side .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
       .side .settings select { width: 100%; }
+      .side .status-foot .note { flex-basis: 100%; }
     }
-    .side-rest { grid-column: 1; grid-row: 2; }
-    .side-now { grid-column: 3; grid-row: 1 / span 2; }
-    html[data-view="learn"] .side-rest { grid-row: 1 / span 2; }
+    .side-rest { grid-column: 1; grid-row: 3; }
+    .side-now { grid-column: 3; grid-row: 1 / span 3; }
+    html[data-view="learn"] .side-rest { grid-row: 2 / span 2; }
     /* links ist Platz bis zum Fensterrand */
-    .side .move-list { max-height: max(210px, calc(100vh / var(--ui-zoom, 1) - 330px)); }
-    html .side .lesson-list { max-height: max(174px, calc(100vh / var(--ui-zoom, 1) - 196px)); }
+    .side .move-list { max-height: max(var(--least, 74px), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 590px)); }
+    .chess-layout.is-why { --least: 54px; }
+    .chess-layout.is-why .exchange { display: none; }
+    html .side .lesson-list { max-height: max(174px, calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 294px)); }
   }
 }
 
-/* Handy quer: Brett links, so hoch wie der Bildschirm, daneben die Tafeln. Die Kopfzeile rollt weg, das Brett bleibt beim
-   Blättern stehen. --over: Spielerzeilen und Rahmen, die zur Breite des Bretts dazukommen (beim Lernen fehlt die obere
-   Zeile). Bei grosser Schrift ist die Spalte höher als der Bildschirm; dann bleibt ihr unterer Teil mit den eigenen
-   Figuren im Bild (top wird negativ) */
-@media (max-height: 500px) and (orientation: landscape) {
+/* Handy quer: Brett links, so hoch wie der Bildschirm, daneben die Tafeln, auch Spielerzeilen und Eingabe (--wide, app.js
+   arrange). Die Kopfzeile rollt weg, das Brett bleibt beim Blättern stehen. --over: Rahmen und Rand, die zur Breite dazukommen. Bei grosser Schrift ist die Spalte höher als der Bildschirm; dann bleibt ihr unterer Teil mit den eigenen
+   Figuren im Bild (top wird negativ). Dasselbe gilt am Rechner mit sehr grosser Schrift: Dort ist das Fenster in
+   Schriftgrössen gemessen so klein wie ein Handy. overflow-anchor: Wächst eine Tafel, soll die Seite nicht mitrollen */
+@media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) {
   @container app (min-width: 480px) and (max-width: 980px) {
-    html[data-gfx="pixel"] .chess-layout { --over: 76px; --high: calc(100vh / var(--ui-zoom, 1) - var(--over)); grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
-    html[data-gfx="pixel"][data-view="learn"] .chess-layout { --over: 40px; }
+    html { overflow-anchor: none; }
+    html[data-gfx="pixel"] .chess-layout { --wide: 1; --over: 10px; --high: calc(100vh / var(--ui-zoom, 1) - var(--over)); grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+    .under-board { display: none !important; }
     html[data-gfx="pixel"] .board-column { width: min(56cqw, max(220px, var(--high))); min-width: 0; margin: 0; position: sticky; top: min(0px, calc(var(--high) - 220px)); z-index: 3; }
     html[data-gfx="pixel"] .player-line { overflow: hidden; }
     html[data-gfx="pixel"] .player-line .captured img { width: 14px; height: 17px; }
+    /* flache Kopfzeile: Name und Knöpfe nebeneinander, damit man beim Öffnen mehr vom Brett sieht */
+    html[data-gfx="pixel"] .topbar { flex-wrap: nowrap; align-items: flex-start; gap: 8px; padding-top: 4px; padding-bottom: 4px; }
+    .topbar .brand { flex: none; }
+    .topbar .brand .home-wrap { font-size: 0; } .topbar .brand .home-link { font-size: 11px; }
+    .topbar .brand p > :not(.home-wrap) { display: none; }
+    html[data-gfx="pixel"] .topbar .actions { flex: 1 1 auto; justify-content: flex-end; gap: 4px; }
+    html[data-gfx="pixel"] .topbar .actions button { min-height: 36px; padding-top: 2px; padding-bottom: 2px; }
   }
   @container app (max-width: 479px) {
     html[data-gfx="pixel"] .board-column { width: min(100%, max(260px, calc(100vh / var(--ui-zoom, 1) - 76px))); }

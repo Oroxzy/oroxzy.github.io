@@ -82,7 +82,9 @@ export function whyOver(chess, { mode, color, rival = false }) {
     rest = rest.filter(({ guards }) => !guards.includes(guard));
   }
   const blocked = own.map(({ square }) => square);
-  const whose = blocked.length === 1 ? `steht ${chess.get(blocked[0]).type === 'q' ? 'die eigene Dame' : `der eigene ${PIECE[chess.get(blocked[0]).type].name}`}` : 'stehen eigene Figuren';
+  // wessen Figuren im Weg stehen, soll klar sein: die des Königs, der nicht weg kann
+  const whom = mode === 'play' && chess.turn() === color ? 'dein' : 'sein';
+  const whose = blocked.length === 1 ? `steht ${chess.get(blocked[0]).type === 'q' ? `${whom}e eigene Dame` : `${whom} eigener ${PIECE[chess.get(blocked[0]).type].name}`}` : `stehen ${whom}e eigenen Figuren`;
   groups.forEach(({ guard, squares }, i) => {
     const free = squares.filter((s) => !chess.get(s)), taken = squares.filter((s) => chess.get(s));
     const texts = [];

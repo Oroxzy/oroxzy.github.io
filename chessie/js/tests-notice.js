@@ -24,6 +24,6 @@ export function noticeTests(check) {
   check('Einblendung: gewöhnlicher Zug', event('4k3/8/8/8/8/8/8/R5K1 w - - 0 1', 'Ra7'), null);
   check('Einblendung: Matt hat ein eigenes Fenster', event('7k/8/6K1/8/8/8/8/R7 w - - 0 1', 'Ra8#'), null);
   const grades = { 0: { grade: 'best' }, 1: { grade: 'blunder' }, 2: { grade: 'mistake' }, 4: { grade: 'found' }, 6: { grade: 'inaccuracy' }, 8: { grade: 'missed' }, 10: { grade: 'good' } };
-  check('eigene Züge zählen: Ungenaues und verpasste Chancen sind keine Fehler', countGrades(grades, 11, (index) => index % 2 === 0), { moves: 6, good: 3, mistakes: 1, blunders: 0 });
-  check('eigene Züge als Schwarz', countGrades(grades, 5, (index) => index % 2 === 1), { moves: 2, good: 0, mistakes: 0, blunders: 1 });
+  check('eigene Züge zählen: Ungenaues und verpasste Chancen sind keine Fehler', countGrades(grades, 11, (index) => index % 2 === 0), { moves: 6, good: 3, loose: 2, mistakes: 1, blunders: 0 });
+  check('eigene Züge als Schwarz', countGrades(grades, 5, (index) => index % 2 === 1), { moves: 2, good: 0, loose: 0, mistakes: 0, blunders: 1 });
 }

@@ -1,10 +1,12 @@
-// „Fehler erklären“ und der Rückblick auf dem Brett (Inhalt: coach.js): dieselbe Leiste unter dem Brett wie bei „Warum
+// „Fehler erklären“ und der Rückblick auf dem Brett (Inhalt: coach.js): dieselbe Tafel neben dem Brett wie bei „Warum
 // matt?“, dazu Knöpfe, mit denen es weitergeht. Ein Pfeil zeigt den Zug, eine durchscheinende Figur macht ihn vor.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { WhyShow } from './why-show.js';
+import { el } from './board.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const WALK_MS = 620;
+const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Weiter', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Nächsten Zug zeigen': 'Zeigen', 'Lektion „Matt mit der Dame“': 'Lektion', 'Lektion „Matt mit dem Turm“': 'Lektion', 'Allein weiterspielen': 'Allein weiter' };
 
 export class CoachShow extends WhyShow {
   constructor(options) {
@@ -16,6 +18,9 @@ export class CoachShow extends WhyShow {
     this.strip.append(this.row);
     this.trying = false;                                    // zweiter Versuch: Die eigenen Figuren dürfen ziehen
     this.hint = '';                                         // Feld der Figur, um die es geht (Knopf „Hinweis“)
+    this.rolling = false;                                   // eine Zugfolge läuft: Auf dem Brett steht eine vorübergehende Stellung
+    // wer währenddessen selbst ziehen will, hat zuerst wieder die echte Stellung vor sich
+    if (typeof document !== 'undefined') for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, ({ target }) => { if (this.trying && (type === 'keydown' || target.closest?.('svg.board'))) this.settle(); }, true);
   }
 
   // zeigt sie ihre eigene Stellung? Dann lässt app.js das Brett in Ruhe
@@ -25,29 +30,42 @@ export class CoachShow extends WhyShow {
   // Pfeile zum Schritt, während das Brett frei ist (sonst zeichnet draw sie selbst)
   get arrows() { return (this.trying && this.why.steps[this.index].arrows) || []; }
 
+  // eine laufende Zugfolge abbrechen: echte Stellung, alle Pfeile
+  settle() { if (this.rolling) { this.run++; this.draw(Infinity); } }
+
   // actions: [{ label, run }] oder (Schritt) => Liste, der erste ist der Hauptknopf; onClose: Knopf „Schliessen“ (fehlt er,
-  // geht es nur mit den actions weiter); trying: Das Brett bleibt zum Ziehen frei
-  begin(steps, { actions = [], onClose = null, trying = false, hint = '' } = {}) {
+  // geht es nur mit den actions weiter); trying: Das Brett bleibt zum Ziehen frei;
+  // cancel: was Esc tut (sonst der letzte Knopf, ausser er ist firm); head(Schritt): Kopf der Tafel; also: Schritte, die ein Knopf danach zeigt (nur für die Höhe); keep: Höhe der vorigen Tafel behalten; again: gleich beim letzten Schritt, ohne Stimme (zurück aus einer Lektion); sign(Schritt): Schild am Feld { square, grade, mark } oder null
+  begin(steps, { actions = [], onClose = null, trying = false, hint = '', cancel = null, head = this.heading, sign = () => null, also = [], keep = false, again = false } = {}) {
     this.stop();
-    Object.assign(this, { actions, trying, hint, closing: onClose });
+    Object.assign(this, { actions, trying, hint, cancel, closing: onClose, heading: head, sign });
     this.why = { steps };
     this.strip.classList.toggle('single', steps.length < 2);
     this.strip.classList.toggle('trying', trying);
     this.strip.classList.toggle('still', steps.length < 2 && !steps[0].move);
     this.strip.hidden = false;
-    this.strip.parentElement.classList.add('is-why');
-    this.play(0, true);
+    this.layout.classList.add('is-why');
+    this.reserve([...steps, ...also], keep);
+    this.mute = again;
+    this.play(again ? steps.length - 1 : 0, !again);
+    this.focus('.coach-actions button');
   }
 
   play(index, auto) {
     const { steps } = this.why, actions = [...(typeof this.actions === 'function' ? this.actions(steps[index]) : this.actions), ...(this.closing ? [{ label: 'Schliessen', run: () => this.close() }] : [])];
+    const held = [...this.row.children].indexOf(document.activeElement);
+    this.firm = Boolean(actions.at(-1)?.firm);
     this.row.replaceChildren(...actions.map(({ label, run }, i) => {
-      const button = make('button', i ? '' : 'primary', label);
+      const button = make('button', i ? '' : 'primary');
+      // am Handy hoch stehen alle Knöpfe in einer Zeile, dort mit kurzen Wörtern (why.css)
+      button.append(make('span', 'long', label), make('span', 'short', SHORT[label] || label));
+      button.setAttribute('aria-label', label);
       button.type = 'button';
       button.onclick = run;
       return button;
     }));
     this.row.hidden = !actions.length;
+    if (held >= 0) (this.row.children[held] || this.row.firstElementChild)?.focus({ preventScroll: true });
     const run = super.play(index, auto);
     this.onStep();                                          // die Leiste ist je Schritt verschieden hoch
     return run;
@@ -59,48 +77,121 @@ export class CoachShow extends WhyShow {
     const { steps } = this.why, last = this.index === steps.length - 1;
     if (!last && !steps[this.index].wait) this.go(1);
     else if (last && this.closing) this.close();
-    else {
-      this.row.classList.remove('nudge');
-      void this.row.offsetWidth;                            // sonst beginnt die Bewegung nicht von vorn
-      this.row.classList.add('nudge');
-      this.onNudge();
-    }
+    else this.nudge();
+  }
+
+  nudge() {
+    this.row.classList.remove('nudge');
+    void this.row.offsetWidth;                              // sonst beginnt die Bewegung nicht von vorn
+    this.row.classList.add('nudge');
+    this.onNudge();
   }
 
   // Knopf „Besseren Zug zeigen“ im Rückblick: weiter, und danach läuft er von selbst
   next() { this.play(this.index + 1, true); }
+
+  // Esc: Schliessen, sonst der letzte Knopf („Nein, danke“). Spielt der den Zug endgültig (firm), entscheidet nur ein Druck darauf
+  escape() {
+    if (this.closing) this.close();
+    else if (this.cancel) this.cancel();
+    else if (this.firm) this.nudge();
+    else [...this.row.children].at(-1)?.click();
+  }
 
   close() { if (this.closing && this.stop()) this.closing(); }
 
   // man greift selbst zu einer Figur: Die durchscheinende stört dann nur
   rest() { if (this.trying) { this.run++; this.over?.replaceChildren(); } }
 
-  stop() { this.trying = false; this.hint = ''; return super.stop(); }
+  stop() { this.trying = this.rolling = false; this.hint = ''; return super.stop(); }
 
-  draw() {
-    this.open(this.board());
-    if (this.trying) return;
-    const board = this.board(), step = this.why.steps[this.index];
-    if (board.shownFen !== step.fen) {
-      const chess = new Chess(step.fen);
-      board.setPosition(chess.board(), { last: step.last, check: chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null });
-      board.shownFen = step.fen;
+  // done: Ist eine Figur gefangen, so viele ihrer Fluchtfelder sind schon durchgestrichen (Infinity: ohne Bewegung alle zugleich)
+  draw(done = 0) {
+    const board = this.board(), now = this.why.steps[this.index], rolled = this.rolling, arrows = now.line && !done ? [] : now.arrows;
+    this.rolling = false;
+    this.open(board);
+    // die Figur, die niemand deckt, im Rahmen; ist sie gedeckt, eine gestrichelte Linie von dem, der sie deckt
+    if (now.aim) this.fill(now.aim, 'why-from aim', 5);
+    if (now.line && done) this.cross(now.line.cross);
+    if (this.trying) {
+      if (rolled) this.place(now);
+      if (now.line && !board.selected) board.setArrows(arrows);
+      return;
     }
+    if (now.guard) this.beam(now.guard, now.move.to, 'guard');
+    const trap = done && now.trap, step = trap ? { fen: trap.fen, last: trap.last, arrows: [] } : { ...now, arrows };
+    this.place(step);
     board.setHint([]);
     board.setArrows(step.arrows);
+    if (trap) this.cage(trap, done);
+    const sign = !trap && this.sign(now);
+    if (sign) this.badge(sign);
+  }
+
+  place({ fen, last }) {
+    const board = this.board();
+    if (board.shownFen === fen) return;
+    const chess = new Chess(fen);
+    board.setPosition(chess.board(), { last, check: chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null });
+    board.shownFen = fen;
+  }
+
+  // Zugfolge vorspielen: Zug um Zug auf einer vorübergehenden Stellung, jeder hinterlässt seinen nummerierten Pfeil. Am Ende
+  // zerstiebt die Figur, um die es geht, und danach steht wieder die echte Stellung da
+  async roll({ fen, line, arrows }, alive) {
+    const board = this.board(), chess = new Chess(fen);
+    this.rolling = true;
+    this.over.replaceChildren();
+    for (const [i, uci] of line.moves.entries()) {
+      const from = uci.slice(0, 2), to = uci.slice(2, 4), last = i === line.moves.length - 1;
+      board.setArrows(arrows.slice(0, i + 1).map((arrow, k) => ({ ...arrow, faded: k < i - 2 })));
+      board.layers.pieces.querySelector(`[data-square="${from}"]`)?.classList.add('is-away');
+      const ghost = await this.glide({ from, to }, chess.get(from));
+      ghost.remove();
+      if (!alive()) return;
+      const move = chess.move({ from, to, promotion: uci[4] });
+      this.place({ fen: chess.fen(), last: [from, to] });
+      if (move.captured) board.burst(to);
+      if (last) this.cross(line.cross);
+      await sleep(last ? 1300 : 280);
+      if (!alive()) return;
+    }
+    this.draw(Infinity);
+  }
+
+  // Kein sicheres Feld mehr: die Figur im Rahmen, jedes Fluchtfeld mit Kreuz und dem Strahl dessen, der es bewacht
+  cage({ square, tries }, done) {
+    const tones = new Map([...new Set(tries.map(({ by }) => by))].map((by, i) => [by, `t${i % 4}`])), shut = tries.slice(0, done);
+    this.fill(square, 'why-from check', 4);
+    for (const { square: to, by } of shut) { this.fill(to, `why-shut ${tones.get(by)}`); this.beam(by, to, tones.get(by)); }
+    for (const { square: to } of shut) this.cross(to);
   }
 
   // die durchscheinende Figur macht den Zug zweimal vor; schlägt sie, stiebt es
-  async perform({ move, fen }, alive) {
-    if (!move) return;
-    const chess = new Chess(fen), board = this.board(), [x1, y1] = board.xy(move.from), [x2, y2] = board.xy(move.to), dx = x1 - x2, dy = y1 - y2;
-    for (let round = 0; round < 2; round++) {
-      const ghost = board.image(move.to, chess.get(move.from), null);
-      ghost.classList.add('why-ghost');
-      if (ghost.unit) ghost.unit.busy = true;
-      this.over.append(ghost);
-      ghost.animate?.([{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.25 }, { transform: `translate(${dx / 2}px, ${dy / 2 - 34}px)`, opacity: 0.9 }, { transform: 'translate(0px, 0px)', opacity: 0.9 }], { duration: WALK_MS, easing: 'ease-in-out' });
-      await sleep(WALK_MS);
+  async perform(step, alive) {
+    const { move, fen, trap } = step;
+    if (step.line) { await this.roll(step, alive); return; }
+    if (move) await this.walk(move, fen, trap && !this.trying ? 1 : 2, alive);
+    if (!trap || this.trying) return;
+    // die ersten sechs Felder einzeln, der Rest zusammen
+    for (let i = 0; i <= Math.min(6, trap.tries.length); i++) { if (!alive()) return; this.draw(i === 6 ? Infinity : i || 0.5); await sleep(i ? 400 : 700); }
+  }
+
+  // eine durchscheinende Figur geht von from nach to und bleibt dort stehen
+  async glide({ from, to }, piece) {
+    const board = this.board(), [x1, y1] = board.xy(from), [x2, y2] = board.xy(to), dx = x1 - x2, dy = y1 - y2, ghost = board.image(to, piece, null);
+    ghost.classList.add('why-ghost');
+    if (ghost.unit) ghost.unit.busy = true;
+    this.over.append(ghost);
+    ghost.animate?.([{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.25 }, { transform: `translate(${dx / 2}px, ${dy / 2 - 34}px)`, opacity: 0.9 }, { transform: 'translate(0px, 0px)', opacity: 0.9 }], { duration: WALK_MS, easing: 'ease-in-out' });
+    await sleep(WALK_MS);
+    return ghost;
+  }
+
+  async walk(move, fen, rounds, alive) {
+    const chess = new Chess(fen), board = this.board();
+    for (let round = 0; round < rounds; round++) {
+      const ghost = await this.glide(move, chess.get(move.from));
       if (!alive()) return;
       if (chess.get(move.to)) board.burst(move.to);
       await sleep(round ? 200 : 700);

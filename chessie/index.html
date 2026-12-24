@@ -49,7 +49,7 @@
     <img class="logo" src="favicon.svg" alt="" width="36" height="36">
     <div>
       <h1 translate="no">Ches<span>sie</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span><span>Schach lernen und spielen</span></p>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span><span>Schach lernen und spielen</span><span class="credit-sep"> · </span><span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
   <nav class="actions" aria-label="Partie und Ansicht">
@@ -75,18 +75,18 @@
   <section class="board-column" aria-label="Schachbrett">
     <div class="player-line" id="topPlayer"></div>
     <div class="board-row">
-      <div class="eval-bar" id="evalBar" role="img" aria-label="Bewertung"><div class="eval-white"></div><span></span></div>
       <div class="board-wrap">
-        <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch unter dem Brett eintippen."></svg>
+        <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch eintippen, im Feld „Zug eintippen“." aria-describedby="boardWords"></svg>
+        <p id="boardWords" class="visually-hidden"></p>
+        <p id="moveWords" class="visually-hidden" aria-live="polite"></p>
         <div id="promotion" class="promotion" role="dialog" aria-label="Umwandlung: Figur wählen" hidden></div>
         <div id="noticeEvent" class="notice-event" role="status" hidden></div>
         <div id="noticeResult" class="notice-result" hidden></div>
       </div>
     </div>
     <div class="under-board">
-    <div id="why" class="why-strip" role="group" aria-label="Auflösung" hidden></div>
-    <div id="coach" class="why-strip" role="group" aria-label="Erklärung zum Zug" hidden></div>
     <div class="player-line" id="bottomPlayer"></div>
+    <div class="eval-bar" id="evalBar" role="img" aria-label="Bewertung"><div class="eval-white"></div><span></span></div>
     <form id="typeForm" class="type-form">
       <label for="typeInput"><span class="only-game">Zug eintippen</span><span class="only-learn">Zug oder Feld</span></label>
       <input id="typeInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. e4 oder Sf3">
@@ -96,7 +96,15 @@
     </div>
   </section>
 
+  <!-- Erklärung: im breiten Fenster und am Handy quer neben dem Brett, am Handy hoch darunter (why.css) -->
+  <div class="explain-slot">
+    <div id="why" class="why-strip" role="region" aria-label="Auflösung" hidden></div>
+    <div id="coach" class="why-strip" role="region" aria-label="Erklärung zum Zug" hidden></div>
+  </div>
+
   <aside class="side">
+    <!-- im breiten Fenster ziehen Spielerzeilen, Balken und Eingabe hierher (app.js arrange) -->
+    <section class="card players" id="playersCard" aria-label="Spieler" hidden></section>
     <section class="card only-game" id="statusCard">
       <p id="status" class="status" role="status" aria-live="polite">Chessie macht sich bereit …</p>
       <button type="button" id="resumeButton" class="primary resume" hidden>Ab hier weiterspielen</button>
@@ -116,7 +124,7 @@
       <div class="status-foot">
         <p id="levelHint" class="note"></p>
         <select id="gameVoice" aria-label="Stimme" title="Wer spricht" hidden></select>
-        <button type="button" id="gameSay" title="Nochmals hören" aria-label="Nochmals hören" hidden disabled>↻</button>
+        <button type="button" id="gameSay" title="Nochmals hören" aria-label="Nochmals hören" hidden disabled><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7h3l4-4v14l-4-4H3z" fill="currentColor"/><path d="M13 7q2 3 0 6M15.5 4.5q4 5.5 0 11" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
       </div>
     </section>
 
@@ -125,6 +133,7 @@
       <section class="card only-learn lesson-card" id="lessonCard" tabindex="-1" aria-labelledby="lessonTitle">
         <div class="card-head"><h2 id="lessonTitle"></h2><span id="lessonStep" class="note"></span></div>
         <div class="lesson-body">
+          <button type="button" id="lessonReturn" class="lesson-return" hidden>← Zurück zur Partie</button>
           <p id="lessonKind" class="lesson-kind" hidden>Aufgabe</p>
           <p id="lessonText" class="lesson-text" aria-live="polite"></p>
           <p id="lessonNotation" class="lesson-notation" hidden></p>
@@ -192,7 +201,7 @@
     </div>
   </aside>
 </main>
-<footer class="chess-footer"><a href="lizenzen.html">Lizenzen und Quellcode</a> (Stockfish, chess.js, Figuren)</footer>
+<footer class="chess-footer"><span translate="no">© 2026 Jeremy Meile · Chessie</span> · <a href="lizenzen.html">Lizenzen und Quellcode</a> (Stockfish, chess.js, Figuren)</footer>
 <!-- erster Besuch: kurz begrüssen und fragen, ob man die Regeln schon kennt (app.js welcome) -->
 <dialog id="welcome" class="card welcome" aria-labelledby="welcomeTitle">
   <div class="card-head"><h2 id="welcomeTitle">Willkommen bei Chessie</h2></div>

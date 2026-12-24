@@ -11,6 +11,7 @@ import { encodeGame, decodeGame, readPosition, cleanStart, START_FEN } from './g
 import { planMotion, motionTiming } from './board.js';
 import { noticeTests } from './tests-notice.js';
 import { whyTests } from './tests-why.js';
+import { endgameTests } from './tests-endgame.js';
 import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { levels } from './voice.js';
@@ -106,7 +107,8 @@ export async function runTests() {
   check('g6 verhindert das Matt', stopsMate(nullMoveFen(scholar), 'g7g6', 'h5f7'), true);
   check('Sf6 verhindert es nicht', stopsMate(nullMoveFen(scholar), 'g8f6', 'h5f7'), false);
   check('keine Drohung ohne Unterschied', explainThreat(nullMoveFen(START), { cp: 30 }, { cp: 30, pv: ['e7e5'] }), null);
-  check('Fehler erklärt', explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] }).text, 'Der gegnerische Turm schlägt deinen Turm. Das kann dich einen Turm kosten.');
+  check('Gesprochen folgt auf „eine Figur“: „Niemand deckt sie.“, geschrieben steht der Springer da', (({ text, say }) => [text, say])(explainMistake('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 20', { cp: 300, pv: ['d1d5', 'e8e7'] })), ['Der gegnerische Turm schlägt deinen Springer. Niemand deckt ihn.', ['Das kann dich eine Figur kosten.', 'Niemand deckt sie.']]);
+  check('Fehler erklärt', explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] }).text, 'Der gegnerische Turm schlägt deinen Turm. Niemand deckt ihn.');
 
   check('Fehler erklärt: Angriff auf die Dame', explainMistake('rnbqkbnr/ppp1pppp/8/3p3Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2', { cp: 120, pv: ['g8f6', 'h5e5'] }).text, 'Der gegnerische Springer greift deine Dame auf h5 an.');
 
@@ -129,7 +131,7 @@ export async function runTests() {
   check('Spiess nur, wenn die hintere Figur zu haben ist', reasons('2k2r2/4q3/8/2bp2pp/QpP5/7P/P2p2P1/2B4K w - - 0 35', 'a4a8').some((r) => r.kind === 'skewer'), false);
   check('Schlagfolge: zwei Angreifer gegen einen Verteidiger', [captureGain(new Chess('4k3/8/8/3p4/4n3/8/4R3/4RK2 w - - 0 1'), 'e4', 'w'), captureGain(new Chess('4k3/8/5n2/3n4/8/2N5/8/3RK3 w - - 0 1'), 'd5', 'w'), isHanging(new Chess('4k3/8/8/3p4/4n3/8/4R3/4RK2 w - - 0 1'), 'e4'), isHanging(new Chess('4k3/8/5n2/3n4/8/2N5/8/3RK3 w - - 0 1'), 'd5')], [0, 3, false, true]);
   check('Schlagfolge: der König schlägt nichts Gedecktes', [captureGain(new Chess('4k3/8/8/8/8/2p5/3n4/3K4 w - - 0 1'), 'd2', 'w'), captureGain(new Chess('4k3/8/8/8/8/8/3n4/3K4 w - - 0 1'), 'd2', 'w')], [0, 3]);
-  check('Gewinn: genannt wird nur, was wirklich fällt', reasons('3qk3/8/8/8/8/8/8/3RK3 w - - 0 20', 'd1d8', { pv: ['d1d8', 'e8d8', 'e1e2', 'd8d7'] }).find((r) => r.kind === 'wins').text, 'Dein Turm schlägt die gegnerische Dame. Damit gewinnst du eine Dame. Der Gegner bekommt dafür nur deinen Turm.');
+  check('Gewinn: genannt wird nur, was wirklich fällt', reasons('3qk3/8/8/8/8/8/8/3RK3 w - - 0 20', 'd1d8', { pv: ['d1d8', 'e8d8', 'e1e2', 'd8d7'] }).find((r) => r.kind === 'wins').text, 'Dein Turm schlägt die gegnerische Dame. Der Gegner bekommt dafür nur deinen Turm.');
   check('Umwandlung mit Schach: die Dame gibt Schach', reasons('6k1/3P4/8/8/8/8/8/6K1 w - - 0 50', 'd7d8q').find((r) => r.kind === 'check').text, 'Deine Dame gibt Schach, darum muss der Gegner sofort reagieren.');
   check('„Danach wird getauscht“ nur bei einem Rückschlag', [why('rnq1kbnr/1p3ppp/p3p3/3p1b2/3P1BP1/PQN5/1P2PP1P/R3KBNR b KQkq - 0 8', { cp: 0, pv: ['f5g4', 'c3a4', 'b8c6'] }).includes('trade'), why('3rk3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 0, pv: ['d1d5', 'd8d5'] }).includes('trade')], [false, true]);
 
@@ -322,6 +324,7 @@ export async function runTests() {
   // Bausteine der Stimme: Züge, Einstufung, und zu allem, was gesagt wird, gibt es eine Aufnahme
   const voiced = new Set(allPhrases().map(({ text }) => text));
   whyTests(check, voiced);
+  endgameTests(check);
   coachTests(check, voiced);
   const phrase = (fen, san) => movePhrase(new Chess(fen).move(san)).join(' ');
   check('Stimme: Zug und Schlagen', [phrase(START, 'Nf3'), phrase('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5')], ['Springer f3.', 'Bauer schlägt d5.']);
@@ -330,7 +333,7 @@ export async function runTests() {
   check('Stimme: zwei Bauern können schlagen', phrase('4k3/8/8/3p4/2P1P3/8/8/4K3 w - - 0 1', 'cxd5'), 'Bauer schlägt d5. Von der c-Linie aus.');
   check('Stimme: Rochade, en passant, Umwandlung', [phrase('4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1', 'O-O-O'), phrase('4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', 'exd6'), phrase('1r6/P6k/8/8/8/8/8/K7 w - - 0 1', 'axb8=N')], ['Lange Rochade.', 'Bauer schlägt d6. En passant.', 'Bauer schlägt b8. Umwandlung zum Springer.']);
   const reply = explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] });
-  check('Stimme: Patzer mit Grund und besserem Zug', gradePhrases({ grade: 'blunder', better: ['Dame d2.'], reason: reply }), ['Das war ein Patzer.', 'Denn der Gegner kann darauf spielen:', 'Turm schlägt d5.', 'Das kann dich einen Turm kosten.', 'Darum wäre besser gewesen:', 'Dame d2.']);
+  check('Stimme: Patzer mit Grund und besserem Zug', gradePhrases({ grade: 'blunder', better: ['Dame d2.'], reason: reply }), ['Das war ein Patzer.', 'Denn der Gegner kann darauf spielen:', 'Turm schlägt d5.', 'Das kann dich einen Turm kosten.', 'Niemand deckt ihn.', 'Darum wäre besser gewesen:', 'Dame d2.']);
   check('Stimme: guter Zug bleibt unkommentiert', gradePhrases({ grade: 'good' }), []);
   // Abwechslung: gleichwertige Sätze wechseln sich ab, Lehrsätze kommen von selbst in jeder Fassung höchstens einmal
   const variety = new Variety(() => 0);   // Zufall fest: bei Gleichstand der vordere

@@ -1,5 +1,7 @@
 // Warum geht dieser Zug nicht? Wer die Regeln erst lernt, soll nicht raten müssen, wenn eine Figur stehen bleibt. Rein, ohne
 // DOM; geprüft in tests-core.js, die Sätze stehen in phrases.js (REFUSE, HOW_IT_MOVES).
+import { Chess } from '../vendor/chess.js/chess.js';
+
 const FILES = 'abcdefgh';
 const at = (square) => [FILES.indexOf(square[0]), Number(square[1])];
 
@@ -17,7 +19,8 @@ function reach(chess, from, to) {
   }
   if (type === 'p') {
     const step = color === 'w' ? 1 : -1;
-    if (ax === 1 && dy === step) return goal ? mine : 'shape';
+    // (en passant: Das Feld ist leer, der Bauer daneben fällt)
+    if (ax === 1 && dy === step) return goal ? mine : to === chess.fen({ forceEnpassantSquare: true }).split(' ')[3] ? 'ok' : 'shape';
     if (dx || !(dy === step || (dy === 2 * step && y1 === (color === 'w' ? 2 : 7)))) return 'shape';
     return goal || !free() ? 'blocked' : 'ok';
   }
@@ -26,14 +29,41 @@ function reach(chess, from, to) {
   return free() ? mine : 'blocked';
 }
 
-// 'check' | 'exposed' | 'blocked' | 'castle' | 'shape', oder null, wenn der Zug geht oder die Figur nicht am Zug ist
+// Warum geht diese Rochade nicht? Genannt wird die Bedingung, die hier fehlt, nicht alle zusammen
+function castling(chess, from, to) {
+  const color = chess.turn(), row = from[1], short = to[0] === 'g', corner = chess.get((short ? 'h' : 'a') + row);
+  if (corner?.type !== 'r' || corner.color !== color) return 'shape';
+  if (!chess.getCastlingRights(color)[short ? 'k' : 'q']) return 'castleMoved';
+  if (chess.inCheck()) return 'castleCheck';
+  if (reach(chess, from, to) === 'blocked') return 'castleBlocked';
+  return chess.isAttacked((short ? 'f' : 'd') + row, color === 'w' ? 'b' : 'w') ? 'castlePath' : 'exposed';
+}
+
+// 'check' | 'exposed' | 'blocked' | 'castle…' | 'shape', oder null, wenn der Zug geht oder die Figur nicht am Zug ist
 export function whyNot(chess, from, to) {
   const piece = chess.get(from);
   if (!piece || piece.color !== chess.turn() || from === to || chess.moves({ square: from, verbose: true }).some((move) => move.to === to)) return null;
-  const how = reach(chess, from, to);
-  if (chess.inCheck()) return piece.type === 'k' && how === 'ok' ? 'exposed' : 'check';
+  const how = reach(chess, from, to), castle = piece.type === 'k' && Math.abs(at(to)[0] - at(from)[0]) === 2 && how !== 'shape' ? castling(chess, from, to) : null;
+  if (chess.inCheck()) return castle === 'castleCheck' ? castle : piece.type === 'k' && how === 'ok' ? 'exposed' : 'check';
+  if (castle) return castle;
   // darf die Figur gar nirgends hin, weil sie den König schützt, dann ist das der Grund und nicht ihre Gangart
   return how === 'ok' || whyIdle(chess, from) === 'exposed' ? 'exposed' : how;
+}
+
+// Was das Brett dazu zeigt: Von by geht ein Strahl zu square. shut: Dorthin (oder darüber) dürfte der König nicht, das Feld
+// bekommt ein Kreuz; sonst steht dort der eigene König. null: Dazu gibt es nichts zu zeigen. Ohne to: Die Figur hat gar keinen Zug
+export function guardOf(chess, from, to, why) {
+  const us = chess.turn(), them = us === 'w' ? 'b' : 'w', king = chess.findPiece({ type: 'k', color: us })[0];
+  const hit = (board, square, shut) => { const by = board.attackers(square, them)[0]; return by ? { square, by, shut } : null; };
+  if (['check', 'helpless', 'castleCheck'].includes(why)) return hit(chess, king, false);
+  if (why === 'castlePath') return hit(chess, (to[0] === 'g' ? 'f' : 'd') + from[1], true);
+  if (why !== 'exposed') return null;
+  const board = new Chess(chess.fen(), { skipValidation: true }), piece = board.remove(from);
+  if (piece.type !== 'k') return hit(board, king, false);
+  if (!to) return null;
+  board.remove(to);
+  board.put(piece, to);
+  return hit(board, to, true);
 }
 
 // Eine Figur ohne erlaubten Zug: 'check' (im Schach hilft sie nicht), 'helpless' (der König selbst kann nicht ausweichen)

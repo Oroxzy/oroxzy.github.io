@@ -23,6 +23,8 @@ export const LEADS = {
   threat: ['Achtung, der Gegner droht:', 'Vorsicht, der Gegner könnte spielen:', 'Pass auf, der Gegner plant:', 'Gib acht, der Gegner kann spielen:', 'Aufgepasst, als Nächstes kann der Gegner spielen:'],
   answer: ['Denn der Gegner kann darauf spielen:', 'Denn darauf hat der Gegner eine starke Antwort:', 'Das kann der Gegner ausnutzen:', 'Denn dann kann der Gegner spielen:'],
   better: ['Besser wäre gewesen:', 'Stärker gewesen wäre:', 'Da gab es etwas Besseres:', 'Richtig wäre gewesen:', 'Stärker war hier:'],
+  // mehrere Züge sind gleich gut: Dann war nicht genau dieser gesucht
+  many: ['Besser wäre zum Beispiel:'],
   // nachdem gesagt ist, warum der Zug schlecht war
   instead: ['Darum wäre besser gewesen:', 'Besser wäre also gewesen:', 'Klüger wäre also gewesen:'],
 };
@@ -87,6 +89,11 @@ const tipOther = (type) => `Für ${pieceOf(type, 'dein', true)} dort gibt es ein
 // eine bedrohte eigene Figur schützen (Grund „defend“); einen Bauern deckt man. Das Feld zeigt der Pfeil auf dem Brett
 export const protectPhrase = (type) => (type === 'p' ? 'Damit deckst du deinen Bauern.' : `Damit schützt du ${pieceOf(type, 'dein', true)}.`);
 const protectOther = (type) => (type === 'p' ? 'So schützt du deinen Bauern.' : `So rettest du ${pieceOf(type, 'dein', true)}.`);
+// nach einem Fehler, warum der andere Zug besser war: Die Figur, die jetzt fällt, bliebe stehen; oder sie würde nur gegen
+// eine gleichwertige getauscht, statt verschenkt
+export const keepPhrase = (type) => `Dann behältst du ${pieceOf(type, 'dein', true)}.`;
+export const trapPhrase = (type, mine) => `D${pieceOf(type, mine ? 'dein' : 'gegner').slice(1)} hat kein sicheres Feld mehr.`;
+export const giftPhrase = (type) => `Dann schenkst du ${pieceOf(type, 'dein', true)} nicht her.`;
 export const WHY = {
   mate: 'Damit setzt du matt und gewinnst die Partie.',
   sure: 'Damit ist der Sieg sicher.',
@@ -110,9 +117,46 @@ export const WHY = {
   weaker: 'Dieser Zug ist klar schwächer als der beste.',
   threatMate: 'Das wäre matt!',
   stopsMate: 'Damit verhinderst du das Matt.',
+  delays: 'Damit hältst du länger durch.',
+  stopsQueen: 'Damit wird der gegnerische Bauer nicht zur Dame.',
+  nothingLost: 'Dann gibst du nichts her.',
+  lessLost: 'Dann verlierst du weniger.',
   mateStays: 'Vorsicht, das Matt droht trotzdem weiter.',
   threatStays: 'Die Drohung bleibt aber bestehen. Kümmere dich im nächsten Zug darum.',
 };
+// Das Endspiel ist gekippt: vorher und nachher, woran man es sieht, und was der bessere Zug gebracht hätte
+export const TURN = {
+  wonDraw: 'Vorher konntest du gewinnen, jetzt reicht es nur noch zum Remis.',
+  wonLost: 'Vorher konntest du gewinnen, jetzt gewinnt der Gegner.',
+  drawLost: 'Vorher war es ausgeglichen, jetzt gewinnt der Gegner.',
+  queen: 'Sein Bauer wird zur Dame, und du holst ihn nicht mehr ein.',
+  lastPawn: 'Du verlierst deinen letzten Bauern.',
+  blocked: 'Sein König stellt sich deinem Bauern in den Weg.',
+  lead: 'Dein König geht voraus und macht dem Bauern den Weg frei.',
+  won: 'Damit hättest du gewonnen.',
+  draw: 'Damit wäre es beim Remis geblieben.',
+};
+// Gewonnenes Endspiel (endgame.js): Rückfrage vor einem Zug, der die Partie remis macht; Hinweis, dass ein Remis näher kommt;
+// Hilfe beim Mattsetzen
+export const DRAWN = {
+  stalemate: 'Achtung, patt! Der Gegner hätte keinen Zug mehr, und es wäre remis. Trotzdem ziehen?',
+  repetition: 'Achtung, remis! Dieselbe Stellung stünde zum dritten Mal da. Trotzdem ziehen?',
+};
+export const NEAR_DRAW = {
+  twice: 'Diese Stellung steht zum zweiten Mal da. Beim dritten Mal ist es remis.',
+  fifty: 'Seit 40 Zügen wurde nichts geschlagen, und kein Bauer hat gezogen. Nach 50 ist es remis.',
+};
+export const MATING = {
+  offer: 'Soll ich dir zeigen, wie du hier mattsetzt?',
+  edge: 'Damit sperrst du den gegnerischen König am Rand ein.',
+  king: 'Dein König kommt näher und hilft beim Mattsetzen.',
+  room: 'Damit hat der gegnerische König weniger Platz.',
+  drive: 'Schach! Der gegnerische König muss näher an den Rand.',
+  wait: 'Das ist ein Wartezug. Jetzt muss der gegnerische König ziehen.',
+};
+// der Gegner hat eben etwas geschlagen, und man hat nicht zurückgeschlagen
+const TAKEN = { q: 'deine Dame', r: 'deinen Turm', b: 'eine Figur', n: 'eine Figur' };
+export const unansweredPhrase = (type) => `Der Gegner hat eben ${TAKEN[type]} geschlagen. Du hättest zurückschlagen sollen.`;
 // dieselben Gründe, wenn der Gegner zieht; nur was bei Drohungen und starken Antworten vorkommt
 export const THEIRS = {
   mate: WHY.threatMate,
@@ -138,6 +182,19 @@ export const OTHERS = {
   ...Object.fromEntries([...'kqrbnp'].map((type) => [tipPhrase(type), [tipOther(type)]])),
 };
 
+// derselbe Zug für eine Überschrift: „Springer schlägt h5“, „Bauer e8, Umwandlung zur Dame“
+export const moveWords = (phrase) => phrase.map((part, i) => { const text = part.replace(/\.$/, ''); return i ? text.replace(/^(Von|En) /, (word) => word.toLowerCase()) : text; }).join(', ');
+
+export const TYPE_HELP = 'Das verstehe ich nicht. Schreib zum Beispiel e4 oder Springer f3.';
+export const CHOOSE_FIRST = 'Wähle zuerst, wie es weitergeht.';
+
+// Eingabe in denselben Worten wie die Überschriften: „Bauer schlägt e4“, „Springer d2, von der b-Linie aus“. moves: chess.js, verbose
+export function findSaidMove(text, moves) {
+  const plain = (words) => words.toLowerCase().replace(/[^a-zäöü0-9]/g, ''), typed = plain(text);
+  const same = typed ? moves.filter((move) => plain(moveWords(movePhrase(move))) === typed) : [];
+  return same.length === 1 ? same[0] : null;
+}
+
 // ---------- Einstufung des eigenen Zugs ----------
 // guter und ungenauer Zug: Schweigen. Welcher Satz drankommt, entscheidet pick (variety.js)
 const GRADE = {
@@ -158,6 +215,8 @@ export const MISSED_PIECE = 'Du hättest eine Figur gewinnen können.';
 export const STILL = 'Du stehst aber immer noch gut.';
 export const RETRY = ['Versuch es nochmals. Findest du einen besseren Zug?', 'Schau nochmals genau hin. Was könntest du besser machen?'];
 export const IMPROVED = ['Ja, das ist besser!', 'Genau, jetzt passt es.', 'Siehst du, es geht doch!'];
+// „Genau“ nicht zu einem Zug, bei dem auf der Tafel „Ungenau“ steht
+export const improvedWords = (grade) => IMPROVED.filter((words) => grade !== 'inaccuracy' || !words.startsWith('Genau'));
 export const MOMENTS = 'Schauen wir uns deine wichtigsten Züge nochmals an.';
 // better: Bausteine des besseren Zugs; reason: { phrase, say } der besten Antwort des Gegners; why: Gründe für den besseren Zug
 // (verpasste Chance: Da hat der eigene Zug nichts verdorben, zu erklären ist das Geschenk); mate: ausgelassenes Matt
@@ -170,6 +229,7 @@ export function gradePhrases({ grade, better = [], reason = null, why = [], mate
   else if (free) out.push(MISSED_PIECE);
   const answer = grade !== 'missed' && reason?.phrase?.length && reason.say?.length;
   if (answer) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
+  else if (grade !== 'missed' && reason?.note) out.push(...reason.note.say);
   if (better?.length) out.push(pick(answer ? LEADS.instead : LEADS.better), ...better, ...(grade === 'missed' ? why : []));
   return out;
 }
@@ -189,6 +249,17 @@ export const eventWords = {
   ownKing: 'Dein König wird angegriffen, darum musst du ihn jetzt retten. Zieh ihn weg, stell etwas dazwischen, oder schlag den Angreifer.',
   theirKing: 'Du greifst den gegnerischen König an, darum muss der Gegner ihn jetzt retten.',
 };
+// Was ein Zug des Gegners getan hat, nur zum Lesen (Tafel bei „Hilfen aus“): Tatsachen, kein Tipp, keine Drohung, keine Wertung.
+// move: chess.js, verbose; now: Die Stellung danach steht noch da
+export function deedTexts(move, who = 'Chessie', now = true) {
+  const { piece, captured, from, to, promotion, flags } = move, texts = [];
+  if (/[kq]/.test(flags)) texts.push(`${who} hat rochiert.`, `Der König steht jetzt auf ${to}, der Turm auf ${(flags.includes('k') ? 'f' : 'd') + to[1]}.`);
+  else if (captured) texts.push(`${who} hat mit de${piece === 'q' ? 'r Dame' : `m ${PIECE[piece].den.slice(4)}`} ${pieceOf(captured, 'dein', true)} auf ${flags.includes('e') ? to[0] + from[1] : to} ${flags.includes('e') ? 'im Vorbeigehen ' : ''}geschlagen.`);
+  else texts.push(`${who} hat ${PIECE[piece].den} von ${from} nach ${to} gezogen.`);
+  if (promotion) texts.push(`Der Bauer ist jetzt ${NOW[promotion]}.`);
+  if (now && /[+#]/.test(move.san)) texts.push('Dein König steht im Schach.');
+  return texts;
+}
 export const eventNames = { k: castle.k, q: castle.q, e: PASSING, promotion: becomes };
 const TRAPPED = 'angegriffen und hat keinen Ausweg mehr';
 export const resultWords = {
@@ -249,13 +320,22 @@ export const HOW_IT_MOVES = {
 };
 
 // Warum geht ein Zug nicht? (refuse.js) Bewegt sich die Figur gar nicht so, steht hier HOW_IT_MOVES
+// steht nach dem Schlagen einer Figur dabei: „Der Läufer schlägt deine Dame. Niemand deckt sie.“
+export const UNGUARDED = { q: 'Niemand deckt sie.', r: 'Niemand deckt ihn.' };
+
 export const REFUSE = {
   check: 'Dein König steht im Schach. Den musst du zuerst retten.',
   helpless: 'Dein König kann nicht ausweichen. Eine andere Figur muss ihm helfen.',
   exposed: 'Das geht nicht, sonst steht dein König im Schach.',
   blocked: 'Da steht eine Figur im Weg.',
-  castle: 'Rochieren geht nur, wenn König und Turm noch nie gezogen haben und der König über kein angegriffenes Feld muss.',
+  castleMoved: 'Für die Rochade dürfen König und Turm noch nie gezogen haben.',
+  castleCheck: 'Im Schach darfst du nicht rochieren. Rette zuerst deinen König.',
+  castleBlocked: 'Für die Rochade muss zwischen König und Turm alles frei sein.',
+  castlePath: 'Dein König käme über ein angegriffenes Feld. Darum geht die Rochade gerade nicht.',
 };
+// genauer als der gesprochene Satz, nur zum Lesen; moved: 'king' | 'rook' | ''
+export const refuseText = (why, square, moved = '') => (why === 'castlePath' && square ? `Dein König müsste über ${square} ziehen, und ${square} ist angegriffen.`
+  : why === 'castleMoved' && moved ? `${moved === 'king' ? 'Dein König' : 'Dieser Turm'} hat schon gezogen. Darum geht die Rochade nicht mehr.` : REFUSE[why]);
 
 // ---------- alle Bausteine ----------
 // [{ text, where, after }]; after: Satzanfang, auf den der Baustein folgt (Betonung, als Vortext an ElevenLabs)
@@ -265,8 +345,11 @@ export function allPhrases() {
   const both = (list, phrase) => list.flatMap((item) => ['du', 'er'].map((who) => phrase(item, who)));
   add('Anfang', Object.values(LEADS).flat());
   add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), gainPhrase(MORE), [...GAINS, MORE].map(inTheEnd), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
+  add('Endspiel', Object.values(DRAWN), Object.values(NEAR_DRAW), Object.values(MATING));
+  add('Grund', Object.values(UNGUARDED));
+  add('Grund', Object.values(TURN), ['q', 'r', 'n'].map(unansweredPhrase));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
-  add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
+  add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'qrbnp'].map(keepPhrase), [...'qrbn'].map(giftPhrase), [...'qrbn'].flatMap((type) => [trapPhrase(type, true), trapPhrase(type, false)]), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
   add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, RETRY, IMPROVED, MOMENTS);
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));

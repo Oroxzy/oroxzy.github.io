@@ -2,20 +2,75 @@
 // zeigt, welche Figur das Feld bewacht, und es bekommt ein Kreuz. Unter dem Brett steht der Satz dazu, mit Knöpfen zum
 // Blättern. Läuft von selbst, bis jemand blättert oder aufs Brett klickt. Ohne Bewegung (calm) erscheint alles sofort.
 import { el, calm } from './board.js';
+import { PIECE, VALUE } from './judge.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TONES = 4;                                            // so viele Farben für Wächter (why.css .t0 … .t3)
 
-export class WhyShow {
-  // strip: leeres Element unter dem Brett; board(): das sichtbare Brett; speak(texte), speaking(): Stimme;
+const MANY = { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern' };
+
+// kam die letzte Eingabe von der Tastatur?
+let keyed = false;
+if (typeof document !== 'undefined') for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, () => { keyed = type === 'keydown'; }, true);
+
+// Zeichenmittel auf dem Brett: Felder einfärben oder einrahmen, Strahl vom Wächter, Kreuz. Auch einzeln zu brauchen (app.js: „Das geht nicht“)
+export class Marks {
+  constructor(board) { this.board = board; }
+
+  clear() { for (const layer of this.layers || []) layer.remove(); this.layers = null; this.drawn = null; }
+
+  // frische Ebenen unter und über den Figuren
+  open(board) {
+    this.clear();
+    this.drawn = board;
+    this.flipped = board.flipped;
+    this.under = el('g', { class: 'layer-why under' });
+    this.over = el('g', { class: 'layer-why over' });
+    board.svg.insertBefore(this.under, board.layers.pieces);
+    board.svg.insertBefore(this.over, board.layers.drag);
+    this.layers = [this.under, this.over];
+  }
+
+  // Feld einfärben oder (mit Rand) einrahmen
+  fill(square, cls, rim = 0) { const [x, y] = this.board().xy(square); el('rect', { x: x + rim, y: y + rim, width: 100 - 2 * rim, height: 100 - 2 * rim, class: cls }, this.under); }
+
+  // Strahl von der Figur zum Feld; der Springer geht ums Eck
+  beam(from, to, cls) {
+    const board = this.board(), centre = (square) => board.xy(square).map((v) => v + 50);
+    const [x1, y1] = centre(from), [x2, y2] = centre(to), dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
+    const corner = dx && dy && dx !== dy ? [dx > dy ? [x2, y1] : [x1, y2]] : [];
+    const points = [[x1, y1], ...corner, [x2, y2]].map((p) => p.join(',')).join(' ');
+    for (const part of ['edge', 'core']) el('polyline', { points, class: `why-beam ${part} ${cls}` }, this.over);
+  }
+
+  cross(square) {
+    const [x, y] = this.board().xy(square), d = `M${x + 30},${y + 30}l40,40m0,-40l-40,40`;
+    for (const part of ['edge', 'core']) el('path', { d, class: `why-cross ${part}` }, this.over);
+  }
+
+  // Urteil als kleines Schild an der oberen Ecke des Zielfelds; jede Stufe hat eine eigene Form
+  badge({ square, grade, mark }) {
+    const [x, y] = this.board().xy(square), cx = Math.min(x + 93, 772), cy = y < 50 ? y + 88 : y + 8, R = 22;
+    const ring = (n, a, b = a, turn = 0) => [...Array(n)].map((_, i) => { const w = turn + (i * 2 * Math.PI) / n, r = i % 2 ? b : a; return `${(cx + r * Math.sin(w)).toFixed(1)},${(cy - r * Math.cos(w)).toFixed(1)}`; }).join(' ');
+    const points = { blunder: ring(4, R * 1.25, R * 1.25, Math.PI / 4), mistake: ring(8, R * 1.05, R * 1.05, Math.PI / 8), missed: ring(4, R * 1.35), found: ring(12, R * 1.35, R * 0.9), best: ring(5, R * 1.4, R * 0.62) }[grade];
+    if (!points) return;
+    const group = el('g', { class: `verdict-sign ${grade}` }, this.over);
+    el('polygon', { points }, group);
+    if (grade !== 'best') el('text', { x: cx, y: cy + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, group).textContent = mark === '◇' ? '!' : mark;
+  }
+}
+
+export class WhyShow extends Marks {
+  // strip: leeres Element in .explain-slot; board(): das sichtbare Brett; speak(texte), speaking(): Stimme;
   // onClose(): Knopf „Schliessen“
-  constructor({ strip, board, speak, speaking, onClose }) {
-    Object.assign(this, { strip, board, speak, speaking, onClose });
+  // pieceImage(farbe, art): Bild einer Figur; lesson(): öffnet die Lektion über den Wert der Figuren, null: schon gemacht
+  constructor({ strip, board, speak, speaking, voiced = () => true, onClose, pieceImage, lesson = () => null }) {
+    super(board);
+    Object.assign(this, { strip, speak, speaking, voiced, onClose, pieceImage, lesson });
     this.why = null;
     this.run = 0;                                           // jede neue Vorführung macht die vorige ungültig
-    strip.innerHTML = '<p class="why-text" aria-live="polite"><strong></strong> <span></span></p><div class="why-buttons"><button type="button" data-why="-1" aria-label="Schritt zurück" title="Schritt zurück">‹</button><span class="why-count"></span><button type="button" data-why="1" aria-label="Schritt weiter" title="Schritt weiter">›</button><button type="button" data-why="0">Schliessen</button></div>';
-    strip.onclick = (event) => { const step = event.target.closest('button')?.dataset.why; if (step) { if (step === '0') this.close(); else this.go(Number(step)); } };
-    strip.onkeydown = (event) => { if (event.key === 'Escape') this.close(); };
+    strip.innerHTML = '<p class="why-head"></p><p class="why-text" aria-live="polite"><strong></strong> <span></span> <span class="scales"></span> <small></small></p><div class="why-buttons"><button type="button" data-why="say" aria-label="Nochmals hören" title="Nochmals hören"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7h3l4-4v14l-4-4H3z" fill="currentColor"/><path d="M13 7q2 3 0 6M15.5 4.5q4 5.5 0 11" fill="none" stroke="currentColor" stroke-width="2"/></svg></button><button type="button" data-why="-1" aria-label="Schritt zurück" title="Schritt zurück">‹</button><span class="why-count"></span><button type="button" data-why="1" aria-label="Schritt weiter" title="Schritt weiter">›</button><button type="button" data-why="0" aria-label="Schliessen" title="Schliessen"><span class="long">Schliessen</span><span class="short">✕</span></button></div>';
+    strip.onclick = (event) => { const step = event.target.closest('button')?.dataset.why; if (step) { if (step === '0') this.close(); else if (step === 'say') this.speak(this.why.steps[this.index].say); else this.go(Number(step)); } };
   }
 
   get active() { return Boolean(this.why); }
@@ -27,17 +82,28 @@ export class WhyShow {
     // jeder Wächter behält seine Farbe
     this.tones = new Map([...new Set(why.steps.flatMap(({ tries }) => tries.map(({ by }) => by)))].map((square, i) => [square, `t${i % TONES}`]));
     this.strip.hidden = false;
-    this.strip.parentElement.classList.add('is-why');
+    this.layout.classList.add('is-why');
     this.play(0, true);
+    this.focus('[data-why="1"]');
   }
+
+  get layout() { return this.strip.closest('.chess-layout'); }
+
+  // Wer mit der Tastatur spielt, landet auf dem Hauptknopf; sonst bleibt der Fokus, wo er war
+  focus(selector) { if (keyed) this.strip.querySelector(selector)?.focus({ preventScroll: true }); }
+
+  // Kopf der Tafel: worum es geht, beim eigenen Zug das Urteil (coach-show.js)
+  heading() { return this.why.title; }
+
+  escape() { this.close(); }
 
   // index: Schritt; auto: danach von selbst weiter
   async play(index, auto) {
     const run = ++this.run, steps = this.why.steps, step = steps[index];
     this.index = index;
-    const [title, text] = this.strip.querySelectorAll('.why-text > *');
-    title.textContent = step.title;
-    text.textContent = step.text;
+    this.write(step);
+    this.strip.querySelector('.why-head').innerHTML = this.heading(step);
+    this.strip.querySelector('[data-why="say"]').hidden = !this.voiced();
     this.strip.querySelector('.why-count').textContent = `${index + 1} / ${steps.length}`;
     this.strip.querySelector('[data-why="-1"]').disabled = !index;
     const next = this.strip.querySelector('[data-why="1"]'), last = index === steps.length - 1;
@@ -46,7 +112,8 @@ export class WhyShow {
     next.setAttribute('aria-label', next.title);
     const alive = () => run === this.run;
     const since = performance.now();
-    this.speak(step.say);
+    if (!this.mute) this.speak(step.say);
+    this.mute = false;
     this.draw(calm() ? Infinity : 0);
     if (!calm()) { await this.perform(step, alive); if (!alive()) return; }
     if (!auto || last || step.wait) return;                 // wait: Hier entscheidet ein Knopf, ob es weitergeht
@@ -54,6 +121,49 @@ export class WhyShow {
     await sleep(Math.max(700, 1300 + step.text.length * 34 - (performance.now() - since)));
     while (alive() && this.speaking()) await sleep(80);
     if (alive()) this.play(index + 1, true);
+  }
+
+  write(step) {
+    const [title, text, scales, shift] = this.strip.querySelectorAll('.why-text > *');
+    // dieselbe Farbe wie der Pfeil auf dem Brett
+    title.dataset.kind = step.arrows?.at(-1)?.kind || '';
+    title.textContent = step.title;
+    text.textContent = step.text;
+    shift.textContent = step.shift || '';                   // „Vorher: … Jetzt: …“
+    this.weigh(scales, shift, step.scales, step.calm);
+  }
+
+  // Platz für den längsten Schritt freihalten: So bleiben die Knöpfe beim Blättern an derselben Stelle
+  reserve(steps, keep = false) {
+    const node = this.strip.querySelector('.why-text');
+    const before = keep ? parseFloat(node.style.minHeight) || 0 : 0;
+    node.style.minHeight = '';
+    const most = before || steps.length > 1 ? Math.max(...steps.map((step) => { this.write(step); return node.offsetHeight; }), before) : 0;
+    if (most) node.style.minHeight = `${most}px`;
+  }
+
+  // Tausch-Waage: was man hergibt und was man dafür bekommt, mit dem Wert in Bauern
+  // calm: Man steht trotzdem gut, dann ohne Urteil
+  weigh(node, foot, scales, calm = false) {
+    node.replaceChildren();
+    node.hidden = !scales;
+    if (!scales) return;
+    const { gives, gets, color } = scales, other = color === 'w' ? 'b' : 'w', sum = (types) => types.reduce((all, type) => all + VALUE[type], 0);
+    for (const [label, types, side] of [['Du gibst', gives, color], ['Du bekommst', gets, other]]) {
+      const row = document.createElement('span');
+      row.append(Object.assign(document.createElement('b'), { textContent: label }));
+      const kinds = [...new Set(types)], many = kinds.length > 2;       // ab drei Arten nur die Figuren, sonst passt die Zeile nicht in die Tafel
+      for (const type of kinds) {
+        const n = types.filter((one) => one === type).length, item = document.createElement('i'), name = n > 1 ? `${n} ${MANY[type]}` : PIECE[type].name;
+        for (let i = 0; i < (many ? n : 1); i++) item.append(Object.assign(document.createElement('img'), { src: this.pieceImage(side, type), alt: many && !i ? name : '' }));
+        item.append(`${many ? '' : `${name} `}${n * VALUE[type]}`);
+        row.append(item);
+      }
+      node.append(row, ' ');
+    }
+    foot.prepend(`${sum(gives)} ${sum(gives) === 1 ? 'Punkt' : 'Punkte'} für ${sum(gets) || 'nichts'}. ${calm ? '' : sum(gives) > sum(gets) ? 'Das ist zu wenig. ' : 'Das lohnt sich. '}`);
+    const open = this.lesson();
+    if (open) foot.append(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'to-lesson', textContent: 'Was Figuren wert sind', onclick: open }));
   }
 
   // was sich in einem Schritt bewegt: Der König versucht ein Feld nach dem anderen
@@ -76,32 +186,18 @@ export class WhyShow {
     this.run++;
     this.clear();
     this.strip.hidden = true;
-    this.strip.parentElement.classList.remove('is-why');
+    this.layout.classList.remove('is-why');
     return true;
   }
 
-  clear() { for (const layer of this.layers || []) layer.remove(); this.layers = null; this.drawn = null; }
-
   // Brett gedreht oder Grafik gewechselt: den Schritt fertig neu zeichnen
   redraw() { if (this.why && (this.drawn !== this.board() || this.flipped !== this.board().flipped)) this.play(this.index, false); }
-
-  // frische Ebenen unter und über den Figuren
-  open(board) {
-    this.clear();
-    this.drawn = board;
-    this.flipped = board.flipped;
-    this.under = el('g', { class: 'layer-why under' });
-    this.over = el('g', { class: 'layer-why over' });
-    board.svg.insertBefore(this.under, board.layers.pieces);
-    board.svg.insertBefore(this.over, board.layers.drag);
-    this.layers = [this.under, this.over];
-  }
 
   // alles bis zum jetzigen Schritt; done: so viele seiner Fluchtfelder sind schon durchgestrichen
   draw(done) {
     const board = this.board();
     this.open(board);
-    const fill = (square, cls) => { const [x, y] = board.xy(square); el('rect', { x, y, width: 100, height: 100, class: cls }, this.under); };
+    const fill = (square, cls) => this.fill(square, cls);
     const { king, steps, kind } = this.why, final = this.index === steps.length - 1;
     if (kind === 'mate') fill(king, 'why-king');
     const crosses = [];
@@ -119,20 +215,6 @@ export class WhyShow {
     });
     // Kreuze zuoberst
     for (const square of new Set(crosses)) this.cross(square);
-  }
-
-  // Strahl von der Figur zum Feld; der Springer geht ums Eck
-  beam(from, to, cls) {
-    const board = this.board(), centre = (square) => board.xy(square).map((v) => v + 50);
-    const [x1, y1] = centre(from), [x2, y2] = centre(to), dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
-    const corner = dx && dy && dx !== dy ? [dx > dy ? [x2, y1] : [x1, y2]] : [];
-    const points = [[x1, y1], ...corner, [x2, y2]].map((p) => p.join(',')).join(' ');
-    for (const part of ['edge', 'core']) el('polyline', { points, class: `why-beam ${part} ${cls}` }, this.over);
-  }
-
-  cross(square) {
-    const [x, y] = this.board().xy(square), d = `M${x + 30},${y + 30}l40,40m0,-40l-40,40`;
-    for (const part of ['edge', 'core']) el('path', { d, class: `why-cross ${part}` }, this.over);
   }
 
   // Der König versucht es: Er hüpft auf das Feld, der Strahl des Wächters trifft ihn, er verschwindet

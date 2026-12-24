@@ -25,9 +25,15 @@ export const germanSan = (san) => san.replace(/O/g, '0').replace(/[KQRBN]/g, (c)
 
 // getippter Zug (deutsch) gegen die erlaubten Züge (chess.js verbose); Gross-/Kleinschreibung der Figur,
 // x, +, #, = und 0/O sind egal. Mehrdeutig oder unbekannt → null
+// auch in Wörtern: „Springer f3“, „Dame schlägt h5“, „Bauer e4“, „kurze Rochade“
+const IN_WORDS = [[/(kurze|kleine)\s+rochade|^\s*rochade\s*$/i, '0-0'], [/(lange|grosse|große)\s+rochade/i, '0-0-0'], [/\bbauer\b/gi, ''], [/\bspringer\b/gi, 'S'], [/\bläufer\b/gi, 'L'], [/\bturm\b/gi, 'T'], [/\bdame\b/gi, 'D'], [/\bkönig\b/gi, 'K'], [/(^|\s)(schlägt|nimmt|nach|auf|von)(?=\s)/gi, ' ']];
+export const inLetters = (text) => IN_WORDS.reduce((words, [from, to]) => words.replace(from, to), text);
+// Sieht das wie ein Zug aus? Sonst sagt das Eingabefeld, wie man einen schreibt
+export const looksLikeMove = (text) => /[a-h][1-8]/i.test(text) || /^\s*[0oO](-?[0oO]){1,2}\s*$/.test(inLetters(text));
+
 export function findTypedMove(text, moves) {
-  const clean = (s) => s.replace(/[x:+#=!?\s-]/g, '').replace(/O/gi, '0');
-  const typed = clean(text);
+  const clean = (s) => s.replace(/[x:+#=!?.\s-]/g, '').replace(/O/gi, '0');
+  const typed = clean(inLetters(text));
   if (!typed) return null;
   const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || m.from + m.to + (m.promotion || '') === typed.toLowerCase());
   if (exact.length === 1) return exact[0];
@@ -140,6 +146,7 @@ const STRICT = [
 const LOST_ANYWAY = 10, HOPELESS = 3;     // Gewinnchance (%), unter der die Partie schon vorher verloren war
 const GIFT = 8;                           // so viele Prozentpunkte schenkt ein Zug, der ein Fehler des Gegners war
 const BIG_PRIZE = 4;                      // Turm oder Dame gewonnen (auch gegen eine kleinere Figur)
+const NEAR = 2;                           // ein zugelassenes Matt in so vielen Zügen lehrt auch dann noch etwas
 const LOSING = 25;                        // Gewinnchance (%), unter der man längst schlecht steht: Kleineres lehrt dann nichts mehr
 const FREE = 3, LEFT = 200;               // eine Figur umsonst (Bauern); so viel (Hundertstel) ist es wert, dass sie stehen blieb
 // ein verpasstes Matt in 1 oder 2 Zügen hört jeder; eines in 3 Zügen sieht ein Anfänger noch nicht, dort steht es nur da
@@ -150,13 +157,15 @@ export const mateLimit = (level) => (level < 2 ? 2 : 3);
 // lost, hit: moveCost(), won: prizeOf() aus explain.js, offer: dasselbe für den besten Zug; level: Spielstufe
 // Ergebnis: grade; loss (Prozentpunkte); mate: Matt in 1 bis 3 Zügen, das man ausgelassen hat (sonst 0); free: verpasst nur,
 // weil eine Figur umsonst stehen blieb; gifted: Der Gegner hatte eben etwas geschenkt
-export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, won = 0, offer = 0, level = 2 } = {}) {
-  const had = winChance(before), has = winChance(after), loss = Math.max(0, had - has);
-  const limit = STRICT[Math.min(level >> 1, STRICT.length - 1)], gift = earlier === null ? 0 : had - earlier;
+export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, won = 0, offer = 0, sure = false, level = 2 } = {}) {
+  // sure: Das Endspiel gegen den blossen König bleibt gewonnen (moveCost)
+  const had = winChance(before), has = winChance(after), loss = sure ? 0 : Math.max(0, had - has);
+  const limit = STRICT[Math.min(level >> 1, STRICT.length - 1)], gift = earlier === null || sure ? 0 : had - earlier;
   // ein Matt in 1 ist auch verpasst, wenn danach noch eines möglich bleibt; sonst zählt nur, dass es weg ist
   const mate = !isBest && before.mate > 0 && before.mate <= 3 && (before.mate === 1 || !(after.mate > 0)) ? before.mate : 0;
-  // eine Figur stand frei zum Schlagen und blieb stehen: Das sagt Chessie auch, wenn man längst gewinnt
-  const ignored = !isBest && offer >= FREE && won < 1 && before.cp - after.cp >= LEFT;
+  // eine Figur stand frei zum Schlagen und blieb stehen: Das sagt Chessie auch, wenn man längst gewinnt, aber nicht, wenn alles
+  // verloren ist (dort war sie in 10 von 31 Fällen gar nicht zu gewinnen); gegen eine schwache Stufe lohnen sich Turm und Dame auch dann
+  const ignored = !isBest && (had >= HOPELESS || (level < 2 && offer >= BIG_PRIZE)) && offer >= FREE && won < 1 && before.cp - after.cp >= LEFT;
   const rate = () => {
     if ((isBest || loss < 2) && gift >= 12 && has >= earlier + 10 && !mate) return 'found';
     // Dame oder Turm gewonnen, oder eine Figur fürs Matt geopfert: Das ist ein Lob wert, auch wenn man längst gewinnt
@@ -164,43 +173,80 @@ export function gradeMove(before, after, { isBest = false, earlier = null, lost 
     if (isBest && after.mate > 0 && after.mate <= 3 && hit >= 3) return 'found';
     if (isBest) return 'best';
     if (after.mate > 0) return loss >= limit.inaccuracy ? 'inaccuracy' : 'good';
-    if (after.mate < 0 && !(before.mate < 0)) return had >= LOST_ANYWAY ? 'blunder' : had >= HOPELESS ? 'mistake' : 'inaccuracy';
+    // in verlorener Stellung kommt das Matt ohnehin: Ob Stockfish es schon vorher sieht, ist Zufall. Dann lehrt nur noch ein Matt in 1 etwas
+    if (after.mate < 0 && !(before.mate < 0) && (had >= LOSING || -after.mate <= NEAR)) return had >= LOST_ANYWAY ? 'blunder' : had >= HOPELESS && after.mate === -1 ? 'mistake' : 'inaccuracy';
     if (loss >= limit.missed && gift >= GIFT && has >= earlier - 7 && lost < 2) return 'missed';
     if (had < LOSING && hit < 3) return loss >= limit.inaccuracy ? 'inaccuracy' : 'good';
     if (loss >= limit.blunder && (lost >= 3 || loss >= 30)) return 'blunder';
     if (loss >= limit.mistake) return 'mistake';
-    // die Partie ist längst entschieden: Eine glatt eingestellte Figur ist nicht „gut“, aber auch kein Misston; die Dame schon
-    if (lost >= 8 && hit >= 8 && had >= HOPELESS) return 'mistake';
+    // die Partie ist längst entschieden: Eine glatt eingestellte Figur ist nicht „gut“, aber auch kein Misston; die Dame schon, auch
+    // wenn man eine kleine Figur dafür bekommt (nicht aber für einen Turm)
+    if (lost >= 6 && hit >= 8 && had >= HOPELESS) return 'mistake';
     return loss >= limit.inaccuracy || (lost >= 3 && hit >= 3) ? 'inaccuracy' : 'good';
   };
   let grade = rate();
   if (mate && !isNotable(grade)) grade = mate <= mateLimit(level) ? 'missed' : 'inaccuracy';
   const free = ignored && !isNotable(grade);
   if (free) grade = 'missed';
-  return { grade, loss, mate, free, gifted: gift >= GIFT };
+  // Wer gegen eine schwache Stufe hinten liegt, hat noch nicht verloren: Ein eingestellter Turm oder die Dame ist dort ein Fehler.
+  // (Gemessen: Auf „Anfänger“ gingen 40 von 65 Partien nicht verloren, in denen man einmal unter 25 % lag)
+  const behind = level < 2 && !isNotable(grade) && had >= HOPELESS && had < LOSING && lost >= 4 && hit >= VALUE.r;
+  if (behind) grade = 'mistake';
+  // offered: Der bessere Zug hätte eine Figur gewonnen (für Fehler und Patzer, deren Antwort nur einen Bauern kostet)
+  return { grade, loss, mate, free, behind, offered: !isBest && offer >= FREE && before.cp - after.cp >= LEFT, gifted: gift >= GIFT };
 }
 
 // Unterbrechen darf Chessie nur, wenn sie auch sagen kann, warum. why: Gründe für den besseren Zug (explainMove), reason:
 // Antwort des Gegners (explainMistake). Droht nichts Greifbares, war es eine verpasste Chance, wenn der bessere Zug etwas
 // Greifbares gebracht hätte, und sonst nur ungenau. Hat sich die Partie gedreht, bleibt es beim Urteil
 const TANGIBLE = new Set(['mate', 'forced-mate', 'fork', 'wins', 'promotion', 'pin', 'skewer']);
-const TURNED = 30;
-export function tellable(grade, { why = [], reason = null, mate = 0, loss = 0 } = {}) {
+const TURNED = 30, HEAVY = 25, PIECE_GONE = 20, SLIGHT = 10;
+export function tellable(grade, { why = [], reason = null, mate = 0, loss = 0, left = '', lost = 0, hit = 0 } = {}) {
   if (!isNotable(grade)) return grade;
   if (mate) return reason && !reason.text ? 'missed' : grade;
-  if (grade !== 'missed' && (!reason || reason.text)) return grade;        // ohne Antwort ist die Partie zu Ende (Patt)
-  if (why.some(({ kind }) => TANGIBLE.has(kind))) return 'missed';
-  return loss >= TURNED && grade !== 'missed' ? grade : 'inaccuracy';
+  if (grade !== 'missed' && (!reason || reason.text || left)) return grade;        // left: nicht zurückgeschlagen (unanswered); ohne Antwort ist die Partie zu Ende (Patt)
+  const prize = why.some(({ kind }) => TANGIBLE.has(kind));
+  // „Chance verpasst“ passt nicht, wenn der Zug viel kostet und man sieht, womit der Gegner ihn bestraft: Dann war es ein Fehler, auch
+  // wenn der Gegner einem gerade erst etwas geschenkt hatte. Gibt es dazu einen Gewinn, den man ausliess, muss gleich eine Figur fallen
+  if (grade === 'missed' && reason?.text && loss >= (reason.bare ? TURNED : hit >= 3 ? PIECE_GONE : HEAVY) && (hit >= 3 || !prize)) return hit >= 3 || loss >= TURNED ? 'blunder' : 'mistake';
+  if (prize) return 'missed';
+  if (grade !== 'missed' && lost >= 3) return grade;        // am Ende fehlt eine Figur: Ob Chessie sie nennen kann, weiss erst explained
+  // auch eine verpasste Chance, die so viel kostet, ist nicht „ungenau“; hat sie keinen Grund, wird sie es in explained doch
+  return loss >= TURNED ? grade : 'inaccuracy';
+}
+
+// Eine Figur hätte man umsonst haben können (free, offered): Bei Fehlern und Patzern sagt Chessie das nur, wenn die Antwort des Gegners
+// das Wichtigste verschweigt, weil sie bloss einen Bauern kostet, etwas angreift oder nichts Greifbares droht
+export const overlooked = (grade, { free, offered, reason, main }) => Boolean((free || main?.kind === 'wins') && (grade === 'missed' ? free || offered : ['mistake', 'blunder'].includes(grade) && offered && !reason?.note && (!reason?.text || reason.pawn || reason.bare)));
+
+// Bleibt für beide Schritte nur „Danach stehst du schlechter als vorher“ und „Danach stehst du besser“, sagt Chessie lieber nichts.
+// main: Hauptgrund für den besseren Zug (mainReason), reason: Antwort des Gegners, mit note, wenn sich ein Endspiel gedreht hat
+// „Dann gibst du nichts her“ nennt keine Figur: Das reicht nicht zu einer verpassten Chance und auch nicht, wenn die Antwort des
+// Gegners bloss angreift oder Schach gibt (bare), obwohl wenig verloren ist
+// had: Gewinnchance vor dem Zug. Ist die Partie ohnehin verloren, lohnt sich kein Halt für „Dann verlierst du weniger“ (less)
+export function explained(grade, { main = null, reason = null, mate = 0, loss = TURNED, lost = 0, had = 100 } = {}) {
+  if (had < LOST_ANYWAY && !mate && main?.less && isNotable(grade)) return 'inaccuracy';
+  // ein gewonnenes oder ausgeglichenes Endspiel verspielt (turned): Das ist nie bloss ungenau
+  if (grade === 'inaccuracy' && main?.kind === 'turned' && loss >= HEAVY) return 'blunder';
+  if (!isNotable(grade) || mate) return grade;
+  const names = Boolean(main?.text) && !(main.kind === 'keep' && !main.square), silent = reason && !reason.text && !reason.note && loss < TURNED;
+  // Die Antwort zeigt nichts, und fast nichts ist verloren: kein Halt für „Danach stehst du schlechter als vorher“
+  if (silent && grade !== 'missed' && loss < SLIGHT && !TANGIBLE.has(main?.kind)) return 'inaccuracy';
+  if (names && !(silent && main.kind === 'trade')) return grade;
+  if (silent) return 'inaccuracy';
+  if (grade === 'missed') return 'inaccuracy';
+  if (reason?.bare) return loss >= TURNED || lost >= 3 ? grade : 'inaccuracy';
+  return main?.text || !reason || reason.text || reason.note ? grade : 'inaccuracy';
 }
 
 // Hält Chessie nach dem Zug index an? grades: Einstufungen der Partie, offered: Der beste Zug stand schon da („Hilfen: immer“).
 // Eine Figur, die umsonst stehen blieb, ist kurz nach dem letzten Halt keinen neuen wert: Sonst steht die Partie bei Anfängern
-// alle paar Züge still (gemessen 13 statt 10 % der Züge)
-const RECENT = 3;                         // eigene Züge
+// alle paar Züge still
+const RECENT = 4;                         // eigene Züge
 export function stopsFor(grades, index, offered = false) {
   const made = grades[index];
   if (!made || !isNotable(made.grade) || (offered && made.grade === 'missed')) return false;
-  if (!made.free) return true;
+  if (!made.free && !made.behind) return true;
   for (let i = 1; i <= RECENT; i++) if (grades[index - 2 * i]?.stopped) return false;
   return true;
 }
