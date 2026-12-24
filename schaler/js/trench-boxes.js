@@ -31,7 +31,10 @@ export const BOX_DOCS = {
 };
 
 // Streben und Spindeln je Längenbereich b_c (lichte Breite zwischen den Platten = Arbeitsbreite) mit zulässiger Kraft:
-// F fest je Typ, bzw. [F bei kürzester, F bei längster Länge] (linear dazwischen); null = in der Unterlage keine Zahl
+// F fest je Typ, bzw. [F bei kürzester, F bei längster Länge]; null = in der Unterlage keine Zahl. Bei zwei Werten
+// gilt über den ganzen Bereich der kleinere (wie bei der Kanalstrebe Schake, trench-struts.js): Ischebeck GIGANT
+// 03/2020, S. 18, nennt nur „zul. Belastung abh. von Spindelweg 103,5 – 56,4 kN“, keine Gerade – die Tragfähigkeit
+// fällt mit der Länge gekrümmt, eine Gerade läge darüber (Rechenrunde 24.12., B-F5: b = 0.70 m vorher 81.1, jetzt 56.4 kN)
 const SPINDLE_F = [468.0, 403.0, 348.0, 299.0, 254.0, 210.0, 165.0];
 const spindles = (de, en, hi) => SPINDLE_F.map((F, n) => ({
   name: [`${de} mit ${n} Zwischenrohr${n === 1 ? '' : 'en'}`, `${en} with ${n} extension tube${n === 1 ? '' : 's'}`],
@@ -160,8 +163,11 @@ export function boxRk(sys, len, H, top = false) {
 export function boxStrutsFor(sys, b) {
   const set = BOX_STRUTS[sys.struts];
   const fits = set.list.filter((s) => b >= s.bc[0] - 1e-9 && b <= s.bc[1] + 1e-9);
-  const Fat = (s) => (Array.isArray(s.F) ? s.F[0] + ((s.F[1] - s.F[0]) * (b - s.bc[0])) / (s.bc[1] - s.bc[0]) : s.F);
-  return fits.map((s) => ({ ...s, Fzul: s.F === null ? null : Fat(s) })).sort((x, y) => (y.Fzul || 0) - (x.Fzul || 0));
+  const Fat = (s) => (Array.isArray(s.F) ? Math.min(...s.F) : s.F);
+  // Reihenfolge bei Überlappung wie bisher nach der Lage im Längenbereich (kurz ausgefahren vor weit ausgefahren);
+  // gezeigt wird der kleinere Tabellenwert
+  const rank = (s) => (Array.isArray(s.F) ? s.F[0] + ((s.F[1] - s.F[0]) * (b - s.bc[0])) / (s.bc[1] - s.bc[0]) : s.F || 0);
+  return fits.map((s) => ({ ...s, Fzul: s.F === null ? null : Fat(s) })).sort((x, y) => rank(y) - rank(x));
 }
 
 // Längenbereiche der Streben eines Systems als Text („0.98–1.26, 1.48–1.76 m“)

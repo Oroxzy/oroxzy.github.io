@@ -21,7 +21,7 @@
 // Rechnung, Normwerte und Meldungstexte bleiben unberührt: bewertet wird mit computeAll, messages und fieldMarks.
 import { fixed } from '../shared/format.js';
 import { L } from './i18n.js';
-import { computeAll, messages, fieldMarks } from './results.js';
+import { computeAll, messages, fieldMarks, verdict, footText } from './results.js';
 import { getPath, setPath, syncCatalog, BACK_BASES } from './model.js';
 import { DOCS, TIES, tieAllowed, PANELS, BEAMS, BRACE_FRAMES, ANCHOR_BASES, anchorCapacity, WALER_FAMILIES, walerNames, walerSection, MAKER_WALERS, makerWalerNames, usesPanel, nm } from './catalog.js';
 import { partSpecs } from './inputs.js';
@@ -31,11 +31,16 @@ import { CHANNEL_STRUTS, channelFits, TIMBER_STRUTS, timberStrut, timberResistan
 import { BOXES, BOX_DOCS } from './trench-boxes.js';
 import { profileRecord } from '../shared/steel-sections.js';
 import { slowerText } from './solution.js';
+import { rateMethod, maxPressure } from './pressure.js';
 
 const ERR = 100; // Fehler am Teil (Rechnung steht)
 const BAD = 10; // Nachweis über 100 %
 const WARN = 1; // „prüfen“ oder Warnung am Teil
 const ROUNDS = 6;
+const MAX_TRIES = 80; // höchstens so viele Kandidaten rechnet die Suche je Platz durch
+const V_HALVINGS = 14; // Halbierungen bei der Suche nach der grössten Steiggeschwindigkeit (danach auf 0.1 m/h gerundet)
+const V_HALVINGS_MAX = 1100; // Deckel: log2(grösste Zahl / 0.05) ≈ 1028, mehr braucht keine endliche Spanne
+const V_SEARCH_TOP = 1e6; // m/h: darüber sucht „Langsamer betonieren“ nicht (dort ist der Druck längst voll hydrostatisch)
 const f = (v, d = 2) => fixed(v, d);
 // Kopie des Modells: structuredClone behält NaN einer ungültigen Eingabe (JSON machte daraus null, app.js verlöre dann
 // den Rohtext dieses Felds)
@@ -48,7 +53,8 @@ export function evaluate(model) {
     const issues = all.issues || [];
     const msgs = issues.length ? [] : messages(model, all);
     const { marks, rows } = fieldMarks(model, all, msgs);
-    return { all, issues, msgs, marks, rows };
+    // Gesamturteil wie im Kopf der Ergebniskarte (alle Nachweise, auch die ohne Platz: Gleiten, Sohldruck, Grundbruch …)
+    return { all, issues, msgs, marks, rows, verdict: issues.length ? null : verdict(model, all) };
   } catch (error) {
     return { all: {}, issues: [{ path: '', text: String(error && error.message) }], msgs: [], marks: [], rows: {}, crashed: true };
   }
@@ -195,15 +201,15 @@ const walerSlot = {
   keys: ['members.waler.profile', 'members.waler.count'],
   title: (m) => partTitle(m, 'waler', L('Gurte', 'Walers')),
   name: (m) => (MAKER_WALERS[m.members.waler.profile] || m.members.waler.count === 1 ? m.members.waler.profile : `${m.members.waler.count} × ${m.members.waler.profile}`),
-  candidates(m) {
+  // Als Generator: Die Liste entsteht erst beim Durchgehen (bestForSteps hört nach dem ersten passenden Teil bzw. nach
+  // cap Rechnungen auf) – die Querschnittswerte der hinteren Reihen müssen so gar nicht erst gerechnet werden.
+  *candidates(m) {
     const w = m.members.waler;
-    const out = [];
-    const push = (fam, name, n) => out.push({ set: { 'members.waler.family': fam, 'members.waler.profile': name, 'members.waler.count': n } });
     const mk = MAKER_WALERS[w.profile];
     if (mk) {
       const list = makerWalerNames(mk.maker);
-      for (const name of list.slice(list.indexOf(w.profile) + 1)) out.push({ set: { 'members.waler.profile': name } });
-      if (mk.maker === 'Doka') return out; // Doka-Tabelle gilt je Element an der Wand mit Ankern
+      for (const name of list.slice(list.indexOf(w.profile) + 1)) yield { set: { 'members.waler.profile': name } };
+      if (mk.maker === 'Doka') return; // Doka-Tabelle gilt je Element an der Wand mit Ankern
     }
     const fam0 = mk ? 'UPN' : w.family;
     const n0 = mk ? (mk.count || 2) : (Number.isInteger(w.count) ? w.count : 1);
@@ -212,16 +218,23 @@ const walerSlot = {
     const counts = [n0, ...[1, 2, 3, 4].filter((n) => n !== n0)];
     // je Reihe und Anzahl nur Profile, die mehr tragen als das bisherige (sonst passt es ja auch nicht)
     for (const [fam, n] of [[fam0, n0], ...counts.slice(1).map((n) => [fam0, n]), ...families.slice(1).flatMap((fam) => counts.map((n) => [fam, n]))]) {
-      for (const name of walerNames(fam)) if (walerW(name, n) > now + 1e-9) push(fam, name, n);
+      for (const name of walerNames(fam)) if (walerW(name, n) > now + 1e-9) yield { set: { 'members.waler.family': fam, 'members.waler.profile': name, 'members.waler.count': n } };
     }
-    return out;
   },
 };
 
 // ---------- Plätze: Graben ----------
 
-const gOf = (name) => { const r = profileRecord(name); return r ? r.g : Infinity; };
-const wyOf = (name) => { const r = profileRecord(name); return r ? r.Wy : 0; };
+// Gewicht g und W_y je Profilname gemerkt (die Kandidatenlisten fragen jedes Profil mehrfach)
+const recordCache = new Map();
+const recordOf = (name) => {
+  if (recordCache.has(name)) return recordCache.get(name);
+  const r = profileRecord(name);
+  if (r) recordCache.set(name, r);
+  return r;
+};
+const gOf = (name) => { const r = recordOf(name); return r ? r.g : Infinity; };
+const wyOf = (name) => { const r = recordOf(name); return r ? r.Wy : 0; };
 
 const sheetSlot = {
   id: 'sheet',
@@ -359,7 +372,8 @@ function slotScore(slot, ev) {
   for (const x of ev.issues) if (ownsIssue(slot, x)) s += ERR;
   if (ev.issues.length) return s; // ohne Rechnung zählen nur die Fehler
   for (const r of slotRows(slot)) s += ev.rows[r] === 'bad' ? BAD : ev.rows[r] === 'warn' ? WARN : 0;
-  for (const k of ev.marks) if (slot.paths.includes(k.path)) s += k.kind === 'bad' || k.kind === 'error' ? BAD : WARN;
+  // soft: bedingter Hinweis (U-Bohlen: W gilt bei schubfesten Schlössern) – kein „prüfen“
+  for (const k of ev.marks) if (slot.paths.includes(k.path)) s += k.kind === 'bad' || k.kind === 'error' ? BAD : k.soft ? 0 : WARN;
   return s;
 }
 
@@ -380,7 +394,7 @@ const foreign = (slot, ev) => {
   const own = slotRows(slot);
   const rows = Object.keys(ev.rows).filter((r) => !own.includes(r));
   return {
-    warns: new Set([...ev.msgs.filter((x) => x.kind === 'warn' && !slot.paths.includes(x.path)).map(warnKey), ...rows.filter((r) => ev.rows[r] === 'warn').map((r) => `row:${r}`)]),
+    warns: new Set([...ev.msgs.filter((x) => x.kind === 'warn' && !x.soft && !slot.paths.includes(x.path)).map(warnKey), ...rows.filter((r) => ev.rows[r] === 'warn').map((r) => `row:${r}`)]),
     flagged: new Set(rows.map((r) => `row:${r}`)),
     held: new Set(HELD_ROWS.filter((r) => ev.rows[r] === 'bad')),
   };
@@ -396,7 +410,7 @@ const drain = (gen) => {
 
 // bester Kandidat eines Platzes: das erste, das danach nachgewiesen passt – Rechnung ohne Fehler, Stand 0 (nicht über
 // 100 %, nicht „prüfen“), keine neue Warnung irgendwo, kein festes Teil neu über 100 %; sonst keiner
-function* bestForSteps(slot, m, ev, { cap = 80 } = {}) {
+function* bestForSteps(slot, m, ev, { cap = MAX_TRIES } = {}) {
   const before = foreign(slot, ev);
   let tried = 0;
   for (const patch of slot.candidates(m, ev)) {
@@ -457,8 +471,17 @@ function changesOf(before, after) {
   return out;
 }
 
-// alles ≤ 100 % und ohne Fehler: keine rote Zeile, keine rote Markierung
-const fitsAll = (e) => !e.issues.length && !Object.values(e.rows).includes('bad') && !e.marks.some((k) => k.kind === 'bad' || k.kind === 'error');
+// alles ≤ 100 % und ohne Fehler: keine rote Zeile, keine rote Markierung – und das Gesamturteil der Ergebniskarte ist
+// nicht ✕ (Rechenrunde 24.12., K2: vorher meldete der Knopf Erfolg, obwohl Gleiten, Sohldruck, Ausmitte, Grundbruch
+// oder ein Lager auf Zug ✕ blieb – diese Nachweise haben weder Zeile noch Feld)
+const fitsAll = (e) => !e.issues.length && !Object.values(e.rows).includes('bad') && !e.marks.some((k) => k.kind === 'bad' || k.kind === 'error') && !(e.verdict && e.verdict.tone === 'bad');
+
+// Nachweise ✕, die kein offener Platz und kein festes Teil schon nennt: { title, help }
+function leftover(ev, st) {
+  if (!ev.verdict) return [];
+  const named = new Set([...st.slots.map((x) => x.id), ...st.held.map((h) => h.row)]);
+  return ev.verdict.bad.filter((c) => !c.part || !named.has(c.part)).map((c) => ({ title: c.govern ? `${c.title} (${c.govern})` : c.title, help: c.help }));
+}
 
 // Alles passend machen: { model, changes, ok, remaining, hints, message }
 export function* fitAllSteps(model) {
@@ -480,8 +503,9 @@ export function* fitAllSteps(model) {
   const st = fitState(m, ev);
   const changes = changesOf(model, m);
   const ok = !st.slots.length && !st.held.length && fitsAll(ev);
-  const hints = ok ? [] : yield* hintsForSteps(model, m, ev, st);
-  return { model: m, changes, ok, remaining: [...st.slots.map((s) => s.title), ...st.held.map((h) => h.title)], hints, message: messageOf(model, changes, ok, st, hints) };
+  const left = ok ? [] : leftover(ev, st);
+  const hints = ok ? [] : yield* hintsForSteps(model, m, ev, st, left);
+  return { model: m, changes, ok, remaining: [...st.slots.map((s) => s.title), ...st.held.map((h) => h.title), ...left.map((x) => x.title)], hints, message: messageOf(model, changes, ok, st, hints, left, footOpen(m, ev)) };
 }
 export const fitAll = (model) => drain(fitAllSteps(model));
 
@@ -489,7 +513,7 @@ export const fitAll = (model) => drain(fitAllSteps(model));
 // auch langsames Betonieren nicht hilft
 function* vLimitSteps(model, ok) {
   const p = model.pressure;
-  if (model.mode !== 'pressure' || !['din', 'es'].includes(p.method)) return null;
+  if (model.mode !== 'pressure' || !rateMethod(p.method)) return null;
   const at = function* (v) {
     const c = cloneModel(model);
     c.pressure.rate = { ...c.pressure.rate, mode: 'direct', v };
@@ -500,16 +524,55 @@ function* vLimitSteps(model, ok) {
   const now = evaluate(model);
   yield;
   const vNow = now.all && now.all.fw && now.all.fw.pressure ? now.all.fw.pressure.v : p.rate.v;
-  if (!(vNow > 0.1) || (yield* at(vNow)) || !(yield* at(0.1))) return null;
+  if (!(vNow > 0.1) || (yield* at(vNow))) return null;
+  const step = (k) => Math.round(k) / 10;
+  // „voll hydrostatisch“ (σ = γ·H: gekappt oder F1–F4 über 7 m/h) nur aus dem Druckansatz, in v monoton
+  const full = (v) => { const q = maxPressure({ method: p.method, H: p.H, gamma: p.gamma, v, din: p.din, es: p.es, liquid: p.liquid }); return q.sigma >= q.hydro - 1e-9; };
+  // Änderungsprüfung 3, Fund 5: Bei v ≥ ~9e306 m/h lief (hi − lo)/0.05 über (halvings = Infinity, Suche ohne Ende;
+  // im anderen Zweig kTop = Infinity). Ist der Druck schon bei V_SEARCH_TOP voll hydrostatisch, ist jede Rechnung
+  // zwischen V_SEARCH_TOP und v dieselbe wie bei v (passt also nicht): Die Suche beginnt dann bei V_SEARCH_TOP.
+  // Bis v = 1e6 m/h bleibt alles wie vorher; ohne endlichen Zehntel gibt es keinen Vorschlag.
+  const vTop = vNow > V_SEARCH_TOP && full(V_SEARCH_TOP) ? V_SEARCH_TOP : vNow;
+  const kTop = Math.ceil(vTop * 10 - 1e-9) - 1; // grösster Zehntel unter v
+  if (!Number.isFinite(kTop)) return null;
+  // Rechenrunde 24.12., L-10 b: „passt“ ist in v nicht immer monoton – mit „Abstand berechnen“ werden bei kleinem v
+  // die Felder weiter und die Ebenheit kippt (Träger 129 % bei v = 4.88, alles erfüllt bei v = 1.0 … 1.8, bei 0.1
+  // wieder ✕). Passt v = 0.1 nicht, darum die Zehntel von oben her durchgehen statt aufzugeben (vorher: kein Knopf).
+  if (!(yield* at(0.1))) {
+    // Deckel (Änderungsprüfung 24.12., Fund 5): Ist der Druck bei v schon voll hydrostatisch (σ = γ·H: gekappt oder
+    // F1–F4 über 7 m/h), ändert sich die Rechnung erst unter dem kleinsten solchen Zehntel – alles darüber ist dieselbe
+    // Rechnung wie bei v und passt also nicht. Dieses Zehntel per Halbierung nur aus dem Druckansatz (keine ganze
+    // Rechnung); „voll hydrostatisch“ ist in v monoton. Vorher: v = 2000 m/h → 20 000 Rechnungen (1.3 s).
+    let from = kTop;
+    if (full(vNow) && kTop >= 2 && full(step(kTop))) {
+      let a = 1; // step(a) gilt als nicht voll hydrostatisch (bzw. Untergrenze der Suche)
+      let b = kTop; // step(b) voll hydrostatisch
+      while (b - a > 1) {
+        const mid = Math.floor((a + b) / 2);
+        if (full(step(mid))) b = mid;
+        else a = mid;
+      }
+      from = b - 1;
+    }
+    for (let k = from; k >= 2; k--) if (yield* at(step(k))) return step(k);
+    return null;
+  }
   let lo = 0.1;
-  let hi = vNow;
-  for (let i = 0; i < 14; i++) {
+  let hi = vTop;
+  // Änderungsprüfung 2, Fund 4: 14 Halbierungen lösen nur bis v ≈ 820 m/h auf 0.05 m/h auf; darüber endete die Suche
+  // zu tief (single-panel: 1.8 m/h bis v = 1000, aber 0.2 m/h bei v = 100 000). Darum so viele Halbierungen, dass die
+  // Spanne unter 0.05 m/h fällt – bis v ≈ 820 m/h bleiben es 14 (gleiches Ergebnis wie vorher).
+  const halvings = Math.min(V_HALVINGS_MAX, Math.max(V_HALVINGS, Math.ceil(Math.log2((hi - lo) / 0.05))));
+  for (let i = 0; i < halvings; i++) {
     const mid = (lo + hi) / 2;
     if (yield* at(mid)) lo = mid;
     else hi = mid;
   }
-  const v = Math.floor(lo * 10 + 1e-9) / 10;
-  return v >= 0.1 && (yield* at(v)) ? v : null;
+  let k = Math.floor(lo * 10 + 1e-9);
+  // L-10 a: Die Grenze liegt oft genau auf einem Zehntel (σ = 14·v + 18 = 60 bei v = 3.0); die Halbierung endet knapp
+  // darunter und das Abrunden gab 2.9. Darum den nächsten Zehntel nachprüfen (vorher 2.9, jetzt 3.0 m/h).
+  if (k + 1 <= kTop && (yield* at(step(k + 1)))) k += 1;
+  return k >= 1 && (yield* at(step(k))) ? step(k) : null;
 }
 export const vLimit = (model, ok) => drain(vLimitSteps(model, ok));
 
@@ -530,7 +593,7 @@ const RATE_INPUTS = {
 // Flüssigkeit), wenn es schon passt oder auch langsames Betonieren nicht hilft.
 // Liefert { v, label, title, model, changes }
 export function* slowerFixSteps(model, target = null) {
-  if (model.mode !== 'pressure' || !['din', 'es'].includes(model.pressure.method)) return null;
+  if (model.mode !== 'pressure' || !rateMethod(model.pressure.method)) return null;
   let ok = fitsAll;
   let title = '';
   if (target) {
@@ -586,10 +649,10 @@ const REMEDY = {
 // Was hilft, wenn nicht alles passt: langsamer betonieren nur mit dem v, das auch der Knopf setzt (slowerFix ohne
 // target: danach passt alles) – hilft es nicht, kein solcher Rat; ohne v im Verfahren niedrigere Abschnitte bzw.
 // weniger hoch füllen; feste Rahmenschalung: die Variante mit stärkerem Ankersystem; Schalhaut und Träger: enger
-function* hintsForSteps(model, m, ev, st) {
+function* hintsForSteps(model, m, ev, st, left = []) {
   const hints = [];
-  if (model.mode === 'pressure' && (st.held.length || st.slots.length)) {
-    const noV = !['din', 'es'].includes(m.pressure.method);
+  if (model.mode === 'pressure' && (st.held.length || st.slots.length || left.length)) {
+    const noV = !rateMethod(m.pressure.method);
     const v = noV ? null : yield* vLimitSteps(m, fitsAll);
     const ways = [];
     if (v || (noV && (st.held.length || st.slots.some((s) => s.id === 'frame')))) ways.push(slowerHint(model, v));
@@ -602,25 +665,36 @@ function* hintsForSteps(model, m, ev, st) {
     } else if (rows.some((r) => r !== 'panel')) ways.push(L('Trägerabstand verkleinern', 'reduce the beam spacing'));
     if (ways.length) hints.push(ways.join(L(' oder ', ' or ')));
   }
-  for (const s of st.slots) if (REMEDY[s.id]) hints.push(`${s.title}: ${REMEDY[s.id]()}`);
+  // Der Rat steht ohne den Titel des Teils davor: Die Teile nennt die Meldung schon unter „bleibt“, in derselben
+  // Reihenfolge (Änderungsprüfung 24.12., Fund 4: „bleibt: Grundbruch. Was hilft: Grundbruch: …“)
+  for (const s of st.slots) if (REMEDY[s.id]) hints.push(REMEDY[s.id]());
+  // Nachweise ohne Platz (Gleiten, Grundbruch, System ohne Druckanker nicht tragfähig, Anker mit eigenen Werten …): der Rat aus der Nachweisliste
+  for (const x of left) if (x.help) hints.push(x.help);
   return hints;
 }
 
-function messageOf(model, changes, ok, st, hints) {
+// Fusslager (Rechenrunde 24.12. (6)): Das Urteil ist „!“ – die Erfolgsmeldung nennt die offene Fusskraft, statt nur
+// „Alles passt schon“ zu sagen
+const footOpen = (m, ev) => (ev.all && ev.all.fw && ev.all.fw.foot && ev.all.fw.foot.low ? footText(ev.all.fw, m.pressure.method === 'liquid') : '');
+function messageOf(model, changes, ok, st, hints, left = [], open = '') {
   const parts = [];
   if (changes.length) {
     const list = changes.map((c) => `${c.title} → ${c.to}`);
     parts.push(L(`Geändert: ${list.join('; ')}.`, `Changed: ${list.join('; ')}.`));
   }
   if (ok) {
-    if (!changes.length) parts.push(L('Alles passt schon.', 'Everything fits already.'));
+    if (!changes.length) parts.push(open ? L('Die Nachweise sind erfüllt.', 'The checks are satisfied.') : L('Alles passt schon.', 'Everything fits already.'));
+    if (open) parts.push(L(`Offen bleibt: ${open}.`, `Still open: ${open}.`));
     return parts.join(' ');
   }
-  const rest = st.slots.map((s) => s.title).concat(st.held.map((h) => h.title)).join(', ');
+  const rest = st.slots.map((s) => s.title).concat(st.held.map((h) => h.title), left.map((x) => x.title)).join(', ');
+  // Nachweise ohne Prozentzahl dabei (Lager auf Zug, System ohne Druckanker nicht tragfähig): „bleibt“ statt „über 100 % bleibt“
+  const de = left.length ? 'bleibt' : 'über 100 % bleibt';
+  const en = left.length ? 'remaining' : 'still above 100 %';
   // die Rahmenschalung (bzw. Schalhaut und Träger) wählt der Knopf nie um
   const own = model.mode === 'pressure' ? (usesPanel(model) ? nm(PANELS[model.system.panel.type].name) : L('dieser Schalhaut und diesen Trägern', 'this sheathing and these beams')) : '';
-  if (st.held.length) parts.push(L(`Mit ${own} keine vollständige Lösung – über 100 % bleibt: ${rest}.`, `No complete solution with ${own} – still above 100 %: ${rest}.`));
-  else parts.push(rest ? L(`Keine vollständige Lösung – über 100 % bleibt: ${rest}.`, `No complete solution – still above 100 %: ${rest}.`) : L('Keine vollständige Lösung.', 'No complete solution.'));
+  if (st.held.length) parts.push(L(`Mit ${own} keine vollständige Lösung – ${de}: ${rest}.`, `No complete solution with ${own} – ${en}: ${rest}.`));
+  else parts.push(rest ? L(`Keine vollständige Lösung – ${de}: ${rest}.`, `No complete solution – ${en}: ${rest}.`) : L('Keine vollständige Lösung.', 'No complete solution.'));
   if (hints.length) parts.push(L(`Was hilft: ${hints.join('; ')}.`, `What helps: ${hints.join('; ')}.`));
   return parts.join(' ');
 }

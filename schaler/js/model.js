@@ -1,8 +1,8 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
-import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
+import { DIN_CLASSES, ES_CONSISTENCY, rateMethod } from './pressure.js';
 import { defaultTrench, normalizeTrench, validateTrench } from './trench.js';
-import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
+import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement, lenText } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -81,6 +81,11 @@ export function merge(base, src) {
     if (isObj(b)) out[key] = merge(b, s);
     else if (Array.isArray(b)) out[key] = Array.isArray(s) ? JSON.parse(JSON.stringify(s)) : b;
     else if (b === null || typeof b === typeof s) out[key] = s;
+    // Zahl mit null in der Datei (leeres oder ungültiges Feld; JSON kennt kein NaN – z. B. f_v der Schalhaut „eigene
+    // Werte“ nach einer Platte ohne Schubwert): bleibt leer (NaN, wie ein leer getipptes Pflichtfeld) und wird am Feld
+    // gemeldet, statt still zur Vorgabe zu werden (Rechenrunde 24.12., L-6: vorher stand nach Link, Datei und ↶
+    // f_v = 5.12 N/mm² da, Meldung weg, ✓). Felder, die leer sein dürfen (Vorgabe null), behalten null.
+    else if (typeof b === 'number' && s === null) out[key] = NaN;
   }
   return out;
 }
@@ -193,7 +198,11 @@ export function syncCatalog(m, changed = '') {
   const pn = m.system.panel;
   if (!PANELS[pn.type]) pn.type = Object.keys(PANELS)[0] || pn.type;
   const pdata = PANELS[pn.type];
-  if (pdata && pn.stack !== 'auto' && !panelStacks(pdata).some((x) => x.id === pn.stack)) pn.stack = 'auto';
+  if (pdata && pn.stack !== 'auto' && !panelStacks(pdata).some((x) => x.id === pn.stack)) {
+    // Kennung mit zwei Stellen aus älteren Dateien („2.65+1.32“) → heutige („2.65+1.325“)
+    const legacy = panelStacks(pdata).find((x) => x.old === pn.stack);
+    pn.stack = legacy ? legacy.id : 'auto';
+  }
   if (pdata && ['system.panel.type', 'system.form'].includes(changed) && m.system.form === 'panel' && m.system.kind !== 'back' && TIES[pdata.tie]) m.system.tie.type = pdata.tie;
   // einseitiger Anker ohne sein System (andere Schalung, rückverankert, Stütze): Anker der Unterlage bzw. DYWIDAG 15
   if (TIES[m.system.tie.type] && !tieAllowed(m.system.tie.type, m)) m.system.tie.type = pdata && tieAllowed(pdata.tie, m) ? pdata.tie : 'dw15';
@@ -370,11 +379,13 @@ export function validate(model) {
   if (topShown !== null) need(Number.isFinite(p.top) && p.top > 0 && (!hOk || p.top >= p.H - 1e-9) && p.top <= H_MAX, 'pressure.top', `Schalungshöhe H_S mindestens so gross wie die Betonierhöhe H und höchstens ${H_MAX} m eingeben`, `Enter a formwork height H_S of at least the pour height H and at most ${H_MAX} m`);
   if (p.method === 'liquid') {
     need(gammaOk(p.liquid.gamma), 'pressure.liquid.gamma', ...gammaText(['Wichte', 'a unit weight'], ['Wasser 10', 'water 10']));
-    need(pos(p.liquid.level) && (!hOk || p.liquid.level <= p.H + 1e-9), 'pressure.liquid.level', 'Füllhöhe h_F > 0 und höchstens die Schalungshöhe H eingeben', 'Enter a fill height h_F > 0 and at most the formwork height H');
+    // Untergrenze wie bei H (H_MIN): bei h_F ≈ 0 sind alle Lagerkräfte ≈ 0, der berechnete Ankerabstand wird ∞ und
+    // die Rechnung brach ab (Rechenrunde 24.12., L-4: h_F = 0.00001 m → RangeError in spreadPoints)
+    need(Number.isFinite(p.liquid.level) && p.liquid.level >= H_MIN - 1e-9 && (!hOk || p.liquid.level <= p.H + 1e-9), 'pressure.liquid.level', `Füllhöhe h_F von ${H_MIN} m bis zur Schalungshöhe H eingeben`, `Enter a fill height h_F from ${H_MIN} m up to the formwork height H`);
   } else {
     need(gammaOk(p.gamma), 'pressure.gamma', ...gammaText(['Wichte', 'a unit weight'], ['Normalbeton 25', 'normal concrete 25']));
   }
-  if (p.method === 'din' || p.method === 'es') {
+  if (rateMethod(p.method)) {
     const r = p.rate;
     if (r.mode === 'direct') need(pos(r.v), 'pressure.rate.v', 'Steiggeschwindigkeit > 0 eingeben', 'Enter a rate of rise > 0');
     else {
@@ -405,16 +416,20 @@ export function validate(model) {
     const hmax = Math.max(...panelStacks(pd).map((x) => x.h));
     if (!hOk) {
       // H fehlt oder ist ungültig: keine Aussage über den Aufbau (meldet nur das Feld H)
-    } else if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: Der höchste Aufbau nach der Unterlage ist ${hmax.toFixed(2)} m. ${hDe} verkleinern oder Trägerschalung wählen`, `Panels too low: the tallest arrangement per the document is ${hmax.toFixed(2)} m. Reduce the ${hEn} or choose timber-beam formwork`);
-    else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? st.h.toFixed(2) : ''} m niedriger als die ${hDe}: höheren Aufbau wählen`, `Panel arrangement ${st ? st.h.toFixed(2) : ''} m lower than the ${hEn}: choose a taller one`);
+    } else if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: Der höchste Aufbau nach der Unterlage ist ${lenText(hmax)} m. ${hDe} verkleinern oder Trägerschalung wählen`, `Panels too low: the tallest arrangement per the document is ${lenText(hmax)} m. Reduce the ${hEn} or choose timber-beam formwork`);
+    else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? lenText(st.h) : ''} m niedriger als die ${hDe}: höheren Aufbau wählen`, `Panel arrangement ${st ? lenText(st.h) : ''} m lower than the ${hEn}: choose a taller one`);
   } else if (s.gurtMode === 'auto') {
     const a = s.auto;
     const nOk = Number.isInteger(a.n) && a.n >= 2 && a.n <= 12;
     need(nOk, 'system.auto.n', 'Anzahl Gurte: ganze Zahl von 2 bis 12', 'Number of walers: whole number from 2 to 12');
     need(Number.isFinite(a.bottom) && a.bottom >= 0, 'system.auto.bottom', 'Abstand des untersten Gurts über der Unterkante u ≥ 0 eingeben', 'Enter a distance u of the lowest waler above the base ≥ 0');
     need(Number.isFinite(a.top) && a.top >= 0, 'system.auto.top', 'Abstand des obersten Gurts unter der Oberkante o ≥ 0 eingeben', 'Enter a distance o of the top waler below the top ≥ 0');
-    if (nOk && Number.isFinite(a.bottom) && Number.isFinite(a.top) && topOk) {
-      need(top - a.top - a.bottom >= 0.2 * (a.n - 1) - 1e-9, 'system.auto.n', `Zu viele Gurte für die Höhe: zwischen u und o braucht jeder Gurt mindestens 0.2 m`, `Too many walers for the height: each waler needs at least 0.2 m between u and o`);
+    if (nOk && Number.isFinite(a.bottom) && a.bottom >= 0 && Number.isFinite(a.top) && a.top >= 0 && topOk) {
+      // u oder o allein schon zu gross (auch zwei Gurte hätten keinen Platz): Meldung am grösseren der beiden, nicht
+      // an der Anzahl (Rechenrunde 24.12., L-3: u = 4 m bei H = 3.6 m meldete „Zu viele Gurte“ an n)
+      const room = top - a.top - a.bottom;
+      if (room < 0.2 - 1e-9) need(false, a.bottom >= a.top ? 'system.auto.bottom' : 'system.auto.top', `u + o = ${ym(a.bottom + a.top)} m lässt bei ${top.toFixed(2)} m Schalungshöhe keinen Platz für die Gurte: zwischen dem untersten und dem obersten mindestens 0.2 m`, `u + o = ${ym(a.bottom + a.top)} m leaves no room for the walers in a formwork ${top.toFixed(2)} m high: at least 0.2 m between the lowest and the top one`);
+      else need(room >= 0.2 * (a.n - 1) - 1e-9, 'system.auto.n', `Zu viele Gurte für die Höhe: zwischen u und o braucht jeder Gurt mindestens 0.2 m`, `Too many walers for the height: each waler needs at least 0.2 m between u and o`);
     }
   } else {
     need(s.gurts.length >= 2, 'system.gurts', 'Mindestens zwei Gurte eingeben', 'Enter at least two walers');
@@ -441,15 +456,17 @@ export function validate(model) {
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
     // Schalungshöhe: bei Rahmenschalung die Höhe des Aufbaus
-    const stB = panel && pos(p.H) ? panelStack(PANELS[s.panel.type], s.panel.stack, p.H) : null;
-    const topF = stB ? stB.h : top;
-    if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax.toFixed(2)} m ${hDe} (hier ${p.H.toFixed(2)} m): höheren Bock wählen oder ${liquid ? 'weniger hoch füllen' : 'in Abschnitten betonieren'}`, `According to the manufacturer this frame is for ${hEn}s up to H = ${frame.Hmax.toFixed(2)} m (here ${p.H.toFixed(2)} m): choose a taller frame or ${liquid ? 'fill to a lower level' : 'pour in sections'}`);
-    if (frame && frame.Hmin && pos(p.H)) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m ${hDe}. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m ${hEn}. Choose a smaller frame or your own`);
+    // Vergleiche mit H nur bei gültigem H (hOk) bzw. gültiger Schalungshöhe (topOk): H = 31 m meldete sonst auch am
+    // Bock „trägt bis 4.00 m (hier 31.00 m)“ (Rechenrunde 24.12., L-3)
+    const stB = panel && hOk ? panelStack(PANELS[s.panel.type], s.panel.stack, p.H) : null;
+    const topF = stB ? stB.h : topOk ? top : NaN;
+    if (frame && hOk) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax.toFixed(2)} m ${hDe} (hier ${p.H.toFixed(2)} m): höheren Bock wählen oder ${liquid ? 'weniger hoch füllen' : 'in Abschnitten betonieren'}`, `According to the manufacturer this frame is for ${hEn}s up to H = ${frame.Hmax.toFixed(2)} m (here ${p.H.toFixed(2)} m): choose a taller frame or ${liquid ? 'fill to a lower level' : 'pour in sections'}`);
+    if (frame && frame.Hmin && hOk) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m ${hDe}. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m ${hEn}. Choose a smaller frame or your own`);
     if (!(frame && frame.shape)) need(pos(s.brace.hd) && (!topOk || s.brace.hd <= top + 1e-9), 'system.brace.hd', 'Höhe des Strebenanschlusses h_d > 0 und höchstens die Schalungshöhe eingeben', 'Enter a strut connection height h_d > 0 and at most the formwork height');
     else if (pos(topF) && !frame.Hmin) need(frame.shape.hd <= topF + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${topF.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${topF.toFixed(2)} m high. Choose a smaller frame or your own`);
     // Gurte bzw. Riegel hängen am Stiel des Bocks: keiner über dessen Oberkante, sonst trägt er nichts zum Bock
     const reach = frameReach(frame);
-    if (reach && pos(topF) && pos(p.H)) {
+    if (reach && pos(topF) && hOk) {
       const levels = panel ? (stB ? stB.z : []) : s.gurtMode === 'auto' ? [top - s.auto.top] : s.gurts;
       const hi = Math.max(...levels.filter(Number.isFinite));
       if (Number.isFinite(hi) && hi > reach + 1e-9) {
@@ -501,13 +518,14 @@ export function validate(model) {
     }
     // Doka-Riegel: Tabelle je Element, nur bei der Wand mit Ankern
     const Lw = model.pressure.plan.L;
-    if (walerByElement(model) && pos(wl.length) && Number.isFinite(Lw)) need(wl.length <= Lw + 1e-9, 'members.waler.length', `Riegel länger als die Wand (L = ${Lw} m): kürzeren Riegel wählen`, `Waler longer than the wall (L = ${Lw} m): choose a shorter waler`);
+    // nur mit gültigem L (sonst meldet allein das Feld L; Rechenrunde 24.12., L-3: L = −3 m)
+    if (walerByElement(model) && pos(wl.length) && pos(Lw) && Lw <= WALL_MAX) need(wl.length <= Lw + 1e-9, 'members.waler.length', `Riegel länger als die Wand (L = ${Lw} m): kürzeren Riegel wählen`, `Waler longer than the wall (L = ${Lw} m): choose a shorter waler`);
     if (doka) need(dokaWalerRows(wl.profile).some((r) => Math.abs(r.len - wl.length) < 1e-9 && r.layout === wl.layout), 'members.waler.layout', 'Riegellänge und Ankeraufteilung aus der Tabelle wählen', 'Choose waler length and tie layout from the table');
     if (doka) need(walerByElement(model), 'members.waler.profile', 'Doka-Riegel: Die Tabelle gilt je Element an einer Wand mit Ankern. Für Stützböcke oder Stützen ein Walzprofil oder PERI-Riegel wählen', 'Doka walers: the table applies per panel on a wall with ties. For brace frames or columns choose a rolled section or PERI waler');
     else if (walerByElement(model)) {
       need(pos(wl.length) && wl.length <= 12, 'members.waler.length', 'Riegellänge > 0 und höchstens 12 m eingeben', 'Enter a waler length > 0 and at most 12 m');
       need(Number.isInteger(wl.ties) && wl.ties >= 2 && wl.ties <= 8, 'members.waler.ties', 'Anker je Riegel: ganze Zahl von 2 bis 8', 'Ties per waler: whole number from 2 to 8');
-      need(Number.isFinite(wl.edge) && wl.edge >= 0.05 - 1e-9 && (!pos(wl.length) || wl.length - 2 * wl.edge >= 0.1 * Math.max(1, (wl.ties || 2) - 1) - 1e-9), 'members.waler.edge', 'Kragarm mindestens 0.05 m (Anker im Riegel, nicht am Stoss) und so klein, dass zwischen den Ankern Platz bleibt (je Feld mindestens 0.10 m)', 'Cantilever at least 0.05 m (ties within the waler, not at the joint) and small enough to leave room between the ties (at least 0.10 m per span)');
+      need(Number.isFinite(wl.edge) && wl.edge >= 0.05 - 1e-9 && (!pos(wl.length) || wl.length - 2 * wl.edge >= 0.1 * Math.max(1, (Number.isInteger(wl.ties) && wl.ties >= 2 && wl.ties <= 8 ? wl.ties : 2) - 1) - 1e-9), 'members.waler.edge', 'Kragarm mindestens 0.05 m (Anker im Riegel, nicht am Stoss) und so klein, dass zwischen den Ankern Platz bleibt (je Feld mindestens 0.10 m)', 'Cantilever at least 0.05 m (ties within the waler, not at the joint) and small enough to leave room between the ties (at least 0.10 m per span)');
     }
     // Ebenheit nur bei der Trägerschalung (bei Rahmenschalung mit Stützböcken ist das Feld verborgen)
     if (!panel) need(pos(m.wLimit) && m.wLimit <= WLIMIT_MAX, 'members.wLimit', `Zulässiges Stichmass in mm über 0 bis ${WLIMIT_MAX} eingeben`, `Enter a permissible deviation in mm above 0 up to ${WLIMIT_MAX}`);

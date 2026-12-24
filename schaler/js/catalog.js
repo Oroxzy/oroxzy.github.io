@@ -339,26 +339,31 @@ export function lyingTieRow(L, ly) {
 // liegender Aufstockung (panel.lying). Je Aufbau Gesamthöhe h, Teilhöhen parts (lying: welche liegen) und alle
 // Ankerlagen z ab Unterkante; levels je Ankerlage: liegend (Anker an den Stellen des liegenden Elements) oder nicht.
 // Liegende Teile haben im Schlüssel ein L: '2.70+L0.45'.
+// Länge mit zwei Stellen, mit drei, wenn sie nicht auf den Zentimeter aufgeht (NOE-Element 1.325 m, Aufbau 3.975 m;
+// Rechenrunde 24.12.: vorher „1.32“ bzw. „3.98“)
+export const lenText = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? v.toFixed(2) : v.toFixed(3));
 export function panelStacks(panel) {
   if (!panel) return [];
   const hs = panel.heights;
   const r3 = (v) => Math.round(v * 1000) / 1000;
-  const make = (id, parts, lying, z, lyingZ = []) => {
+  // id: Elementhöhen mit den nötigen Stellen („2.65+1.325“); old: Kennung mit zwei Stellen aus älteren Dateien und Links
+  const make = (parts, lying, z, lyingZ = []) => {
     const levels = [...z.map((x) => ({ z: x, lying: false })), ...lyingZ.map((x) => ({ z: x, lying: true }))].sort((p, q) => p.z - q.z);
-    return { id, parts, lying, h: r3(parts.reduce((s2, x) => s2 + x, 0)), z: levels.map((l) => l.z), levels };
+    const idOf = (txt) => parts.map((h, i) => `${lying[i] ? 'L' : ''}${txt(h)}`).join('+');
+    return { id: idOf(lenText), old: idOf((h) => h.toFixed(2)), parts, lying, h: r3(parts.reduce((s2, x) => s2 + x, 0)), z: levels.map((l) => l.z), levels };
   };
-  const out = hs.map((e) => make(e.h.toFixed(2), [e.h], [false], [...e.z]));
+  const out = hs.map((e) => make([e.h], [false], [...e.z]));
   for (const lo of hs) {
     for (const up of hs) {
       if (panel.combos ? !panel.combos.some(([a, b]) => Math.abs(a - lo.h) < 1e-9 && Math.abs(b - up.h) < 1e-9) : up.h > lo.h + 1e-9 || !(panel.stack || []).includes(up.h)) continue;
-      out.push(make(`${lo.h.toFixed(2)}+${up.h.toFixed(2)}`, [lo.h, up.h], [false, false], [...lo.z, ...up.z.map((z) => r3(lo.h + z))]));
+      out.push(make([lo.h, up.h], [false, false], [...lo.z, ...up.z.map((z) => r3(lo.h + z))]));
     }
   }
   const ly = panel.lying;
   const base = ly ? hs.find((e) => Math.abs(e.h - ly.on) < 1e-9) : null;
   if (base) {
     for (const set of ly.sets) {
-      out.push(make(`${base.h.toFixed(2)}+${set.b.map((b) => `L${b.toFixed(2)}`).join('+')}`, [base.h, ...set.b], [false, ...set.b.map(() => true)], [...base.z], set.z.map((z) => r3(base.h + z))));
+      out.push(make([base.h, ...set.b], [false, ...set.b.map(() => true)], [...base.z], set.z.map((z) => r3(base.h + z))));
     }
   }
   // nur Aufbauten mit mindestens zwei Ankerlagen: mit einer allein ist die Schalung in der Rechnung nicht gehalten
@@ -368,8 +373,8 @@ export function panelStacks(panel) {
 
 // Aufbau als Text: „2.70 + 1.35 m“, liegende Teile mit „liegend“
 export function stackText(st) {
-  const stand = st.parts.filter((_, i) => !st.lying[i]).map((h) => h.toFixed(2));
-  const lie = st.parts.filter((_, i) => st.lying[i]).map((h) => h.toFixed(2));
+  const stand = st.parts.filter((_, i) => !st.lying[i]).map(lenText);
+  const lie = st.parts.filter((_, i) => st.lying[i]).map(lenText);
   return `${stand.join(' + ')} m${lie.length ? ` + ${lie.join(' + ')} m ${L('liegend', 'horizontal')}` : ''}`;
 }
 
@@ -377,7 +382,7 @@ export function stackText(st) {
 // niedrigste aufgestockte Aufbau; sonst der gewählte (null: nicht vorhanden)
 export function panelStack(panel, id, H) {
   const all = panelStacks(panel);
-  if (id !== 'auto') return all.find((x) => x.id === id) || null;
+  if (id !== 'auto') return all.find((x) => x.id === id) || all.find((x) => x.old === id) || null;
   return all.find((x) => x.parts.length === 1 && x.h >= H - 1e-9) || all.find((x) => x.h >= H - 1e-9) || null;
 }
 
@@ -399,8 +404,19 @@ export const walerNames = (family) => (WALER_FAMILIES.includes(family) ? rolledN
 export const familyOfName = (name) => WALER_FAMILIES.find((f) => typeof name === 'string' && name.startsWith(`${f} `)) || null;
 
 // Querschnittswerte eines Profils in cm-Einheiten wie bisher: I [cm⁴], W [cm³], S [cm³], s (Steg) [mm]
+// Je Name gemerkt (die Profiltabelle ändert sich nicht; die Suche in fixit.js fragt jedes Profil hundertfach);
+// zurück kommt jedes Mal eine eigene Kopie.
+const sectionCache = new Map();
 export function walerSection(name) {
   if (!familyOfName(name)) return null;
+  if (!sectionCache.has(name)) {
+    const s = readWalerSection(name);
+    if (!s) return null;
+    sectionCache.set(name, s);
+  }
+  return { ...sectionCache.get(name) };
+}
+function readWalerSection(name) {
   let r;
   try {
     r = profileRecord(name);
@@ -647,8 +663,13 @@ const MEVA_450 = {
 export const BRACE_FRAMES = {
   'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.25, e: 1.25 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_A, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
   'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
-  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
+  // Universal: Belastungstabelle 999814103, 04/2020, S. 14 (Trägerschalung, ohne Betonaufkantung, Anker 45°), nur 40 und
+  // 50 kN/m², Einflussbreite 1.00 und 1.25 m; Typ B bei 50 kN/m² und H = 6.00 m nur 1.00 m („-----, non admissible –
+  // ferme d’appui surchargée“). Rechenrunde 24.12. (2), Punkt 3: vorher ohne pmax/emax („ohne Tabelle“). S. 16 (Rahmen-
+  // schalung, e = 0.90 | 1.35 m) führt dieselben Lasten je m; die App nimmt für beide Schalungen die Grenzen von S. 14
+  // (wie beim Variabel: mit Rahmenschalung höchstens 1.25 statt 1.35 m, sichere Seite).
+  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, pmax: 50, emax: [{ H: 4.5, e: 1.25 }], geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
+  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, pmax: 50, emax: [{ H: 6.0, p: 40, e: 1.25 }, { H: 5.5, e: 1.25 }, { H: 6.0, e: 1.0 }], geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
   'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (panel formwork only)'], panelOnly: true, Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
   // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°. emax: Zeilen der Tabellen
   // für e = 1.35 / 1.25 m (STB-88 … 100); Hmin: die Tabelle des STB 450 beginnt bei 3.70 m (er ist höher als die Schalung)

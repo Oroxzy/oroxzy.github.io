@@ -4,7 +4,7 @@
 import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { getPath, BACK_BASES, topInput } from './model.js';
-import { DIN_CLASS_IDS } from './pressure.js';
+import { DIN_CLASS_IDS, rateMethod } from './pressure.js';
 import { gurtName } from './formwork.js';
 import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
 import { consistencyName, subs } from './solution.js';
@@ -16,7 +16,7 @@ const check = (path, label, extra = {}) => ({ type: 'check', path, label, ...ext
 const heading = (label, extra = {}) => ({ type: 'heading', label, ...extra });
 
 const isPressure = (m) => m.mode === 'pressure';
-const usesRate = (m) => isPressure(m) && (m.pressure.method === 'din' || m.pressure.method === 'es');
+const usesRate = (m) => isPressure(m) && rateMethod(m.pressure.method);
 const isDin = (m) => m.pressure.method === 'din';
 const isEs = (m) => m.pressure.method === 'es';
 const isWall = (m) => m.pressure.plan.kind !== 'column';
@@ -138,7 +138,8 @@ function fieldHtml(field, model, raw) {
     const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text, off]) => `<option value="${escapeHtml(v)}"${String(v) === String(value) ? ' selected' : ''}${off ? ' disabled' : ''}>${escapeHtml(text)}</option>`).join('');
     return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><select id="${id}" data-path="${field.path}">${opts}</select></span></label>`;
   }
-  const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
+  // leer auch bei NaN ohne Rohtext (leeres Pflichtfeld aus Datei oder Link, L-6) – nie „NaN“ im Feld
+  const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined || Number.isNaN(value) ? '' : plain(value);
   return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" data-path="${field.path}" data-unit="${escapeHtml(field.unit || '')}"${field.nullable ? ' data-nullable="1"' : ''}${field.int ? ' data-int="1"' : ''} value="${escapeHtml(text)}"${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ''}><span class="sch-unit">${escapeHtml(field.unit || '')}</span></span></label>`;
 }
 
@@ -350,7 +351,7 @@ function partFieldHtml(field, model, raw) {
       : (field.optionsOf ? field.optionsOf(model) : field.options).map(option).join('');
     return `<label class="sch-pf sch-pf-sel${field.hideLabel || field.wide ? ' sch-pf-main' : ''}" for="${id}">${label}<select id="${id}" data-path="${field.path}"${aria}>${opts}</select></label>`;
   }
-  const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
+  const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined || Number.isNaN(value) ? '' : plain(value);
   return `<label class="sch-pf" for="${id}">${label}<span class="sch-input"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" data-path="${field.path}" data-unit="${escapeHtml(field.unit || '')}"${field.int ? ' data-int="1"' : ''} value="${escapeHtml(text)}"><span class="sch-unit">${escapeHtml(field.unit || '')}</span></span></label>`;
 }
 

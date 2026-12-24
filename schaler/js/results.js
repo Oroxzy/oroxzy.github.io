@@ -4,13 +4,14 @@
 import { fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { validate } from './model.js';
+import { rateMethod } from './pressure.js';
 import { computeFormwork, TIES } from './formwork.js';
 import { computeBuoyancy } from './buoyancy.js';
 import { computeTrench } from './trench.js';
-import { trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
-import { methodName, byWalerText, slowerText, lowerFirst } from './solution.js';
+import { trenchSummaryHtml, trenchMessages, trenchSourceItems, trenchChecks } from './trench-solution.js';
+import { methodName, byWalerText, slowerText, lowerFirst, dropValue, reqText } from './solution.js';
 import { catalogSourcesHtml, nm, stackText } from './catalog.js';
-import { resultHtml, panel, subs } from './result-kit.js';
+import { resultHtml, panel, subs, verdictOf } from './result-kit.js';
 
 const f = (v, d = 2) => fixed(v, d);
 
@@ -70,7 +71,7 @@ export function summaryHtml(model, all, msgs = null) {
   }
   const r = all.fw;
   const pr = r.pressure;
-  const withHs = model.pressure.method === 'din' || model.pressure.method === 'es';
+  const withHs = rateMethod(model.pressure.method);
   const perM = r.column ? L('je m Seitenbreite', 'per m of side width') : L('je m Wandlänge', 'per m of wall length');
 
   // Druck
@@ -81,7 +82,9 @@ export function summaryHtml(model, all, msgs = null) {
 
   // Kräfte
   const where = r.panel ? (r.brace ? L('je m Wandlänge an den Riegeln (Höhe der Ankerlagen)', 'per m of wall length at the walers (tie levels)') : L('je m Wandlänge an den Ankerlagen', 'per m of wall length at the tie levels')) : perM;
-  const forceRows = [{ cap: `${L('Lagerkräfte', 'Reactions')} · ${where}` }, ...r.reactions.map((x) => ({ name: x.name, value: `${f(x.R).replace('-', '−')} kN/m` }))];
+  // Fusslager als Hülle (formwork.js): je Gurt der grössere Wert aus „Fuss fest“ und „Fuss nachgiebig“
+  const envelope = !!(r.foot && r.foot.soft && !r.foot.same);
+  const forceRows = [{ cap: `${L('Lagerkräfte', 'Reactions')} · ${where}` }, ...r.reactions.map((x) => ({ name: x.name, value: `${f(x.R).replace('-', '−')} kN/m`, ...(x.out ? { sub: L('fällt aus (würde Druck bekommen) – ohne diesen Anker gerechnet', 'drops out (would get compression) – calculated without this tie') } : envelope ? { sub: L(`Fuss fest ${f(x.fixed)} · nachgiebig ${f(x.soft)}`, `rigid foot ${f(x.fixed)} · yielding ${f(x.soft)}`) } : {}) }))];
   const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'F', label: L('Resultierende', 'Resultant'), value: f(r.resultants.F), unit: 'kN/m', sub: perM }, rows: forceRows });
 
   // System: Abstand von Ankern bzw. Böcken als Hauptwert, der Rest als Zeilen
@@ -92,16 +95,22 @@ export function summaryHtml(model, all, msgs = null) {
   if (r.gurtAuto) rows.push({ name: L('Gurte', 'Walers'), value: `${r.gurts.map((y) => f(y)).join(' · ')} m`, sub: L('über der Unterkante, automatisch gelegt', 'above the base, placed automatically') });
   if (r.ties && r.ties.column) {
     const t = r.ties;
-    const sub = L(`4 je Gurt, aussen · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN je Anker`, `4 per waler, outside · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN per tie`);
+    const sub = L(`4 je Gurt, aussen · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker`, `4 per waler, outside · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${f(t.F, t.F % 1 ? 1 : 0)} kN per tie`);
     put({ label: L('Anker', 'Ties'), value: `${r.tieCount}`, unit: L('Stück', 'pcs'), sub }, { name: L('Anker', 'Ties'), value: `${r.tieCount} ${L('Stück', 'pcs')}`, sub });
   } else if (r.ties) {
     const t = r.ties;
     const row = r.tieRow;
-    const capText = r.back ? L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker (${r.back.governs === 'base' ? 'Dübel' : 'Stab'})`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie (${r.back.governs === 'base' ? 'anchor' : 'rod'})`) : L(`${t.F} kN je Anker`, `${t.F} kN per tie`);
+    const capText = r.back ? L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker (${r.back.governs === 'base' ? 'Dübel' : 'Stab'})`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie (${r.back.governs === 'base' ? 'anchor' : 'rod'})`) : L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie`);
     // liegende Lagen mit eigenem Abstand: „a / a_L“; bei gleichem Abstand (Framax) ein Wert, erf. aus allen Lagen
     const lyOwnA = t.lying && Math.abs(t.lying.a - t.a) > 1e-9;
     const aTxt = lyOwnA ? `${f(t.a)} / ${f(t.lying.a)}` : f(t.a);
-    const reqTxt = lyOwnA ? `${f(t.aReq)} / ${f(t.lying.aReq)}` : f(t.lying ? Math.min(t.aReq, t.lying.aReq) : t.aReq);
+    // erf. abgerundet, nie aufgerundet (Rechenrunde 24.12.: a_erf = 1.3451 m stand als „erf. 1.35 m“ neben a = 1.35 m
+    // mit 101 % ✕)
+    const fDown = (v) => (Number.isFinite(v) ? f(Math.floor(v * 100 + 1e-9) / 100) : f(v));
+    // auf die Wandlänge begrenzter Abstand (capSpacing): überall derselbe Wert aus dem Anker und „begrenzt auf L“
+    const capTxt = t.capped ? L(`, begrenzt auf L = ${f(r.length)} m`, `, limited to L = ${f(r.length)} m`) : '';
+    // begrenzt (a = L weit unter a_erf): derselbe Text wie in Meldung und Lösungsweg (reqText)
+    const reqTxt = t.capped ? reqText(t.aReq) : lyOwnA ? `${fDown(t.aReq)} / ${fDown(t.lying.aReq)}` : fDown(t.lying ? Math.min(t.aReq, t.lying.aReq) : t.aReq);
     if (row.element) {
       // Gurt je Element: Ankerstellen aus dem Riegel, Ankerkraft aus seiner grössten Lagerkraft je kN/m
       const we = r.walerElement;
@@ -110,7 +119,7 @@ export function summaryHtml(model, all, msgs = null) {
       put({ sym: 'ℓ', label, value: f(we.len), unit: 'm', sub }, { name: label, value: `ℓ = ${f(we.len)} m`, sub });
     } else {
       const label = r.back ? L('Ankerabstand (Rückverankerung)', 'Tie spacing (back-anchoring)') : L('Ankerabstand', 'Tie spacing');
-      const sub = (t.byWaler && t.byWaler.a !== null ? L(`Anker erf. ${reqTxt} m, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `, `tie req. ${reqTxt} m, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `) : L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `)) + capText;
+      const sub = (t.byWaler && t.byWaler.a !== null ? L(`Anker erf. ${reqTxt} m${capTxt}, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `, `tie req. ${reqTxt} m${capTxt}, ${byWalerText(t.byWaler).names} → ${f(t.a)} m · `) : L(`erf. ${reqTxt} m${capTxt} · `, `req. ${reqTxt} m${capTxt} · `)) + capText;
       put({ sym: 'a', label, value: aTxt, unit: 'm', sub }, { name: label, value: `a = ${aTxt} m`, sub });
     }
     const ly = r.lyingRow;
@@ -130,34 +139,120 @@ export function summaryHtml(model, all, msgs = null) {
   }
   const systemPanel = panel(L('System', 'System'), { main, rows });
 
-  // Nachweise
+  const { checks, caution } = pressureChecks(model, r);
+  return resultHtml({ checks, head: { warnings: warnCount(model, all, msgs), caution }, panels: [pressurePanel, forcePanel, systemPanel] });
+}
+
+// Fusslager am Schalungsfuss (formwork.js, out.foot): eine Zeile für Kopf („!“) und Meldung am Feld. low: Spiegel
+// tief (Resultierende unter dem untersten tragenden Gurt); sonst liegt es an der Lage der Gurte.
+export const footForce = (R) => `${f(R).replace(/^-/, '−')} kN/m`;
+export function footText(r, liquid, auto = false) {
+  const F = footForce(r.foot.R);
+  const inward = r.foot.R < 0 ? L(liquid ? ' (der Fuss will zur Flüssigkeit hin)' : ' (der Fuss will zum Beton hin)', liquid ? ' (the foot wants to move towards the liquid)' : ' (the foot wants to move towards the concrete)') : '';
+  const lead = r.foot.low
+    ? L(liquid ? 'Flüssigkeitsspiegel tief' : 'Betonspiegel tief', liquid ? 'Liquid surface low' : 'Concrete surface low')
+    : L('Ohne Fusslager nicht tragfähig', 'Not stable without a foot support');
+  // low: Es liegt am Spiegel (voll gefüllt trägt die Schalung an den Gurten). Sonst liegt es an den Gurten: Rat dazu
+  const advice = L('Anschluss, Kicker oder Fussanker prüfen', 'check the connection, kicker or foot anchor');
+  // Hülle aus „Fuss fest“ und „Fuss nachgiebig“ (formwork.js): F ist die Fusskraft mit dem grösseren Betrag
+  const two = r.foot.soft && !r.foot.same ? L(' (fest und nachgiebig, je Grösse der ungünstigere Fall)', ' (rigid and yielding, for each quantity the more unfavourable case)') : '';
+  // Lage der Gurte ist die Ursache (Rechenrunde 24.12. (11)): ✕ – die Zahlen mit Fusslager sind nur Information
+  if (!r.foot.low) return L(`${lead}: Die Gurte tragen die Schalung auch voll gefüllt nicht allein. ${footAdvice(r, auto)}. Zur Information gerechnet mit Fusslager am Schalungsfuss${two}; Fusskraft F = ${F}${inward} nicht nachgewiesen`, `${lead}: the walers do not carry the formwork alone, also when filled to the top. ${footAdvice(r, auto)}. For information calculated with a support at the formwork foot${two}; foot force F = ${F}${inward} not checked`);
+  return L(`${lead}: Rechnung mit Fusslager am Schalungsfuss${two}; Fusskraft F = ${F}${inward} nicht nachgewiesen (${advice})`, `${lead}: calculated with a support at the formwork foot${two}; foot force F = ${F}${inward} not checked (${advice})`);
+}
+// Fusslager wegen der Lage der Gurte (foot.low = false): up – die Resultierende liegt über dem obersten Gurt
+// (Fusskraft im nachgiebigen Fall zum Beton hin), sonst unter dem untersten. Rat und Gurt, an dem es liegt.
+export const footUp = (r) => (r.foot.soft ? r.foot.soft.R : r.foot.R) < 0;
+// auto: Gurte „automatisch“ – der Rat nennt die Eingabe, die ihn umsetzt (u bzw. o; Änderungsprüfung 7, Fund 1: die
+// Gurtzahl zu ändern half in keinem von 239 Fällen, u bzw. o kleiner in allen)
+export const footAdvice = (r, auto = false) => (footUp(r)
+  ? (auto
+    ? L('Obersten Gurt höher setzen (Abstand o von der Oberkante kleiner wählen) oder Fussanker/Anschluss nachweisen', 'Move the top waler up (choose a smaller distance o below the top) or verify the foot anchor/connection')
+    : L('Obersten Gurt höher setzen oder Fussanker/Anschluss nachweisen', 'Move the top waler up or verify the foot anchor/connection'))
+  : (auto
+    ? L('Untersten Gurt tiefer setzen (Abstand u von der Unterkante kleiner wählen) oder Fussanker/Anschluss nachweisen', 'Lower the bottom waler (choose a smaller distance u above the base) or verify the foot anchor/connection')
+    : L('Untersten Gurt tiefer setzen oder Fussanker/Anschluss nachweisen', 'Lower the bottom waler or verify the foot anchor/connection')));
+export const footGurt = (r) => (footUp(r) ? r.reactions[r.reactions.length - 1] : r.reactions[0]);
+
+// Nachweise des Schalungsdrucks: { checks, caution }. Je Nachweis { title, eta, state, govern } wie in der Karte, dazu
+// part: Platz bzw. feste Zeile in fixit.js, zu der er gehört (ohne: kein Teil, das der Knopf tauscht), help: was hilft.
+// caution: Zeile, die ein ✓ zu „!“ macht.
+function pressureChecks(model, r) {
   const checks = [];
-  const add = (title, eta, govern = '') => checks.push({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good', govern });
+  const add = (title, eta, govern = '', more = {}) => checks.push({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good', govern, ...more });
+  const lvl = (name) => L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${name}`, `${r.panel ? 'tie level' : 'waler'} ${name}`);
   const panelTitle = () => L(`Rahmenschalung ${nm(r.panel.name)} (σ<sub>max</sub> ≤ p<sub>zul</sub>)`, `Panel formwork ${nm(r.panel.name)} (σ<sub>max</sub> ≤ p<sub>lim</sub>)`);
-  if (r.panel) add(panelTitle(), r.panel.eta);
+  if (r.panel) add(panelTitle(), r.panel.eta, '', { part: 'panel' });
   if (r.ties) {
     const t = r.ties;
     const g = t.rows.reduce((q, x) => (x.eta > q.eta ? x : q)).name;
-    add(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), t.etaMax, L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${g}`, `${r.panel ? 'tie level' : 'waler'} ${g}`));
+    add(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), t.etaMax, lvl(g), { part: 'tie', help: r.panel || t.column ? L('stärkeren Anker wählen', 'choose a stronger tie') : L('Ankerabstand verkleinern oder „berechnen“ wählen', 'reduce the tie spacing or choose “calculate”') });
+    // Anker als reine Zuglager (Rechenrunde 24.12. (5)): Ein Gurt, der Druck bekäme, fällt aus – gerechnet ist ohne
+    // ihn, kein ✕ (wall-din mit Gurten 0.2 / 0.45 / 2.0 / 3.3 m: A fällt aus, vorher ✕ „Anker auf Druck“ mit
+    // A = −18.42 kN/m). ✕ nur, wenn ohne die Druckanker zu wenige Lager bleiben (pushed: die Lagen mit Druck).
+    // Fusslager wegen der Lage der Gurte (Rechenrunde 24.12. (11)): Die ganze Schalung hängt, auch voll gefüllt, an
+    // einer nicht nachgewiesenen Fusskraft – ✕ wie vor dem Fusslager (dort scheiterten Träger und Ebenheit am Kragarm
+    // unter dem untersten Gurt). Spiegel tief (foot.low) bleibt „!“.
+    if (r.foot && !r.foot.low) checks.push({ title: L('Ohne Fusslager nicht tragfähig', 'Not stable without a foot support'), eta: NaN, state: 'bad', verdict: L('✕ nicht tragfähig', '✕ not stable'), bar: false, govern: lvl(footGurt(r).name), help: footAdvice(r, model.system.gurtMode === 'auto').replace(/^./, (c) => c.toLowerCase()) });
+    if (r.pushed && r.pushed.length) checks.push({ title: L('System ohne Druckanker nicht tragfähig', 'System not stable without ties in compression'), eta: NaN, state: 'bad', verdict: L('✕ nicht tragfähig', '✕ not stable'), bar: false, govern: r.pushed.map((x) => lvl(x.name)).join(', '), help: L('Gurte anders verteilen', 'rearrange the walers') });
   }
   if (r.panelWaler) {
     const pw = r.panelWaler;
     const name = pw.maker || !(pw.n > 1) ? pw.profile : `${pw.n} × ${pw.profile}`;
-    add(L(`Riegel ${name}`, `Waler ${name}`), Math.max(pw.etaM, pw.etaV, pw.etaVM));
+    add(L(`Riegel ${name}`, `Waler ${name}`), Math.max(pw.etaM, pw.etaV, pw.etaVM), '', { part: 'waler' });
   }
-  if (r.brace && r.brace.limit) add(L('Stützbock in den Grenzen des Herstellers', 'Brace frame within the manufacturer’s limits'), r.brace.limit.eta, r.brace.limit.parts.length > 1 ? (r.brace.limit.parts[0].eta >= r.brace.limit.parts[1].eta ? L('Frischbetondruck', 'fresh concrete pressure') : L('Bockabstand', 'frame spacing')) : '');
-  if (r.brace) add(r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), r.brace.eta);
+  if (r.brace && r.brace.limit) add(L('Stützbock in den Grenzen des Herstellers', 'Brace frame within the manufacturer’s limits'), r.brace.limit.eta, r.brace.limit.parts.length > 1 ? (r.brace.limit.parts[0].eta >= r.brace.limit.parts[1].eta ? L('Frischbetondruck', 'fresh concrete pressure') : L('Bockabstand', 'frame spacing')) : '', { part: 'frame' });
+  if (r.brace) add(r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), r.brace.eta, '', { part: 'slab', help: L('Bockabstand verkleinern oder „berechnen“ wählen', 'reduce the frame spacing or choose “calculate”') });
   if (r.members) {
     const m = r.members;
-    add(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV || 0));
-    if (m.beam.ok) add(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV));
-    add(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM));
-    add(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta);
+    add(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV || 0), '', { part: 'sheet' });
+    if (m.beam.ok) add(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV), '', { part: 'beam' });
+    add(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM), '', { part: 'waler' });
+    add(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta, '', { part: 'waler' });
   }
-  // ausserhalb des Gültigkeitsbereichs von DIN 18218 weitergerechnet (H > 10 m, t_E > 20 h): „!“ statt ✓ (RA1)
-  const scope = all.fw.warnings.filter((w) => w.key === 'hMax' || w.key === 'tEAbove');
-  const caution = scope.length ? L(`Ausserhalb des Gültigkeitsbereichs von DIN 18218 (${scope.map((w) => (w.key === 'hMax' ? 'H &gt; 10 m' : 't<sub>E</sub> &gt; 20 h')).join(', ')}) – siehe Warnung`, `Outside the scope of DIN 18218 (${scope.map((w) => (w.key === 'hMax' ? 'H &gt; 10 m' : 't<sub>E</sub> &gt; 20 h')).join(', ')}) – see warning`) : '';
-  return resultHtml({ checks, head: { warnings: warnCount(model, all, msgs), caution }, panels: [pressurePanel, forcePanel, systemPanel] });
+  // „!“ statt ✓: ausserhalb des Gültigkeitsbereichs von DIN 18218 weitergerechnet (H > 10 m, t_E > 20 h; RA1) oder
+  // ein tragendes Teil ist nicht nachgewiesen bzw. zeigt „prüfen“ (Rechenrunde 24.12., L-2: vorher „✓ Alle …
+  // erfüllt“ neben „nicht nachgewiesen“)
+  const why = [];
+  const scope = r.warnings.filter((w) => w.key === 'hMax' || w.key === 'tEAbove');
+  if (scope.length) why.push(L(`Ausserhalb des Gültigkeitsbereichs von DIN 18218 (${scope.map((w) => (w.key === 'hMax' ? 'H &gt; 10 m' : 't<sub>E</sub> &gt; 20 h')).join(', ')}) – siehe Warnung`, `Outside the scope of DIN 18218 (${scope.map((w) => (w.key === 'hMax' ? 'H &gt; 10 m' : 't<sub>E</sub> &gt; 20 h')).join(', ')}) – see warning`));
+  // Rahmenschalung mit rechnerisch negativer Ankerlage (Entscheid 24.12.): kein ✕, aber „!“ – es gelten Ankeranordnung
+  // und zulässiger Frischbetondruck des Herstellers, das Balkenmodell über die Ankerlagen ist hier zu grob
+  if (r.coarse && r.coarse.length) why.push(L(`${r.coarse.map((x) => lvl(x.name)).join(', ')}: rechnerisch negative Kraft – Rechnung als Durchlaufträger hier zu grob, es gelten Ankeranordnung und zulässiger Frischbetondruck des Herstellers (siehe Warnung)`, `${r.coarse.map((x) => lvl(x.name)).join(', ')}: negative force in the calculation – the continuous-beam model is too coarse here, the manufacturer’s tie layout and permissible fresh concrete pressure apply (see warning)`));
+  // Fusslager (Rechenrunde 24.12. (6)): System trägt nur mit dem Schalungsfuss – die Fusskraft ist nicht nachgewiesen
+  if (r.foot) why.push(footText(r, model.pressure.method === 'liquid', model.system.gurtMode === 'auto'));
+  const open = unproven(r);
+  if (open.length) why.push(`${L('Nicht nachgewiesen', 'Not checked')}: ${open.join(' · ')}`);
+  return { checks, caution: why.join('<br>') };
+}
+
+// Tragende Teile ohne Nachweis (Kopf „!“): Stützbock ohne Belastungstabelle (eigener Bock, Katalogbock ohne Tabelle)
+// oder ausserhalb der Tabelle, Pfosten über dem Strebenanschluss, Schalhaut ohne Schubwert
+function unproven(r) {
+  const out = [];
+  const b = r.brace;
+  // wie die Zeile „prüfen“ des Stützbocks in partsResults
+  const over = !!b && !!b.limit && b.limit.eta > 1 + 1e-9;
+  if (b && !over && (!b.frame || !b.emax)) out.push(b.frame ? L('Stützbock (keine Belastungstabelle hinterlegt)', 'brace frame (no load table stored)') : L('eigener Stützbock (Strebe, Pfosten, Anschlüsse)', 'own brace frame (strut, post, connections)'));
+  else if (b && !over && ((b.pmax && r.pressure.sigma > b.pmax + 1e-9) || b.outside || (b.emax && b.mode === 'given' && b.e > b.emax + 1e-9))) out.push(L('Stützbock (ausserhalb der Belastungstabelle)', 'brace frame (outside the load table)'));
+  if (b && !b.frame && b.above && b.above.length) out.push(L('Pfosten über dem Strebenanschluss (Biegung)', 'post above the strut connection (bending)'));
+  if (r.members && r.members.sheet.etaV === null) out.push(L('Schub der Schalhaut (kein Schubwert)', 'shear of the sheathing (no shear value)'));
+  return out;
+}
+
+// Gesamturteil wie im Kopf der Karte, ohne HTML: { tone: 'good' | 'tight' | 'warn' | 'bad', total, bad: [{ title, part,
+// help }], caution }. fixit.js meldet damit Erfolg nur, wenn auch das Urteil nicht ✕ ist (Rechenrunde 24.12., K2).
+export function verdict(model, all) {
+  // Klartext für den Toast (textContent): die Formel in Klammern hinter dem Titel fällt weg („Grundbruch“ statt
+  // „Grundbruch (F ≥ F_erf)“), übrige Indizes ohne Unterstrich, Zeichen statt &gt; (Änderungsprüfung 24.12., Fund 4)
+  const plain = (s) => String(s).replace(/\s*\([^()]*<sub>[^()]*\)/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const { checks, caution } = all.trench ? trenchChecks(model, all.trench) : all.fw ? pressureChecks(model, all.fw) : { checks: [], caution: '' };
+  const v = verdictOf(checks);
+  const tone = caution && v.tone !== 'bad' ? 'warn' : v.tone;
+  // Vorsicht-Zeile: der Grund in Klammern bleibt stehen („(tE > 20 h)“), nur die Auszeichnung fällt weg
+  // (Änderungsprüfung 2, Fund 5: plain strich „(H > 10 m, t_E > 20 h)“ ganz)
+  const text = (s) => String(s).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return { tone, total: v.total, bad: v.bad.map((c) => ({ title: plain(c.title), govern: plain(c.govern || ''), part: c.part || null, help: c.help || '' })), caution: text(caution.replace(/<br>/g, '; ')) };
 }
 
 // Ergebnis je Zeile der Schalungsteile unter der Skizze: { schlüssel: HTML } mit Ausnutzung und dem massgebenden
@@ -188,7 +283,7 @@ export function partsResults(model, all) {
     else out.waler = pill(wl[1], `${wl[0]} · ℓ = ${fm(mw.l)} m`);
     const mmw = (v) => f((v || 0) * 1000);
     out.flat = pill(m.flatness.eta, `Σ w = ${mmw(m.flatness.wSum)} mm`)
-      + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${m.waler.doka ? L('Gurt ohne Wert (Doka)', 'waler no value (Doka)') : `${L('Gurt', 'waler')} ${mmw(m.waler.w)}`}</span>`;
+      + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.wFlat : 0)}${m.beam.ok && mmw(m.beam.wFlat) !== mmw(m.beam.w) ? L(` (bis zum Spiegel; darüber ${mmw(m.beam.w)})`, ` (up to the surface; above it ${mmw(m.beam.w)})`) : ''} + ${m.waler.doka ? L('Gurt ohne Wert (Doka)', 'waler no value (Doka)') : `${L('Gurt', 'waler')} ${mmw(m.waler.w)}`}</span>`;
   }
   if (r.panelWaler) {
     // Rahmenschalung mit Stützböcken: Riegel über den Bockabstand
@@ -253,21 +348,92 @@ function rawMessages(model, all) {
         : { kind: 'warn', path: 'pressure.es.temp', text: L(`Betontemperatur ${v(w.temp, 1)} °C unter der Tabelle (5 … 30 °C): Randwert verwendet, der Druck kann grösser sein.`, `Concrete temperature ${v(w.temp, 1)} °C below the table (5 … 30 °C): edge value used, the pressure may be higher.`) }); break;
       case 'capped': out.push({ kind: 'note', text: L(`Der Rechenwert ${v(w.raw)} kN/m² liegt über dem hydrostatischen Druck γ·H = ${v(w.hydro)} kN/m²: Es gilt γ·H.${w.outside ? ' Damit liegt die Rechnung auch ausserhalb des Gültigkeitsbereichs von DIN 18218 (H > 10 m bzw. t_E > 20 h) auf der sicheren Seite.' : ''}`, `The computed value ${v(w.raw)} kN/m² exceeds the hydrostatic pressure γ·H = ${v(w.hydro)} kN/m²: γ·H governs.${w.outside ? ' So the calculation is on the safe side even outside the scope of DIN 18218 (H > 10 m or t_E > 20 h).' : ''}`) }); break;
       case 'negativeReaction': {
-        // Rahmenschalung: Ankerlage über dem Betonspiegel bekommt rechnerisch nur einen kleinen Zug zur Wand – Hinweis
+        // Rahmenschalung mit Stützböcken (keine Anker): Riegel über dem Betonspiegel bekommt rechnerisch nur einen
+        // kleinen Zug zur Wand – Hinweis
         const neg = all.fw.reactions.filter((q) => q.R < -1e-9);
-        if (all.fw.panel && neg.every((q) => q.s > all.fw.H - 1e-9)) {
+        if (all.fw.panel && !all.fw.ties && neg.every((q) => q.s > all.fw.H - 1e-9)) {
           if (all.fw.brace) out.push({ kind: 'note', text: L(`Riegel ${neg.map((q) => q.name).join(', ')} liegt über dem Betonspiegel und bekommt rechnerisch einen kleinen Zug zur Wand (${neg.map((q) => f(q.R)).join(', ')} kN/m). Riegel und Anschluss am Bock trotzdem einbauen; Kippmoment und Bockkräfte gelten.`, `Waler ${neg.map((q) => q.name).join(', ')} lies above the concrete surface and gets a small pull towards the wall in the calculation (${neg.map((q) => f(q.R)).join(', ')} kN/m). Install the waler and its connection to the frame anyway; overturning moment and frame forces apply.`) });
           else out.push({ kind: 'note', text: L(`Ankerlage ${neg.map((q) => q.name).join(', ')} liegt über dem Betonspiegel und bekommt rechnerisch kaum Last (${neg.map((q) => f(q.R)).join(', ')} kN/m). Anker trotzdem einbauen; die übrigen Ankerkräfte gelten.`, `Tie level ${neg.map((q) => q.name).join(', ')} lies above the concrete surface and gets hardly any load in the calculation (${neg.map((q) => f(q.R)).join(', ')} kN/m). Install the ties anyway; the other tie forces apply.`) });
           break;
         }
-        out.push({ kind: 'warn', text: all.fw.panel ? L('Eine Ankerlage bekommt rechnerisch eine negative Kraft: Die Rechnung als Durchlaufträger über die Ankerlagen ist hier zu grob. Aufbau und Ankerung nach der Unterlage des Herstellers prüfen.', 'A tie level gets a negative force in the calculation: the continuous-beam model over the tie levels is too coarse here. Check the arrangement and tie layout in the manufacturer’s document.') : L(`Lagerkraft negativ an Gurt ${all.fw.reactions.filter((q) => q.R < -1e-9).map((q) => `${q.name} (${f(q.R).replace("-", "−")} kN/m)`).join(', ')}: Der Gurt zieht die Schalung ${model.pressure.method === 'liquid' ? 'zur Flüssigkeit' : 'zum Beton'} hin. Gurte anders verteilen.`, `Negative reaction at waler ${all.fw.reactions.filter((q) => q.R < -1e-9).map((q) => `${q.name} (${f(q.R).replace("-", "−")} kN/m)`).join(', ')}: the waler pulls the formwork towards the ${model.pressure.method === 'liquid' ? 'liquid' : 'concrete'}. Rearrange the walers.`) });
+        // Trägerschalung und Stütze: nur wenn das System ohne Druckanker nicht trägt (pushed) → Meldung am Feld (rot
+        // über fieldMarks), Nachweiszeile ✕; ausgefallene Anker meldet 'droppedTies'
+        const pushed = all.fw.pushed || [];
+        const coarse = all.fw.coarse || [];
+        // Lage mit Ankern und Kraft um null (formwork.js pushLimit, weder pushed noch coarse): kein Druck im Anker, nur
+        // Hinweis – je Lage genau eine Aussage, „kaum Last“ nie neben einem deutlich negativen Wert, wo auch immer die
+        // Lage liegt (Änderungsprüfung 2, Funde 1 bis 3). Mehrere Lagen: Mehrzahl.
+        const hard = [...pushed, ...coarse].map((q) => q.name);
+        const slight = all.fw.ties ? neg.filter((q) => !hard.includes(q.name)) : [];
+        if (slight.length) {
+          const surface = model.pressure.method === 'liquid' ? model.pressure.liquid.level : all.fw.H;
+          const over = slight.every((q) => q.s > surface + 1e-9);
+          const many = slight.length > 1;
+          const list = slight.map((q) => `${q.name} (${f(q.R).replace('-', '−')} kN/m)`).join(', ');
+          const what = all.fw.panel ? (many ? L('Ankerlagen', 'Tie levels') : L('Ankerlage', 'Tie level')) : (many ? L('Gurte', 'Walers') : L('Gurt', 'Waler'));
+          const top = model.pressure.method === 'liquid' ? L('Flüssigkeitsspiegel', 'liquid surface') : L('Betonspiegel', 'concrete surface');
+          out.push({ kind: 'note', text: over
+            ? L(`${what} ${list} ${many ? 'liegen' : 'liegt'} über dem ${top} und ${many ? 'bekommen' : 'bekommt'} rechnerisch kaum Last. Anker trotzdem einbauen; die übrigen Ankerkräfte gelten.`, `${what} ${list} ${many ? 'lie' : 'lies'} above the ${top} and ${many ? 'get' : 'gets'} hardly any load in the calculation. Install the ties anyway; the other tie forces apply.`)
+            : L(`${what} ${list} ${many ? 'bekommen' : 'bekommt'} rechnerisch kaum Last (Kraft um null): Das zählt nicht als Druck im Anker. Anker trotzdem einbauen; die übrigen Ankerkräfte gelten.`, `${what} ${list} ${many ? 'get' : 'gets'} hardly any load in the calculation (force around zero): this does not count as compression in the tie. Install the ties anyway; the other tie forces apply.`) });
+          if (!hard.length) break;
+        }
+        if (pushed.length) {
+          const list = pushed.map((q) => `${q.name} (${f(q.R).replace('-', '−')} kN/m)`).join(', ');
+          const idx = model.system.gurts.findIndex((y) => Math.abs(y - pushed[0].s) < 1e-6);
+          const path = all.fw.panel ? 'system.panel.stack' : model.system.gurtMode === 'auto' ? 'system.auto.n' : idx >= 0 ? `system.gurts.${idx}` : '';
+          const many = pushed.length > 1;
+          const to = model.pressure.method === 'liquid' ? L('zur Flüssigkeit', 'liquid') : L('zum Beton', 'concrete');
+          out.push({ kind: 'warn', path, text: L(
+            `System ohne Druckanker nicht tragfähig: ${many ? 'Die Gurte' : 'Gurt'} ${list} ${many ? 'ziehen' : 'zieht'} die Schalung ${to} hin (Druck im Anker), ein Anker nimmt aber nur Zug auf – und ohne ${many ? 'diese Gurte' : 'diesen Gurt'} bleiben zu wenige Lager für den Träger. Die Werte sind mit Druck im Anker gerechnet und gelten so nicht. Gurte anders verteilen.`,
+            `System not stable without ties in compression: ${many ? 'walers' : 'waler'} ${list} ${many ? 'pull' : 'pulls'} the formwork towards the ${to} (compression in the tie), but a tie takes tension only – and without ${many ? 'these walers' : 'this waler'} too few supports remain for the beam. The values are calculated with compression in the tie and do not hold as they stand. Rearrange the walers.`) });
+          break;
+        }
+        // Einzahl nur bei einer Lage (Änderungsprüfung 3, Fund 3)
+        const hardN = all.fw.panel ? (coarse.length || neg.length) : neg.length;
+        const negList = neg.map((q) => `${q.name} (${f(q.R).replace('-', '−')} kN/m)`).join(', ');
+        out.push({ kind: 'warn', text: all.fw.panel
+          ? (hardN > 1
+            ? L('Mehrere Ankerlagen bekommen rechnerisch eine negative Kraft: Die Rechnung als Durchlaufträger über die Ankerlagen ist hier zu grob. Aufbau und Ankerung nach der Unterlage des Herstellers prüfen.', 'Several tie levels get a negative force in the calculation: the continuous-beam model over the tie levels is too coarse here. Check the arrangement and tie layout in the manufacturer’s document.')
+            : L('Eine Ankerlage bekommt rechnerisch eine negative Kraft: Die Rechnung als Durchlaufträger über die Ankerlagen ist hier zu grob. Aufbau und Ankerung nach der Unterlage des Herstellers prüfen.', 'A tie level gets a negative force in the calculation: the continuous-beam model over the tie levels is too coarse here. Check the arrangement and tie layout in the manufacturer’s document.'))
+          : (hardN > 1
+            ? L(`Lagerkräfte negativ an den Gurten ${negList}: Die Gurte ziehen die Schalung ${model.pressure.method === 'liquid' ? 'zur Flüssigkeit' : 'zum Beton'} hin. Gurte anders verteilen.`, `Negative reactions at walers ${negList}: the walers pull the formwork towards the ${model.pressure.method === 'liquid' ? 'liquid' : 'concrete'}. Rearrange the walers.`)
+            : L(`Lagerkraft negativ an Gurt ${negList}: Der Gurt zieht die Schalung ${model.pressure.method === 'liquid' ? 'zur Flüssigkeit' : 'zum Beton'} hin. Gurte anders verteilen.`, `Negative reaction at waler ${negList}: the waler pulls the formwork towards the ${model.pressure.method === 'liquid' ? 'liquid' : 'concrete'}. Rearrange the walers.`)) });
+        break;
+      }
+      case 'footSupport': {
+        // Fusslager (Rechenrunde 24.12. (6)): Hinweis am Feld, das den Fall auslöst – Spiegel tief: Betonierhöhe bzw.
+        // Füllhöhe; sonst der unterste Gurt. Orange, kein ✕; im Kopf „!“ (pressureChecks).
+        const liquid = model.pressure.method === 'liquid';
+        // Lage der Gurte: am untersten Gurt, bei Fusskraft zum Beton hin am obersten; die Marke wird rot (fieldMarks)
+        const gi = all.fw.foot.low ? -1 : model.system.gurts.findIndex((y) => Math.abs(y - footGurt(all.fw).s) < 1e-6);
+        // Gurte „automatisch“: am Abstand u des untersten bzw. o des obersten Gurts – die Eingabe, die es behebt
+        const auto = model.system.gurtMode === 'auto' || gi < 0;
+        const path = all.fw.foot.low ? (liquid ? 'pressure.liquid.level' : 'pressure.H') : auto ? (footUp(all.fw) ? 'system.auto.top' : 'system.auto.bottom') : `system.gurts.${gi}`;
+        out.push({ kind: 'warn', path, text: `${footText(all.fw, liquid, model.system.gurtMode === 'auto')}. ${L('Ohne Fusslager trüge das System nicht: Ein Anker nimmt nur Zug auf, und ohne die Druckanker blieben zu wenige Lager. Gehalten ist der Schalungsfuss in Wirklichkeit am Anschluss (Kicker, Vorbetonage, Bodenplatte).', 'Without the foot support the system would not be stable: a tie takes tension only, and without the ties in compression too few supports would remain. In reality the formwork foot is held at the connection (kicker, earlier pour, base slab).')}${all.fw.foot.soft && !all.fw.foot.same ? L(` Wie steif der Fuss hält, ist nicht bekannt: Gerechnet sind die Grenzfälle „Fuss fest“ (der Fuss trägt mit) und „Fuss nachgiebig“ (der Träger dreht um Gurt ${all.fw.foot.soft.name}, die übrigen Anker werden schlaff); für Anker, Gurt, Träger und Ebenheit gilt je der ungünstigere.`, ` How stiff the foot is held is not known: the limit cases “rigid foot” (the foot carries part of the load) and “yielding foot” (the beam rotates about waler ${all.fw.foot.soft.name}, the other ties go slack) are calculated; for ties, waler, beam and flatness the more unfavourable one applies in each case.`) : ''}` });
+        break;
+      }
+      case 'droppedTies': {
+        // Anker als reine Zuglager (Rechenrunde 24.12. (5)): ausgefallene Gurte – Hinweis am Gurtfeld (orange, nicht
+        // rot), kein ✕. soft: zählt in fixit.js nicht als „prüfen“ und nicht als neue Warnung.
+        const d = all.fw.dropped;
+        const many = d.length > 1;
+        const idx = model.system.gurts.findIndex((y) => Math.abs(y - d[0].s) < 1e-6);
+        const path = model.system.gurtMode === 'auto' ? 'system.auto.n' : idx >= 0 ? `system.gurts.${idx}` : '';
+        const names = d.map((q) => q.name).join(', ');
+        const vals = d.map((q) => dropValue(q.Rdrop)).join(', ');
+        const nAct = all.fw.reactions.length - d.length;
+        const rest = all.fw.foot ? (nAct > 1 ? 'das Fusslager und die übrigen Gurte' : 'das Fusslager und der übrige Gurt') : 'die übrigen Gurte';
+        const restEn = all.fw.foot ? (nAct > 1 ? 'the foot support and the other walers carry' : 'the foot support and the other waler carry') : 'the other walers carry';
+        out.push({ kind: 'warn', path, soft: true, text: many
+          ? L(`Gurte ${names} fallen aus (würden Druck bekommen: ${vals} kN/m) – ohne diese Anker gerechnet. Ein Anker nimmt nur Zug auf; die Last tragen ${rest}. Anker trotzdem einbauen: Bei anderem Füllstand können sie Zug bekommen.`, `Walers ${names} drop out (would get compression: ${vals} kN/m) – calculated without these ties. A tie takes tension only; ${restEn} the load. Install the ties anyway: at another fill level they can get tension.`)
+          : L(`Gurt ${names} fällt aus (würde Druck bekommen: ${vals} kN/m) – ohne diesen Anker gerechnet. Ein Anker nimmt nur Zug auf; die Last tragen ${rest}. Anker trotzdem einbauen: Bei anderem Füllstand kann er Zug bekommen.`, `Waler ${names} drops out (would get compression: ${vals} kN/m) – calculated without this tie. A tie takes tension only; ${restEn} the load. Install the ties anyway: at another fill level they can get tension.`) });
         break;
       }
       default: break;
     }
   }
   const pn = all.fw.panel;
-  const rate = model.pressure.method === 'din' || model.pressure.method === 'es';
+  const rate = rateMethod(model.pressure.method);
   if (pn && pn.eta > 1 + 1e-9) out.push({ kind: 'warn', path: 'system.panel.type', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > p_zul = ${pn.pzul} kN/m²: Die Rahmenschalung ${nm(pn.name)} ist dafür nicht ausgelegt. ${slowerText(model.pressure.method)}${rate ? ', Konsistenz oder Abbinden ändern' : ''} oder eine Trägerschalung bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > p_lim = ${pn.pzul} kN/m²: the panel formwork ${nm(pn.name)} is not designed for it. ${slowerText(model.pressure.method)}${rate ? ', change consistency or setting,' : ''} or design a timber-beam formwork.`) });
   // Rahmenschalung: Abstand fest (Elementbreite) – zu schwacher Anker ist ein Fehler der Wahl, nicht des Abstands
   const tp = all.fw.ties;
@@ -288,7 +454,9 @@ function rawMessages(model, all) {
     const sym = isTie ? 'a' : 'e';
     if (byW.a !== null) {
       out.push({ kind: 'note', path: isTie ? 'system.tie.spacingMode' : 'system.brace.spacingMode', text: isTie
-        ? L(`Ankerabstand auf a = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Der Anker allein erlaubte a = ${f(byW.a0)} m; dort lägen ${t.was}.`, `Tie spacing reduced to a = ${f(byW.a)} m, governed by the ${t.names}. The tie alone would allow a = ${f(byW.a0)} m; there: ${t.was}.`)
+        ? (all.fw.ties.capped
+          ? L(`Ankerabstand auf a = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Der Anker allein erlaubte a = ${reqText(all.fw.ties.aReq)} m, begrenzt auf die Wandlänge L = ${f(all.fw.length)} m; dort lägen ${t.was}.`, `Tie spacing reduced to a = ${f(byW.a)} m, governed by the ${t.names}. The tie alone would allow a = ${reqText(all.fw.ties.aReq)} m, limited to the wall length L = ${f(all.fw.length)} m; there: ${t.was}.`)
+          : L(`Ankerabstand auf a = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Der Anker allein erlaubte a = ${f(byW.a0)} m; dort lägen ${t.was}.`, `Tie spacing reduced to a = ${f(byW.a)} m, governed by the ${t.names}. The tie alone would allow a = ${f(byW.a0)} m; there: ${t.was}.`))
         : L(`Bockabstand auf e = ${f(byW.a)} m verkleinert, massgebend: ${t.names}. Anker und Tabelle allein erlaubten e = ${f(byW.a0)} m; dort lägen ${t.was}.`, `Frame spacing reduced to e = ${f(byW.a)} m, governed by the ${t.names}. Anchors and table alone would allow e = ${f(byW.a0)} m; there: ${t.was}.`) });
     } else {
       out.push({ kind: 'warn', path: 'members.waler.profile', text: L(`Kein ${isTie ? 'Ankerabstand' : 'Bockabstand'} ab ${sym} = ${f(byW.min)} m reicht für ${t.namesAcc} (bei ${sym} = ${f(byW.a0)} m: ${t.was}). Stärkeres oder doppeltes Profil wählen oder ${all.fw.panel ? 'einen Aufbau mit enger liegenden Ankerlagen' : 'die Gurte enger setzen'}.`, `No ${isTie ? 'tie' : 'frame'} spacing from ${sym} = ${f(byW.min)} m is enough for ${t.namesAcc} (at ${sym} = ${f(byW.a0)} m: ${t.was}). Choose a stronger or double section${all.fw.panel ? ', or a panel arrangement with closer tie levels' : ' or place the walers closer'}.`) });
@@ -296,6 +464,11 @@ function rawMessages(model, all) {
   }
   // Ebenheit, die kein kleinerer Abstand retten kann: Schalhaut und Träger allein schon über s_zul
   const mb = all.fw.members;
+  // K1 (Rechenrunde 24.12.): γ_F unter 1.5 wirkt beim Katalogträger nicht (zulässige Werte des Herstellers) – orange am Feld.
+  // soft: Der Hinweis hängt an Träger und γ_F, nicht am getauschten Teil – in fixit.js keine „neue Warnung“ (Fund 2)
+  if (mb && mb.beam.gammaFloor) out.push({ kind: 'warn', path: 'members.gammaF', soft: true, text: L(`γ_F = ${f(model.members.gammaF)} wirkt beim Träger nicht unter ${f(mb.beam.gammaF, 1)}: Die zulässigen Werte des Herstellers (zul. M, zul. Q) sind mit γ_F = ${f(mb.beam.gammaF, 1)} ermittelt. Träger gerechnet mit γ_F = ${f(mb.beam.gammaF, 1)}; eigene Bemessungswerte rechnen mit dem eingegebenen γ_F.`, `γ_F = ${f(model.members.gammaF)} has no effect below ${f(mb.beam.gammaF, 1)} for the beam: the manufacturer’s permissible values (perm. M, perm. Q) are derived with γ_F = ${f(mb.beam.gammaF, 1)}. Beam calculated with γ_F = ${f(mb.beam.gammaF, 1)}; own design values use the γ_F entered.`) });
+  // L-2: Schalhaut aus dem Katalog ohne Schubwert – Schub nicht nachgewiesen (Kopf „!“)
+  if (mb && mb.sheet.etaV === null) out.push({ kind: 'note', path: 'members.sheet.type', text: L('Schalhaut ohne Schubwert in der Unterlage: Der Schub der Schalhaut ist nicht nachgewiesen. Schubfestigkeit beim Hersteller erfragen und als „eigene Werte“ eingeben.', 'Sheathing without a shear value in the document: shear of the sheathing is not checked. Ask the manufacturer for the shear strength and enter it under “own values”.') });
   // eigener Träger: EI / M_Rd liegt bei Schalungsträgern bei rund 25 … 90 m; ein Faktor 10 daneben ist meist ein
   // Einheitenfehler (RA10, Prüfrunde 22.12.)
   const bm = model.members.beam;
@@ -304,7 +477,7 @@ function rawMessages(model, all) {
     if (q < 15 || q > 200) out.push({ kind: 'warn', path: 'members.beam.EI', text: L(`Eigener Träger: EI / M_Rd = ${f(q, 0)} m liegt ausserhalb von 15 … 200 m (Schalungsträger etwa 25 … 90 m). Werte und Einheiten prüfen: M_Rd in kNm, EI in kNm².`, `Own beam: EI / M_Rd = ${f(q, 0)} m is outside 15 … 200 m (formwork beams about 25 … 90 m). Check values and units: M_Rd in kNm, EI in kNm².`) });
   }
   if (mb && mb.flatness.eta > 1 + 1e-9) {
-    const rest = mb.sheet.w + (mb.beam.ok ? mb.beam.w : 0);
+    const rest = mb.sheet.w + (mb.beam.ok ? mb.beam.wFlat : 0);
     if (rest >= mb.flatness.limit - 1e-12) out.push({ kind: 'note', path: 'members.beam.spacing', text: L(`Ebenheit: Schalhaut und Träger biegen sich allein schon ${f(rest * 1000)} mm durch (zulässig ${f(mb.flatness.limit * 1000)} mm). Ein kleinerer ${all.fw.brace ? 'Bockabstand' : 'Ankerabstand'} hilft hier nicht: Träger enger oder steifer wählen oder die Gurte enger setzen.`, `Flatness: sheathing and beams alone already deflect ${f(rest * 1000)} mm (permissible ${f(mb.flatness.limit * 1000)} mm). A smaller ${all.fw.brace ? 'frame' : 'tie'} spacing does not help here: choose closer or stiffer beams or place the walers closer.`) });
   }
   const fr = all.fw.brace && all.fw.brace.frame;
@@ -398,7 +571,8 @@ export function shortText(text, max = 150) {
 export function fieldMarks(model, all, msgs = null) {
   const marks = [];
   const rows = {};
-  const add = (x, kind, list, index) => marks.push({ path: x.path, kind, text: x.text, short: shortText(x.text), list, index });
+  // soft: Hinweis am Feld, der in fixit.js nicht als „prüfen“ zählt (U-Bohlen, Rechenrunde 24.12. (2), Punkt 6)
+  const add = (x, kind, list, index) => marks.push({ path: x.path, kind, text: x.text, short: shortText(x.text), list, index, ...(x.soft ? { soft: true } : {}) });
   if (all.issues && all.issues.length) {
     all.issues.forEach((x, i) => { if (x.path) add(x, 'error', 'inputIssues', i); });
     return { marks, rows };
@@ -420,6 +594,14 @@ export function fieldMarks(model, all, msgs = null) {
     check('trench.strut.profile', r.strut.eta);
   }
   if (r && r.box) check('trench.box.L', Math.max(...r.box.plates.filter((q) => q.loaded).map((q) => q.eta)));
+  if (all.fw && all.fw.pushed && all.fw.pushed.length) {
+    // System ohne Druckanker nicht tragfähig: die Meldung am Feld wird rot (ausgefallene Anker bleiben Hinweis)
+    for (const k of marks) if (/^(system\.gurts\.\d+|system\.auto\.n)$/.test(k.path) && /^(System ohne Druckanker nicht tragfähig|System not stable without ties in compression)/.test(k.text)) k.kind = 'bad';
+  }
+  if (all.fw && all.fw.foot && !all.fw.foot.low) {
+    // Ohne Fusslager nicht tragfähig (Lage der Gurte): die Meldung am Gurtfeld wird rot
+    for (const k of marks) if (/^(system\.gurts\.\d+|system\.auto\.(bottom|top))$/.test(k.path) && /^(Ohne Fusslager nicht tragfähig|Not stable without a foot support)/.test(k.text)) k.kind = 'bad';
+  }
   if (all.fw) {
     for (const [key, html] of Object.entries(partsResults(model, all))) {
       if (/sch-pill bad/.test(html)) rows[key] = 'bad';

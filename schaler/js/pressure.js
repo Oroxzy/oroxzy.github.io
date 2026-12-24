@@ -33,6 +33,10 @@ export const DIN_TABLE_TE = [5, 10, 20];
 export const DIN_V_MAX = 7; // m/h, Annahme der Tabelle für F1–F4
 export const DIN_H_MAX = 10; // m, Fussnote a) für F1–F4
 
+// Verfahren, bei denen der Druck von der Steiggeschwindigkeit v abhängt (DIN 18218, Ertingshausen/Specht) – nur dort
+// gibt es die Eingabe zur Steiggeschwindigkeit, h_s und den Rat „langsamer betonieren“
+export const rateMethod = (method) => method === 'din' || method === 'es';
+
 export const isFlowing = (cls) => !('A' in (DIN_CLASSES[cls] || {}));
 
 // Faktor K1: Tabellenwert bei t_E = 5, 10 oder 20 h, sonst die allgemeine Formel (gilt für 5 h ≤ t_E ≤ 20 h).
@@ -139,14 +143,23 @@ export function maxPressure(input) {
   const sigma0 = atMin ? c.min : withK;
   const lambda = gamma / GAMMA_C;
   const temp = input.din.useTemp ? dinTemperatureFactor(cls, input.din.tPlace, input.din.tRef) : { factor: 1, off: true };
-  const raw = sigma0 * lambda * temp.factor;
+  // Rechenrunde 24.12. (2), Punkt 5: Mindestwert auch nach dem Temperatur-Abschlag (Annahme, sichere Seite). Vorher
+  // senkte der Abschlag (3 %/K, höchstens 30 %) σ unter den Mindestwert der Grundformel (F1, v = 0.2 m/h, +10 K: 17.5
+  // statt 25 kN/m²; SVB: 21 statt 30). Die Norm nennt „≥ 25“ bzw. „≥ 30“ an der Grundformel; ob das nach dem Abschlag
+  // gilt, belegt keine freie Quelle eindeutig (Leseprobe „Schalungsplanung“, Kap. 2.4, schweigt zur Reihenfolge).
+  // Indiz: Der PERI-Schalungslastenrechner (apps.peri.com/SLR) nennt nach dem Abschlag die Untergrenze 25.0 kN/m².
+  // Der Mindestwert geht wie bisher mit λ = γ_c/25.
+  const scaled = sigma0 * lambda * temp.factor;
+  const floor = c.min * lambda;
+  const tempMin = temp.factor < 1 && scaled < floor - 1e-9;
+  const raw = tempMin ? floor : scaled;
   // F1–F4 über 7 m/h: ausserhalb der Gleichungen (Annahme der Tabelle, Leseprobe Kap. 2.4, S. 36); der grösstmögliche
   // Wert ist der hydrostatische Druck (ebd., S. 37) – bis Prüfrunde 22.12. rechnete die App linear weiter (RA1)
   const vOut = !isFlowing(cls) && v > DIN_V_MAX + 1e-9;
   const capped = !vOut && raw > hydro;
   const sigma = vOut || capped ? hydro : raw;
   const hE = v * input.din.tE;
-  return { method, cls, v, k1, base, withK, atMin, min: c.min, sigma0, lambda, temp, raw, sigma, hs: sigma / gamma, hydro, capped, vOut, gamma, hE };
+  return { method, cls, v, k1, base, withK, atMin, min: c.min, sigma0, lambda, temp, raw, sigma, hs: sigma / gamma, hydro, capped, vOut, gamma, hE, ...(tempMin ? { tempMin, scaled } : {}) };
 }
 
 // Druckbild als Polygonzug von y = 0 bis y = top (Oberkante der Schalung).

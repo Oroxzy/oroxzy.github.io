@@ -331,7 +331,7 @@ export function pressureFigure(model, r) {
   }
   // H links am Schnitt
   s += K.vDim(26, yS, y0, liquid ? `h_F = ${f(surface)} m` : `H = ${f(r.H)} m`, xSecL);
-  if (r.top > surface + 1e-6) s += K.vDim(26, yT, yS, `${f(r.top - surface)} m`, xSecL);
+  if (r.top > surface + 1e-6) s += K.vDim(26, yT, yS, `${fm(Math.round((r.top - surface) * 1e6) / 1e6)} m`, xSecL); // 3.975 − 2.65 = 1.325, nicht „1.32“
   // Bodenplatte unter dem Schnitt (Bestand: engere Kreuzschraffur), rechts abgebrochen, darunter Erdkamm – zuunterst
   // gezeichnet; die Oberkante ist die Arbeitsfuge. Links endet sie bündig an der Baugrubenwand (einhäuptig: an der
   // Spritzbetonschale, deren Erdkamm unter der Platte weiterläuft) bzw. am Fels; zweihäuptig ist sie abgebrochen
@@ -370,10 +370,25 @@ export function pressureFigure(model, r) {
   if (knee.y > 1e-6 && model.pressure.method !== 'hydro') s += K.vDim(XB - 196, yS, Y(knee.y), `h_s = ${f(surface - knee.y)} m`, X(sigmaMax), { plate: true });
   // Träger mit Lagern (Gurte) und Lagerkräften
   s += K.line(XB, yT, XB, y0, pal.ink, 3, { cls: 'sk-beam', cap: 'square' });
-  for (const y of levels) s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}" stroke-linejoin="round"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}"/></g>`;
+  // ausgefallener Anker (Zuglager, formwork.js tensionOnly): Lager gestrichelt, kein Pfeil, „A fällt aus“
+  for (const g of r.reactions) if (g.out) {
+    const y = Y(g.s);
+    s += `<g class="sk-support-out"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${pal.paper}" stroke="${pal.muted}" stroke-width="${r1(w.thin + 0.3)}" stroke-dasharray="3 2" stroke-linejoin="round"/></g>`;
+  }
+  for (const y of r.reactions.filter((g) => !g.out).map((g) => Y(g.s))) s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}" stroke-linejoin="round"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}"/></g>`;
   const xr = XB + 22;
+  // Fusslager (formwork.js, out.foot): Lager am Schalungsfuss mit der Fusskraft
+  if (r.foot) {
+    s += `<g class="sk-support sk-support-foot"><path d="M${XB + 2},${r1(y0)} L${XB + 14},${r1(y0 - 7)} L${XB + 14},${r1(y0 + 7)} Z" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}" stroke-linejoin="round"/><line x1="${XB + 17}" y1="${r1(y0 - 9)}" x2="${XB + 17}" y2="${r1(y0 + 9)}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}"/></g>`;
+    s += K.arrow(xr + 56, y0, xr, y0, pal.react, { width: 2, head: 8, cls: 'sk-react' });
+    over += K.label(xr + 62, y0 + 4, `${L('Fuss', 'Foot')} = ${f(r.foot.R).replace('-', '−')}`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
+  }
   r.reactions.forEach((g) => {
     const y = Y(g.s);
+    if (g.out) {
+      over += K.label(xr + 4, y + 4, L(`${g.name} fällt aus`, `${g.name} drops out`), { color: pal.muted, cls: 'sk-muted', weight: '600' });
+      return;
+    }
     s += K.arrow(xr + 56, y, xr, y, pal.react, { width: 2, head: 8, cls: 'sk-react' });
     over += K.label(xr + 62, y + 4, `${g.name} = ${f(g.R).replace('-', '−')}`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
   });
@@ -406,7 +421,8 @@ export function beamFigure(model, r) {
   const K = drawKit('bm');
   const { S, pal, w } = K;
   const bs = r.members && r.members.beam && r.members.beam.ok ? r.members.beam : null;
-  const nodes = bs && bs.solution ? bs.solution.nodes : null;
+  // Biegelinie: die des Falls, aus dem die Durchbiegung für die Ebenheit kommt (formwork.js, beam.wLine)
+  const nodes = bs && bs.wLine ? bs.wLine.nodes : bs && bs.solution ? bs.solution.nodes : null;
   // gleicher Höhenmassstab wie der Schnitt: neben ihm liegen die Lager auf einer Höhe
   const { scaleY, top, total } = sectionFrame(model, r);
   const Y = (y) => top + (r.top - y) * scaleY;
@@ -419,14 +435,28 @@ export function beamFigure(model, r) {
   let s = '';
   let over = '';
   const keys = [0, ...r.reactions.map((g) => g.s), r.top];
+  // Fusslager als Hülle (formwork.js): Die Flächen zeigen den Grenzfall mit dem grösseren Moment (foot.shown) – der
+  // Name steht unter dem Titel; slack: Gurt, der in diesem Fall nichts trägt (hohler Knoten)
+  const envelope = !!(r.foot && r.foot.soft && !r.foot.same);
+  const caseName = (k) => (k === 'soft' ? L('Fall Fuss nachgiebig', 'case yielding foot') : L('Fall Fuss fest', 'case rigid foot'));
+  const caseSub = envelope ? caseName(r.foot.shown) : '';
+  // Biegelinie: Fall, der für die Ebenheit massgebend ist – er kann ein anderer sein als der von V und M
+  const wCase = envelope && bs && bs.wLine && bs.wLine.case ? bs.wLine.case : null;
+  // Bezug der Biegelinie, wenn er nicht die Lager des Stabs sind: Ebene der Anker durch Gurt P und den Gurt, der
+  // gerade anliegt (formwork.js, softFoot) – dann ist w am Fuss nicht null (Änderungsprüfung 7, Fund 4)
+  const wPlane = bs && bs.wLine && r.foot && r.foot.soft ? (bs.wLine.ref === 'back' ? r.foot.soft.backName : bs.wLine.ref === 'touch' ? r.foot.soft.touchName : null) : null;
+  const wRef = wPlane ? L(`bezogen auf Ankerebene ${[r.foot.soft.name, wPlane].sort().join('–')}`, `relative to tie plane ${[r.foot.soft.name, wPlane].sort().join('–')}`) : '';
+  const slack = (g, k = r.foot && r.foot.shown) => g.out || (envelope && !(g[k] > 1e-9));
   const panels = [
-    { key: 'V', kind: 'shear', title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: pal.shear, cls: 'sk-shear' },
-    { key: 'M', kind: 'moment', title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: pal.moment, cls: 'sk-moment' },
+    { key: 'V', kind: 'shear', sub: caseSub, title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: pal.shear, cls: 'sk-shear' },
+    { key: 'M', kind: 'moment', sub: caseSub, title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: pal.moment, cls: 'sk-moment' },
   ];
-  if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: pal.defl, cls: 'sk-defl' });
+  if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `${wCase ? `${caseName(wCase)} · ` : ''}${wRef ? `${wRef} · ` : ''}a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, caseKey: wCase, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: pal.defl, cls: 'sk-defl' });
   const X0 = xd + 64;
   const placed = []; // belegte Schilder [x, y, b, h]
-  const W = X0 + panels.length * PITCH - GAP + 52;
+  // die Zeile unter dem letzten Titel (Fallname und Träger) darf rechts nicht aus dem Bild laufen
+  const lastSub = panels[panels.length - 1].sub || '';
+  const W = X0 + panels.length * PITCH - GAP + Math.max(52, Math.ceil(textWidth(lastSub, 10) / 2 - HALF + 6));
   // Namen der Lager und punktierte Linien über alle Felder (die Masskette steht im Schnitt daneben)
   for (const g of r.reactions) {
     const y = Y(g.s);
@@ -456,7 +486,11 @@ export function beamFigure(model, r) {
     if (pn.key === 'w') s += `<polyline class="sk-defl-line" points="${polyPts(linePts)}" fill="none" stroke="${pn.color}" stroke-width="${r1(w.edge + 0.7)}" stroke-linejoin="round"/>`;
     else s += S.force(pn.kind, { points: poly }, { cls: `${pn.cls}-hatch` });
     s += K.line(xc, yT, xc, y0, pal.ink, w.cut, { cls: 'sk-beam' });
-    for (const g of r.reactions) s += `<circle class="sk-node" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.6" fill="${pal.ink}"/>`;
+    if (r.foot) s += `<circle class="sk-node sk-node-foot" cx="${r1(xc)}" cy="${r1(Y(0))}" r="2.6" fill="${pal.ink}"/>`;
+    // ausgefallener Anker: hohler Knoten (dort ist der Träger nicht gehalten)
+    for (const g of r.reactions) s += slack(g, pn.caseKey || (r.foot && r.foot.shown))
+      ? `<circle class="sk-node-out" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.6" fill="${pal.paper}" stroke="${pal.muted}" stroke-width="1"/>`
+      : `<circle class="sk-node" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.6" fill="${pal.ink}"/>`;
     over += K.txt(xc, 16, pn.title, { anchor: 'middle', size: 11.5, color: pal.muted, cls: 'sk-muted', weight: '600', ital: false });
     if (pn.sub) over += K.txt(xc, 31, pn.sub, { anchor: 'middle', size: 10, color: pal.muted, cls: 'sk-muted' });
     const small = (v) => Math.abs(v) < 0.03 * vmax;
@@ -782,7 +816,7 @@ export function frontFigure(model, r) {
   }
   for (const y of ys) s += extLine(X(xMax) + 24, Y(y), xd + DIM_STYLE.extOver, Y(y));
   // links: Höhe
-  s += K.vDim(X(xMin) - 30, yT, y0, `${f(Ht)}`, X(xMin));
+  s += K.vDim(X(xMin) - 30, yT, y0, `${fm(Ht)}`, X(xMin)); // NOE 2.65 + 1.325 = 3.975, nicht „3.98“
 
   const aria = panelWalers ? L('Ansicht der Rahmenschalung mit Elementen, Riegeln und Stützböcken', 'Elevation of the panel formwork with panels, walers and brace frames') : pn ? L('Ansicht der Rahmenschalung mit Elementen und Ankerstellen', 'Elevation of the panel formwork with panels and tie positions') : L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
   return K.open('sk-front sk-hatched', W, total, aria) + K.close(s + lab);
