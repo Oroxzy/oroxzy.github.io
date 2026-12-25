@@ -88,12 +88,13 @@ export const LIMIT = { slow: { move: 900, capture: 1400 }, fast: { move: 600, ca
 
 // Szene zu einem Zug. plan: Ergebnis von planMotion (board.js); kind: 'slow' (Gegner), 'fast' (eigener Klick, Zurück/Vor),
 // 'drop' (gezogen: die Figur steht schon, sie schlägt nur noch zu). xy(feld) → Ort [x, y] in Feldern auf dem Schirm.
-// extra: { flipped, mate: Feld des mattgesetzten Königs }.
+// extra: { flipped, mate: Feld des mattgesetzten Königs, shot: Zeiten des Böllerschusses, mit dem ein Bauer schlägt (salute.js SOLO), aim: welches Bild er dabei zeigt (salute.js AIM, aimRow) }.
 // Ergebnis: { delay, actors, victims, cues: [{ at, name, … }], hitAt, landAt, mate, total }
 //   actor:  { from, to, piece, was, style, face, segments: [{ t0, t1, anim, loops, a, b, hop, ease, face }], swapAt, end }
 //   victim: { square, piece, at: Zeit des Treffers, face, push: [x, y], until, strike }
 //   cues:   'walk' | 'gallop' | 'grind' beim Losgehen, 'hit' beim Treffer (sound: 'capture' | 'zap'), 'promote' bei der
-//           Verwandlung, 'land' wenn die Figur steht
+//           Verwandlung, 'land' wenn die Figur steht; beim Böllerschuss dazu 'aim' (der Ton erfährt früh genug vom Knall)
+//           und 'spark' (es zündet)
 // Zeiten in ms ab Beginn. landAt = die Figur steht auf ihrem Feld; total = alles ist vorbei. Ohne Schlagen dauert der
 // Gegnerzug höchstens 900 ms, mit Schlagen höchstens 1400 ms (LIMIT); eigene Züge laufen um ein Drittel schneller.
 // Der Jubel des Siegers und der Fall des Königs beim Matt kommen danach dazu; der grosse Jubel aller Figuren (cheerPlan,
@@ -108,7 +109,7 @@ export function planScene(plan, kind, xy, extra = {}) {
     const style = STYLE[move.was.type], a = xy(move.from), b = xy(move.to);
     const dx = b[0] - a[0], distance = Math.hypot(dx, b[1] - a[1]);
     const actor = { from: move.from, to: move.to, piece: move.piece, was: move.was, style, face: facing(dx, home(move.was.color)), segments: [], swapAt: null, end: 0 };
-    const victim = index === 0 ? plan.captured[0] : null;
+    const victim = index === 0 ? plan.captured[0] : null, shot = victim && move.was.type === 'p' ? extra.shot : null;
     let t = delay + (index ? ms(90) : 0);                       // Rochade: der Turm setzt sich etwas später in Gang
     const walk = (from, to, time, more = {}) => {
       const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
@@ -116,12 +117,24 @@ export function planScene(plan, kind, xy, extra = {}) {
       t += time;
     };
     const hold = (anim, time, at, more = {}) => { actor.segments.push({ t0: t, t1: t + time, anim, loops: 1, a: at, b: at, hop: 0, ease: 'hold', ...more }); t += time; };
+    // der Bauer schlägt mit dem Böller: Er zielt auf den Gegner (towards: dessen Ort auf dem Schirm), der Treffer ist der Knall, und
+    // er steht so, bis das Feuer aus ist
+    const shoot = (at, towards, raise) => {
+      const frame = ANIM.strike[2], aim = shot.row(towards[1] - at[1]);
+      scene.hitAt = t + raise;
+      if (raise > shot.draw * 2) hold('strike', shot.draw, at, { frame });
+      hold('strike', scene.hitAt - t + shot.stay, at, { frame, aim, kick: [scene.hitAt, scene.hitAt + shot.kick] });
+      hold('strike', shot.lower, at, { frame });
+      scene.cues.push({ at: Math.max(0, scene.hitAt - shot.ready), name: 'aim', sound: style.hit }, { at: scene.hitAt - shot.spark, name: 'spark', from: actor });
+    };
     if (kind === 'drop') {
       // gezogen: die Figur steht schon auf dem Zielfeld und schlägt von dort zu
       if (victim) {
-        scene.hitAt = t + 80;
+        const v = xy(victim.square), up = b[1] - a[1];
+        if (shot) shoot(b, [b[0], b[1] + up], 100); else { scene.hitAt = t + 80; hold('strike', 220, b, { from: 0.34 }); }
         scene.victims.push(fallen(victim, scene.hitAt, xy, a, b, 380, style.strike, home));
-        hold('strike', 220, b, { from: 0.34 });
+        // er steht schon auf dem Feld des Gegners: Der weicht vor ihm zurück, dorthin, wohin der Böller zeigt
+        if (shot) { const [sx, sy] = shot.at[shot.row(up)]; scene.victims[0].shove = [b[0] + sx * actor.face - v[0], b[1] + sy - v[1]]; }
       }
     } else if (!victim) {
       // gewöhnlicher Zug: Bauer marschiert, Springer springt im Bogen, Turm schiebt, Läufer und Dame gleiten
@@ -139,7 +152,7 @@ export function planScene(plan, kind, xy, extra = {}) {
       } else {
         // heran bis kurz vor den Gegner (Läufer und Dame bleiben weiter weg und zaubern), zuschlagen, aufs Feld treten.
         // en passant: der Gegner steht neben dem Startfeld, der Bauer sticht von dort zu.
-        const reach = style.strike === 'magic' ? 1.2 : style.strike === 'ram' ? 0.62 : 0.8;
+        const reach = shot ? shot.reach : style.strike === 'magic' ? 1.2 : style.strike === 'ram' ? 0.62 : 0.8;
         const gap = Math.hypot(v[0] - a[0], v[1] - a[1]);
         const part = victim.square !== move.to ? 0 : Math.max(0, (gap - reach) / gap);
         const stop = [a[0] + (v[0] - a[0]) * part, a[1] + (v[1] - a[1]) * part];
@@ -147,9 +160,8 @@ export function planScene(plan, kind, xy, extra = {}) {
         actor.face = turn;
         if (part > 0.01) walk(a, stop, ms(Math.min(500, 200 + gap * part * 75)), { ease: style.strike === 'ram' ? 'ram' : 'walk' });
         const ram = style.strike === 'ram';
-        scene.hitAt = t + ms(ram ? 60 : 170);
+        if (shot) shoot(stop, v, ms(shot.raise)); else { scene.hitAt = t + ms(ram ? 60 : 170); hold('strike', ms(ram ? 200 : 300), stop, ram ? { from: 0.34 } : {}); }
         scene.victims.push(fallen(victim, scene.hitAt, xy, stop, v, ms(430), style.strike, home));
-        hold('strike', ms(ram ? 200 : 300), stop, ram ? { from: 0.34 } : {});
         walk(stop, b, ms(Math.min(400, 240 + Math.hypot(b[0] - stop[0], b[1] - stop[1]) * 110)), { face: facing(b[0] - stop[0], turn) });
       }
     }
@@ -181,7 +193,8 @@ function fallen(victim, at, xy, from, to, time, strike, home) {
   return { square: victim.square, piece: victim.piece, at, face: facing(from[0] - vx, home(victim.piece.color)), push: [(dx / length) * far, (dy / length) * far], until: at + time, strike, from: [vx, vy] };
 }
 
-// Ort und Bild eines Darstellers zur Zeit t: { x, y, lift, frame, face } (x, y in Feldern, lift = Höhe über dem Boden);
+// Ort und Bild eines Darstellers zur Zeit t: { x, y, lift, frame, face, kick } (x, y in Feldern, lift = Höhe über dem Boden,
+// aim = er zielt mit dem Böller in diese Richtung, sonst −1; kick = Rückstoss: ja oder nein);
 // null, wenn er sich in dieser Szene nicht rührt (gezogen, ohne Schlag)
 export function actorAt(actor, t) {
   const segments = actor.segments;
@@ -195,10 +208,12 @@ export function actorAt(actor, t) {
   const lift = segment.hop ? segment.hop * 4 * p * (1 - p) : 0;
   let frame;
   if (t < segment.t0 || t >= actor.end) frame = ANIM.idle[0];
+  else if (segment.frame !== undefined) frame = segment.frame;
   else if (segment.land && p > 0.7) frame = ANIM[segment.land][0];              // Springer bäumt sich vor der Landung auf
   else if (segment.from) frame = animFrame(segment.anim, segment.from + p * (1 - segment.from));
   else frame = animFrame(segment.anim, p, segment.loops);
-  return { x, y, lift, frame, face: segment.face ?? actor.face };
+  const kick = Boolean(segment.kick) && t >= segment.kick[0] && t < segment.kick[1], aim = t >= segment.t0 && t < actor.end ? segment.aim ?? -1 : -1;
+  return { x, y, lift, frame, face: segment.face ?? actor.face, aim, kick };
 }
 
 function ease(kind, p) {
@@ -210,13 +225,14 @@ function ease(kind, p) {
 }
 
 // Bild eines geschlagenen Darstellers zur Zeit t: steht bis zum Treffer, fällt in vier Bildern und wird dabei
-// weggestossen, liegt, blinkt und ist am Ende (until) weg. { frame, x, y, visible, hit }
+// weggestossen, liegt, blinkt und ist am Ende (until) weg. shove: so weit weicht er schon vorher zurück. { frame, x, y, visible, hit }
 export function victimAt(victim, t) {
-  if (t < victim.at) return { frame: ANIM.idle[0], x: 0, y: 0, visible: true, hit: false };
+  const [sx, sy] = victim.shove ?? [0, 0], back = Math.max(0, Math.min(1, t / (victim.at * 0.6)));
+  if (t < victim.at) return { frame: ANIM.idle[0], x: sx * back, y: sy * back, visible: true, hit: false };
   const p = Math.min(1, (t - victim.at) / (victim.until - victim.at));
   const fall = Math.min(1, p / 0.6), slide = 1 - (1 - fall) * (1 - fall);
   const blink = p < 0.7 || Math.floor((p - 0.7) / 0.075) % 2 === 1;
-  return { frame: animFrame('die', fall), x: victim.push[0] * slide, y: victim.push[1] * slide, visible: blink && p < 1, hit: p < 0.14 };
+  return { frame: animFrame('die', fall), x: sx + victim.push[0] * slide, y: sy + victim.push[1] * slide, visible: blink && p < 1, hit: p < 0.14 };
 }
 
 // Matt: Bild des fallenden Königs und des jubelnden Siegers zur Zeit t. { king, cheer: Bild oder null, hop }

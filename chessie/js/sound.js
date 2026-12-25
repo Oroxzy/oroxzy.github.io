@@ -1,8 +1,12 @@
-// Klänge (web/sounds, erzeugt mit tools/klaenge.ps1). Nach aussen nur zwei Funktionen:
+// Klänge (web/sounds, erzeugt mit tools/klaenge.ps1). Nach aussen vor allem:
 //   initSound(button)  macht den Knopf zum Schalter „Ton an/aus“ und lädt die Klänge im Hintergrund
 //   sfx(name)          spielt einen Klang; wirft nie und tut ohne Ton nichts
+//   readySound()       weckt den Ton schon beim Klick, damit der erste Knall gleich danach nicht zu spät kommt
+//   shot(delay, …)     ein Böllerschuss auf die Tausendstel genau (nur im bayrischen Aussehen)
 // Beim Laden werden Stille am Anfang und Ende abgeschnitten und alle Klänge auf dieselbe Lautheit gebracht;
 // wie laut ein Klang dann im Spiel ist, steht in SOUNDS.
+
+import { XMAS, BAYERN } from './look.js';
 
 const STORE = 'chessie-sound';
 const FOLDER = 'sounds/';
@@ -10,8 +14,13 @@ const SILENCE = 0.012;        // darunter gilt ein Wert als Stille
 const LOUDNESS = 0.2;         // Ziel: Effektivwert der lautesten 50 ms
 const GLOW_GAP_MS = 4000;
 const LATE_MS = 600;          // ist ein Klang so spät noch nicht geladen, fällt er weg
-// im Wintermodus (index.html setzt data-season="xmas") springen die Springer als Rentiere: Schellen statt Hufe auf Stein
-const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
+// Böllerschuss im bayrischen Aussehen (shot): eine Aufnahme, für jeden Bauern etwas anders in Höhe, Lautstärke und Ort
+const BANG = 'boeller';
+const BANG_PITCH = [1, 0.95, 1.04, 0.98, 1.06, 0.93, 1.02, 0.96], BANG_LOUD = [1, 0.92, 0.97, 0.9, 0.96, 0.93, 0.91, 1];
+// Verstärkung der Aufnahme, gemessen so, wie das Ohr hört (K-Bewertung, lauteste 100 ms): Beim Schlagen ist der Knall so laut wie
+// Speer und Schwert (capture, im Mittel −14 dB), eher etwas darüber (−12 dB), denn er hat mehr Tiefen, und kleine Lautsprecher
+// schlucken sie. Die ganze Reihe des Saluts ist zusammen so laut wie ein solcher Schlag (−14 dB)
+const BANG_SOLO = 0.92, BANG_ROW = 0.5;
 
 // name → { files, gain }; mehrere Dateien wechseln sich ab
 export const SOUNDS = {
@@ -22,7 +31,7 @@ export const SOUNDS = {
   crumble: { files: ['crumble_1', 'crumble_2'], gain: 0.7 },  // ein geschlagener Turm zerbröckelt
   zap: { files: ['zap_1', 'zap_2'], gain: 0.8 },            // Schlag von Läufer und Dame
   walk: { files: ['walk_1', 'walk_2'], gain: 0.35 },        // Schritte, starten mit der Bewegung
-  gallop: { files: XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },
+  gallop: { files: XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
   grind: { files: ['grind'], gain: 0.4 },
   castle: { files: ['castle'], gain: 0.85 },
   promote: { files: ['promote'], gain: 0.75 },
@@ -37,7 +46,7 @@ export const SOUNDS = {
   glow: { files: ['glow.wav'], gain: 0.3 },                 // „Feenstaub“, wenn ein Knopf zu leuchten beginnt (tools/leucht-klang.mjs)
   undo: { files: ['undo'], gain: 0.4 },
   flip: { files: ['flip'], gain: 0.5 },
-  newgame: { files: ['newgame'], gain: 0.6 },
+  newgame: { files: [BAYERN ? BANG : 'newgame'], gain: 0.6 },  // im bayrischen Aussehen statt des Trommelwirbels der Böllersalut (shot)
   win: { files: ['win'], gain: 0.8 },
   lose: { files: ['lose'], gain: 0.7 },
   draw: { files: ['draw'], gain: 0.65 },
@@ -97,6 +106,8 @@ function wake() {
   if (context.state !== 'running') context.resume().catch(() => {});
 }
 
+export function readySound() { try { wake(); if (on) load(); } catch { /* ohne Ton */ } }
+
 function start(name, file) {
   const clip = clips.get(file);
   if (!clip || !clip.length || !context) return;
@@ -113,6 +124,41 @@ function start(name, file) {
   if (name !== 'glow') ends = Math.max(ends, performance.now() + clip.length * 1000);
 }
 
+// Ein Böllerschuss in delay Sekunden (Salut zu Beginn einer Partie: board-pixel.js salute, für jeden Bauern einer). color:
+// Schwarz antwortet etwas tiefer und leiser; n: der wievielte seiner Seite; col: Spalte auf dem Schirm (0–7), von dort kommt der
+// Knall; solo: ein einzelner Schuss beim Schlagen, gleich laut für beide Seiten, mit kürzerem Nachhall. Zurück kommt eine Funktion, die ihn absagt
+export function shot(delay, { color = 'w', n = 0, col = 3.5, solo = false } = {}) {
+  let source = null, off = false;
+  const cancel = () => { off = true; try { source?.stop(); } catch { /* schon zu Ende */ } };
+  try {
+    if (!on || document.hidden) return cancel;
+    const due = performance.now() + delay * 1000, black = color === 'b', who = (n + (black ? 3 : 0)) % 8;
+    wake();
+    const fire = () => {
+      const clip = clips.get(BANG), wait = (due - performance.now()) / 1000;
+      if (off || !on || !clip?.length || !context || wait < -0.12) return;          // zu spät geladen: lieber stumm als neben dem Feuer
+      if (context.state !== 'running') { context.resume().then(fire, () => {}); return; }        // erst wenn die Uhr des Tons läuft, stimmt die Rechnung
+      // gleich nach dem ersten Klick weiss der Browser noch nicht, wie weit die Lautsprecher nachhinken (gemessen: 60 bis 80 ms): so lange es geht, nachfragen
+      if (!context.outputLatency && wait > 0.13) { setTimeout(fire, 20); return; }
+      source = context.createBufferSource();
+      const volume = context.createGain(), place = context.createStereoPanner?.();
+      source.buffer = clip.buffer;
+      source.playbackRate.value = BANG_PITCH[who] * (black ? 0.94 : 1);
+      // was man hört, hinkt der Uhr des Tons etwas nach (Lautsprecher, Kopfhörer am Funk): um so viel früher losschicken
+      const at = Math.max(context.currentTime, context.currentTime + wait - Math.min(0.2, context.outputLatency || context.baseLatency || 0));
+      const loud = (solo ? BANG_SOLO : BANG_ROW * BANG_LOUD[who] * (black ? 0.75 : 1)) * (performance.now() < quietUntil ? 0.4 : 1) * (place ? Math.SQRT2 : 1);
+      volume.gain.setValueAtTime(loud, at);
+      if (solo) { volume.gain.setValueAtTime(loud, at + 0.3); volume.gain.linearRampToValueAtTime(0, at + 1); }
+      if (place) { place.pan.value = (col - 3.5) * 0.1; source.connect(volume).connect(place).connect(context.destination); } else source.connect(volume).connect(context.destination);
+      source.start(at, clip.start);
+      if (solo) source.stop(at + 1.02);
+      ends = Math.max(ends, due + (solo ? 1000 : clip.length * 1000));
+    };
+    if (clips.has(BANG)) fire(); else load().then(fire);
+  } catch (error) { console.warn('Klang:', error); }
+  return cancel;
+}
+
 // Leiser Klang zum Leuchten (glow.js): erst nach den anderen Klängen, nicht vor dem ersten Klick in die Seite (der Browser holte
 // ihn sonst nach) und höchstens alle vier Sekunden, wer schnell weiterklickt, hört ihn nicht jedes Mal. still(): leuchtet es noch?
 export function glowSound(still) {
@@ -126,9 +172,11 @@ export function glowSound(still) {
 export function moveCues(move, after = () => {}) {
   const heard = {};
   // ein Turm zerbröckelt gleich nach dem Schlag
-  const strike = (name) => { sfx(name); if (move.captured === 'r') setTimeout(() => sfx('crumble'), 120); };
+  const strike = (name, wait = 0) => { heard.hit = true; if (BAYERN && move.piece === 'p') shot(wait / 1000, { color: move.color, solo: true }); else sfx(name); if (move.captured === 'r') setTimeout(() => sfx('crumble'), 120 + wait); };
   return (name, info) => {
-    if (name === 'hit') { heard.hit = true; strike(info.sound); return; }
+    if (name === 'aim') { strike(info.sound, Math.max(0, info.wait)); return; }        // ein Böllerschuss: kurz vorher bestellt, damit er mit dem Feuer kommt
+    if (name === 'spark') return;
+    if (name === 'hit') { if (!heard.hit) strike(info.sound); return; }
     if (name !== 'land') { heard[name] = true; sfx(name); return; }
     if (heard.land) return;
     heard.land = true;
@@ -137,6 +185,17 @@ export function moveCues(move, after = () => {}) {
     else if (move.captured) { if (!heard.hit) strike('capture'); }
     else sfx('move');
     after();
+  };
+}
+
+// Zurück und Vor sind sonst still. Schiesst dabei im bayrischen Aussehen ein Bauer, gehört der Knall aber zum Feuer. Zurück kommen
+// cue und land wie bei einem Zug; wer weiterblättert, bevor es zündet, hört auch keinen Knall
+export function shotCues(color) {
+  if (!BAYERN) return { cue: null, land: null };
+  let cancel = null;
+  return {
+    cue: (name, info) => { if (name === 'aim') cancel = shot(Math.max(0, info.wait) / 1000, { color, solo: true }); else if (name === 'spark') cancel = null; },
+    land: () => cancel?.(),
   };
 }
 

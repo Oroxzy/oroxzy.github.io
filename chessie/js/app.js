@@ -4,6 +4,7 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
+import { SNOW, BAYERN, initLooks, keepLook } from './look.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
@@ -12,7 +13,7 @@ import { OTHERS, LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RET
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
-import { sfx, moveCues, initSound, glowSound, music, readyMusic } from './sound.js';
+import { sfx, shot, readySound, moveCues, shotCues, initSound, glowSound, music, readyMusic } from './sound.js';
 import { TRACK, dancePlan } from './dance.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
@@ -36,7 +37,6 @@ import { CODE, TOKEN } from './room-rules.js';
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-state';
 const WELCOME = 'chessie-welcome';   // '1': die Begrüssung ist beantwortet
-const XMAS = 'chessie-xmas';         // „aus 2026“: Weihnachtsmodus in diesem Jahr ausgeschaltet (index.html liest es)
 const THINK_MS = 1500;        // Suche für Rangliste und Pfeile
 const THREAT_MS = 350;        // Suche für die Drohung
 const GRADE_MS = 500;         // Suche, um beim Spielen einen Zug einzustufen
@@ -509,6 +509,15 @@ function rebuild() {
 // ---------- Klang ----------
 // Klang zu einer Bedienung; der allgemeine Klick für „übrige Knöpfe“ (setUp) bleibt dann still
 function sound(name) { soundAt = performance.now(); sfx(name); }
+// Eine Partie beginnt: Trommelwirbel. Im bayrischen Aussehen schiessen stattdessen alle Bauern, die danach auf dem Brett
+// stehen, einmal in die Luft; niemand muss darauf warten. Nicht in den Lektionen und nicht unter einer Erklärung
+function fanfare() {
+  if (!BAYERN) { sound('newgame'); return; }
+  readySound();
+  soundAt = performance.now();
+  const still = () => !learning() && !coachShow.active && !whyShow.active;
+  setTimeout(() => { if (still()) board.salute(shot, still); }, 0);          // erst wenn die neue Stellung dasteht
+}
 
 // höchstens ein Nachklang je Zug: Schach oder Partieende kurz nach dem Aufsetzen, sonst die Einstufung
 function afterSound(name, ply, delay = 0) {
@@ -903,7 +912,8 @@ function goTo(cursor) {
   echo = 0;
   hideEvent($('noticeEvent'));
   // über mehrere Züge: nur der letzte Schritt läuft sichtbar
-  motion = { kind: 'fast', prev: fens[next > state.cursor ? next - 1 : next + 1], land: null };
+  const prev = fens[next > state.cursor ? next - 1 : next + 1];
+  motion = { kind: 'fast', prev, ...shotCues(prev.split(' ')[1]) };
   state.cursor = next;
   rebuild();
   refresh();
@@ -1168,7 +1178,7 @@ function syncRoom(room) {
   if (room.you !== state.color) { state.color = room.you; state.flipped = false; keepRoom({ ...online.room, color: room.you }); save(); }
   if (state.mode !== 'play') return;                       // gilt, sobald man zurück beim Spielen ist (Knopf „Spielen“)
   if (joining) { joining = false; toast(`Du spielst ${SIDE[room.you]}.`); }
-  if (room.seated.w && room.seated.b && before && !(before.seated.w && before.seated.b)) { sound('newgame'); toast(FRIEND.joined); quiet(); tell(FRIEND.joined, 0.3); }
+  if (room.seated.w && room.seated.b && before && !(before.seated.w && before.seated.b)) { fanfare(); toast(FRIEND.joined); quiet(); tell(FRIEND.joined, 0.3); }
   adoptRoom(room);
   if (room.error && room.error !== 'stale') toast('Dein Zug ist nicht angekommen. Die Partie steht wieder so wie beim Gegenüber.');
   if (room.resigned && before && !before.resigned) resignedNow(room.resigned);
@@ -1694,7 +1704,7 @@ let dancing = null;           // lädt oder läuft gerade: { tune }
 const danceBusy = () => (!board.pieces.size ? 'Hier steht noch keine Figur, die tanzen könnte.'
   : board.party?.onFree ? 'Die Figuren feiern gerade schon.'                 // gleich kommt das Fenster mit dem Ergebnis
   : coachShow.active || whyShow.active || waiting ? 'Zuerst geht es bei der Erklärung weiter.'
-  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open ? 'Schliess zuerst das Fenster.'
+  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open || $('looks').open ? 'Schliess zuerst das Fenster.'
   : !learning() && !friend() && (computerTurn() || (state.mode === 'play' && board.running)) ? 'Chessie ist am Zug. Danach wird getanzt.' : '');
 function endDance(run) {
   if (dancing !== run) return;
@@ -1762,7 +1772,7 @@ function setUp() {
   $('lessonReturn').onclick = () => { state.mode = 'play'; quiet(); refresh(); backToEnd(); };
   new MutationObserver(shine).observe($('noticeResult'), { attributes: true, attributeFilter: ['hidden'] });
   $('newButton').onclick = () => {
-    sound('newgame');
+    fanfare();
     // gegen ein Gegenüber: neue Partie heisst neuer Raum mit neuem Link
     if (friend()) { startRoom(); toast('Neue Partie mit neuem Link. Schick die Einladung los.'); return; }
     const before = snapshot();
@@ -1770,7 +1780,7 @@ function setUp() {
     offerBack('Neue Partie.', before);
   };
   $('resumeButton').onclick = () => {
-    sound('newgame');
+    fanfare();
     const before = snapshot();
     cutHere();
     quiet();
@@ -1794,7 +1804,7 @@ function setUp() {
   $('redoButton').onclick = () => { sound('undo'); step(1); };
   // Gegner: Stockfish oder ein Mensch über einen Link (die Auswahl gibt es nur, wenn der Spielraum erreichbar ist)
   $('opponentSelect').onchange = (e) => {
-    sound('newgame');
+    fanfare();
     if (e.target.value === 'friend') { startRoom(); toast('Neue Partie gegen ein Gegenüber. Schick die Einladung los.'); } else { leaveRoom(); newGame(); }
   };
   // Einladung: am Handy über „Teilen“, sonst in die Zwischenablage
@@ -1902,7 +1912,7 @@ function setUp() {
   document.addEventListener('focusin', hint);
   document.addEventListener('focusout', ({ target }) => { if (target.dataset) delete target.dataset.keyTab; });
   $('keys').onkeydown = (e) => { if (e.key === '?') { $('keys').close(); e.stopPropagation(); e.preventDefault(); } };   // sonst stünde das „?“ danach im Eingabefeld
-  initKeys(keyDeeds, () => ($('welcome').open || $('keys').open ? '' : $('promotion').hidden ? undefined : 'pick'));
+  initKeys(keyDeeds, () => ($('welcome').open || $('keys').open || $('looks').open ? '' : $('promotion').hidden ? undefined : 'pick'));
   initHeader();
   floatMenu();
   initZoom($('zoomControl'));
@@ -1916,18 +1926,8 @@ function setUp() {
   initTheme($('themeButton'));
   initSound($('soundButton'));
   onGlow((spot) => glowSound(() => glowing() === spot));
-  // Weihnachtsmodus: der Haken steht nur im Dezember da. Aus gilt für dieses Jahr; die Bilder werden beim Laden gewählt,
-  // darum lädt die Seite neu (ohne ?weihnachten=…, das sonst Vorrang hätte)
-  if (new Date().getMonth() === 11) {
-    $('xmasLabel').hidden = false;
-    $('xmasToggle').checked = document.documentElement.dataset.season === 'xmas';
-    $('xmasToggle').onchange = (e) => {
-      try { if (e.target.checked) localStorage.removeItem(XMAS); else localStorage.setItem(XMAS, `aus ${new Date().getFullYear()}`); } catch { /* ohne Speicher: nur bis zum Neuladen */ }
-      const url = new URL(location.href);
-      url.searchParams.delete('weihnachten');
-      location.replace(url);
-    };
-  }
+  // Aussehen von Brett und Figuren: gilt nach dem Neuladen, die Partie bleibt gespeichert
+  initLooks($('lookButton'), $('looks'), (id) => { save(); keepLook(id); });
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
@@ -1980,5 +1980,5 @@ refresh();
 started = true;
 if (replaced?.moves.length) offerBack(badLink || 'Partie aus dem Link geladen.', replaced); else if (badLink) toast(badLink, { duration: 8000 });
 if (fresh) welcome();
-// Wintermodus (index.html): Schneeflocken auf dem Brett; die Datei wird nur dann überhaupt geladen
-if (document.documentElement.dataset.season === 'xmas') import('./snow.js');
+// Schnee gehört zum Aussehen (look.js): Flocken auf dem Brett; die Datei wird nur dann überhaupt geladen
+if (SNOW) import('./snow.js');

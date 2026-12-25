@@ -43,7 +43,7 @@ html { scrollbar-gutter: stable; }
 /* Figuren greifen und ziehen */
 .board .piece { cursor: grab; touch-action: none; }
 .board.dragging, .board.dragging .piece { cursor: grabbing; }
-.board .layer-arrows, .board .layer-dots, .board .layer-coords, .board .layer-flash, .board .layer-fx { pointer-events: none; }
+.board .layer-arrows, .board .layer-dots, .board .layer-coords, .board .layer-flash, .board .layer-fx, .board .layer-salute { pointer-events: none; }
 .sq.light { fill: var(--sq-light); } .sq.dark { fill: var(--sq-dark); }
 .mark-last { fill: var(--mark-last); } .mark-selected { fill: var(--mark-selected); } .mark-hint { fill: var(--mark-hint); }
 .mark-check { fill: rgba(220, 38, 38, 0.6); }
@@ -151,7 +151,8 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .welcome-piece { float: right; width: 100px; height: 136px; margin: 2px 0 4px 12px; background: url(../pixel/units.png?v=30) no-repeat;
   background-size: auto 2496px; background-position: -34px -240px; image-rendering: pixelated; }
 html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-xmas.png?v=30); }
-/* Schneeflocken im Wintermodus (snow.js): ein Canvas genau über den 8 × 8 Feldern, über Brett und Figuren, im Baum vor
+html[data-look^="bayrisch"] .welcome-piece { background-image: url(../pixel/units-bayern.png?v=30); }
+/* Schneeflocken (snow.js): ein Canvas genau über den 8 × 8 Feldern, über Brett und Figuren, im Baum vor
    #promotion und den Einblendungen und darum darunter. Klicks gehen hindurch aufs Brett */
 .snow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
 html:not([data-motion="off"]) .welcome-piece { animation: welcome-knight 2600ms step-end infinite; }
@@ -659,10 +660,23 @@ html[data-gfx="pixel"] .players .type-form { margin: 0; padding: 0 2px; border: 
   }
 }
 
-/* Haken „Weihnachten“ in der Kopfzeile, nur im Dezember (app.js) */
-.xmas-toggle { display: inline-flex; align-items: center; gap: 0.35em; white-space: nowrap; cursor: pointer; }
-.xmas-toggle[hidden] { display: none; }
-.xmas-toggle input { margin: 0; accent-color: #c0392b; }
+/* Böllersalut (board-pixel.js smokeLayer): Der Rauch zieht vor der Kopfzeile (z-index 5) durch, nur solange er da ist */
+.board-wrap.over-bar:has(.layer-salute) { z-index: 6; }
+
+/* ---- Fenster „Aussehen“ (look.js): vier Karten mit Bild, zwei nebeneinander ---- */
+.looks { box-sizing: border-box; width: min(460px, calc(100vw / var(--ui-zoom, 1) - 24px)); max-height: calc(100vh / var(--ui-zoom, 1) - 24px); margin: auto; overflow-y: auto; color: var(--text); }
+html[data-gfx="pixel"] .looks { background: var(--card); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 0 0 0 3px #c98a12, 0 0 0 6px var(--hud-edge), 6px 10px 0 4px rgba(0, 0, 0, 0.4); }
+.looks::backdrop { background: rgba(10, 8, 4, 0.6); }
+.looks .card-head { flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 12px; }
+.looks-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.looks .look-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px; text-align: center; color: inherit; background: var(--hud-inset, var(--soft)); border: 2px solid var(--hud-edge, var(--line)); border-radius: 0; box-shadow: none; cursor: pointer; }
+.looks .look-card:hover { background: var(--soft); }
+.look-card img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.look-name { font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+/* gewählt: dicker goldener Rahmen und ein Haken in der Ecke, nicht nur Farbe */
+.looks .look-card[aria-checked="true"] { padding: 4px; border: 4px solid #c98a12; box-shadow: 0 0 0 2px var(--hud-edge, var(--line)); }
+.look-card[aria-checked="true"]::before { content: "✓"; position: absolute; top: 0; right: 0; width: 26px; height: 24px; font: 700 18px/24px system-ui, sans-serif; color: #1a1203; background: #c98a12; border-left: 2px solid var(--hud-edge, var(--line)); border-bottom: 2px solid var(--hud-edge, var(--line)); }
+@media (max-width: 400px) { .looks-grid { gap: 6px; } .look-name { font-size: 13px; } }
 
 /* Partie gegen ein Gegenüber: Einladung und Aufgeben unter den Einstellungen (app.js) */
 .friend-box { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
@@ -708,7 +722,7 @@ html[data-gfx="pixel"] .keys { background: var(--card); box-shadow: inset 2px 2p
     .keys-button:hover kbd { background: var(--hud-btn-hover, var(--card)); }
     /* gedrängte Kopfzeile: vor „☰ Menü“; wird es dafür zu eng (grosse Schrift), im Menü */
     @container app (min-width: 840px) and (max-width: 1180px) { .topbar .actions .keys-button { order: 0; margin-left: auto; } .topbar .actions .hdr-menu-button { margin-left: 0; } }
-    /* zwischen 1180 und 1260 px ist die Zeile voll (im Dezember mit dem Haken „Weihnachten“): dort gibt es nur die Taste „?“ selbst */
+    /* zwischen 1180 und 1260 px ist die Zeile voll (mit dem Knopf „Aussehen“): dort gibt es nur die Taste „?“ selbst */
     @container app (min-width: 1180.02px) and (max-width: 1259.98px) { .topbar .actions .keys-button { display: none; } }
     @container app (max-width: 839.98px) { .topbar .actions .keys-button { order: 2; } .topbar .actions:not(.hdr-menu-open) .keys-button { display: none; } }
   }

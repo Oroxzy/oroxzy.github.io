@@ -17,6 +17,8 @@ import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
 import { keysTests } from './tests-keys.js';
 import { danceTests } from './tests-dance.js';
+import { SALUTE, SOLO, AIM, aimRow } from './salute.js';
+import { saluteTests } from './tests-salute.js';
 import { notebookTests } from './tests-notebook.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
@@ -307,6 +309,16 @@ export async function runTests() {
   check('Szene: Umwandlung – der Bauer schlägt, kommt an und verwandelt sich', [cues(promo), promo.actors[0].swapAt === promo.landAt, promo.total <= 1400], [['walk', 'hit:capture', 'promote', 'land'], true, true]);
   const dropped = scene('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5', 'drop');
   check('Szene: gezogen – die Figur steht schon und schlägt nur noch zu', [cues(dropped), dropped.actors[0].segments.map((g) => g.anim), actorAt(dropped.actors[0], 0).y, dropped.total <= LIMIT.drop.capture, cues(scene(START, 'e4', 'drop')), scene(START, 'e4', 'drop').total], [['hit:capture', 'land'], ['strike'], 3, true, ['land'], 0]);
+  // bayrisch schlägt der Bauer mit dem Böller: Er zielt auf den Gegner, beim Knall kommt der Rückstoss, und er bleibt so stehen, bis das Feuer aus ist
+  const SHOT = { ...SOLO, row: aimRow, at: AIM.at };
+  const shots = ['slow', 'fast', 'drop'].flatMap((kind) => [TAKES.p, ['4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', 'exd6'], ['1r6/P6k/8/8/8/8/8/K7 w - - 0 1', 'axb8=Q']].map(([fen, san]) => [kind, scene(fen, san, kind, { shot: SHOT })]));
+  check('Szene mit Böller: Haltung und Rückstoss passen zum Knall, der Schütze steht, bis das Feuer aus ist', shots.map(([, s]) => { const at = (t) => actorAt(s.actors[0], s.hitAt + t), burnt = SALUTE.flame + SALUTE.embers; return [at(-SOLO.spark).aim >= 0, at(-1).kick, at(0).kick, at(SOLO.kick).kick, at(burnt).aim === at(-SOLO.spark).aim, at(SOLO.stay).aim, at(-SOLO.spark).x === at(burnt).x && at(-SOLO.spark).y === at(burnt).y].join(); }), shots.map(() => [true, false, true, false, true, -1, true].join()));
+  // wohin er zielt: Der Gegner steht beim Knall dort, wohin der Lauf zeigt, auch wenn der Bauer gezogen wurde und schon auf dem Feld steht
+  const aimed = ([, s]) => { const { x, y, face, aim } = actorAt(s.actors[0], s.hitAt), v = s.victims[0], pose = victimAt(v, s.hitAt), [ax, ay] = AIM.at[aim]; return Math.hypot(v.from[0] + pose.x - x - ax * face, v.from[1] + pose.y - y - ay) < 0.02; };
+  check('Szene mit Böller: der Lauf zeigt auf den Gegner', shots.map(aimed), shots.map(() => true));
+  check('Szene mit Böller: hinauf, zur Seite, hinunter', [shots[0], shots[1], ['', planScene(motion(...TAKES.p), 'slow', (square) => [7 - screen(square)[0], 7 - screen(square)[1]], { flipped: true, shot: SHOT })]].map(([, s]) => actorAt(s.actors[0], s.hitAt).aim), [0, 1, 2]);
+  check('Szene mit Böller: der Ton erfährt vorher vom Knall, dann zündet es, dann der Treffer; nicht länger als sonst erlaubt', shots.every(([kind, s]) => { const when = (name) => s.cues.find((c) => c.name === name).at; return s.victims[0].at === s.hitAt && when('hit') === s.hitAt && when('spark') === s.hitAt - SOLO.spark && when('aim') === Math.max(0, s.hitAt - SOLO.ready) && s.total <= LIMIT[kind].capture; }), true);
+  check('Szene mit Böller: nur Bauern schiessen', [scene(...TAKES.n, 'slow', { shot: SHOT }), scene(...TAKES.q, 'slow', { shot: SHOT }), scene(START, 'e4', 'slow', { shot: SHOT })].map(cues), [cues(takes.n), cues(takes.q), cues(pawnMove)]);
   const mated = scene('6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1', 'Ra8#', 'slow', { mate: 'g8' });
   check('Szene: Matt – erst setzt der Zug auf, dann fällt der König und der Sieger jubelt', [mated.mate.at > mated.landAt, mateAt(mated.mate, mated.landAt).king, mateAt(mated.mate, mated.mate.down).king, ANIM.cheer.includes(mateAt(mated.mate, mated.mate.at + 200).cheer), mateAt(mated.mate, mated.total).cheer, mated.total > mated.mate.down], [true, null, DOWN, true, null, true]);
   // grosser Jubel: Schäfermatt, die Dame auf f7 ist die Heldin
@@ -428,6 +440,7 @@ export async function runTests() {
   await glowTests(check);
   keysTests(check);
   danceTests(check);
+  saluteTests(check);
   notebookTests(check);
   check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);
   // Stimme: zwei Sätze, der zweite doppelt so laut → am Schluss gleich laut
@@ -442,9 +455,9 @@ export async function runTests() {
   check('Stimme: beide Teile gleich laut', [power(0.2, 0.9), power(1.7, 2.4)], ['0.080', '0.080']);
   check('Stimme: Teile beginnen und enden still', [line[0], line.at(-1)].map(Math.abs), [0, 0]);
   check('Szene: Blick bei gedrehtem Brett', [pawnMove.actors[0].face, flippedScene.actors[0].face, takes.p.actors[0].face, takes.p.victims[0].face], [1, -1, -1, 1]);
-  // Schnee im Wintermodus (snow.js): nur dann, nur mit Bewegung, nur im sichtbaren Tab
-  const winter = { season: 'xmas', motion: 'on', hidden: false };
-  check('Schnee: nur im Wintermodus, mit Bewegung und im sichtbaren Tab', [winter, { ...winter, season: undefined }, { ...winter, motion: 'off' }, { ...winter, hidden: true }, { ...winter, motion: undefined }].map(snowing), [true, false, false, false, true]);
+  // Schnee (snow.js): nur wenn er zum Aussehen gehört, nur mit Bewegung, nur im sichtbaren Tab
+  const winter = { snow: 'on', motion: 'on', hidden: false };
+  check('Schnee: nur wenn er zum Aussehen gehört, mit Bewegung und im sichtbaren Tab', [winter, { ...winter, snow: undefined }, { ...winter, motion: 'off' }, { ...winter, hidden: true }, { ...winter, motion: undefined }].map(snowing), [true, false, false, false, true]);
   check('Schnee: solange die Figuren tanzen, stehen die Flocken still', [{ ...winter, dancing: true }, { ...winter, dancing: false }].map(snowing), [false, true]);
   check('Schnee: 10 bis 20 Flocken; Farbe nach dem Feld darunter (a8 und h1 hell, a1 dunkel)', [COUNT >= 10 && COUNT <= 20, onLight(0, 0), onLight(399, 399), onLight(0, 399), onLight(50, 0)], [true, true, true, false, false]);
   let dice = 1; const roll = () => (dice = (dice * 16807) % 2147483647) / 2147483647; // fester Zufall

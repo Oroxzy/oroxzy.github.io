@@ -2,17 +2,22 @@
 // Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel,
 // Weinen).
 // Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/; mit
-// --xmas dieselben mit Weihnachtsmützen und Schnee, die im Dezember gelten (index.html setzt dann data-season="xmas").
+// --xmas dieselben mit Weihnachtsmützen und Schnee, mit --bayern die Figuren in Tracht. Welche gelten, sagt look.js.
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
+import { XMAS, SNOW, BAYERN } from './look.js';
+import { FX, SALUTE, SOLO, AIM, aimRow, aimAt, salutePlan, shooterAt, smokeAt, flashAt } from './salute.js';
 import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, idleShare, breathFrame, IDLE_PARTS, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
-const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
-export const pixelPiece = (color, type) => `pixel/${XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
+export const pixelPiece = (color, type) => `pixel/${BAYERN ? 'bayern-' : XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
 // die Zahl der Spalten in der Adresse: Ein Blatt aus dem Zwischenspeicher, das noch weniger hat, passt nicht zu diesem Code
-const UNITS = `pixel/${XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
+const UNITS = `pixel/${BAYERN ? 'units-bayern' : XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
+// Böller, nur im bayrischen Aussehen: Glanz, Feuer und Rauch beim Schuss in die Luft; der zielende Bauer mit Feuer und Dampf
+const SMOKE = { ...FX, href: `pixel/salute.png?v=${FX.frames}`, columns: FX.frames, rows: 1 };
+const GUN = { ...AIM, href: `pixel/aim.png?v=${AIM.columns}` };
+const SHOT = { ...SOLO, row: aimRow, at: AIM.at };
 export const pixelSheet = UNITS;        // Blatt der Figuren, auch fürs Schlussfenster (notice.js)
 const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde; nachgeschaut wird IDLE_PARTS-mal so oft
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
@@ -38,6 +43,26 @@ const STAR_PERIOD = BEAT_MS * 4;        // eine Runde des Scheins = vier Bilder 
 const twinkle = (x, y) => `M${x - 1} ${y - 5}h2v4h4v2h-4v4h-2v-4h-4v-2h4z`;
 const snap = (value) => Math.round(value / S) * S;
 
+// Bild aus einem Blatt mit eigenem Mass (sheet: SMOKE, GUN): gibt show(Spalte, x, y, Blick, Zeile) zurück, x und y = linke
+// obere Ecke des Felds; Spalte −1 = unsichtbar
+function cell(parent, sheet) {
+  const { width, height, anchorX, anchorY } = sheet;
+  const box = el('svg', { width: width * S, height: height * S, viewBox: `0 0 ${width} ${height}`, display: 'none' }, parent);
+  const turn = el('g', {}, box), image = el('image', { href: sheet.href, width: width * sheet.columns, height: height * sheet.rows, class: 'pixel-art' }, turn);
+  let shown = '', at = '';
+  return (column, x, y, face, row = 0) => {
+    if (`${column}/${row}` !== shown) {
+      shown = `${column}/${row}`;
+      if (column < 0) box.setAttribute('display', 'none'); else { box.removeAttribute('display'); image.setAttribute('x', -column * width); image.setAttribute('y', -row * height); }
+    }
+    if (column < 0 || at === `${x}/${y}/${face}`) return;
+    at = `${x}/${y}/${face}`;
+    box.setAttribute('x', snap(x) + 50 - (face < 0 ? width - anchorX : anchorX) * S);
+    box.setAttribute('y', snap(y) + FOOT_Y - anchorY * S);
+    if (face < 0) turn.setAttribute('transform', `translate(${width} 0) scale(-1 1)`); else turn.removeAttribute('transform');
+  };
+}
+
 export class PixelBoard extends Board {
   constructor(svg, options) {
     super(svg, options);
@@ -45,6 +70,8 @@ export class PixelBoard extends Board {
     this.parts = 0;                     // Aufrufe von breathe mit Arbeit; seen: war das Brett beim letzten Nachfragen zu sehen?
     this.seen = false;
     this.faces = new Map();             // Feld → { face, color, type }: wohin eine Figur nach ihrem Zug schaut
+    this.salvo = null;                  // laufender Böllersalut: { shooters, group, frameId, timer }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopSalute(); });
     // Ruhe: die Figuren atmen zeitversetzt; ruht bei verdecktem Tab und ausgeschalteter Bewegung
     setInterval(() => this.breathe(), TICK_MS / IDLE_PARTS);
     // Klammern und Sterne: an der Uhr entlang, damit die Bilder gleichmässig wechseln
@@ -66,7 +93,7 @@ export class PixelBoard extends Board {
     const body = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, lift);
     const turn = el('g', {}, body);
     const sheet = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art' }, turn);
-    let pool = null, high = 0, quarter = 0;
+    let pool = null, gun = null, high = 0, quarter = 0;
     // Höhe und Überschlag zusammen: gedreht wird in Vierteln um die Mitte der Figur, so bleibt jeder Bildpunkt im Raster
     const raise = () => lift.setAttribute('transform', `translate(0 ${-high})${quarter ? ` rotate(${quarter * 90} 50 ${SPIN_Y})` : ''}`);
     const unit = {
@@ -94,6 +121,13 @@ export class PixelBoard extends Board {
           body.setAttribute('x', face < 0 ? 50 - (UNIT.width - UNIT.anchorX) * S : frameAt.x);
           if (face < 0) turn.setAttribute('transform', `translate(${UNIT.width} 0) scale(-1 1)`); else turn.removeAttribute('transform');
         }
+      },
+      // Bauer, der mit dem Böller zielt (Zeile aus AIM, −1 = wieder das gewöhnliche Bild)
+      aim(row) {
+        if (row < 0 && !gun) return;
+        body.setAttribute('display', row < 0 ? 'inline' : 'none');
+        gun ??= cell(lift, GUN);
+        gun(row < 0 ? -1 : AIM.shooter[unit.piece.color], 0, 0, unit.face, row);
       },
       dress(as) {
         unit.piece = as;
@@ -190,13 +224,13 @@ export class PixelBoard extends Board {
   dragTo(image, x, y) { image.unit.place(x - 50, y - 62); }
 
   flip(flipped) {
-    if (this.flipped !== flipped) this.faces.clear();
+    if (this.flipped !== flipped) { this.faces.clear(); this.stopSalute(); }
     super.flip(flipped);
   }
 
   drawSquares() {
     const { squares } = this.layers;
-    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: XMAS ? 'pixel/board-xmas.png' : 'pixel/board.png', class: 'pixel-art' }, squares);
+    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: SNOW ? 'pixel/board-xmas.png' : 'pixel/board.png', class: 'pixel-art' }, squares);
     this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
   }
 
@@ -241,7 +275,7 @@ export class PixelBoard extends Board {
   animate(plan, kind, onLand, onCue) {
     const { pieces, flash } = this.layers;
     if (calm() || typeof requestAnimationFrame !== 'function') { if (onLand) onLand(); return; }
-    const scene = planScene(plan, kind, (square) => this.xy(square).map((value) => value / 100), { flipped: this.flipped, mate: this.marks.mate });
+    const scene = planScene(plan, kind, (square) => this.xy(square).map((value) => value / 100), { flipped: this.flipped, mate: this.marks.mate, shot: BAYERN ? SHOT : null });
     const find = (square) => pieces.querySelector(`.piece:not(.ghost)[data-square="${square}"]`);
     // geschlagene Figuren bleiben stehen, bis der Schlag ankommt
     const victims = scene.victims.map((victim) => {
@@ -273,11 +307,15 @@ export class PixelBoard extends Board {
     let fired = 0, frameId = 0, done = false;
     const started = performance.now();
     const cue = (item) => {
+      if (item.name === 'aim') item.wait = scene.hitAt + SALUTE.screen - (performance.now() - started);
       if (onCue) onCue(item.name, item);
       if (item.name === 'hit') {
         const from = actorAt(item.from, item.at), [vx, vy] = this.xy(item.square);
         if (item.strike === 'magic' && from) this.bolt(from.x * 100 + 50 + from.face * 44, from.y * 100 + 12, vx + 50, vy + 40);
         this.burst(item.square, item.strike === 'magic' ? 'z' : 's');
+      } else if (item.name === 'spark') {
+        const from = actorAt(item.from, item.at);
+        this.bang(from.x * 100, from.y * 100, from.aim, from.face, started + scene.hitAt);
       } else if (item.name === 'promote') this.shine(item.square);
       else if (item.name === 'land') { for (const { actor } of actors) this.dust(actor.to, actor.style.walk === 'walk' ? 4 : 8); }
       else if (item.name === 'gallop' || item.name === 'grind') this.dust(scene.actors[0].from, 6);
@@ -288,7 +326,7 @@ export class PixelBoard extends Board {
       actors.forEach((entry, index) => {
         const { actor, image } = entry, state = actorAt(actor, t), unit = image.unit;
         if (!entry.swapped && actor.swapAt !== null && t >= actor.swapAt) { entry.swapped = true; unit.dress(actor.piece); }
-        if (state) { unit.place(state.x * 100, state.y * 100); unit.lift(state.lift * 100); unit.show(state.frame, state.face); }
+        if (state) { const [kx, ky] = state.kick ? AIM.back[state.aim] : [0, 0]; unit.place(state.x * 100 + kx * state.face * S, state.y * 100 + ky * S); unit.lift(state.lift * 100); unit.show(state.frame, state.face); unit.aim(state.aim); }
         if (mate && !index) {
           if (mate.cheer !== null) { unit.show(mate.cheer); unit.lift(mate.hop * 100); } else if (t >= scene.mate.cheer[1]) { unit.show(ANIM.idle[0]); unit.lift(0); }
         }
@@ -319,7 +357,8 @@ export class PixelBoard extends Board {
     };
     const step = (now) => {
       if (done) return;
-      const t = now - started;
+      // knallt es, zählt die Uhr der Seite wie beim Salut: Feuer, Haltung und Knall laufen dann gleich
+      const t = (BAYERN ? performance.now() : now) - started;
       draw(Math.min(t, scene.total));
       if (t >= scene.total) land(); else frameId = requestAnimationFrame(step);
     };
@@ -383,6 +422,94 @@ export class PixelBoard extends Board {
   stopDancing() {
     for (const unit of this.rave?.units ?? []) this.clearPuff(unit);
     super.stopDancing();
+  }
+
+  dance(...args) { this.stopSalute(); return super.dance(...args); }
+  celebrate(...args) { this.stopSalute(); return super.celebrate(...args); }
+
+  // ---------- Böllersalut (salute.js) ----------
+  // eigene Ebene für Feuer und Rauch: über allen Figuren, aber unter einer, die man gerade zieht. Der Rauch der hintersten
+  // Bauern steigt über den Brettrand hinaus: Ist die Kopfzeile darüber frei vom Brett, zieht er vor ihr durch, statt an ihrer
+  // Kante abgeschnitten zu werden (chessie.css .over-bar); Klicks gehen hindurch
+  smokeLayer() {
+    const group = el('g', { class: 'layer-salute' }), bar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
+    this.svg.parentElement?.classList.toggle('over-bar', this.svg.getBoundingClientRect().top >= bar);
+    this.svg.insertBefore(group, this.layers.drag);
+    return group;
+  }
+
+  // Alle Bauern auf dem Brett schiessen einmal in die Luft. Das Brett bleibt dabei bedienbar: Wer einen Bauern anhebt oder
+  // zieht, beendet den Salut nur für ihn, die anderen schiessen fertig. knall(sekunden, shot): für jeden Schuss einmal, kurz
+  // vorher, mit der Zeit bis zum Feuer; zurück kommt eine Funktion, die ihn noch absagt. Ohne Bewegung stehen die Figuren still, und es knallt nur. still(): darf es weitergehen?
+  salute(knall, still = () => true) {
+    this.stopSalute();
+    if (document.hidden) return;
+    const plan = salutePlan([...this.pieces].filter(([, piece]) => piece.type === 'p').map(([square, { color }]) => { const [x, y] = this.xy(square); return { square, color, col: x / 100, row: y / 100 }; }));
+    if (!plan.shots.length) return;
+    if (calm() || typeof requestAnimationFrame !== 'function' || !this.svg.getClientRects().length) { for (const shot of plan.shots) knall((shot.at - SALUTE.first) / 1000, shot); return; }
+    const group = this.smokeLayer(), clouds = el('g', {}, group), flames = el('g', {}, group);     // aller Rauch hinter allem Feuer
+    const shooters = plan.shots.map((shot) => ({ shot, image: null, out: false, gone: false, cancel: null, face: 1, smoke: cell(clouds, SMOKE), glow: cell(flames, SMOKE), front: cell(flames, SMOKE) }));
+    const started = performance.now(), salvo = this.salvo = { shooters, group, started, frameId: 0, timer: 0 };
+    // die Uhr der Seite, nicht die Zeit des Bilds: Die hinkt nach, wenn der Rechner zu tun hat, und das Feuer käme nach dem Knall
+    const step = () => {
+      if (this.salvo !== salvo) return;
+      const t = performance.now() - started;
+      if (t >= plan.end || calm() || !still()) { this.stopSalute(); return; }
+      salvo.frameId = requestAnimationFrame(step);
+      for (const one of shooters) {
+        if (one.gone) continue;
+        const { shot } = one, [x, y] = this.xy(shot.square), pose = shooterAt(shot, t);
+        if (!one.out) {
+          // das Brett zeichnet seine Figuren nach jeder Änderung neu: dann die neue Einheit desselben Felds nehmen
+          if (!one.image?.isConnected || one.image.parentNode !== this.layers.pieces) one.image = this.layers.pieces.querySelector(`.piece:not(.ghost)[data-square="${shot.square}"]`);
+          const piece = one.image?.unit.piece;
+          if (piece?.type !== 'p' || piece.color !== shot.color) { one.out = true; one.image = null; }
+        }
+        // hat vor seinem Schuss gezogen: kein Knall, kein Feuer
+        if (one.out && t < shot.at) { one.gone = true; one.cancel?.(); one.front(-1); continue; }
+        if (one.image) {
+          const { unit } = one.image, busy = t < shot.lower + SALUTE.lowering;
+          one.face = unit.face;
+          if (busy) { unit.busy = true; unit.show(pose.frame); unit.place(x, y + pose.kick * S); } else if (unit.busy) { unit.busy = false; this.rest(unit, shot.square); }
+        }
+        if (!one.cancel && t >= shot.at - SALUTE.ready) one.cancel = knall(Math.max(0, shot.at + SALUTE.screen - t) / 1000, shot);
+        const flash = flashAt(shot, t), smoke = smokeAt(shot, t), kick = pose.kick * S;
+        one.front(one.out ? -1 : flash.front, x, y + kick, one.face);
+        one.glow(one.out ? -1 : flash.glow, x, y + kick, one.face);
+        one.smoke(smoke.frame, x + smoke.x * S, y + smoke.y * S, one.face);
+      }
+    };
+    salvo.frameId = requestAnimationFrame(step);
+    // hält der Browser die Bilder an, ist trotzdem Schluss
+    salvo.timer = setTimeout(() => { if (this.salvo === salvo) this.stopSalute(); }, plan.end + 1000);
+  }
+
+  stopSalute() {
+    const salvo = this.salvo;
+    if (!salvo) return;
+    this.salvo = null;
+    cancelAnimationFrame(salvo.frameId);
+    clearTimeout(salvo.timer);
+    salvo.group.remove();
+    for (const { image, shot, cancel } of salvo.shooters) {
+      if (performance.now() < salvo.started + shot.at) cancel?.();
+      if (image?.isConnected && image.unit.busy) { image.unit.busy = false; image.unit.place(...this.xy(shot.square)); this.rest(image.unit, shot.square); }
+    }
+  }
+
+  // ein einzelner Schuss, wenn ein Bauer schlägt: Feuer und Pulverdampf auf den Gegner zu (x, y: linke obere Ecke des Felds, auf
+  // dem der Schütze steht; row: Richtung aus AIM; knall: wann es knallt, performance.now)
+  bang(x, y, row, face, knall) {
+    const group = this.smokeLayer(), [smoke, glow, front] = [0, 1, 2].map(() => cell(group, GUN)), [kx, ky] = AIM.back[row];
+    const step = () => {
+      const t = performance.now() - knall, { front: fire, glow: shine, smoke: puff } = aimAt(t), kick = t >= 0 && t < SOLO.kick ? S : 0;
+      if (t >= AIM.after || calm() || document.hidden) { group.remove(); return; }
+      smoke(puff, x, y, face, row);
+      glow(shine, x + kx * face * kick, y + ky * kick, face, row);
+      front(fire, x + kx * face * kick, y + ky * kick, face, row);
+      requestAnimationFrame(step);
+    };
+    step();            // noch im selben Bild wie die Haltung des Bauern
   }
 
   // ---------- Jubel ----------
