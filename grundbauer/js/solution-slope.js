@@ -1691,6 +1691,7 @@ function freeWhere(g, p) {
   const tol = 1e-3;
   const berm = bermsOf(g).find((b) => Math.abs(p.y - b.y) < tol && p.x >= b.xL - tol && p.x <= b.xR + tol) || null;
   if (berm) return L(`auf der Berme ${berm.nr}`, `on berm ${berm.nr}`);
+  if (Math.abs(p.y - g.H) < tol && Math.abs(p.x) < tol) return L('an der Böschungskante', 'at the top edge of the slope');
   if (Math.abs(p.y - g.H) < tol && p.x > -tol) return L('auf der Krone', 'on the crest');
   if (g.toe && Math.abs(p.x - g.toe.x) < tol && Math.abs(p.y - g.toe.y) < tol) return L('im Fuss', 'at the toe');
   if (g.toe && Math.abs(p.y - g.toe.y) < tol && p.x < g.toe.x) return L('vor dem Fuss', 'in front of the toe');
@@ -1790,6 +1791,14 @@ function freeSurfaceStep(ctx, sl) {
     'Gesucht ist die frei geformte Gleitfläche (ein Polygonzug mit Knickpunkten) mit der kleinsten Sicherheit nach Spencer. Die Suche beginnt bei den besten Kreisen der Kreissuche, bei Flächen entlang der Schichtgrenzen, bei Flächen unter den Grenzwinkeln nach Rankine, bei der ebenen Gleitfuge und bei anderen ebenen Flächen. Eine schnelle Grobsuche (Janbu vereinfacht, nur zum Vorsortieren) verschiebt Ein- und Austritt und die Knickpunkte; die besten Flächen rechnet die Feinsuche mit Spencer weiter, solange F kleiner wird.',
     'We look for the freely shaped slip surface (a polyline with kinks) with the smallest factor of safety by Spencer’s method. The search starts from the best circles of the circle search, from surfaces along the layer boundaries, from surfaces at Rankine’s limiting angles, from the planar slip surface and from other planar surfaces. A fast coarse search (simplified Janbu, only for pre-selection) moves the entry, the exit and the kinks; the fine search continues the best surfaces with Spencer as long as F decreases.',
   ));
+  // Mit Auflast sucht Schritt 7 von searchFreeSurface getrennt weiter (Entscheid „Suche erweitern“ vom 25.12.2026)
+  // (wie dort nur, wenn der Rand der Last im untersuchten Bereich liegt)
+  if (g.load && finite(g.load.q) && g.load.q > 0 && g.load.x1 > g.xMin && g.load.x1 < g.xMax) {
+    body += note(tx(
+      'Wegen der Auflast prüft die Feinsuche zusätzlich Flächen mit einem Knick genau unter dem vorderen Rand der Last. Sie treten spätestens an der Böschungskante aus. Weiter hinten, auf der ebenen Krone, wäre es ein Grundbruch unter der Last und kein Böschungsbruch.',
+      'Because of the surcharge, the fine search also checks surfaces with a kink exactly below the front edge of the load. They exit no further back than the top edge of the slope. Further back, on the level crest, it would be a bearing capacity failure below the load and not a slope failure.',
+    ));
+  }
   const search = j.search || {};
   if (finite(search.tested)) {
     const valid = finite(search.valid) ? search.valid : null;
@@ -1829,6 +1838,7 @@ function freeSurfaceStep(ctx, sl) {
       // auch die flachen Ebenen, die ab dem Zugriss unter 45° + φ/2 zum Gelände abknicken (Änderungsprüfung 20.12.2026). Das Wort
       // „Zugriss“ steht hier nicht: Ohne Riss in der Lösung kommt es im Text nicht vor
       plane: [`einer anderen ebenen Fläche (eine flache auch mit einem Knick, ab dem sie unter 45° + ${ctx.S.phiT}/2 zum Gelände ansteigt)`, `another planar surface (a flat one possibly with a kink from which it rises to the ground at 45° + ${ctx.S.phiT}/2)`],
+      edge: ['einer Fläche mit einem Knick unter dem vorderen Rand der Auflast', 'a surface with a kink below the front edge of the surcharge'],
     };
     const from = START[j.start];
     if (from) {
@@ -1844,6 +1854,8 @@ function freeSurfaceStep(ctx, sl) {
         'Spencer sets up the equilibrium of forces and of moments about an arbitrary point. The surface therefore needs no centre and may have any admissible shape.'),
       tx('Die Grenzwinkel nach Rankine sind die Neigungen der Bruchflächen im aktiven und im passiven Erddruck. Steilere Enden würden den Gleitkörper zu einer Form zwingen, für die das Verfahren unsinnige Lösungen geben kann.',
         'The limit angles by Rankine are the inclinations of the failure surfaces in active and passive earth pressure. Steeper ends would force the sliding body into a shape for which the method can give meaningless solutions.'),
+      ...(j.start === 'edge' ? [tx('Hinter dem vorderen Rand drückt die Last auf den Gleitkörper, davor nicht. Darum steigt die Fläche unter der Last steiler an als davor. Ein Kreis kann diesen Knick nicht bilden.',
+        'Behind its front edge the load presses on the sliding body; in front of the edge there is no load. The surface therefore rises more steeply below the load than in front of it. A circle cannot form this kink.')] : []),
     ]);
   }
   addStep(ctx, L('Ungünstigste freie Gleitfläche', 'Least favourable free slip surface'), body);

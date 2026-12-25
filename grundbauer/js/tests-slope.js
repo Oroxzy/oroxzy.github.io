@@ -1247,7 +1247,7 @@ function freeGroup() {
   // ohne Kohäsion gibt es keine Zugzone: kein Riss, die Fläche endet oben auf dem Gelände
   const dry = computeSlope(withFree(slopeModel({ H: 6, layers: [layer(0, 15, 19, 33, 0)], slope: { angle: 30 } })));
   checks.push(check(j.tension.ok && dry.free && dry.free.crack === null && near(dry.free.nodes[dry.free.nodes.length - 1].y, groundY(dry.geometry.ground, dry.free.entry.x), 1e-9), `c = 0: kein Zugriss (crack: null), die Fläche endet oben auf dem Gelände (F = ${f4(dry.free && dry.free.F)})`));
-  const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge', 'plane'];
+  const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge', 'plane', 'edge'];
   checks.push(check(j.sums.U > 0 && j.sums.P > 0 && near(j.sums.V, j.sums.W + j.sums.P, 1e-9) && j.slices.some((x) => x.u > 0) && j.slices.some((x) => x.P > 0) && KINDS.includes(j.start)
     && j.search.starts === j.search.kinds.length && j.search.kinds.every((k) => KINDS.includes(k)) && j.search.valid <= j.search.tested && j.search.spencerValid <= j.search.spencerTested
     && j.search.candidates >= 1 && j.search.kinds.includes('layer') && j.search.kinds.includes('wedge') && j.search.kinds.includes('rankine'),
@@ -1479,6 +1479,64 @@ function freeGroup() {
     checks.push(check(freeOrInf(z) && z.free.F <= limit && z.verdict && !z.verdict.ok, `Ebene Startflächen, ${name}: F_Spencer = ${f4(z.free && z.free.F)} ≤ ${f4(limit)}, massgebend ${z.governs} ${f4(z.F)}, nicht erfüllt`));
     checks.push(...freeChecks(z.free, z.geometry, `ebene Startflächen, ${name}`));
   }
+  // Knick unter dem vorderen Rand der Auflast (Entscheid „Suche erweitern“ vom 25.12.2026): Die Suche verschob ihre Knoten in Schritten
+  // und traf den Rand nie genau. Sollwerte: unabhängige Suche mit eigener Spencer-Rechnung (Prüfrunde 24.12.2026) bzw. Raster über
+  // Austritt, Tiefe und Eintritt; alt: was die Suche vorher gab
+  const sand = (qDist, extra = {}) => slopeModel({ H: 5, q: 33, layers: [layer(0, 50, 19, 31.5, 0)], slope: { angle: 18.43, qDist, ...extra } });
+  for (const [qDist, limit, old] of [[0, 1.0780, 1.1393], [0.5, 1.2890, 1.3825], [1, 1.4570, 1.5765], [1.5, 1.5280, 1.8389], [2, 1.4700, 1.8389], [3, 1.6170, 1.8389]]) {
+    const z = computeSlope(withFree(sand(qDist)));
+    const j2 = z.free;
+    const name = `Sand 1:3, Auflast ab ${qDist} m`;
+    checks.push(check(j2 && z.governs === 'free' && j2.start === 'edge' && z.F <= limit && j2.nodes.some((p) => Math.abs(p.x - qDist) < 1e-9) && j2.exit.x <= 1e-9 && j2.entry.x > qDist,
+      `${name}: F = ${f4(z.F)} ≤ ${f4(limit)} (vorher ${f4(old)}), Knick genau unter dem Lastrand, Austritt x = ${f4(j2 && j2.exit.x)} höchstens an der Kante`));
+    checks.push(...freeChecks(j2, z.geometry, name));
+    // F kann durch die Flächen mit Knick nur sinken; ohne sie bleibt die Suche, wie sie war
+    const [without, withIt] = [{ edges: 0 }, {}].map((search) => searchFreeSurface(z.geometry, { circle: z.circle, wedge: z.wedge, search }));
+    checks.push(check(without && withIt && without.start !== 'edge' && withIt.start === 'edge' && withIt.F <= without.F && without.search.spencerTested < withIt.search.spencerTested,
+      `${name}: gleiche Vorgaben, ohne Schritt 7 F = ${f4(without && without.F)}, mit ihm ${f4(withIt && withIt.F)} – nie grösser`));
+  }
+  // Schmale Lasten (Änderungsprüfung 25.12.2026): Die Suche blieb an b_min, t_min und am Grenzwinkel hängen, weil Knick, Eintritt und
+  // Austritt nicht im passenden Verhältnis zusammen gingen, und die Schritte richteten sich nach der Länge der ganzen Böschung.
+  // Sollwerte: Flächen aus der unabhängigen Suche des Prüfers; vorher: was die erste Fassung von Schritt 7 gab
+  for (const [name, limit, old, model] of [
+    ['Breite 0.2 m', 1.2640, 1.3947, { H: 10, q: 150, layers: [layer(0, 50, 18, 30, 0)], slope: { angle: 20, qDist: 2, qWidth: 0.2 } }],
+    ['Breite 0.3 m', 1.2800, 1.4249, { H: 10, q: 100, layers: [layer(0, 50, 18, 30, 0)], slope: { angle: 20, qDist: 2, qWidth: 0.3 } }],
+    ['Breite 0.3 m, c = 2', 1.2530, 1.3033, { H: 8, q: 150, layers: [layer(0, 50, 19, 34, 2)], slope: { angle: 20, qDist: 1.5, qWidth: 0.3 } }],
+    ['Breite 3 m', 1.2975, 1.3029, { H: 6, q: 40, layers: [layer(0, 50, 19, 28, 0)], slope: { angle: 15, qDist: 1.5, qWidth: 3 } }],
+  ]) {
+    const z = computeSlope(withFree(slopeModel(model)));
+    checks.push(check(z.governs === 'free' && z.free.start === 'edge' && z.F <= limit && !z.verdict.ok, `Last mit begrenzter Breite, ${name}: F = ${f4(z.F)} ≤ ${f4(limit)} (vorher ${f4(old)}, „erfüllt“), nicht erfüllt`));
+    checks.push(...freeChecks(z.free, z.geometry, `Last mit begrenzter Breite, ${name}`));
+  }
+  // Zweite Änderungsprüfung 25.12.2026: Die Starttiefen liessen t_min aus, und die Suche hielt wenige Millimeter vor t_min und dem
+  // Grenzwinkel an (Zeilen 1 bis 8). Bei schmalen Lasten nahe der Kante fehlte die Form, die schon vor dem Rand ansteigt (Zeilen 9
+  // bis 14). Schranke: 0.1 % über dem kleinsten bekannten F (früherer Stand oder unabhängige Suche des Prüfers)
+  for (const [H, angle, gamma, phi, c, q, qDist, qWidth, known, old, method] of [
+    [15, 10, 20, 35, 0, 540, 20, 0.5, 1.2991, 1.3160],
+    [7, 12, 18.7, 35.8, 0, 330, 11, 0.2, 1.2951, 1.3117],
+    [26, 10, 18, 28, 0, 227, 12.5, 1, 1.2942, 1.3080],
+    [27.01, 10.8, 17.5, 25.6, 0, 136, 12.33, 0.53, 2.3296, 2.5116],
+    [24.83, 8.4, 18.7, 23.2, 0, 136, 18.82, 1.42, 1.0843, 1.0978, 'sia267'],
+    [5, 12, 19, 31.5, 0, 33, 4, 0.2, 2.2103, 2.2347],
+    [10, 20, 18, 30, 0, 150, 0.3, 0.5, 0.7886, 0.7974],
+    [5, 26.57, 19, 31.5, 0, 33, 0, 0.2, 0.9976, 1.0059],
+    [19.97, 30.7, 16.6, 33.6, 0.8, 827, 2.4, 0.1, 1.0958, 1.1390],
+    [10.95, 15.1, 17.7, 28.7, 0, 165, 1.3, 0.2, 1.2773, 1.3047],
+    [23.48, 15.9, 16.4, 25, 0, 84, 3.47, 1.01, 1.4455, 1.5034],
+    [11.95, 20.2, 17.8, 31.5, 0, 195, 1.36, 0.1, 1.4897, 1.6192],
+    [8.13, 17.4, 17.9, 38.1, 0, 522, 1.42, 0.08, 1.1654, 1.1912],
+    [10, 12, 18, 30, 0, 150, 1, 0.05, 2.4899, 2.6779],
+  ]) {
+    const z = computeSlope(withFree(slopeModel({ H, q, layers: [layer(0, 80, gamma, phi, c)], slope: { angle, qDist, qWidth, ...(method ? { method } : {}) } })));
+    const name = `Last ${qWidth} m breit, ${qDist} m hinter der Kante, H = ${H} m`;
+    checks.push(check(z.free.start === 'edge' && z.F <= known * 1.001, `${name}: F = ${f4(z.F)} ≤ ${f4(known * 1.001)} (vorher ${f4(old)})`));
+    checks.push(...freeChecks(z.free, z.geometry, name));
+  }
+  // weit hinter der Kante wirkt die Last nicht mehr; ohne Last gibt es keine solchen Startflächen
+  const far = computeSlope(withFree(sand(8)));
+  const none = computeSlope(withFree(slopeModel({ H: 5, layers: [layer(0, 50, 19, 31.5, 0)], slope: { angle: 18.43 } })));
+  checks.push(check(far.free && far.free.start !== 'edge' && none.free && !none.free.search.kinds.includes('edge') && rel(far.F, none.F) < 1e-6,
+    `Auflast ab 8 m: F = ${f4(far.F)} wie ohne Auflast ${f4(none.F)}; ohne Auflast keine Startfläche „edge“`));
   // Suche (Nachrechnung 08.12.2026): vorher F = 1.005 mit θ = −47.9° (N′ −271 kN/m, E −399 kN/m), jetzt zulässig
   const stiffOn = computeSlope(withFree(stiff));
   const stj = stiffOn.free;

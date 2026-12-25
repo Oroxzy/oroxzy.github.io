@@ -1645,6 +1645,58 @@ export async function testGroups() {
     freeGroup.push(check(sd && sd.design && sd.free && sd.free.start === 'plane' && /ansteigt\)/.test(saidD) && !saidD.includes('45° + φ/2') && /45° \+ φ<sub>d<\/sub>\/2/.test(saidD),
       `Herkunft der Fläche „plane“ mit SIA 267: 45° + φ_d/2 (Start ${sd && sd.free && sd.free.start})`));
   }
+  // Knick unter dem vorderen Rand der Auflast (25.12.2026): Suche, Herkunft und Begründung nennen ihn; ohne Auflast steht nichts davon
+  {
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;
+    const m = sanitizeModel({
+      ...clone(ex), H: 5, q: 33, gws: null, layers: [{ id: 0, side: 'active', h: 50, gamma: 19, phi: 31.5, c: 0, ME: null }],
+      slope: { ...clone(ex.slope), angle: 18.43, Freq: 1.3, qDist: 0.5, qWidth: null, berms: [], freeSurface: true, ownCircle: null },
+    });
+    const off = sanitizeModel({ ...clone(m), q: 0 });
+    const sl = core.computeSlope(m);
+    const slOff = core.computeSlope(off);
+    const before = lang();
+    const said = ['de', 'en'].map((lng) => {
+      setLanguage(lng, { store: false });
+      return [slopeSolution(m, sl, { mode: 'explain', decimals: 2, lang: lng }).html, slopeSolution(off, slOff, { mode: 'explain', decimals: 2, lang: lng }).html];
+    });
+    setLanguage(before, { store: false });
+    const words = [['Knick genau unter dem vorderen Rand der Last', 'ging aus einer Fläche mit einem Knick unter dem vorderen Rand der Auflast hervor', 'steigt die Fläche unter der Last steiler an als davor'],
+      ['kink exactly below the front edge of the load', 'developed from a surface with a kink below the front edge of the surcharge', 'rises more steeply below the load than in front of it']];
+    freeGroup.push(check(sl && sl.free && sl.free.start === 'edge' && slOff && slOff.free && words.every((w, i) => w.every((s) => said[i][0].includes(s) && !said[i][1].includes(s))),
+      `Herkunft der Fläche „edge“: Knick unter dem Lastrand genannt (DE und EN), ohne Auflast nicht (Start ${sl && sl.free && sl.free.start})`));
+  }
+  // Beginnt die Last ausserhalb des untersuchten Bereichs, gibt es keine solchen Flächen, und der Satz fehlt (Änderungsprüfung 25.12.2026)
+  {
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;
+    const said = [20, 40].map((qDist) => {
+      const m = sanitizeModel({
+        ...clone(ex), H: 5, q: 33, gws: null, layers: [{ id: 0, side: 'active', h: 50, gamma: 19, phi: 31.5, c: 0, ME: null }],
+        slope: { ...clone(ex.slope), angle: 18.43, Freq: 1.3, qDist, qWidth: null, berms: [], freeSurface: true, ownCircle: null },
+      });
+      const sl = core.computeSlope(m);
+      return { inside: qDist < sl.geometry.xMax, says: slopeSolution(m, sl, { mode: 'exam', decimals: 2, lang: lang() }).html.includes(lang() === 'en' ? 'Because of the surcharge, the fine search' : 'Wegen der Auflast prüft die Feinsuche') };
+    });
+    freeGroup.push(check(said[0].inside && said[0].says && !said[1].inside && !said[1].says, 'Last ab 40 m ausserhalb des untersuchten Bereichs: kein Satz über Flächen mit Knick unter dem Lastrand, ab 20 m schon'));
+  }
+  // Austritt genau auf der Böschungskante (Last 3 m dahinter): „auf der Krone“ widersprach dem Satz zur Suche (Änderungsprüfung 25.12.2026)
+  {
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;
+    const m = sanitizeModel({
+      ...clone(ex), H: 5, q: 33, gws: null, layers: [{ id: 0, side: 'active', h: 50, gamma: 19, phi: 31.5, c: 0, ME: null }],
+      slope: { ...clone(ex.slope), angle: 18.43, Freq: 1.3, qDist: 3, qWidth: null, berms: [], freeSurface: true, ownCircle: null },
+    });
+    const sl = core.computeSlope(m);
+    const before = lang();
+    const said = ['de', 'en'].map((lng) => {
+      setLanguage(lng, { store: false });
+      return ['overview', 'exam', 'explain'].map((mode) => slopeSolution(m, sl, { mode, decimals: 2, lang: lng }).html);
+    });
+    setLanguage(before, { store: false });
+    freeGroup.push(check(sl && sl.free && Math.abs(sl.free.exit.x) < 1e-3 && said[0].every((h) => h.includes('Eintritt (rechts, auf der Krone)') && h.includes('Austritt (links, an der Böschungskante) bei (0.00 | 5.00) m'))
+      && said[1].every((h) => h.includes('Entry (right, on the crest)') && h.includes('exit (left, at the top edge of the slope) at (0.00 | 5.00) m')),
+    `Austritt genau auf der Kante heisst „an der Böschungskante“ (x = ${sl && sl.free && sl.free.exit.x.toFixed(4)}), der Eintritt dahinter „auf der Krone“`));
+  }
   groups.push({ title: 'Lösungsweg Böschung – freie Gleitfläche nach Spencer', checks: freeGroup });
   groups.push({ title: 'Lösungsweg Böschung – ohne Umschalter Spencer unverändert', checks: freeOffChecks(core, examples.map((ex) => ({ name: ex.id, model: sanitizeModel(clone(ex.model)) }))) });
   groups.push({ title: 'Lösungsweg Böschung – F∞ im Urteil, „knapp erfüllt“, Taylor (21.12.2026)', checks: decisionChecks(core) });

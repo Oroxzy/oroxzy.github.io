@@ -1779,12 +1779,19 @@ export const CRACK = Object.freeze({ minDepth: 0.01, steps: 24, places: 6, tol: 
 // der besten Fläche aus höchstens again-mal nochmals ab againStep·D, dazu von höchstens zwei weiteren mit F höchstens
 // (1 + againMargin)-mal so gross, zuerst nur bis unter againRough·D. Danach getrennt dasselbe von den planes besten ebenen
 // Flächen aus, in drei Gruppen je für sich (planeStarts, Neigung in Schritten von planeStep [°]), mit den Enden, deren F höchstens (1 + planeMargin)-mal so
-// gross ist wie das bisher kleinste
+// gross ist wie das bisher kleinste. Zuletzt mit einer Auflast von Flächen mit einem Knick unter ihrem Rand aus (edgeStarts, mit
+// Zugriss nur bei F höchstens (1 + edgeCrack)-mal so gross wie die beste der Gruppe), deren F höchstens (1 + edgeMargin)-mal so
+// gross ist: zuerst von den edges besten mit zwei und den edgesBent besten mit vier Abschnitten, dann je Form die edgeKeep besten
+// mit F höchstens (1 + edgeNear)-mal so gross halbiert, bis es edgeSegments Abschnitte sind. Schritte dabei bezogen auf edgeSize-mal
+// die Breite des Gleitkörpers statt auf D (wenn das kleiner ist), bis unter edgeTol, nach dem letzten Halbieren tol. Danach einmal
+// zwei Knoten umsetzen (remesh) und mit dem Schritt edgeStep weiter
 export const FREE_SEARCH = Object.freeze({
   segments: 6, refine: 12, circles: 2, step: 0.1, roughTol: 0.01, spencer: 3, spencerStep: 0.05, startMargin: 0.2,
   spencerCut: 0.02, singleKeep: 2, spencerKeep: 4, spencerMargin: 0.3, spencerTol: 0.004, jointFrom: 4, refineJoint: 1,
   minGain: 3e-5, refineStep: 0.005, tol: 1e-3, maxSweeps: 300, again: 2, againMargin: 0.02, againRough: 0.02, againStep: 0.1,
   planes: 6, planeStep: 2.5, planeMargin: 0.3,
+  edges: 6, edgesBent: 8, edgeMargin: 0.3, edgeKeep: 3, edgeNear: 0.3, edgeSegments: 8, edgeSize: 2, edgeTol: 0.008,
+  edgeStep: 0.01, edgeCrack: 0.1,
 });
 // Grobbewertung nach Janbu (nur in der Suche): Iteration wie Bishop; b1 des Korrekturfaktors f0 (Janbu 1973)
 const JANBU = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 100, b1: Object.freeze({ c: 0.69, phi: 0.31, cphi: 0.5 }) });
@@ -2944,6 +2951,88 @@ function planeStarts(geo, startsOn, shape, step, keep) {
   });
 }
 
+// Aktiver Winkel 45° + φ/2 (°) für eine Gerade von der Tiefe y unter x bis zum Gelände, mit dem kleinsten φ dazwischen
+const activeAngle = (geo, x, y) => Math.min(80, 45 + phiRange(geo.layers, y, groundY(geo.ground, x))[0] / 2);
+
+// Flächen mit einem Knick genau unter dem vorderen Rand der Auflast (kind 'edge', pin = x des Rands): vom Austritt gerade bis
+// unter den Rand, von dort steil hinter ihm hinauf zum Gelände. Unter der Last wächst das Gewicht sprunghaft, und in Sand geht
+// die ungünstigste Fläche davor flach und dahinter etwa unter dem aktiven Winkel. Die übrige Suche verschiebt ihre Knoten in
+// festen Schritten und trifft den Rand nie genau (1.38 statt 1.28, Prüfrunde 24.12.2026). Tiefe unter dem Rand in Schritten von
+// Faktor 1.6 von 0.15·t_min bis H, dabei auch t_min selbst: Tritt die Fläche an der Böschungskante aus, ist sie unter dem Rand
+// am dicksten, sonst oft weiter vorne unter der Kante. Zwei Formen:
+// - ein Abschnitt vorne (−15° bis 20°, dazu bis zur Böschungskante, durch den Punkt t_min unter ihr und so, dass die Breite
+//   b_min ist), hinten 45° + φ/2 und 0.8-mal so viel; je Tiefe die beste mit steigendem und die beste mit waagrechtem oder
+//   fallendem Teil
+// - vorne flach und schon vor dem Rand steiler (mid), hinten 45° + φ/2, bis Tiefe 2.6·t_min und mit 1-, 1.4- und 2-mal b_min
+//   Breite; je Tiefe und mid die beste. Sie fehlte bei schmalen Lasten nahe der Kante (1.30 statt 1.28, Prüfrunde 25.12.2026)
+// Austritt höchstens an der Böschungskante: Eine Fläche, die auf der ebenen Krone austritt, ist ein Grundbruch unter der Last
+// und kein Böschungsbruch. Ein Zugriss vor dem Rand schneidet den Knick ab, solche Flächen zählen hier nicht
+// whole rechnet eine Fläche ohne Zugriss, startsOn auch mit (rund dreimal so lang): nur wenn F ohne Riss höchstens
+// (1 + margin)-mal so gross ist wie das bisher kleinste der Gruppe und wie limit, die Grenze für die Auswahl danach
+function edgeStarts(geo, whole, startsOn, pin, limit, margin) {
+  const g = groundY(geo.ground, pin);
+  const tab = layerTable(geo.layers);
+  const tMin = freeMinThickness(geo);
+  const { crest } = geo;
+  const face = Math.atan2(geo.H, geo.L) / DEG;
+  const out = [];
+  let order = 0;
+  const start = (nodes, than, bent = false) => {
+    const w = whole(nodes, null);
+    if (w && w.F > Math.min(than ? than.F : Infinity, limit) * (1 + margin)) return null;
+    const c = startsOn(nodes).find((q) => !q.crack || q.crack.x > pin);
+    return c ? { ...c, kind: 'edge', order: order++, pin, bent } : null;
+  };
+  const better = (c, d) => (c && (!d || c.F < d.F) ? c : d);
+  // Faktor 1.0001 hier und unten: knapp zulässig trotz Rundung
+  for (let depth = Math.max((1.0001 * tMin) / 1.6 ** 4, 0.01 * geo.H); depth <= geo.H; depth *= 1.6) {
+    const y = g - depth;
+    if (y < geo.yMin) break;
+    const k = layerAt(geo.layers, y + 1e-7, tab);
+    const passive = 45 - (k >= 0 ? geo.layers[k].phi : 0) / 2;
+    const active = activeAngle(geo, pin, y);
+    let rising = null;
+    let falling = null;
+    for (const back of [active, 0.8 * active]) {
+      const top = rayToGround(geo, pin, y, Math.tan(back * DEG), 1);
+      if (!top) continue;
+      const fronts = [-15, -5, 0, 5, 10, 20];
+      if (pin > crest.x + 1e-6) for (const t of [0, 1.0001 * tMin]) fronts.push(Math.atan((y - crest.y + t) / (pin - crest.x)) / DEG);
+      const x = top.x - 1.0001 * geo.minWidth;
+      if (x < pin - 1e-6) fronts.push(Math.atan((y - groundY(geo.ground, x)) / (pin - x)) / DEG);
+      for (const front of fronts) {
+        if (front < -passive || front >= back) continue;
+        const foot = rayToGround(geo, pin, y, -Math.tan(front * DEG), -1);
+        if (!foot || foot.x > crest.x + 1e-9) continue;
+        const c = start([foot, { x: pin, y }, top], front > 0 ? rising : falling);
+        if (front > 0) rising = better(c, rising);
+        else falling = better(c, falling);
+      }
+    }
+    const bent = [];
+    const top = depth <= 2.6 * tMin ? rayToGround(geo, pin, y, Math.tan(active * DEG), 1) : null;
+    for (const mid of top ? [10, 18, 25, 32, 40] : []) {
+      let best = null;
+      for (const wide of [1, 1.4, 2]) {
+        const x0 = Math.min(crest.x, top.x - 1.0001 * wide * geo.minWidth);
+        const foot = { x: x0, y: groundY(geo.ground, x0) };
+        for (const front of [-5, 0, 5, 0.4 * face, 0.85 * face]) {
+          if (!(front < mid && mid < active)) continue;
+          // Schnitt der Geraden vom Austritt (front) und vom Knick unter dem Rand (mid)
+          const [u, v] = [Math.tan(front * DEG), Math.tan(mid * DEG)];
+          const x = (y - v * pin - foot.y + u * x0) / (u - v);
+          if (!(x > x0 + 1e-6 && x < pin - 1e-6)) continue;
+          const h = foot.y + u * (x - x0);
+          best = better(start([foot, { x: (x0 + x) / 2, y: (foot.y + h) / 2 }, { x, y: h }, { x: pin, y }, top], best, true), best);
+        }
+      }
+      if (best) bent.push(best);
+    }
+    for (const c of [rising, falling, ...bent]) if (c) out.push(c);
+  }
+  return out;
+}
+
 // Suche der massgebenden freien Gleitfläche (deterministisch):
 //   1. Startflächen: der gesuchte Bishop-Kreis als Polygonzug (circle), die Enden der übrigen Verfeinerungen der
 //      Kreissuche (grid; von beiden zusammen die besten FREE_SEARCH.circles), je Schichtgrenze eine zusammengesetzte
@@ -2972,6 +3061,8 @@ function planeStarts(geo, startsOn, shape, step, keep) {
 //      againMargin über dem kleinsten liegt; fein nur, wenn F dabei darunter sinkt.
 //   6. Getrennt davon die Schritte 3 (zweiter Teil) bis 5 von den planes besten ebenen Flächen mit Zugriss aus, je Gruppe für sich (plane,
 //      planeStarts), mit den Enden, deren F höchstens planeMargin über dem bisher kleinsten liegt; es gilt das kleinere F.
+//   7. Mit einer Auflast getrennt davon von Flächen mit einem Knick unter ihrem vorderen Rand aus (edge, edgeStarts). Der Knick
+//      bleibt unter dem Rand und geht nur lotrecht; die übrigen Knoten gehen anteilig mit. Es gilt das kleinere F.
 //   Massgebend ist die kleinste Sicherheit F nach Spencer; gleiche F → die frühere Fläche.
 // options: { slices, circle (Circle der Suche), circles ([{ xc, yc, R, left, right }]), wedge (Wedge), search (Werte
 // von FREE_SEARCH ersetzen, nur für Tests) }
@@ -3138,14 +3229,73 @@ export function searchFreeSurface(geo, options = {}) {
   };
   const bow = (nodes, s, m) => inner(nodes, (q, t) => ({ x: q.x, y: q.y + s * Math.sin(m * Math.PI * t) }));
   const lean = (nodes, s) => inner(nodes, (q, t) => ({ x: q.x + s * Math.sin(Math.PI * t), y: q.y }));
-  // joint: false → ohne die gemeinsamen Bewegungen. minGain: senkt ein Durchgang F um weniger (bezogen), Schritt halbieren
+  // Flächen mit festem Knick (pin, Schritt 7): ein Ende entlang des Geländes, die Knoten bis zum Knick anteilig mit; der Knick
+  // lotrecht, die übrigen inneren Knoten anteilig mit
+  const pullPart = (nodes, s, first, pin) => {
+    const end = nodes[first ? 0 : nodes.length - 1];
+    const g = onGround(end.x + s);
+    return nodes.map((q) => {
+      if (q === end) return g;
+      const w = (q.x - pin) / (end.x - pin);
+      return w <= 1e-9 ? q : { x: q.x + s * w, y: q.y + (g.y - end.y) * w };
+    });
+  };
+  const sink = (nodes, s, pin) => {
+    const [a, b] = [nodes[0].x, nodes[nodes.length - 1].x];
+    return inner(nodes, (q) => ({ x: q.x, y: q.y + s * (q.x <= pin ? (q.x - a) / (pin - a) : (b - q.x) / (b - pin)) }));
+  };
+  // Fläche genau auf ihre Grenzen bringen: Dicke t_min (thin, die Neigung hinten bleibt), hinten der Grenzwinkel (steep), Breite
+  // b_min (narrow). Die Schritte halten kurz davor an, und bei schmalen Lasten machen wenige Millimeter 1 % aus
+  const toLimits = (nodes, pin, [thin, steep, narrow]) => {
+    let q = nodes;
+    const kinkOf = () => q.find((p) => Math.abs(p.x - pin) <= 1e-9);
+    // mehrmals, weil die dickste Stelle beim Heben wechseln kann
+    for (let k = 0; thin && k < 3; k++) {
+      const [a, b] = [q[0].x, q[q.length - 1].x];
+      let thick = { t: 0, x: pin };
+      const see = (x, y) => {
+        const d = groundY(geo.ground, x) - y;
+        if (d > thick.t) thick = { t: d, x };
+      };
+      for (let i = 1; i < q.length; i++) {
+        const [u, v] = [q[i - 1], q[i]];
+        see(v.x, v.y);
+        for (const p of geo.ground) if (p.x > u.x && p.x < v.x) see(p.x, u.y + ((p.x - u.x) * (v.y - u.y)) / (v.x - u.x));
+      }
+      const part = thick.x <= pin ? (thick.x - a) / (pin - a) : (b - thick.x) / (b - pin);
+      const h = (thick.t - tMin * (1 + 1e-9)) / part;
+      if (!(Math.abs(h) >= 1e-9)) break;
+      const kink = kinkOf();
+      const end = q[q.length - 1];
+      q = pullPart(sink(q, h, pin), (-h * (end.x - kink.x)) / (end.y - kink.y), false, pin);
+      if (!(q[q.length - 1].x > pin + 1e-9)) return null;
+    }
+    if (steep) {
+      const { y } = kinkOf();
+      const top = rayToGround(geo, pin, y, Math.tan(activeAngle(geo, pin, y) * DEG), 1);
+      if (!top) return null;
+      q = pullPart(q, top.x - q[q.length - 1].x, false, pin);
+    }
+    return narrow ? pullPart(q, q[q.length - 1].x - geo.minWidth * (1 + 1e-9) - q[0].x, true, pin) : q;
+  };
+  // joint: false → ohne die gemeinsamen Bewegungen. minGain: senkt ein Durchgang F um weniger (bezogen), Schritt halbieren.
+  // start.pin: x des festen Knicks (Schritt 7), dazu Austritt höchstens an der Böschungskante
   const descend = (start, s0, stop, value, joint = true, minGain = joint ? cfg.minGain : 0) => {
     let cur = start;
     let s = s0;
     let improved = false;
+    const { pin } = start;
+    const held = isNum(pin);
     const attempt = (nodes, at) => {
-      const c = value(nodes, cur, at);
-      if (c && c.F < cur.F - 1e-12) {
+      let moved = nodes;
+      if (held) {
+        // wird der Körper dabei schmaler als b_min, geht der Austritt um das Fehlende mit
+        const lack = geo.minWidth - (nodes[nodes.length - 1].x - nodes[0].x);
+        if (lack > 1e-9 && lack < 4 * s) moved = pullPart(nodes, -lack - 1e-9, true, pin);
+        if (moved[0].x > geo.crest.x + 1e-9 || !(moved[moved.length - 1].x > pin + 1e-9)) return false;
+      }
+      const c = value(moved, cur, at);
+      if (c && c.F < cur.F - 1e-12 && !(held && c.crack && !(c.crack.x > pin))) {
         cur = { ...cur, ...c };
         improved = true;
         return true;
@@ -3171,21 +3321,57 @@ export function searchFreeSurface(geo, options = {}) {
         }
         if (!attempt(replace(i, { x: p.x, y: p.y + s }))) attempt(replace(i, { x: p.x, y: p.y - s }));
         const q = cur.nodes[i];
-        if (!attempt(replace(i, { x: q.x + s, y: q.y }))) attempt(replace(i, { x: q.x - s, y: q.y }));
+        if (!(held && Math.abs(q.x - pin) <= 1e-9) && !attempt(replace(i, { x: q.x + s, y: q.y }))) attempt(replace(i, { x: q.x - s, y: q.y }));
         const r = cur.nodes[i];
         for (const y of levels) if (Math.abs(y - r.y) <= s && Math.abs(y - r.y) > 1e-12) attempt(replace(i, { x: r.x, y }));
       }
       const shift = (dy) => cur.nodes.map((q, k) => (k === 0 || k === cur.nodes.length - 1 ? q : { x: q.x, y: q.y + dy }));
       if (!attempt(shift(-s))) attempt(shift(s));
+      if (held) {
+        // Austritt (a), Knick (d) und Eintritt (b) paarweise zusammen: An der Mindestbreite b_min und an der Mindestdicke t_min kann
+        // keines allein weg
+        for (const [a, d, b] of [[1, 0, 1], [1, 1, 0], [1, -1, 0], [0, 1, 1], [0, 1, -1]]) {
+          const move = (h) => {
+            const p = d ? sink(cur.nodes, h * d, pin) : cur.nodes;
+            const q = a ? pullPart(p, h * a, true, pin) : p;
+            return b ? pullPart(q, h * b, false, pin) : q;
+          };
+          if (!attempt(move(-s))) attempt(move(s));
+        }
+        // Knick und Eintritt so zusammen, dass die Neigung hinten bleibt (sie liegt oft am Grenzwinkel), die Knoten vorne anteilig
+        // mit oder fest
+        for (const all of [true, false]) {
+          const slide = (h) => {
+            const i = cur.nodes.findIndex((q) => Math.abs(q.x - pin) <= 1e-9);
+            const kink = cur.nodes[i];
+            const end = cur.nodes[last];
+            const p = sink(cur.nodes, h, pin).map((q, k) => (all || k >= i ? q : cur.nodes[k]));
+            return pullPart(p, (-h * (end.x - kink.x)) / (end.y - kink.y), false, pin);
+          };
+          if (!attempt(slide(-s))) attempt(slide(s));
+        }
+      }
       if (joint) {
-        if (!attempt(pullEnd(cur.nodes, s, true))) attempt(pullEnd(cur.nodes, -s, true));
-        if (!attempt(pullEnd(cur.nodes, s, false))) attempt(pullEnd(cur.nodes, -s, false));
+        for (const first of [true, false]) {
+          const pull = (dx) => (held ? pullPart(cur.nodes, dx, first, pin) : pullEnd(cur.nodes, dx, first));
+          if (!attempt(pull(s))) attempt(pull(-s));
+        }
         for (const m of [1, 2]) if (!attempt(bow(cur.nodes, -s, m))) attempt(bow(cur.nodes, s, m));
-        if (!attempt(lean(cur.nodes, s))) attempt(lean(cur.nodes, -s));
+        if (held) {
+          if (!attempt(sink(cur.nodes, -s, pin))) attempt(sink(cur.nodes, s, pin));
+        } else if (!attempt(lean(cur.nodes, s))) attempt(lean(cur.nodes, -s));
       }
       // Zugriss vom Eintritt weg und zu ihm hin
       if (cur.crack && !attempt(cur.nodes, { w: cur.crack.w + s, far: cur.crack.far }) && cur.crack.w > s) attempt(cur.nodes, { w: cur.crack.w - s, far: cur.crack.far });
       if (improved && before - cur.F > minGain * before) continue;
+      if (held && s / 2 < stop) {
+        const { F } = cur;
+        for (const how of [[0, 1, 0], [1, 0, 0], [1, 1, 0], [0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]]) {
+          const q = toLimits(cur.nodes, pin, how);
+          if (q) attempt(q);
+        }
+        if (F - cur.F > minGain * F) continue;
+      }
       s /= 2;
       if (s < stop) break;
     }
@@ -3262,18 +3448,22 @@ export function searchFreeSurface(geo, options = {}) {
   const coarse = descendAll([...ends.slice(0, Math.round(cfg.spencer)), ...pick(single, Math.round(cfg.jointFrom))], true);
 
   // 4. Die besten Flächen verfeinern und weiter suchen, dazu die beste mit Zugriss: Ihr F sinkt beim Verfeinern oft stärker
+  const halve = (cur) => {
+    const finer = [cur.nodes[0]];
+    for (let k = 1; k < cur.nodes.length; k++) {
+      const a = cur.nodes[k - 1];
+      const b = cur.nodes[k];
+      finer.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b);
+    }
+    const c = bySpencer(finer, cur);
+    return c && { ...cur, ...c };
+  };
   const refineFrom = (end) => {
     let cur = end;
     while (cur.nodes.length - 1 < cfg.refine) {
-      const finer = [cur.nodes[0]];
-      for (let k = 1; k < cur.nodes.length; k++) {
-        const a = cur.nodes[k - 1];
-        const b = cur.nodes[k];
-        finer.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b);
-      }
-      const c = bySpencer(finer, cur);
-      if (!c) break;
-      cur = { ...cur, ...c };
+      const finer = halve(cur);
+      if (!finer) break;
+      cur = finer;
     }
     return descend(cur, cfg.refineStep * D, cfg.tol * D, bySpencer);
   };
@@ -3323,6 +3513,58 @@ export function searchFreeSurface(geo, options = {}) {
       const planes = descendAll(group, true).filter((c) => !main || c.F <= main.F * (1 + cfg.planeMargin));
       const other = planes.length ? finish([], planes) : null;
       if (other && (!best || other.F < best.F)) best = other;
+    }
+  }
+  // 7. Mit einer Auflast getrennt davon die Flächen mit einem Knick unter ihrem vorderen Rand (edgeStarts)
+  // Zwei Knoten dorthin, wo die Fläche vorne knickt: Hinter dem Rand liegt sie meist gerade am Grenzwinkel und braucht dort keine.
+  // Weg kommt je der Knoten mit dem kleinsten Knick, halbiert wird der längere Abschnitt neben dem stärksten vor dem Rand
+  const remesh = (cur, pin) => {
+    let q = cur.nodes;
+    for (let k = 0; k < 2; k++) {
+      const turn = (i) => Math.atan2(q[i + 1].y - q[i].y, q[i + 1].x - q[i].x) - Math.atan2(q[i].y - q[i - 1].y, q[i].x - q[i - 1].x);
+      const weight = (i) => turn(i) * Math.max(q[i].x - q[i - 1].x, q[i + 1].x - q[i].x);
+      let least = -1;
+      let most = -1;
+      for (let i = 1; i < q.length - 1; i++) {
+        if (Math.abs(q[i].x - pin) <= 1e-9) continue;
+        if (least < 0 || turn(i) < turn(least)) least = i;
+        if (q[i].x < pin && (most < 0 || weight(i) > weight(most))) most = i;
+      }
+      if (least < 0 || most < 0 || least === most) return null;
+      const j = q[most].x - q[most - 1].x > q[most + 1].x - q[most].x ? most : most + 1;
+      const mid = { x: (q[j - 1].x + q[j].x) / 2, y: (q[j - 1].y + q[j].y) / 2 };
+      q = [...q.slice(0, j), mid, ...q.slice(j)].filter((p) => p !== q[least]);
+    }
+    const c = bySpencer(q, cur);
+    return c && (!c.crack || c.crack.x > pin) ? { ...cur, ...c } : null;
+  };
+  const pin = geo.load && geo.load.q > 0 ? geo.load.x1 : NaN;
+  if (cfg.edges > 0 && pin > geo.xMin && pin < geo.xMax) {
+    const within = (margin) => (c) => !best || c.F <= best.F * (1 + margin);
+    // Mass der Schritte: D ist die Länge der ganzen Böschung und bei flachen viel grösser als der Körper an der Kante
+    const size = (c) => Math.min(D, cfg.edgeSize * (c.nodes[c.nodes.length - 1].x - c.nodes[0].x));
+    // Jede Form hat ihre eigenen Plätze, sonst verdrängt eine die andere
+    const first = (list, straight, bent) => {
+      const left = [Math.round(straight), Math.round(bent)];
+      return list.filter((c) => left[c.bent ? 1 : 0]-- > 0);
+    };
+    const limit = best ? best.F * (1 + cfg.edgeMargin) : Infinity;
+    const starts = edgeStarts(geo, whole, startsOn, pin, limit, cfg.edgeCrack).filter((c) => c.F <= limit);
+    let list = first(starts.sort(byF), cfg.edges, cfg.edgesBent);
+    candidates += list.length;
+    list = list.map((c) => ({ ...c, ...descend(c, cfg.spencerStep * size(c), cfg.edgeTol * size(c), bySpencer, false) })).sort(byF);
+    list = first(list.filter(within(cfg.edgeNear)), cfg.edgeKeep, cfg.edgeKeep);
+    for (const c of list) {
+      let cur = c;
+      for (let s = cfg.spencerCut; cur.nodes.length - 1 < cfg.edgeSegments; s /= 2) {
+        const finer = halve(cur);
+        if (!finer) break;
+        cur = descend(finer, s * size(cur), (cur.nodes.length > 3 ? cfg.tol : cfg.edgeTol) * size(cur), bySpencer);
+      }
+      const other = remesh(cur, pin);
+      const after = other && descend(other, cfg.edgeStep * size(cur), cfg.tol * size(cur), bySpencer);
+      if (after && after.F < cur.F) cur = after;
+      if (!best || cur.F < best.F) best = cur;
     }
   }
   if (!best) return null;
