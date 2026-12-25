@@ -21,7 +21,7 @@ import { notebookTests } from './tests-notebook.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
-import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
+import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, idleShare, IDLE_PARTS, IDLE_FADE, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
 import { snowing, onLight, makeFlake, fall, place, KINDS, BOARD, COUNT } from './snow.js';
 import { emptyGame, seatFor, checkMove, canResign, CODE, ALPHABET } from './room-rules.js';
 import { codeIn } from './online.js';
@@ -263,6 +263,18 @@ export async function runTests() {
   check('Ruhe: zwei Bilder, 5 von 12 Ticks eingeatmet', breath(0), '111110000000');
   check('Ruhe: Nachbarn atmen zeitversetzt', breath(squareSeed('e1')) !== breath(squareSeed('d1')) && breath(squareSeed('e1')) !== breath(squareSeed('e2')), true);
   check('Ruhe: die gewählte Figur atmet lebhafter', breath(0, true), '110011001100');
+  // weicher Wechsel: das Brett schaut IDLE_PARTS-mal je Tick nach; nach jedem Wechsel kommen Zwischenstufen
+  const idleTicks = [...Array(12 * IDLE_PARTS).keys()].map((i) => i / IDLE_PARTS), idleSeeds = [...Array(12).keys()];
+  check('Ruhe weich: nach jedem Wechsel drei Zwischenstufen, dann steht das neue Bild ganz da', [0, 0.25, 0.5, 0.75, 1, 4.75, 5, 5.25, 5.5, 5.75, 6, 11.75].map((tick) => idleShare(tick, 0)), [0.25, 0.5, 0.75, 1, 1, 1, 0.75, 0.5, 0.25, 0, 0, 0]);
+  check('Ruhe weich: der Wechsel beginnt genau dann, wenn das Bild bisher hart wechselte, und geht zu diesem Bild', idleSeeds.filter((seed) => [false, true].some((lively) => idleTicks.some((tick) => {
+    const back = tick - 1 / IDLE_PARTS + 12, before = idleShare(back, seed, lively), now = idleShare(tick, seed, lively), goal = idleFrame(tick, seed, lively);
+    const starts = (before === 0 || before === 1) && now !== before, switched = idleFrame(back, seed, lively) !== goal;
+    return starts !== switched || (now !== before && Math.sign(now - before) !== (goal ? 1 : -1));
+  }))), []);
+  check('Ruhe weich: nie ein Sprung, jede Stufe ist ein Viertel', idleSeeds.filter((seed) => [false, true].some((lively) => idleTicks.some((tick) => Math.abs(idleShare(tick + 1 / IDLE_PARTS, seed, lively) - idleShare(tick, seed, lively)) > 1 / IDLE_FADE + 1e-9))), []);
+  check('Ruhe weich: jeder Übergang wird fertig, auch bei der gewählten Figur', [false, true].map((lively) => idleSeeds.every((seed) => { const all = idleTicks.map((tick) => idleShare(tick, seed, lively)); return all.includes(0) && all.includes(1); })), [true, true]);
+  check('Ruhe weich: drei Teile nach dem Wechsel zeigt die Figur genau das Bild von idleFrame', idleSeeds.filter((seed) => [...Array(12).keys()].some((tick) => { const share = idleShare(tick + (IDLE_FADE - 1) / IDLE_PARTS, seed); return share !== idleFrame(tick, seed); })), []);
+  check('Ruhe weich: der Turm steht still', idleTicks.map((tick) => idleShare(tick, 3, true, 'r')).some(Boolean), false);
   check('Bildfolge: Gehen in zwei Schritten durchläuft die vier Bilder zweimal', [0, 0.13, 0.26, 0.38, 0.5, 0.63, 0.76, 0.88, 1].map((p) => animFrame('walk', p, 2)), [2, 3, 4, 5, 2, 3, 4, 5, 5]);
   check('Bildfolge: Schlag bleibt am Ende beim letzten Bild', [animFrame('strike', 0), animFrame('strike', 0.5), animFrame('strike', 1), animFrame('die', 1)], [6, 7, 8, DOWN]);
   check('Blick: in Zugrichtung, sonst wie die Seite steht', [facing(2, -1), facing(-1, 1), facing(0, 1), homeFacing('w', false), homeFacing('b', false), homeFacing('w', true)], [1, -1, 1, 1, -1, -1]);

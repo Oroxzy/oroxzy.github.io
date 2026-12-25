@@ -1,5 +1,5 @@
 // Tests zu dance.js (Tanz auf Knopfdruck); läuft in tests-core.js mit
-import { TRACK, MAX_BPM, MAX_RATE, STEPS, MIN_GAP, MIN_PART, SPINNERS, LIMITS, danceSeconds, wildParts, dancePlan, danceAt, beatKeeper } from './dance.js';
+import { TRACK, MAX_BPM, MAX_RATE, STEPS, MIN_GAP, MIN_PART, SPINNERS, LIMITS, danceSeconds, wildParts, dancePlan, danceAt, arc, beatKeeper } from './dance.js';
 import { UNIT } from './units.js';
 
 export function danceTests(check) {
@@ -31,9 +31,17 @@ export function danceTests(check) {
   check('Tanz: die Haltungen auf dem Schlag wechseln nur genau auf einem Schlag', cast.filter((unit) => moments(unit, key, steps).some((beat) => !Number.isInteger(beat))).map((unit) => unit.square), []);
   check('Tanz: mit den Zwischenbildern wechselt jede Figur nur im Raster von sechs Bildern je Schlag, dazwischen ändert sich nichts', cast.filter((unit) => moments(unit).some((beat) => !onGrid(beat, STEPS))).map((unit) => unit.square), []);
   check('Tanz: höchstens 18 Bilder je Sekunde (sechs je Schlag, Tempo höchstens 180) – dafür ist das Flimmern gemessen', [TRACK.bpm <= MAX_BPM, STEPS, (MAX_BPM / 60) * STEPS <= MAX_RATE, MAX_RATE], [true, 6, true, 18]);
-  // Zwischenbilder: gleich grosse Schritte von der Haltung auf dem Schlag zur nächsten; Bild aus dem Blatt, Blick und Staub nur auf dem Schlag
+  // Zwischenbilder: zur Seite gleich grosse Schritte von der Haltung auf dem Schlag zur nächsten, die Höhe im Bogen (arc);
+  // Bild aus dem Blatt, Blick und Staub nur auf dem Schlag
   const near = (a, b) => Math.abs(a - b) < 1e-9;
-  check('Tanz: ein Zwischenbild liegt genau auf dem Weg zur nächsten Haltung (Ort und Höhe), Bild und Blick bleiben bis zum Schlag', cast.filter((unit) => { for (let n = 0; n < end; n++) { const a = key(unit.type, n, TRACK, unit), b = key(unit.type, n + 1, TRACK, unit); for (let k = 1; k < STEPS; k++) { const p = danceAt(unit.type, n + k / STEPS, TRACK, unit), w = k / STEPS; if (!near(p.x, a.x + (b.x - a.x) * w) || !near(p.y, a.y + (b.y - a.y) * w) || !near(p.lift, a.lift + (b.lift - a.lift) * w) || p.frame !== a.frame || p.face !== a.face || p.thud) return true; } } return false; }).map((unit) => unit.square), []);
+  check('Tanz: ein Zwischenbild liegt genau auf dem Weg zur nächsten Haltung (Ort gerade, Höhe im Bogen), Bild und Blick bleiben bis zum Schlag', cast.filter((unit) => { for (let n = 0; n < end; n++) { const a = key(unit.type, n, TRACK, unit), b = key(unit.type, n + 1, TRACK, unit); for (let k = 1; k < STEPS; k++) { const p = danceAt(unit.type, n + k / STEPS, TRACK, unit), w = k / STEPS; if (!near(p.x, a.x + (b.x - a.x) * w) || !near(p.y, a.y + (b.y - a.y) * w) || !near(p.lift, arc(a.lift, b.lift, w)) || p.frame !== a.frame || p.face !== a.face || p.thud) return true; } } return false; }).map((unit) => unit.square), []);
+  // Sprung im Bogen: nach oben werden die Schritte kleiner, nach unten grösser; Scheitel und Aufsetzen liegen auf dem Schlag
+  const sixths = [...Array(STEPS + 1).keys()].map((k) => k / STEPS), strides = (a, b) => sixths.slice(1).map((p, i) => Math.abs(arc(a, b, p) - arc(a, b, sixths[i])));
+  const falling = (list) => list.every((value, i) => !i || value < list[i - 1] - 1e-9), growing = (list) => list.every((value, i) => !i || value > list[i - 1] + 1e-9);
+  check('Tanz: ein Sprung geht im Bogen – nach oben immer langsamer, nach unten immer schneller, an beiden Enden genau die Haltung auf dem Schlag',
+    [falling(strides(0, 0.24)), growing(strides(0.24, 0)), arc(0, 0.24, 0), arc(0, 0.24, 1), arc(0.24, 0, 0), arc(0.24, 0, 1), arc(0.3, 0.3, 0.5)], [true, true, 0, 0.24, 0.24, 0, 0.3]);
+  check('Tanz: hoch und wieder herunter ist derselbe Bogen (Wurfparabel über zwei Schläge)', sixths.every((p) => near(arc(0, 0.4, p), arc(0.4, 0, 1 - p))), true);
+  check('Tanz: der König ist in jedem Zwischenbild zwischen Boden und Scheitel, nie darüber oder darunter', (() => { const unit = first('k'), wild = wildParts()[0]; for (let n = wild[0]; n + 1 < wild[1]; n++) for (let k = 1; k < STEPS; k++) { const a = key('k', n, TRACK, unit).lift, b = key('k', n + 1, TRACK, unit).lift, lift = danceAt('k', n + k / STEPS, TRACK, unit).lift; if (lift < Math.min(a, b) - 1e-9 || lift > Math.max(a, b) + 1e-9) return false; } return true; })(), true);
   check('Tanz: genau auf dem Schlag sind die Bilder mit und ohne Zwischenbilder dieselben', cast.filter((unit) => { for (let n = -1; n <= end; n++) if (JSON.stringify(danceAt(unit.type, n, TRACK, unit)) !== JSON.stringify(key(unit.type, n, TRACK, unit))) return true; return false; }).map((unit) => unit.square), []);
   const between = (beat) => beat - Math.floor(beat) > 1 / STEPS - 1e-9;      // fällt in ein Zwischenbild, nicht ins Bild auf dem Schlag
   check('Tanz: Staub gibt es nur im Bild auf dem Schlag, nie in einem Zwischenbild', [cast.some((unit) => fine.some((beat) => !between(beat) && danceAt(unit.type, beat, TRACK, unit).thud)), cast.filter((unit) => fine.some((beat) => between(beat) && danceAt(unit.type, beat, TRACK, unit).thud)).length], [true, 0]);

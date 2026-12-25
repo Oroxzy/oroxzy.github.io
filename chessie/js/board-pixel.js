@@ -7,14 +7,14 @@
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
-import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
+import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, idleShare, IDLE_PARTS, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
 const XMAS = globalThis.document?.documentElement.dataset.season === 'xmas';
 export const pixelPiece = (color, type) => `pixel/${XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
 // die Zahl der Spalten in der Adresse: Ein Blatt aus dem Zwischenspeicher, das noch weniger hat, passt nicht zu diesem Code
 const UNITS = `pixel/${XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
 export const pixelSheet = UNITS;        // Blatt der Figuren, auch fürs Schlussfenster (notice.js)
-const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde
+const TICK_MS = 250;                    // langsame Bilder der Ruhe: 4 je Sekunde; nachgeschaut wird IDLE_PARTS-mal so oft
 const BEAT_MS = 450;                    // Takt der Auswahlklammern und Sterne (pulse)
 const S = 100 / UNIT.cell;              // ein Bildpunkt der Figuren = 2 Einheiten des Bretts
 const FOOT_Y = 80;                      // Standpunkt im Feld: Mitte, 80 von 100 nach unten
@@ -42,9 +42,11 @@ export class PixelBoard extends Board {
   constructor(svg, options) {
     super(svg, options);
     this.tick = 0;
+    this.parts = 0;                     // Aufrufe von breathe mit Arbeit; seen: war das Brett beim letzten Nachfragen zu sehen?
+    this.seen = false;
     this.faces = new Map();             // Feld → { face, color, type }: wohin eine Figur nach ihrem Zug schaut
     // Ruhe: die Figuren atmen zeitversetzt; ruht bei verdecktem Tab und ausgeschalteter Bewegung
-    setInterval(() => this.breathe(), TICK_MS);
+    setInterval(() => this.breathe(), TICK_MS / IDLE_PARTS);
     // Klammern und Sterne: an der Uhr entlang, damit die Bilder gleichmässig wechseln
     const beat = () => { this.pulse(); setTimeout(beat, BEAT_MS - (performance.now() % BEAT_MS) + 2); };
     beat();
@@ -64,11 +66,14 @@ export class PixelBoard extends Board {
     const body = el('svg', { ...frameAt, viewBox: `0 0 ${UNIT.width} ${UNIT.height}` }, lift);
     const turn = el('g', {}, body);
     const sheet = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art' }, turn);
+    // zweites Bild für den weichen Wechsel der Ruhe: liegt halb durchsichtig über dem ersten, sonst ist es versteckt.
+    // Die Deckkraft wird nur gesetzt, nie animiert (siehe pulse: eine laufende Animation machte die Figuren unscharf).
+    const veil = el('image', { href: UNITS, width: SHEET.width, height: SHEET.height, class: 'pixel-art', visibility: 'hidden' }, turn);
     let pool = null, high = 0, quarter = 0;
     // Höhe und Überschlag zusammen: gedreht wird in Vierteln um die Mitte der Figur, so bleibt jeder Bildpunkt im Raster
     const raise = () => lift.setAttribute('transform', `translate(0 ${-high})${quarter ? ` rotate(${quarter * 90} 50 ${SPIN_Y})` : ''}`);
     const unit = {
-      piece, frame: -1, face: 0, seed: squareSeed(square), busy: false, wet: -1,
+      piece, frame: -1, face: 0, seed: squareSeed(square), busy: false, wet: -1, share: -1, veiled: false,
       place(px, py) { at.setAttribute('transform', `translate(${snap(px)} ${snap(py)})`); },
       lift(height) { high = snap(height); raise(); },
       spin(quarters) { quarter = quarters % 4; raise(); },      // Vierteldrehungen im Uhrzeigersinn (Tanz; im Zwischenbild auch Bruchteile)
@@ -85,6 +90,8 @@ export class PixelBoard extends Board {
         pool.firstChild.setAttribute('x', -PUDDLE[stage] * UNIT.width);
       },
       show(frame, face = unit.face) {
+        unit.share = -1;
+        if (unit.veiled) { unit.veiled = false; veil.setAttribute('visibility', 'hidden'); }
         if (frame !== unit.frame) { unit.frame = frame; sheet.setAttribute('x', -frame * UNIT.width); }
         if (face !== unit.face) {
           unit.face = face;
@@ -93,9 +100,24 @@ export class PixelBoard extends Board {
           if (face < 0) turn.setAttribute('transform', `translate(${UNIT.width} 0) scale(-1 1)`); else turn.removeAttribute('transform');
         }
       },
+      // Ruhe mit weichem Wechsel: share = Anteil des eingeatmeten Bilds (idleShare). Unten liegt das Bild, das überwiegt,
+      // darüber das andere mit dem Rest als Deckkraft; bei 0 und 1 ist es ein einziges Bild wie bisher.
+      breathe(share) {
+        if (share === unit.share) return;
+        const whole = share > 0.5 ? 1 : 0, rest = whole ? 1 - share : share;
+        unit.show(ANIM.idle[whole]);
+        if (rest > 0) {
+          veil.setAttribute('x', -ANIM.idle[1 - whole] * UNIT.width);
+          veil.setAttribute('opacity', rest);
+          veil.removeAttribute('visibility');
+          unit.veiled = true;
+        }
+        unit.share = share;
+      },
       dress(as) {
         unit.piece = as;
         sheet.setAttribute('y', -unitRow(as.color, as.type) * UNIT.height);
+        veil.setAttribute('y', -unitRow(as.color, as.type) * UNIT.height);
         shadowImage.setAttribute('x', -shadowColumn(as.type) * UNIT.width);
       },
       flat(on) { shadowImage.setAttribute('x', -(on ? 3 : shadowColumn(unit.piece.type)) * UNIT.width); },
@@ -107,7 +129,7 @@ export class PixelBoard extends Board {
     const kept = this.faces.get(square);
     const face = kept && kept.color === piece.color && kept.type === piece.type ? kept.face : homeFacing(piece.color, this.flipped);
     if (square === this.marks.mate && piece.type === 'k') { unit.busy = true; unit.flat(true); unit.show(DOWN, face); }
-    else unit.show(idleFrame(this.tick, unit.seed, square === this.selected, piece.type), face);
+    else { unit.show(ANIM.idle[0], face); this.rest(unit, square); }
     if (parent) parent.append(group);
     return group;
   }
@@ -198,14 +220,31 @@ export class PixelBoard extends Board {
     this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
   }
 
-  // Ruhe: jede Figur ausser dem Turm wechselt zeitversetzt zwischen zwei Bildern; die gewählte atmet lebhafter
+  // Ruhe: jede Figur ausser dem Turm wechselt zeitversetzt zwischen zwei Bildern; die gewählte atmet lebhafter. Der
+  // Wechsel ist weich: Das Brett schaut IDLE_PARTS-mal je Tick nach, und die Figur geht über Zwischenstufen ins neue Bild
+  // (units.js idleShare). tick zählt darum in Bruchteilen; wer nur das Ziel braucht, nimmt wie bisher idleFrame.
+  // Ob das Brett zu sehen ist, fragt es nur bei jedem vollen Tick (4-mal je Sekunde, wie vor dem weichen Wechsel): Die
+  // Abfrage zwingt den Browser, mitten im Bild neu auszumessen. Tanzen oder laufen alle Figuren, oder ist die Bewegung
+  // aus, gibt es nichts zu tun und nichts zu fragen.
   breathe() {
-    if (document.hidden || calm() || !this.svg.getClientRects().length) return;
-    this.tick++;
+    if (document.hidden) return;
+    const still = calm(), idle = [];
     for (const image of this.layers.pieces.children) {
       const unit = image.unit;
-      if (unit && !unit.busy) unit.show(idleFrame(this.tick, unit.seed, image.dataset.square === this.selected, unit.piece.type));
+      if (unit && !unit.busy && (!still || unit.veiled)) idle.push(image);
     }
+    if (!idle.length) return;
+    if (this.parts++ % IDLE_PARTS === 0) this.seen = this.svg.getClientRects().length > 0;
+    if (!this.seen) return;
+    if (!still) this.tick += 1 / IDLE_PARTS;
+    for (const image of idle) this.rest(image.unit, image.dataset.square);
+  }
+
+  // Ruhebild einer Einheit: mit Bewegung weich (Zwischenstufe aus idleShare), ohne Bewegung immer ein ganzes Bild –
+  // wird die Bewegung mitten in einem Wechsel ausgeschaltet, bleibt kein halb durchsichtiges Bild stehen
+  rest(unit, square) {
+    const lively = square === this.selected, type = unit.piece.type;
+    if (calm()) unit.show(idleFrame(this.tick, unit.seed, lively, type)); else unit.breathe(idleShare(this.tick, unit.seed, lively, type));
   }
 
   // Takt der Auswahlklammern (Klasse beat am Brett) und der Sterne (data-f, vier Bilder). Bewusst keine CSS-Animation:

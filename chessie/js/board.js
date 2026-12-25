@@ -68,6 +68,9 @@ export function layered(arrows) {
   return order.sort((a, b) => (a.n || 0) - (b.n || 0));
 }
 export const calm = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'off';
+// Staub, Funken und Konfetti fliegen in Stufen, wie es zur Pixelgrafik passt: so viele Orte je Flug. Bis 25.12.2026 waren
+// es 6 und 14 (Teilchen alle 50 bis 87 ms, Konfetti alle 107 bis 171 ms); der Nutzer wollte die Bewegungen etwas flüssiger.
+export const PARTICLE_STEPS = 10, CONFETTI_STEPS = 24;
 // ---------- Bewegung ohne eigene Ebenen ----------
 // Wie element.animate, nur setzt jedes Bild die Werte selbst (style), statt sie dem Browser als Animation zu übergeben.
 // Grund: Eine laufende transform- oder opacity-Animation hebt Chrome auf eine eigene Ebene, und jede Figur, die darüber
@@ -742,7 +745,7 @@ export class Board {
         { transform: `translate(${drift}px, ${fall * 0.5}px)`, opacity: 1, offset: 0.5 },
         { transform: `translate(${-drift * 0.4}px, ${fall * 0.85}px)`, opacity: 1, offset: 0.82 },
         { transform: `translate(0px, ${fall}px)`, opacity: 0 },
-      ], { duration: 1500 + ((i * 71) % 900), delay: 120 + ((i * 113) % 800), easing: 'steps(14, end)', fill: 'both' }).onfinish = () => bit.remove();
+      ], { duration: 1500 + ((i * 71) % 900), delay: 120 + ((i * 113) % 800), easing: `steps(${CONFETTI_STEPS}, end)`, fill: 'both' }).onfinish = () => bit.remove();
     }
   }
 
@@ -752,7 +755,7 @@ export class Board {
     for (let i = 0; i < count; i++) {
       const { attrs, frames, duration } = make(i);
       const dot = el('rect', attrs, this.layers.fx);
-      play(dot, frames, { duration, easing: 'steps(6, end)', fill: 'both' }).onfinish = () => dot.remove();
+      play(dot, frames, { duration, easing: `steps(${PARTICLE_STEPS}, end)`, fill: 'both' }).onfinish = () => dot.remove();
     }
   }
 

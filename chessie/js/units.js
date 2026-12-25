@@ -35,13 +35,27 @@ export const shadowColumn = (type) => ({ p: 0, n: 2, k: 2 }[type] ?? 1);
 // kleine Pfütze unter weinenden Figuren in zwei Grössen (Spalten der Schattenzeile)
 export const PUDDLE = [19, 20];
 
-// Ruhe: jede Figur atmet zeitversetzt. tick zählt die langsamen Bilder des Bretts (4 je Sekunde), seed ist je Feld
-// verschieden. Von 12 Ticks ist die Figur 5 lang „eingeatmet“; die gewählte Figur atmet dreimal so schnell.
+// Ruhe: jede Figur atmet zeitversetzt. tick zählt die langsamen Bilder des Bretts (4 je Sekunde; das Brett zählt in
+// Vierteln davon, siehe idleShare), seed ist je Feld verschieden. Von 12 Ticks ist die Figur 5 lang „eingeatmet“; die gewählte Figur atmet dreimal so schnell.
 export function squareSeed(square) { return (square.charCodeAt(0) * 7 + square.charCodeAt(1) * 5) % 12; }
 export function idleFrame(tick, seed, lively = false, type = '') {
   if (type === 'r') return ANIM.idle[0];                     // ein Turm atmet nicht
   const phase = (lively ? tick * 3 + seed : tick + seed) % 12;
   return ANIM.idle[phase < 5 ? 1 : 0];
+}
+// Weicher Wechsel der Ruhe: Die zwei Bilder unterscheiden sich um einen Bildpunkt (der Körper hebt sich), ein harter
+// Wechsel ruckt. Darum schaut das Brett IDLE_PARTS-mal je Tick nach (16-mal je Sekunde) und geht nach jedem Wechsel von
+// idleFrame über IDLE_FADE − 1 Zwischenstufen ins neue Bild: Die zwei Bilder liegen dann gemischt übereinander
+// (board-pixel.js unit.breathe). idleShare = Anteil des eingeatmeten Bilds, 0 … 1; tick darf Bruchteile haben.
+// Die erste Zwischenstufe kommt genau dann, wenn idleFrame wechselt, drei Teile später (188 ms) steht das neue Bild ganz
+// da. Die gewählte Figur wechselt frühestens nach 5/3 Ticks wieder (417 ms), der Übergang ist also immer fertig.
+export const IDLE_PARTS = 4, IDLE_FADE = 4;
+export function idleShare(tick, seed, lively = false, type = '') {
+  if (type === 'r') return 0;                                // ein Turm atmet nicht
+  const rate = lively ? 3 : 1, phase = (rate * tick + seed) % 12, breathIn = phase < 5;
+  const since = (breathIn ? phase : phase - 5) / rate;       // Ticks seit dem Wechsel
+  const part = Math.min(1, (Math.floor(since * IDLE_PARTS + 1e-9) + 1) / IDLE_FADE);
+  return breathIn ? part : 1 - part;
 }
 
 // Bild einer laufenden Bewegung: name aus ANIM, progress 0…1; loops = wie oft die Folge in der Zeit durchläuft

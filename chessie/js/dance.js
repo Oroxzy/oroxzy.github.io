@@ -16,6 +16,8 @@
 //   3 Bilder            bis 4,5 Blitze an rund 0,5 % der Brettfläche, im schlimmsten Blickfeld 1,4 %
 //   4 Bilder            bis 5,2 Blitze an rund 3 % der Brettfläche, im schlimmsten Blickfeld 8 %
 //   6 Bilder            bis 7,6 Blitze an rund 8 % der Brettfläche, im schlimmsten Blickfeld 16 bis 19 %
+//   6 Bilder, Sprung im Bogen (arc, ab 25.12.2026): dasselbe; je nach Zufall der Überschläge 15 bis 20 %, bei gleichem
+//                       Tanz eher etwas weniger als mit gerader Linie (18,5 gegen 19,2 %)
 // Der Nutzer wählte am 24.12.2026 zuerst drei Bilder (weit unter der Schwelle), am selben Abend sechs („mach mal doppelt
 // so viel fps“). Sechs bleiben unter der Schwelle von 25 %, aber mit wenig Abstand: Mehr Bilder oder ein schnelleres
 // Stück gehen nicht ohne neue Messung (docs/konzept.md, Tanz-Knopf).
@@ -97,7 +99,7 @@ export function dancePlan(pieces, { seed = 1, flipped = false, track = TRACK } =
 //   turn   Vierteldrehungen (Überschlag): auf dem Schlag 0…3, im Zwischenbild auch Bruchteile und unter null
 //   thud   setzt in diesem Schlag schwer auf (etwas Staub)
 // Die Haltung hängt nur vom Bild ab, in das beat fällt (steps Bilder je Schlag): Bei k / steps nach dem Schlag ist die
-// Figur diesen Teil des Wegs zur nächsten Haltung gegangen (Ort, Höhe und Drehung). Bild aus dem Blatt und Blickrichtung
+// Figur diesen Teil des Wegs zur nächsten Haltung gegangen (Ort und Drehung; die Höhe geht im Bogen, siehe arc). Bild aus dem Blatt und Blickrichtung
 // wechseln nur auf dem Schlag, Staub gibt es nur dort. Mit steps = 1 gibt es nur die Haltungen auf dem Schlag.
 // Vor dem ersten und nach dem letzten Schlag steht die Figur genau auf ihrem Feld.
 export function danceAt(type, beat, track, unit, steps = STEPS) {
@@ -106,8 +108,14 @@ export function danceAt(type, beat, track, unit, steps = STEPS) {
   if (!k) return from;
   const to = keyPose(type, n + 1, track, unit), part = k / steps, mix = (a, b) => a + (b - a) * part;
   const quarters = ((to.turn - from.turn + 6) % 4) - 2;      // der kurze Weg rundum: von drei Vierteln weiter zur ganzen Drehung
-  return { ...from, x: mix(from.x, to.x), y: mix(from.y, to.y), lift: mix(from.lift, to.lift), turn: from.turn + quarters * part, thud: false };
+  return { ...from, x: mix(from.x, to.x), y: mix(from.y, to.y), lift: arc(from.lift, to.lift, part), turn: from.turn + quarters * part, thud: false };
 }
+
+// Höhe im Zwischenbild (p = Teil des Wegs von der Höhe a zur Höhe b): im Bogen wie bei einem echten Sprung. Nach oben
+// wird die Figur langsamer, nach unten schneller; der höchste Punkt und das Aufsetzen liegen genau auf dem Schlag. Über
+// zwei Schläge gibt das die Wurfparabel. Zur Seite und in der Drehung bleibt es bei gleich grossen Schritten.
+// Bis 25.12.2026 ging auch die Höhe in gleich grossen Schritten (Zickzack); der Nutzer wollte die Bewegungen flüssiger.
+export function arc(a, b, p) { return a + (b - a) * (b > a ? 1 - (1 - p) * (1 - p) : p * p); }
 
 // die Haltung genau auf dem Schlag n (ganze Zahl)
 function keyPose(type, n, track, unit) {
