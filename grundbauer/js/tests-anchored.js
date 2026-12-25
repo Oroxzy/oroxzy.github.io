@@ -16,6 +16,7 @@ import { sheetSolution } from './solution-sheet.js';
 import { drawSketch } from './solution-sketch.js';
 import { drawFigure } from './figure.js';
 import { sheetHtml, statusOf, refreshRecent, contentKey } from './app.js';
+import { termsFor } from './terms.js';
 import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -118,6 +119,15 @@ function beamGroup() {
   for (let z = 0; z <= 9.4; z += 0.001) biggest = Math.max(biggest, Math.abs(a.moment(z)));
   checks.push(check(near(biggest, Math.abs(a.max.M), 1e-3) && near(a.moment(a.max.z), a.max.M, 1e-9), `Grösstes Moment = grösster Wert der Momentenlinie (${f(biggest)})`));
   checks.push(check(near(a.moment(9.4), 0, 1e-9) && a.supports.every((z, i) => near(a.moment(z), a.M[i], 1e-9)), 'Momentenlinie trifft alle Stützmomente, am Fuss null'));
+  // unten über das letzte Auflager hinaus (Wand ohne Fussauflager, 25.12.2026)
+  const both = solveBeam([1, 5], uniform(10, 8));
+  checks.push(check(nearAll(both.reactions, [80 * (5 - 4) / 4, 80 * (4 - 1) / 4], 1e-9) && nearAll(both.M, [-5, -45], 1e-9) && near(both.moment(6), -20, 1e-9) && near(both.moment(8), 0, 1e-9),
+    `Kragarm oben und unten: Momente um die Auflager, −p·a²/2 (${f(both.reactions, 2)}; ${f(both.M, 2)})`));
+  for (const held2 of [[1.1, 3.4, 4.6, 8], [0, 3.4, 8], [2, 4.6, 6, 7.1, 8.8], [1.7, 5]]) {
+    const own = solveBeam(held2, loads);
+    const other = stiffness(held2, loads);
+    checks.push(check(nearAll(own.reactions, other.reactions, 1e-4) && nearAll(own.M, other.M, 1e-4), `Kragarm unten, Auflager ${held2.join('/')}: gleich wie mit Balkenelementen (${f(own.reactions, 2)} gegen ${f(other.reactions, 2)})`));
+  }
   return { title: 'Mehrfach verankert: Durchlaufträger', checks };
 }
 
@@ -373,6 +383,7 @@ function textGroup() {
     ['spAnchorCount', { max: 5 }], ['spAnchorInvalid', { nr: 2 }], ['spAnchorBelowBase', { nr: 3, z: 8.9, H: 9, min: 0.3 }], ['spAnchorOrder', { nr: 2, z: 1, above: 2, min: 0.3 }],
     ['spAnchorAngles', { names: ['beta'] }], ['spAnchorNoPressure'], ['spAnchorNoZero', { h: 9 }], ['spAnchorPreDig', { h: 3 }], ['spAnchorNoSupport', { short: true }],
     ['spAnchorNoSupport', { short: false, depth: 64 }], ['spAnchorSlack', { nr: [2], stages: [3] }], ['spAnchorSlack', { nr: [1, 2], stages: [2, 3] }], ['spAnchorFootPull', { stages: [1, 3] }],
+    ['spAnchorFree'], ['spAnchorFreeTip', { nr: 2, below: true }], ['spAnchorFreeTip', { nr: 1, below: false }], ['spAnchorFreeOnly', { water: true }], ['spAnchorFreeOnly', { water: false }], ['spAnchorSlack', { nr: [1], stages: [3], free: true }], ['spAnchorCohesion', { free: true }],
     ['spAnchorCohesion'], ['spAnchorLarge', { H: 12, n: 2 }], ['spAnchorLarge', { H: 9, n: 4 }],
     ['spAnchorSole', { A: 200, M: 90 }], ['spAnchorSoft', { phi: 18 }], ['spAnchorSoft', { phi: 15, behind: true }], ['spAnchorThin', { z: [13.2], stages: [3] }], ['spAnchorThin', { z: [13.32, 8.82, 8.8201], stages: [2, 3] }], ['spAnchorSkip', { z: 15.4, stages: [2, 3] }], ['spAnchorDeepToe', { T: 9.5, H: 9 }], ['spAnchorDeepToe', { T: 9.5, H: 9, more: true, water: true }], ['spAnchorCohesion', { deep: true }], ['spAnchorDigHigh', { h: 6, max: 5 }], ['spAnchorSoilShort', { depth: 14, covered: 12 }],
   ];
@@ -407,7 +418,7 @@ function traceGroup() {
   const close = (a, b, tol = 0.01) => Math.abs(a - b) <= Math.max(0.06, Math.abs(b) * tol);
   try {
     setLanguage('de');
-    for (const name of ['Beispiel', 'fünf Anker', 'nur Rechteck', 'γ_G 1.35, Kopfüberstand', 'ohne Auflast und Wasser', 'Fuss in der Sohle', 'mit Kohäsion']) try {
+    for (const name of ['Beispiel', 'fünf Anker', 'nur Rechteck', 'γ_G 1.35, Kopfüberstand', 'ohne Auflast und Wasser', 'Fuss in der Sohle', 'mit Kohäsion', 'ohne Fussauflager', 'ohne Fussauflager, zwei Anker', 'ohne Fussauflager, fünf Anker', 'ohne Fussauflager, nur Trapez, γ_G 1.35', 'ohne Fussauflager, Anker fällt aus']) try {
       const m = VARIANTS[name]();
       const r = computeSheetPile(m);
       const wall = r.beam;
@@ -418,8 +429,9 @@ function traceGroup() {
       const head = (t, key) => t[0].findIndex((c) => c.startsWith(key));
       const rad = Math.PI / 180;
       const K = (phi, delta, sign) => Math.cos(phi * rad) ** 2 / (1 + sign * Math.sqrt((Math.sin((phi + delta) * rad) * Math.sin(phi * rad)) / Math.cos(delta * rad))) ** 2;
+      const alone = wall.foot === 'none'; // ohne Fussauflager zählt der Erdwiderstand nicht, K_ph steht nicht da
       const bad = coef.slice(1).filter((row) => Math.abs(K(num(row[head(coef, 'φ')]), num(row[head(coef, 'δ')]), 1) - num(row[head(coef, 'Kah')])) > 0.0011
-        || Math.abs(K(num(row[head(coef, 'φ')]), num(row[head(coef, 'δp')]), -1) - num(row[head(coef, 'Kph')])) > 0.006);
+        || (alone ? head(coef, 'Kph') >= 0 : Math.abs(K(num(row[head(coef, 'φ')]), num(row[head(coef, 'δp')]), -1) - num(row[head(coef, 'Kph')])) > 0.006));
       checks.push(check(coef.length > 1 && !bad.length, `${name}: K_ah und K_ph der Tabelle aus φ und δ nachgerechnet`));
       const c = m.layers[0].c || 0;
       const rows = table.slice(1).filter((row) => !/Mindest/.test(row[0]));
@@ -427,7 +439,7 @@ function traceGroup() {
       // Träger: Last → Kragmoment → Kräfte
       const beam = stepOf(html, 'Durchlaufträger im Endzustand');
       const tables = cellsOf(beam);
-      const load = tables[0].slice(1).filter((row) => /\d/.test(row[0])).map((row) => [...row[0].split('–').map(num), num(row[1]), num(row[2])]);
+      const load = tables[0].slice(1).filter((row) => /\d/.test(row[0]) && row[1]).map((row) => [...row[0].split('–').map(num), num(row[1]), num(row[2])]);
       // ein Anker, der nicht mitträgt, hat kein Stützmoment („–“) und keine Kraft
       const support = tables[tables.length - 1].slice(1).filter((row) => !/^–$/.test(row[2])).map((row) => row.map(num));
       const total = load.reduce((s, [a, b, p, q]) => s + ((p + q) / 2) * (b - a), 0);
@@ -437,7 +449,7 @@ function traceGroup() {
       checks.push(check(support.every((row, i) => Math.abs(support.slice(0, i).reduce((s, up) => s + up[3] * (row[1] - up[1]), 0) - moment(row[1]) - row[2]) <= Math.max(0.06, 0.002 * moment(row[1]))), `${name}: Stützmomente aus Kräften und Last nachgerechnet`));
       // Fuss: Moment bzw. Kraft jeder Zeile aus den gezeigten Drücken
       const foot = stepOf(html, 'Einbindetiefe für das Fussauflager');
-      if (wall.TreqStage.kind === 'beam') {
+      if (!alone && wall.TreqStage.kind === 'beam') {
         const t = cellsOf(foot)[0].slice(1);
         const z0 = wall.TreqStage.support.D0;
         const wrong = t.filter((row) => !/Σ/.test(row[0])).filter((row) => {
@@ -451,7 +463,7 @@ function traceGroup() {
       }
       // Grösstes Moment mit eingesetzten Zahlen, f als Angabe, Druck der Lastfigur je Bauzustand
       const text2 = plainHtml(html);
-      checks.push(check(/Umlagerung f = 1\.3/.test(text2) && wall.stages.filter((s) => s.kind === 'beam').every((s) => stepOf(html, 'Alle Bauzustände').includes(`>${fixed(s.e, 2)}<`))
+      checks.push(check(/Umlagerung f = 1\.3/.test(text2) && wall.stages.filter((s) => s.kind === 'beam').every((s) => stepOf(html, !alone ? 'Alle Bauzustände' : wall.finals.length > 1 ? 'Beide Lastfiguren' : 'Lastfigur im Endzustand').includes(alone && wall.finals.length < 2 ? `{${fixed(s.e, 2)}` : `>${fixed(s.e, 2)}<`))
         && (wall.Mstage.kind === 'cantilever' || new RegExp(`M_L = [\\s\\S]*${fixed(wall.Mstage.M, 2)}`).test(stepOf(html, 'Massgebende Kräfte und Moment'))), `${name}: f, e je Bauzustand und die Rechnung zu M_max stehen da`));
     } catch (error) {
       checks.push(check(false, `${name}: eine Tabelle zum Nachrechnen fehlt (${error.message})`));
@@ -483,6 +495,14 @@ const VARIANTS = {
   'Anker fällt aus': () => wall({ gws: null }, { anchors: [1, 1.4, 7] }),
   'mit Kohäsion': () => wall({}, {}, [layer(0, 30, 20, 27.5, 5)]),
   'Boden endet zu früh': () => wall({ T: 1, continueLast: false, gws: null }, {}, [layer(0, 3, 21, 35), layer(1, 4, 19.5, 27.5), layer(2, 4.6, 22, 37.5)]),
+  'ohne Fussauflager': () => wall({}, { foot: 'none' }),
+  'ohne Fussauflager, zwei Anker': () => wall({ H: 5, T: 0, gws: null }, { foot: 'none', anchors: [1, 3.5] }),
+  'ohne Fussauflager, fünf Anker': () => wall({ H: 9, gws: 6 }, { foot: 'none', anchors: [0.8, 2.6, 4.4, 6.2, 8] }, [layer(0, 4, 19, 27.5, 5), layer(1, 20, 21, 35, 5)]),
+  'ohne Fussauflager, nur Trapez, γ_G 1.35': () => wall({ gws: null }, { foot: 'none', loadFigure: 'trap', gammaG: 1.35, u: 0.4 }),
+  'ohne Fussauflager, Anker auf OK Gelände': () => wall({ H: 5, gws: null }, { foot: 'none', anchors: [0, 3.4], loadFigure: 'rect' }),
+  'ohne Fussauflager, Anker fällt aus': () => wall({ H: 8, gws: null }, { foot: 'none', anchors: [1, 1.4, 6] }),
+  'ohne Fussauflager, kippt': () => wall({ H: 5, gws: null }, { foot: 'none', anchors: [0.6, 1.6] }),
+  'ohne Fussauflager, ein Anker': () => wall({ H: 4, gws: null }, { foot: 'none', anchors: [2] }),
   'sehr weicher Boden': () => wall({ H: 8 }, {}, [layer(0, 60, 17, 17.5)]),
 };
 const plainHtml = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -510,7 +530,7 @@ function outputGroup() {
         if (r.beam && r.beam.ok && Math.min(...steps) < 9) thin.push(`${name}: nur ${Math.min(...steps)} Schritte`);
         const card = sheetHtml(r, { T: m.T });
         if (/NaN|undefined|\[object|Infinity|>null</.test(plainHtml(card))) bad.push(`${name}/Karte`);
-        for (const stage of (r.beam && r.beam.stages) || []) if (stage.kind === 'beam' && !near(stage.anchors.reduce((s, a) => s + a.A, 0) + stage.B, stage.sumLoad, 1e-6)) wrongSum.push(`${name}/${stage.nr}`);
+        for (const stage of (r.beam && r.beam.stages) || []) if (stage.kind === 'beam' && !near(stage.anchors.reduce((s, a) => s + a.A, 0) + (stage.free ? 0 : stage.B), stage.sumLoad, 1e-6)) wrongSum.push(`${name}/${stage.nr}`);
       }
       checks.push(check(!bad.length, `${code}: ${Object.keys(VARIANTS).length} Varianten ohne „NaN“ und „undefined“ in Lösungsweg und Karte${bad.length ? ` – ${bad.slice(0, 4).join(' | ')}` : ''}`));
       checks.push(check(!thin.length, `${code}: in jeder Stufe gleich viele Schritte, gerechnete Fälle mindestens 9${thin.length ? ` – ${thin.slice(0, 5).join(' | ')}` : ''}`));
@@ -540,7 +560,7 @@ function outputGroup() {
       for (const kind of ['wallStages', 'wallLoad', 'wallMoment', 'wallFoot']) for (const style of ['simple', 'hatch', 'book', 'sepia', 'accent']) {
         const svg = drawSketch(kind, { sheet, model, decimals: 2 }, { style, uid: 'x' });
         const last = sheet.beam.TreqStage;
-        const none = kind === 'wallFoot' && (!last || last.kind !== 'beam' || last.Dreq - last.h <= 0.05);
+        const none = kind === 'wallFoot' && (!last || sheet.beam.foot === 'none' || last.kind !== 'beam' || last.Dreq - last.h <= 0.05);
         if (none ? svg : !svg || /NaN|undefined|Infinity/.test(svg)) empty.push(`${name}/${kind}/${style}`);
       }
     }
@@ -782,6 +802,151 @@ function safetyGroup() {
   return { title: 'Mehrfach verankert: Urteil auf der sicheren Seite', checks };
 }
 
+// Wand ohne Auflager im Boden, nur Endzustand (Entscheid des Nutzers 25.12.2026)
+function freeGroup() {
+  const checks = [];
+  const before = lang();
+  const one = [layer(0, 60, 20, 30)];
+  const none = (changes, sheet, layers = one) => wall({ T: 0, q: 0, gws: null, ...changes }, { foot: 'none', ...sheet }, layers);
+  try {
+    setLanguage('de');
+    // Von Hand: K_ah = 0.304 (φ = 30°, δ = 10°), E_ah = 0.304 · 20 · 6²/2 = 109.44, e_R = 1.3 · 109.44 / 6 = 23.71 kN/m²;
+    // A_2 = p·H·(H/2 − z_1)/(z_2 − z_1), M über Anker 2 = −p · 1.6²/2
+    const r = computeSheetPile(none({ H: 6 }, { anchors: [1.2, 4.4], loadFigure: 'rect' }));
+    const p = (1.3 * 0.304 * 20 * 18) / 6;
+    const A2 = (p * 6 * (3 - 1.2)) / 3.2;
+    checks.push(check(r.beam.ok && near(r.beam.maxA[1].A, A2, 0.01) && near(r.beam.maxA[0].A, p * 6 - A2, 0.01) && near(r.M, (p * 1.6 ** 2) / 2, 0.01) && near(r.beam.Mz, 4.4),
+      `Zwei Anker, Rechteck von Hand: A = ${f(p * 6 - A2, 2)} / ${f(A2, 2)} kN/m, M = ${f((p * 1.6 ** 2) / 2, 2)} kNm/m (App ${f(r.beam.maxA.map((a) => a.A), 2)}, ${f(r.M, 2)})`));
+    // Trapez von Hand: e_T = 1.3 · E_ah / (h − z_1/3 − (h − z_2)/3), Kragarm unten 2/3 · e_T · l mit Schwerpunkt 13/36 · l
+    const t = computeSheetPile(none({ H: 6 }, { anchors: [1.2, 4.4], loadFigure: 'trap' })).beam;
+    const eT = (1.3 * 109.44) / (6 - 0.4 - 1.6 / 3);
+    checks.push(check(near(t.final.e, eT, 0.01) && near(t.final.anchors[1].M, -((2 / 3) * eT * 1.6 * (13 / 36) * 1.6), 0.01), `Trapez: e_T = ${f(eT, 2)} kN/m², Kragmoment am letzten Anker ${f(t.final.anchors[1].M, 2)} kNm/m`));
+    // Gegen Balkenelemente, mit Wasser und Schichten
+    const off = [];
+    for (const [H, anchors, gws] of [[9, [1.5, 4.5, 7.5], 4], [9, [1, 3, 5, 7], 2], [12, [1.5, 4, 6.5, 9, 11], null], [5, [1, 3.5], 3], [7, [0, 3, 5.5], null]]) {
+      const b = computeAnchoredWall(none({ H, gws, q: 10 }, { anchors }, GROUND));
+      if (!b.ok || b.finals.length !== 2) { off.push(`H ${H}: ${codes(b.errors).join()}`); continue; }
+      for (const s of b.finals) {
+        // H 9 mit vier Ankern: Der lange Kragarm unten hebt Anker 3 ab, er trägt nicht mit
+        const held = s.anchors.filter((a) => !a.slack);
+        const other = stiffness(held.map((a) => a.z), s.loads);
+        if (!nearAll(held.map((a) => a.A), other.reactions, 1e-3) || !nearAll(held.map((a) => a.M), other.M, 1e-3) || other.reactions.some((v) => v < 0) || !near(loadForce(s.loads), other.reactions.reduce((x, v) => x + v, 0), 1e-3)) off.push(`H ${H}, ${s.figure}`);
+      }
+    }
+    checks.push(check(!off.length, `Zwei bis fünf Anker mit Wasser und Schichten: gleich wie mit Balkenelementen${off.length ? ` – ${off.join(' · ')}` : ''}`));
+    // Nur der Endzustand, keine Einbindetiefe, Vergleich mit dem Fussauflager
+    const m = none({ H: 9, q: 10 }, { anchors: [1.5, 4.5, 7.5] }, GROUND);
+    const s = computeSheetPile(m);
+    const zero = computeSheetPile({ ...m, sheetPile: { ...m.sheetPile, foot: 'zero' } });
+    checks.push(check(s.beam.stages.every((x) => x.nr === 3 && x.free && x.B === null) && s.beam.table.length === 1 && s.Treq === 0 && s.Tgov === 0 && s.TgovBy === 'free' && s.length === 9 && !s.beam.toe,
+      'Nur der Endzustand; ohne Grundbruch keine Einbindetiefe, Profillänge = H'));
+    checks.push(check(s.beam.other.foot === 'zero' && near(s.beam.other.A, zero.beam.A, 1e-9) && near(s.beam.other.M, zero.M, 1e-9), 'Vergleich: dieselben Werte wie mit Fussauflager im Lastnullpunkt'));
+    checks.push(check(codes(s.warnings).filter((c) => c === 'spAnchorFreeOnly').length === 1 && !has(zero, 'spAnchorFreeOnly') && codes(s.warnings).every((c) => !/Foot|Thin|Skip|DeepToe|Sole|DigHigh/.test(c)), `Hinweis zu den Bauzuständen genau einmal, keiner zum Fuss (${codes(s.warnings).join(', ')})`));
+    const deep = computeSheetPile({ ...m, T: 6, continueLast: false });
+    checks.push(check(near(deep.beam.A, s.beam.A, 1e-9) && near(deep.M, s.M, 1e-9) && deep.Tgov === 0, 'Die eingegebene Einbindetiefe ändert nichts'));
+    const wet = computeSheetPile(none({ H: 9, gws: 6, T: 4 }, { anchors: [1.5, 4.5, 7.5] }, GROUND));
+    checks.push(check(wet.TgovBy === 'hydraulic' && wet.Tgov === wet.hydraulic.treq && wet.Treq === 0 && wet.warnings.some((w) => w.code === 'spAnchorFreeOnly' && w.params.water), `Mit Grundwasser über der Sohle bleibt die Tiefe aus dem hydraulischen Grundbruch (${f(wet.Tgov, 2)} m)`));
+    // Fehler: eine Lage, kippende Wand
+    checks.push(check(codes(computeSheetPile(none({ H: 4 }, { anchors: [2] })).errors).join() === 'spAnchorFree', 'Nur eine Lage: eigene Meldung'));
+    const low = computeSheetPile(none({ H: 5 }, { anchors: [0.6, 1.6] }));
+    const high = computeSheetPile(none({ H: 5 }, { anchors: [3.2, 4.2] }));
+    checks.push(check(low.errors.length === 1 && low.errors[0].params.below && low.errors[0].params.nr === 2 && !high.errors[0].params.below && high.errors[0].params.nr === 1 && !has(low, 'spAnchorFreeOnly') && low.M === null,
+      'Last unter der untersten oder über der obersten Lage: Fehler am richtigen Anker, kein Ergebnis'));
+    checks.push(check(message(low.errors[0]).includes('unter der untersten Lage') && message(high.errors[0]).includes('über der obersten Lage'), 'Die Meldung nennt die richtige Seite'));
+    // zwei Anker gleich weit über und unter der Mitte: beide tragen die halbe Last
+    const even = computeAnchoredWall(none({ H: 6 }, { anchors: [2, 4], loadFigure: 'rect' }));
+    checks.push(check(near(even.maxA[0].A, even.maxA[1].A, 1e-9), 'Symmetrische Lagen: gleiche Kräfte'));
+    // Modell: bleibt beim Speichern erhalten, Unbekanntes fällt auf die Vorgabe, Voraushub zählt nicht
+    const back = sanitizeModel(JSON.parse(JSON.stringify(m)));
+    checks.push(check((back.model || back).sheetPile.foot === 'none' && !inputIssues({ ...m, sheetPile: { ...m.sheetPile, overdig: 9 } }, { coefFromTable: false }).length, 'Speichern und laden behält die Wahl; das ausgeblendete Δ sperrt nichts'));
+    const depth = JSON.stringify(termsFor('beam').find((x) => /massg/.test(x.sym)).text);
+    checks.push(check(/die grösste Tiefe, die ein Nachweis verlangt/.test(depth) && /the largest depth that a check requires/.test(depth), 'Begriff T_massg passt auch ohne Fussauflager, wo die Statik keine Tiefe verlangt'));
+    // Lagen nahe beieinander: Fällt eine nach der anderen aus, blieb früher die falsche weg (Prüfung 25.12.2026). Richtig ist die
+    // Auswahl, in der alle tragenden ziehen und keine weggelassene ziehen würde, wenn man sie dazunimmt (Balkenelemente)
+    const wrong = [];
+    for (const [foot, H, anchors, changes, phi, figure, want] of [['none', 10.8, [0.6, 0.9, 4.3, 6.6], { q: 10 }, 30, 'rect', [100.73, 0, 0, 402.91]], ['zero', 11.4, [0.5, 0.8, 3.4, 4.9, 7.1], { q: 20, gws: 4.7 }, 30.5, 'rect', [76.98, 0, 0, 0, 726.32]]]) {
+      const b = computeAnchoredWall(none({ H, ...changes }, { anchors, foot }, [layer(0, 90, 20, phi)]));
+      const st = b.finals.find((x) => x.figure === figure);
+      const toe = foot === 'none' ? [] : [st.zFoot];
+      const own = st.anchors.filter((a) => !a.slack).map((a) => a.z);
+      const pulls = stiffness([...own, ...toe], st.loads).reactions.slice(0, own.length).every((v) => v >= -1e-3);
+      const left = anchors.filter((z) => !own.includes(z)).every((z) => { const more = [...own, z].sort((x, y) => x - y); return stiffness([...more, ...toe], st.loads).reactions[more.indexOf(z)] <= 1e-3; });
+      if (!nearAll(st.anchors.map((a) => a.A), want, 0.02) || !pulls || !left) wrong.push(`${foot}, H ${H}: ${f(st.anchors.map((a) => a.A), 2)}`);
+    }
+    checks.push(check(!wrong.length, `Lagen nahe beieinander: Es fallen die richtigen aus, mit und ohne Fussauflager${wrong.length ? ` – ${wrong.join(' · ')}` : ''}`));
+    // Hinweis bei Grundwasser über der Sohle: Die Wand muss tiefer reichen, und der Druck dort fehlt in den Kräften
+    const wetText = message(wet.warnings.find((w) => w.code === 'spAnchorFreeOnly'));
+    checks.push(check(/muss die Wand tiefer reichen/.test(wetText) && /können darum zu klein sein/.test(wetText) && !/Grundwasser/.test(message(s.warnings.find((w) => w.code === 'spAnchorFreeOnly'))), 'Grundwasser über der Sohle: Der Hinweis sagt, dass die Kräfte zu klein sein können'));
+    // Oberste Lage auf OK Gelände: ganze Sätze, und M_1 = 0 steht da
+    const flush = none({ H: 9 }, { anchors: [0, 4, 7.5] });
+    const words2 = plainHtml(sheetSolution(flush, null, computeSheetPile(flush), { mode: 'exam', decimals: 2 }).html);
+    checks.push(check(/also ist M ?1 = 0\. Das Kragmoment M ?3 ist schon bekannt/.test(words2) && /bei Anker 3 steht statt V ?j\+1,o/.test(words2), 'Lage auf OK Gelände: Sätze zum Kragmoment und zu den Kräften vollständig'));
+    // Unterer Kragarm mit Wasser oder über einen ausgefallenen Anker: Kraft und Moment aus der Last darunter, mit den gezeigten
+    // Zahlen nachgerechnet (Prüfung 25.12.2026: Der Hebelarm stand ohne Herkunft da)
+    const odd = [];
+    for (const [name, changes, sheetOf, layers] of [['Wasser über dem Anker', { H: 9, gws: 6, T: 6 }, { anchors: [1.5, 4.5, 7.5] }, GROUND], ['Wasser unter dem Anker', { H: 5, gws: 4.2, T: 4 }, { anchors: [1, 3.5], loadFigure: 'trap', gammaG: 1.35 }], ['letzter Anker fällt aus', { H: 7.4 }, { anchors: [1, 6, 7] }]]) {
+      for (const decimals of [2, 3]) {
+        const model = none(changes, sheetOf, layers);
+        const sheet = computeSheetPile(model);
+        const html = sheetSolution(model, null, sheet, { mode: 'exam', decimals }).html;
+        // vom Text zum Kragarm bis zum Stützmoment des Ankers
+        const part = html.slice(html.indexOf('Kragarm unter Anker'));
+        const first = (part.match(/<table[\s\S]*?<\/table>/) || [''])[0];
+        const lines = [...first.matchAll(/<tr[\s\S]*?<\/tr>/g)].map((x) => [...x[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].replace(/<[^>]+>/g, ''))).filter((c) => /\d/.test(c[0] || ''));
+        // vorgerechnet ist die Lastfigur mit der grössten Ankerkraft
+        const top = (x) => Math.max(...x.anchors.map((v) => v.A));
+        const anchor = [...sheet.beam.finals].sort((x, y) => top(y) - top(x))[0].anchors.filter((v) => !v.slack).pop();
+        const [F, M] = lines.reduce(([x, y], c) => { const [a, b2] = c[0].split('–').map((v) => Number(v.replace(/[^\d.]/g, ''))); const [p0, p1, l] = [Number(c[1]), Number(c[2]), b2 - a]; const o = a - anchor.z; return [x + ((p0 + p1) / 2) * l, y + p0 * l * (o + l / 2) + ((p1 - p0) / 2) * l * (o + (2 * l) / 3)]; }, [0, 0]);
+        const end = part.indexOf(`M_{${anchor.nr}} = -`);
+        const shown = part.slice(end, end + 300);
+        const FU = Number((part.slice(0, end).match(/F_U = [\s\S]*?([\d.]+)\\,/) || [])[1]);
+        if (!lines.length || end < 0 || !near(M, -anchor.M, 0.02 + 0.003 * M) || !near(F, FU, 0.02 + 0.002 * F) || !shown.includes(`${fixed(-anchor.M, decimals)}\\,`) || part.slice(0, end).includes('a<sub>U</sub>')) odd.push(`${name} (${decimals}): M ${f(M, 2)} / ${f(anchor.M, 2)}, F_U ${f(F, 2)} / ${f(FU, 2)}`);
+      }
+    }
+    checks.push(check(!odd.length, `Unterer Kragarm: F_U und M aus der Last darunter nachgerechnet${odd.length ? ` – ${odd.join(' · ')}` : ''}`));
+    // Knick der Lastfigur zwischen den Lagen (z = 7.1333 m): Die vorgerechnete Zeile geht mit den gezeigten Zahlen auf, sonst steht „≈“
+    const broken = none({ H: 7.4 }, { anchors: [1, 6, 7] });
+    const sums = [0, 1, 2, 3, 4].map((decimals) => {
+      const html = sheetSolution(broken, null, computeSheetPile(broken), { mode: 'exam', decimals }).html;
+      const row = html.slice(html.indexOf('Kragarm unter Anker')).match(/([\d.]+) \\cdot \\mathord\{\(([\d.]+) - ([\d.]+)\)\} \+ \\dfrac\{([\d.]+) - [\d.]+\}\{2\} \\cdot \\mathord\{\([\d. -]+\)\} (=|\\approx) \\mathord\{([\d.]+) - ([\d.]+)\}/);
+      if (!row) return 'fehlt';
+      const [p0, z1, z0, p1, R, D] = [1, 2, 3, 4, 6, 7].map((i) => Number(row[i]));
+      const off = Math.max(Math.abs(p0 * (z1 - z0) - R), Math.abs(((p0 - p1) / 2) * (z1 - z0) - D));
+      return off <= (row[5] === '=' ? 0.5 * 10 ** -(row[6].split('.')[1] || '').length + 1e-9 : 0.02) ? '' : row[0];
+    });
+    checks.push(check(sums.every((x) => !x), `Unterer Kragarm: Rechteck und Dreieck gehen mit den gezeigten Zahlen auf (0 bis 4 Stellen)${sums.filter(Boolean).length ? ` – ${sums.filter(Boolean)[0]}` : ''}`));
+    // Rechteck allein: Die Kraft im Moment ist dieselbe Zahl wie in der Zeile davor (stand als 86.271 neben 86.27)
+    const plain = none({ H: 7.2 }, { anchors: [0.4, 5.2, 6.1], loadFigure: 'rect' });
+    const twice = [0, 1, 2, 3, 4].map((decimals) => {
+      const html = sheetSolution(plain, null, computeSheetPile(plain), { mode: 'exam', decimals }).html;
+      const part = html.slice(html.indexOf('Kragarm unter Anker'));
+      const F = (part.match(/F_U = [\d.]+ \\cdot \\mathord\{\([\d. -]+\)\} (?:=|\\approx) ([\d.]+)/) || [])[1];
+      const M = (part.match(/M_\{2\} = -([\d.]+) \\cdot/) || [])[1];
+      return F && F === M ? '' : `${decimals} Stellen: F_U ${F}, im Moment ${M}`;
+    }).filter(Boolean);
+    checks.push(check(!twice.length, `Unterer Kragarm, Rechteck: im Moment steht dieselbe Kraft wie in der Zeile davor${twice.length ? ` – ${twice.join(' · ')}` : ''}`));
+    checks.push(check(/zeigt nur eine davon/.test(plainHtml(sheetHtml(s, { T: 0 }))) && !/Bild links/.test(plainHtml(sheetHtml(s, { T: 0 }))), 'Karte: „das Bild mit der Last“ stimmt auch am Handy, wo die Bilder untereinander stehen'));
+    // Texte: nichts von Fussauflager, Bauzustand-Nummern oder nötiger Tiefe, wo es sie nicht gibt
+    for (const [code, words] of [['de', { stage: /Bauzustand \d|Voraushub/, final: 'Endzustand', head: 'nur Endzustand', card: 'Bemessung im Endzustand', compare: 'mit allen Bauzuständen und Fussauflager im Lastnullpunkt', T: 'Einbindetiefe', part: 'System und Last ' }],
+      ['en', { stage: /[Ss]tage \d|[Ii]nitial/, final: 'inal stage', head: 'final stage only', card: 'Design in the final stage', compare: 'with all construction stages and the toe support', T: 'mbedment', part: 'System and load ' }]]) {
+      setLanguage(code);
+      const way = plainHtml(sheetSolution(m, null, s, { mode: 'explain', decimals: 2, sketch: {} }).html);
+      const card = plainHtml(sheetHtml(s, { T: 0 }));
+      const line = (model, sheet) => plainHtml(statusOf(model, { ep: computeEarthPressure(model), sheet, wall: null, crashed: [] }, { earth: true, sheet: true, wall: true }).html);
+      const head = line(m, s);
+      checks.push(check(!words.stage.test(way) && !/T_? ?(?:erf|req)\b|\bB\b = |z_? ?F\b/.test(way) && way.includes(words.final), `${code}: Lösungsweg ohne Bauzustand-Nummern, T_erf und Fussauflager`));
+      checks.push(check(way.includes(words.part) && !/V j \+1/.test(way), `${code}: Überschrift „${words.part}“ ohne Bauzustände`));
+      checks.push(check(card.includes(words.card) && card.includes(words.compare) && !/kN\/m B |\bB kN/.test(card), `${code}: Karte im Endzustand, ohne Spalte B, mit Vergleich`));
+      checks.push(check(head.includes(words.head) && !head.includes(words.T) && line({ ...m, gws: 6, T: 6 }, computeSheetPile({ ...m, gws: 6, T: 6 })).includes(words.T), `${code}: Kopfzeile nennt „${words.head}“, die Einbindetiefe nur beim Grundbruch`));
+    }
+  } catch (error) {
+    checks.push(check(false, `bricht ab: ${error.message}`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: ohne Auflager im Boden', checks };
+}
+
 export function testGroups() {
-  return [beamGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup(), traceGroup(), readingGroup(), safetyGroup()];
+  return [beamGroup(), freeGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup(), traceGroup(), readingGroup(), safetyGroup()];
 }

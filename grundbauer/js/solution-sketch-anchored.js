@@ -16,6 +16,8 @@ const pile = (x, y1, y2) => pg(rectPts(x - 1.6, y1, x + 1.6, y2), { fill: P.pile
 const tendon = (x, y, len) => ln(x, y, x + len, y + len * 0.21, P.ink, { w: 1 }) + ln(x + len * 0.62, y + len * 0.13, x + len, y + len * 0.21, P.ink, { w: 3, cap: 'round' })
   + `<rect x="${r1(x - 4)}" y="${r1(y - 2.5)}" width="3.4" height="5" fill="${P.ink}"/>`;
 const stageName = (nr) => (nr === 0 ? L('Voraushub', 'Initial excavation') : L(`Bauzustand ${nr}`, `Stage ${nr}`));
+// ohne Fussauflager (foot 'none') gibt es nur den Endzustand
+const nameIn = (wall, nr) => (wall.foot === 'none' ? L('Endzustand', 'Final stage') : stageName(nr));
 // Text unter dem Bild, am Wort umbrochen
 function note(lab, x, y, content) {
   const size = readable(9);
@@ -84,14 +86,14 @@ function stagesSketch(d) {
     one += terrain(x, Y(0), x0 + wB - 5, Y(0), { comb: false }) + terrain(x0 + 3, Y(t.h), x, Y(t.h), { comb: false });
     if (t.h < H - EPS) one += ln(x0 + 3, Y(H), x, Y(H), P.ink, { w: 1, dash: '4 2.5' });
     wall.anchors.slice(0, t.nr).forEach((z) => { one += tendon(x, Y(z), wB * 0.38); });
-    one += pile(x, Y(0) - 3, Y(D));
+    one += pile(x, Y(0) - 3, Y(wall.foot === 'none' ? H + num(d.sheet.T) : D)); // ohne Fussauflager endet sie an der Sohle
     body += skg(`s${t.nr}`, one);
     labIn(lab, `s${t.nr}`, () => {
-      lab.put([{ x: x0 + wB / 2, y: y0 + hB + 12, anchor: 'middle' }], `${t.nr}: h = ${nf(t.h, 2)}`, { size: 10, color: P.ink, weight: t.last ? 700 : 600 });
+      lab.put([{ x: x0 + wB / 2, y: y0 + hB + 12, anchor: 'middle' }], `${wall.foot === 'none' ? '' : `${t.nr}: `}h = ${nf(t.h, 2)}`, { size: 10, color: P.ink, weight: t.last ? 700 : 600 });
     });
-    text.push(`${stageName(t.nr)} ${nf(t.h, 2)} m`);
+    text.push(`${nameIn(wall, t.nr)} ${nf(t.h, 2)} m`);
   });
-  return svgRoot(W, lab.bottom + 6, body + lab.svg, `${L('Skizze der Bauzustände mit Aushubtiefe', 'Sketch of the construction stages with excavation depth')}: ${text.join(', ')}.`);
+  return svgRoot(W, lab.bottom + 6, body + lab.svg, `${wall.foot === 'none' ? L('Skizze des Systems mit Aushubtiefe', 'Sketch of the system with excavation depth') : L('Skizze der Bauzustände mit Aushubtiefe', 'Sketch of the construction stages with excavation depth')}: ${text.join(', ')}.`);
 }
 
 // Last und Auflagerkräfte eines Zustands: links die Kräfte A_1 … A_n und B, rechts umgelagerter Erddruck und Wasser
@@ -142,7 +144,7 @@ function loadSketch(d) {
   lab.block(4, Y(h) - 1.5, x, Y(h) + 5);
   lab.block(x, Y(0) - 1.5, W - 4, Y(0) + 1.5);
   // Kräfte: Pfeile zur Wand hin (sie halten sie zurück), nach Grösse
-  const big = Math.max(...stage.anchors.map((a) => a.A), Math.abs(stage.B), EPS);
+  const big = Math.max(...stage.anchors.map((a) => a.A), Math.abs(stage.B || 0), EPS);
   const size = 10;
   const force = (id, z, value, name) => {
     const len = 16 + 26 * clamp(Math.abs(value) / big, 0, 1);
@@ -153,7 +155,7 @@ function loadSketch(d) {
     labIn(lab, id, () => lab.put([{ x: x - 8 - len, y: y + 3.5, anchor: 'end' }, { x: x - 6, y: y - 6, anchor: 'end' }, { x: x - 6, y: y + 14, anchor: 'end' }, { x: x - 6, y: y + 24, anchor: 'end' }], t, { size, color: P.result, weight: 700 }));
   };
   stage.anchors.forEach((a) => force(`A${a.nr}`, a.z, a.A, `A_${a.nr}`));
-  force('B', zFoot, stage.B, 'B');
+  if (!stage.free) force('B', zFoot, stage.B, 'B');
   // Ordinaten
   labIn(lab, 'e', () => lab.put([{ x: X(stage.e) + 4, y: Y(h * 0.3) }, { x: X(stage.e) + 4, y: Y(h * 0.18) }, { x: X(stage.e / 2), y: Y(h * 0.45), anchor: 'middle' }, { x: X(0) + 6, y: Y(h * 0.55) }], `e_${stage.figure === 'trap' ? 'T' : 'R'} = ${nf(stage.e, dd)}`, { size, color: P.active, weight: 600 }));
   const wName = d.sheet.beam.gammaG === 1 ? 'w' : 'γ_G · w'; // stage.w enthält γ_G wie die Last auf der Wand
@@ -171,9 +173,9 @@ function loadSketch(d) {
     const xu = X(under[0].p0);
     labIn(lab, 'u', () => lab.put([{ x: Math.min(xu + 4, W - 5), y: Y(h) + 15, anchor: 'end' }, { x: W - 5, y: Y(h) + 15, anchor: 'end' }, { x: W - 5, y: Y(h) + 26, anchor: 'end' }, { x: xu + 5, y: Y(h) + 4 }, { x: W - 4, y: Y(h) + 34, anchor: 'end' }, { x: W - 4, y: Y(h) + 42, anchor: 'end' }], `p = ${nf(under[0].p0, dd)}`, { size, color: P.active, weight: 600 }));
   }
-  lab.put([{ x: 5, y: 10 }], `${stageName(stage.nr)}, ${stage.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}`, { size: 9.5, color: P.muted, weight: 600 });
-  const aria = `${L('Skizze der Last und der Auflagerkräfte', 'Sketch of the load and the support forces')}, ${stageName(stage.nr)}: e_${stage.figure === 'trap' ? 'T' : 'R'} = ${nf(stage.e, dd)} kN/m²${stage.w > EPS ? `, ${wName} = ${nf(stage.w, dd)} kN/m²` : ''}, `
-    + `${stage.anchors.map((a) => `A_${a.nr} = ${nf(a.A, dd)}`).join(', ')}, B = ${nf(stage.B, dd)} kN/m.`;
+  lab.put([{ x: 5, y: 10 }], `${nameIn(wall, stage.nr)}, ${stage.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}`, { size: 9.5, color: P.muted, weight: 600 });
+  const aria = `${L('Skizze der Last und der Auflagerkräfte', 'Sketch of the load and the support forces')}, ${nameIn(wall, stage.nr)}: e_${stage.figure === 'trap' ? 'T' : 'R'} = ${nf(stage.e, dd)} kN/m²${stage.w > EPS ? `, ${wName} = ${nf(stage.w, dd)} kN/m²` : ''}, `
+    + `${stage.anchors.map((a) => `A_${a.nr} = ${nf(a.A, dd)}`).join(', ')}${stage.free ? '' : `, B = ${nf(stage.B, dd)}`} kN/m.`;
   return svgRoot(W, Math.max(Y(zBot), lab.bottom) + 5, body + lab.svg, aria);
 }
 
@@ -244,8 +246,9 @@ function momentSketch(d) {
   body += skg('M', `<circle cx="${r1(xM)}" cy="${r1(yM)}" r="2.6" fill="${P.result}"/>` + ln(x, yM, xM, yM, P.result, { w: 1 }));
   lab.blockLine(pts, 1.5);
   for (const l of lines) if (l !== main) lab.blockLine(l.pts.map(([z, m]) => [X(m), Y(z)]), 0.8); // auch die dünnen Linien liefen durch die Zahl
-  lab.put([{ x: 5, y: 10 }], `${L('massgebend', 'governing')}: ${stageName(best.nr)}${best.figure ? `, ${best.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}` : ''}`, { size: 9.5, color: P.muted, weight: 600 });
-  note(lab, 5, Y(deep) + 17, L('dünn: die übrigen Bauzustände', 'thin: the other stages'));
+  lab.put([{ x: 5, y: 10 }], `${L('massgebend', 'governing')}: ${nameIn(wall, best.nr)}${best.figure ? `, ${best.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}` : ''}`, { size: 9.5, color: P.muted, weight: 600 });
+  if (wall.foot !== 'none') note(lab, 5, Y(deep) + 17, L('dünn: die übrigen Bauzustände', 'thin: the other stages'));
+  else if (lines.length > 1) note(lab, 5, Y(deep) + 17, L('dünn: die andere Lastfigur', 'thin: the other diagram'));
   const left = best.M > 0;
   const out = { x: left ? xM - 6 : xM + 6, anchor: left ? 'end' : 'start' };
   // in der Fläche, über oder unter der Linie zum Wert
@@ -253,7 +256,7 @@ function momentSketch(d) {
   labIn(lab, 'M', () => lab.put([{ ...out, y: yM + 3.5 }, { ...out, y: yM - 8 }, { ...out, y: yM + 16 }, ...within, { x: left ? 5 : W - 5, y: yM - 12, anchor: left ? 'start' : 'end' }, { x: left ? 5 : W - 5, y: yM + 18, anchor: left ? 'start' : 'end' },
     { ...out, y: yM - 20 }, { ...out, y: yM + 28 }, { ...out, y: yM - 32 }, { ...out, y: yM + 40 }, { x: 5, y: lab.bottom + 11 }], `M_{max} = ${nf(Math.abs(best.M), dd)} (z = ${nf(best.Mz, 2)})`, { size: 10, color: P.result, weight: 700 }));
   names();
-  const aria = `${L('Momentenlinien aller Bauzustände, massgebend', 'Moment diagrams of all stages, governing')}: ${stageName(best.nr)}, M_max = ${nf(Math.abs(best.M), dd)} kNm/m ${L('in der Tiefe', 'at the depth')} ${nf(best.Mz, 2)} m `
+  const aria = `${wall.foot === 'none' ? L('Momentenlinien im Endzustand, massgebend', 'Moment diagrams in the final stage, governing') : L('Momentenlinien aller Bauzustände, massgebend', 'Moment diagrams of all stages, governing')}: ${nameIn(wall, best.nr)}, M_max = ${nf(Math.abs(best.M), dd)} kNm/m ${L('in der Tiefe', 'at the depth')} ${nf(best.Mz, 2)} m `
     + `(${left ? L('Feldmoment', 'span moment') : best.atToe ? L('Moment unter dem Fussauflager', 'moment below the toe support') : L('Stützmoment am Anker', 'support moment at the anchor')}).`;
   return svgRoot(W, lab.bottom + 5, body + lab.svg, aria);
 }

@@ -11,6 +11,10 @@ const layer = (p) => num(p.layer);
 const sideDe = (p) => (p.side === 'passive' ? 'passiv' : p.side === 'atRest' ? 'Ruhedruck' : 'aktiv');
 const sideEn = (p) => (p.side === 'passive' ? 'passive' : p.side === 'atRest' ? 'at rest' : 'active');
 
+// K_ph bei ebenem Gelände zum Vergleich
+const flatDe = (p) => (Number.isFinite(p.flat) && p.flat > 0 ? ` (bei ebenem Gelände ${num(p.flat)})` : '');
+const flatEn = (p) => (Number.isFinite(p.flat) && p.flat > 0 ? ` (level ground: ${num(p.flat)})` : '');
+
 export const MESSAGES = {
   // Fehler
   epInputInvalid: (p) => (Number(p.count) === 1
@@ -38,14 +42,19 @@ export const MESSAGES = {
     `Passive Schicht ${layer(p)}: Bei φ = ${num(p.phi)}° > 35° überschätzt die Formel nach Coulomb den Erdwiderstandsbeiwert K_ph.`,
     `Passive layer ${layer(p)}: with φ = ${num(p.phi)}° > 35° the Coulomb formula overestimates the passive earth pressure coefficient K_ph.`,
   ),
-  epPassiveSteep: (p) => (p.c > 0
+  // drei Fälle: φ/2 ≤ β_p ≤ φ (auch bindig) · steiler als φ und bindig · steiler als φ und nichtbindig
+  epPassiveSteep: (p) => (p.beta <= p.phi
     ? L(
-      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${Number.isFinite(p.flat) && p.flat > 0 ? ` (bei ebenem Gelände ${num(p.flat)})` : ''} gilt nur, wenn die bindige Schicht so steil steht; das ist nachzuweisen, sonst liegt der Wert auf der unsicheren Seite.`,
-      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${Number.isFinite(p.flat) && p.flat > 0 ? ` (level ground: ${num(p.flat)})` : ''} only applies if the cohesive layer stands that steeply; this must be checked, otherwise the value is on the unsafe side.`,
+      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}°, das ist mindestens φ/2 = ${num(p.phi / 2)}°. Dann überschätzt die Formel nach Coulomb den Erdwiderstand (unsichere Seite): K_ph = ${num(p.value)}${flatDe(p)}. Vorsichtiger ist β_p = 0.`,
+      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, which is at least φ/2 = ${num(p.phi / 2)}°. The Coulomb formula then overestimates the passive earth pressure (unsafe side): K_ph = ${num(p.value)}${flatEn(p)}. β_p = 0 is more cautious.`,
+    )
+    : p.c > 0 ? L(
+      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${flatDe(p)} gilt nur, wenn die bindige Schicht so steil steht; das ist nachzuweisen, sonst liegt der Wert auf der unsicheren Seite.`,
+      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. K_ph = ${num(p.value)}${flatEn(p)} only applies if the cohesive layer stands that steeply; this must be checked, otherwise the value is on the unsafe side.`,
     )
     : L(
-      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. So steil steht nichtbindiger Boden nicht; K_ph = ${num(p.value)} ist viel zu gross (unsichere Seite).`,
-      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. Cohesionless soil does not stand that steeply; K_ph = ${num(p.value)} is far too large (unsafe side).`,
+      `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. So steil steht nichtbindiger Boden nicht; K_ph = ${num(p.value)}${flatDe(p)} ist viel zu gross (unsichere Seite).`,
+      `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. Cohesionless soil does not stand that steeply; K_ph = ${num(p.value)}${flatEn(p)} is far too large (unsafe side).`,
     )),
   epMinPressureUndefined: (p) => L(
     `Schicht ${layer(p)}: Der Mindesterddruck mit φ = 40° ist für diese Winkel nicht definiert und wird nicht angesetzt.`,
@@ -55,10 +64,15 @@ export const MESSAGES = {
     `Schicht ${layer(p)}: φ = ${num(p.phi)}° ist grösser als 40°; der Mindesterddruck mit φ = 40° liegt über dem Erddruck ohne Kohäsion.`,
     `Layer ${layer(p)}: φ = ${num(p.phi)}° exceeds 40°; the minimum earth pressure with φ = 40° is larger than the earth pressure without cohesion.`,
   ),
-  epNoPassiveLayers: () => L(
-    'Keine Bodenschicht auf der passiven Seite: Der Erdwiderstand ist 0.',
-    'No soil layer on the passive side: the passive earth pressure is 0.',
-  ),
+  epNoPassiveLayers: (p) => (p.T > 0
+    ? L(
+      'Keine Bodenschicht auf der passiven Seite: Der Erdwiderstand ist 0. Entweder eine Schicht vor der Wand eingeben (oder „Passivprofil aus Aktivprofil“ einschalten) oder die Einbindetiefe T auf 0 setzen.',
+      'No soil layer on the passive side: the passive earth pressure is 0. Either enter a layer in front of the wall (or switch on “Passive profile from active profile”) or set the embedment depth T to 0.',
+    )
+    : L(
+      'Keine Bodenschicht auf der passiven Seite: Der Erdwiderstand ist 0.',
+      'No soil layer on the passive side: the passive earth pressure is 0.',
+    )),
   epPassiveFromActiveIgnored: () => L(
     '„Passivprofil aus Aktivprofil“ wirkt nur ohne eigene passive Schichten; gerechnet wird mit den passiven Schichten.',
     '“Passive profile from active profile” only applies without own passive layers; the passive layers are used.',

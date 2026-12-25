@@ -18,7 +18,9 @@
 //   Fuss          im Lastnullpunkt unter der Sohle ('zero': γ_G·(e_a + w) = e_p / 1.5, Ersatzbalken nach Blum) oder in der
 //                 Aushubsohle ('sole', FHWA GEC 4: nur für tragfähigen Boden). Vorgabe ist 'zero': Mit 'sole' waren Moment
 //                 und Ankerkraft bei Grundwasser und mittelfestem Boden bis zur Hälfte kleiner als mit gebettetem Fuss
-//                 (Prüfung 24.12.2026)
+//                 (Prüfung 24.12.2026). Oder gar keines ('none', Entscheid des Nutzers 25.12.2026): Die Wand hängt nur an den
+//                 Lagen und ragt unten als Kragarm bis zur Sohle, wie im Grabenverbau. Gerechnet ist nur der Endzustand; der
+//                 Hinweis spAnchorFreeOnly sagt, dass die Bauzustände fehlen
 //   Bauzustände   0: Voraushub ohne Anker (Kragwand mit klassischem Erddruck); k: Anker 1…k gesetzt, Aushub bis zum Mass
 //                 „Voraushub“ unter die nächste Lage; n: Aushub bis zur Sohle. Je Anker und für das Moment zählt der
 //                 grösste Wert aus allen Zuständen. Ohne Vorspannung und ohne Verformungen aus früheren Zuständen
@@ -113,8 +115,8 @@ function integrate(segs, g) {
 
 // ---------- Durchlaufträger ----------
 
-// Träger von z = 0 bis zum letzten Auflager, Kragarm über dem ersten. supports aufsteigend, mindestens zwei; am letzten
-// (Fuss) ist er gelenkig. Dreimomentengleichung: M_{j−1}·l_j + 2·M_j·(l_j + l_{j+1}) + M_{j+1}·l_{j+1} = −(R_j + L_{j+1})
+// Träger von z = 0 bis zum Ende der Last, Kragarm über dem ersten und unter dem letzten Auflager. supports aufsteigend,
+// mindestens zwei; endet die Last am letzten (Fuss), ist er dort gelenkig. Dreimomentengleichung: M_{j−1}·l_j + 2·M_j·(l_j + l_{j+1}) + M_{j+1}·l_{j+1} = −(R_j + L_{j+1})
 // mit R = ∫ p·x·(l² − x²)/l dx (rechtes Ende) und L = ∫ p·x̄·(l² − x̄²)/l dx (linkes Ende, x̄ = l − x).
 // Rückgabe: { reactions, M (Stützmomente), spans: [{ from, to, l, V, R, L, load, Mmax, zMax }], moment(z), max }
 export function solveBeam(supports, loads) {
@@ -133,6 +135,10 @@ export function solveBeam(supports, loads) {
   }
   const M = new Array(n).fill(0);
   M[0] = -loadMoment(loads, supports[0]);
+  // Last unter dem letzten Auflager (Wand ohne Fussauflager): Stützmoment des unteren Kragarms
+  const tail = clipLoads(loads, supports[n - 1], Infinity, false);
+  const tailMoment = (z) => -integrate(clipLoads(tail, z, Infinity, false), (x) => x - z);
+  if (tail.length) M[n - 1] = tailMoment(supports[n - 1]);
   // Dreiecksform: Unbekannte sind die Momente über den inneren Auflagern 1 … n−2
   const c = [];
   const r = [];
@@ -146,6 +152,7 @@ export function solveBeam(supports, loads) {
       diag -= a * c[j - 2];
       rhs -= a * r[j - 2];
     }
+    if (j === n - 2) rhs -= M[n - 1] * b;
     c.push(b / diag);
     r.push(rhs / diag);
   }
@@ -159,10 +166,11 @@ export function solveBeam(supports, loads) {
     reactions[i] = s.V - left;
     left = s.V - loadForce(s.load);
   });
-  reactions[n - 1] = -left;
+  reactions[n - 1] = -left + loadForce(tail);
 
   const moment = (z) => {
     if (z <= supports[0]) return -loadMoment(loads, z);
+    if (tail.length && z >= supports[n - 1]) return tailMoment(z);
     const i = Math.min(spans.length - 1, supports.findIndex((s, k) => k > 0 && z <= s + EPS) - 1);
     const s = spans[i < 0 ? spans.length - 1 : i];
     return M[spans.indexOf(s)] + s.V * (z - s.from) - loadMoment(s.load, z);
@@ -465,6 +473,19 @@ function footSupport(p, zFoot, D0, B, gammaG) {
   };
 }
 
+// Endzustand ohne Fussauflager: nur die Lagen tragen, die Wand endet an der Sohle. Boden unter der Sohle zählt nicht mit
+function freeStage(model, h, anchors, opts) {
+  const p = pressures(model, h, Math.max(opts.depth, h), true);
+  if (!p.ok) return { errors: p.errors };
+  const result = beamResult(h, anchors, h, p, [], opts);
+  // Nur zwei Lagen tragen, und eine davon müsste drücken: Die Last greift nicht zwischen den Lagen an, die Wand kippt
+  if (result.anchors.some((a) => a.A < -1e-6)) {
+    const below = result.zLoad > anchors[anchors.length - 1].z;
+    return { errors: [{ code: 'spAnchorFreeTip', params: { nr: below ? anchors.length : 1, below } }] };
+  }
+  return { ...result, D0: h, Dreq: h, support: null, toe: null, atToe: false, weak: null, skipped: null };
+}
+
 // Zustand mit gesetzten Ankern: umgelagerter Erddruck, Wasser, Durchlaufträger, Halt des Fussauflagers
 function beamStage(model, h, anchors, opts) {
   const { gammaG, foot, depth, last } = opts;
@@ -520,7 +541,36 @@ export function loadFigure(figure, total, h, zs) {
   return { e, segs, up, low };
 }
 
-function beamResult(h, anchors, zFoot, p, net, { gammaG, factor, figure }) {
+// Welche Lagen tragen (jede kann nur ziehen), mindestens least; solve(Lagen) rechnet den Träger. Der Reihe nach fällt die mit dem
+// grössten Druck aus. Bei Lagen sehr nahe beieinander kann so eine zu viel wegfallen: Sie bekäme wieder Zug, wenn man sie
+// dazunimmt (Prüfung 25.12.2026). Dann zählt die Auswahl, in der alle tragenden ziehen und keine weggelassene ziehen würde
+function carrying(anchors, least, solve) {
+  const pulls = (beam, list) => list.every((_, i) => beam.reactions[i] >= -1e-6);
+  const complete = (list) => anchors.every((a) => {
+    if (list.includes(a)) return true;
+    const more = anchors.filter((b) => b === a || list.includes(b));
+    return solve(more).reactions[more.indexOf(a)] <= 1e-6;
+  });
+  let set = anchors.slice();
+  let beam = solve(set);
+  while (set.length > least && !pulls(beam, set)) {
+    const i = beam.reactions.indexOf(Math.min(...beam.reactions.slice(0, set.length)));
+    set = set.filter((_, k) => k !== i);
+    beam = solve(set);
+  }
+  if (set.length === anchors.length || (pulls(beam, set) && complete(set))) return { set, beam };
+  for (let bits = (1 << anchors.length) - 2; bits > 0; bits--) {
+    const list = anchors.filter((_, i) => bits & (1 << i));
+    if (list.length < least) continue;
+    const own = solve(list);
+    if (pulls(own, list) && complete(list)) return { set: list, beam: own };
+  }
+  return { set, beam }; // keine Auswahl geht: Die Wand kippt (freeStage) oder der einzige Anker müsste drücken
+}
+
+function beamResult(h, anchors, zFoot, p, net, { gammaG, factor, figure, foot }) {
+  const free = foot === 'none'; // kein Fussauflager: Es tragen nur die Lagen, mindestens zwei
+  const toe = free ? [] : [zFoot];
   const E = loadForce(clipLoads(p.active, 0, h));
   const W = loadForce(clipLoads(p.water, 0, h));
   const { e, segs: soil, up = 0, low = 0 } = loadFigure(figure, gammaG * factor * E, h, anchors.map((a) => a.z));
@@ -528,24 +578,15 @@ function beamResult(h, anchors, zFoot, p, net, { gammaG, factor, figure }) {
   if (zFoot > h + EPS) items.push({ segs: clipLoads(net, h, zFoot, false), f: -1 });
   const loads = addLoads(items, 0, zFoot);
   // Ein Anker kann nur ziehen: Bekommt einer rechnerisch Druck, trägt er in diesem Zustand nicht mit
-  let set = anchors.slice();
-  const slack = [];
-  let beam = solveBeam([...set.map((a) => a.z), zFoot], loads);
-  while (set.length > 1) {
-    const min = Math.min(...beam.reactions.slice(0, -1));
-    if (min >= -1e-6) break;
-    const i = beam.reactions.indexOf(min);
-    slack.push(set[i].nr);
-    set = set.filter((_, k) => k !== i);
-    beam = solveBeam([...set.map((a) => a.z), zFoot], loads);
-  }
+  const { set, beam } = carrying(anchors, free ? 2 : 1, (list) => solveBeam([...list.map((a) => a.z), ...toe], loads));
+  const slack = anchors.filter((a) => !set.includes(a)).map((a) => a.nr);
   return {
-    figure, h, E, W, e, up, low, w: gammaG * p.w, soil, loads, beam, pressures: p,
+    free, figure, h, E, W, e, up, low, w: gammaG * p.w, soil, loads, beam, pressures: p,
     anchors: anchors.map((a) => {
       const i = set.findIndex((b) => b.nr === a.nr);
       return { ...a, A: i < 0 ? 0 : beam.reactions[i], M: i < 0 ? beam.moment(a.z) : beam.M[i], slack: i < 0 };
     }),
-    zFoot, u: zFoot - h, B: beam.reactions[beam.reactions.length - 1], slack: slack.sort((a, b) => a - b),
+    zFoot, u: zFoot - h, B: free ? null : beam.reactions[beam.reactions.length - 1], zLoad: h - loadMoment(loads, h) / loadForce(loads), slack,
     M: beam.max.M, Mz: beam.max.z,
     sumLoad: loadForce(loads), sumReact: beam.reactions.reduce((sum, value) => sum + value, 0),
   };
@@ -589,7 +630,7 @@ export function anchorErrors(anchors, H) {
 // bis zur Sohle, final der erste davon. Rückgabe: { ok, errors, warnings, anchors: [z], overdig, factor, foot, figure,
 //   stages, finals, final, table: [{ nr, h, kind, A: [], B, M (Betrag), field, Mz, D }], maxA: [{ nr, z, A, stage }], A (grösste), Anr, M (Betrag), Msigned, Mz, Mstage, Treq,
 //   TreqStage, support }; stage in maxA sowie Mstage und TreqStage sind Einträge aus stages
-// compare: rechnet dazu mit dem anderen Fussauflager (other: { foot, u, A, Anr, M, Treq }), weil diese Annahme stark zählt
+// compare: rechnet dazu mit dem anderen Fussauflager, ohne Fussauflager mit dem Lastnullpunkt (other: { foot, u, A, Anr, M, Treq }), weil diese Annahme stark zählt
 export function computeAnchoredWall(model, { compare = true } = {}) {
   const sp = model.sheetPile || {};
   const H = model.H;
@@ -606,17 +647,19 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
   const err = (code, params = {}) => out.errors.push({ code, params });
   const warn = (code, params = {}) => out.warnings.push({ code, params });
   out.errors.push(...anchorErrors(out.anchors, H));
-  const layers = [...activeLayers(model), ...passiveLayers(model)];
+  const layers = [...activeLayers(model), ...(foot === 'none' ? [] : passiveLayers(model))];
+  if (foot === 'none' && out.anchors.length === 1) err('spAnchorFree');
   if (out.errors.length) return out;
 
+  const free = foot === 'none'; // nur der Endzustand
   const all = out.anchors.map((z, i) => ({ nr: i + 1, z }));
   const n = all.length;
   const opts = { gammaG, foot, factor, depth };
-  for (let k = 0; k <= n; k++) {
+  for (let k = free ? n : 0; k <= n; k++) {
     const h = k === n ? H : Math.min(H, all[k].z + overdig);
     if (k === 0 && h <= EPS) continue; // Abstützung am Kopf, kein Voraushub
     for (const fig of k === 0 ? [null] : figure === 'both' ? ['rect', 'trap'] : [figure]) {
-      const stage = k === 0 ? cantileverStage(model, h, gammaG, depth) : beamStage(model, h, all.slice(0, k), { ...opts, figure: fig, last: k === n });
+      const stage = k === 0 ? cantileverStage(model, h, gammaG, depth) : (free ? freeStage : beamStage)(model, h, all.slice(0, k), { ...opts, figure: fig, last: k === n });
       if (stage.errors) {
         for (const item of stage.errors) if (!out.errors.some((e) => e.code === item.code)) out.errors.push(item);
         return out;
@@ -640,7 +683,7 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
     out.table.push({
       nr, h: same[0].h, last: same[0].last, kind: same[0].kind, M: Math.abs(M.M), Mz: M.Mz, field: M.M > 0,
       A: beam ? same[0].anchors.map((a, i) => Math.max(...same.map((stage) => stage.anchors[i].A))) : [],
-      B: beam ? Math.max(...same.map((stage) => stage.B)) : null,
+      B: beam && !free ? Math.max(...same.map((stage) => stage.B)) : null,
       D: same.some((stage) => stage.Dreq === null) ? null : Math.max(...same.map((stage) => stage.Dreq)),
     });
   }
@@ -674,13 +717,14 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
     out.support = deep.support || null;
   }
 
+  if (free) warn('spAnchorFreeOnly', { water: finite(model.gws) && model.gws < H - EPS });
   // je Bauzustand höchstens eine Meldung, auch wenn beide Lastfiguren sie auslösen
   const once = (list) => [...new Set(list)].sort((a, b) => a - b);
   const slack = out.stages.filter((stage) => stage.slack && stage.slack.length);
-  if (slack.length) warn('spAnchorSlack', { nr: once(slack.flatMap((stage) => stage.slack)), stages: once(slack.map((stage) => stage.nr)) });
-  const pull = out.stages.filter((stage) => stage.kind === 'beam' && stage.B < -1e-6);
+  if (slack.length) warn('spAnchorSlack', { nr: once(slack.flatMap((stage) => stage.slack)), stages: once(slack.map((stage) => stage.nr)), free });
+  const pull = out.stages.filter((stage) => stage.kind === 'beam' && !free && stage.B < -1e-6);
   if (pull.length) warn('spAnchorFootPull', { stages: once(pull.map((stage) => stage.nr)) });
-  if (layers.some((layer) => layer.c > 0)) warn('spAnchorCohesion', { deep: out.Treq > H });
+  if (layers.some((layer) => layer.c > 0)) warn('spAnchorCohesion', { deep: out.Treq > H, free });
   const dig = out.stages[0].kind === 'cantilever' ? out.stages[0].h : 0;
   if (dig > DIG_MAX + EPS) warn('spAnchorDigHigh', { h: dig, max: DIG_MAX });
   const own = passiveLayers(model);
@@ -695,7 +739,7 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
   if (skipped.length) warn('spAnchorSkip', { z: Math.max(...skipped.map((stage) => stage.zFoot)), stages: once(skipped.map((stage) => stage.nr)) });
   if (H > 10 + EPS || n > 3) warn('spAnchorLarge', { H, n });
   if (compare) {
-    const other = computeAnchoredWall({ ...model, sheetPile: { ...sp, foot: foot === 'sole' ? 'zero' : 'sole' } }, { compare: false });
+    const other = computeAnchoredWall({ ...model, sheetPile: { ...sp, foot: foot === 'zero' ? 'sole' : 'zero' } }, { compare: false });
     // Auflager in der Sohle gewählt: deutlich grössere Werte nicht nur zum Vergleich zeigen. Die Einbindetiefe folgt dort nur aus
     // den Kräften (FHWA GEC 4) und ist fast immer kleiner als mit dem Momentengleichgewicht (Prüfrunde 24.12.2026: 3.09 statt 4.46 m)
     const more = (a, b) => finite(a) && finite(b) && a > 1.15 * b;

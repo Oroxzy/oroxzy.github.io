@@ -447,7 +447,8 @@ function requiredModulus(r) {
 }
 
 // Durchlaufträger mit 1 bis 5 Ankern statt der Tabelle Kap. 8: beliebige Schichten, Kohäsion und Ankerlagen. A und M sind
-// die grössten Werte aus allen Bauzuständen, T_erf ist die Tiefe, in der der Boden das Fussauflager hält.
+// die grössten Werte aus allen Bauzuständen, T_erf ist die Tiefe, in der der Boden das Fussauflager hält (ohne Fussauflager:
+// nur der Endzustand, T_erf = 0).
 function beamDesign(r, model) {
   const { H, T } = model;
   const err = (code, params = {}) => r.errors.push({ code, params });
@@ -479,7 +480,7 @@ function beamDesign(r, model) {
     const tHyd = hyd.needed ? hyd.treq : null;
     const deeper = tHyd !== null && tHyd > wall.Treq;
     r.Tgov = deeper ? tHyd : wall.Treq;
-    r.TgovBy = deeper ? 'hydraulic' : 'support';
+    r.TgovBy = deeper ? 'hydraulic' : wall.foot === 'none' ? 'free' : 'support';
     r.length = finite(r.Tgov) ? r.u + H + r.Tgov : Infinity;
     // bis zum Wandfuss muss der Boden eingegeben sein, sonst liesse sich die Tiefe nicht übernehmen (wie spTargetInvalid)
     const target = finite(r.Tgov) && r.Tgov > T + 1e-6 ? soilProfile(model, H + r.Tgov) : null;

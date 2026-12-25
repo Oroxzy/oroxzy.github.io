@@ -623,9 +623,29 @@ function edgeGroups() {
     checks.push(check(empty.ok && empty.passive.parts.length === 0 && empty.passive.E === 0 && empty.polygon.passive === null && empty.ratio === null && codes(empty.warnings).includes('epNoPassiveLayers'), 'Leere passive Seite: E_ph = 0, Hinweis, kein Verhältnis'));
     const fromActive = base({ T: 2, passiveFromActive: true }, [layer(0, 'active', 7, 20, 30)]);
     checks.push(check(fromActive.passive.parts.length === 1 && fromActive.passive.source === 'active' && near(fromActive.passive.parts[0].top, 5) && fromActive.ratio !== null, 'passiveFromActive: Aktivprofil unter der Sohle als Passivprofil'));
-    // β_p > φ: K_ph wird sinnlos gross (157 statt rund 10) – Hinweis, mit β_p ≤ φ keiner
-    const steepPassive = (betaP) => codes(base({ T: 2, betaP }).warnings).includes('epPassiveSteep');
-    checks.push(check(steepPassive(40) && !steepPassive(30) && !steepPassive(-20), 'Gelände vor der Wand steiler als φ: Hinweis zu K_ph'));
+    // Erddruck: Die Meldung sagt, was zu tun ist; die Stützmauer hat kein Feld T (Entscheid des Nutzers vom 25.12.2026)
+    const bothLangs = (item) => { const before = lang(); const out = ['de', 'en'].map((l) => { setLanguage(l, { store: false }); return message(item); }); setLanguage(before, { store: false }); return out; };
+    const noLayers = (ep) => bothLangs(ep.warnings.find((w) => w.code === 'epNoPassiveLayers'));
+    const [todoDe, todoEn] = noLayers(empty);
+    checks.push(check(/Schicht vor der Wand eingeben/.test(todoDe) && /Passivprofil aus Aktivprofil/.test(todoDe) && /Einbindetiefe T auf 0 setzen/.test(todoDe) && /enter a layer in front of the wall/.test(todoEn) && /embedment depth T to 0/.test(todoEn),
+      `Leere passive Seite: Die Meldung sagt, was zu tun ist (${todoDe})`));
+    const wallEmpty = noLayers(run(makeModel({ mode: 'wall', H: 5 }, [layer(0, 'active', 7, 20, 30)]), { T: 1.5 }));
+    checks.push(check(!/Einbindetiefe T|embedment depth T/.test(wallEmpty.join(' ')) && /Erdwiderstand ist 0/.test(wallEmpty[0]), 'Stützmauer ohne Schicht vor der Mauer: Meldung ohne das Feld T, das es dort nicht gibt'));
+    // Hinweis zu K_ph ab β_p = φ/2 (φ = 30°), mit dem Wert bei ebenem Gelände (Entscheid des Nutzers vom 25.12.2026; vorher erst
+    // ab β_p > φ)
+    const steepPassive = (betaP) => base({ T: 2, betaP }).warnings.find((w) => w.code === 'epPassiveSteep');
+    const rising = [15, 20, 30, 30.1, 40];
+    checks.push(check(rising.every((b) => steepPassive(b)) && [-20, 0, 10, 14.9].every((b) => !steepPassive(b)), `Gelände vor der Wand steigt mit φ/2 oder mehr: Hinweis zu K_ph (${rising.filter((b) => steepPassive(b)).join(', ')}°), darunter keiner`));
+    const flatK = base({ T: 2 }).passive.parts[0].K;
+    for (const b of rising) {
+      const item = steepPassive(b);
+      const [de, en] = item ? bothLangs(item) : ['', ''];
+      const ownK = base({ T: 2, betaP: b }).passive.parts[0].K;
+      const shown = (v) => String(Math.round(v * 1000) / 1000);
+      checks.push(check(de.includes(`K_ph = ${shown(ownK)} (bei ebenem Gelände ${shown(flatK)})`) && en.includes(`K_ph = ${shown(ownK)} (level ground: ${shown(flatK)})`) && /unsichere Seite/.test(de) && /steiler an als φ/.test(de) === (b > 30),
+        `β_p = ${b}°, φ = 30°: K_ph mit dem Wert bei ebenem Gelände, „steiler als φ“ nur darüber (${de || 'kein Hinweis'})`));
+    }
+    checks.push(check(!run(makeModel({ H: 5, T: 2, betaP: 0 }, [layer(0, 'active', 5, 20, 30), layer(1, 'passive', 3, 20, 0.1)])).warnings.some((w) => w.code === 'epPassiveSteep'), 'Ebenes Gelände vor der Wand: kein Hinweis, auch bei φ nahe 0'));
     // bindig: Die Schicht kann so steil stehen, aber nur bis zu einer gewissen Höhe – Hinweis mit eigenem Text, ohne „nichtbindig“
     // (Änderungsprüfung 20.12.2026: φ = 0.1°, c = 20, β_p = 10° meldete „nichtbindiger Boden … viel zu gross“ bei 1.042 statt 1.004;
     // eine Schwelle 1.5 · K_ph(eben) liess φ = 10°, c = 0.5, β_p = 15° ohne Hinweis grün)

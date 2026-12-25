@@ -973,7 +973,8 @@ export function sheetField(item) {
   if (item.code === 'spCoefInvalid') return SHEET_COEF_FIELD[p.name] || null;
   if (item.code === 'spSigmaInvalid') return p.steel ? `sheetPile.sigma.${p.steel}` : null;
   if (item.code === 'spHydFminInvalid') return 'sheetPile.Fmin';
-  if (['spAnchorBelowBase', 'spAnchorOrder'].includes(item.code)) return `sheetPile.anchors.${p.nr - 1}`; // leere Tiefen meldet inputIssues
+  if (item.code === 'spAnchorFree') return 'sheetPile.anchors';
+  if (['spAnchorBelowBase', 'spAnchorOrder', 'spAnchorFreeTip'].includes(item.code)) return `sheetPile.anchors.${p.nr - 1}`; // leere Tiefen meldet inputIssues
   return null;
 }
 
@@ -1049,7 +1050,9 @@ export function statusOf(model, result, available = {}) {
     if (wall && Number.isFinite(wall.A)) parts.push(`A<sub>max</sub> = ${fx(wall.A, d)} kN/m (${esc(L('Anker', 'anchor'))} ${wall.Anr})`);
     if (wall) parts.unshift(esc(L('Vorbemessung', 'Preliminary design')));
     if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
-    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
+    const alone = wall && wall.foot === 'none'; // ohne Fussauflager: Einbindetiefe nur, wenn der Grundbruch eine verlangt
+    if (alone) parts.push(esc(L('nur Endzustand', 'final stage only')));
+    if (Number.isFinite(sheet.Tgov) && !(alone && sheet.Tgov <= 1e-6)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
     if (Number.isFinite(sheet.M)) parts.push(`<span class="gb-nb">M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m</span>`);
     const hydBad = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
     // Profile: reicht für keine Stahlsorte eines, ist die Bemessung nicht erfüllt; fehlt es nur für einzelne, ein Hinweis
@@ -1345,28 +1348,35 @@ export function anchoredHtml(sheet, d, picture = '') {
   const wall = sheet.beam;
   const has = (value) => Number.isFinite(value);
   if (!wall || !has(wall.M) || !wall.table.length) return '';
-  const stageName = (stage) => (stage.nr === 0 ? L('Voraushub', 'initial excavation') : L(`Bauzustand ${stage.nr}`, `stage ${stage.nr}`));
+  const alone = wall.foot === 'none'; // ohne Fussauflager ist nur der Endzustand gerechnet
+  const stageName = (stage) => (alone ? L('Endzustand', 'final stage') : stage.nr === 0 ? L('Voraushub', 'initial excavation') : L(`Bauzustand ${stage.nr}`, `stage ${stage.nr}`));
   const top = wall.maxA[wall.Anr - 1];
   const rows = [
     kvRow(`${esc(L('Grösste Ankerkraft', 'Largest anchor force'))} A<sub>max</sub> <small>${esc(L(`(Anker ${wall.Anr}, ${stageName(top.stage)})`, `(anchor ${wall.Anr}, ${stageName(top.stage)})`))}</small>`, fx(wall.A, d), 'kN/m'),
     kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub> <small>(${esc(stageName(wall.Mstage))}, ${esc(L('Tiefe', 'depth'))} ${fx(wall.Mz, 2)} m)</small>`, fx(wall.M, d), 'kNm/m'),
   ];
-  if (has(wall.Treq)) rows.push(kvRow(`${esc(L('Einbindetiefe für das Fussauflager', 'Embedment for the toe support'))} T<sub>${esc(L('erf', 'req'))}</sub> <small>(${esc(stageName(wall.TreqStage))})</small>`, fxUp(wall.Treq, d), 'm'));
+  if (has(wall.Treq) && !alone) rows.push(kvRow(`${esc(L('Einbindetiefe für das Fussauflager', 'Embedment for the toe support'))} T<sub>${esc(L('erf', 'req'))}</sub> <small>(${esc(stageName(wall.TreqStage))})</small>`, fxUp(wall.Treq, d), 'm'));
   const n = wall.anchors.length;
   const near = (a, b) => has(a) && has(b) && Math.abs(a - b) <= 1e-9;
   const cell = (value, best) => `<td>${has(value) ? (best ? `<strong>${fx(value, d)}</strong>` : fx(value, d)) : '–'}</td>`;
-  const head = `<tr><th scope="col">${esc(L('Bauzustand', 'Stage'))}</th><th scope="col">${esc(L('Aushub', 'Depth'))} <small>m</small></th>${wall.anchors.map((_, i) => `<th scope="col">A<sub>${i + 1}</sub> <small>kN/m</small></th>`).join('')}<th scope="col">B <small>kN/m</small></th><th scope="col">M<sub>max</sub> <small>kNm/m</small></th></tr>`;
-  const body = wall.table.map((t) => `<tr><th scope="row">${t.nr === 0 ? esc(L('Voraushub', 'Initial')) : t.nr}</th><td>${fx(t.h, 2)}</td>${Array.from({ length: n }, (_, i) => cell(t.A[i], near(t.A[i], wall.maxA[i].A))).join('')}${cell(t.B, false)}${cell(t.M, near(t.M, wall.M))}</tr>`).join('');
+  const head = `<tr><th scope="col">${esc(L('Bauzustand', 'Stage'))}</th><th scope="col">${esc(L('Aushub', 'Depth'))} <small>m</small></th>${wall.anchors.map((_, i) => `<th scope="col">A<sub>${i + 1}</sub> <small>kN/m</small></th>`).join('')}${alone ? '' : '<th scope="col">B <small>kN/m</small></th>'}<th scope="col">M<sub>max</sub> <small>kNm/m</small></th></tr>`;
+  const body = wall.table.map((t) => `<tr><th scope="row">${alone ? esc(L('Endzustand', 'Final')) : t.nr === 0 ? esc(L('Voraushub', 'Initial')) : t.nr}</th><td>${fx(t.h, 2)}</td>${Array.from({ length: n }, (_, i) => cell(t.A[i], near(t.A[i], wall.maxA[i].A))).join('')}${alone ? '' : cell(t.B, false)}${cell(t.M, near(t.M, wall.M))}</tr>`).join('');
   const two = new Set((wall.finals || []).map((stage) => stage.figure)).size > 1;
   const other = wall.other;
   const footText = (kind, u) => (kind === 'zero' ? L(`im Lastnullpunkt (${fx(u, 2)} m unter der Sohle)`, `at the point of zero load (${fx(u, 2)} m below the base)`) : L('in der Sohle', 'at the base'));
-  const compare = other ? `<p class="gb-muted">${escSub(L(`Zum Vergleich mit Fussauflager ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m${has(other.Treq) ? `, T_erf = ${fxUp(other.Treq, d)} m` : ''}. Umstellen unter „Annahmen der Vorbemessung“.`,
-    `For comparison with the toe support ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m${has(other.Treq) ? `, T_req = ${fxUp(other.Treq, d)} m` : ''}. Change it under “Assumptions of the preliminary design”.`))}</p>` : '';
-  return `<section><h3>${esc(L('Bemessung mit allen Bauzuständen', 'Design with all construction stages'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table>`
+  const compare = other ? `<p class="gb-muted">${escSub(L(`Zum Vergleich mit ${alone ? 'allen Bauzuständen und ' : ''}Fussauflager ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m${has(other.Treq) ? `, T_erf = ${fxUp(other.Treq, d)} m` : ''}. Umstellen unter „Annahmen der Vorbemessung“.`,
+    `For comparison with ${alone ? 'all construction stages and ' : ''}the toe support ${footText(other.foot, other.u)}: A_max = ${fx(other.A, d)} kN/m, M_max = ${fx(other.M, d)} kNm/m${has(other.Treq) ? `, T_req = ${fxUp(other.Treq, d)} m` : ''}. Change it under “Assumptions of the preliminary design”.`))}</p>` : '';
+  const legend = alone
+    ? `${two ? L('Der grössere Wert aus Rechteck und Trapez zählt; das Bild mit der Last zeigt nur eine davon. ', 'The larger value from rectangle and trapezoid counts; the picture of the load shows only one of them. ') : ''}${L('Alle Kräfte waagrecht je Meter Wand, Momente ohne Vorzeichen.', 'All forces horizontal per metre of wall, moments without sign.')}`
+    : `${two ? L('Je Bauzustand steht der grössere Wert aus Rechteck und Trapez; das Bild zeigt nur eine Lastfigur. ', 'Each stage shows the larger value from rectangle and trapezoid; the picture shows only one pressure diagram. ') : ''}${L('Fett: der grösste Wert, er zählt. B ist die Kraft im Fussauflager. Alle Kräfte waagrecht je Meter Wand, Momente ohne Vorzeichen.', 'Bold: the largest value, it governs. B is the force in the toe support. All forces horizontal per metre of wall, moments without sign.')}`;
+  const water = alone
+    ? L('Wasserdruck ohne Umströmung des Wandfusses: innen bis zur Sohle abgesenkt; der Druck unter der Sohle ist nicht angesetzt.', 'Water pressure without flow around the toe: lowered to the base inside; the pressure below the base is not included.')
+    : L('Wasserdruck ohne Umströmung des Wandfusses: innen bis zur Sohle abgesenkt, darunter gleich bleibender Überdruck.', 'Water pressure without flow around the toe: lowered to the base inside, constant excess pressure below.');
+  return `<section><h3>${esc(alone ? L('Bemessung im Endzustand', 'Design in the final stage') : L('Bemessung mit allen Bauzuständen', 'Design with all construction stages'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table>`
     + `<div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
-    + `<p class="gb-muted">${esc(`${two ? L('Je Bauzustand steht der grössere Wert aus Rechteck und Trapez; das Bild zeigt nur eine Lastfigur. ', 'Each stage shows the larger value from rectangle and trapezoid; the picture shows only one pressure diagram. ') : ''}${L('Fett: der grösste Wert, er zählt. B ist die Kraft im Fussauflager. Alle Kräfte waagrecht je Meter Wand, Momente ohne Vorzeichen.', 'Bold: the largest value, it governs. B is the force in the toe support. All forces horizontal per metre of wall, moments without sign.')}`)}</p>`
+    + `<p class="gb-muted">${esc(legend)}</p>`
     + (picture ? `<div class="gb-wall-pics">${picture}</div>` : '')
-    + `${compare}${wall.final && wall.final.w > 1e-9 ? `<p class="gb-muted">${esc(L('Wasserdruck ohne Umströmung des Wandfusses: innen bis zur Sohle abgesenkt, darunter gleich bleibender Überdruck.', 'Water pressure without flow around the toe: lowered to the base inside, constant excess pressure below.'))}</p>` : ''}`
+    + `${compare}${wall.final && wall.final.w > 1e-9 ? `<p class="gb-muted">${esc(water)}</p>` : ''}`
     + `<p class="gb-note">${esc(ANCHOR_NOTE())}</p></section>`;
 }
 const ANCHOR_NOTE = () => L('Vorbemessung, keine Ausführungsstatik: Länge und Tragkraft der Anker, lotrechte Kräfte, Geländebruch, Verformungen und die Umströmung des Wandfusses sind nicht nachgewiesen.',
@@ -4050,11 +4060,12 @@ function anchorRows(m) {
 function anchorAssumptionRows() {
   const rows = [];
   let desc = L('Aushub unter die nächste Ankerlage, bevor sie gesetzt wird', 'Excavation below the next level before it is installed');
-  rows.push(formRow('Δ', desc, numInput('sheetPile.overdig', 'm', desc), { path: 'sheetPile.overdig' }));
+  // ohne Fussauflager zählt nur der Endzustand: Δ hätte keine Wirkung
+  if (state.model.sheetPile.foot !== 'none') rows.push(formRow('Δ', desc, numInput('sheetPile.overdig', 'm', desc), { path: 'sheetPile.overdig' }));
   desc = L('Faktor der Umlagerung: Lastfigur = f · aktiver Erddruck', 'Redistribution factor: pressure diagram = f · active earth pressure');
   rows.push(formRow('f', desc, numInput('sheetPile.loadFactor', '', desc), { path: 'sheetPile.loadFactor' }));
   desc = L('Fussauflager der Wand', 'Toe support of the wall');
-  rows.push(slopeWideRow(esc(L('Fuss', 'Toe')), selectInput('sheetPile.foot', desc, [['zero', L('Auflager im Lastnullpunkt unter der Sohle', 'Support at the point of zero load below the base')], ['sole', L('Auflager in der Sohle (nur fester Boden)', 'Support at the base (firm soil only)')]]), 'sheetPile.foot'));
+  rows.push(slopeWideRow(esc(L('Fuss', 'Toe')), selectInput('sheetPile.foot', desc, [['zero', L('Auflager im Lastnullpunkt unter der Sohle', 'Support at the point of zero load below the base')], ['sole', L('Auflager in der Sohle (nur fester Boden)', 'Support at the base (firm soil only)')], ['none', L('kein Auflager, nur Endzustand (Graben)', 'no support, final stage only (trench)')]]), 'sheetPile.foot'));
   desc = L('Lastfigur des umgelagerten Erddrucks', 'Apparent earth pressure diagram (redistributed earth pressure)');
   rows.push(slopeWideRow(esc(L('Last', 'Load')), selectInput('sheetPile.loadFigure', desc, [['both', L('Rechteck und Trapez (grösserer Wert)', 'Rectangle and trapezoid (larger value)')], ['rect', L('nur Rechteck', 'rectangle only')], ['trap', L('nur Trapez', 'trapezoid only')]]), 'sheetPile.loadFigure'));
   return rows;
@@ -6376,7 +6387,7 @@ function init() {
       return;
     }
     // Felder, die von dieser Wahl abhängen
-    if (['sheetPile.anchored', 'sheetPile.soil', 'sheetPile.method', 'sheetPile.anchors'].includes(path)) rerender(renderSheetInputs);
+    if (['sheetPile.anchored', 'sheetPile.soil', 'sheetPile.method', 'sheetPile.anchors', 'sheetPile.foot'].includes(path)) rerender(renderSheetInputs);
     if (path === 'sheetPile.anchored' || path === 'sheetPile.method') { // Hinweis über den Schichten, Hilfe zur Auflast
       renderLayers();
       renderGeneral();

@@ -117,8 +117,9 @@ export function solutionContext(opts = {}) {
 
 export function addStep(ctx, title, body, hint = '') {
   if (ctx.part) {
-    ctx.blocks.push(partHead(ctx.part));
+    ctx.blocks.push(partHead(ctx.part, ctx.partTitle));
     ctx.part = null;
+    ctx.partTitle = '';
   }
   ctx.n += 1;
   ctx.blocks.push(step(ctx.n, title, hint, body));

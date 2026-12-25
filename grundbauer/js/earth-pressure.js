@@ -50,6 +50,9 @@ const PASSIVE_RATIO = 1 / 3; // δ_p = −φ/3 fest wie Desktop (StandardPassive
 // Vorher rechnete eine glatte Wand vorne mit φ/3, und die Einbindetiefe war zu klein (5.33 statt 7.70 m)
 export const passiveRatioOf = (model) => (isBeamWall(model) ? Math.min(PASSIVE_RATIO, Math.max(0, ratioNumber(model.delta))) : PASSIVE_RATIO);
 const MIN_PHI = 40; // Mindesterddruck: Ersatzreibungswinkel φ = 40°
+// Gelände vor der Wand: ab β_p = φ/2 ein Hinweis mit K_ph bei ebenem Gelände (Entscheid des Nutzers vom 25.12.2026; vorher
+// erst ab β_p > φ, und φ = 32.5°, β_p = 32.5° stand grün mit dem 8.4-fachen Erdwiderstand)
+const passiveRises = (betaP, phi) => betaP > 1e-9 && betaP >= phi / 2 - 1e-9;
 const PASSIVE_PHI_WARN = 35; // ab hier überschätzt die Coulomb-Formel K_ph deutlich (ohne Wandreibung nicht: dann ist sie genau)
 
 // ---------- Beiwerte ----------
@@ -429,7 +432,8 @@ export function computeEarthPressure(model, options = {}) {
         : activePieces.map((piece) => ({ ...piece }));
     } else {
       passivePieces = [];
-      warnings.push({ code: 'epNoPassiveLayers', params: {} });
+      // Erddruck: Der Text sagt, was zu tun ist (Entscheid des Nutzers vom 25.12.2026). Die Stützmauer hat kein Feld T
+      warnings.push({ code: 'epNoPassiveLayers', params: mode === 'earth' ? { T } : {} });
     }
   }
   if (atRest) {
@@ -474,11 +478,12 @@ export function computeEarthPressure(model, options = {}) {
       const Kexact = coulombKph({ alpha: alphaP, beta: betaP, phi, deltaRatio: passiveRatio });
       coef = { K: roundK(Kexact), Kexact, alpha: alphaP, beta: betaP, deltaRatio: passiveSigned, delta: passiveSigned * phi, Kmin: null };
       if (phi > PASSIVE_PHI_WARN && passiveRatio > 0) warnings.push({ code: 'epPassivePhiHigh', params: { layer: piece.nr, phi } });
-      // Gelände vor der Wand steiler als φ: Die Formel bleibt rechenbar, K_ph wächst aber ins Unsinnige (φ = 32.5°, β_p = 40°: 157).
+      // Gelände vor der Wand steigt mit φ/2 oder mehr: Die ebene Gleitfläche nach Coulomb überschätzt K_ph, der Text nennt den Wert
+      // bei ebenem Gelände. Steiler als φ: Die Formel bleibt rechenbar, K_ph wächst aber ins Unsinnige (φ = 32.5°, β_p = 40°: 157).
       // Bindiger Boden kann so steil stehen, aber nur bis zu einer gewissen Höhe: Hinweis mit eigenem Text und K_ph bei ebenem
       // Gelände zum Vergleich (Änderungsprüfung 20.12.2026: „nichtbindig“ war bei c > 0 falsch; ohne Hinweis stand φ = 10°,
       // c = 0.5, β_p = 15° grün mit E_ph/E_ah 1.81, eben wären es 1.32)
-      if (betaP > phi && coef.K > 0) {
+      if (passiveRises(betaP, phi) && coef.K > 0) {
         const c = Number(piece.layer.c) || 0;
         const flat = roundK(coulombKph({ alpha: alphaP, beta: 0, phi, deltaRatio: passiveRatio }));
         warnings.push({ code: 'epPassiveSteep', params: { layer: piece.nr, phi, beta: betaP, value: coef.K, c, flat } });

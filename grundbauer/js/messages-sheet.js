@@ -80,6 +80,9 @@ const joined = (value) => { const all = listOf(value); return all.length < 2 ? a
 const anchorNames = (value) => `${L('Anker', count(value) > 1 ? 'Anchors' : 'Anchor')} ${joined(value)}`;
 const stageNames = (value) => `${L(count(value) > 1 ? 'den Bauzuständen' : 'Bauzustand', count(value) > 1 ? 'stages' : 'stage')} ${joined(value)}`;
 
+// ohne Fussauflager gibt es nur den Endzustand
+const inStages = (p) => (p.free ? L('im Endzustand', 'in the final stage') : `in ${stageNames(p.stages)}`);
+
 const ANGLE_NAMES = { alpha: 'α', beta: 'β', alphaP: 'α_p', betaP: 'β_p' };
 
 // Situation der Beiwerte aus dem Schlüssel 'unverankert|Fall 3|phi 30' (sheet-pile.js coefSituationKey)
@@ -149,18 +152,28 @@ export const MESSAGES = {
       : L(`Der Boden unter der Sohle hält das Fussauflager auch in ${r(p.depth, { ...o, decimals: 0 })} m Tiefe nicht. Einen Anker tiefer setzen${p.water === false ? '' : ' oder das Grundwasser absenken'}; sonst eine Fachperson beiziehen.`,
         `The soil below the base does not hold the toe support even at a depth of ${r(p.depth, { ...o, decimals: 0 })} m. Place an anchor lower${p.water === false ? '' : ' or lower the groundwater'}; otherwise consult a specialist.`)),
   spAnchorSlack: (p) => L(
-    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'bekommen' : 'bekommt'} in ${stageNames(p.stages)} rechnerisch Druck. Ein Anker kann nur ziehen, darum trägt er dort nicht mit. ${count(p.nr) > 1 ? 'Ihre Lagen prüfen' : 'Seine Lage prüfen'}.`,
-    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'are' : 'is'} calculated to be in compression in ${stageNames(p.stages)}. An anchor can only pull, so it does not carry load there. ${count(p.nr) > 1 ? 'Check their levels' : 'Check its level'}.`),
+    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'bekommen' : 'bekommt'} ${inStages(p)} rechnerisch Druck. Ein Anker kann nur ziehen, darum trägt er dort nicht mit. ${count(p.nr) > 1 ? 'Ihre Lagen prüfen' : 'Seine Lage prüfen'}.`,
+    `${anchorNames(p.nr)} ${count(p.nr) > 1 ? 'are' : 'is'} calculated to be in compression ${inStages(p)}. An anchor can only pull, so it does not carry load there. ${count(p.nr) > 1 ? 'Check their levels' : 'Check its level'}.`),
   spAnchorFootPull: (p) => L(
     `In ${stageNames(p.stages)} drückt die Wand am Fuss nicht gegen den Boden davor (Fusskraft B negativ): Der unterste gesetzte Anker bekommt rechnerisch zu viel Kraft. Ihn höher setzen oder die Lagen besser verteilen.`,
     `In ${stageNames(p.stages)} the wall does not press against the soil in front at the toe (toe force B negative): the lowest installed anchor is calculated to take too much force. Place it higher or spread the levels better.`),
   spAnchorCohesion: (p) => L(
-    `Kohäsion senkt den Erddruck und erhöht den Erdwiderstand${p.deep ? '' : ', darum genügt rechnerisch eine kleine Einbindetiefe'}. Bei einer offenen Baugrube nur ansetzen, wenn sie nachgewiesen ist und erhalten bleibt.`,
-    `Cohesion lowers the earth pressure and raises the passive resistance${p.deep ? '' : ', so a small embedment is enough by calculation'}. For an open excavation only use it if it is proven and lasts.`),
+    `Kohäsion senkt den Erddruck${p.free ? '' : ` und erhöht den Erdwiderstand${p.deep ? '' : ', darum genügt rechnerisch eine kleine Einbindetiefe'}`}. Bei einer offenen Baugrube nur ansetzen, wenn sie nachgewiesen ist und erhalten bleibt.`,
+    `Cohesion lowers the earth pressure${p.free ? '' : ` and raises the passive resistance${p.deep ? '' : ', so a small embedment is enough by calculation'}`}. For an open excavation only use it if it is proven and lasts.`),
   // T nur nennen, wenn es sich in der Anzeige unterscheidet (der Voraushub kann bei beiden Auflagern massgebend sein)
   spAnchorSole: (p, o, sameT = Number.isFinite(p.Tsole) && rUp(p.T, o) === rUp(p.Tsole, o)) => L(
     `Das Fussauflager in der Sohle gilt nur, wenn der Boden darunter fest ist. Mit dem Auflager im Lastnullpunkt wären es A_max = ${r(p.A, o)} kN/m, M_max = ${r(p.M, o)} kNm/m${Number.isFinite(p.T) && !sameT ? ` und T_erf = ${rUp(p.T, o)} m${Number.isFinite(p.Tsole) ? ` statt ${rUp(p.Tsole, o)} m` : ''}` : ''}.`,
     `The toe support at the base only applies if the soil below it is firm. With the support at the point of zero load it would be A_max = ${r(p.A, o)} kN/m, M_max = ${r(p.M, o)} kNm/m${Number.isFinite(p.T) && !sameT ? ` and T_req = ${rUp(p.T, o)} m${Number.isFinite(p.Tsole) ? ` instead of ${rUp(p.Tsole, o)} m` : ''}` : ''}.`),
+  // ohne Fussauflager (Entscheid des Nutzers 25.12.2026: nur der Endzustand, mit diesem Hinweis)
+  spAnchorFree: () => L(
+    'Ohne Auflager im Boden braucht die Wand mindestens zwei Lagen. Eine Lage dazunehmen oder unter „Annahmen der Vorbemessung“ ein Fussauflager wählen.',
+    'Without a support in the ground the wall needs at least two levels. Add a level or choose a toe support under “Assumptions of the preliminary design”.'),
+  spAnchorFreeTip: (p) => L(
+    `Ohne Auflager im Boden kippt die Wand: Die Last greift ${p.below ? 'unter der untersten' : 'über der obersten'} Lage an. Die ${p.below ? 'unterste Lage tiefer' : 'oberste Lage höher'} setzen oder unter „Annahmen der Vorbemessung“ ein Fussauflager wählen.`,
+    `Without a support in the ground the wall tips over: the load acts ${p.below ? 'below the lowest' : 'above the top'} level. Place the ${p.below ? 'lowest level lower' : 'top level higher'} or choose a toe support under “Assumptions of the preliminary design”.`),
+  spAnchorFreeOnly: (p) => L(
+    `Gerechnet ist nur der Endzustand: Alle Lagen sitzen, der Boden unter der Sohle stützt die Wand nicht. Die Bauzustände davor sind nicht nachgewiesen und können grössere Werte geben.${p.water ? ' Das Grundwasser steht über der Sohle: Wegen des hydraulischen Grundbruchs muss die Wand tiefer reichen. Der Druck auf dieses Stück ist nicht angesetzt, Ankerkräfte und Moment können darum zu klein sein.' : ''}`,
+    `Only the final stage is calculated: all levels are installed, the soil below the base does not support the wall. The stages before are not checked and can give larger values.${p.water ? ' The groundwater is above the base: because of hydraulic heave the wall must reach deeper. The pressure on that part is not included, so anchor forces and moment can be too small.' : ''}`),
   spAnchorDigHigh: (p, o) => L(
     `Der Voraushub von ${r(p.h, o)} m ohne Anker ist gross: Unverankerte Spundwände eignen sich nur bis etwa ${n(p.max, 0)} m. Den obersten Anker höher setzen.`,
     `The initial excavation of ${r(p.h, o)} m without an anchor is large: cantilever sheet piles only suit up to about ${n(p.max, 0)} m. Place the top anchor higher.`),

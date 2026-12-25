@@ -38,7 +38,7 @@ export const coefNum = (name, value) => {
 
 // Abschnittstitel (solution-parts.js) vormerken: er erscheint vor dem nächsten Schritt – ein Abschnitt ohne Schritt
 // bekommt so keinen Titel
-const part = (ctx, key) => { ctx.part = key; };
+const part = (ctx, key, title = '') => { ctx.part = key; ctx.partTitle = title; }; // title: statt des üblichen Titels
 
 // Zwischenwert zum Weiterrechnen (H′, L_erf, M_max, G′): wie die Ergebnisse, bei 0/1 Stellen aber mit drei gültigen
 // Ziffern – sonst stünde „H′ = 4 m“ (H = 3.5 m) und „0.183 · 19 · 4³/6 ≈ 25“ (Prüfung 06.12.2026, A4)
@@ -753,7 +753,10 @@ function hydraulicSteps(ctx, sheet) {
       ? eq(`L_{\\text{${hy}}} = u + H + t_{\\text{hyd}} = ${hold(`${length(u, d)} + ${H} + ${t}`)} ${relation(Number(length(u, d)) + Number(H) + Number(t), Lh)} ${Lh}${unit('m')}`)
       : eq(`L_{\\text{${hy}}} = H + t_{\\text{hyd}} = ${hold(`${H} + ${t}`)} ${relation(Number(H) + Number(t), Lh)} ${Lh}${unit('m')}`);
     if (ctx.explain) {
-      body2 += given(sheet.method === 'beam'
+      body2 += given(noFoot(sheet)
+        ? tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch verlangt. Ohne Auflager im Boden zählt nur diese Tiefe.',
+          'L_hyd is the wall length that hydraulic heave requires. Without a support in the ground only this depth counts.')
+        : sheet.method === 'beam'
         ? tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Weiter zählt die grössere Einbindetiefe aus hydraulischem Grundbruch und Fussauflager.',
           'L_hyd is the wall length that hydraulic heave alone requires. The larger embedment depth from heave and toe support is used from here on.')
         : tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Weiter zählt die grössere Einbindetiefe aus hydraulischem Grundbruch und Kap. 8 (nächster Schritt).',
@@ -794,7 +797,9 @@ function sectionLength(ctx, sheet, Tgov, value) {
 }
 
 // Welcher Nachweis die Tiefe bestimmt, und (Erklärt) warum die grössere zählt – nur wenn es zwei gibt
-const governedBy = (by, beam = null) => note(by === 'hydraulic'
+const governedBy = (by, beam = null) => note(by === 'free'
+  ? tx('Kein Nachweis verlangt eine Einbindetiefe.', 'No check requires an embedment depth.')
+  : by === 'hydraulic'
   ? tx('Massgebend ist der hydraulische Grundbruch.', 'Hydraulic heave governs.')
   : by === 'support' && beam && beam.TreqStage && beam.TreqStage.kind === 'cantilever' ? tx('Massgebend ist der Voraushub: Dort steht die Wand noch ohne Anker im Boden.', 'The initial excavation governs: there the wall still stands in the soil without an anchor.')
   : by === 'support' ? tx('Massgebend ist das Fussauflager der verankerten Wand.', 'The toe support of the anchored wall governs.')
@@ -831,6 +836,9 @@ function outdatedDepth(ctx, sheet, title, intro) {
   if (a) sketchLast(ctx, 'embedment', skData(ctx, { ...sheet, Treq: a.Treq, Tgov: a.Tgov, length: a.length }, { which: 'governing' }));
 }
 
+// mehrfach verankert ohne Fussauflager: T_erf entfällt, nur der hydraulische Grundbruch kann eine Tiefe verlangen
+const noFoot = (sheet) => Boolean(sheet.beam && sheet.beam.foot === 'none');
+
 function governingStep(ctx, sheet) {
   const d = ctx.d;
   const erf = subReq();
@@ -840,8 +848,14 @@ function governingStep(ctx, sheet) {
   const Ttext = sheet.method === 'beam' ? upText(sheet.Treq, ctx.d) : mv(ctx, sheet.Treq);
   const title = L('Massgebende Einbindetiefe und Profillänge', 'Governing embedment depth and section length');
   const stickUp = finite(sheet.u) && sheet.u > 0;
+  const free = noFoot(sheet);
   // ohne Nachweis des hydraulischen Grundbruchs gibt es nur T_erf
-  let body = note(!hydUsed
+  let body = note(free
+    ? `${hydUsed ? tx('Ohne Auflager im Boden verlangt nur der hydraulische Grundbruch eine Einbindetiefe.', 'Without a support in the ground only hydraulic heave requires an embedment depth.')
+      : tx('Ohne Auflager im Boden braucht die Wand keine Einbindetiefe, sie endet an der Sohle.', 'Without a support in the ground the wall needs no embedment, it ends at the base.')} ${stickUp
+      ? tx('Die Profillänge ist der Kopfüberstand u plus die Wandhöhe H plus die Einbindetiefe.', 'The section length is the head projection u above ground plus the wall height H plus the embedment depth.')
+      : tx('Die Profillänge ist die Wandhöhe H plus die Einbindetiefe.', 'The section length is the wall height H plus the embedment depth.')}`
+    : !hydUsed
     ? stickUp
       ? tx('Die Profillänge ist der Kopfüberstand u plus die Wandhöhe H plus die Einbindetiefe.', 'The section length is the head projection u above ground plus the wall height H plus the embedment depth.')
       : tx('Die Profillänge ist die Wandhöhe H plus die Einbindetiefe.', 'The section length is the wall height H plus the embedment depth.')
@@ -851,7 +865,7 @@ function governingStep(ctx, sheet) {
     : tx('Beide Einbindetiefen müssen eingehalten sein: massgebend ist die grössere. Die Profillänge ist die Wandhöhe H plus diese Tiefe.',
       'Both embedment depths must be met: the larger one governs. The section length is the wall height H plus this depth.'));
   if (sheet.Tgov === Infinity) {
-    body += res(`T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{hyd}}) = \\max(${Ttext},\\ \\infty) = ${underlined('\\infty')}`);
+    body += res(free ? `T_{\\text{${gov}}} = t_{\\text{hyd}} = ${underlined('\\infty')}` : `T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{hyd}}) = \\max(${Ttext},\\ \\infty) = ${underlined('\\infty')}`);
     // keine Zeile „L_Profil = ∞“: mit diesem Boden gibt es keine Länge
     body += given(tx(
       'Mit diesem Boden lässt sich der hydraulische Grundbruch nicht nachweisen (γ′ ≤ 0): Es gibt keine ausreichende Einbindetiefe und damit keine Profillänge.',
@@ -866,7 +880,9 @@ function governingStep(ctx, sheet) {
   }
   // schon aufgerundet eingesetzt: nicht nochmals „… ⇒ … (aufgerundet)“
   const shownGov = (value) => (value === Number(fixedUp(sheet.Tgov, ctx.d)) ? value : sheet.Tgov);
-  if (hydUsed) {
+  if (free) {
+    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}}${hydUsed ? ' = t_{\\text{hyd}}' : ''}`, '', sheet.Tgov, 'm', NaN, { up: true })));
+  } else if (hydUsed) {
     const t = upText(hyd.treq, ctx.d);
     body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{hyd}})`, `\\max(${Ttext},\\ ${t})`, shownGov(Math.max(Number(Ttext), Number(t))), 'm', Math.max(Number(Ttext), Number(t)), { up: true })));
   } else {
@@ -885,9 +901,9 @@ function governingStep(ctx, sheet) {
   }
   const change = sheet.warnings.filter((w) => w.code === 'spCaseChangesAtTgov');
   if (change.length) body += given(htmlList(change, ctx.d));
-  if (hydUsed) body += whyLarger(ctx, sheet.method === 'beam');
+  if (hydUsed && !free) body += whyLarger(ctx, sheet.method === 'beam');
   addStep(ctx, title, body);
-  sketchLast(ctx, 'embedment', skData(ctx, sheet, { which: 'governing' }));
+  sketchLast(ctx, 'embedment', skData(ctx, free ? { ...sheet, Treq: null } : sheet, { which: 'governing' }));
 }
 
 // Schluss ohne Bemessung nach Kap. 8 (Boden passt nicht oder Beiwerte fehlen): sagen, was offen ist, und – falls der
@@ -947,7 +963,7 @@ export function sheetRoundingNote(d, beam = false) {
 
 // Mehrfach verankert: Durchlaufträger mit allen Bauzuständen (solution-anchored.js), danach dieselben Schritte wie nach Kap. 8
 function beamSolution(ctx, sheet) {
-  part(ctx, 'sheetBeam');
+  part(ctx, 'sheetBeam', noFoot(sheet) ? L('System und Last', 'System and load') : '');
   const wall = sheet.beam;
   if (!wall || !finite(wall.M)) {
     const list = sheet.errors.filter((e) => !e.code.startsWith('spHyd') && e.code !== 'spGovUndetermined');

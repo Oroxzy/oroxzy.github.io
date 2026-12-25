@@ -51,7 +51,8 @@
 //     overdig: 0.5,           Voraushub unter die nächste Ankerlage, bevor sie gesetzt wird [m]
 //     loadFigure: 'both',     Lastfigur des umgelagerten Erddrucks: 'both' (grösserer Wert zählt) | 'rect' | 'trap'
 //     loadFactor: 1.3,        Zuschlag auf den aktiven Erddruck bei der Umlagerung
-//     foot: 'zero',           Fussauflager: 'zero' (im Lastnullpunkt unter der Sohle) | 'sole' (in der Aushubsohle)
+//     foot: 'zero',           Fussauflager: 'zero' (im Lastnullpunkt unter der Sohle) | 'sole' (in der Aushubsohle) |
+//                             'none' (keines: nur der Endzustand, die Wand endet an der Sohle, ab zwei Lagen)
 //                             Die sechs Felder fehlen in älteren Ständen: dann gelten diese Werte.
 //     u: 0,                   Kopfüberstand über OK Gelände [m]
 //     gammaG: 1.0,            Partialfaktor (Kap. 8: 1.0, wahlweise 1.35)
@@ -152,7 +153,7 @@ export const SOIL_KINDS = ['fine', 'coarse', 'custom'];
 // Verankerte Spundwand: Rechenweg, Lastfigur und Fussauflager (js/anchored-wall.js)
 export const SHEET_METHODS = ['kap8', 'beam'];
 export const SHEET_FIGURES = ['both', 'rect', 'trap'];
-export const SHEET_FEET = ['zero', 'sole'];
+export const SHEET_FEET = ['zero', 'sole', 'none'];
 export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript
 
@@ -665,7 +666,7 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     const beam = isBeamWall(model);
     if (beam) {
       (Array.isArray(sp.anchors) ? sp.anchors : []).forEach((z, i) => range(z, LIMITS.anchorZ, `sheetPile.anchors.${i}`, 'm'));
-      if (!blank(sp.overdig)) range(sp.overdig, LIMITS.overdig, 'sheetPile.overdig', 'm');
+      if (!blank(sp.overdig) && sp.foot !== 'none') range(sp.overdig, LIMITS.overdig, 'sheetPile.overdig', 'm');
       if (!blank(sp.loadFactor)) range(sp.loadFactor, LIMITS.loadFactor, 'sheetPile.loadFactor', '');
     }
     for (const [key, field] of [['coefAlpha', 'sheetPile.coefAlpha'], ['coefBeta', 'sheetPile.coefBeta'], ['coefDelta', 'sheetPile.coefDelta']]) {

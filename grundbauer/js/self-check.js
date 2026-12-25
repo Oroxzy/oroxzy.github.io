@@ -82,7 +82,7 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const old = (value) => (outdated ? { value, text: L(`✕ Wert für Fall ${calc.case}: T reicht nicht, tiefer gilt Fall ${calc.adopted.case}`, `✕ value for case ${calc.case}: T is not enough, deeper down case ${calc.adopted.case} applies`) } : null);
     add('spHf', 'sheet', 'H′ =', 'm', sp.Hfict);
     if (!sp.beam) add('spL', 'sheet', `L<sub>${L('erf', 'req')}</sub> =`, 'm', sp.L, old(calc.L));
-    add('spT', 'sheet', `T<sub>${L('erf', 'req')}</sub> =`, 'm', sp.Treq, old(calc.Treq));
+    if (!sp.beam || sp.beam.foot !== 'none') add('spT', 'sheet', `T<sub>${L('erf', 'req')}</sub> =`, 'm', sp.Treq, old(calc.Treq));
     add('spM', 'sheet', 'M<sub>max</sub> =', 'kNm/m', sp.M, old(calc.M));
     if (sp.beam && Array.isArray(sp.beam.maxA)) sp.beam.maxA.forEach((a) => add(`spA${a.nr}`, 'sheet', `A<sub>${a.nr},max</sub> =`, 'kN/m', a.A));
     else if (sp.anchored) add('spA', 'sheet', 'A =', 'kN/m', sp.A, old(calc.A));
