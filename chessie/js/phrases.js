@@ -71,10 +71,12 @@ export function forkPhrase(types, who = 'du') {
   const [a, b] = [...types].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y));
   return `Gabel! Das greift ${a === b ? TWO[a] : `${PIECE[a].den} und ${PIECE[b].den}`} gleichzeitig an.`;
 }
-export const GAINS = ['eine Dame', 'einen Turm', 'eine Figur', 'einen Bauern'];
+export const GAINS = ['eine Dame', 'einen Turm', 'einen Läufer', 'einen Springer', 'eine Figur', 'einen Bauern'];
 export const MORE = 'mehr';                  // mehr, als man hergibt: Mit „Material“ kann nichts anfangen, wer die Regeln erst lernt
-const lose = (words) => words.replace('eine Dame', 'deine Dame');
+const lose = (words) => words.replace(/^eine(?= Dame|n (Läufer|Springer))/, 'deine');
 export const gainPhrase = (words, who = 'du') => (who === 'er' ? `Das kann dich ${lose(words)} kosten.` : words === MORE ? 'Damit bekommst du mehr, als du hergibst.' : `Damit gewinnst du ${words}.`);
+// der bessere Zug schlägt etwas, gewonnen ist damit aber nicht sicher etwas (nur in der Fehler-Erklärung)
+export const takePhrase = (type) => `Damit schlägst du ${pieceOf(type, 'gegner', true)}.`;
 // der Verlust kommt erst ein paar Züge nach der Antwort des Gegners
 export const inTheEnd = (words) => (words === MORE ? 'Am Ende verlierst du mehr, als du bekommst.' : `Am Ende kostet dich das ${lose(words)}.`);
 export const mateIn = (n, who = 'du') => (who === 'du' ? `Das führt zum Matt in ${n} Zügen.` : `Damit kann er dich in ${n} Zügen matt setzen.`);
@@ -202,7 +204,8 @@ const GRADE = {
   best: ['Sehr gut, das war der beste Zug.', 'Genau, besser ging es nicht.', 'Stark gespielt!', 'Ausgezeichnet!', 'Prima, genau richtig.', 'Den hätte ich auch gespielt.'],
   missed: ['Da hast du eine Chance verpasst.', 'Schade, da war mehr drin.', 'Der Gegner hat dir da etwas geschenkt.', 'Hier hast du einen Fehler des Gegners übersehen.'],
   mistake: ['Das war ein Fehler.', 'Das war leider ein Fehler.', 'Das war nicht gut.', 'Da ist etwas schiefgegangen.', 'Schade, das war kein guter Zug.'],
-  blunder: ['Das war ein Patzer.', 'Oh, das war ein grober Fehler.', 'Autsch, das kann teuer werden.', 'Das war ein schwerer Fehler.'],
+  // nie „schwerer Fehler“: „Fehler“ heisst schon die leichtere Stufe, und im Schlussfenster stehen beide nebeneinander
+  blunder: ['Das war ein Patzer.', 'Oh, das war ein Patzer.', 'Autsch, das kann teuer werden.', 'Das war leider ein Patzer.'],
 };
 // ohne Geschenk des Gegners (gifted falsch) passt nur, was nicht von seinem Fehler spricht
 const PLAIN = { missed: GRADE.missed.slice(0, 2), found: ['Gut gesehen!', 'Sehr aufmerksam!', 'Stark gespielt!', 'Ausgezeichnet!'] };
@@ -213,6 +216,15 @@ export const MISSED_MATE = { 1: 'Du hättest sofort mattsetzen können.', 2: 'Du
 export const MISSED_PIECE = 'Du hättest eine Figur gewinnen können.';
 // „Fehler erklären“ (coach.js): nach einem Fehler, der die Partie nicht kippt; beim zweiten Versuch davor und danach; Rückblick
 export const STILL = 'Du stehst aber immer noch gut.';
+export const COACH = {
+  slip: ['Der Gegner hat einen Fehler gemacht.', 'Das war kein guter Zug vom Gegner.'],
+  more: 'Hier war viel mehr drin.',
+  mild: 'Das ist nicht schlimm, aber da war mehr drin.',
+  mildPiece: 'Das ist nicht schlimm, aber du hättest eine Figur gewinnen können.',
+  worse: 'Auch deine Stellung wird dadurch viel schlechter.',
+  lower: 'Danach stehst du schlechter als vorher.',
+  better: 'Danach stehst du besser.',
+};
 export const RETRY = ['Versuch es nochmals. Findest du einen besseren Zug?', 'Schau nochmals genau hin. Was könntest du besser machen?'];
 export const IMPROVED = ['Ja, das ist besser!', 'Genau, jetzt passt es.', 'Siehst du, es geht doch!'];
 // „Genau“ nicht zu einem Zug, bei dem auf der Tafel „Ungenau“ steht
@@ -322,6 +334,7 @@ export const HOW_IT_MOVES = {
 // Warum geht ein Zug nicht? (refuse.js) Bewegt sich die Figur gar nicht so, steht hier HOW_IT_MOVES
 // steht nach dem Schlagen einer Figur dabei: „Der Läufer schlägt deine Dame. Niemand deckt sie.“
 export const UNGUARDED = { q: 'Niemand deckt sie.', r: 'Niemand deckt ihn.' };
+export const CHEAPER = { q: 'Sie ist zwar gedeckt, aber der Angreifer ist weniger wert.', r: 'Er ist zwar gedeckt, aber der Angreifer ist weniger wert.' };
 
 export const REFUSE = {
   check: 'Dein König steht im Schach. Den musst du zuerst retten.',
@@ -385,11 +398,11 @@ export function allPhrases() {
   add('Anfang', Object.values(LEADS).flat());
   add('Grund', Object.values(WHY), Object.values(THEIRS), both(GAINS, gainPhrase), gainPhrase(MORE), [...GAINS, MORE].map(inTheEnd), both([2, 3, 4, 5], mateIn), both([...'qrbn'], attackPhrase), checkPhrase('du'), checkPhrase('er'));
   add('Endspiel', Object.values(DRAWN), Object.values(NEAR_DRAW), Object.values(MATING));
-  add('Grund', Object.values(UNGUARDED));
+  add('Grund', Object.values(UNGUARDED), Object.values(CHEAPER), [...'qrbnp'].map(takePhrase));
   add('Grund', Object.values(TURN), ['q', 'r', 'n'].map(unansweredPhrase));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
   add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'qrbnp'].map(keepPhrase), [...'qrbn'].map(giftPhrase), [...'qrbn'].flatMap((type) => [trapPhrase(type, true), trapPhrase(type, false)]), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
-  add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, RETRY, IMPROVED, MOMENTS);
+  add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, Object.values(COACH).flat(), RETRY, IMPROVED, MOMENTS);
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));
   add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),

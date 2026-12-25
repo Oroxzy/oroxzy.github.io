@@ -7,20 +7,36 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { captureGain, varyStarts } from './explain.js';
 import { pieceOf } from './judge.js';
-import { LEADS, STILL, MISSED_MATE, MISSED_PIECE, gradeWords, moveWords } from './phrases.js';
+import { LEADS, STILL, COACH, MISSED_MATE, MISSED_PIECE, gradeWords, moveWords, takePhrase, gainPhrase } from './phrases.js';
 
 const square = (uci) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
 const field = (uci) => [uci.slice(0, 2), uci.slice(2, 4)];
+const spoken = (say) => ({ text: say.join(' '), say });       // steht da, wie es gesagt wird
 const texts = (why = []) => varyStarts(why.map(({ text }) => text)).join(' ');
-const brief = (why) => texts(why.map((one) => ({ text: one.brief || one.text })));       // mit der Tausch-Waage darunter
+// Text und Stimme zu Gründen: In der Tafel steht, was die Stimme sagt, in derselben Fassung (vary), wo es geht genauer (tell). Dazu
+// kommt höchstens ein Zusatz nur zum Lesen (extra). Gibt es zu einem Grund keine Aufnahme, bleibt sein Text. Nur hier gesagt: was der Zug
+// schlägt, wenn sonst nichts zu sagen ist (takes), und warum die Deckung nicht reicht (cheaper)
+function aloud(reasons, vary) {
+  const parts = reasons.map((one) => [...(one.say?.length ? one.say : one.takes ? [takePhrase(one.takes)] : []), ...(one.cheaper ? [one.cheaper] : [])]), say = vary(parts.flat());
+  let at = 0;
+  const lines = reasons.flatMap((one, k) => {
+    const own = parts[k].map((words, i) => { const now = say[at++]; return (now === words && one.tell?.[i]) || now; });
+    return own.length ? [...own, one.extra] : [one.text];
+  });
+  return { say, text: lines.filter(Boolean).join(' ') };
+}
+// Welche von zwei gleichen Figuren zieht, zeigt der Pfeil: Weder die Stimme noch die Überschrift sagt „von der c-Linie aus“ dazu
+const bare = (phrase = []) => phrase.filter((part) => !part.startsWith('Von der '));
 // Zugfolge: nummerierte Pfeile, die Antworten dazwischen grau; mehr als drei sind nie deutlich zu sehen
 const sequence = (line, kind) => line && { line: { moves: line.moves, cross: line.cross }, arrows: line.moves.map((uci, i) => ({ ...square(uci), kind: i % 2 ? 'reply' : kind, n: i + 1, faded: i < line.moves.length - 3 })) };
-const marks = ({ scales, guard, aim } = {}) => ({ ...(scales && { scales }), ...(guard && { guard }), ...(aim && { aim }) });
+const marks = ({ scales, guard, aim } = {}) => ({ ...(scales && !scales.long && { scales }), ...(guard && { guard }), ...(aim && { aim }) });
 // Überschrift mit einem Zug: bis „Leicht“ in Wörtern hinter einem Doppelpunkt, sonst (letters) in Schach-Buchstaben
-const titled = (letters, phrase, words, short) => (!letters && phrase?.length ? `${words}: ${moveWords(phrase)}` : short);
+const titled = (letters, phrase, words, short) => (!letters && phrase?.length ? `${words}: ${moveWords(bare(phrase))}` : short);
 const plain = { pick: (list) => list[0], vary: (list) => list };
 
 export const MUCH = 20;                          // Prozentpunkte: ab hier war der andere Zug nicht nur „etwas“ besser
+// „Hier war viel mehr drin“ und dann „Damit gewinnst du einen Bauern“ passt nicht zusammen, auch wenn der Bauer die Stellung kippt
+const muchMore = (loss, why) => loss >= MUCH && !why?.[0]?.say?.includes(gainPhrase('einen Bauern'));
 
 // Hat Chessie schon beim eigenen Zug davor wegen derselben Antwort des Gegners angehalten? Er hat sie nicht gespielt, und sie steht noch da.
 // Ein drohendes Matt erklärt sie jedes Mal ganz
@@ -32,16 +48,17 @@ export function sameThreat(grades, index) {
 // Schritte { title, text, say, fen, last, arrows, move, line (Zugfolge zum Vorspielen) }. arrows: Pfeile auf dem Brett, mine eigener Zug, gift Fehler des
 // Gegners, threat was er jetzt kann, rank1 der bessere Zug; move: Den Zug macht eine durchscheinende Figur vor
 export function coachSteps(moment, { pick, vary } = plain) {
-  const { grade, uci, san, before, after, reply, reason, still, loss = 0, mate = 0, gifted = true } = moment, free = moment.piece || (moment.free && !moment.fades), gift = gifted && !mate && !moment.short ? moment.gift : null, more = mate ? MISSED_MATE[mate] : free && (!gift || grade !== 'missed') ? MISSED_PIECE : '', { letters, phrase } = moment;
+  const { grade, uci, san, before, after, reply, reason, still, loss = 0, mate = 0, gifted = true } = moment, far = muchMore(loss, moment.why), free = moment.piece || (moment.free && !moment.fades), gift = gifted && !mate && !moment.short ? moment.gift : null, more = mate ? MISSED_MATE[mate] : free && (!gift || grade !== 'missed') ? MISSED_PIECE : '', { letters, phrase } = moment;
   // was die Stimme zum Zug sagt, steht genauso da. „Da war mehr drin“ passt nicht vor „Hier war viel mehr drin“
-  const fitting = gradeWords(grade, Boolean(gift) || (!mate && gifted)).filter((words) => grade !== 'missed' || !words.includes('mehr drin') || (loss < MUCH && !gift));
+  const fitting = gradeWords(grade, Boolean(gift) || (!mate && gifted)).filter((words) => grade !== 'missed' || !words.includes('mehr drin') || (!far && !gift));
   const own = { fen: after, last: field(uci), move: null }, mine = { ...square(uci), kind: 'mine' }, words = [pick(fitting), ...(more ? [more] : [])], told1 = words.join(' '), played = titled(letters, phrase, 'Dein Zug', `Du hast ${san} gespielt`);
   if (grade === 'missed' || grade === 'found') {
-    const missed = grade === 'missed', steps = [];
-    if (gift) steps.push({ title: titled(letters, gift.phrase, 'Der Gegner spielte', `Der Gegner spielte ${gift.san}`), text: missed ? `${words[0].includes('Fehler') ? '' : 'Das war ein Fehler. '}${told1}` : 'Das war ein Fehler.', say: missed ? words : [], fen: before, last: field(gift.uci), arrows: [{ ...square(gift.uci), kind: 'gift' }], move: null });
+    // was der Gegner falsch gemacht hat, steht vor dem Urteil, ausser es sagt das schon selbst
+    const missed = grade === 'missed', steps = [], slip = missed && /Fehler|geschenkt/.test(words[0]) ? words : [pick(COACH.slip), ...(missed ? words : [])], more2 = far && !more ? [COACH.more] : [], good = aloud(missed ? [] : (moment.why || []).slice(0, 1), vary);
+    if (gift) steps.push({ title: titled(letters, gift.phrase, 'Der Gegner spielte', `Der Gegner spielte ${gift.san}`), text: slip.join(' '), say: slip, fen: before, last: field(gift.uci), arrows: [{ ...square(gift.uci), kind: 'gift' }], move: null });
     steps.push(missed
-      ? { title: played, text: gift ? (loss < MUCH ? `Das ist nicht schlimm, aber ${free ? MISSED_PIECE.replace('Du', 'du') : 'da war mehr drin.'}` : free ? MISSED_PIECE : 'Hier war viel mehr drin.') : `${told1}${loss < MUCH || more ? '' : ' Hier war viel mehr drin.'}`, say: gift ? (free ? [MISSED_PIECE] : []) : words, ...own, arrows: [mine], ...(loss >= MUCH && moment.shift && moment.shift[0] !== moment.shift[1] && { shift: `Vorher: ${moment.shift[0]}. Jetzt: ${moment.shift[1]}.` }) }
-      : { title: played, text: `${words[0]} ${brief((moment.why || []).slice(0, 1))}`.trim(), say: [...words, ...vary((moment.why || []).slice(0, 1).flatMap((why) => why.say || []))], ...own, arrows: [{ ...mine, kind: 'rank1' }], ...(moment.why?.[0]?.trap && { trap: moment.why[0].trap }), ...marks({ scales: moment.why?.[0]?.scales }) });
+      ? { title: played, ...spoken(gift ? [!far ? (free ? COACH.mildPiece : COACH.mild) : free ? MISSED_PIECE : COACH.more] : [...words, ...more2]), ...own, arrows: [mine], ...(loss >= MUCH && moment.shift && moment.shift[0] !== moment.shift[1] && { shift: `Vorher: ${moment.shift[0]}. Jetzt: ${moment.shift[1]}.` }) }
+      : { title: played, text: `${words[0]} ${good.text}`.trim(), say: [...words, ...good.say], ...own, arrows: [{ ...mine, kind: 'rank1' }], ...(moment.why?.[0]?.trap && { trap: moment.why[0].trap }), ...marks({ scales: moment.why?.[0]?.scales }) });
     return steps;
   }
   const first = { title: titled(letters, phrase, 'Dein Zug', `Dein Zug: ${san}`), text: told1, say: words, ...own, arrows: [mine] };
@@ -49,24 +66,24 @@ export function coachSteps(moment, { pick, vary } = plain) {
   if (!reply || !reason) return [{ ...first, text: `${first.text} Damit ist die Partie zu Ende, und niemand gewinnt.` }];
   // droht nichts Benennbares, dann wenigstens, was man verdorben hat
   // kostet der Zug viel mehr als den Bauern, der gleich fällt, dann sagt Chessie auch das
-  const worse = (reason.pawn || /einen Bauern\.$/.test(reason.text)) && loss >= MUCH && !free ? 'Auch deine Stellung wird dadurch viel schlechter.' : '';
-  const told = reason.text ? { ...reason, text: `${reason.brief || reason.text} ${worse}`.trim() } : reason.note || { text: 'Danach stehst du schlechter als vorher.', say: [] };
+  const worse = (reason.pawn || /einen Bauern\.$/.test(reason.text)) && loss >= MUCH && !free ? COACH.worse : '';
+  const told = aloud([reason.text ? reason : reason.note || { say: [COACH.lower] }, ...(worse ? [{ say: [worse] }] : [])], vary);
   // höchstens zwei Sätze: Der Trost entfällt, wenn schon zwei dastehen
   // „Vorher …, jetzt …“ steht bei gekippten Endspielen schon im Text
   const [was, now] = moment.shift || [], shift = was && was !== now && !reason.note ? `Vorher: ${was}. Jetzt: ${now}.` : '';
   const calm = still && !reason.note && !/[.!] /.test(told.text);
+  // die Waage nur, wenn man sieht, was sie zählt: Wird danach noch weiter geschlagen (long), zeigt das kein Pfeil
+  const sum = reason.scales?.long ? { ...reason, scales: null } : reason;
   // ein Schritt, ohne Vorführung der Zugfolge: Urteil und Antwort des Gegners in einem
-  // die Waage nur, wenn man sie ohne die Zugfolge versteht: Fällt eine ungedeckte Figur, sagt der Satz schon alles
-  const sum = reason.scales?.long && /Niemand deckt/.test(told.text) ? { ...reason, scales: null } : reason;
-  const can = (when) => `Der Gegner kann ${when}`, one = (when) => ({ ...own, title: reason.text ? titled(letters, reason.phrase, can(when), `${can(when)} ${reason.san} spielen`) : titled(letters, reason.phrase, 'Beste Antwort', `Beste Antwort: ${reason.san}`), text: mate && moment.again ? told.text : `${words[0]} ${told.text}`, say: [...(mate && moment.again ? [] : words.slice(0, 1)), ...vary(told.say)], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(sum) });
+  const can = (when) => `Der Gegner kann ${when}`, one = (when) => ({ ...own, title: reason.text ? titled(letters, reason.phrase, can(when), `${can(when)} ${reason.san} spielen`) : titled(letters, reason.phrase, 'Beste Antwort', `Beste Antwort: ${reason.san}`), text: mate && moment.again ? told.text : `${words[0]} ${told.text}`, say: [...(mate && moment.again ? [] : words.slice(0, 1)), ...told.say], arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...marks(sum) });
   // dieselbe Warnung wie beim Zug davor
   if (moment.again) return [...(mate ? [first] : []), one('immer noch')];
   if (moment.short) return [more && moment.short === 'chance' ? first : one('jetzt')];
   // bleibt für den Trost kein Platz im Text, steht er klein darunter
-  const foot = reason.scales ? '' : shift || (reason.line && moment.letters ? `Zum Beispiel ${reason.line.sans.join(', ')}.` : '') || (still && !calm && !reason.note ? STILL : '');
+  const foot = sum.scales ? '' : shift || (reason.line && moment.letters ? `Zum Beispiel ${reason.line.sans.join(', ')}.` : '') || (still && !calm && !reason.note ? STILL : '');
   return [first, {
     title: reason.text ? titled(letters, reason.phrase, 'Der Gegner kann jetzt', `Der Gegner kann jetzt ${reason.san} spielen`) : titled(letters, reason.phrase, 'Beste Antwort', `Beste Antwort: ${reason.san}`), text: `${told.text}${calm ? ` ${STILL}` : ''}`,
-    say: [pick(LEADS.answer), ...reason.phrase, ...vary(told.say), ...(calm ? [STILL] : [])], ...own, arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...(reason.trap && { trap: reason.trap }), ...marks(reason), ...(calm && { calm }), ...sequence(reason.line, 'threat'), ...(foot && { shift: foot }),
+    say: [pick(LEADS.answer), ...bare(reason.phrase), ...told.say, ...(calm ? [STILL] : [])], ...own, arrows: [{ ...square(reply), kind: 'threat' }], move: square(reply), ...(reason.trap && { trap: reason.trap }), ...marks(sum), ...(calm && { calm }), ...sequence(reason.line, 'threat'), ...(foot && { shift: foot }),
   }];
 }
 
@@ -74,7 +91,8 @@ export function coachSteps(moment, { pick, vary } = plain) {
 // many: Mehrere Züge sind gleich gut, dieser ist nur ein Beispiel
 export function betterStep({ before, better, betterUci, betterPhrase = [], why = [], gift, many = false, letters = false }, { pick, vary } = plain) {
   if (!betterUci) return null;
-  return { title: many ? titled(letters, betterPhrase, 'Besser wäre zum Beispiel', `Besser wäre zum Beispiel ${better}`) : titled(letters, betterPhrase, 'Besser gewesen wäre', `Besser wäre ${better} gewesen`), text: brief(why) || 'Danach stehst du besser.', say: [pick(many ? LEADS.many : LEADS.better), ...betterPhrase, ...vary(why.flatMap(({ say }) => say))],
+  const lead = pick(many ? LEADS.many : LEADS.better), told = aloud(why.length ? why : [{ say: [COACH.better] }], vary);
+  return { title: titled(letters, betterPhrase, lead.slice(0, -1), many ? `Besser wäre zum Beispiel ${better}` : `Besser wäre ${better} gewesen`), text: told.text, say: [lead, ...bare(betterPhrase), ...told.say],
     fen: before, last: gift ? field(gift.uci) : [], arrows: [{ ...square(betterUci), kind: 'rank1' }], move: square(betterUci), ...(why[0]?.trap && { trap: why[0].trap }), ...marks(why[0]), ...sequence(why[0]?.line, 'rank1'), ...(letters && why[0]?.line && { shift: `Zum Beispiel ${why[0].line.sans.join(', ')}.` }) };
 }
 
@@ -102,7 +120,7 @@ const luckText = ({ type, square }) => `Glück gehabt: Chessie hat ${pieceOf(typ
 export function feedbackTexts({ grade, reason, better, gift, why, loss = 0, mate = 0, free = false, fades = false, piece = false, gifted = true, shift = [], luck = null }, secret = false) {
   free = piece || (free && !fades);
   if (grade === 'found') return [!gifted ? texts(why?.slice(0, 1)) || 'Damit bist du klar im Vorteil.' : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht, und du hast ihn ausgenutzt.` : 'Du hast einen Fehler des Gegners ausgenutzt.'];
-  if (grade === 'missed') return [mate ? MISSED_MATE[mate] : !gifted ? (free ? MISSED_PIECE : loss < MUCH ? 'Da war mehr drin.' : 'Hier war viel mehr drin.') : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht.` : 'Der Gegner hat einen Fehler gemacht.', !secret && better && `Besser wäre ${better} gewesen. ${texts(why)}`.trim()].filter(Boolean);
+  if (grade === 'missed') return [mate ? MISSED_MATE[mate] : !gifted ? (free ? MISSED_PIECE : muchMore(loss, why) ? COACH.more : 'Da war mehr drin.') : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht.` : 'Der Gegner hat einen Fehler gemacht.', !secret && better && `Besser wäre ${better} gewesen. ${texts(why)}`.trim()].filter(Boolean);
   if (!['inaccuracy', 'mistake', 'blunder'].includes(grade)) return [];
   if (luck) return [luckText(luck)];
   // ungenau: kein Grund, der nicht trägt, und keine Antwort des Gegners, die nichts erklärt. Kostet der Zug viel, steht wenigstens da, was sich geändert hat

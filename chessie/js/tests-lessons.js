@@ -1,7 +1,7 @@
 // Tests zu lesson-rules.js und jeder einzelnen Aufgabe in lessons.js; läuft in tests-core.js mit
 import { LESSONS } from './lessons.js';
 import { PIECE, germanSan } from './judge.js';
-import { openPosition, withTurn, taskPosition, playOn, solutions, starPath, meets, wrongText, refutation, proofArrows, loose, guards, taskIndexes, isDone } from './lesson-rules.js';
+import { openPosition, withTurn, taskPosition, playOn, solutions, starPath, meets, wrongText, refutation, proofArrows, loose, guards, taskIndexes, isDone, longReplies } from './lesson-rules.js';
 
 const SQUARE = /^[a-h][1-8]$/;
 
@@ -144,4 +144,6 @@ export function lessonTests(check) {
   check('Remis: dreimal dieselbe Stellung', thrice.isThreefoldRepetition(), true);
   const lesson = { steps: [{ kind: 'show' }, { kind: 'move' }, { kind: 'stars' }] };
   check('erledigt erst mit allen Aufgaben', [isDone(lesson, [1]), isDone(lesson, [1, 2])], [false, true]);
+  check('längste Antworten eines Schritts: falsch, Begründung oder Tipp, und das Lob mit der Auflösung', [longReplies({ kind: 'show', text: 'Nur Text.' }), longReplies({ kind: 'move', wrong: { a: 'Kurz.', b: 'Das ist der längste Satz.' }, tip: 'Ein Tipp.', done: 'Gut.' }), longReplies({ kind: 'choice', why: ['', 'Warum nicht.'] }), longReplies({ kind: 'find', ask: [{ say: 'Wo?', why: { e4: 'Fast, aber das Feld daneben.' } }, { say: 'Und wo noch?' }], tip: 'Tipp.', done: 'Ja.' })],
+    [[], [{ ask: '', reply: 'Das ist der längste Satz.' }, { ask: '', reply: 'Sehr gut! Gut.' }], [{ ask: '', reply: 'Warum nicht.' }], [{ ask: 'Wo?', reply: 'Fast, aber das Feld daneben.' }, { ask: 'Und wo noch?', reply: 'Tipp.' }, { ask: '', reply: 'Sehr gut! Ja.' }]]);
 }

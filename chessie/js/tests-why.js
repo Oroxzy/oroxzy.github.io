@@ -14,5 +14,11 @@ export function whyTests(check, voiced) {
   check('Auflösung: Doppelschach', texts('3rkr2/3p1p2/5N2/8/8/8/8/4R1K1 b - - 0 1'), ['Dein Springer auf f6 und dein Turm auf e1 greifen den gegnerischen König gleichzeitig an.', 'Dein Turm auf e1 bewacht e7.', 'Auf d8, f8, d7 und f7 stehen seine eigenen Figuren im Weg.', 'Das hilft immer nur gegen einen der beiden Angreifer, nie gegen zwei auf einmal.', 'Kein Weg führt aus dem Schach. Darum hast du gewonnen!']);
   check('Auflösung: Patt', texts('7k/8/5KQ1/p7/P7/8/8/8 b - - 0 1'), ['Niemand greift den gegnerischen König an, also ist es kein Matt.', 'Deine Dame auf g6 bewacht g8, g7 und h7.', 'Auch der gegnerische Bauer auf a5 kann nicht ziehen.', 'Kein erlaubter Zug, aber auch kein Schach. Darum gewinnt niemand.']);
   check('Auflösung: Felder dazwischen', [between('a8', 'd8'), between('h4', 'e1'), between('b1', 'c3'), between('a1', 'a2')], [['b8', 'c8'], ['g3', 'f2'], [], []]);
+  // vorgeführt steht da, was die Stimme sagt, höchstens mit einem Zusatz nur zum Lesen; die Felder leuchten auf dem Brett
+  const told = (fen, view) => why(fen, view).steps.map((step) => [step.told.startsWith(step.say.join(' ')), step.told.slice(step.say.join(' ').length).trim()]);
+  const PINNED = 'r1bqkb1r/pp1npppp/2pN1n2/8/3P4/8/PPP1QPPP/R1B1KBNR b KQkq - 1 6';
+  check('Auflösung: beim Vorführen die Worte der Stimme, dazu höchstens ein Zusatz', [SCHOLAR, PINNED, '7k/8/5KQ1/p7/P7/8/8/8 b - - 0 1', '6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1'].map((fen) => told(fen)).map((steps) => [steps.every(([same]) => same), steps.map(([, extra]) => extra).filter(Boolean)]),
+    [[true, []], [true, ['Der gegnerische Bauer auf e7 ist gefesselt und darf nicht weg.', 'Ein Springer springt über alles hinweg.']], [true, []], [true, ['Ein Springer springt über alles hinweg.']]]);
+  check('Auflösung: Doppelschach nennt den Wächter beim Feld, sonst wäre unklar, wer „er“ ist', why('3rkr2/3p1p2/5N2/8/8/8/8/4R1K1 b - - 0 1').steps[1].told, 'Schau auf e1. Der Turm dort bewacht die Fluchtfelder.');
   check('Auflösung: jeder Satz hat eine Aufnahme', [SCHOLAR, '7k/8/5KQ1/p7/P7/8/8/8 b - - 0 1', '6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1'].flatMap((fen) => why(fen).steps.flatMap(({ say }) => say)).filter((text) => !voiced.has(text)), []);
 }

@@ -15,6 +15,7 @@ import { endgameTests } from './tests-endgame.js';
 import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
+import { keysTests } from './tests-keys.js';
 import { danceTests } from './tests-dance.js';
 import { notebookTests } from './tests-notebook.js';
 import { joined, levels } from './voice.js';
@@ -114,7 +115,7 @@ export async function runTests() {
   check('g6 verhindert das Matt', stopsMate(nullMoveFen(scholar), 'g7g6', 'h5f7'), true);
   check('Sf6 verhindert es nicht', stopsMate(nullMoveFen(scholar), 'g8f6', 'h5f7'), false);
   check('keine Drohung ohne Unterschied', explainThreat(nullMoveFen(START), { cp: 30 }, { cp: 30, pv: ['e7e5'] }), null);
-  check('Gesprochen folgt auf „eine Figur“: „Niemand deckt sie.“, geschrieben steht der Springer da', (({ text, say }) => [text, say])(explainMistake('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 20', { cp: 300, pv: ['d1d5', 'e8e7'] })), ['Der gegnerische Turm schlägt deinen Springer. Niemand deckt ihn.', ['Das kann dich eine Figur kosten.', 'Niemand deckt sie.']]);
+  check('Fällt ein Springer, nennt ihn auch die Stimme', (({ text, say }) => [text, say])(explainMistake('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 20', { cp: 300, pv: ['d1d5', 'e8e7'] })), ['Der gegnerische Turm schlägt deinen Springer. Niemand deckt ihn.', ['Das kann dich deinen Springer kosten.', 'Niemand deckt ihn.']]);
   check('Fehler erklärt', explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] }).text, 'Der gegnerische Turm schlägt deinen Turm. Niemand deckt ihn.');
 
   check('Fehler erklärt: Angriff auf die Dame', explainMistake('rnbqkbnr/ppp1pppp/8/3p3Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2', { cp: 120, pv: ['g8f6', 'h5e5'] }).text, 'Der gegnerische Springer greift deine Dame auf h5 an.');
@@ -411,6 +412,7 @@ export async function runTests() {
   check('Ruhe: der Turm steht still', [...Array(12).keys()].map((tick) => idleFrame(tick, 0, true, 'r')).join(''), '000000000000');
   lessonTests(check);
   await glowTests(check);
+  keysTests(check);
   danceTests(check);
   notebookTests(check);
   check('Stimme: jede hat eigenen Namen, eigenen Ordner und stellt sich vor', [new Set(VOICES.map((v) => v.id)).size, new Set(VOICES.map((v) => v.folder)).size, VOICES.every((v) => v.hello.includes(v.name) && v.label.includes(v.name) && v.folder.endsWith('/'))], [VOICES.length, VOICES.length, true]);

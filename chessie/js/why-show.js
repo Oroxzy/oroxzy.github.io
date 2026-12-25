@@ -86,11 +86,11 @@ export class Marks {
 
 export class WhyShow extends Marks {
   // strip: leeres Element in .explain-slot; board(): das sichtbare Brett; speak(texte), speaking(): Stimme;
-  // onClose(): Knopf „Schliessen“
+  // onClose(): Knopf „Schliessen“; back(): wohin der Fokus geht, wenn die Tafel unter der Tastatur verschwindet
   // pieceImage(farbe, art): Bild einer Figur; lesson(): öffnet die Lektion über den Wert der Figuren, null: schon gemacht
-  constructor({ strip, board, speak, speaking, voiced = () => true, onClose, pieceImage, lesson = () => null }) {
+  constructor({ strip, board, speak, speaking, voiced = () => true, onClose, pieceImage, lesson = () => null, back = () => {} }) {
     super(board);
-    Object.assign(this, { strip, speak, speaking, voiced, onClose, pieceImage, lesson });
+    Object.assign(this, { strip, speak, speaking, voiced, onClose, pieceImage, lesson, back });
     this.why = null;
     this.run = 0;                                           // jede neue Vorführung macht die vorige ungültig
     strip.innerHTML = '<p class="why-head"></p><p class="why-text" aria-live="polite"><strong></strong> <span></span> <span class="scales"></span> <small></small></p><div class="why-buttons"><button type="button" data-why="say" aria-label="Nochmals hören" title="Nochmals hören"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7h3l4-4v14l-4-4H3z" fill="currentColor"/><path d="M13 7q2 3 0 6M15.5 4.5q4 5.5 0 11" fill="none" stroke="currentColor" stroke-width="2"/></svg></button><button type="button" data-why="-1" aria-label="Schritt zurück" title="Schritt zurück">‹</button><span class="why-count"></span><button type="button" data-why="1" aria-label="Schritt weiter" title="Schritt weiter">›</button><button type="button" data-why="0" aria-label="Schliessen" title="Schliessen"><span class="long">Schliessen</span><span class="short">✕</span></button></div>';
@@ -141,8 +141,8 @@ export class WhyShow extends Marks {
     this.draw(calm() ? Infinity : 0);
     if (!calm()) { await this.perform(step, alive); if (!alive()) return; }
     if (!auto || last || step.wait) return;                 // wait: Hier entscheidet ein Knopf, ob es weitergeht
-    // lang genug zum Lesen, und die Stimme ausreden lassen
-    await sleep(Math.max(700, 1300 + step.text.length * 34 - (performance.now() - since)));
+    // lang genug zum Lesen, die Überschrift auch, und die Stimme ausreden lassen
+    await sleep(Math.max(700, 1300 + (step.title.length + step.text.length) * 34 - (performance.now() - since)));
     while (alive() && this.speaking()) await sleep(80);
     if (alive()) this.play(index + 1, true);
   }
@@ -203,15 +203,23 @@ export class WhyShow extends Marks {
     else this.play(Math.max(0, this.index + by), false);
   }
 
+  // Klick aufs Brett: weiter; am Ende schliessen statt von vorn anfangen
+  tap() { if (this.why && this.index === this.why.steps.length - 1) this.close(); else this.go(1); }
+
   close() { if (this.stop()) this.onClose(); }
+
+  // Leertaste: weiter, am Ende schliessen
+  next() { if (this.index < this.why.steps.length - 1) this.go(1); else this.close(); }
 
   stop() {
     if (!this.why) return false;
+    const held = keyed && this.strip.contains(document.activeElement);
     this.why = null;
     this.run++;
     this.clear();
     this.strip.hidden = true;
     this.layout.classList.remove('is-why');
+    if (held) this.back();
     return true;
   }
 

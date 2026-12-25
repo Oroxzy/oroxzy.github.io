@@ -2,7 +2,7 @@
 // sich den Fortschritt. Das Brett gehört app.js; hier läuft alles über this.board(). Jeder Schritt hat eine eigene
 // Nummer (token): Was zu einem alten Schritt gehört und später fertig wird, verfällt.
 import { LESSONS } from './lessons.js';
-import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, refutation, proofArrows, guards, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces } from './lesson-rules.js';
+import { SAYINGS, openPosition, withTurn, playOn, taskPosition, meets, wrongText, starPath, isTask, isDone, refutation, proofArrows, guards, squareHint, pieceName, pieceSaid, STARS_SHORT, starsPar, namesPieces, longReplies } from './lesson-rules.js';
 import { uciOf, fromUci } from './game.js';
 import { findTypedMove, looksLikeMove, asksPromotion } from './judge.js';
 import { TYPE_HELP, findSaidMove } from './phrases.js';
@@ -138,8 +138,9 @@ export class Learn {
   }
 
   // Verdecken die Knöpfe den Text, oder ist das Brett unten abgeschnitten, beginnt die Seite beim Brett. Immer ganz, nie nur ein
-  // Stück: Sonst stünde das Brett in jedem Schritt woanders. Nur wenn auch das nicht reicht (kleines Handy, sehr grosse Schrift),
-  // rutscht es für den Text oder die Meldung noch höher, höchstens um zwei Fünftel
+  // Stück: Sonst stünde das Brett in jedem Schritt woanders. Wird es erst später in der Lektion eng (tight), steht das Brett schon
+  // vom ersten Schritt an dort, statt bei der ersten langen Antwort zu springen. Nur wenn auch das nicht reicht (kleines Handy,
+  // sehr grosse Schrift), rutscht es für den Text oder die Meldung noch höher, höchstens um zwei Fünftel
   uncover() {
     // beim Öffnen der Seite ist noch nicht alles an seinem Platz (app.js arrange)
     if (document.readyState !== 'complete') { window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => { if (this.active) this.uncover(); })), { once: true }); return; }
@@ -147,9 +148,39 @@ export class Learn {
     const under = () => Math.max(...['lessonText', 'lessonAsk', 'lessonChoices', 'lessonResult'].map((id) => place($(id)).bottom)) + 6 - place($('lessonNext')).top;
     const end = place(document.querySelector('.board-rim') || wrap).bottom;
     // Handy quer: Das Brett klebt 6 Punkte unter dem Rand, weiter hinauf geht es nicht
-    if (top > 4 && (under() > 0 || end + 4 > innerHeight)) window.scrollBy(0, top);
+    if (top > 4 && (under() > 0 || end + 4 > innerHeight || this.tight())) window.scrollBy(0, top);
     const more = Math.min(under(), place(wrap).top - 4 + place(wrap).height * 0.4);
     if (more > 0 && place($('lessonCard')).top >= place(wrap).bottom) window.scrollBy(0, more);
+  }
+
+  // Reichen in dieser Lektion einmal Text und längste Antwort unter die Knöpfe, die am Bildrand kleben (Karte unter dem Brett)?
+  // Gemessen an einer unsichtbaren Kopie der Karte, mit der Kopfzeile im Bild; je Lektion und Fenstergrösse einmal
+  tight() {
+    const body = document.querySelector('.lesson-body'), row = document.querySelector('.lesson-buttons'), key = [this.lesson, innerWidth, innerHeight, body.offsetWidth].join();
+    if (getComputedStyle(row).position !== 'sticky') return false;
+    if (this.fit?.key === key) return this.fit.tight;
+    const place = (element) => element.getBoundingClientRect(), copy = body.cloneNode(true), part = (id) => copy.querySelector(`#${id}`);
+    const put = (id, text) => { part(id).textContent = text || ''; part(id).hidden = !text; };
+    Object.assign(copy.style, { position: 'absolute', visibility: 'hidden', minHeight: '0', width: `${body.offsetWidth}px` });
+    body.after(copy);
+    // so hoch darf der Inhalt sein: von der Karte bis zu „Weiter“, wenn die Knöpfe unten am Bildrand stehen
+    const room = innerHeight - (place(row).bottom - place($('lessonNext')).top) - 6 - (place(body).top + scrollY);
+    part('lessonResult').className = 'lesson-result bad';
+    const tight = this.here.steps.some((step) => {
+      part('lessonKind').hidden = !isTask(step);
+      put('lessonText', step.text);
+      put('lessonNotation', step.notation);
+      part('lessonChoices').hidden = step.kind !== 'choice';
+      part('lessonChoices').replaceChildren(...(step.options || []).map((label) => Object.assign(document.createElement('button'), { textContent: label })));
+      return longReplies(step).some(({ ask, reply }) => {
+        put('lessonAsk', ask);
+        put('lessonResult', reply);
+        return Math.max(...[...copy.children].filter((node) => !node.hidden).map((node) => place(node).bottom)) - place(copy).top > room;
+      });
+    });
+    copy.remove();
+    this.fit = { key, tight };
+    return tight;
   }
 
   next() {

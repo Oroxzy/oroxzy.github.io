@@ -6,9 +6,9 @@ import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove, pieceOf } from './judge.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
 import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, keptGain, unanswered, stopsMate, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
-import { LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
+import { OTHERS, LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
@@ -27,7 +27,8 @@ import { canMate, drawnBy, mateReason, nearDraw, stuck as aimless, times, toward
 import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from './coach.js';
 import { CoachShow } from './coach-show.js';
 import { glow, glowing, onGlow } from './glow.js';
-import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
+import { KEYS, HINTS, keyRow, initKeys, ownsKeys } from './keys.js';
+import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, nudgeResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
 import { Notebook, themeOf, noteMove, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
@@ -114,7 +115,8 @@ const boardOptions = {
   movesFrom: (square) => (learning() ? learn.movesFrom(square) : movesFrom(square)),
   onMove: (from, to) => (learning() ? learn.onMove(from, to) : tryMove(from, to)),
   onSelect: (square) => (learning() ? learn.onSelect(square) : showPieceHelp(square)),
-  onSquare: (square) => (learning() ? learn.onSquare(square) : whyShow.active ? (whyShow.go(1), true) : coachShow.holds && (coachShow.tap(), true)),
+  // das Schlussfenster steht neben dem Brett: Ein Klick aufs Brett ändert nichts, das Fenster meldet sich nur kurz
+  onSquare: (square) => (learning() ? learn.onSquare(square) : !$('noticeResult').hidden ? (nudgeResult($('noticeResult')), true) : whyShow.active ? (whyShow.tap(), true) : coachShow.holds && (coachShow.tap(), true)),
   onMiss: (from, to, dragged) => { if (!learning()) refuse(from, to, dragged); },
   onStuck: (square) => { if (!learning()) stuck(square); },
 };
@@ -127,7 +129,7 @@ const learn = new Learn({ board: () => board, engine, askPromotion, closePromoti
 // Lektion öffnen; mit „Zurück zur Partie“ oder „Spielen“ geht es danach in der Partie weiter
 let fromGame = false;
 const toLesson = (id) => { pressed('lesson'); jot((game) => game.lessons.push(id)); fromGame = true; learn.lesson = LESSONS.findIndex((one) => one.id === id); learn.step = 0; quiet(); state.mode = 'learn'; refresh(); };
-const showing = { pieceImage, lesson: () => (learn.done(LESSONS.findIndex(({ id }) => id === 'werte')) ? null : () => toLesson('werte')), board: () => board, speaking, spoken, voiced: () => isOn() && !$('gameSay').hidden, speak: (texts) => { quiet(); tell(texts, 0.1); } };
+const showing = { back: () => $('typeInput').focus({ preventScroll: true }), pieceImage, lesson: () => (learn.done(LESSONS.findIndex(({ id }) => id === 'werte')) ? null : () => toLesson('werte')), board: () => board, speaking, spoken, voiced: () => isOn() && !$('gameSay').hidden, speak: (texts) => { quiet(); tell(texts, 0.1); } };
 const backToEnd = () => { quiet(); const result = endOf(); if (result) showEnd(result); };
 const whyShow = new WhyShow({ ...showing, strip: $('why'), onClose: backToEnd });
 function showWhy() {
@@ -137,7 +139,7 @@ function showWhy() {
   board.settle();
   board.stopCelebrating();
   prepare(why.steps.flatMap(({ say }) => say));
-  whyShow.start(why, chess.turn());
+  whyShow.start({ ...why, steps: why.steps.map((step) => ({ ...step, text: step.told })) }, chess.turn());
   showBoard();
   showCoach($('why'));
 }
@@ -255,6 +257,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // zurücknehmen oder neue Partie, beginnt refresh() von vorn, und niemand braucht es mehr)
 // again: zurück aus der Lektion, die Erklärung ist schon gehört
 let tried = null;             // { index, uci }: der Zug, den man eben nochmals besser machen wollte
+let lastTold = null;          // { fen, steps }: die letzte Erklärung zu einem eigenen Zug
 function explainLast(current, again = false) {
   const index = state.cursor - 1;
   thinking = false;
@@ -272,7 +275,9 @@ function explainLast(current, again = false) {
       // dazu der Knopf zur Lektion, solange sie nicht gelöst ist. Zurück aus der Lektion steht dieselbe Tafel wieder da
       const same = sameThreat(state.grades, index) || (tried?.index === index && tried.uci === state.moves[index]), slip = book.game(state.game)?.slips.findLast(({ ply }) => ply === index);
       const known = Boolean(slip) && (again ? Boolean(slip.short) : !same && wellKnown(book.game(state.game), slip.theme)), short = known && (['missed', 'free'].includes(slip.theme) ? 'chance' : 'reply'), lesson = short ? LESSONS.findIndex(({ id }) => id === THEMES[slip.theme].lesson) : -1;
-      const steps = coachSteps({ ...momentOf(index), again: same, short }, variety);
+      // dort auch mit denselben Worten wie vorher
+      const steps = again && lastTold?.fen === fens[index + 1] ? lastTold.steps : coachSteps({ ...momentOf(index), again: same, short }, variety);
+      lastTold = { fen: fens[index + 1], steps };
       prepare(steps.flatMap(({ say }) => say));
       if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot(({ slips }) => Object.assign(slips.findLast(({ ply }) => ply === index) || {}, { halt: 1, ...(short && { short: 1 }) })); }
       const toIt = lesson >= 0 && !learn.done(lesson) ? [{ label: `Lektion „${LESSONS[lesson].title}“`, run: () => toLesson(LESSONS[lesson].id) }] : [];
@@ -294,7 +299,7 @@ function tryAgain(index) {
   retry = index;
   tried = { index, uci: state.moves[index] };
   variety.begin();
-  const step = { title: 'Versuch es nochmals', text: letters() ? `Findest du etwas Besseres als ${sans[index]}?` : 'Findest du einen besseren Zug?', say: [variety.pick(RETRY)] };
+  const words = variety.pick(RETRY), [title, text] = words.split('. '), step = { title, text: letters() ? `Findest du etwas Besseres als ${sans[index]}?` : text, say: [words] };
   drawStatus();
   const stay = stayButton(index), show = { label: 'Besseren Zug zeigen', run: () => showBetter(index) };
   const hint = () => {
@@ -302,7 +307,8 @@ function tryAgain(index) {
     propose(state.grades[index].betterUci);
     sound('tip');
     variety.begin();
-    coachShow.begin([{ ...step, text: `Schau auf ${pieceOf(type, 'dein', true)} auf ${from}.`, say: [lookAt(from), ...variety.vary([tipPhrase(type)])] }], { head: () => headOf(index), trying: true, keep: true, hint: from, actions: [show, stay] });
+    const say = [lookAt(from), ...variety.vary([tipPhrase(type)])];
+    coachShow.begin([{ ...step, text: say.join(' '), say }], { head: () => headOf(index), trying: true, keep: true, hint: from, actions: [show, stay] });
     drawArrows();
   };
   coachShow.begin([step], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: 'Hinweis', run: hint }, show, stay] });
@@ -425,6 +431,58 @@ function restore() {
 
 const snapshot = () => ({ mode: state.mode, startFen: state.startFen, moves: [...state.moves], cursor: state.cursor, grades: { ...state.grades }, rival: [...state.rival], mating: state.mating, game: state.game });
 
+// ---------- Tasten (keys.js) ----------
+const buttonsIn = (selector) => [...document.querySelectorAll(selector)].filter((button) => button.getClientRects().length);
+const pressKey = (button) => { if (!button) return false; if (!button.disabled) button.click(); return true; };
+// Knöpfe der Kopfzeile stehen in schmalen Fenstern im Menü und wirken auch dann; in einer Lektion gibt es manche nicht
+const pressAnywhere = (id) => !(learning() && $(id).closest('.only-game')) && !$(id).closest('[hidden]') && pressKey($(id));
+// der goldene Knopf, den die Leertaste drückt
+const mainButton = () => buttonsIn(!$('noticeResult').hidden ? '#noticeResult .notice-buttons .primary' : coachShow.active ? '#coach .coach-actions .primary' : 'button.primary')[0];
+// die Knöpfe für 1, 2, 3. Im Schlussfenster zuerst die Knöpfe unten, damit die 1 immer der goldene ist, danach der im Feld aus dem Heft
+const pickButtons = () => (!$('promotion').hidden ? buttonsIn('#promotion .choice button')
+  : !$('noticeResult').hidden ? [...buttonsIn('#noticeResult .notice-buttons button'), ...buttonsIn('#noticeResult .notice-note button')]
+  : coachShow.active ? buttonsIn('#coach .coach-actions button')
+  : learning() ? (buttonsIn('#lessonChoices button').length ? buttonsIn('#lessonChoices button') : buttonsIn('#lessonTip, #lessonAgain')) : []);
+// Welche Taste drückt diesen Knopf gerade? Steht klein am Knopf, solange die Maus darauf zeigt (chessie.css [data-key]); '' = keine
+function keyHint(button) {
+  if (button.id === 'newButton' && friend()) return '';
+  const fixed = HINTS[button.id] || { '-1': '←', 1: '→', 0: 'Esc' }[button.dataset.why] || (button.id === 'lessonBack' && '←') || (button.matches('.notice-close, .keys-close') && 'Esc');
+  if (fixed) return fixed;
+  if (whyShow.active && !coachShow.active && $('noticeResult').hidden) return '';
+  if (button === mainButton()) return 'Leertaste';
+  const index = pickButtons().indexOf(button);
+  return index >= 0 && index < 9 ? String(index + 1) : '';
+}
+const NEW_AGAIN = 4000;         // ms: so lange gilt das zweite N
+let newAsked = -NEW_AGAIN;
+const keyDeeds = {
+  main() {
+    if (whyShow.active && !coachShow.active && $('noticeResult').hidden) { whyShow.next(); return true; }
+    return pressKey(mainButton());
+  },
+  pick: (index) => pressKey(pickButtons()[index]),
+  // ein Zug beginnt: ins Eingabefeld, das Zeichen kommt von selbst hinterher
+  type() {
+    if (!$('noticeResult').hidden) { nudgeResult($('noticeResult')); return true; }
+    if (waiting && coachShow.active) { coachShow.nudge(); return true; }
+    const input = $('typeInput');
+    if (document.activeElement !== input && input.getClientRects().length) { input.select(); input.focus({ preventScroll: true }); }
+    return false;
+  },
+  say: () => pressAnywhere(learning() ? 'lessonSay' : 'gameSay'),
+  sound: () => pressAnywhere('soundButton'),
+  flip: () => pressAnywhere('flipButton'),
+  // gegen ein Gegenüber wäre die Partie weg: dort nur mit dem Knopf. Mitten in der Partie zweimal N: Wer „Nf3“ tippt, meint den Springer
+  new() {
+    if (friend()) { toast('Gegen ein Gegenüber geht das nur mit dem Knopf „Neu“.'); return; }
+    if (!learning() && state.moves.length && !endOf() && performance.now() - newAsked > NEW_AGAIN) { newAsked = performance.now(); toast('Neue Partie? Dann drück nochmals N.', { duration: NEW_AGAIN }); return; }
+    newAsked = -NEW_AGAIN;
+    pressAnywhere('newButton');
+  },
+  dance: () => pressAnywhere('danceButton'),
+  help: () => $('keys').showModal(),
+};
+
 // ab der gezeigten Stellung geht die Partie anders weiter: Was danach kam, fällt weg
 function cutHere() {
   state.moves.length = state.cursor;
@@ -499,11 +557,12 @@ function tellBest(pause) {
   bestIsTold();
 }
 
+// abwechselnd zwei Fassungen, aber je Stellung immer dieselbe: So steht da, was die Stimme sagt
 function tipPhrases() {
   const from = linesNow()[0]?.pv[0].slice(0, 2);
   if (!from) return [];
-  const type = chess.get(from).type;
-  return [lookAt(from), ...variety.vary([tipPhrase(type)])];
+  const words = tipPhrase(chess.get(from).type), all = [words, ...(OTHERS[words] || [])];
+  return [lookAt(from), all[(state.cursor >> 1) % all.length]];
 }
 
 let opened = null;            // { round, text }: Name einer neuen Eröffnung, der noch auf die Warnung wartet
@@ -805,6 +864,7 @@ function showEnd(result) {
     weepers: result.kind === 'lose' ? { sheet: pixelSheet, color: result.king, types: danceRow('k') } : null,
     count: ownCounts(),
     note: endNote(),
+    beside: document.querySelector('.explain-slot'),
     actions: [
       // der zweite Versuch aus dem Rückblick hat die Partie gleich beendet
       ...(previous ? [{ label: 'Zurück zur alten Partie', run: () => bringBack(previous) }] : []),
@@ -814,6 +874,7 @@ function showEnd(result) {
       ...(previous ? [] : [{ label: 'Partie ansehen', run: () => { state.mode = 'analyse'; goTo(0); toast('Mit ↷ gehst du Zug für Zug durch die Partie.'); } }]),
     ],
   });
+  showCoach($('noticeResult'));
 }
 
 // Ein Gedanke aus Chessies Heft im Schlussfenster, nur gegen Chessie: was öfter geschah, mit dem Knopf zur Lektion, oder ein Lob
@@ -830,6 +891,7 @@ function completeEnd() {
   setCounts($('noticeResult'), ownCounts());
   setNote($('noticeResult'), endNote(), true);
   if (moments().length) addAction($('noticeResult'), momentsAction(), 'Partie ansehen');
+  if (!$('noticeResult').hidden) showCoach($('noticeResult'));
 }
 
 function goTo(cursor) {
@@ -1195,7 +1257,7 @@ function drawBoard(last, kings, mate) {
   if (board.shownFen !== chess.fen()) {
     // steht noch nicht die Stellung vor dem Zug da (Sprung in der Zugliste), kommt sie zuerst still aufs Brett
     if (moving && board.shownFen && board.shownFen !== moving.prev) board.setPosition(new Chess(moving.prev).board());
-    board.setPosition(chess.board(), { last: last ? [last.from, last.to] : [], check: kings, mate, motion: board.shownFen ? moving?.kind : null, onLand: moving?.land, onCue: moving?.cue });
+    board.setPosition(chess.board(), { last: last ? [last.from, last.to] : [], check: kings, mate, attack: mate ? chess.attackers(mate, chess.turn() === 'w' ? 'b' : 'w') : [], motion: board.shownFen ? moving?.kind : null, onLand: moving?.land, onCue: moving?.cue });
     board.shownFen = chess.fen();
     showPieceHelp(null);
   } else if (!dragging) { board.selected = keep; board.drawMarks(); }
@@ -1312,10 +1374,7 @@ function drawMoves() {
   button.textContent = computerTurn() ? 'Chessie ist am Zug' : thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
-  if (!tip.hidden && lines.length) {
-    const from = lines[0].pv[0].slice(0, 2);
-    tip.textContent = `Schau auf ${pieceOf(chess.get(from).type, 'dein', true)} auf ${from}.`;
-  }
+  if (!tip.hidden && lines.length) tip.textContent = tipPhrases().join(' ');
   $('countLabel').hidden = !show && !waiting;
   $('countSelect').value = String(state.count);
 
@@ -1472,7 +1531,11 @@ function drawHistory() {
   const opening = openingOf(fens, state.cursor), shown = $('opening');
   shown.hidden = !opening;
   if (opening) { shown.replaceChildren(Object.assign(document.createElement('strong'), { textContent: opening.name }), opening.idea); }
-  const now = list.querySelector('.current');
+  toCurrentMove();
+}
+// der gezeigte Zug bleibt im Bild, auch wenn die Liste niedriger wird, weil darüber mehr Text steht (Schluss der Partie)
+function toCurrentMove() {
+  const list = $('moveList'), now = list.querySelector('.current');
   if (now) list.scrollTop = now.offsetTop - list.offsetTop - list.clientHeight / 2;
 }
 
@@ -1629,7 +1692,7 @@ let dancing = null;           // lädt oder läuft gerade: { tune }
 const danceBusy = () => (!board.pieces.size ? 'Hier steht noch keine Figur, die tanzen könnte.'
   : board.party?.onFree ? 'Die Figuren feiern gerade schon.'                 // gleich kommt das Fenster mit dem Ergebnis
   : coachShow.active || whyShow.active || waiting ? 'Zuerst geht es bei der Erklärung weiter.'
-  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open ? 'Schliess zuerst das Fenster auf dem Brett.'
+  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open ? 'Schliess zuerst das Fenster.'
   : !learning() && !friend() && (computerTurn() || (state.mode === 'play' && board.running)) ? 'Chessie ist am Zug. Danach wird getanzt.' : '');
 function endDance(run) {
   if (dancing !== run) return;
@@ -1693,7 +1756,8 @@ function setUp() {
     else tellBest(0.35);
   };
   document.querySelectorAll('button[data-mode]').forEach((b) => { b.onclick = () => { if (state.mode !== b.dataset.mode) { state.mode = b.dataset.mode; board.stopCelebrating(); quiet(); hideEvent($('noticeEvent')); if (friend() && online.last && adoptRoom(online.last)) return; refresh(); } }; });
-  $('lessonReturn').onclick = () => { state.mode = 'play'; quiet(); refresh(); };
+  // war die Partie zu Ende, steht danach wieder das Schlussfenster da
+  $('lessonReturn').onclick = () => { state.mode = 'play'; quiet(); refresh(); backToEnd(); };
   new MutationObserver(shine).observe($('noticeResult'), { attributes: true, attributeFilter: ['hidden'] });
   $('newButton').onclick = () => {
     sound('newgame');
@@ -1769,7 +1833,10 @@ function setUp() {
   $('bestMoves').onclick = (e) => { const rank = rankOf(e); if (rank === null || !linesNow()[rank]) return; if (e.detail > 1 && !computerTurn() && !waitingOnline()) { soundAt = performance.now(); choose(linesNow()[rank].pv[0]); } else { focusRank = rank; board.selected = null; draw(); quiet(); if (rank) { variety.begin(); tell(movePhrases(rank)); } else tellBest(); } };
   $('bestMoves').onmouseover = (e) => { hoverRank = rankOf(e); drawArrows(); };
   $('bestMoves').onmouseleave = () => { hoverRank = null; drawArrows(); };
+  new ResizeObserver(toCurrentMove).observe($('moveList'));
   $('typeInput').oninput = () => { $('typeError').textContent = ''; };
+  // ein Klick anderswohin: Die Meldung hat sich erledigt
+  document.addEventListener('click', ({ target }) => { if (!target.closest('#typeForm')) $('typeError').textContent = ''; });
   $('typeForm').onsubmit = (e) => {
     e.preventDefault();
     soundAt = performance.now();
@@ -1786,8 +1853,10 @@ function setUp() {
   // ein Link in den offenen Tab eingefügt: neu laden, restore() liest ihn
   window.addEventListener('hashchange', () => { if (/^#(z=|fen=|lernen|partie-)/.test(location.hash)) location.reload(); });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest?.('input, textarea, select') && !(e.key === 'Escape' && e.target.id === 'typeInput'))) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || (ownsKeys(e.target) && !(e.key === 'Escape' && e.target.id === 'typeInput'))) return;
     if (e.key === 'Escape' && !$('promotion').hidden) { closePromotion(); if (typedPromotion) $('typeInput').focus(); e.preventDefault(); return; }
+    // vertippt: Esc leert das Eingabefeld, dann wirken dort auch die Tasten wieder
+    if (e.key === 'Escape' && e.target.id === 'typeInput' && e.target.value) { e.target.value = ''; $('typeError').textContent = ''; e.preventDefault(); return; }
     // eine Erklärung läuft: Pfeiltasten blättern ihre Schritte, Esc beendet sie
     if (e.key === 'Escape' && !$('noticeResult').hidden) { hideResult($('noticeResult')); e.preventDefault(); return; }
     const show = coachShow.active ? coachShow : whyShow.active ? whyShow : null;
@@ -1811,6 +1880,27 @@ function setUp() {
     sound('undo');
     e.preventDefault();
   });
+  $('keysTop').innerHTML = KEYS.filter(({ top }) => top).map(keyRow).join('');
+  $('keysList').innerHTML = KEYS.filter(({ top }) => !top).map(keyRow).join('');
+  $('keysButton').onclick = () => $('keys').showModal();
+  $('keysClose').onclick = () => $('keys').close();
+  // ein Klick daneben schliesst: Der dunkle Grund gehört zum Fenster, liegt aber ausserhalb seines Rahmens
+  $('keys').onclick = ({ target, clientX: x, clientY: y }) => { const box = $('keys').getBoundingClientRect(); if (target === $('keys') && (x < box.left || x > box.right || y < box.top || y > box.bottom)) $('keys').close(); };
+  // die Taste am Knopf: erst nachsehen, wenn die Maus darauf zeigt oder man mit Tab darauf kommt, denn 1, 2, 3 wechseln mit der Tafel.
+  // Setzt die App den Fokus selbst (goldener Knopf im Schlussfenster), bleibt sie weg: Sie läge sonst dauernd über dem Text
+  let tabAt = -1000;
+  const hint = ({ type, target }) => {
+    const button = target.closest?.('button'), key = button && keyHint(button), tab = type === 'focusin' && performance.now() - tabAt < 400;
+    if (!button || (type === 'focusin' && !tab)) return;
+    if (key) button.dataset.key = key; else delete button.dataset.key;
+    if (tab) button.dataset.keyTab = '';
+  };
+  document.addEventListener('keydown', ({ key }) => { if (key === 'Tab') tabAt = performance.now(); }, true);
+  document.addEventListener('pointerover', hint);
+  document.addEventListener('focusin', hint);
+  document.addEventListener('focusout', ({ target }) => { if (target.dataset) delete target.dataset.keyTab; });
+  $('keys').onkeydown = (e) => { if (e.key === '?') { $('keys').close(); e.stopPropagation(); e.preventDefault(); } };   // sonst stünde das „?“ danach im Eingabefeld
+  initKeys(keyDeeds, () => ($('welcome').open || $('keys').open ? '' : $('promotion').hidden ? undefined : 'pick'));
   initHeader();
   floatMenu();
   initZoom($('zoomControl'));

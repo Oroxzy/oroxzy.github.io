@@ -235,8 +235,8 @@ export function tellable(grade, { why = [], reason = null, mate = 0, loss = 0, l
 }
 
 // Eine Figur hätte man umsonst haben können (free, offered): Bei Fehlern und Patzern sagt Chessie das nur, wenn die Antwort des Gegners
-// das Wichtigste verschweigt, weil sie bloss einen Bauern kostet, etwas angreift oder nichts Greifbares droht
-export const overlooked = (grade, { free, offered, reason, main }) => Boolean((free || main?.kind === 'wins') && (grade === 'missed' ? free || offered : ['mistake', 'blunder'].includes(grade) && offered && !reason?.note && (!reason?.text || reason.pawn || reason.bare)));
+// das Wichtigste verschweigt, weil sie bloss einen Bauern kostet (auch erst ein paar Züge später), etwas angreift oder nichts Greifbares droht
+export const overlooked = (grade, { free, offered, reason, main }) => Boolean((free || main?.kind === 'wins') && (grade === 'missed' ? free || offered : ['mistake', 'blunder'].includes(grade) && offered && !reason?.note && (!reason?.text || reason.pawn || reason.falls === 'p' || reason.bare)));
 
 // Bleibt für beide Schritte nur „Danach stehst du schlechter als vorher“ und „Danach stehst du besser“, sagt Chessie lieber nichts.
 // main: Hauptgrund für den besseren Zug (mainReason), reason: Antwort des Gegners, mit note, wenn sich ein Endspiel gedreht hat

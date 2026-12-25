@@ -2,7 +2,7 @@
 // und in Sätze gefasst. Reine Funktionen ohne Browser.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, SIDE, germanSan, winChance, pieceOf } from './judge.js';
-import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, inTheEnd, MORE, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase, keepPhrase, giftPhrase, trapPhrase, TURN, unansweredPhrase, UNGUARDED } from './phrases.js';
+import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, inTheEnd, MORE, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase, keepPhrase, giftPhrase, trapPhrase, TURN, unansweredPhrase, UNGUARDED, CHEAPER, takePhrase } from './phrases.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -205,7 +205,7 @@ function gainWords(gain, won) {
 
 // so heisst der Verlust, wenn die Figur gleich mit dem ersten Zug fällt
 const KEPT = { q: 5, r: 3, b: 2, n: 2, p: 1 };
-const FALLS = { q: 'eine Dame', r: 'einen Turm', b: 'eine Figur', n: 'eine Figur', p: 'einen Bauern' };
+const FALLS = { q: 'eine Dame', r: 'einen Turm', b: 'einen Läufer', n: 'einen Springer', p: 'einen Bauern' };
 
 // Zugfolge, bis der Gewinn auf dem Brett steht (drei oder fünf Halbzüge), zum Vorspielen: { moves, sans (deutsch), cross: Feld, auf dem
 // zuletzt etwas fällt, type: was dort fällt }, sonst null
@@ -235,14 +235,14 @@ function matingLine(fen, pv) {
 // sagt Chessie das dazu: Sonst klingt es, als wäre noch Zeit
 function fallsSoon(fen, line, gain, sure = false) {
   // (endet die Zugfolge mit einer Umwandlung, fällt nichts: ohne line.type)
-  if (line?.moves.length !== 3 || !line.type || line.moves[0].slice(2, 4) === line.cross || VALUE[line.type] < 3 || !(sure || Math.abs(VALUE[line.type] - gain) <= 1)) return '';
-  const chess = new Chess(fen), name = pieceOf(line.type, 'dein'), there = chess.get(line.cross);
+  if (line?.moves.length !== 3 || !line.type || line.moves[0].slice(2, 4) === line.cross || VALUE[line.type] < 3 || !(sure || Math.abs(VALUE[line.type] - gain) <= 1)) return null;
+  const chess = new Chess(fen), there = chess.get(line.cross);
   // schlägt die Figur dort erst selbst zu und wird zurückgeschlagen, ist das ein Tausch: Am Ende fehlt eine andere
   const swap = [0, 1].map((i) => chess.move(toMove(line.moves[i])))[1];
-  if (swap.to === line.cross && swap.captured && VALUE[swap.captured] >= VALUE[line.type] - 1) return '';
+  if (swap.to === line.cross && swap.captured && VALUE[swap.captured] >= VALUE[line.type] - 1) return null;
   chess.undo(); chess.undo();
   const now = there?.type === line.type && there.color !== chess.turn() && isHanging(chess, line.cross) && chess.moves({ verbose: true }).some(({ to }) => to === line.cross);
-  return now ? `${upper(name)} auf ${line.cross} ist schon angegriffen. In zwei Zügen kann ${line.type === 'q' ? 'sie' : 'er'} fallen.` : `In zwei Zügen kann ${name} auf ${line.cross} fallen.`;
+  return { tell: [`Am Ende kostet dich das ${pieceOf(line.type, 'dein', true)} auf ${line.cross}.`], ...(now && { extra: `${line.type === 'q' ? 'Sie' : 'Er'} ist schon jetzt angegriffen.` }) };
 }
 
 const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} und ${items[items.length - 1]}`);
@@ -251,6 +251,8 @@ const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -
 const MANY = { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer' };
 const grouped = (types, mine) => [...new Set(types)].map((type) => { const n = types.filter((t) => t === type).length; return n > 1 ? `${mine ? `deine ${n > 2 ? 'drei' : 'beiden'}` : n > 2 ? 'drei' : 'zwei'} ${MANY[type]}` : mine ? pieceOf(type, 'dein', true) : PIECE[type].den; });
 const upper = (text) => text[0].toUpperCase() + text.slice(1);
+// die zwei wertvollsten deiner Figuren: „deinen König und einen deiner Läufer“, denn die Stimme sagt „zwei deiner Figuren“
+const pair = (types) => { const [a, b] = types; return a === b ? grouped([a, b], true)[0] : list([a, b].map((type) => (types.filter((one) => one === type).length > 1 ? `${type === 'q' ? 'eine' : 'einen'} deiner ${MANY[type]}` : pieceOf(type, 'dein', true)))); };
 
 // Fesselung und Spiess mit Namen (Bildschirm); mine: Es trifft deine Figuren
 export const pinText = (front, back, mine = false) => `Fesselung! ${upper(pieceOf(front, mine ? 'dein' : 'gegner'))} kann ${mine ? 'dann ' : ''}kaum weg, weil dahinter ${mine ? pieceOf(back, 'dein') : `${back === 'q' ? 'die' : 'der'} ${PIECE[back].name}`} steht.`;
@@ -284,7 +286,8 @@ function findReasons(fen, uci, { pv, score, last, who }) {
   const after = new Chess(fen);
   const move = after.move(toMove(uci));
   const out = [];
-  const add = (kind, text, say = [text]) => out.push({ kind, text, say: [say].flat() });
+  // tell: dieselben Sätze wie say, zum Mitlesen in der Fehler-Erklärung (coach.js), aber genauer, wo die Aufnahme allgemein bleibt
+  const add = (kind, text, say = [text], tell = null) => out.push({ kind, text, say: [say].flat(), ...(tell && { tell: [tell].flat() }) });
   const his = who === 'er';
   const actor = (type) => upper(pieceOf(type, his ? 'gegner' : 'dein'));            // die ziehende Figur
   const target = (type) => pieceOf(type, his ? 'dein' : 'gegner', true);            // die getroffene, im Akkusativ
@@ -308,7 +311,7 @@ function findReasons(fen, uci, { pv, score, last, who }) {
   const fork = strong.length >= 2 && safe;
   if (fork) {
     strong.sort((a, b) => VALUE[b.type] - VALUE[a.type]);
-    add('fork', `Gabel! ${now} greift ${list(grouped(strong.slice(0, 3).map((p) => p.type), his))} gleichzeitig an.`, forkPhrase(strong.slice(0, 2).map((p) => p.type), who));
+    add('fork', `Gabel! ${now} greift ${list(grouped(strong.slice(0, 3).map((p) => p.type), his))} gleichzeitig an.`, forkPhrase(strong.slice(0, 2).map((p) => p.type), who), his && `Gabel! Damit kann er ${pair(strong.map((p) => p.type))} gleichzeitig angreifen.`);
   }
   if (move.promotion) add('promotion', `${me} erreicht die letzte Reihe und wird ${move.promotion === 'q' ? 'zur Dame' : move.promotion === 'r' ? 'zum Turm' : move.promotion === 'b' ? 'zum Läufer' : 'zum Springer'}.`, []);
   if (gain >= 1) {
@@ -325,27 +328,29 @@ function findReasons(fen, uci, { pv, score, last, who }) {
     // Die Figur ist schon genannt: „Das kann dich deine Dame kosten“ sagt nur die Stimme, denn sie nennt vorher bloss den Zug
     // steht niemand bereit zurückzuschlagen, sagt Chessie das dazu: Darauf kann man vor jedem Zug selbst achten
     const alone = named && !paid && !back && !lost && VALUE[move.captured] >= 3 && !after.attackers(landed, enemy).length ? UNGUARDED[move.captured === 'q' ? 'q' : 'r'] : '';
-    // gesprochen heisst es „Das kann dich eine Figur kosten. Niemand deckt sie.“, denn der Springer ist dort nicht genannt
-    if (named) add('wins', `${me} schlägt ${target(move.captured)}.${paid || (alone ? ` ${alone}` : his || !words ? '' : ` ${gainPhrase(words, who)}`)}`, [...(words ? [gainPhrase(words, who)] : []), ...(alone ? [words === FALLS.n ? UNGUARDED.q : alone] : [])]);
+    if (named) add('wins', `${me} schlägt ${target(move.captured)}.${paid || (alone ? ` ${alone}` : his || !words ? '' : ` ${gainPhrase(words, who)}`)}`, [...(words ? [gainPhrase(words, who)] : alone ? [takePhrase(move.captured)] : []), ...(alone ? [alone] : [])]);
     else if (move.captured && prize >= 1 && words === FALLS[move.captured]) add('wins', `${me} schlägt ${target(move.captured)}.${his || !sure ? '' : ` ${gainPhrase(words, who)}`}`, his || sure ? gainPhrase(words, who) : []);
     else if (his) {
       // Der Verlust kommt erst ein paar Züge später: Dann passt „Bauer schlägt Bauer, das kostet dich eine Figur“ nicht
       const line = sequel(fen, pv, gain), soon = fallsSoon(fen, line, gain), end = inTheEnd(soon ? FALLS[line.type] : words);
       if (line || !move.promotion) add('wins', `${line ? `Dann folgt zum Beispiel ${line.sans.slice(1).join(', ')}. ` : move.captured ? `${me} schlägt ${target(move.captured)}. ` : ''}${end}`, end);
-      if (line) Object.assign(out.at(-1), { line, brief: soon || end });
+      if (line) Object.assign(out.at(-1), { line, ...soon });
     } else if (!move.promotion) {
       // die Dame für Läufer und Bauer: Das ist mehr als „mehr, als du hergibst“
       const prey = words !== MORE ? words : gain >= KEPT.q && winnings(fen, pv, true).has('q') && ![...fallen(fen, pv).values()].some(({ type }) => type === 'q') ? FALLS.q : '';
       if (prey) { add('wins', `Mit dieser Zugfolge gewinnst du ${prey}.`, gainPhrase(prey)); out.at(-1).line = sequel(fen, pv, gain); }
     }
     if (out.at(-1)?.kind === 'wins') {
+      if (!out.at(-1).say.length) out.at(-1).takes = move.captured;
       const told = out.at(-1), scales = !his ? exchange(fen, pv) : last?.before ? exchange(last.before, [last.from + last.to + (last.promotion || ''), ...pv]) : null;
+      // schlägt der Gegner danach anderswo, zeigt es kein Pfeil: Dann steht die Waage nicht neben „Niemand deckt ihn“
+      if (scales && !his && !back) scales.long = true;
       told.gain = gain;
       if (alone && !his) told.aim = landed;
       if (named && scales) {
-        // Was man bekommt, steht schon in der Waage. War die Figur gedeckt, zeigt eine Linie, von wem
+        // Was man bekommt, steht schon in der Waage. War die Figur gedeckt, zeigt eine Linie, von wem, und die Waage zählt nur diese zwei
         const guarded = his && back && back !== 'k' && pv[1].slice(2, 4) === landed && !last.captured && VALUE[back] < VALUE[move.captured];
-        Object.assign(told, { scales, brief: guarded ? `${upper(pieceOf(move.captured, 'dein'))} ist gedeckt, aber d${PIECE[back].der.slice(1)} ist weniger wert.` : `${me} schlägt ${target(move.captured)}.${alone ? ` ${alone}` : ''}` }, guarded && { guard: pv[1].slice(0, 2) });
+        Object.assign(told, { scales }, guarded && { scales: { gives: [move.captured], gets: [back], color: enemy }, guard: pv[1].slice(0, 2), cheaper: CHEAPER[move.captured === 'q' ? 'q' : 'r'] });
       }
       // Schlägt der Zug schon so viel, wie die Gabel danach bringt, zählt das zuerst: Wer seine Dame verliert, dem hilft „Gabel!“ nicht
       if (fork && named && prize >= VALUE[strong[1].type]) out.splice(out.findIndex(({ kind }) => kind === 'fork'), 0, out.pop());
@@ -354,8 +359,8 @@ function findReasons(fen, uci, { pv, score, last, who }) {
   if (inCheck && !(score && score.mate > 0)) add('evade', move.piece === 'k' ? WHY.kingOut : move.captured ? `${me} schlägt die Figur, die dir Schach gibt.` : `${me} stellt sich schützend vor deinen König.`, move.piece === 'k' ? WHY.kingOut : move.captured ? WHY.takeAttacker : WHY.block);
   const line = lineMotif(after, landed);
   if (line && safe) {
-    if (line.kind === 'pin') add('pin', pinText(line.front, line.back, his), his ? THEIRS.pin : WHY.pin);
-    else add('skewer', skewerText(line.front, line.back, his), his ? THEIRS.skewer : WHY.skewer);
+    const words = (line.kind === 'pin' ? pinText : skewerText)(line.front, line.back, his);
+    add(line.kind, words, (his ? THEIRS : WHY)[line.kind], words);
     // der Spiess sagt, wie es zum Gewinn kommt
     const won = out.findIndex(({ kind }) => kind === 'wins');
     if (line.kind === 'skewer' && !move.captured && won >= 0) out.splice(won, 0, out.pop());
@@ -373,10 +378,10 @@ function findReasons(fen, uci, { pv, score, last, who }) {
   else if (move.captured && gain < 1) add('takes', `${me} schlägt ${target(move.captured)}.`, []);
   if (wasHanging && safe && !inCheck && !move.captured) add('rescue', rescuePhrase(move.piece));
   const saved = hangingBefore.filter((s) => after.get(s) && after.get(s).color === color && !isHanging(after, s));
-  if (saved.length && !inCheck) add('defend', `Damit schützt du ${pieceOf(after.get(saved[0]).type, 'dein', true)} auf ${saved[0]}.`, protectPhrase(after.get(saved[0]).type));
+  if (saved.length && !inCheck) add('defend', `Damit schützt du ${pieceOf(after.get(saved[0]).type, 'dein', true)} auf ${saved[0]}.`, protectPhrase(after.get(saved[0]).type), protectPhrase(after.get(saved[0]).type).replace(/\.$/, ` auf ${saved[0]}.`));
   if (out.at(-1)?.kind === 'defend') out.at(-1).square = saved[0];
   const threat = strong.length === 1 && strong[0].type !== 'k' ? strong[0] : null;
-  if (threat && safe) add('attack', `${now} greift ${target(threat.type)} auf ${threat.square} an.`, attackPhrase(threat.type, who));
+  if (threat && safe) add('attack', `${now} greift ${target(threat.type)} auf ${threat.square} an.`, attackPhrase(threat.type, who), attackPhrase(threat.type, who).replace(/( an| angreifen)\.$/, ` auf ${threat.square}$1.`));
 
   const moveNumber = Number(fen.split(' ')[5]);
   if (moveNumber <= 12 && !inCheck) {
@@ -393,6 +398,7 @@ function findReasons(fen, uci, { pv, score, last, who }) {
   if (!out.length && move.captured) { if (lost) strikesBack(); else add('takes', `${me} schlägt ${target(move.captured)}.`, []); }
   if (!out.length && move.piece === 'k' && !move.captured && squaresOf(after, color).length + squaresOf(after, enemy).length <= 12) add('king', WHY.king);
   if (score && score.mate > 5) add('forced-mate', `${his ? THEIRS.sure : WHY.sure} Chessie sieht ein Matt in ${score.mate} Zügen.`, his ? THEIRS.sure : WHY.sure);
+  if (out.at(-1)?.kind === 'forced-mate' && score.mate > 5) out.at(-1).extra = `Chessie sieht ein Matt in ${score.mate} Zügen.`;
   return out;
 }
 
@@ -454,7 +460,7 @@ export function traps(fen, pv, into = null) {
   }
   return null;
 }
-const trapReason = (trap, mine) => ({ kind: 'trap', text: `${trapPhrase(trap.type, mine).replace(' hat ', ` auf ${trap.square} hat `)}`, say: [trapPhrase(trap.type, mine)], trap });
+const trapReason = (trap, mine) => { const text = trapPhrase(trap.type, mine).replace(' hat ', ` auf ${trap.square} hat `); return { kind: 'trap', text, say: [trapPhrase(trap.type, mine)], tell: [text], trap }; };
 
 // Zieht der Gegner in der Variante einen Bauern auf die letzte Reihe?
 function theyQueen(fen, pv) {
@@ -687,16 +693,16 @@ export function parries(fen, uci, threatUci) {
 // Droht nur ein Bauer, und lässt ihn ein Zug zu, der fast so gut ist wie der beste, dann ist das keine Warnung wert (Bauernopfer)
 export const harmless = (fen, lines, threat) => threat.small && lines.some((line) => winChance(lines[0]) - winChance(line) <= 3 && !parries(fen, line.pv[0], threat.uci));
 
-// was die Tafel und das Brett zu einem Grund noch zeigen: kürzerer Text, Tausch-Waage, wer die Figur deckt, was niemand deckt, die
-// Zugfolge zum Vorspielen
-export const extras = (reason) => Object.fromEntries(['scales', 'brief', 'guard', 'aim', 'line', 'pawn'].filter((key) => reason?.[key]).map((key) => [key, reason[key]]));
+// was die Fehler-Erklärung zu einem Grund noch zeigt und sagt: genauere Worte zu den Aufnahmen, ein Zusatz nur zum Lesen, warum die
+// Deckung nicht reicht, was der Zug schlägt, Tausch-Waage, wer die Figur deckt, was niemand deckt, die Zugfolge zum Vorspielen
+export const extras = (reason) => Object.fromEntries(['tell', 'extra', 'cheaper', 'takes', 'scales', 'guard', 'aim', 'line', 'pawn'].filter((key) => reason?.[key]).map((key) => [key, reason[key]]));
 
-// Verliert man mit dem zweiten Zug des Gegners eine Figur? { text, say, brief, line } oder null
+// Verliert man mit dem zweiten Zug des Gegners eine Figur? { text, say, tell, line } oder null
 function secondBlow(fen, pv, last) {
   const lost = -materialGain(last.before, [last.from + last.to + (last.promotion || ''), ...pv]), line = lost >= 2 ? sequel(fen, pv, 1) : null, words = line && FALLS[line.type],
     // (sicher auch, wenn man vorher etwas geschlagen hat: eine Figur oder mehr fehlt am Ende, und auf dem Feld schlägt niemand zurück)
-    brief = fallsSoon(fen, line, lost, lost >= 3 && pv[3]?.slice(2, 4) !== line?.cross);
-  return brief ? { text: `Dann folgt zum Beispiel ${line.sans.slice(1).join(', ')}. ${inTheEnd(words)}`, say: [inTheEnd(words)], brief, line } : null;
+    soon = fallsSoon(fen, line, lost, lost >= 3 && pv[3]?.slice(2, 4) !== line?.cross);
+  return soon ? { text: `Dann folgt zum Beispiel ${line.sans.slice(1).join(', ')}. ${inTheEnd(words)}`, say: [inTheEnd(words)], line, ...soon } : null;
 }
 
 // Zuerst fällt nur ein Bauer, und kurz darauf eine Figur, die auch am Ende fehlt (Läufer schlägt g7, dann den Turm auf h8): Dann ist
@@ -705,13 +711,15 @@ function afterPawn(fen, pv, last) {
   const line = sequel(fen, pv, 3), stages = calmStages(fen, pv), lost = Math.min(stages.length ? stages.at(-1) : 0, stages.end) - (last?.captured ? VALUE[last.captured] : 0);
   if (!line?.type || line.moves[0].slice(2, 4) === line.cross || Math.abs(VALUE[line.type] - lost) > 1 || lost < 3) return null;
   const end = inTheEnd(FALLS[line.type]);
-  return { text: `Dann folgt zum Beispiel ${line.sans.slice(1).join(', ')}. ${end}`, say: [end], brief: fallsSoon(fen, line, lost) || end, line };
+  return { text: `Dann folgt zum Beispiel ${line.sans.slice(1).join(', ')}. ${end}`, say: [end], line, ...fallsSoon(fen, line, lost) };
 }
 // Ist der Bauer auf square ein Freibauer kurz vor der Umwandlung? Ein Feld davor immer, zwei Felder davor, wenn ihn kein Bauer aufhält
 function nearQueen(chess, square) {
   const { color } = chess.get(square), up = color === 'w' ? 1 : -1, rank = Number(square[1]), left = color === 'w' ? 8 - rank : rank - 1, file = square.charCodeAt(0);
   return left === 1 || (left === 2 && ![-1, 0, 1].some((side) => { const at = chess.get(String.fromCharCode(file + side) + (rank + up)); return at?.type === 'p' && at.color !== color; }));
 }
+
+const NEARLY = 'Er war kurz davor, eine Dame zu werden.';
 
 // Warum war der Zug schlecht? Antwort des Gegners auf die neue Stellung erklären
 // (kind, falls: die Art des Grunds und die Figur, die fällt; daraus macht notebook.js das Thema)
@@ -735,6 +743,6 @@ export function explainMistake(fenAfter, line, last = null) {
   // nur ein Bauer (pawn): Fällt danach mehr, ist das der Grund; stand er kurz vor der Umwandlung, sagt Chessie das dazu
   const pawn = !trap && sharp?.kind === 'wins' && move.captured === 'p' && !sharp.line && sharp.text.endsWith('deinen Bauern.'), more = pawn ? afterPawn(fenAfter, line.pv, last) : null;
   if (more) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: more.line.type, ...more };
-  if (pawn && hope) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: 'p', text: `${sharp.text} Er war kurz davor, eine Dame zu werden.`, say: sharp.say };
+  if (pawn && hope) return { san: germanSan(move.san), phrase: movePhrase(move), kind: 'wins', falls: 'p', text: `${sharp.text} ${NEARLY}`, say: sharp.say, extra: NEARLY };
   return { san: germanSan(move.san), text: sharp ? sharp.text : '', phrase: movePhrase(move), say: sharp ? sharp.say : [], ...(sharp && { kind: sharp.kind }), ...((trap || sharp?.line || move.captured) && { falls: trap?.type || sharp?.line?.type || move.captured }), ...(['attack', 'check'].includes(sharp?.kind) && { bare: true }), ...(pawn && { pawn }), ...(trap && { trap }), ...extras(sharp) };
 }

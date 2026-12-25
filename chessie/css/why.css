@@ -31,8 +31,8 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 /* Erklärung: eine Tafel für „Fehler erklären“, zweiten Versuch, Rückblick und „Warum matt?“. Im breiten Fenster und am Handy
    quer steht sie neben dem Brett, am Handy hoch darunter. Solange sie da ist, fehlen die Tafeln, die die Lösung verraten. */
 .explain-slot { display: none; min-width: 0; }
-.chess-layout.is-why .explain-slot { display: block; }
-.chess-layout.is-why .side-now { display: none; }
+.chess-layout:is(.is-why, .is-end) .explain-slot { display: block; }
+.chess-layout:is(.is-why, .is-end) .side-now { display: none; }
 .why-strip { box-sizing: border-box; position: relative; display: flex; flex-direction: column; padding: 8px 10px 10px; background: var(--card); border: 1px solid var(--line); color: var(--text); }
 .why-strip[hidden] { display: none; }
 .why-head { margin: -8px -10px 8px; padding: 0 150px 0 10px; min-height: 38px; line-height: 38px; font-size: 14px; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--line); }
@@ -92,28 +92,32 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 .why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .why-list strong { display: block; }
 
+/* am PC ist unter der Tafel Platz: Der Text der Erklärung ist mindestens so hoch wie eine übliche Tafel (Überschrift auf drei
+   Zeilen, zwei Sätze, „Vorher/Jetzt“). So steht der Hauptknopf bei fast jedem Halt auf derselben Höhe; nur mit der Rechnung
+   „Du gibst / Du bekommst“ rückt er tiefer */
+@container app (min-width: 980.02px) { .coach-strip .why-text { min-height: 12.5em; } }
 /* neben dem Brett, oben in der Spalte */
 @container app (min-width: 900.02px) {
   .explain-slot { grid-column: 2; }
-  .chess-layout.is-why { grid-template-rows: auto 1fr; row-gap: 10px; }
-  .chess-layout.is-why .board-column { grid-row: 1 / span 2; }
+  .chess-layout:is(.is-why, .is-end) { grid-template-rows: auto 1fr; row-gap: 10px; }
+  .chess-layout:is(.is-why, .is-end) .board-column { grid-row: 1 / span 2; }
 }
 /* nur eine Spalte daneben: Einstellungen und Zugliste machen der Erklärung Platz, damit nichts zu rollen ist */
 @container app (min-width: 900.02px) and (max-width: 1239.98px) {
-  .chess-layout.is-why :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
+  .chess-layout:is(.is-why, .is-end) :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
 }
 @container app (min-width: 1240px) { @media not all and (min-aspect-ratio: 8/5) {
-  .chess-layout.is-why :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
+  .chess-layout:is(.is-why, .is-end) :is(#statusCard .settings, #statusCard .status-foot, .side-rest) { display: none; }
 } }
 @container app (min-width: 1240px) { @media (min-aspect-ratio: 8/5) {
   .explain-slot { grid-column: 3; grid-row: 1 / span 3; }
-  .chess-layout.is-why { grid-template-rows: auto auto 1fr; }
-  .chess-layout.is-why .board-column { grid-row: 1 / span 3; }
+  .chess-layout:is(.is-why, .is-end) { grid-template-rows: auto auto 1fr; }
+  .chess-layout:is(.is-why, .is-end) .board-column { grid-row: 1 / span 3; }
 } }
 /* Handy hoch: unter dem Brett statt Spielerzeile und Eingabe, alle Knöpfe in einer Zeile */
 @container app (max-width: 900px) { @media (orientation: portrait) {
-  .chess-layout.is-why { gap: 6px; }
-  .chess-layout.is-why .under-board { display: none !important; }
+  .chess-layout:is(.is-why, .is-end) { gap: 6px; }
+  .chess-layout:is(.is-why, .is-end) .under-board { display: none !important; }
   html[data-gfx="pixel"] .why-strip { padding: 6px 8px 8px; }
   html[data-gfx="pixel"] .why-head { margin: -4px -6px 4px; }
   .why-text { min-height: 6.2em; }
@@ -132,8 +136,8 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 /* Handy quer: rechts neben dem Brett */
 @media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) { @container app (min-width: 480px) and (max-width: 980px) {
   .explain-slot { grid-column: 2; grid-row: 1; }
-  html .chess-layout.is-why .side { grid-column: 2; grid-row: 2; }
-  .chess-layout.is-why .board-column { grid-row: 1 / span 2; }
+  html .chess-layout:is(.is-why, .is-end) .side { grid-column: 2; grid-row: 2; }
+  .chess-layout:is(.is-why, .is-end) .board-column { grid-row: 1 / span 2; }
   .why-text { min-height: 7.6em; }
   .why-text .scales { display: flex; flex-wrap: wrap; gap: 0 12px; } .why-text .scales > span { gap: 0 6px; } .why-text .scales b { min-width: 0; }
   .coach-actions button { min-height: 40px; }

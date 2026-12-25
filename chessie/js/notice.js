@@ -86,9 +86,15 @@ export const danceRow = (main) => { const others = ['p', 'n', 'b', 'r', 'q', 'k'
 // – Figuren, die statt des Königs weinen (Niederlage; ohne Bewegung lassen sie nur den Kopf hängen);
 // count: countGrades() oder null; note: Gedanke aus Chessies Heft (setNote);
 // actions: [{ label, run }], der erste ist der Hauptknopf. Jeder Knopf schliesst zuerst das Fenster.
-export function showResult(box, result, { image = '', dancers = [], weepers = null, count = null, note = null, actions = [] } = {}) {
+// beside: Platz der Tafeln neben dem Brett (.explain-slot). Dann steht das Fenster dort (am Handy hoch unter dem Brett) statt über
+// dem Brett, und das Brett bleibt frei: So sieht man das Matt, während das Fenster offen ist
+let home = null;              // wo das Fenster sonst steht: über dem Brett
+export function showResult(box, result, { image = '', dancers = [], weepers = null, count = null, note = null, actions = [], beside = null } = {}) {
   box.replaceChildren();
-  box.className = `notice-result ${result.kind}`;
+  home ||= box.parentNode;
+  if (box.parentNode !== (beside || home)) (beside || home).append(box);
+  box.className = `notice-result ${result.kind}${beside ? ' beside' : ''}`;
+  box.closest('.chess-layout')?.classList.toggle('is-end', Boolean(beside));
   const card = add(box, 'div', 'notice-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-labelledby', 'noticeTitle');
@@ -136,8 +142,25 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
     event.preventDefault();
   };
   box.hidden = false;
+  card.onscroll = () => tellMore(card);
+  watch ||= new ResizeObserver(([{ target }]) => fit(target));
+  watch.observe(box);
+  fit(box);
   row.querySelector('button')?.focus({ preventScroll: true });
 }
+
+// Grosse Schrift am Handy: Das Fenster ist höchstens so hoch wie der Platz am Brett (notice.css). Passt nicht alles hinein, fallen
+// zuerst die Figuren und, steht ein Gedanke aus dem Heft da, der lange Satz weg (tight). Was dann noch zu rollen bleibt, kündigt ein
+// Pfeil über den Knöpfen an (more), bis man unten ist
+let watch = null;
+function fit(box) {
+  const card = box.querySelector('.notice-card');
+  if (!card || box.hidden) return;
+  card.classList.remove('tight');
+  card.classList.toggle('tight', card.scrollHeight > card.clientHeight + 1);
+  tellMore(card);
+}
+const tellMore = (card) => card.classList.toggle('more', card.scrollHeight - card.scrollTop - card.clientHeight > 3);
 
 // ein Knopf im Schlussfenster; key: Name, unter dem ihn ein zweiter Aufruf nur neu beschriftet; before: Beschriftung des
 // Knopfs, vor den er kommt (sonst ans Ende)
@@ -174,6 +197,7 @@ export function setNote(box, note, late = false) {
     card.insertBefore(field, row);
     if (note.action) actionButton(box, field, { ...note.action, key: 'lesson' });
   }
+  fit(box);
   if (!late || !stay.length) return;
   // getBoundingClientRect misst auf dem Bildschirm, translate in der Schriftgrösse der Seite (Zoom)
   const zoom = card.getBoundingClientRect().height / card.offsetHeight || 1, lift = (px) => { card.style.translate = `0 ${Math.min(0, px)}px`; };
@@ -193,6 +217,17 @@ export function setCounts(box, count) {
 export function hideResult(box) {
   box.hidden = true;
   box.replaceChildren();
+  box.closest('.chess-layout')?.classList.remove('is-end');
+}
+
+// Klick aufs Brett, solange das Fenster daneben offen ist: Es zeigt kurz, wo es weitergeht, und behält den Fokus
+export function nudgeResult(box) {
+  const card = box.querySelector('.notice-card'), held = box.contains(document.activeElement) ? document.activeElement : box.querySelector('.notice-buttons button');
+  if (!card) return;
+  card.classList.remove('nudge');
+  card.getBoundingClientRect();                             // neu ansetzen, auch beim zweiten Klick
+  card.classList.add('nudge');
+  setTimeout(() => { if (!box.hidden && held?.isConnected) held.focus({ preventScroll: true }); });
 }
 
 let timer = 0;

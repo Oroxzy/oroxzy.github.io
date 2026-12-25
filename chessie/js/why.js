@@ -41,7 +41,7 @@ function reachers(chess, square, color) {
 }
 
 // Ergebnis { kind: 'mate' | 'stalemate', king, title, steps } oder null. Schritt:
-//   { title, text, say, from: [Felder der Figuren, um die es geht], tries: [{ square, by }], own: [Felder], check, gap }
+//   { title, text, told, say, from: [Felder der Figuren, um die es geht], tries: [{ square, by }], own: [Felder], check, gap }
 //   tries: Fluchtfelder und wer sie bewacht; own: Felder, auf denen eigene Figuren im Weg stehen; check: greift den König an;
 //   gap: Felder zwischen Angreifer und König
 // mode 'play': color ist der Spieler, dann heisst es „dein Turm“; in der Analyse „der weisse Turm“
@@ -57,7 +57,9 @@ export function whyOver(chess, { mode, color, rival = false }) {
   const on = (square, akk = false) => `${name(chess.get(square).type, chess.get(square).color, akk)} auf ${square}`;
   const attackers = chess.attackers(king, winner);
   const steps = [];
-  const add = (title, text, say, more = {}) => steps.push({ title, text, say: [say].flat(), from: [], tries: [], own: [], check: [], gap: [], ...more });
+  // text: für die Karte, mit jedem Feld; told: beim Vorführen, die Worte der Stimme, denn die Felder leuchten dann auf dem Brett.
+  // extra: ein Zusatz nur zum Lesen
+  const add = (title, text, say, { extra = '', ...more } = {}) => steps.push({ title, text, told: [say, extra].flat().filter(Boolean).join(' '), say: [say].flat(), from: [], tries: [], own: [], check: [], gap: [], ...more });
 
   if (mate) {
     add('Schach!', attackers.length > 1
@@ -90,10 +92,11 @@ export function whyOver(chess, { mode, color, rival = false }) {
     const texts = [];
     if (free.length) texts.push(`${upper(on(guard))} bewacht ${list(free)}.`);
     // neben dem König steht eine Figur des Siegers: Schlagen darf er sie nicht, weil sie beschützt ist
-    if (taken.length) texts.push(`${free.length ? (chess.get(guard).type === 'q' ? 'Sie' : 'Er') : upper(on(guard))} beschützt ${free.length ? 'auch ' : ''}${list(taken.map((s) => `${the(chess.get(s).type)} auf ${s}`))}.`);
+    const saves = taken.length ? `beschützt ${free.length ? 'auch ' : ''}${list(taken.map((s) => `${the(chess.get(s).type)} auf ${s}`))}.` : '', short = chess.get(guard).type === 'q' ? 'Sie' : 'Er';
+    if (saves) texts.push(`${free.length ? short : upper(on(guard))} ${saves}`);
     // der Angreifer, von dem eben die Rede war: nur noch „Sie bewacht auch die Fluchtfelder.“
     const type = chess.get(guard).type;
-    add('Weggehen?', texts.join(' '), !i && guard === attackers[attackers.length - 1] ? SOLVE.also(type) : [lookAt(guard), (i ? SOLVE.helps : SOLVE.guards)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })) });
+    add('Weggehen?', texts.join(' '), !i && attackers.length === 1 && guard === attackers[0] ? SOLVE.also(type) : [lookAt(guard), (i ? SOLVE.helps : SOLVE.guards)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })), extra: saves && `${short} ${saves}` });
   });
   if (blocked.length) add('Weggehen?', `Auf ${list(blocked)} ${whose} im Weg.`, groups.length ? SOLUTION.blocked : SOLUTION.smothered, { own: blocked });
 
@@ -114,10 +117,10 @@ export function whyOver(chess, { mode, color, rival = false }) {
     // der König selbst: Den Angreifer neben ihm beschützt jemand, am liebsten eine Figur, die schon vorkam
     const covers = beside ? empty.attackers(attacker, winner) : [], cover = covers.find((s) => groups.some(({ guard }) => guard === s)) || covers[0];
     add('Schlagen?', (cover ? `Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length ? `Eine Figur käme an ${the(type)} heran, darf aber nicht.` : `Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
-      cover ? [SOLVE.beside(type), lookAt(cover), SOLVE.cover(chess.get(cover).type, type)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker] });
+      cover ? [SOLVE.beside(type), lookAt(cover), SOLVE.cover(chess.get(cover).type, type)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker], extra: pinned(takers).trim() });
     const gap = between(attacker, king), helpers = [...new Set(gap.flatMap((square) => reachers(chess, square, loser)))];
     add('Dazwischenstellen?', type === 'n' ? 'Das nützt nichts, denn ein Springer springt über alles hinweg.' : !gap.length ? `Zwischen ${type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? 'Auch das geht nicht.' : `Keine Figur kommt auf ${list(gap, 'oder')}.`}${pinned(helpers)}`,
-      SOLUTION.block, { own: helpers, check: [attacker], gap });
+      SOLUTION.block, { own: helpers, check: [attacker], gap, extra: type === 'n' ? 'Ein Springer springt über alles hinweg.' : pinned(helpers).trim() });
   }
   add('Schachmatt!', `Kein Weg führt aus dem Schach. ${mode === 'play' ? (loser === color ? `Darum hat ${rival ? 'dein Gegenüber' : 'Chessie'} gewonnen.` : 'Darum hast du gewonnen!') : `Darum gewinnt ${winner === 'w' ? 'Weiss' : 'Schwarz'}.`}`, SOLUTION.mate, { check: attackers });
   return { kind: 'mate', king, title: 'Warum matt?', steps };

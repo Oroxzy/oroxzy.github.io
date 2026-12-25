@@ -55,8 +55,8 @@ html[data-gfx="pixel"] .notice-dancer { image-rendering: pixelated; height: 58px
 @keyframes notice-dance {
   0%, 100% { transform: translateY(0) scale(1, 1); }
   15% { transform: translateY(0) scale(1.1, 0.88); }
-  45% { transform: translateY(-16px) rotate(-8deg) scale(0.95, 1.06); }
-  60% { transform: translateY(-16px) rotate(7deg); }
+  45% { transform: translateY(var(--hop, -16px)) rotate(-8deg) scale(0.95, 1.06); }
+  60% { transform: translateY(var(--hop, -16px)) rotate(7deg); }
   85% { transform: translateY(0) scale(1.07, 0.92); }
 }
 html:not([data-motion="off"]) .notice-dancer { animation: notice-dance 0.9s ease-in-out infinite; animation-delay: calc(var(--i) * -0.17s); }
@@ -144,4 +144,105 @@ html[data-gfx="pixel"] .notice-event strong { font: 400 24px/1.1 var(--px-font);
   }
   /* kleines Handy oder grosse Schrift: ohne Tanz und Zahlen, damit Text und Knöpfe Platz haben */
   @container app (min-width: 480px) and (max-width: 620px) { .notice-dance, .notice-count { display: none; } }
+}
+
+/* Schlussfenster der Partie neben dem Brett (notice.js showResult mit beside): eine Tafel dort, wo sonst die Erklärung steht
+   (.explain-slot, why.css) – neben dem Brett, am Handy hoch darunter. Das Brett bleibt frei und hell, damit man das Matt sieht.
+   Grundform ist die flache Tafel fürs Handy: Tänzer neben dem Titel, Fachwort und Satz in einem Lauf, Zahlen in einer Zeile */
+.notice-result.beside { position: static; inset: auto; display: block; width: auto; padding: 0; overflow: visible; background: none; container: notice-side / inline-size; }
+.notice-result.beside[hidden] { display: none; }
+.notice-result.beside .notice-card { display: flow-root; width: 100%; padding: 3px 7px 7px; text-align: left; border-radius: 0; box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35); }
+html[data-gfx="pixel"] .notice-result.beside .notice-card { border: 2px solid var(--hud-edge); box-shadow: inset 0 0 0 2px #c98a12, 3px 3px 0 rgba(0, 0, 0, 0.35); }
+.notice-result.beside .notice-close { top: 3px; right: 3px; width: 36px; height: 36px; }
+.notice-result.beside :is(.notice-dance, .notice-king) { float: right; margin: 0 32px 0 4px; }
+.notice-result.beside .notice-dance { --hop: -5px; height: 28px; gap: 3px; }
+.notice-result.beside .notice-dancer { height: 24px; }
+.notice-result.beside .notice-weeper { --u: calc(24px / 60); }
+.notice-result.beside .notice-king { height: 28px; }
+.notice-result.beside .notice-title { font-size: 24px; line-height: 28px; letter-spacing: 0; text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35); white-space: nowrap; }
+.notice-result.beside .notice-word { display: inline; margin: 0 6px 0 0; }
+.notice-result.beside .notice-text { display: inline; font-size: 13px; line-height: 1.3; }
+.notice-result.beside .notice-count { clear: both; gap: 4px; margin-top: 4px; }
+.notice-result.beside .notice-count div { flex: 1 1 auto; flex-direction: row; justify-content: center; align-items: baseline; gap: 4px; padding: 0 3px; }
+.notice-result.beside .notice-count dt { font-size: 11px; }
+.notice-result.beside .notice-count dd { font-size: 16px; line-height: 18px; letter-spacing: 0; }
+.notice-result.beside .notice-note { gap: 3px 10px; margin-top: 4px; padding: 3px 7px 4px; font-size: 13px; line-height: 1.3; }
+.notice-result.beside .notice-note button { min-height: 30px; padding-block: 2px; }
+.notice-result.beside .notice-star { width: 26px; height: 26px; }
+.notice-result.beside .notice-buttons { justify-content: stretch; gap: 5px 6px; margin-top: 6px; }
+.notice-result.beside .notice-buttons button { flex: 1 1 40%; min-height: 34px; padding: 3px 6px; }
+html[data-gfx="pixel"] .notice-result.beside .notice-buttons button.primary { padding-block: 5px; }
+/* kleines Handy: Mit dem Gedanken aus dem Heft fehlen die Zahlen, sonst hätten Brett und Fenster nicht zusammen Platz */
+@container app (max-width: 980px) { @container notice-side (max-width: 365px) {
+  .notice-result.beside .notice-card:has(.notice-note) .notice-count { display: none; }
+  .notice-result.beside .notice-dancer { height: 22px; } .notice-result.beside .notice-weeper { --u: calc(21px / 60); }
+}
+/* sehr grosse Schrift am Handy: „Neue Partie“ bleibt auf einer Zeile. Die Spalten richten sich nach den Wörtern, die Knöpfe sind flacher */
+@container notice-side (max-width: 320px) {
+  html[data-gfx="pixel"] .notice-result.beside .notice-buttons button.primary { font-size: 14px; letter-spacing: 0; padding-inline: 3px; }
+  .notice-result.beside .notice-buttons { display: grid; grid-template-columns: auto auto; }
+  .notice-result.beside .notice-buttons button { min-height: 32px; padding-inline: 3px; font-size: 12px; line-height: 1.2; }
+}
+/* grosse Schrift am Tablet: alle Knöpfe in einer Zeile, damit mehr vom Text zu sehen ist */
+@container notice-side (min-width: 480px) and (max-width: 559.98px) { .notice-result.beside .notice-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: auto; } .notice-result.beside .notice-buttons button { padding-inline: 4px; font-size: 12px; } html[data-gfx="pixel"] .notice-result.beside .notice-buttons button.primary { padding-inline: 6px; font-size: 14px; letter-spacing: 0; } }
+/* „NIEDERLAGE“ ist ein breites Wort: Die weinende Reihe hält Abstand, im schmalen Fenster mit vier statt sechs Figuren */
+.notice-result.beside .notice-weep { margin-left: 10px; }
+@container notice-side (max-width: 365px) { .notice-result.beside .notice-weeper:is(:first-child, :last-child) { display: none; } }
+@container notice-side (min-width: 365.02px) and (max-width: 430px) { .notice-result.beside .notice-weeper { --u: calc(22px / 60); } }
+/* schmal (grosse Schrift, Handy quer): Der Gedanke steht über seinem Knopf statt als Spalte mit einem Wort je Zeile daneben */
+@container notice-side (max-width: 420px) { .notice-result.beside .notice-note { flex-wrap: wrap; } }
+/* Grosse Schrift: Das Fenster ist nie höher als der Platz unter dem Brett (hoch: Bildschirm ohne Brett, das etwa so hoch ist wie das
+   Fenster breit) oder neben ihm (quer). Was nicht passt, rollt im Fenster, die Knöpfe bleiben unten stehen. So sieht man das Matt und
+   erreicht „Neue Partie“ ohne zu rollen. Bei üblicher Schrift ist das Fenster kleiner als diese Grenze und bleibt, wie es war */
+.notice-result.beside .notice-card { max-height: calc(100vh / var(--ui-zoom, 1) - 8px); max-height: calc(100dvh / var(--ui-zoom, 1) - 8px); padding-bottom: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.notice-result.beside .notice-buttons { position: sticky; bottom: 0; z-index: 1; margin-top: 0; padding: 6px 0 7px; background: var(--card); }
+/* Es passt trotzdem nicht alles hinein (notice.js fit): ohne Figuren und Zahlen, mit einem Gedanken aus dem Heft ohne den langen Satz, alles etwas
+   dichter. Geht es unter den Knöpfen noch weiter, verblasst die letzte Zeile in drei Stufen, und ein Pfeil zeigt nach unten */
+.notice-result.beside .notice-card.tight :is(.notice-dance, .notice-count) { display: none; }
+.notice-result.beside .notice-card.tight:has(.notice-note) .notice-text { display: none; }
+.notice-result.beside .notice-card.tight .notice-note { margin-top: 1px; padding-block: 2px; }
+.notice-result.beside .notice-card.tight .notice-note button { min-height: 28px; font-size: 12px; line-height: 1.2; }
+.notice-result.beside .notice-card.tight .notice-buttons { padding-top: 4px; }
+.notice-result.beside .notice-card.more .notice-buttons::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 21px; pointer-events: none;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--card) 40%, transparent) 0 7px, color-mix(in srgb, var(--card) 75%, transparent) 7px 14px, color-mix(in srgb, var(--card) 95%, transparent) 14px); }
+.notice-result.beside .notice-card.more .notice-buttons::after { content: "▼"; position: absolute; left: 50%; bottom: calc(100% - 3px); translate: -50% 0; padding: 0 6px; font-size: 10px; line-height: 11px; color: var(--text); background: var(--card); pointer-events: none; }
+/* der goldene Rand des Fensters läuft unter den Knöpfen durch */
+html[data-gfx="pixel"] .notice-result.beside .notice-buttons { box-shadow: inset 0 -2px 0 #c98a12; }
+@media (orientation: portrait) { .notice-result.beside .notice-card { max-height: max(150px, calc(100vh / var(--ui-zoom, 1) - 100cqi - 20px)); max-height: max(150px, calc(100dvh / var(--ui-zoom, 1) - 100cqi - 20px)); } }
+@container notice-side (min-width: 560px) { .notice-result.beside .notice-buttons { padding: 5px 0 3px; } }
+}
+/* Klick aufs Brett bei offenem Fenster (notice.js nudgeResult): Der Rand blinkt zweimal */
+.notice-card.nudge { animation: notice-nudge 0.45s steps(2, end) 2; }
+@keyframes notice-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; } }
+/* Tablet hoch: Die Tafel ist breit, also flach – alle Knöpfe in einer Zeile, der Gedanke neben seinem Knopf */
+@container notice-side (min-width: 560px) {
+  .notice-result.beside .notice-dance { height: 30px; } .notice-result.beside .notice-dancer { height: 26px; } .notice-result.beside .notice-weeper { --u: calc(28px / 60); }
+  .notice-result.beside .notice-title { font-size: 28px; line-height: 30px; }
+  .notice-result.beside .notice-count { margin-top: 3px; }
+  .notice-result.beside .notice-buttons button { min-height: 32px; }
+  .notice-result.beside .notice-note { flex-wrap: nowrap; }
+  .notice-result.beside .notice-buttons button { flex: 1 1 auto; }
+}
+/* PC und Tablet quer: Die Spalte ist schmal und hoch, das Fenster steht darin wie bisher über dem Brett – Tänzer oben, alles mittig,
+   der Hauptknopf über die ganze Breite */
+@container app (min-width: 980.02px) {
+  .notice-result.beside .notice-card { padding: 10px 12px 12px; text-align: center; }
+  .notice-result.beside :is(.notice-dance, .notice-king) { float: none; margin: 4px auto; }
+  .notice-result.beside .notice-dance { --hop: -12px; height: 62px; gap: 2px; }
+  .notice-result.beside .notice-dancer { height: min(46px, 15cqi); }
+  .notice-result.beside .notice-weeper { --u: calc(min(46px, 14cqi) / 60); }
+  .notice-result.beside .notice-king { height: 64px; }
+  .notice-result.beside .notice-title { font-size: clamp(26px, 11.5cqi, 40px); line-height: 1.15; letter-spacing: 2px; white-space: normal; }
+  .notice-result.beside .notice-word { display: block; margin: 4px 0 6px; }
+  .notice-result.beside .notice-text { display: block; }
+  .notice-result.beside .notice-count { gap: 3px; margin-top: 10px; }
+  .notice-result.beside .notice-count dt { font-size: 10px; }
+  .notice-result.beside .notice-count div { flex: 1; flex-direction: column; align-items: stretch; gap: 0; padding: 4px 1px; }
+  .notice-result.beside .notice-count dd { font-size: 20px; }
+  .notice-result.beside .notice-note { margin-top: 10px; padding: 7px 9px; }
+  .notice-result.beside .notice-note button { min-height: 30px; padding-block: 4px; }
+  .notice-result.beside .notice-buttons { margin-top: 12px; }
+  .notice-result.beside .notice-buttons button { flex: 1 1 auto; min-height: 32px; padding: 4px 8px; font-size: 13px; }
+  .notice-result.beside .notice-buttons button:first-child { flex-basis: 100%; min-height: 38px; }
+  html[data-gfx="pixel"] .notice-result.beside .notice-buttons button.primary { padding-block: 10px; }
 }

@@ -214,7 +214,7 @@ export class Board {
     this.pieces = new Map();   // Feld → { color, type }
     this.selected = null;
     this.preselected = null;   // von selbst gewählt (Lektion), noch nicht angeklickt
-    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], blocked: [] };
+    this.marks = { last: [], check: null, mate: null, attack: [], hint: [], goals: [], blocked: [] };
     this.arrows = [];
     this.drag = null;
     this.running = null;       // laufende Zugbewegung: { animations, land }
@@ -299,7 +299,8 @@ export class Board {
   // board: chess.board(); marks: { last: [von, nach], check: Feld, hint: [Felder] }, dazu für einen sichtbaren Zug
   // motion: 'slow' | 'fast' (ohne: die Figuren stehen sofort da) und onLand(): wird gerufen, wenn der Zug zu Ende
   // gelaufen ist (sofort, wenn nichts läuft). onCue(name, info) meldet, was unterwegs geschieht (nur das Pixel-Brett:
-  // Losgehen, Treffer, Aufsetzen – dort gehören die Klänge hin). marks.mate: Feld des mattgesetzten Königs.
+  // Losgehen, Treffer, Aufsetzen – dort gehören die Klänge hin). marks.mate: Feld des mattgesetzten Königs,
+  // marks.attack: Felder der Figuren, die ihn mattsetzen (roter Rahmen).
   setPosition(board, { motion = null, onLand = null, onCue = null, ...marks } = {}) {
     this.stopCelebrating();
     this.settle();
@@ -307,7 +308,7 @@ export class Board {
     const before = this.pieces, dropped = this.dropped;
     this.dropped = false;
     this.pieces = new Map(board.flat().filter(Boolean).map((p) => [p.square, { color: p.color, type: p.type }]));
-    this.marks = { last: [], check: null, mate: null, hint: [], goals: [], blocked: [], ...marks };
+    this.marks = { last: [], check: null, mate: null, attack: [], hint: [], goals: [], blocked: [], ...marks };
     this.selected = null;
     this.layers.fx.replaceChildren();
     this.draw();
@@ -339,6 +340,7 @@ export class Board {
     for (const square of this.marks.goals) this.star(...this.xy(square), marks);
     const goals = new Set(this.marks.goals);
     if (this.marks.check) fill(this.marks.check, 'mark-check');
+    for (const square of this.marks.attack) { const [x, y] = this.xy(square); el('rect', { x: x + 4, y: y + 4, width: 92, height: 92, class: 'mark-attack' }, marks); }
     for (const image of this.layers.pieces.children) image.classList.toggle('is-selected', image.dataset.square === this.selected);
     if (!this.selected) return;
     fill(this.selected, 'mark-selected');
@@ -486,6 +488,8 @@ export class Board {
         el('path', { d: curve.line(start, tip), class: 'glow-aura', 'stroke-width': 40, filter: `url(#arrowSoft${id})`, style: clock }, back);
       }
       const outline = [...edge(width / 2), ...spike, ...edge(-width / 2).reverse()].join(' ');
+      // der rote Pfeil hat aussen einen dunklen Rand: Mit Rot-Grün-Schwäche verschwimmt sein Rot mit den hellen Feldern
+      if (arrow.kind === 'threat') el('polygon', { points: outline, class: `arrow-edge${arrow.faded ? ' faded' : ''}` }, group);
       el('polygon', { points: outline, class: `arrow ${arrow.kind}${arrow.faded ? ' faded' : ''}` }, group);
       if (glow) {
         const front = el('g', { class: `arrow-glow ${arrow.kind}`, filter: `url(#arrowShine${id})` }, group);

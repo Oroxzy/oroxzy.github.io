@@ -4,6 +4,15 @@ import { Chess } from '../vendor/chess.js/chess.js';
 import { uciOf, fromUci } from './game.js';
 import { PIECE, VALUE } from './judge.js';
 
+// Was zu einem Schritt höchstens unter dem Text steht: [{ ask: Frage (nur „find“), reply: längster Satz im Meldefeld dazu }] –
+// falsche Antwort, Begründung oder Tipp, und nach der Lösung das Lob mit der Auflösung (dann ohne Frage).
+// Danach richtet sich, ob eine Lektion am Handy gleich beim Brett beginnt (learn.js tight)
+export function longReplies(step) {
+  const all = (texts) => (texts && typeof texts === 'object' ? Object.values(texts) : [texts]), longest = (texts) => texts.filter(Boolean).reduce((a, b) => (b.length > a.length ? b : a), '');
+  const open = [...all(step.wrong), ...all(step.why), step.tip], asks = step.kind === 'find' ? step.ask : [{ say: '' }];
+  return [...asks.map((ask) => ({ ask: ask.say, reply: longest([...open, ...all(ask.why)]) })), { ask: '', reply: step.done ? `${longest(SAYINGS.praise)} ${step.done}` : '' }].filter(({ ask, reply }) => ask || reply);
+}
+
 // Sätze, die in jeder Lektion vorkommen; vertont wie die Texte in lessons.js (tools/stimme-texte.mjs)
 export const SAYINGS = {
   // Begrüssungsfenster (app.js welcome): der erste Satz ist der Titel, die anderen stehen darunter
