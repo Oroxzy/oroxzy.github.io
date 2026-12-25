@@ -3,7 +3,7 @@
 // Ohne Strg und Alt, denn die gehören dem Browser. Pfeiltasten und Esc stehen in app.js.
 
 // die Übersicht (Taste „?“): was auf der Taste steht und was sie tut. top: das Wichtigste, steht gross zuoberst; typed: kein
-// Name einer Taste, sondern was man tippt (sieht aus wie im Eingabefeld), danach die Taste then; {…} im Text: sieht aus wie der goldene Knopf
+// Name einer Taste, sondern was man tippt (sieht aus wie im Eingabefeld), danach die Taste then; full: nur, wo es ein Vollbild gibt; {…} im Text: sieht aus wie der goldene Knopf
 export const KEYS = [
   { keys: ['e4', 'Sf3'], typed: true, then: 'Enter', text: 'Zug lostippen, Enter zieht', top: true },
   { keys: ['Leertaste'], text: 'drückt den {goldenen Knopf}', top: true },
@@ -15,6 +15,7 @@ export const KEYS = [
   { keys: ['U'], text: 'Brett umdrehen' },
   { keys: ['N'], text: 'neue Partie' },
   { keys: ['P'], text: 'Party: Figuren tanzen' },
+  { keys: ['V'], text: 'Vollbild an oder aus', full: true },
   { keys: ['?'], text: 'diese Übersicht' },
 ];
 // eine Zeile der Übersicht
@@ -24,9 +25,9 @@ export function keyRow({ keys, typed, then, text }) {
 }
 
 // Was am Knopf steht, wenn man mit der Maus darauf zeigt (app.js keyHint): die Taste zu einem Knopf der Kopfzeile oder der Stimme
-export const HINTS = { newButton: 'N', flipButton: 'U', danceButton: 'P', soundButton: 'M', gameSay: 'W', lessonSay: 'W', undoButton: '←', redoButton: '→', keysButton: '?' };
+export const HINTS = { newButton: 'N', flipButton: 'U', danceButton: 'P', fullButton: 'V', soundButton: 'M', gameSay: 'W', lessonSay: 'W', undoButton: '←', redoButton: '→', keysButton: '?' };
 
-const DEEDS = { ' ': 'main', w: 'say', m: 'sound', u: 'flip', n: 'new', p: 'dance', '?': 'help' };
+const DEEDS = { ' ': 'main', w: 'say', m: 'sound', u: 'flip', n: 'new', p: 'dance', v: 'full', '?': 'help' };
 // Was tut diese Taste? type: beginnt einen Zug („Sf3“, „e4“, „0-0“, „Rochade“); pick: der wievielte Knopf (ab 0); null: nichts
 export function deedOf(key) {
   if (/^[1-9]$/.test(key)) return { deed: 'pick', index: Number(key) - 1 };
@@ -42,7 +43,7 @@ export function ownsKeys(target) {
   return Boolean(field) && field.type !== 'checkbox' && !(field.id === 'typeInput' && !field.value.trim());
 }
 
-// deeds: { main(), pick(index), type(), say(), sound(), flip(), new(), dance(), help() }; busy(): Ein Fenster will zuerst eine Antwort,
+// deeds: { main(), pick(index), type(), say(), sound(), flip(), new(), dance(), full(), help() }; busy(): Ein Fenster will zuerst eine Antwort,
 // dann gilt nur, was es zulässt ('pick' oder nichts). main, pick und type geben zurück, ob die Taste damit verbraucht ist
 export function initKeys(deeds, busy) {
   // Wer mit Tab auf einen Knopf gegangen ist, drückt mit der Leertaste diesen; nach einem Mausklick steht der Fokus auch noch dort,

@@ -29,6 +29,7 @@ import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from 
 import { CoachShow } from './coach-show.js';
 import { glow, glowing, onGlow } from './glow.js';
 import { KEYS, HINTS, keyRow, initKeys, ownsKeys } from './keys.js';
+import { canFull, initFull, toggleFull, hintDue } from './fullscreen.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, nudgeResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
 import { Notebook, themeOf, noteMove, noteSpot, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
@@ -480,6 +481,7 @@ const keyDeeds = {
     pressAnywhere('newButton');
   },
   dance: () => pressAnywhere('danceButton'),
+  full: () => toggleFull(document),
   help: () => $('keys').showModal(),
 };
 
@@ -1694,6 +1696,25 @@ function arrange() {
   if (held) $('typeInput').focus({ preventScroll: true });
 }
 
+// ---------- Vollbild ----------
+// Hinweis nach dem Einschalten des Vollbilds mit Maus, die ersten drei Male: Er steht unter den Tafeln neben dem Brett (oder unter der
+// Erklärung, wenn sie an deren Stelle steht), nie auf dem Brett, und verschiebt es nicht
+let hintTimer = 0;
+function fullHint(full) {
+  const hint = $('fullHint');
+  clearTimeout(hintTimer);
+  hint.hidden = true;
+  if (!full) return;
+  let store = null;
+  try { store = localStorage; } catch { /* ohne Speicher */ }
+  if (!hintDue(window, store)) return;
+  const slot = document.querySelector('.chess-layout:is(.is-why, .is-end) .explain-slot') || document.querySelector('.side-now');
+  slot.append(hint);
+  hint.textContent = 'Vollbild. Die Knöpfe kommen, wenn du mit der Maus ganz nach oben fährst. Zurück mit Esc.';
+  hint.hidden = false;
+  hintTimer = setTimeout(() => { hint.hidden = true; }, 8000);
+}
+
 // ---------- Tanz auf Knopfdruck ----------
 // Die Figuren tanzen rund zehn Sekunden im Takt (dance.js, board.dance): mit Ton zu Musik (sound.js music), ohne Ton stumm.
 // Stellung, Zugrecht und gespeicherte Partie bleiben unberührt. Getanzt wird nicht, solange etwas anderes dran ist: Die
@@ -1893,7 +1914,7 @@ function setUp() {
     e.preventDefault();
   });
   $('keysTop').innerHTML = KEYS.filter(({ top }) => top).map(keyRow).join('');
-  $('keysList').innerHTML = KEYS.filter(({ top }) => !top).map(keyRow).join('');
+  $('keysList').innerHTML = KEYS.filter(({ top, full }) => !top && (!full || canFull(document))).map(keyRow).join('');
   $('keysButton').onclick = () => $('keys').showModal();
   $('keysClose').onclick = () => $('keys').close();
   // ein Klick daneben schliesst: Der dunkle Grund gehört zum Fenster, liegt aber ausserhalb seines Rahmens
@@ -1923,6 +1944,7 @@ function setUp() {
   const framed = () => requestAnimationFrame(() => requestAnimationFrame(frameBoard));
   window.addEventListener('load', () => { if (!window.scrollY) framed(); });
   matchMedia('(orientation: portrait)').addEventListener('change', framed);
+  initFull({ button: $('fullButton'), bar: document.querySelector('.topbar'), onChange: (full) => { framed(); fullHint(full); } });
   initTheme($('themeButton'));
   initSound($('soundButton'));
   onGlow((spot) => glowSound(() => glowing() === spot));
