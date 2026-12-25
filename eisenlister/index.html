@@ -37,93 +37,95 @@
     } catch (e) { /* ohne Speicher: 100 % */ }
   })();
 </script>
-<link rel="stylesheet" href="shared/app.css?v=202612231935">
-<link rel="stylesheet" href="css/eisenlister.css?v=202612231935">
-<link rel="stylesheet" href="css/print.css?v=202612231935">
+<link rel="stylesheet" href="shared/app.css?v=202612250919">
+<link rel="stylesheet" href="css/eisenlister.css?v=202612250919">
+<link rel="stylesheet" href="css/print.css?v=202612250919">
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612231935",
-    "./js/backup.js": "./js/backup.js?v=202612231935",
-    "./js/bvbs.js": "./js/bvbs.js?v=202612231935",
-    "./js/csv.js": "./js/csv.js?v=202612231935",
-    "./js/editor.js": "./js/editor.js?v=202612231935",
-    "./js/example.js": "./js/example.js?v=202612231935",
-    "./js/figure.js": "./js/figure.js?v=202612231935",
-    "./js/files.js": "./js/files.js?v=202612231935",
-    "./js/folder.js": "./js/folder.js?v=202612231935",
-    "./js/gehalt.js": "./js/gehalt.js?v=202612231935",
-    "./js/history.js": "./js/history.js?v=202612231935",
-    "./js/inputs.js": "./js/inputs.js?v=202612231935",
-    "./js/library.js": "./js/library.js?v=202612231935",
-    "./js/matten-schnitt.js": "./js/matten-schnitt.js?v=202612231935",
-    "./js/matten-svg.js": "./js/matten-svg.js?v=202612231935",
-    "./js/matten-ui.js": "./js/matten-ui.js?v=202612231935",
-    "./js/matten.js": "./js/matten.js?v=202612231935",
-    "./js/merge.js": "./js/merge.js?v=202612231935",
-    "./js/model.js": "./js/model.js?v=202612231935",
-    "./js/overview.js": "./js/overview.js?v=202612231935",
-    "./js/palette-icons.js": "./js/palette-icons.js?v=202612231935",
-    "./js/print.js": "./js/print.js?v=202612231935",
-    "./js/rebar-core.js": "./js/rebar-core.js?v=202612231935",
-    "./js/revision.js": "./js/revision.js?v=202612231935",
-    "./js/shapes.js": "./js/shapes.js?v=202612231935",
-    "./js/share.js": "./js/share.js?v=202612231935",
-    "./js/sketch.js": "./js/sketch.js?v=202612231935",
-    "./js/snap.js": "./js/snap.js?v=202612231935",
-    "./js/start.js": "./js/start.js?v=202612231935",
-    "./js/storage.js": "./js/storage.js?v=202612231935",
-    "./js/termin.js": "./js/termin.js?v=202612231935",
-    "./js/xlsx-export.js": "./js/xlsx-export.js?v=202612231935",
-    "./js/xlsx-template.js": "./js/xlsx-template.js?v=202612231935",
-    "./js/zip.js": "./js/zip.js?v=202612231935",
-    "./shared/flash.js": "./shared/flash.js?v=202612231935",
-    "./shared/format.js": "./shared/format.js?v=202612231935",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612231935",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612231935"
+    "./js/app.js": "./js/app.js?v=202612250919",
+    "./js/backup.js": "./js/backup.js?v=202612250919",
+    "./js/bvbs.js": "./js/bvbs.js?v=202612250919",
+    "./js/csv.js": "./js/csv.js?v=202612250919",
+    "./js/editor.js": "./js/editor.js?v=202612250919",
+    "./js/example.js": "./js/example.js?v=202612250919",
+    "./js/figure.js": "./js/figure.js?v=202612250919",
+    "./js/files.js": "./js/files.js?v=202612250919",
+    "./js/folder.js": "./js/folder.js?v=202612250919",
+    "./js/gehalt.js": "./js/gehalt.js?v=202612250919",
+    "./js/history.js": "./js/history.js?v=202612250919",
+    "./js/inputs.js": "./js/inputs.js?v=202612250919",
+    "./js/kopf.js": "./js/kopf.js?v=202612250919",
+    "./js/library.js": "./js/library.js?v=202612250919",
+    "./js/matten-schnitt.js": "./js/matten-schnitt.js?v=202612250919",
+    "./js/matten-svg.js": "./js/matten-svg.js?v=202612250919",
+    "./js/matten-ui.js": "./js/matten-ui.js?v=202612250919",
+    "./js/matten.js": "./js/matten.js?v=202612250919",
+    "./js/merge.js": "./js/merge.js?v=202612250919",
+    "./js/model.js": "./js/model.js?v=202612250919",
+    "./js/overview.js": "./js/overview.js?v=202612250919",
+    "./js/palette-icons.js": "./js/palette-icons.js?v=202612250919",
+    "./js/print.js": "./js/print.js?v=202612250919",
+    "./js/rebar-core.js": "./js/rebar-core.js?v=202612250919",
+    "./js/revision.js": "./js/revision.js?v=202612250919",
+    "./js/shapes.js": "./js/shapes.js?v=202612250919",
+    "./js/share.js": "./js/share.js?v=202612250919",
+    "./js/sketch.js": "./js/sketch.js?v=202612250919",
+    "./js/snap.js": "./js/snap.js?v=202612250919",
+    "./js/start.js": "./js/start.js?v=202612250919",
+    "./js/storage.js": "./js/storage.js?v=202612250919",
+    "./js/termin.js": "./js/termin.js?v=202612250919",
+    "./js/xlsx-export.js": "./js/xlsx-export.js?v=202612250919",
+    "./js/xlsx-template.js": "./js/xlsx-template.js?v=202612250919",
+    "./js/zip.js": "./js/zip.js?v=202612250919",
+    "./shared/flash.js": "./shared/flash.js?v=202612250919",
+    "./shared/format.js": "./shared/format.js?v=202612250919",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612250919",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612250919"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/backup.js?v=202612231935">
-<link rel="modulepreload" href="./js/bvbs.js?v=202612231935">
-<link rel="modulepreload" href="./js/csv.js?v=202612231935">
-<link rel="modulepreload" href="./js/editor.js?v=202612231935">
-<link rel="modulepreload" href="./js/example.js?v=202612231935">
-<link rel="modulepreload" href="./js/figure.js?v=202612231935">
-<link rel="modulepreload" href="./js/files.js?v=202612231935">
-<link rel="modulepreload" href="./js/folder.js?v=202612231935">
-<link rel="modulepreload" href="./js/gehalt.js?v=202612231935">
-<link rel="modulepreload" href="./js/history.js?v=202612231935">
-<link rel="modulepreload" href="./js/inputs.js?v=202612231935">
-<link rel="modulepreload" href="./js/library.js?v=202612231935">
-<link rel="modulepreload" href="./js/matten-schnitt.js?v=202612231935">
-<link rel="modulepreload" href="./js/matten-svg.js?v=202612231935">
-<link rel="modulepreload" href="./js/matten-ui.js?v=202612231935">
-<link rel="modulepreload" href="./js/matten.js?v=202612231935">
-<link rel="modulepreload" href="./js/merge.js?v=202612231935">
-<link rel="modulepreload" href="./js/model.js?v=202612231935">
-<link rel="modulepreload" href="./js/overview.js?v=202612231935">
-<link rel="modulepreload" href="./js/palette-icons.js?v=202612231935">
-<link rel="modulepreload" href="./js/print.js?v=202612231935">
-<link rel="modulepreload" href="./js/rebar-core.js?v=202612231935">
-<link rel="modulepreload" href="./js/revision.js?v=202612231935">
-<link rel="modulepreload" href="./js/shapes.js?v=202612231935">
-<link rel="modulepreload" href="./js/share.js?v=202612231935">
-<link rel="modulepreload" href="./js/sketch.js?v=202612231935">
-<link rel="modulepreload" href="./js/snap.js?v=202612231935">
-<link rel="modulepreload" href="./js/start.js?v=202612231935">
-<link rel="modulepreload" href="./js/storage.js?v=202612231935">
-<link rel="modulepreload" href="./js/termin.js?v=202612231935">
-<link rel="modulepreload" href="./js/xlsx-export.js?v=202612231935">
-<link rel="modulepreload" href="./js/xlsx-template.js?v=202612231935">
-<link rel="modulepreload" href="./js/zip.js?v=202612231935">
-<link rel="modulepreload" href="./shared/flash.js?v=202612231935">
-<link rel="modulepreload" href="./shared/format.js?v=202612231935">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612231935">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612231935">
+<link rel="modulepreload" href="./js/backup.js?v=202612250919">
+<link rel="modulepreload" href="./js/bvbs.js?v=202612250919">
+<link rel="modulepreload" href="./js/csv.js?v=202612250919">
+<link rel="modulepreload" href="./js/editor.js?v=202612250919">
+<link rel="modulepreload" href="./js/example.js?v=202612250919">
+<link rel="modulepreload" href="./js/figure.js?v=202612250919">
+<link rel="modulepreload" href="./js/files.js?v=202612250919">
+<link rel="modulepreload" href="./js/folder.js?v=202612250919">
+<link rel="modulepreload" href="./js/gehalt.js?v=202612250919">
+<link rel="modulepreload" href="./js/history.js?v=202612250919">
+<link rel="modulepreload" href="./js/inputs.js?v=202612250919">
+<link rel="modulepreload" href="./js/kopf.js?v=202612250919">
+<link rel="modulepreload" href="./js/library.js?v=202612250919">
+<link rel="modulepreload" href="./js/matten-schnitt.js?v=202612250919">
+<link rel="modulepreload" href="./js/matten-svg.js?v=202612250919">
+<link rel="modulepreload" href="./js/matten-ui.js?v=202612250919">
+<link rel="modulepreload" href="./js/matten.js?v=202612250919">
+<link rel="modulepreload" href="./js/merge.js?v=202612250919">
+<link rel="modulepreload" href="./js/model.js?v=202612250919">
+<link rel="modulepreload" href="./js/overview.js?v=202612250919">
+<link rel="modulepreload" href="./js/palette-icons.js?v=202612250919">
+<link rel="modulepreload" href="./js/print.js?v=202612250919">
+<link rel="modulepreload" href="./js/rebar-core.js?v=202612250919">
+<link rel="modulepreload" href="./js/revision.js?v=202612250919">
+<link rel="modulepreload" href="./js/shapes.js?v=202612250919">
+<link rel="modulepreload" href="./js/share.js?v=202612250919">
+<link rel="modulepreload" href="./js/sketch.js?v=202612250919">
+<link rel="modulepreload" href="./js/snap.js?v=202612250919">
+<link rel="modulepreload" href="./js/start.js?v=202612250919">
+<link rel="modulepreload" href="./js/storage.js?v=202612250919">
+<link rel="modulepreload" href="./js/termin.js?v=202612250919">
+<link rel="modulepreload" href="./js/xlsx-export.js?v=202612250919">
+<link rel="modulepreload" href="./js/xlsx-template.js?v=202612250919">
+<link rel="modulepreload" href="./js/zip.js?v=202612250919">
+<link rel="modulepreload" href="./shared/flash.js?v=202612250919">
+<link rel="modulepreload" href="./shared/format.js?v=202612250919">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612250919">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612250919">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612231935"></script>
+<script type="module" src="js/app.js?v=202612250919"></script>
 </head>
 <body>
 <header class="topbar">
@@ -476,6 +478,29 @@
       <img id="profLogoPreview" alt="" hidden>
       <button type="button" class="small" id="profLogoRemove" hidden>Logo entfernen</button>
     </div>
+    <h3 id="kopfTitle">Kopf im Druck</h3>
+    <p class="help" id="kopfHelp">Wie das Deckblatt oben aussieht. Projektverfasser, Listen- und Plan-Nr., Objekt, Unternehmer, Datum und Stahlsorte bleiben an ihrem Platz (Richtlinie Anhang A).</p>
+    <fieldset class="kopf-wahl" aria-labelledby="kopfTitle" aria-describedby="kopfHelp">
+      <label class="kopf-kachel"><input type="radio" name="kopfVariante" value="A" class="visually-hidden">
+        <svg viewBox="0 0 64 34" aria-hidden="true"><rect class="k-papier" x="0.5" y="0.5" width="63" height="33" rx="2"/><rect class="k-logo" x="4" y="4" width="11" height="9" rx="1"/><path class="k-text" d="M18 5.5h16M18 9h13M18 12.5h15"/><rect class="k-nr" x="45" y="4" width="15" height="9"/><path class="k-linie" d="M4 16.5h56"/><path class="k-rest" d="M4 20.5h30M4 24h44M4 27.5h38"/></svg>
+        <span><b>A</b> Logo links</span></label>
+      <label class="kopf-kachel"><input type="radio" name="kopfVariante" value="B" class="visually-hidden">
+        <svg viewBox="0 0 64 34" aria-hidden="true"><rect class="k-papier" x="0.5" y="0.5" width="63" height="33" rx="2"/><path class="k-text" d="M4 5.5h18M4 9h14M4 12.5h16"/><rect class="k-logo" x="45" y="3.5" width="15" height="6" rx="1"/><rect class="k-nr" x="45" y="11" width="15" height="7"/><path class="k-linie" d="M4 20.5h56"/><path class="k-rest" d="M4 24.5h30M4 28h44"/></svg>
+        <span><b>B</b> Logo rechts</span></label>
+      <label class="kopf-kachel"><input type="radio" name="kopfVariante" value="C" class="visually-hidden">
+        <svg viewBox="0 0 64 34" aria-hidden="true"><rect class="k-papier" x="0.5" y="0.5" width="63" height="33" rx="2"/><rect class="k-logo" x="4" y="3.5" width="8" height="7" rx="1"/><path class="k-firma" d="M15 7h18"/><path class="k-text" d="M46 4.5h14M49 7.5h11M47 10.5h13"/><path class="k-linie" d="M4 13.5h56"/><path class="k-text" d="M4 17h16M4 20.5h13"/><rect class="k-nr" x="45" y="15.5" width="15" height="7"/><path class="k-linie" d="M4 25h56"/><path class="k-rest" d="M4 29h40"/></svg>
+        <span><b>C</b> Kopfband</span></label>
+    </fieldset>
+    <label class="check kopf-fuss"><input type="checkbox" id="profFusszeile"> Fusszeile mit Kontakt auf jeder Seite <small>links Firma und Kontakt in einer Zeile (rund 120 Zeichen, was nicht Platz hat, endet mit «…»), rechts die Seitenzahl – zu A, B oder C</small></label>
+    <div class="kopf-vorschau" id="kopfVorschau" role="img" aria-label="Vorschau des Deckblatt-Kopfs"><div class="kopf-papier print-area" id="kopfPapier" aria-hidden="true"></div></div>
+    <p class="help kopf-hinweis" id="kopfHinweis" role="status" aria-live="polite"></p>
+    <div class="prof-row kopf-felder">
+      <label class="kopf-firma"><span>Firmenname <small>für Kopf C und die Fusszeile</small></span><input type="text" id="profFirma" maxlength="60" autocomplete="organization" placeholder="z. B. Muster Ingenieure AG"></label>
+      <label class="kopf-hoehe-label" for="profLogoHoehe"><span>Logo-Höhe <small>höchstens</small></span>
+        <span class="kopf-hoehe"><input type="range" id="profLogoHoehe" min="10" max="35" step="1" value="18" aria-describedby="kopfHoeheHelp"><output id="profLogoHoeheWert" for="profLogoHoehe">18 mm</output></span></label>
+    </div>
+    <p class="help" id="kopfHoeheHelp">Ein breites Logo bleibt flacher (A höchstens 45 mm breit, B 80 mm, C 60 mm); eine kleine Bilddatei wird nicht vergrössert.</p>
+    <label class="wide"><span>Kontakt <small>für Kopf C und die Fusszeile · bis 3 Zeilen à 60 Zeichen</small></span><textarea id="profKontakt" rows="2" maxlength="190" placeholder="Tel. 044 000 00 00 · info@muster.ch&#10;www.muster.ch"></textarea></label>
     <div class="prof-row">
       <label>Standard-Ø<select id="profDs"></select></label>
       <label>Standard-Stahlsorte<select id="profSorte"></select></label>

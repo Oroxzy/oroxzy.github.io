@@ -19,6 +19,7 @@ const MODULES = [
   './tests-xlsx.js', // Excel aus Vorlage
   './tests-bvbs.js', // ABS-Datei (BVBS BF2D) und CSV
   './tests-print.js', // Drucklayout (Seitenumbruch)
+  './tests-kopf.js', // Kopf im Druck (Profil): Kopf A/B/C, Fusszeile mit Kontakt, Seitenaufteilung
   './tests-snap.js', // Einrasten beim Ziehen
   './tests-revision.js', // Revisionen: Stand einfrieren, Änderungen markieren
   './tests-inputs.js', // Eingabehilfen und Beispielliste

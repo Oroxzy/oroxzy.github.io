@@ -16,7 +16,8 @@ import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recor
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE, KETTE_MAX, TEMPLATES_MAX } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
-import { renderPrint } from './print.js';
+import { renderPrint, kopfVorschau, seitenPlan } from './print.js';
+import { sanitizeKopf, kopfGewaehlt, kontaktZeilen, fussZeile, KONTAKT_ZEILEN, KONTAKT_ZEILE_MAX, FUSS_ZEICHEN } from './kopf.js';
 import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, REV_MARK_PX, contentStamp, changedSinceIssue } from './revision.js';
 import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
 import { evalExpr, isExpression, stkCheck, stkFieldText, spacingFromFields, legLengthCheck, accessoryHeight, angleCheck, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
@@ -4041,7 +4042,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
     if (result.kind === 'profile') {
       const cur = state.profile;
       const n = (cur.vorlagen || []).length;
-      const lost = [cur.verfasser ? 'Firmenkopf' : '', cur.logo ? 'Logo' : '', n ? `${n} eigene Excel-Vorlage${n === 1 ? '' : 'n'}` : ''].filter(Boolean);
+      const lost = [cur.verfasser ? 'Firmenkopf' : '', cur.logo ? 'Logo' : '', kopfGewaehlt(cur.kopf) ? 'Kopf im Druck' : '', n ? `${n} eigene Excel-Vorlage${n === 1 ? '' : 'n'}` : ''].filter(Boolean);
       if (lost.length) {
         const choice = await askChoice({
           title: 'Profil ersetzen?',
@@ -4052,9 +4053,11 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       }
       state.profile = result.profile;
       saveProfile();
+      const logoOk = await pruefeLogo();
       renderPalette();
       renderProfileDialog();
-      toast('Profil geladen.');
+      if (logoOk) toast('Profil geladen.');
+      else toast('Profil geladen. Das Logo darin lässt sich nicht anzeigen (Datei beschädigt?) und wird nicht gedruckt – im Profil neu wählen oder entfernen.', 8000);
       return;
     }
     if (!(await confirmDraft())) return;
@@ -4133,7 +4136,7 @@ function renderProfileDialog() {
   const p = state.profile;
   $('profVerfasser').value = p.verfasser;
   $('profName').value = prefGet('name', '');
-  $('profLogoPreview').hidden = !p.logo;
+  $('profLogoPreview').hidden = !p.logo || logoDefekt();
   $('profLogoRemove').hidden = !p.logo;
   if (p.logo) $('profLogoPreview').src = p.logo;
   $('profDs').innerHTML = dsOptions(p.standard.ds);
@@ -4150,7 +4153,174 @@ function renderProfileDialog() {
     return `<label class="tpl-use"><input type="radio" name="${name}" value="${esc(v.id)}"${current === v.id ? ' checked' : ''}> ${label}</label>`;
   };
   $('templateList').innerHTML = items.map((v) => `<li><span class="tpl-name">${esc(v.name)}</span>${use(v, 'stab')}${use(v, 'matten')}${v.href ? ` <a href="${v.href}" download>herunterladen</a>` : ` <button type="button" class="icon" data-tpl-del="${esc(v.id)}" title="Vorlage entfernen" aria-label="Vorlage ${esc(v.name)} entfernen">✕</button>`}</li>`).join('');
+  renderKopfFields();
 }
+
+// ---------- Kopf im Druck (Profil, kopf.js): Wahl A/B/C, Fusszeile, Firmenname, Kontakt, Logo-Höhe, Vorschau ----------
+// Die Vorschau ist der echte Kopf aus print.js (kopfVorschau) mit der offenen Liste, verkleinert auf die Dialogbreite.
+const KOPF_NAMEN = { A: 'Kopf A, Logo links', B: 'Kopf B, Logo rechts', C: 'Kopf C, Kopfband' };
+let kopfNote = ''; // Hinweis zum Kontakt (zu lang / gekürzt) bis zur nächsten Änderung
+let kopfTimer = null;
+
+function renderKopfFields() {
+  const k = state.profile.kopf;
+  for (const radio of document.querySelectorAll('input[name="kopfVariante"]')) radio.checked = radio.value === k.variante;
+  $('profFusszeile').checked = k.fusszeile;
+  $('profFirma').value = k.firma;
+  $('profKontakt').value = k.kontakt;
+  showLogoHoehe(k.logoHoehe);
+  kopfNote = '';
+  renderKopfVorschau(true);
+}
+
+function showLogoHoehe(mm) {
+  $('profLogoHoehe').value = String(mm);
+  $('profLogoHoehe').setAttribute('aria-valuetext', `${mm} mm`);
+  $('profLogoHoeheWert').textContent = `${mm} mm`;
+}
+
+// now: sofort zeichnen (Wahl, Häkchen, Öffnen); beim Tippen kurz warten
+function renderKopfVorschau(now = false) {
+  clearTimeout(kopfTimer);
+  if (!now) { kopfTimer = setTimeout(() => renderKopfVorschau(true), 80); return; }
+  const k = state.profile.kopf;
+  const prof = druckProfil();
+  const model = outputModel();
+  // ohne Projektverfasser in der Liste: der aus dem Profil (so beginnt jede neue Liste)
+  const view = model.projekt.verfasser ? model : { ...model, projekt: { ...model.projekt, verfasser: state.profile.verfasser } };
+  let html = '';
+  let plan = null;
+  try {
+    // Plan und Seitenzahl einmal, ohne den ganzen Druck zu zeichnen (lange Listen: Tippen bleibt flüssig)
+    const sp = seitenPlan(view, prof);
+    plan = sp.plan;
+    html = kopfVorschau(view, prof, sp);
+  } catch (error) {
+    console.error(error);
+  }
+  $('kopfPapier').innerHTML = html;
+  $('kopfVorschau').setAttribute('aria-label', `Vorschau des Deckblatt-Kopfs: ${KOPF_NAMEN[k.variante]}${k.fusszeile ? ', mit Fusszeile' : ''}`);
+  const notes = [kopfNote];
+  if (k.variante === 'C' && !prof.logo && !k.firma && !k.kontakt) notes.push('Kopf C zeigt Logo, Firmenname und Kontakt – ohne sie bleibt nur der Projektverfasser.');
+  if (k.fusszeile && !k.firma && !k.kontakt) notes.push('Fusszeile ohne Firmenname und Kontakt: dort steht nur die Seitenzahl.');
+  if (logoDefekt()) notes.push('Das Logo im Profil lässt sich nicht anzeigen (Datei beschädigt?) und wird nicht gedruckt – oben neu wählen oder entfernen.');
+  else if (k.variante !== 'A' && !prof.logo) notes.push('Noch kein Logo gewählt (oben).');
+  if (k.fusszeile && fussZeile(k).gekuerzt) notes.push(`Fusszeile: Firma und Kontakt sind länger als eine Zeile (rund ${FUSS_ZEICHEN} Zeichen) – der Rest endet mit «…».`);
+  // sehr volles Deckblatt: der Druck verkleinert Logo bzw. Kopfband (die Vorschau zeigt es schon so)
+  const voll = !plan ? [] : [prof.logo && plan.logoMm < k.logoHoehe ? `Logo ${plan.logoMm} statt ${k.logoHoehe} mm hoch` : '',
+    plan.kompakt ? 'Kopfband einzeilig' : '', plan.revsWeg ? 'Revisionen auf Seite 2' : '',
+    plan.sumCut !== null && plan.sumCut !== undefined ? 'Zusammenfassung zum Teil auf Seite 2' : ''].filter(Boolean);
+  if (voll.length) notes.push(`Deckblatt dieser Liste sehr voll: dort ${voll.join(', ')}.`);
+  $('kopfHinweis').textContent = notes.filter(Boolean).join(' ');
+  fitKopfVorschau();
+}
+
+// Wahl oder Häkchen geändert: die Vorschau sanft in Sicht rollen (der Dialog scrollt, der Fokus bleibt), höchstens so
+// weit, dass die Kacheln oben sichtbar bleiben – sie tragen den Fokus. Im niedrigen Fenster (oder bei grosser Schrift)
+// sieht man dann die Kacheln und darunter so viel Vorschau wie Platz hat.
+function kopfVorschauInSicht() {
+  const dialog = $('profileDialog');
+  const d = dialog.getBoundingClientRect();
+  const b = $('kopfVorschau').getBoundingClientRect();
+  const k = dialog.querySelector('.kopf-wahl').getBoundingClientRect();
+  const delta = Math.min(b.bottom + 8 - d.bottom, k.top - 8 - d.top);
+  if (!(delta > 0) || !dialog.offsetHeight) return;
+  const zoom = d.height / dialog.offsetHeight || 1; // CSS zoom (Schriftgrösse): Rechteck gezoomt, scrollTop nicht
+  const smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  dialog.scrollBy({ top: delta / zoom, behavior: smooth ? 'smooth' : 'auto' });
+}
+
+// Papier (198 mm) auf die Breite des Rahmens verkleinern; die Höhe des Rahmens folgt
+function fitKopfVorschau() {
+  const box = $('kopfVorschau');
+  const paper = $('kopfPapier');
+  const width = box.clientWidth;
+  if (!width || !paper.offsetWidth) return;
+  const scale = width / paper.offsetWidth;
+  const transform = `scale(${scale})`;
+  const height = `${Math.ceil(paper.offsetHeight * scale)}px`;
+  if (paper.style.transform !== transform) paper.style.transform = transform;
+  if (box.style.height !== height) box.style.height = height;
+}
+
+function initKopf(saveSoon) {
+  const change = (part, now = false) => {
+    state.profile.kopf = sanitizeKopf({ ...state.profile.kopf, ...part });
+    saveSoon();
+    renderKopfVorschau(now);
+  };
+  // Kachel und Häkchen: sofort zeichnen und die Vorschau in Sicht holen
+  const choose = (part) => {
+    change(part, true);
+    requestAnimationFrame(kopfVorschauInSicht);
+  };
+  document.querySelector('#profileDialog .kopf-wahl').addEventListener('change', (event) => {
+    if (event.target.name === 'kopfVariante') choose({ variante: event.target.value });
+  });
+  $('profFusszeile').addEventListener('change', () => choose({ fusszeile: $('profFusszeile').checked }));
+  $('profLogoHoehe').addEventListener('input', () => {
+    const mm = Number($('profLogoHoehe').value);
+    showLogoHoehe(mm);
+    change({ logoHoehe: mm });
+  });
+  $('profFirma').addEventListener('input', () => change({ firma: $('profFirma').value }));
+  $('profFirma').addEventListener('change', () => { $('profFirma').value = state.profile.kopf.firma; });
+  // Kontakt: höchstens 3 Zeilen à 60 Zeichen – beim Tippen sagen, dass der Rest wegfällt, beim Verlassen zeigen, was bleibt
+  const tooLong = () => {
+    const typed = kontaktZeilen($('profKontakt').value);
+    return typed.length > KONTAKT_ZEILEN || typed.some((x) => x.length > KONTAKT_ZEILE_MAX);
+  };
+  const limit = `höchstens ${KONTAKT_ZEILEN} Zeilen à ${KONTAKT_ZEILE_MAX} Zeichen`;
+  $('profKontakt').addEventListener('input', () => {
+    kopfNote = tooLong() ? `Kontakt zu lang (${limit}): der Rest fällt weg.` : '';
+    change({ kontakt: $('profKontakt').value });
+  });
+  $('profKontakt').addEventListener('change', () => {
+    kopfNote = tooLong() ? `Kontakt gekürzt (${limit}).` : '';
+    $('profKontakt').value = state.profile.kopf.kontakt;
+    renderKopfVorschau(true);
+  });
+  // Rahmenbreite (Fenster, Schriftgrösse) und Papierhöhe (Logo geladen) ändern sich: neu einpassen – im nächsten Bild,
+  // nicht im Beobachter selbst (die neue Höhe des Rahmens meldete er sonst gleich wieder: Fehler «ResizeObserver loop»)
+  if (window.ResizeObserver) {
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitKopfVorschau);
+    });
+    ro.observe($('kopfVorschau'));
+    ro.observe($('kopfPapier'));
+  }
+}
+
+// zeigt der Browser das Bild? (decode scheitert bei beschädigten oder abgeschnittenen Dateien, auch wenn der Kopf lesbar ist)
+async function bildLesbar(src) {
+  const img = new Image();
+  img.src = src;
+  try {
+    await img.decode();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Logo aus dem gespeicherten oder einem geladenen Profil (K5-4): zeigt der Browser es nicht (beschädigt, abgeschnitten),
+// druckt der Kopf ohne Logo statt mit leerem Rahmen, und der Profil-Dialog sagt es. Das Profil selbst bleibt, wie es ist
+// (kein stilles Überschreiben); ein intaktes Logo druckt unverändert (druckProfil ist dann state.profile).
+let logoPruefung = { logo: '', ok: true, warten: Promise.resolve(true) };
+function pruefeLogo() {
+  const logo = state.profile.logo;
+  if (!logo) return Promise.resolve(true);
+  if (logoPruefung.logo !== logo) {
+    const p = { logo, ok: true, warten: null };
+    p.warten = bildLesbar(logo).then((ok) => { p.ok = ok; return ok; });
+    logoPruefung = p;
+  }
+  return logoPruefung.warten;
+}
+const logoDefekt = () => Boolean(state.profile.logo) && logoPruefung.logo === state.profile.logo && !logoPruefung.ok;
+const druckProfil = () => (logoDefekt() ? { ...state.profile, logo: '' } : state.profile);
 
 const readAs = (file, how) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -4166,11 +4336,16 @@ function initProfile() {
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
   });
   let profTimer = null;
-  $('profVerfasser').addEventListener('input', () => {
-    state.profile.verfasser = $('profVerfasser').value;
+  const saveSoon = () => {
     clearTimeout(profTimer);
     profTimer = setTimeout(saveProfile, 400); // das Profil trägt alle Excel-Vorlagen mit
+  };
+  $('profVerfasser').addEventListener('input', () => {
+    state.profile.verfasser = $('profVerfasser').value;
+    saveSoon();
+    if (!state.model.projekt.verfasser) renderKopfVorschau(); // die Vorschau zeigt dann den aus dem Profil
   });
+  initKopf(saveSoon);
   $('profVerfasser').addEventListener('change', () => {
     // leeres Feld in der aktuellen Liste gleich füllen
     if (!state.model.projekt.verfasser && state.profile.verfasser) {
@@ -4186,10 +4361,16 @@ function initProfile() {
     const file = $('profLogo').files[0];
     $('profLogo').value = '';
     if (!file) return;
+    // abgelehnt (zu gross, kein PNG/JPG/SVG, nicht lesbar): das bisherige Logo bleibt
     if (file.size > 400 * 1024) { toast('Logo zu gross (höchstens 400 KB).'); return; }
-    state.profile.logo = await readAs(file, 'dataurl');
+    let logo = '';
+    try { logo = await readAs(file, 'dataurl'); } catch { toast('Logo nicht lesbar: Die Datei lässt sich nicht öffnen.'); return; }
+    if (!sanitizeProfile({ ...state.profile, logo }).logo) { toast('Logo nicht lesbar (PNG, JPG oder SVG).'); return; }
+    // ein Bild, das der Browser nicht zeigen kann (Datei beschädigt oder abgeschnitten), gar nicht erst übernehmen
+    if (!(await bildLesbar(logo))) { toast('Logo nicht lesbar: Das Bild lässt sich nicht anzeigen (Datei beschädigt?).'); return; }
+    state.profile.logo = logo;
     state.profile = sanitizeProfile(state.profile);
-    if (!state.profile.logo) toast('Logo nicht lesbar (PNG, JPG oder SVG).');
+    logoPruefung = { logo: state.profile.logo, ok: true, warten: Promise.resolve(true) };
     saveProfile();
     renderProfileDialog();
   });
@@ -4293,8 +4474,9 @@ async function runExport(kind) {
 
 async function printList() {
   if (!(await confirmDraft())) return;
+  await pruefeLogo();
   try {
-    $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
+    $('printArea').innerHTML = renderPrint(outputModel(), druckProfil());
   } catch (error) {
     console.error(error);
     toast('Druckansicht nicht verfügbar.');
@@ -4588,6 +4770,7 @@ async function init() {
   });
 
   state.profile = sanitizeProfile(await kvGet('profil'));
+  pruefeLogo().then((ok) => { if (!ok && $('profileDialog').open) renderProfileDialog(); });
   // Bibliothek: was ältere Fassungen unter arbeit/zuletzt/dateien gesichert haben, übernehmen (auch von alten Tabs)
   let migrated = null;
   try { migrated = await migrate(); } catch (error) { console.warn(error); }
@@ -4779,7 +4962,7 @@ async function init() {
     // lässt sich hier nicht aufhalten) – nach dem Druck sagen, was gedruckt wurde
     printedUnrevised = Boolean(pendingIssue && pendingIssue !== pending);
     try {
-      $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
+      $('printArea').innerHTML = renderPrint(outputModel(), druckProfil());
     } catch (error) {
       console.error(error);
     }

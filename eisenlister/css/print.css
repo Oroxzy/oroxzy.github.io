@@ -151,3 +151,36 @@
 
 /* Bewehrungsgehalt unter dem Gesamttotal (nur mit Betonvolumen) */
 :is(.pp-sum, .pp-matsum) tfoot tr.pp-gehalt td { font-weight: 400; }
+
+/* Firmenkopf nach Wahl im Profil (js/kopf.js, print.js coverHead). Höhen rechnet print.js headMm mit: Logo höchstens wie
+   gewählt (Inline-Stil max-height/max-width), Nr.-Kasten 12.8 mm (mehr, wenn die Spalte schrumpft und die Nr. umbricht),
+   Kopfband mit Linie und Abständen 5.9 mm.
+   B: Projektverfasser links, rechts das Logo über der Listen-/Plan-Nr. */
+.pp-kopf-b .pp-verfasser { min-width: 0; }
+/* die rechte Spalte schrumpft wie die Nr. bei A (eine lange Listen-/Plan-Nr. bricht um statt über den Rand), nie unter das Logo */
+.pp-kopf-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2mm; flex: 0 1 auto; }
+.pp-kopf-r .pp-logo, .pp-band .pp-logo { display: block; }
+/* C: Kopfband – Logo und Firmenname gross links, Kontakt klein rechtsbündig (Spalte höchstens 62 mm, schrumpft nicht),
+   darunter die Linie; Firmenname nach Länge 16/13/11 pt (kopf.js firmaStufe), höchstens 4 Zeilen */
+.pp-band { display: flex; align-items: center; justify-content: space-between; gap: 5mm; border-bottom: 0.4mm solid #000; padding-bottom: 2.5mm; margin-bottom: 3mm; }
+.pp-band-firma { display: flex; align-items: center; gap: 4mm; min-width: 0; flex: 1 1 0; }
+.pp-band-firma .pp-logo { flex: none; }
+.pp-band-firma strong { min-width: 0; font-size: 16pt; line-height: 1.15; overflow-wrap: anywhere; max-height: 4.6em; overflow: hidden; }
+.pp-band-firma strong.m { font-size: 13pt; }
+.pp-band-firma strong.s { font-size: 11pt; }
+.pp-band-kontakt { flex: none; max-width: 62mm; text-align: right; font-size: 8pt; line-height: 1.3; color: #222; overflow-wrap: anywhere; }
+/* kompakt (print.js planCover, nur bei sehr vollem Deckblatt): Firmenname und Kontakt je eine Zeile, gekürzt mit «…».
+   Der Firmenname (mit Logo) so breit, wie er ist; der Kontakt nimmt den Rest der Zeile, mindestens 40 mm – erst wenn
+   beides nicht passt, wird der Firmenname gekürzt */
+.pp-band-kompakt :is(.pp-band-firma strong, .pp-band-kontakt) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-band-kompakt .pp-band-firma { flex: 0 1 auto; }
+.pp-band-kompakt .pp-band-kontakt { flex: 1 1 40mm; min-width: 40mm; max-width: none; }
+/* Fusszeile mit Kontakt: unter dem Hinweis zur Richtlinie eine Zeile Firma · Kontakt (gekürzt mit «…») und «Seite x/n» */
+.pp-foot.pp-foot-k { display: block; }
+.pp-foot-line { display: flex; justify-content: space-between; gap: 6mm; }
+.pp-foot-rl { margin-bottom: 0.3mm; }
+.pp-foot-kontakt { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #222; }
+
+/* Vorschau des Kopfs im Profil (app.js, print.js kopfVorschau): Papier, verkleinert; die Fusszeile steht unten */
+.pp-vorschau { position: relative; padding-bottom: 9mm; }
+.pp-vorschau-luecke { height: 14mm; margin: 2mm 0 3mm; background: repeating-linear-gradient(180deg, #e5e7eb 0 2.6mm, transparent 2.6mm 5.2mm); opacity: 0.7; }

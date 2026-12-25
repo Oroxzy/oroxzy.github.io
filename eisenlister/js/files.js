@@ -1,9 +1,10 @@
 // Dateien von Eisenlister Web (ohne DOM):
 //   .eisenliste   Projekt mit Liste(n) als JSON { format: 'eisenlister', v: 1, projekt }
-//   .eisenprofil  Firmenkopf, Logo, Excel-Vorlagen, Favoriten { format: 'eisenlister-profil', v: 1, … }
+//   .eisenprofil  Firmenkopf, Logo, Kopf im Druck, Excel-Vorlagen, Favoriten { format: 'eisenlister-profil', v: 1, … }
 import { looksLikeModel, sanitizeModel, replacedNote, newId } from './model.js';
 import { DIAMETERS } from './rebar-core.js';
 import { tr } from '../shared/i18n.js';
+import { createKopf, sanitizeKopf } from './kopf.js';
 
 export const EXT_LIST = '.eisenliste';
 export const EXT_PROFILE = '.eisenprofil';
@@ -35,7 +36,7 @@ const TEMPLATE_MAX = 4 * 1024 * 1024; // base64
 export const TEMPLATES_MAX = 10;
 
 export function createProfile() {
-  return { format: PROFILE_FORMAT, v: 1, verfasser: '', logo: '', vorlagen: [], standardVorlage: 'standard', standardVorlageMatten: 'standard', favoriten: [], standard: { ds: 10, sorte: 'B500B' } };
+  return { format: PROFILE_FORMAT, v: 1, verfasser: '', logo: '', vorlagen: [], standardVorlage: 'standard', standardVorlageMatten: 'standard', favoriten: [], standard: { ds: 10, sorte: 'B500B' }, kopf: createKopf() };
 }
 
 export function sanitizeProfile(raw) {
@@ -56,6 +57,9 @@ export function sanitizeProfile(raw) {
   out.favoriten = (Array.isArray(src.favoriten) ? src.favoriten : []).filter((f) => typeof f === 'string' && /^[\w-]{1,40}$/.test(f)).slice(0, 20);
   const std = src.standard && typeof src.standard === 'object' ? src.standard : {};
   out.standard = { ds: DIAMETERS.includes(Number(std.ds)) ? Number(std.ds) : 10, sorte: typeof std.sorte === 'string' && std.sorte ? std.sorte.slice(0, 20) : 'B500B' };
+  // Kopf im Druck (kopf.js): ältere Profile ohne kopf → Kopf A, 18 mm Logo, ohne Fusszeile (Druck wie bisher). Das Format
+  // bleibt v: 1 – ältere Fassungen der App lassen kopf beim Lesen einfach weg.
+  out.kopf = sanitizeKopf(src.kopf);
   return out;
 }
 

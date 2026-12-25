@@ -195,6 +195,42 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 .profile-dialog label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
 .prof-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 #profLogoPreview { max-height: 48px; max-width: 160px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: #fff; }
+/* Kopf im Druck (js/kopf.js): drei Kacheln A/B/C (Radioknöpfe, Pfeiltasten), Häkchen Fusszeile, Felder und Vorschau.
+   Bildchen und Vorschau sind Papier: weiss auch im Dunkeln */
+.profile-dialog { max-width: 720px; }
+.kopf-wahl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
+.profile-dialog .kopf-kachel { position: relative; margin: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font-size: 13px; cursor: pointer; }
+.kopf-kachel svg { display: block; width: 100%; height: auto; aspect-ratio: 64 / 34; }
+.kopf-kachel span { text-align: center; line-height: 1.25; }
+.kopf-kachel:hover { border-color: var(--muted); }
+.kopf-kachel:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.kopf-kachel:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kopf-kachel .k-papier { fill: #fff; stroke: #94a3b8; stroke-width: 1; }
+.kopf-kachel .k-logo { fill: #c2410c; }
+.kopf-kachel .k-nr { fill: none; stroke: #1e293b; stroke-width: 1.2; }
+.kopf-kachel :is(.k-text, .k-rest, .k-linie, .k-firma) { fill: none; stroke-linecap: round; }
+.kopf-kachel .k-text { stroke: #334155; stroke-width: 1.6; }
+.kopf-kachel .k-firma { stroke: #0f172a; stroke-width: 3.2; }
+.kopf-kachel .k-linie { stroke: #0f172a; stroke-width: 0.9; stroke-linecap: butt; }
+.kopf-kachel .k-rest { stroke: #cbd5e1; stroke-width: 1.6; }
+/* nur das Häkchen «Fusszeile» (andere Dialoge mit .profile-dialog, z. B. «Stückzahl aus Verteilung», behalten ihr label.check) */
+.profile-dialog label.kopf-fuss { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+.profile-dialog label.kopf-fuss small { flex-basis: 100%; padding-left: 28px; color: var(--muted); font-size: 12px; }
+.profile-dialog label.kopf-fuss input { width: 20px; height: 20px; margin: 0; }
+.kopf-felder > .kopf-firma { flex: 1 1 260px; }
+.kopf-felder > .kopf-firma input { width: 100%; }
+.kopf-felder > .kopf-hoehe-label { flex: 0 1 230px; }
+.kopf-felder { align-items: stretch; }
+.kopf-felder > label { justify-content: space-between; }
+.kopf-hoehe { display: flex; align-items: center; gap: 8px; min-height: var(--ctl-h); }
+@container app (max-width: 980px) { .kopf-hoehe { min-height: var(--ctl-h-touch); } }
+.kopf-hoehe input { flex: 1; min-width: 100px; accent-color: var(--accent); }
+.kopf-hoehe output { min-width: 4.2em; color: var(--text); font-variant-numeric: tabular-nums; }
+#kopfHoeheHelp, .kopf-hinweis { margin: 4px 0 0; }
+.kopf-hinweis:empty { display: none; }
+.kopf-hinweis { color: var(--text); }
+.kopf-vorschau { position: relative; overflow: hidden; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12); }
+.kopf-vorschau > .kopf-papier.print-area { display: block; position: absolute; left: 0; top: 0; width: 198mm; padding: 5mm; box-sizing: border-box; transform-origin: 0 0; background: #fff; color: #000; pointer-events: none; }
 .template-list { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .template-list label { flex-direction: row; align-items: center; display: inline-flex; color: var(--text); margin: 0; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
