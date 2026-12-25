@@ -148,9 +148,9 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 /* Springer der Begrüssung: Ausschnitt aus dem Blatt der Pixel-Figuren (pixel/units.png, Bilder zu 96 × 96, doppelt gross),
    Zeile 1 = weisser Springer, Fenster ab Bildpunkt (17, 24). Er atmet und steigt dann zweimal auf (Bilder 0, 1, 15–18,
    wie beim Jubel); bewegt wird nur background-position, nie transform (siehe board-pixel.js pulse) */
-.welcome-piece { float: right; width: 100px; height: 136px; margin: 2px 0 4px 12px; background: url(../pixel/units.png?v=27) no-repeat;
-  background-size: 5184px 2496px; background-position: -34px -240px; image-rendering: pixelated; }
-html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-xmas.png?v=27); }
+.welcome-piece { float: right; width: 100px; height: 136px; margin: 2px 0 4px 12px; background: url(../pixel/units.png?v=30) no-repeat;
+  background-size: auto 2496px; background-position: -34px -240px; image-rendering: pixelated; }
+html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-xmas.png?v=30); }
 /* Schneeflocken im Wintermodus (snow.js): ein Canvas genau über den 8 × 8 Feldern, über Brett und Figuren, im Baum vor
    #promotion und den Einblendungen und darum darunter. Klicks gehen hindurch aufs Brett */
 .snow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }

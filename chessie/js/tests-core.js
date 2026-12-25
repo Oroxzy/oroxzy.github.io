@@ -21,7 +21,7 @@ import { notebookTests } from './tests-notebook.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
-import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, idleShare, IDLE_PARTS, IDLE_FADE, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
+import { UNIT, SHEET, ANIM, LIMIT, DOWN, unitRow, idleFrame, idleShare, breathFrame, IDLE_PARTS, IDLE_FADE, squareSeed, animFrame, facing, homeFacing, planScene, actorAt, victimAt, mateAt, CHEER, CHEER_REST, cheerPlan, cheerAt, WEEP, PUDDLE, weepPeriod, weepPlan, weepAt, puddleAt } from './units.js';
 import { snowing, onLight, makeFlake, fall, place, KINDS, BOARD, COUNT } from './snow.js';
 import { emptyGame, seatFor, checkMove, canResign, CODE, ALPHABET } from './room-rules.js';
 import { codeIn } from './online.js';
@@ -257,7 +257,7 @@ export async function runTests() {
   check('Bewegung: eigener Zug ist schneller, ohne Vorlauf', [motionTiming('fast', 1), motionTiming('fast', 9.9).duration < motionTiming('slow', 1).duration], [{ delay: 0, duration: 266 }, true]);
 
   // Pixel-Figuren (units.js): Blatt, Bildwahl, Ablauf eines Zugs als Szene
-  check('Figuren: Blatt hat 12 Zeilen Figuren und eine Zeile Schatten', [SHEET.width, SHEET.height, unitRow('w', 'p'), unitRow('w', 'k'), unitRow('b', 'p'), unitRow('b', 'k')], [UNIT.width * 27, UNIT.height * 13, 0, 5, 6, 11]);
+  check('Figuren: Blatt hat 12 Zeilen Figuren und eine Zeile Schatten', [SHEET.width, SHEET.height, unitRow('w', 'p'), unitRow('w', 'k'), unitRow('b', 'p'), unitRow('b', 'k')], [UNIT.width * 30, UNIT.height * 13, 0, 5, 6, 11]);
   check('Figuren: jede Bewegung hat eigene Bilder', Object.values(ANIM).flat().sort((a, b) => a - b), [...Array(UNIT.frames).keys()]);
   const breath = (seed, lively) => [...Array(12).keys()].map((tick) => idleFrame(tick, seed, lively)).join('');
   check('Ruhe: zwei Bilder, 5 von 12 Ticks eingeatmet', breath(0), '111110000000');
@@ -274,6 +274,8 @@ export async function runTests() {
   check('Ruhe weich: nie ein Sprung, jede Stufe ist ein Viertel', idleSeeds.filter((seed) => [false, true].some((lively) => idleTicks.some((tick) => Math.abs(idleShare(tick + 1 / IDLE_PARTS, seed, lively) - idleShare(tick, seed, lively)) > 1 / IDLE_FADE + 1e-9))), []);
   check('Ruhe weich: jeder Übergang wird fertig, auch bei der gewählten Figur', [false, true].map((lively) => idleSeeds.every((seed) => { const all = idleTicks.map((tick) => idleShare(tick, seed, lively)); return all.includes(0) && all.includes(1); })), [true, true]);
   check('Ruhe weich: drei Teile nach dem Wechsel zeigt die Figur genau das Bild von idleFrame', idleSeeds.filter((seed) => [...Array(12).keys()].some((tick) => { const share = idleShare(tick + (IDLE_FADE - 1) / IDLE_PARTS, seed); return share !== idleFrame(tick, seed); })), []);
+  check('Ruhe weich: jede Stufe hat ihr eigenes gezeichnetes Bild, aus- und eingeatmet sind die zwei Ruhebilder', [0, 0.25, 0.5, 0.75, 1].map(breathFrame), [0, 27, 28, 29, 1]);
+  check('Ruhe weich: es gibt zu jeder Stufe ein Bild', idleSeeds.filter((seed) => [false, true].some((lively) => idleTicks.some((tick) => !Number.isInteger(breathFrame(idleShare(tick, seed, lively)))))), []);
   check('Ruhe weich: der Turm steht still', idleTicks.map((tick) => idleShare(tick, 3, true, 'r')).some(Boolean), false);
   check('Bildfolge: Gehen in zwei Schritten durchläuft die vier Bilder zweimal', [0, 0.13, 0.26, 0.38, 0.5, 0.63, 0.76, 0.88, 1].map((p) => animFrame('walk', p, 2)), [2, 3, 4, 5, 2, 3, 4, 5, 5]);
   check('Bildfolge: Schlag bleibt am Ende beim letzten Bild', [animFrame('strike', 0), animFrame('strike', 0.5), animFrame('strike', 1), animFrame('die', 1)], [6, 7, 8, DOWN]);

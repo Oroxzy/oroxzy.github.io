@@ -5,7 +5,7 @@
 // Ein Bild ist 96 × 96 Bildpunkte, der Standpunkt der Figur (Mitte der Füsse) liegt bei (42, 82). Ein Feld misst wie im
 // Brettbild 50 Punkte; es liegt im Bild bei x 17…67, y 42…92. In Ruhe ragt keine Figur mehr als 10 Punkte darüber;
 // der Platz rundum ist für Waffen, Sprünge und liegende Figuren.
-export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50, frames: 27 };
+export const UNIT = { width: 96, height: 96, anchorX: 42, anchorY: 82, cell: 50, frames: 30 };
 // Zeilen des Blatts: erst Weiss, dann Schwarz, je p n b r q k; darunter eine Zeile mit den Schatten und den Pfützen
 export const TYPES = ['p', 'n', 'b', 'r', 'q', 'k'];
 // Weihnachten (--xmas, im Dezember): nur die Bauern tragen eine Mütze; die anderen Figuren bleiben, wie sie sind
@@ -28,6 +28,7 @@ export const ANIM = {
   weep: [19, 20, 21, 22],   // Weinen der Verlierer: Kopf hängt, Schluchzer, eine Träne fällt, aufschauen und schniefen (WEEP)
   sob: [23, 24],            // nur der König: liegt matt am Boden und weint
   howl: [25, 26],           // kurz losheulen: feine Tröpfchen fliegen im Bogen
+  breath: [27, 28, 29],     // Zwischenhaltungen der Ruhe: ein Viertel, die Hälfte, drei Viertel eingeatmet (breathFrame)
 };
 export const FLINCH = ANIM.die[0], DOWN = ANIM.die[3];
 // Schatten: Spalte 0 klein (Bauer), 1 mittel, 2 gross (König, Springer), 3 liegend
@@ -45,8 +46,9 @@ export function idleFrame(tick, seed, lively = false, type = '') {
 }
 // Weicher Wechsel der Ruhe: Die zwei Bilder unterscheiden sich um einen Bildpunkt (der Körper hebt sich), ein harter
 // Wechsel ruckt. Darum schaut das Brett IDLE_PARTS-mal je Tick nach (16-mal je Sekunde) und geht nach jedem Wechsel von
-// idleFrame über IDLE_FADE − 1 Zwischenstufen ins neue Bild: Die zwei Bilder liegen dann gemischt übereinander
-// (board-pixel.js unit.breathe). idleShare = Anteil des eingeatmeten Bilds, 0 … 1; tick darf Bruchteile haben.
+// idleFrame über IDLE_FADE − 1 Zwischenhaltungen ins neue Bild. idleShare = wie weit eingeatmet, 0 … 1; tick darf
+// Bruchteile haben. breathFrame = das Bild dazu: Jede Zwischenhaltung ist ein eigenes, scharfes Bild (bis 25.12.2026 lagen
+// die zwei Bilder halb durchsichtig übereinander; der Nutzer sah den doppelten Rand).
 // Die erste Zwischenstufe kommt genau dann, wenn idleFrame wechselt, drei Teile später (188 ms) steht das neue Bild ganz
 // da. Die gewählte Figur wechselt frühestens nach 5/3 Ticks wieder (417 ms), der Übergang ist also immer fertig.
 export const IDLE_PARTS = 4, IDLE_FADE = 4;
@@ -57,6 +59,7 @@ export function idleShare(tick, seed, lively = false, type = '') {
   const part = Math.min(1, (Math.floor(since * IDLE_PARTS + 1e-9) + 1) / IDLE_FADE);
   return breathIn ? part : 1 - part;
 }
+export const breathFrame = (share) => [ANIM.idle[0], ...ANIM.breath, ANIM.idle[1]][Math.round(share * IDLE_FADE)];
 
 // Bild einer laufenden Bewegung: name aus ANIM, progress 0…1; loops = wie oft die Folge in der Zeit durchläuft
 export function animFrame(name, progress, loops = 1) {
