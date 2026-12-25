@@ -90,10 +90,11 @@ function load() {
   return loading;
 }
 
+// Auf dem iPhone heisst angehaltener Ton nach einem Tab-Wechsel oder gesperrtem Bildschirm nicht „suspended“, sondern „interrupted“
 function wake() {
   if (!on || typeof AudioContext === 'undefined') return;
   if (!context) context = new AudioContext({ latencyHint: 'interactive' });
-  if (context.state === 'suspended') context.resume().catch(() => {});
+  if (context.state !== 'running') context.resume().catch(() => {});
 }
 
 function start(name, file) {

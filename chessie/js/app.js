@@ -29,7 +29,7 @@ import { CoachShow } from './coach-show.js';
 import { glow, glowing, onGlow } from './glow.js';
 import { KEYS, HINTS, keyRow, initKeys, ownsKeys } from './keys.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, nudgeResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
-import { Notebook, themeOf, noteMove, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
+import { Notebook, themeOf, noteMove, noteSpot, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
 import { Online, SERVER, newCode, newToken, linkOf, codeIn } from './online.js';
 import { CODE, TOKEN } from './room-rules.js';
 
@@ -279,7 +279,7 @@ function explainLast(current, again = false) {
       const steps = again && lastTold?.fen === fens[index + 1] ? lastTold.steps : coachSteps({ ...momentOf(index), again: same, short }, variety);
       lastTold = { fen: fens[index + 1], steps };
       prepare(steps.flatMap(({ say }) => say));
-      if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot(({ slips }) => Object.assign(slips.findLast(({ ply }) => ply === index) || {}, { halt: 1, ...(short && { short: 1 }) })); }
+      if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot((game) => { Object.assign(game.slips.findLast(({ ply }) => ply === index) || {}, { halt: 1, ...(short && { short: 1 }) }); noteSpot(game, { ...state.grades[index], ply: index, fen: fens[index], uci: state.moves[index], when: Date.now() }); }); }
       const toIt = lesson >= 0 && !learn.done(lesson) ? [{ label: `Lektion „${LESSONS[lesson].title}“`, run: () => toLesson(LESSONS[lesson].id) }] : [];
       // Esc spielt den Zug nicht und öffnet auch keine Lektion: Es entscheidet ein Knopf
       coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), ...(toIt.length && { cancel: () => coachShow.nudge() }), actions: [{ label: 'Nochmals versuchen', run: () => { pressed('retry'); tryAgain(index); } }, { label: 'Besseren Zug zeigen', run: () => { pressed('show'); showBetter(index); } }, { label: 'Weiterspielen', run: () => { pressed('go'); waiting(); }, firm: true }, ...toIt] });
@@ -880,7 +880,9 @@ function showEnd(result) {
 // Ein Gedanke aus Chessies Heft im Schlussfenster, nur gegen Chessie: was öfter geschah, mit dem Knopf zur Lektion, oder ein Lob
 function endNote() {
   if (state.mode !== 'play' || friend() || !endOf()) return null;
-  const moves = state.moves.map((uci, i) => new Chess(fens[i]).move(fromUci(uci))), note = closingNote(closing(book.games, state.game, { fell: fallen(moves, state.color), kept: (ply) => isNotable(state.grades[ply]?.grade) }));
+  const moves = state.moves.map((uci, i) => new Chess(fens[i]).move(fromUci(uci))), thought = closing(book.games, state.game, { fell: fallen(moves, state.color), kept: (ply) => isNotable(state.grades[ply]?.grade) }), note = closingNote(thought);
+  const told = thought?.kind === 'again' ? thought.theme : undefined;
+  if (book.game(state.game) && book.game(state.game).told !== told) book.change(state.game, {}, (game) => { game.told = told; });
   return note && { ...note, action: note.lesson ? { label: `Lektion dazu: „${LESSONS.find(({ id }) => id === note.lesson).title}“`, run: () => toLesson(note.lesson) } : null };
 }
 
@@ -919,7 +921,7 @@ function stepTarget(direction) {
 const step = (direction) => goTo(stepTarget(direction));
 
 function newGame(startFen = START_FEN, moves = []) {
-  previous = null;
+  previous = tried = null;
   Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], mating: '', game: 0 });
   asked = '';
   landed = Promise.resolve();
@@ -1082,7 +1084,7 @@ async function gradeLastMove(current, aloud = false) {
   }
   if (aloud) {
     const theme = themeOf({ ...record, reason, main, left: unanswered(uci, best, last), ...cost }), repeated = tried?.index === index && tried.uci === uci;
-    jot((game) => noteMove(game, { ply: index, move: moveNumber(index), own: fens.slice(0, state.moves.length).filter((_, i) => ownMove(i)).length, theme, grade, depth: [depthOf(lines), depthOf(analysis.get(after))], ms: Math.round(performance.now() - playedAt), same: Boolean(theme) && (repeated || sameThreat(state.grades, index)), retried: retry === index && !helped, over: chess.isGameOver() }));
+    jot((game) => noteMove(game, { ply: index, fen: before, move: moveNumber(index), own: fens.slice(0, state.moves.length).filter((_, i) => ownMove(i)).length, theme, grade, depth: [depthOf(lines), depthOf(analysis.get(after))], ms: Math.round(performance.now() - playedAt), same: Boolean(theme) && (repeated || sameThreat(state.grades, index)), retried: retry === index && !helped, over: chess.isGameOver() }));
   }
   // Ungenaues steht nur da; mit „Hilfen aus“ klingt nur, was auch erklärt wird, und das Lob
   const tone = retriedWell(index) ? 'best' : { found: 'best', best: 'best', missed: 'missed', mistake: 'mistake', blunder: 'blunder' }[grade];

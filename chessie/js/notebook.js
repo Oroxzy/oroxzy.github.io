@@ -47,9 +47,12 @@ export function themeOf({ grade, mate = 0, piece = false, free = false, fades = 
 // Ein Fehler darin: { ply, move (Nummer), theme, grade, depth: [vor, nach], ms, halt (Chessie hat angehalten), same (dieselbe Warnung
 // wie eben, zählt nicht nochmals), short (nur kurz erklärt), key (Knopf), sec (bis zum Klick), heard (die Stimme durfte ausreden; fehlt
 // ohne Stimme), again (Ist „Nochmals versuchen“ gelungen?) }
+// Dazu told: das Thema des Satzes am Schluss; spots: die Stellen zum Wiederholen, siehe noteSpot
 const whole = (n) => Number.isFinite(n) && n >= 0;
 const fair = (game) => game && whole(game.id) && LEVELS[game.level] && whole(game.moves) && Array.isArray(game.slips) && Array.isArray(game.lessons)
   && [game.depth, game.wait].every((list) => Array.isArray(list) && list.every(whole)) && game.slips.every((slip) => slip && THEMES[slip.theme] && GRADES[slip.grade] && whole(slip.ply) && Array.isArray(slip.depth));
+const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const usable = (spot) => spot && [spot.ply, spot.move, spot.loss, spot.when].every(whole) && THEMES[spot.theme]?.lesson && typeof spot.fen === 'string' && MOVE.test(spot.uci) && MOVE.test(spot.better);
 
 export class Notebook {
   // storage: liefert localStorage; wirft der Browser (gesperrt, voll), bleibt das Heft bis zum Neuladen im Kopf
@@ -63,10 +66,13 @@ export class Notebook {
     let saved = null;
     try { saved = JSON.parse(text); } catch { /* kaputt: von vorn */ }
     this.games = saved?.v === 1 && Array.isArray(saved.games) ? saved.games.filter(fair) : [];
+    for (const game of this.games) if ('spots' in game) game.spots = [game.spots].flat().filter(usable);
   }
 
-  save() {
+  // id: die Partie, an der gerade geschrieben wird; mit „Zurückholen“ oder in einem zweiten Tab ist das nicht immer die neuste
+  save(id) {
     this.games = this.games.slice(-GAMES);
+    for (const game of this.games.slice(0, -1)) if (game.id !== id && game.spots?.length > 1) game.spots = [spotOf(game)];
     const text = () => JSON.stringify({ v: 1, games: this.games });
     while (this.games.length > 1 && text().length > BYTES) this.games.shift();
     try { this.storage().setItem(KEY, text()); } catch { /* kein Platz oder gesperrt */ }
@@ -81,14 +87,14 @@ export class Notebook {
     if (!game) this.games.push(game = { id, moves: 0, end: '', tips: 0, lessons: [], depth: [0, 0, 0], wait: [0, 0], slips: [] });
     Object.assign(game, head);
     edit(game);
-    this.save();
+    this.save(id);
   }
 }
 
 // Ein eigener Zug ist beurteilt. own: so viele eigene Züge hat die Partie jetzt; over: Sie ist damit zu Ende; retried: Er war ein zweiter
 // Versuch an derselben Stelle, ohne dass der bessere Zug dastand
-export function noteMove(game, { ply, move, own, theme = '', grade, depth, ms, same = false, retried = false, over = false }) {
-  if (retried) { const slip = game.slips.findLast((one) => one.ply === ply && one.halt); if (slip) slip.again = theme ? 0 : 1; }
+export function noteMove(game, { ply, fen = '', move, own, theme = '', grade, depth, ms, same = false, retried = false, over = false }) {
+  if (retried) { const slip = game.slips.findLast((one) => one.ply === ply && one.halt); if (slip) slip.again = theme ? 0 : 1; if (!theme) dropSpot(game, fen); }
   game.moves = own;
   // nach dem letzten Zug rechnet niemand mehr: Er zählt bei Tiefe und Zeit nicht mit
   if (!over) {
@@ -97,6 +103,27 @@ export function noteMove(game, { ply, move, own, theme = '', grade, depth, ms, s
     game.wait = [game.wait[0] + ms, Math.max(game.wait[1], ms)];
   }
   if (theme) game.slips.push({ ply, move, theme, grade, depth, ms, ...(same && { same: 1 }) });
+}
+
+// ---------- eine Stelle je Partie ----------
+// Aus jeder Partie bleibt eine Stelle, an der Chessie etwas erklärt hat, um sie Tage später nochmals anzubieten: { ply, move, theme,
+// fen (vor dem Zug), uci (gespielt), better, loss (verlorene Gewinnprozente), when (ms) }. Solange die Partie läuft, stehen alle da,
+// denn erst am Schluss ist klar, welche; mit der nächsten Partie bleibt nur die eine. Das Heft zeigt sie nirgends, ausser beim Kopieren.
+// Erkannt wird eine Stelle an der Stellung: Nach dem Zurücknehmen steht beim selben Halbzug oft eine andere da
+const dropSpot = (game, fen) => { if (game.spots) game.spots = game.spots.filter((spot) => spot.fen !== fen); };
+
+// Nach einem Halt. Nur Themen mit Lektion, ein verpasstes Matt nur, wenn es ein Zug war: Mehr findet ein Anfänger nicht
+export function noteSpot(game, { ply, fen, uci, betterUci, loss = 0, mate = 0, when }) {
+  const { theme, move, halt, same } = game.slips.findLast((one) => one.ply === ply) || {};
+  if (!halt || same || !betterUci || betterUci === uci || !THEMES[theme].lesson || (theme === 'missed' && mate !== 1)) return;
+  dropSpot(game, fen);
+  (game.spots ||= []).push({ ply, move, theme, fen, uci, better: betterUci, loss, when });
+}
+
+// Die eine: aus dem Thema, das der Satz am Schluss genannt hat, sonst aus allen; dort die mit dem grössten Verlust
+export function spotOf({ spots = [], told }) {
+  const named = spots.filter(({ theme }) => theme === told);
+  return (named.length ? named : spots).reduce((best, one) => (best && best.loss >= one.loss ? best : one), null);
 }
 
 // Wie oft kam jedes Thema vor? Dieselbe Warnung zweimal hintereinander zählt einmal, ein neuer Versuch an derselben Stelle auch
@@ -146,6 +173,8 @@ const middle = (list) => { const sorted = [...list].sort((a, b) => a - b); retur
 const tally = (list) => Object.entries(list.reduce((all, one) => ({ ...all, [one]: (all[one] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
 
 const slipLine = ({ move, grade, theme, halt, short, key, sec, heard, again }) => `  Zug ${move}: ${GRADES[grade].label}, ${THEMES[theme].name}${halt ? `${short ? ', kurz erklärt' : ''}${key ? ` – ${KEYS[key]} nach ${sec} s` : ''}${heard === undefined ? '' : heard ? ', Stimme fertig' : ', Stimme abgebrochen'}${again === undefined ? '' : again ? ', danach besser' : ', danach nicht besser'}` : ' (ohne Halt)'}`;
+const way = (uci) => `${uci.slice(0, 2)}–${uci.slice(2, 4)}${uci[4] ? `=${{ q: 'D', r: 'T', b: 'L', n: 'S' }[uci[4]]}` : ''}`;
+const spotLine = ({ move, theme, fen, uci, better }) => `  Gemerkt zum Wiederholen: Zug ${move}, ${THEMES[theme].name}, gespielt ${way(uci)}, besser ${way(better)} (Stellung ${fen})`;
 
 // Die letzten Partien in Worten und Zahlen, damit der Text im Gespräch ohne weitere Erklärung verständlich ist. done: gelöste Lektionen
 export function report(games, { now = Date.now(), done = null } = {}) {
@@ -164,7 +193,7 @@ export function report(games, { now = Date.now(), done = null } = {}) {
   [...games].reverse().forEach((game, i) => {
     const { id, level, color, device, voice, help, coach, end, tips, lessons } = game;
     lines.push(...(i < 6 ? [''] : []), `${day(id)} ${LEVELS[level].name}, ${ENDS[end] || 'nicht fertig'}, ${many(game.moves, 'eigener Zug', 'eigene Züge')} mit ${color === 'b' ? 'Schwarz' : 'Weiss'}, ${device}, ${voice ? `Stimme ${voice}` : 'ohne Stimme'}, Hilfen: ${{ tip: 'Tipp', always: 'immer', off: 'aus' }[help] || help}${coach ? '' : ', Fehler nicht erklärt'}${tips ? `, ${many(tips, 'Tipp', 'Tipps')} geholt` : ''}${lessons.length ? `, Lektion geöffnet: ${lessons.join(', ')}` : ''}${i < 5 ? '' : `, ${many(game.slips.filter(({ halt }) => halt).length, 'Halt', 'Halte')}`}`);
-    if (i < 5) lines.push(...game.slips.map(slipLine));
+    if (i < 5) lines.push(...game.slips.map(slipLine), ...[spotOf(game)].filter(Boolean).map(spotLine));
   });
   return lines.join('\n');
 }

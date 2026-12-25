@@ -1,6 +1,6 @@
 // Tests zu notebook.js (Chessies Heft); läuft in tests-core.js mit
 import { Chess } from '../vendor/chess.js/chess.js';
-import { KEY, GAMES, BYTES, THEMES, Notebook, themeOf, noteMove, countThemes, closing, fallen, wellKnown, report } from './notebook.js';
+import { KEY, GAMES, BYTES, THEMES, Notebook, themeOf, noteMove, noteSpot, spotOf, countThemes, closing, fallen, wellKnown, report } from './notebook.js';
 import { LESSONS } from './lessons.js';
 
 export function notebookTests(check) {
@@ -85,10 +85,55 @@ export function notebookTests(check) {
   check('Drittes Mal kurz: erst nach zwei ganzen Erklärungen zum selben Thema', [known(['piece'], 'piece'), known(['piece', 'free'], 'piece'), known(['piece', 'piece'], 'piece'), wellKnown(null, 'piece')], [false, false, true, false]);
   check('Drittes Mal kurz: nie bei drohendem Matt, nie ohne Lektion, nicht ohne Halt', [known(['mated', 'mated'], 'mated'), known(['pawn', 'pawn'], 'pawn'), known(['piece', 'piece'], 'piece', { halt: 0 })], [false, false, false]);
 
+  // ---------- eine Stelle je Partie ----------
+  const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', at = (ply, more = {}) => ({ ply, fen: `${fen}${ply}`, uci: 'd1h5', betterUci: 'g1f3', grade: 'blunder', loss: 30, when: day, ...more });
+  const spots = (themes, more = [], extra = {}) => { const one = { ...play(1, themes), ...extra }; themes.forEach((theme, i) => noteSpot(one, at(2 * i, more[i]))); return one; };
+  check('Stelle: Zug, Thema und besserer Zug nach einem Halt, sonst nichts vom Urteil', spots(['piece']).spots, [{ ply: 0, move: 1, theme: 'piece', fen: `${fen}0`, uci: 'd1h5', better: 'g1f3', loss: 30, when: day }]);
+  check('Stelle: nur Themen mit Lektion', [spots(['pawn', 'other', 'endgame']).spots, spotOf(spots(['pawn']))], [undefined, null]);
+  check('Stelle: verpasstes Matt nur, wenn es ein Zug war', spots(['missed', 'missed', 'missed'], [{ mate: 2 }, { mate: 1 }, { mate: 3 }]).spots.map(({ ply }) => ply), [2]);
+  const quiet = play(1, ['piece', 'piece']);
+  quiet.slips[0].halt = 0;
+  quiet.slips[1].same = 1;
+  [0, 2, 8].forEach((ply) => noteSpot(quiet, at(ply)));
+  check('Stelle: nicht ohne Halt, nicht dieselbe Warnung nochmals, nicht zu einem unbekannten Zug', quiet.spots, undefined);
+  check('Stelle: nicht ohne besseren Zug, und nicht, wenn der gespielte selbst der beste war', [spots(['piece'], [{ betterUci: undefined }]).spots, spots(['piece'], [{ betterUci: 'd1h5' }]).spots], [undefined, undefined]);
+  check('Stelle: die mit dem grössten Verlust, bei gleichem die frühere', [spotOf(spots(['piece', 'free', 'piece'], [{ loss: 20 }, { loss: 60 }, { loss: 40 }])).ply, spotOf(spots(['piece', 'free'])).ply], [2, 0]);
+  check('Stelle: Nennt der Schluss-Satz ein Thema, kommt sie von dort; passt keine, bleibt der grösste Verlust', ['piece', 'fork'].map((told) => spotOf(spots(['piece', 'free', 'piece'], [{ loss: 20 }, { loss: 60 }, { loss: 40 }], { told })).ply), [4, 2]);
+  const redone = spots(['piece', 'free']), redo = (more) => noteMove(redone, { ply: 0, fen: at(0).fen, move: 1, own: 9, grade: 'good', depth: [15, 14], ms: 500, ...more });
+  redo({});
+  redo({ retried: true, theme: 'free', grade: 'blunder' });
+  check('Stelle: Ein misslungener zweiter Versuch ersetzt den ersten, sobald Chessie ihn erklärt', [redone.spots.length, (() => { redone.slips.at(-1).halt = 1; noteSpot(redone, at(0, { uci: 'a2a3' })); return redone.spots.map(({ ply, theme, uci }) => [ply, theme, uci]); })()], [2, [[2, 'free', 'd1h5'], [0, 'free', 'a2a3']]]);
+  redo({ retried: true });
+  check('Stelle: Wer sie mit „Nochmals versuchen“ schon gelöst hat, bekommt sie nicht nochmals', redone.spots.map(({ ply }) => ply), [2]);
+  const other2 = spots(['piece']);
+  other2.slips.push(slip('piece'));
+  noteSpot(other2, at(0, { fen: 'andere', loss: 12 }));
+  const both = other2.spots.length;
+  noteMove(other2, { ply: 0, fen: 'dritte', move: 1, own: 1, grade: 'good', depth: [15, 14], ms: 500, retried: true });
+  check('Stelle: Beim selben Halbzug auf einem anderen Weg verdrängt nichts die erste', [both, spotOf(other2).loss, other2.spots.length], [2, 30, 2]);
+  const keep = new Notebook(() => shelf()), fill = (id, n = 4) => keep.change(id, head, (one) => { for (let i = 0; i < n; i++) { one.slips.push(slip('piece', { ply: 100 + i, key: 'retry', sec: 12, heard: 1, again: 0 })); noteSpot(one, at(100 + i, { loss: 30 + i })); } });
+  fill(day);
+  const open = keep.game(day).spots.length;
+  fill(day + 1);
+  check('Stelle: Alle bleiben, solange die Partie die neuste ist, danach nur noch die eine', [open, keep.game(day).spots.map(({ loss }) => loss), keep.game(day + 1).spots.length], [4, [33], 4]);
+  keep.change(day + 1, head, (one) => { one.told = 'fork'; one.slips.push(slip('fork', { ply: 200 })); noteSpot(one, at(200, { loss: 5 })); });
+  keep.change(day + 2, head, () => {});
+  const cut = keep.game(day + 1).spots.map(({ theme }) => theme);
+  keep.change(day + 1, head, (one) => { one.slips.push(slip('free', { ply: 300 }), slip('fork', { ply: 302 })); noteSpot(one, at(300, { loss: 90 })); noteSpot(one, at(302, { loss: 40 })); });
+  check('Stelle: Gekürzt wird aufs Thema des Schluss-Satzes; geht eine ältere Partie weiter, sammelt sie wieder', [cut, keep.game(day + 1).spots.length, spotOf(keep.game(day + 1)).loss], [['fork'], 3, 40]);
+  const shop = shelf(), long = new Notebook(() => shop);
+  for (let i = 0; i < GAMES; i++) { const from = keep.game(day); from.spots = Array.from({ length: 4 }, (_, n) => ({ ...from.spots[0], fen: at(n).fen })); long.change(day + i, head, (one) => Object.assign(one, { moves: 40, slips: from.slips, spots: from.spots })); }
+  check('Stelle: Zwanzig Partien mit je vier Halten haben samt Stelle bequem Platz', [long.games.length, long.games.every(({ spots: list }) => list.length), shop.box[KEY].length < BYTES * 0.6], [GAMES, true, true]);
+  const good = spots(['piece']).spots[0], stored = (list) => new Notebook(() => shelf({ [KEY]: JSON.stringify({ v: 1, games: [{ ...play(5, ['piece']), spots: list }] }) })).games[0];
+  check('Stelle: Leeres und Falsches statt einer Liste stört auch beim Kopieren nicht', [null, 0, false, '', {}, 5].map((odd) => [stored(odd).spots.length, report([stored(odd)], { now: day }).includes('Gemerkt')]), Array(6).fill([0, false]));
+  check('Stelle: ein Heft von früher lädt ohne sie; Kaputtes fällt weg, die Partie bleibt', [stored(undefined).spots, stored('x').spots, stored([null, good, { ...good, better: 'e7e8q' }, { ...good, better: 'g1' }, { ...good, uci: 'x' }, { ...good, theme: 'pawn' }, { ...good, fen: 1 }, { ...good, when: 'heute' }]).spots.length], [undefined, [], 2]);
+
   // ---------- Text zum Kopieren ----------
   const text = report([play(day - 864e5, ['missed']), { ...play(day, []), end: '', device: 'Handy hoch', tips: 1, lessons: ['werte'], slips: [slip('piece', { move: 7, key: 'retry', sec: 9, heard: 0, again: 1 }), slip('pawn', { move: 9, halt: 0 })] }], { now: day, done: 4 });
   check('Kopieren: Der Text erklärt sich selbst', text.split('\n'), ['Chessies Heft vom 24.12.: 2 Partien auf diesem Gerät', '', 'Chessie hat 2 Mal angehalten, 1,0 je Partie.', 'Danach: 1-mal Nochmals versuchen. In der Mitte 9 s bis zum Klick.', 'Nochmals versucht: 1 von 1 wurden besser.', 'Die Stimme durfte 0 von 1 Malen ausreden.', 'Fehler nach Thema: Matt verpasst 1, Figur verschenkt 1, nur ein Bauer 1.', 'Rechnen im Schnitt: Tiefe 15 vor und 14 nach dem Zug, Urteil nach 0,6 s, höchstens 0,9 s.', 'Gelöste Lektionen: 4.', '',
     '24.12. Anfänger, nicht fertig, 20 eigene Züge mit Weiss, Handy hoch, Stimme Magnus, Hilfen: Tipp, 1 Tipp geholt, Lektion geöffnet: werte', '  Zug 7: Patzer, Figur verschenkt – Nochmals versuchen nach 9 s, Stimme abgebrochen, danach besser', '  Zug 9: Patzer, nur ein Bauer (ohne Halt)', '',
     '23.12. Anfänger, gewonnen, 20 eigene Züge mit Weiss, PC, Stimme Magnus, Hilfen: Tipp', '  Zug 1: Patzer, Matt verpasst']);
+  check('Kopieren: Die gemerkte Stelle steht bei ihrer Partie, nur bei den letzten fünf', [report([spots(['free', 'piece'], [{}, { loss: 50 }])], { now: day }).split('\n').at(-1), report(Array.from({ length: 7 }, () => spots(['piece'])), { now: day }).split('Gemerkt').length - 1], [`  Gemerkt zum Wiederholen: Zug 1, Figur verschenkt, gespielt d1–h5, besser g1–f3 (Stellung ${fen}2)`, 5]);
+  check('Kopieren: Umwandlung mit der gewählten Figur', report([spots(['piece'], [{ uci: 'e7e8n', betterUci: 'e7e8q' }])], { now: day }).split('gespielt ')[1].split(' (')[0], 'e7–e8=S, besser e7–e8=D');
   check('Kopieren: leeres Heft', /noch leer/.test(report([])), true);
 }

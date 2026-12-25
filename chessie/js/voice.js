@@ -154,10 +154,11 @@ function recordings(texts) {
   }));
 }
 
+// Auf dem iPhone heisst angehaltener Ton nach einem Tab-Wechsel oder gesperrtem Bildschirm nicht „suspended“, sondern „interrupted“
 function wake() {
   if (!on || typeof AudioContext === 'undefined') return;
   context ??= new AudioContext({ latencyHint: 'playback' });
-  if (context.state === 'suspended') context.resume().catch(() => {});
+  if (context.state !== 'running') context.resume().catch(() => {});
 }
 
 // Darf schon Ton laufen? Vor dem ersten Klick in die Seite erlaubt das der Browser meist nicht; dann bleibt resume offen

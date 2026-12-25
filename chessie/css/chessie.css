@@ -34,7 +34,7 @@ html { scrollbar-gutter: stable; }
    bleibt genau so gross wie das Brett, damit Fenster im Brett, Klicks und Pfeile unverändert sitzen. */
 .board-row { display: flex; gap: 8px; --rim: 20px; --rim-foot: var(--rim); --rim-thin: 5px; --rim-font: 600 13px system-ui, sans-serif; }
 .board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: 16px; margin: var(--rim-thin) var(--rim-thin) var(--rim-foot) var(--rim); }
-.board { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 3px; user-select: none; touch-action: pan-y; }
+.board { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 3px; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
 .board-rim { position: absolute; inset: calc(0px - var(--rim-thin)) calc(0px - var(--rim-thin)) calc(0px - var(--rim-foot)) calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
 .board-rim div { position: absolute; display: flex; }
 .board-rim span { flex: 1; display: grid; place-items: center; }
