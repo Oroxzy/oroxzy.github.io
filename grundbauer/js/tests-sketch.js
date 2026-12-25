@@ -313,6 +313,20 @@ export function testGroups() {
   const shut = (key) => { setSketchOpen(key, false); closed.push(key); };
   try {
     setLanguage('de', { store: false });
+    // Abnahme 24.12.2026: In einer dünnen Schicht lief die Teilungslinie Rechteck/Dreieck durch „E_ah2 = 25.10“
+    {
+      const checks = [];
+      for (const id of ['stuetzmauer', 'stuetzmauer-sohle-nocke', 'stuetzmauer-boeschung']) for (const style of STYLES) {
+        const { html } = solve(exampleModel(id), { style });
+        const step = (html.split('<section ').find((s) => /Erddruck, Schicht 2/.test(s)) || '');
+        const svg = (step.match(/<svg class="gb-sketch[\s\S]*?<\/svg>/) || [''])[0];
+        const texts = [...svg.matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)].map((t) => ({ y: Number(attr(t[1], 'y')), text: decode(t[2].replace(/<[^>]+>/g, '')) }));
+        const force = texts.find((t) => /^Eah2 = /.test(t.text));
+        const bottom = Math.max(...texts.filter((t) => /^z = /.test(t.text)).map((t) => t.y));
+        checks.push(check(force && force.y > bottom + 4, `${id}, ${style}: E_ah2 steht unter der Druckfläche der dünnen Schicht`));
+      }
+      groups.push({ title: 'Lösungsskizze: Kraft in dünner Schicht', checks });
+    }
     // Einstellung
     groups.push({
       title: 'Lösungsskizze: Einstellung',
@@ -323,7 +337,7 @@ export function testGroups() {
         check(sketchOptions(false) === null && sketchOptions(null) === null, 'false: keine Skizzen'),
         check(!/sol-sk/.test(solve(exampleModel('stuetzmauer'), { sketch: false }).html), 'mit false: kein Knopf und kein Bild'),
         check(SKETCH_KINDS.length >= 26 && ['water', 'polygon', 'ratio', 'sheetSystem', 'sheetCase', 'sheetTable', 'sheetMoment', 'sheetProfile', 'heaveDepth'].every((k) => SKETCH_KINDS.includes(k)) && new Set(SKETCH_KINDS).size === SKETCH_KINDS.length,
-          'Arten von Skizzen: die siebzehn alten und die neuen (Wasserdruck, Krafteck, Nachweis, Spundwand System/Fälle/Tabelle/Moment/Profil/t_erf)'),
+          'Arten von Skizzen: die siebzehn alten und die neuen (Wasserdruck, Krafteck, Nachweis, Spundwand System/Fälle/Tabelle/Moment/Profil/t_hyd)'),
         // die Prüfung der Beschriftungen selbst: findet Überdeckung und Überstand
         check(/überdeckt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="10" y="20" font-size="10">E_ah = 12.5</text><text x="30" y="24" font-size="10">z = 3.1</text></svg>')), 'Prüfung findet überdeckte Beschriftungen'),
         check(/ragt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="190" y="20" font-size="10">E_ah = 12.5</text></svg>')), 'Prüfung findet Beschriftungen ausserhalb'),
@@ -666,7 +680,9 @@ export function testGroups() {
         const high = Number((svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/) || [])[1]);
         const w = wall.tipping;
         const want = `${gammaE} · ${fixed(w.earthNetRaw, 2)} + 1.5 · ${fixed(w.surchargeNetRaw, 2)} + 1.05 · ${fixed(w.waterNetRaw, 2)}`;
-        checks.push(check(svgText(part).slice(2) === want && ys.length === lines && Math.max(...ys) + 3 <= top && bottom <= high,
+        // lines: mit den geschätzten Schriftbreiten ohne DOM; im Browser misst das Bild die Schrift und braucht oft weniger Zeilen
+        const fits = typeof document === 'undefined' ? ys.length === lines : ys.length >= 1 && ys.length <= lines;
+        checks.push(check(svgText(part).slice(2) === want && fits && Math.max(...ys) + 3 <= top && bottom <= high,
           `Kippen, γ_E = ${gammaE}, Rahmen ${room || 'Bildschirm'}: Reihe ganz da auf ${ys.length} Zeile(n) (${svgText(part)}), über dem Urteil`));
       }
       const group = (svg, id) => {
@@ -681,16 +697,16 @@ export function testGroups() {
       const s = runs.Beispiel.wall.sliding;
       checks.push(check(slide && svgText(slide.svg).includes('Hd = ' + s.denominator.toFixed(2)) && svgText(slide.svg).includes('Rd = ' + s.numerator.toFixed(2)) && svgText(slide.svg).includes('Eph × 0.7') && svgText(slide.svg).includes('FG = Rd / Hd'),
         'Gleiten: R_d gegen H_d, E_ph × 0.7, F_G = R_d / H_d'));
-      // Sohldruck: im Kern x_R, σ_m, b/6; klaffend a, b_Druck = 3a dreistellig, N beschriftet
+      // Sohldruck: im Kern x_R, σ_m, b/6; klaffend a_R, b_Druck = 3·a_R dreistellig, N_S beschriftet
       const base = figOf('Beispiel', 'base');
       const sp = runs.Beispiel.wall.soilPressure;
-      checks.push(check(base && svgText(withoutDetails(base.svg)).includes('xR = ' + sp.xR.toFixed(3)) && svgText(base.svg).includes('σm = N / b = ' + sp.sigmaMean.toFixed(2)) && svgText(base.svg).includes('b/2'),
+      checks.push(check(base && svgText(withoutDetails(base.svg)).includes('xR = ' + sp.xR.toFixed(3)) && svgText(base.svg).includes('σm = NS / b = ' + sp.sigmaMean.toFixed(2)) && svgText(base.svg).includes('b/2'),
         'Sohldruck: x_R, b/2 und σ_m im Bild'));
       const gapFig = figOf('klaffende Fuge mit Setzung', 'base');
       const gp = runs['klaffende Fuge mit Setzung'].wall.soilPressure;
       const gapText = gapFig ? svgText(withoutDetails(gapFig.svg)) : '';
-      checks.push(check(gp.gaping && gapText.includes('N = ' + gp.N.toFixed(2)) && gapText.includes('a = ' + gp.a.toFixed(3)) && gapText.includes('bDruck = 3a = ' + gp.bContact.toFixed(3)) && gapText.includes('Fuge klafft'),
-        'Sohldruck, klaffende Fuge: N, a und b_Druck = 3a (drei Stellen), „Fuge klafft“'));
+      checks.push(check(gp.gaping && gapText.includes('NS = ' + gp.N.toFixed(2)) && gapText.includes('aR = ' + gp.a.toFixed(3)) && gapText.includes('bDruck = 3·aR = ' + gp.bContact.toFixed(3)) && gapText.includes('Fuge klafft'),
+        'Sohldruck, klaffende Fuge: N_S, a_R und b_Druck = 3·a_R (drei Stellen), „Fuge klafft“'));
       // Setzung: neues Bild mit Einflusstiefe, Schichten und s
       const setFig = figOf('Setzung', 'settlement');
       const set = runs.Setzung.wall.settlement;
@@ -761,22 +777,22 @@ export function testGroups() {
       'Gleiten, geneigte Sohle: V_d, H_d, N′, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
       checks.push(check(!svgText(figOf('Beispiel', 'sliding').svg).includes('N′ =') && !svgText(figOf('Schubnocke', 'sliding').svg).includes('N′ =') && !svgText(figOf('Beispiel', 'sliding').svg).includes('Td ='),
         'Gleiten, waagrechte Sohle: keine Zerlegung N′ / T_d'));
-      // Sohldruck und Setzung entlang der geneigten Sohle: N′, b′, x′_R; Lot als Hinweis auf die Drehung
+      // Sohldruck und Setzung entlang der geneigten Sohle: N′_S, b′, x′_R; Lot als Hinweis auf die Drehung
       const spI = runs['geneigte Sohle'].wall.soilPressure;
       const baseI = figOf('geneigte Sohle', 'base');
       const baseText = baseI ? svgText(withoutDetails(baseI.svg)) : '';
-      checks.push(check(spI.inclined && baseText.includes('N′ = ' + spI.N.toFixed(2)) && baseText.includes('b′ = ' + spI.b.toFixed(3)) && baseText.includes('x′R = ' + spI.xR.toFixed(3)) && baseText.includes('lotrecht')
-        && ariaOf(baseI.svg).includes('gedreht'), 'Sohldruck, geneigte Sohle: N′, b′, x′_R, Lot; Beschreibung nennt die Drehung'));
+      checks.push(check(spI.inclined && baseText.includes('N′S = ' + spI.N.toFixed(2)) && baseText.includes('b′ = ' + spI.b.toFixed(3)) && baseText.includes('x′R = ' + spI.xR.toFixed(3)) && baseText.includes('lotrecht')
+        && ariaOf(baseI.svg).includes('gedreht'), 'Sohldruck, geneigte Sohle: N′_S, b′, x′_R, Lot; Beschreibung nennt die Drehung'));
       const setI = figOf('geneigte Sohle', 'settlement');
       checks.push(check(setI && svgText(setI.svg).includes('B = b′ = ' + runs['geneigte Sohle'].wall.settlement.B.toFixed(3)) && svgText(setI.svg).includes('lotrecht'), 'Setzung, geneigte Sohle: B = b′, Lot'));
       checks.push(check(!svgText(figOf('Beispiel', 'base').svg).includes('lotrecht') && !svgText(figOf('Beispiel', 'base').svg).includes('′'), 'Sohldruck, waagrechte Sohle: unverändert (N, b, x_R)'));
-      // Sohlwasserdruck: eigenes Bild mit u_Sp, u_F, U und s_U (Gruppe U); ohne Wasser an der Sohle kein Bild
+      // Sohlwasserdruck: eigenes Bild mit u_Sp, u_F, U und x_U (Gruppe U); ohne Wasser an der Sohle kein Bild
       for (const name of ['Grundwasser, Kohäsion, Gelände 10°', 'Grundwasser vorn über der Sohle', 'Schubnocke, geneigte Sohle und Grundwasser']) {
         const u = runs[name].wall.uplift;
         const fg = figOf(name, 'uplift');
         const text = fg ? svgText(fg.svg) : '';
-        checks.push(check(u && fg && ['U = ' + u.U.toFixed(2), 'uSp = ' + u.uToe.toFixed(2), 'uF = ' + u.uHeel.toFixed(2), 'sU = ' + u.s.toFixed(3)].every((s) => text.includes(s)) && skIds(fg.svg).includes('U'),
-          name + ': Bild „Wasserdruck auf die Sohle“ mit u_Sp, u_F, U und s_U'));
+        checks.push(check(u && fg && ['U = ' + u.U.toFixed(2), 'uSp = ' + u.uToe.toFixed(2), 'uF = ' + u.uHeel.toFixed(2), (name.includes('geneigte') ? 'x′U = ' : 'xU = ') + u.s.toFixed(3)].every((s) => text.includes(s)) && skIds(fg.svg).includes('U'),
+          name + ': Bild „Wasserdruck auf die Sohle“ mit u_Sp, u_F, U und x_U'));
       }
       checks.push(check(!figOf('Beispiel', 'uplift') && !figOf('Beispiel', 'deepSliding'), 'ohne Grundwasser und ohne Nocke: kein Bild zu U und zur tieferen Fuge'));
       // Momente: U als Kraft von unten auf die Sohle, mit Hebel a_U
@@ -863,7 +879,7 @@ export function testGroups() {
       checks.push(check(linked > 40, `verknüpfte Schritte: ${linked}`));
       const wet = solve(exampleModel('kohaesion-gws'));
       const wf = figures(wet.html).find((f) => f.kind === 'water');
-      checks.push(check(wf && /<g class="sk-detail" data-sk="W">/.test(wf.svg) && ['hw', 'w', 'W'].every((k) => idsOf(wf.svg).includes(k)), 'Wasserdruck: Teile hw, w, W; z_w als Zusatzangabe (sk-detail)'));
+      checks.push(check(wf && ['hw', 'w', 'W'].every((k) => idsOf(wf.svg).includes(k)), 'Wasserdruck: Teile hw, w, W'));
       const pf = figures(wet.html).find((f) => f.kind === 'polygon');
       const poly = wet.ep.polygon.active;
       const all = ((Math.atan2(poly.Ev, poly.Eh) * 180) / Math.PI).toFixed(2);
@@ -1004,7 +1020,7 @@ export function testGroups() {
         const polys = figs.filter((f) => f.kind === 'polygon');
         const short = polys.filter((f) => {
           const t = svgText(withoutDetails(f.svg));
-          return !(/E[ap0]h(,\S+)? = /.test(t) && /E[ap0]v = /.test(t) && /E[ap0] = [\d−-]/.test(t) && /θ/.test(t));
+          return !(/E[ap0]h(,\S+)? = /.test(t) && /E[ap0]v = /.test(t) && /E[ap0](?:,(?:ges|tot))? = [\d−-]/.test(t) && /θ/.test(t));
         });
         checks.push(check(!short.length, `${name}: jedes Krafteck nennt E_h, E_v, E und θ (${polys.length - short.length}/${polys.length})`));
       }
@@ -1088,11 +1104,11 @@ export function testGroups() {
         checks.push(check(figs.length === 3 && tops.every((y) => y >= 0) && figs.every((f) => !outside(f.svg)), `u = ${u}: Wandkopf im Bild (oben bei y = ${tops.map((y) => y.toFixed(1)).join(', ')})`));
       }
 
-      // B3: M_max steht nicht auf der Sohle; B8: t_erf und T nicht auf Sohle, Wasserspiegel oder Hilfslinien
+      // B3: M_max steht nicht auf der Sohle; B8: t_hyd und T nicht auf Sohle, Wasserspiegel oder Hilfslinien
       for (const [name, model] of [['Beispiel verankert', exampleModel('spundwand-anker')], ['Beispiel frei', exampleModel('spundwand-frei')], ['H 3.6, T 4', frames[0][1]], ['T = 0', frames[2][1]]]) {
         const figs = sheetFigs(model, 'hatch').filter((f) => ['sheetMoment', 'heaveDepth', 'sheetHeight'].includes(f.kind));
         const hit = figs.flatMap((f) => onLine(f.svg).map((t) => `${f.kind}: ${t}`));
-        checks.push(check(figs.length >= 2 && !hit.length, `${name}: keine Schrift auf waagrechten Linien (Moment, t_erf, fiktive Höhe)${hit.length ? ` – ${hit.slice(0, 3).join('; ')}` : ''}`));
+        checks.push(check(figs.length >= 2 && !hit.length, `${name}: keine Schrift auf waagrechten Linien (Moment, t_hyd, fiktive Höhe)${hit.length ? ` – ${hit.slice(0, 3).join('; ')}` : ''}`));
       }
 
       // B5/B5a: p/γ mit den Stellen des Rechenwegs; die Lücke 0.50 − p/γ lesbar (kleine Auflasten)
@@ -1125,12 +1141,12 @@ export function testGroups() {
       const noWCase = figures(solve(noW).html).find((f) => f.kind === 'sheetCase');
       checks.push(check(!noWCase || /H = [\d.]+, T = [\d.]+/.test(svgText(noWCase.svg)), 'Fallskizze ohne Grundwasser: Wertezeile mit Komma'));
 
-      // B9: Einbindetiefe – beide Marken (T_erf aus Kap. 8, t_erf aus dem Grundbruch) beschriftet, auch dicht beieinander
+      // B9: Einbindetiefe – beide Marken (T_erf aus Kap. 8, t_hyd aus dem Grundbruch) beschriftet, auch dicht beieinander
       for (const [name, model] of [['Beispiel verankert', exampleModel('spundwand-anker')], ['GWS 1', sheetModel('spundwand-anker', (m) => { m.gws = 1; })], ['T = 0', frames[2][1]], ['u = 3, GWS 1', frames[3][1]]]) {
         const gov = figures(solve(model, { style: 'hatch' }).html).filter((f) => f.kind === 'embedment').pop();
         const t = gov ? svgText(gov.svg) : '';
         const lap = gov ? overlaps(gov.svg) : ['?'];
-        checks.push(check(gov && /Terf = [\d.]+/.test(t) && /terf = [\d.]+/.test(t) && /Tmassg = [\d.]+/.test(t) && !lap.length, `${name}: T_erf, t_erf und T_massg beschriftet, ohne Überdeckung${lap.length ? ` (${lap.join('; ')})` : ''}`));
+        checks.push(check(gov && /Terf = [\d.]+/.test(t) && /thyd = [\d.]+/.test(t) && /Tmassg = [\d.]+/.test(t) && !lap.length, `${name}: T_erf, t_hyd und T_massg beschriftet, ohne Überdeckung${lap.length ? ` (${lap.join('; ')})` : ''}`));
       }
 
       // B10: Tabellenschema – die Unterzeile sagt, ob die Beiwerte eingegeben sind

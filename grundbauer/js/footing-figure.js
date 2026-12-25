@@ -1087,7 +1087,7 @@ function build(inp, ft, view, width) {
       if (!put(pick(c, 30), it.text.svg, { size: fsS, color: P.result, cls: 'gb-ft-pressure-text', weight: 600 })) failed.push(it.text.plain);
     }
     if (presFig.kind === 'gap') {
-      const gapText = L('klaffende Fuge', 'gaping joint');
+      const gapText = L('klaffende Fuge', 'open joint');
       const x0g = X(0);
       const x1g = X(presFig.xa);
       const yg = Math.max(Y(ys(0)), Y(ys(presFig.xa))) + fsS + 3;
@@ -1100,7 +1100,7 @@ function build(inp, ft, view, width) {
     if (failed.length) inKey.sigma = rich(failed.join(' · '));
   }
   if (pres && pres.biaxialOut) notes.push(L('Sohldruck zweiachsig ausserhalb des Kerns: grösste Eckpressung nicht gerechnet', 'biaxial base pressure outside the kern: largest corner pressure not computed'));
-  if (pres && pres.lOut) notes.push(L('Sohldruck: klaffende Fuge in Richtung l, quer zum Schnitt – Werte in der Ergebniskarte', 'base pressure: gaping joint in direction l, across the section – values in the results card'));
+  if (pres && pres.lOut) notes.push(L('Sohldruck: klaffende Fuge in Richtung l, quer zum Schnitt – Werte in der Ergebniskarte', 'base pressure: open joint in direction l, across the section – values in the results card'));
   if (presFig && presFig.mid) notes.push(L('Sohldruck im Schnitt durch die Mitte; mit e_{l} stehen die Eckwerte in der Ergebniskarte', 'base pressure in the section through the centre; with e_{l} the corner values are in the results card'));
 
   // Wasser: Zeichen ▽ und Name

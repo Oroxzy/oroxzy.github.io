@@ -12,6 +12,9 @@
   --accent-soft: #e8efff;
   --green: #15803d;
   --red: #b91c1c;
+  /* Rollschatten links vom festen ✕ der Eingabetabellen (BN-3); kräftiger als bei Fachwerker (16 px, 30 %), damit die
+     angeschnittene Zahl als „rollt weiter“ gelesen wird (Fable, Entscheid vom 22.12.); dunkel schon 50 % */
+  --roll-shadow: rgb(15 23 42 / 0.3);
   --radius: 12px;
   /* Farbe des zweiten Namensteils und des Logos (je App gleich blau; eine App darf hier eine eigene setzen,
      Bedienelemente, Fokus und Links bleiben --accent) */
@@ -149,6 +152,8 @@ button, input, select { font: inherit; color: inherit; }
   .topbar { row-gap: 6px; }
   .topbar .actions { flex: 1 1 100%; row-gap: 4px; }
   .topbar .actions :is(button, select) { min-height: var(--ctl-h-touch); }
+  /* schmale Zeichenknöpfe (↶ ↷, A− A+, DE EN) auch 44 px breit (G-6, UI-2) */
+  .topbar .actions :is(.history-buttons, .zoom-buttons, .lang-switch) button { min-width: var(--ctl-h-touch); }
   .topbar .example-picker { flex: 1 1 calc(50% - 6px); }
 }
 /* Handy: eine Bedienzeile „☰ Menü“, Beispiel, ↶ ↷ (Prüfrunde 2: Kopf bei 375 px höchstens 168 px). Hinter „☰ Menü“:
@@ -172,6 +177,14 @@ button, input, select { font: inherit; color: inherit; }
   .topbar .recent-picker { flex: 1 1 100%; }
   .topbar .recent-picker > span { flex: 0 0 56px; }
   .actions .pref-group { margin-left: 0; }
+}
+/* Handy mit grosser Schrift (375 px ab 120 %, 320 px): Beispiel auf eine eigene Zeile unter „☰ Menü“ und ↶ ↷, sonst
+   bliebe für den Titel kaum Platz („Tra…“, G-5, UI-6) */
+@container app (max-width: 330px) {
+  /* :not(.recent-picker) gibt das Gewicht der Regel mit order: -1 oben */
+  .topbar .actions > .hdr-menu-button:not(.recent-picker) { order: -3; }
+  .topbar .actions > .history-buttons:not(.recent-picker) { order: -2; margin-left: auto; }
+  .topbar .example-picker:not(.recent-picker) { flex-basis: 100%; }
 }
 
 button {
@@ -373,6 +386,10 @@ label.cell input { width: 100%; min-width: 46px; min-width: calc-size(min-conten
    höchstens 900 px breit. Ruhig gehalten: schwarze Titel, graue Nummern und Linien. */
 .sol-step { display: grid; grid-template-columns: minmax(0, min(300px, 40%)) minmax(0, 1fr); align-items: center; column-gap: 24px; border-top: 1px solid var(--line); }
 .sol-step:last-of-type { border-bottom: 1px solid var(--line); }
+/* Schritte ausserhalb des Bildschirms legt der Browser erst beim Hinscrollen aus (L-13, wie Fachwerker): StatiCulator
+   trapez2 mit Bemessung, Handy CPU ×4: Beispiel laden 1 190 → 540 ms, Neuaufbau 565 → 270 ms. Nur am Bildschirm (der
+   Druck legt alles aus); 8 px Rand, damit Fokusrahmen und Trefferflächen am Schrittrand nicht abgeschnitten werden */
+@media screen { :is(#solution, #designSteps) section.sol-step { content-visibility: auto; contain-intrinsic-size: auto 90px; overflow-clip-margin: 8px; } }
 .sol-step h3 { position: relative; margin: 0; padding: 11px 0 11px 54px; color: var(--text); font-size: 14.5px; font-weight: 600; line-height: 1.3; }
 .sol-step.sol-acc:not(.sol-flat) h3 { cursor: pointer; user-select: none; }
 .sol-step.sol-acc:not(.sol-flat) h3:hover .sol-chev { color: var(--text); }
@@ -404,6 +421,9 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 .sol-eq, .sol-res { overflow-x: auto; overflow-y: hidden; padding: 3px 0; font-size: 15px; }
 /* mehrere Werte in einer Zeile (shared/steps.js tex): jeder bleibt ganz, umgebrochen wird nur dazwischen */
 .tex-part { display: inline-block; white-space: nowrap; vertical-align: baseline; }
+/* … ausser ein Wert ist allein breiter als die Zeile (am Handy): dann bricht er vor seinem „=“ um, statt aus dem Bild
+   zu laufen (UM-1, wie Fachwerker css/solution.css) */
+.sol-eq .tex-part { white-space: normal; }
 .tex-part:not(:last-child) { margin-right: 1.5em; }
 /* Zusatz zu einem Wert („M_max = 134.62 kNm“ (x = 6.00 m)): kleiner Abstand, bricht nur um, wenn der Platz fehlt */
 .tex-part.tex-joined:not(:last-child) { margin-right: 0.4em; }
@@ -500,6 +520,9 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
      gerückt unten viel leer. Titel und Zwischentitel bleiben bei ihrer Rechnung, jede Formelzeile, Tabelle, Liste
      und Box bleibt ganz. */
   .sol-step { break-inside: auto; }
+  /* … ausser er hat eine eigene Skizze (Grundbauer .sol-sk): Sie stünde sonst allein oben auf der nächsten Seite,
+     getrennt von ihrer Rechnung (G-8). Höher als eine Seite bricht er trotzdem. */
+  .sol-step:has(> .sol-body > figure:not([hidden])) { break-inside: avoid; }
   .sol-step h3, .sol-step .sol-sub { break-after: avoid; }
   .sol-step :is(.sol-eq, .sol-res, .sol-table, .sol-list, .d-sec-wrap) { break-inside: avoid; }
   .topbar .actions, .inputs, .footer, .toast { display: none !important; }
@@ -587,7 +610,8 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 #figure[data-hl="glow"] .lbl.hl-sel text tspan[font-size] { stroke-width: 5px; }
 table.grid tr.row-hover td { background: #f3f7ff; }
 table.grid tr.row-sel td { background: #e6efff; }
-table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563eb; }
+/* blaue Schrift auf hellblauem Grund #1d4ed8 (5.8 : 1 statt 4.5 : 1, Entscheid 21.12.); der Balken bleibt #2563eb */
+table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #1d4ed8; }
 .selection-hint { color: #2563eb; font-weight: 600; }
 .figure.dragging, .figure.dragging * { cursor: grabbing !important; }
 .figure-box { touch-action: pan-y; }
@@ -658,6 +682,7 @@ table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563
     --accent-soft: #1e2a44;
     --green: #4ade80;
     --red: #f87171;
+    --roll-shadow: rgb(0 0 0 / 0.5);
     color-scheme: dark;
   }
   html[data-theme="dark"] .topbar { background: rgba(23, 29, 38, 0.94); }
@@ -896,6 +921,9 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-field input[type="text"] { width: 92px; padding: 4px 7px; text-align: right; font-variant-numeric: tabular-nums; }
 /* breit genug für die längsten Texte (Lager mit R_k, Feuchteklasse mit η_w), schmal Fenster: nie breiter als die Karte */
 .d-field select { padding: 4px 6px; max-width: min(100%, 380px); }
+/* gewählter Text, der nicht ins Feld passt (shared/design-form.js watchSelectTexts, BT-2): klein darunter */
+.d-sel-full { display: block; max-width: min(100%, 380px); color: var(--muted); font-size: 11.5px; font-weight: 400; line-height: 1.3; }
+.d-sel-full[hidden] { display: none; }
 .d-in { display: inline-flex; align-items: center; gap: 5px; }
 .d-in em { font-style: normal; color: var(--muted); font-size: 12px; }
 .d-check { display: inline-flex; align-items: center; gap: 6px; align-self: center; font-size: 12.5px; color: var(--muted); cursor: pointer; }
@@ -1123,6 +1151,8 @@ table.grid tr[data-index] td button { cursor: pointer; }
    Nur der Inhalt der Zeilen fängt den Zeiger, nicht die Stapel selbst. */
 .katex .vlist { pointer-events: none; }
 .katex .vlist > span > :not(.pstrut) { pointer-events: auto; }
+/* das Wurzelzeichen (.hide-tail, eine Zeile über dem Inhalt) deckt sonst die Begriffe darunter ab (Grundbauer G-10) */
+.katex .vlist > span > .hide-tail { pointer-events: none; }
 .sym-tip:hover, .sym-tip.is-tip-open { background: #dbeafe; }
 .sym-tip:focus { outline: none; }
 .sym-tip:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; background: #dbeafe; }
@@ -1217,6 +1247,20 @@ html[lang="en"] .figure-peek::before { content: "Sketch"; }
    volle Breite (G-A8; Abnahme BT-3: am Bildschirm ragte die Lasttabelle mit 5- bis 6-stelligen Werten 6–9 px hinaus) */
 .inputs table.grid { display: block; max-width: 100%; overflow-x: auto; }
 .inputs table.grid > tbody { display: table; width: 100%; }
+/* Scrollt sie, bleibt ✕ fest am rechten Rand, links davon ein Rollschatten, solange rechts noch etwas verborgen ist;
+   am Ende der Zeile verschwindet er (BN-3, G-A8-Rest; wie Fachwerker, seit 22.12. 16 px statt 10 px). Hintergrund mit :where(), damit die Farben der
+   überfahrenen und der gewählten Zeile (hell und dunkel) auch das ✕-Feld färben. Ohne Scroll-Zeitachse (Safari,
+   Firefox) bleibt nur das feste ✕. */
+.inputs table.grid td.tools { position: sticky; right: 0; z-index: 1; }
+:where(.inputs table.grid td.tools) { background: var(--card); }
+@supports (animation-timeline: scroll()) {
+  .inputs table.grid td.tools::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: -16px; width: 16px; pointer-events: none;
+    background: linear-gradient(to left, var(--roll-shadow), transparent); opacity: 0;
+    animation: roll-edge linear both; animation-duration: auto; animation-timeline: scroll(nearest inline);
+  }
+}
+@keyframes roll-edge { 0%, 97% { opacity: 1; } 100% { opacity: 0; } }
 /* ohne calc-size() (Safari, Firefox): im schmalsten Bereich, wo die Tabelle ohnehin scrollt, fünf Zeichen je Feld */
 @supports not (min-width: calc-size(min-content, size)) {
   @container app (max-width: 320px) {
@@ -1370,7 +1414,7 @@ html[lang="en"] .figure-peek::before { content: "Sketch"; }
 .photo-dialog .help { margin: 0 0 12px; color: var(--muted); }
 .photo-pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; padding: 12px; border: 1.5px dashed #b8c2cc; border-radius: 10px; background: var(--soft); color: var(--accent); font-weight: 600; text-align: center; cursor: pointer; }
 .photo-pick:hover { border-color: var(--accent); }
-.photo-pick.dragging { border-color: var(--accent); border-style: solid; background: var(--accent-soft); }
+.photo-pick.dragging { border-color: var(--accent); border-style: solid; background: var(--accent-soft); color: #1d4ed8; }
 .photo-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .photo-pick img { display: block; max-width: 100%; max-height: calc(38vh / var(--ui-zoom, 1)); border-radius: 6px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18); }
 .photo-pick img[hidden] { display: none; }
@@ -1390,7 +1434,9 @@ html[lang="en"] .figure-peek::before { content: "Sketch"; }
 .photo-hint input[type="text"] { width: 100%; }
 .photo-turnstile:not(:empty) { margin-top: 10px; }
 .photo-status { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 13px; }
-.photo-status.busy { color: var(--accent); background: var(--accent-soft); }
+/* blaue Schrift auf hellblauem Grund: #1d4ed8 (5.8 : 1), dunkel wie bisher --accent */
+.photo-status.busy { color: #1d4ed8; background: var(--accent-soft); }
+@media screen { html[data-theme="dark"] :is(.photo-status.busy, .photo-pick.dragging) { color: var(--accent); } }
 .photo-status.error { color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--card)); }
 .photo-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .photo-actions .primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
@@ -1517,6 +1563,8 @@ html:not([data-theme="dark"]) .self-check-verdict.near { color: #92400e; }
   .sol-res { font-size: 13px; }
   .sol-note, .sol-list { font-size: 10.5px; }
   .sol-table { font-size: 10.5px; }
+  /* Kästen „Warum?“ und „Begriffe“ so gross wie der Text der Schritte, nicht grösser (G-3) */
+  .sol-step :is(.why, .d-terms) { font-size: 10.5px; }
 }
 
 /* BeamSmith: Karte „Träger“ (Länge, Querschnitt, Eigengewicht, Profil) und Zwischentitel im Lösungsweg */
@@ -1607,6 +1655,8 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   :is(.figure-tools, .diagram-tools, .d-cand-tools, .view-menu-panel) label.check { display: inline-flex; align-items: center; min-height: var(--ctl-h-touch); }
   /* Links und aufklappbare Zeilen: grössere Fläche zum Tippen, ohne die Zeile höher zu machen */
   .brand .home-link, .drag-help > summary, .sol-details > summary { display: inline-block; padding-block: 11px; margin-block: -11px; }
+  /* „← Alle Tools“ steht in kleiner Schrift: 14 px darüber und darunter, damit es 44 px hoch wird (G-6) */
+  .brand .home-link { padding-block: 14px; margin-block: -14px; }
   /* weitere Tippziele unter 44 px (Prüfrunde 12.12., U3): Menüs „Ansicht“ und „Bild speichern“ so hoch wie die
      Kästchen daneben, Schalter und Aufklapp-Zeilen mindestens 44 px, der Link zur Rechnung mit grösserer Fläche */
   .view-menu > summary, .d-switch, .d-check, .pivot-pick, details.why > summary, .self-check > summary, .d-candidates > summary { min-height: var(--ctl-h-touch); }

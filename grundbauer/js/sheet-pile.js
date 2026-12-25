@@ -180,7 +180,7 @@ export function coefSituation(model) {
 export const coefSituationKey = (model) => coefSituation(model).key;
 
 // Beiwerte aus der Tabelle Kap. 8 für die Situation { anchored, case, phi }: nur genaue Zeilen φ (keine Interpolation,
-// wie Unterlage und Desktop). Liefert { found, phi, row, case, anchored, alpha, beta, delta, deltaPerMille, rows };
+// wie Skript und Desktop). Liefert { found, phi, row, case, anchored, alpha, beta, delta, deltaPerMille, rows };
 // found = false, wenn Fall oder φ fehlen oder φ keine Tabellenzeile ist.
 export const KAP8_PHI = KAP8.phi;
 export function tableCoefficients(situation) {

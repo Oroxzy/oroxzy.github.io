@@ -1,7 +1,7 @@
 // Fenster „Boden bestimmen“: aus Fliessgrenze w_L und Ausrollgrenze w_P die Bodenklasse im Plastizitätsdiagramm, mit
 // Rechenweg. Lädt erst beim ersten Öffnen (js/app.js loadSoilDialog). Klassierung und Werte: js/soil-classes.js.
 import { L } from './i18n.js';
-import { escapeHtml, parseNumber } from '../shared/format.js';
+import { escapeHtml, readNumber } from '../shared/format.js';
 import { A_LINE_FLAT, PHI_TOLERANCE, classifyPlasticity, soilClass, soilName, soilSource } from './soil-classes.js';
 
 const IP_MAX = 60; // oberer Rand des Diagramms
@@ -29,8 +29,8 @@ export function plasticityChart(wl, wp, { width = 440 } = {}) {
   const line = (x1, y1, x2, y2, sw = 1, c = 'g') => `<line class="l-${c}" x1="${X(x1)}" y1="${Y(y1)}" x2="${X(x2)}" y2="${Y(y2)}" stroke="${COLOR[c]}" stroke-width="${sw}"/>`;
   const shown = wl > 0 && wp > 0 && wl > wp && wl <= 100;
   const ip = shown ? wl - wp : null;
-  // Kürzel des Felds mit Saum in der Feldfarbe (darunter laufen die Hilfslinien durch). Liegt der Punkt darauf, rückt es
-  // an die nächste freie Stelle im eigenen Feld; ist dort keine, bleibt es unter dem Punkt
+  // Kürzel des Felds mit Saum in der Feldfarbe. Liegt der Punkt oder eine seiner Hilfslinien darauf, rückt es an die
+  // nächste freie Stelle im eigenen Feld; ist dort keine, zählt nur der Punkt, sonst bleibt es stehen
   const field = {}; // Eckpunkte je Feld in Pixeln
   const inside = (points, px, py) => points.reduce((odd, [x1, y1], i) => {
     const [x2, y2] = points[(i + 1) % points.length];
@@ -39,16 +39,20 @@ export function plasticityChart(wl, wp, { width = 440 } = {}) {
   const LABEL = [11.5, 6.5]; // halbe Breite und Höhe eines Kürzels
   const free = (px, py) => !shown || ip > IP_MAX || Math.hypot(Math.max(0, Math.abs(px - X(wl)) - LABEL[0]), Math.max(0, Math.abs(py - Y(ip)) - LABEL[1])) > 8;
   const fits = (cls, px, py) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([a, b]) => inside(field[cls], px + a * LABEL[0], py + b * LABEL[1]));
-  const spot = (cls, px, py) => {
-    if (free(px, py) || !field[cls]) return [px, py];
+  // Hilfslinien des Punkts: lotrecht zur w_L-Achse, waagrecht zur I_P-Achse
+  const offLines = (px, py) => !shown || ip > IP_MAX || !((Math.abs(px - X(wl)) < LABEL[0] + 1.5 && py + LABEL[1] > Y(ip)) || (Math.abs(py - Y(ip)) < LABEL[1] + 1.5 && px - LABEL[0] < X(wl)));
+  const spot = (cls, px, py) => near(cls, px, py, (x, y) => free(x, y) && offLines(x, y)) || near(cls, px, py, free) || [px, py];
+  const near = (cls, px, py, ok) => {
+    if (ok(px, py)) return [px, py];
+    if (!field[cls]) return null;
     let best = null;
     for (let dx = -60; dx <= 60; dx += 3) {
       for (let dy = -60; dy <= 60; dy += 3) {
         const far = Math.hypot(dx, dy);
-        if ((!best || far < best.far) && free(px + dx, py + dy) && fits(cls, px + dx, py + dy)) best = { far, at: [px + dx, py + dy] };
+        if ((!best || far < best.far) && ok(px + dx, py + dy) && fits(cls, px + dx, py + dy)) best = { far, at: [px + dx, py + dy] };
       }
     }
-    return best ? best.at : [px, py];
+    return best ? best.at : null;
   };
   const zone = (cls, halo, x, y, text) => {
     const [px, py] = spot(cls, X(x), Y(y));
@@ -96,21 +100,30 @@ const WP = 'w<sub>P</sub>';
 export function labProblem(wl, wp, typedL, typedP) {
   if (!typedL || !typedP) return L('Trag beide Werte ein. Der Punkt erscheint dann im Diagramm.', 'Enter both values. The point then appears in the chart.');
   if (!(wl > 0) || !(wp > 0)) return L('Beide Werte müssen Zahlen über 0 sein.', 'Both values must be numbers above 0.');
+  // 0.6 statt 60: Als Anteil gelesen ergab das still „ML“ mit φ ≈ 30° statt CH mit 20° (Prüfrunde 24.12.2026)
+  if (wl <= 1 || wp <= 1) return L('Werte in Prozent eintragen: 60 statt 0.6.', 'Enter the values in per cent: 60 instead of 0.6.');
   if (wl > 100) return L(`Das Diagramm reicht bis ${WL} = 100\u00a0%.`, `The chart ends at ${WL} = 100\u00a0%.`);
   if (wl <= wp) return L(`${WL} muss grösser sein als ${WP}.`, `${WL} must be greater than ${WP}.`);
   return '';
 }
+
+// Zahl aus dem Feld; die Einheit darf dabeistehen („40 %“)
+const labNumber = (text) => readNumber(text, '%').value;
 
 // Rechenweg und Ergebnis unter dem Diagramm
 export function plasticityText(wl, wp) {
   const c = classifyPlasticity(wl, wp);
   const soil = soilClass(c.key);
   // Nahe an einer Grenze mehr Stellen, damit „8 %“ nicht unter „8 %“ liegt und „7 %“ nicht kleiner als „7 %“ ist
-  const digits = [1, 2, 3, 4].find((d) => num(c.ip, d) !== num(c.limit, d) && (c.ip === 7 || num(c.ip, d) !== '7')) || 1;
+  // und so viele wie die Laborwerte, damit die Differenz aufgeht (49.99 − 20 = 29.99, nicht 30)
+  const own = Math.max(...[wl, wp].map((v) => [0, 1, 2].find((d) => Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) < 1e-6) ?? 2));
+  const digits = [1, 2, 3, 4].find((d) => d >= own && num(c.ip, d) !== num(c.limit, d) && (c.ip === 7 || num(c.ip, d) !== '7')) || Math.max(1, own);
   const wlText = num(wl, [2, 3, 4].find((d) => [30, 50].every((limit) => wl === limit || num(wl, d) !== String(limit))) || 2);
   const line = wl > A_LINE_FLAT ? `0.73 · (${wlText} − 20) = ${num(c.a, digits)} %` : `4 % (${L('bis', 'up to')} ${WL} = ${A_LINE_FLAT} %)`;
   const mixed = c.key === 'CL-ML';
-  const side = mixed ? L('Punkt darüber', 'point above') : c.above ? L('Punkt darüber: <b>Ton</b>', 'point above: <b>clay</b>') : L('Punkt darunter: <b>Silt</b>', 'point below: <b>silt</b>');
+  const on = Math.abs(c.ip - c.limit) < 1e-9;
+  const up = on ? L('Punkt auf der Linie', 'point on the line') : L('Punkt darüber', 'point above');
+  const side = mixed ? up : c.above ? `${up}: ${L('<b>Ton</b>', '<b>clay</b>')}` : L('Punkt darunter: <b>Silt</b>', 'point below: <b>silt</b>');
   // Die Grenze, die danach entscheidet
   const rule = mixed ? L(`I<sub>P</sub> &lt; 7 % und ${WL} &lt; 30 %: Übergang von Ton zu Silt`, `I<sub>P</sub> &lt; 7 % and ${WL} &lt; 30 %: transition from clay to silt`)
     : c.key === 'CL' ? L(`${WL} &lt; 30 %: leicht plastisch`, `${WL} &lt; 30 %: low plasticity`)
@@ -130,15 +143,15 @@ const typed = () => ['soilWl', 'soilWp'].map((id) => el(id).value.trim());
 
 function draw() {
   const texts = typed();
-  const [wl, wp] = texts.map((text) => parseNumber(text));
+  const [wl, wp] = texts.map(labNumber);
   const problem = labProblem(wl, wp, texts[0], texts[1]);
   const mark = (id, bad) => {
     el(id).classList.toggle('invalid', bad);
     if (bad) el(id).setAttribute('aria-invalid', 'true');
     else el(id).removeAttribute('aria-invalid');
   };
-  mark('soilWl', !!texts[0] && (!(wl > 0) || wl > 100));
-  mark('soilWp', !!texts[1] && (!(wp > 0) || (wl > 0 && wl <= wp)));
+  mark('soilWl', !!texts[0] && (!(wl > 1) || wl > 100));
+  mark('soilWp', !!texts[1] && (!(wp > 1) || (wl > 0 && wl <= wp)));
   const box = el('soilChart');
   box.innerHTML = plasticityChart(wl, wp, { width: box.clientWidth || 440 });
   el('soilOut').innerHTML = problem ? `<p class="help">${problem}</p>` : plasticityText(wl, wp);
@@ -193,7 +206,7 @@ export function openSoilDialog({ values = ['', ''], onTake = null } = {}) {
   take = onTake;
   const field = (id, name, value) => `<label><span>${name}</span><span class="gb-soil-field"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="${id}" aria-describedby="soilOut" value="${escapeHtml(value)}"> %</span></label>`;
   dialog.innerHTML = `<h2 id="soilTitle">${escapeHtml(L('Boden bestimmen', 'Find the soil class'))}</h2>`
-    + `<p class="help">${escapeHtml(L('Für Silt und Ton: Aus zwei Laborwerten liest du im Plastizitätsdiagramm die Klasse ab. Bei Kies und Sand zählt zuerst die Körnung – dort die Klasse in der Liste wählen.', 'For silt and clay: from two laboratory values you read the class in the plasticity chart. For gravel and sand the grading comes first – choose the class in the list there.'))}</p>`
+    + `<p class="help">${escapeHtml(L('Für Silt und Ton: Aus zwei Laborwerten liest du im Plastizitätsdiagramm die Klasse ab. Bei Kies und Sand zählt zuerst die Körnung: Wähle ihre Klasse direkt in der Liste.', 'For silt and clay, read the class from the plasticity chart using two laboratory values. For gravel and sand the grading comes first: choose their class directly from the list.'))}</p>`
     + `<div class="gb-soil-in">${field('soilWl', `${escapeHtml(L('Fliessgrenze', 'Liquid limit'))} ${WL}`, values[0])}${field('soilWp', `${escapeHtml(L('Ausrollgrenze', 'Plastic limit'))} ${WP}`, values[1])}</div>`
     + `<div id="soilChart"></div><div id="soilOut" aria-live="polite"></div>`
     + `<p class="help gb-soil-src">${escapeHtml(L(`Quelle für φ: ${soilSource()}.`, `Source for φ: ${soilSource()}.`))}</p>`

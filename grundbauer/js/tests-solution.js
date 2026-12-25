@@ -14,7 +14,7 @@ import { sheetSolution } from './solution-sheet.js';
 import { unhold, hold } from './solution-base.js';
 import { EXAMPLES } from './examples.js';
 import { earthHtml, ratioHtml } from './app.js';
-import { emptyModel, defaultModel } from './model.js';
+import { emptyModel, defaultModel, sanitizeModel } from './model.js';
 import { setLanguage, lang } from './i18n.js';
 import { fixed } from '../shared/format.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
@@ -210,6 +210,9 @@ function resultErrors(model, ep, html, d) {
   if (ep.water && ep.water.parts && ep.water.parts.length && !hasResult(html, 'W', fixed(ep.water.E, d), 'f')) errors.push(`W = ${fixed(ep.water.E, d)} fehlt`);
   const poly = ep.polygon || {};
   const R = { active: 'E_{\\text{a}}', atRest: 'E_{0}', passive: 'E_{\\text{p}}' };
+  // mit Wasserdruck heisst die Resultierende E_a,ges: E_a ist der Erddruck der Schichten
+  const total = html.includes('E_{\\text{0h,tot}}') || html.includes('E_{\\text{ah,tot}}') ? 'tot' : 'ges';
+  for (const kind of ['active', 'atRest']) if (poly[kind] && poly[kind].withWater) R[kind] = `E_{\\text{${kind === 'atRest' ? '0' : 'a'},${total}}}`;
   for (const kind of [mainKind, 'passive']) {
     // Stützmauer: ohne Kräfteparallelogramme (dort zählt nur der waagrechte Anteil auf der Ebene)
     if (model.mode !== 'wall' && poly[kind] && ep[kind] && !hasResult(html, R[kind], fixed(poly[kind].E, d), 'f')) errors.push(`${R[kind]} = ${fixed(poly[kind].E, d)} fehlt`);
@@ -457,7 +460,7 @@ function specialGroup() {
   const water = gwsRun.ep.water;
   checks.push(check(hasResult(gwsHtml, 'W', fixed(water.E, 2), 'f') && hasResult(gwsHtml, 'z_{w}', fixed(water.z, 2), 'm'), `Wasserdruck: W = ${fixed(water.E, 2)} kN/m, z_w = ${fixed(water.z, 2)} m`));
   const poly = gwsRun.ep.polygon.active;
-  checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith('E_{\\text{ah,ges}} = E_{\\text{ah}} + W')) && hasResult(gwsHtml, 'E_{\\text{av}}', fixed(poly.Ev, 2), 'f') && hasResult(gwsHtml, 'E_{\\text{a}}', fixed(poly.E, 2), 'f'), 'Kräfteparallelogramm mit Wasser: nur der Bodenanteil wird zerlegt'));
+  checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith('E_{\\text{ah,ges}} = E_{\\text{ah}} + W')) && hasResult(gwsHtml, 'E_{\\text{av}}', fixed(poly.Ev, 2), 'f') && hasResult(gwsHtml, 'E_{\\text{a,ges}}', fixed(poly.E, 2), 'f') && !allRes(gwsHtml).some((t) => t.startsWith('E_{\\text{a}} = ')), 'Kräfteparallelogramm mit Wasser: nur der Bodenanteil wird zerlegt, die Resultierende samt Wasser heisst E_a,ges'));
   const gwsEn = render(clone(gws.model), gwsRun, 'exam', 'en');
   checks.push(check(allCodes(gwsEn).some((t) => t.startsWith('E_{\\text{ah,tot}} = ')) && allCodes(gwsEn).some((t) => t.includes('z_{\\text{GWL}}')), 'englisch: E_ah,tot und z_GWL'));
 
@@ -641,6 +644,22 @@ function auditGroup() {
   const partKeys = (html) => [...String(html).matchAll(/<h3 class="sol-part[^>]* data-part="([^"]+)"/g)].map((x) => x[1]).join(',');
 
   // Zwischenwerte eine Stelle mehr, glatte Werte ohne Zusatznull
+  // Änderungsprüfung vom 24.12.2026: Bei 0 und 1 Stelle haben Zwischenwerte drei gültige Ziffern, nie eine angehängte falsche Null
+  // (46.345 stand als „46.30“ da)
+  for (const id of ['start', 'kohaesion-gws', 'passiv', 'kohaesion-mindesterddruck']) {
+    for (const decimals of [0, 1]) {
+      const m0 = sanitizeModel(clone(EXAMPLES.find((ex) => ex.id === id).model));
+      const html = renderSolution(m0, computeEarthPressure(m0), {}, { mode: 'exam', decimals, sketch: false });
+      const wrong = [];
+      let lines = 0;
+      for (const code of allCodes(html)) {
+        const g = code.match(/= (0\.\d{3}) \\cdot ([\d.]+) (?:=|\\approx) (\d+\.(\d*0))\\,/);
+        if (/ \\cdot [\d.]+ (?:=|\\approx) [\d.]+\\,/.test(code)) lines++;
+        if (g && Math.abs(Number(g[1]) * Number(g[2]) - Number(g[3])) > 0.5 * 10 ** -g[4].length + 0.02) wrong.push(g[0]);
+      }
+      checks.push(check(lines > 0 && !wrong.length, `${id}, ${decimals} Stellen: keine angehängten Nullen, die nicht stimmen (${lines} Zeilen)${wrong.length ? `: ${wrong[0]}` : ''}`));
+    }
+  }
   checks.push(check(midText(16.0425, 2) === '16.043' && midText(67, 2) === '67.00' && midText(2.79, 2) === '2.79' && midText(0.692, 0) === '0.692' && midText(1.23456, 3) === '1.2346',
     'Zwischenwerte: eine Stelle mehr als die Ergebnisse (16.043), glatte Werte ohne Zusatznull (67.00)'));
   const gws = by('kohaesion-gws');

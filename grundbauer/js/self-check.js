@@ -9,6 +9,7 @@
 import { parseNumber, fixed, escapeHtml } from '../shared/format.js';
 import { keepEntries } from '../shared/self-check.js';
 import { L } from './i18n.js';
+import { sigmaCaseOf } from './verdict.js';
 
 // Bewertung eines eingetragenen Werts: 'good' (stimmt), 'near' (fast – Rundung?), 'flip' (Betrag stimmt, Vorzeichen
 // falsch) oder 'off' (daneben). Toleranzen an die Dezimalstellen gebunden (1 bzw. 3 Einheiten der letzten Stelle,
@@ -115,7 +116,7 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const sp = wall.soilPressure;
     if (sp && sp.valid) {
       add('mE', 'wall', 'e =', 'm', sp.e);
-      add('mSmax', 'wall', 'σ<sub>max</sub> =', 'kN/m²', sp.sigmaMax);
+      add('mSmax', 'wall', 'σ<sub>max</sub> =', 'kN/m²', sigmaCaseOf(sp).sigmaMax);
     }
     const set = wall.settlement;
     if (set && set.valid) add('mSet', 'wall', 's =', 'cm', set.sCm);
@@ -123,13 +124,15 @@ export function selfCheckTargets(model, ep, extra = {}) {
   return list;
 }
 
-// Bewertung aller Felder: { verdicts: { key: { state, text, solution } }, filled, right }
+// Bewertung aller Felder: { verdicts: { key: { state, text, solution } }, filled, right, near }
+// near: Werte mit „≈ fast“ – sie zählen als richtig, aber ohne Lob (summaryText)
 // state: '' (leer/nicht geprüft), 'good', 'near', 'bad'
 export function evaluateEntries(targets, values, { decimals = 2, checked = false, shown = false } = {}) {
   const d = Math.max(2, decimals);
   const verdicts = {};
   let filled = 0;
   let right = 0;
+  let near = 0;
   for (const t of targets) {
     const unit = t.unit === '°' ? '°' : t.unit ? ` ${t.unit}` : ''; // „23.37°“ wie im Lösungsweg
     const solution = `${fixed(t.value, d)}${unit}`;
@@ -162,6 +165,7 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
         text = L('≈ fast – Rundung?', '≈ close – rounding?');
         state = 'near';
         right++;
+        near++;
       } else {
         text = L(`✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), d)}${unit}`, `✕ off by ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), d)}${unit}`);
         state = 'bad';
@@ -169,12 +173,13 @@ export function evaluateEntries(targets, values, { decimals = 2, checked = false
     }
     verdicts[t.key] = { state, text, solution: shown ? solution : '' };
   }
-  return { verdicts, filled, right };
+  return { verdicts, filled, right, near };
 }
 
-export function summaryText(filled, right) {
+// Lob nur, wenn jeder Wert stimmt; „≈ fast“ (bis 2 % daneben) bekommt keins (wie shared/self-check.js, RE-6)
+export function summaryText(filled, right, near = 0) {
   if (!filled) return '';
-  if (right === filled) return L(`${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'} – sauber gerechnet!`, `${right} of ${filled} ${filled === 1 ? 'value is' : 'values are'} correct – well done!`);
+  if (right === filled && !near) return L(`${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'} – sauber gerechnet!`, `${right} of ${filled} ${filled === 1 ? 'value is' : 'values are'} correct – well done!`);
   return L(`${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'}.`, `${right} of ${filled} ${filled === 1 ? 'value is' : 'values are'} correct.`);
 }
 
@@ -185,7 +190,7 @@ export function groupTitle(group) {
   if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, base pressure, settlement');
   if (group === 'check') return L('Nachweis', 'Check');
   if (group === 'slope') return L('Böschung: Sicherheit F je Verfahren', 'Slope: factor of safety F per method');
-  if (group === 'footing') return L('Fundament: Grundbruch und Setzung', 'Footing: bearing failure and settlement');
+  if (group === 'footing') return L('Fundament: Grundbruch und Setzung', 'Footing: bearing capacity failure and settlement');
   return L('Erddruck (z ab Oberkante Gelände)', 'Earth pressure (z from ground level)');
 }
 
@@ -272,7 +277,7 @@ export function updateSelfCheck(force = false) {
 }
 
 function evaluate(list = targets()) {
-  const { verdicts, filled, right } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
+  const { verdicts, filled, right, near } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
   const box = $('selfCheckFields');
   const cells = new Map([...box.querySelectorAll('[data-verdict]')].map((element) => [element.dataset.verdict, element]));
   const inputs = new Map([...box.querySelectorAll('input[data-key]')].map((element) => [element.dataset.key, element]));
@@ -292,6 +297,6 @@ function evaluate(list = targets()) {
     input.classList.toggle('sc-bad', v.state === 'bad');
   }
   $('selfCheckShow').textContent = shown ? L('Lösung verbergen', 'Hide solution') : L('Lösung zeigen', 'Show solution');
-  $('selfCheckSummary').textContent = checked ? summaryText(filled, right) : '';
+  $('selfCheckSummary').textContent = checked ? summaryText(filled, right, near) : '';
   syncCover();
 }

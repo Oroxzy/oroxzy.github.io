@@ -183,15 +183,24 @@ export async function testGroups() {
     groups.push({ title: 'Zeichnungen: Papierstile bleiben im dunklen Farbschema hell', checks });
   }
   {
+    // für .sol-eq und das Wurzelzeichen stehen die Regeln seit 24.12.2026 im gemeinsamen Teil
     const solution = rulesOf(await readText('css/solution.css'));
+    const shared = rulesOf(await readText('shared/app.css'));
     groups.push({ title: 'Lösungsweg am Handy', checks: [
-      check(solution.some((r) => r.sel === '#solution .sol-body :is(.sol-eq, .sol-res) .tex-part' && /white-space: normal/.test(r.body)), 'Mehrere Werte in einer Zeile: ein zu breiter Wert bricht um, statt aus dem Bild zu laufen (UM-1)'),
+      check(solution.some((r) => r.sel === '#solution .sol-body .sol-res .tex-part' && /white-space: normal/.test(r.body)) && shared.some((r) => r.sel === '.sol-eq .tex-part' && /white-space: normal/.test(r.body)), 'Mehrere Werte in einer Zeile: ein zu breiter Wert bricht um, statt aus dem Bild zu laufen (UM-1)'),
     ] });
     // KaTeX legt das Wurzelzeichen (.hide-tail) über alles unter der Wurzel; ohne die Regel zeigen φ, δ, α, β in K_ah und
     // K_ph keine Erklärung (Meldung des Nutzers vom 21.12.2026). Sie muss nach der .vlist-Regel in shared/app.css laden.
     const html = await readText('index.html');
+    // app.css macht aus jedem span im Titel eine eigene graue Zeile; „M_max = …“ gehört zum Urteil (24.12.2026)
+    const title = rulesOf(await readText('css/grundbauer.css')).find((r) => r.sel === '.task-title .gb-nb');
+    const app = await readText('js/app.js');
+    groups.push({ title: 'Kopfzeile und Eingabe der Böschung', checks: [
+      check(title && /display: inline/.test(title.body) && /color: inherit/.test(title.body) && html.indexOf('css/grundbauer.css') > html.indexOf('shared/app.css'), 'Urteil: „M_max = …“ steht in der Zeile und in der Farbe des Urteils'),
+      check(app.includes("berms.length ? 'L<sub>1</sub>' : 'L'") && app.includes('L<sub>${k + 1}</sub>'), 'Teillängen im Formular: L_1, L_2 … wie in Skizze und Lösungsweg'),
+    ] });
     groups.push({ title: 'Erklärung beim Überfahren: Wurzelzeichen fängt die Maus nicht ab', checks: [
-      check(solution.some((r) => r.sel === '.katex .vlist > span > .hide-tail' && /pointer-events: none/.test(r.body)), 'css/solution.css: .hide-tail ohne Zeiger'),
+      check(shared.some((r) => r.sel === '.katex .vlist > span > .hide-tail' && /pointer-events: none/.test(r.body)), 'shared/app.css: .hide-tail ohne Zeiger'),
       check(html.indexOf('shared/app.css') > 0 && html.indexOf('css/solution.css') > html.indexOf('shared/app.css'), 'css/solution.css lädt nach shared/app.css'),
     ] });
   }

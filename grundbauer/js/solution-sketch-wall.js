@@ -10,6 +10,7 @@ import {
   DEG, EPS, fin, num, r1, clamp, esc, nf, ang, P, HL, SKETCH_WIDTH, SKETCH_MIN_FONT, readable, viewWidth, richWidth,
   txt, Labels, ln, pg, pl, rectPts, arrow, arcSvg, arcSpot, dimH, dimV, dimHLabel, dimVLabel, soilFill, restFill,
   concreteFill, areaFill, waterTint, terrain, waterMark, breakLine, svgRoot, soilBook, pieceNr, registerSketches,
+  SKETCH_NOTES,
 } from './solution-sketch.js';
 
 // Plätze rund um einen Punkt, nah zuerst: darüber, darunter, rechts, links, schräg – dann dasselbe weiter weg
@@ -90,7 +91,7 @@ function planeLine(shape, F, lab, size, { full = false } = {}) {
   const x = F.X(shape.plane.x);
   const yTop = F.Y(shape.plane.top);
   const yBot = F.Y(num(shape.plane.bottom));
-  const out = ln(x, yBot, x, yTop - 4, P.ink, { w: 1.1, dash: '4 2.5', op: 0.8 });
+  const out = ln(x, yBot, x, yTop, P.ink, { w: 1.1, dash: '4 2.5', op: 0.8 }); // nicht über das Gelände hinaus: Neben „Ebene“ stand sonst ein loser Punkt
   const short = { size: size - 1.5, color: P.ink };
   const name = L('Ebene', 'plane');
   const fall = Math.max(0, num(shape.terrain.slope)) * (richWidth(name, readable(short.size)) + 6); // so viel tiefer liegt das Gelände am Anfang des Worts
@@ -153,7 +154,10 @@ function wallBase(shape, F, { soilOp = 0.7, ground = 8 } = {}) {
     const right = Math.max(...xs);
     if (right >= shape.b - 1e-6) {
       const ys = f.points.filter((p) => Math.abs(p[0] - right) < 1e-6).map((p) => p[1]);
-      if (ys.length >= 2) out += soilFill(rectPts(F.X(shape.b), F.Y(Math.max(...ys)), F.X(F.xMax), F.Y(Math.min(...ys))), f.soil, { op: soilOp });
+      const top = Math.max(...ys);
+      // oberste Schicht: oben dem geneigten Gelände nach, sonst blieb darunter ein weisser Keil
+      const topAt = (x) => (Math.abs(top - ty(shape.b)) < 1e-6 ? ty(x) : top);
+      if (ys.length >= 2) out += soilFill(Pts([[shape.b, topAt(shape.b)], [F.xMax, topAt(F.xMax)], [F.xMax, Math.min(...ys)], [shape.b, Math.min(...ys)]]), f.soil, { op: soilOp });
     }
     if (f.wet) out += waterTint(Pts(f.points));
   });
@@ -1073,12 +1077,14 @@ function slidingSketch(d) {
   let top = '';
   // lotrechte Last auf die Sohle: N (ebene Sohle) bzw. V_d = γ_G·V (geneigte Sohle, vor der Zerlegung; zerlegt wird der
   // Bemessungswert, Entscheid vom 21.12.2026 – Prüfrunde 26-12, A32R1)
-  const vdShown = incl && fin(s.Nd);
-  const vSym = incl ? (vdShown ? 'V_d' : 'V') : 'N';
+  // ebene Sohle ebenso: Zum Widerstand R_d daneben gehört der Bemessungswert N_d, nicht N
+  const vdShown = fin(s.Nd);
+  const vSym = `${incl ? 'V' : 'N'}${vdShown ? '_d' : ''}`;
   const vColor = incl ? P.ink : P.result;
   top += skG(incl ? 'V' : 'N', grab(lab, () => { // Id wie in der Rechnung (V), auch wenn der Text V_d zeigt
     const text = `${vSym} = ${nf(vdShown ? s.Nd : s.N, dd)}`;
-    lab.put([...[32, 46].flatMap((dy) => [{ x: xn + 4, y: yn - dy }, { x: xn - 4, y: yn - dy, anchor: 'end' }]), { x: xn - 2, y: yn - 56 }, { x: xn - 2, y: yn - 64 }], text, { size, color: vColor, weight: 700 })
+    lab.block(px - 0.6, yn - 72, px + 0.6, yn - 20); // die Ebene lief sonst durch die letzte Ziffer
+    lab.put([...[32, 46].flatMap((dy) => [{ x: xn + 4, y: yn - dy }, { x: xn - 4, y: yn - dy, anchor: 'end' }]), { x: xn - 2, y: yn - 56 }, { x: xn - 2, y: yn - 64 }, { x: px - 4, y: yn - 44, anchor: 'end' }, { x: px - 4, y: yn - 52, anchor: 'end' }, { x: px - 4, y: yn - 60, anchor: 'end' }], text, { size, color: vColor, weight: 700 })
       || lab.put([{ x: xn + 4, y: yn - 46 }], text, { size, color: vColor, weight: 700, force: true });
     return arrow(xn, yn - 40, xn, yn - 1, vColor, { w: 1.8, head: 7 });
   }));
@@ -1162,9 +1168,9 @@ function slidingSketch(d) {
 
   const where = shape.plane ? ` ${L('auf der Ebene durch das Fersenende', 'on the plane through the heel end')}` : shape.back ? ` ${L('am Wandrücken', 'on the back of the wall')}` : '';
   const aria = incl
-    ? `${L('Skizze zum Gleiten in der geneigten Sohlfuge', 'Sketch for sliding in the inclined base joint')} (α_s = ${ang(shape.soleAngle)}°): ${L('lotrechte Last', 'vertical load')} ${vdShown ? `V_d = γ_G · V = ${nf(s.Nd, dd)}` : `V = ${nf(s.N, dd)}`} kN/m, ${L('Schub', 'thrust')} H_d = ${nf(s.Hd, dd)} kN/m${where}`
+    ? `${L('Skizze zum Gleiten in der geneigten Sohlfuge', 'Sketch for sliding in the inclined base')} (α_s = ${ang(shape.soleAngle)}°): ${L('lotrechte Last', 'vertical load')} ${vdShown ? `V_d = γ_G,stb · V = ${nf(s.Nd, dd)}` : `V = ${nf(s.N, dd)}`} kN/m, ${L('Schub', 'thrust')} H_d = ${nf(s.Hd, dd)} kN/m${where}`
       + `${EPass > EPS ? `, E_ph = ${nf(EPass, dd)} kN/m` : ''}; ${L('zerlegt in der Fuge', 'resolved in the joint')}: N′ = ${nf(s.Nnormal, dd)} kN/m ${L('senkrecht zur Fuge', 'normal to the joint')}, T_d = ${nf(s.Td, dd)} kN/m ${L('in der Fuge', 'along the joint')}; R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}; ${sText.replace(/_/g, '')}.`
-    : `${L('Skizze zum Gleiten', 'Sketch for sliding')}: ${L('Die Normalkraft drückt auf die Sohlfuge, der Widerstand in der Sohle hält gegen den Schub', 'the normal force presses on the base joint, the resistance in the base holds against the thrust')}; N = ${nf(s.N, dd)} kN/m, R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}, `
+    : `${L('Skizze zum Gleiten', 'Sketch for sliding')}: ${L('Die Normalkraft drückt auf die Sohlfuge, der Widerstand in der Sohle hält gegen den Schub', 'the normal force presses on the base, the resistance in the base holds against the thrust')}; N = ${nf(s.N, dd)} kN/m, R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}, `
       + `${design ? `H_d = ${nf(s.denominator, dd)} kN/m` : `H_dst = ${nf(s.EAct, dd)} kN/m`}${where}${EPass > EPS ? `, E_ph = ${nf(EPass, dd)} kN/m` : ''}; ${sText.replace(/_/g, '')}.`;
   return svgRoot(W, Math.max(yF + 12, lab.bottom + 3), body + lab.svg + top, aria);
 }
@@ -1239,7 +1245,7 @@ function upliftSketch(d) {
       arrows += arrow(x1, y1, x2, y2, P.water, { w: 0.9, head: 4 });
     }
   });
-  // Resultierende U in s_U unter dem Druckbild, zur Sohle
+  // Resultierende U in x_U unter dem Druckbild, zur Sohle
   const xU = fin(u.x) ? u.x : u.b / 2;
   const inKey = u.key && xU >= u.key.x1 - EPS && xU <= u.key.x2 + EPS;
   const tU = inKey ? u.key.t : 0;
@@ -1262,7 +1268,7 @@ function upliftSketch(d) {
       const [x, y] = off(u.b, last.t, last.u(u.b) * k);
       lab.put([{ x: x + 4, y: y + 3 }, { x: x + 4, y: y + size + 2 }, { x, y: y + size + 3, anchor: 'middle' }], `u_F = ${nf(u.uHeel, dd)}`, { size: size - 0.5, color: P.water, weight: 600 });
     }
-    // Lage s_U: Masslinie entlang der Sohle ab der Spornspitze, unter dem Pfeil
+    // Lage x_U (geneigte Sohle x′_U): Masslinie entlang der Sohle ab der Spornspitze, unter dem Pfeil
     const gap = depthU + 34;
     const [sx, sy] = off(0, 0, gap);
     const [ex, ey] = off(xU, 0, gap);
@@ -1271,7 +1277,7 @@ function upliftSketch(d) {
       const tick = (x, y) => ln(x - 3 * cosS - 3 * sinS, y - 3 * sinS + 3 * cosS, x + 3 * cosS + 3 * sinS, y + 3 * sinS - 3 * cosS, P.water, { w: 1 });
       dim = ln(sx, sy, ex, ey, P.water, { w: 0.8 }) + tick(sx, sy) + tick(ex, ey);
       lab.block(Math.min(sx, ex), Math.min(sy, ey) - 2, Math.max(sx, ex), Math.max(sy, ey) + 2);
-      lab.put([{ x: (sx + ex) / 2, y: (sy + ey) / 2 + size + 3, anchor: 'middle' }, { x: ex + 6, y: ey + 3 }, { x: sx - 6, y: sy + 3, anchor: 'end' }], `s_U = ${nf(u.s, m3)}`, { size: size - 0.5, color: P.water, weight: 600 });
+      lab.put([{ x: (sx + ex) / 2, y: (sy + ey) / 2 + size + 3, anchor: 'middle' }, { x: ex + 6, y: ey + 3 }, { x: sx - 6, y: sy + 3, anchor: 'end' }], `${sinS ? 'x′_U' : 'x_U'} = ${nf(u.s, m3)}`, { size: size - 0.5, color: P.water, weight: 600 });
     }
     return diagram + arrows + arrow(ua, ub, uc, ue, P.water, { w: 2, head: 7 }) + dim;
   }));
@@ -1279,7 +1285,7 @@ function upliftSketch(d) {
   const aria = `${L('Skizze zum Wasserdruck auf die Sohle', 'Sketch of the water pressure on the base')}: `
     + `${L('Das Grundwasser drückt von unten senkrecht auf die Sohle, linear von der Spornspitze bis zur Ferse', 'the groundwater presses on the base from below, normal to it, linearly from the toe tip to the heel')}`
     + `${u.key ? L(', unter der Schubnocke um γ_w·t_N mehr', ', below the shear key by γ_w·t_N more') : ''}; u_Sp = ${nf(u.uToe, dd)} kN/m², u_F = ${nf(u.uHeel, dd)} kN/m²; `
-    + `${L('Resultierende', 'resultant')} U = ${nf(u.U, dd)} kN/m ${L('bei', 'at')} s_U = ${nf(u.s, m3)} m.`;
+    + `${L('Resultierende', 'resultant')} U = ${nf(u.U, dd)} kN/m ${L('bei', 'at')} ${sinS ? 'x′_U' : 'x_U'} = ${nf(u.s, m3)} m.`;
   return svgRoot(W, yEnd, body + lab.svg + over, aria);
 }
 
@@ -1330,7 +1336,7 @@ function deepSlidingSketch(d) {
     const wedge = (k.wedge && Array.isArray(k.wedge.points) ? k.wedge.points : []).filter((p) => p && fin(p.x) && fin(p.y)).map((p) => [F.X(p.x), F.Y(p.y)]);
     let out = wedge.length >= 3 ? pg(wedge, { fill: HL(), op: 0.14, stroke: HL(), w: 0.8, dash: '2 2' }) : '';
     out += ln(pS[0], pS[1], pK[0], pK[1], P.active, { w: 2.2, dash: '5 2.5' }) + dot(pS[0], pS[1], P.active, 2.2) + dot(pK[0], pK[1], P.active, 2.2);
-    lab.put([{ x: pS[0] - 5, y: pS[1] - 4, anchor: 'end' }, { x: pS[0] - 5, y: pS[1] + size, anchor: 'end' }], 'S', { size, color: P.active, weight: 700 });
+    lab.put([{ x: pS[0] - 5, y: pS[1] - 4, anchor: 'end' }, { x: pS[0] - 5, y: pS[1] + size, anchor: 'end' }], 'Sp', { size, color: P.active, weight: 700 });
     lab.put([{ x: pK[0] + 5, y: pK[1] + size }, { x: pK[0] - 5, y: pK[1] + size, anchor: 'end' }, { x: pK[0], y: pK[1] + size + 4, anchor: 'middle' }], 'K', { size, color: P.active, weight: 700 });
     const text = `H_d = ${nf(k.Hd, dd)}`;
     lab.put([{ x: x1, y: yh - 6, anchor: 'end' }, { x: x1, y: yh + size + 3, anchor: 'end' }, { x: px + 5, y: yh - 6 }, { x: px + 5, y: yh + size + 3 }], text, { size, color: P.active, weight: 700 })
@@ -1340,7 +1346,7 @@ function deepSlidingSketch(d) {
     out += ln(xA, yA, xB, yB, P.active, { w: 2.2, dash: '5 2.5' }) + ln(xA, yA, xA + 48, yA, P.muted, { w: 0.8, dash: '3 2' });
     const arc = arcSvg(xA, yA, 34, [1, 0], [Math.cos(psi), Math.sin(psi)], P.active, { w: 1.1 });
     out += arc.svg;
-    lab.put([{ x: xA - 3, y: yA - 6, anchor: 'end' }, { x: xA - 6, y: yA + 3, anchor: 'end' }], 'S', { size: size - 0.5, color: P.active, weight: 700 });
+    lab.put([{ x: xA - 3, y: yA - 6, anchor: 'end' }, { x: xA - 6, y: yA + 3, anchor: 'end' }], 'Sp', { size: size - 0.5, color: P.active, weight: 700 });
     lab.put([{ x: xB + 4, y: yB + 3 }, { x: xB, y: yB + size + 3, anchor: 'middle' }], 'K', { size: size - 0.5, color: P.active, weight: 700 });
     const nText = `N′ = ${nf(k.N, dd)}`;
     lab.put([{ x: n0[0] + 5, y: n0[1] + 3 }, { x: n0[0] + 5, y: n0[1] - 6 }, { x: n0[0], y: n0[1] - 5, anchor: 'middle' }, ...spotsAround(n0[0], n0[1], size)], nText, { size, color: P.result, weight: 700 });
@@ -1363,8 +1369,8 @@ function deepSlidingSketch(d) {
   const wS = richWidth(sText, readable(size), 700) + 16;
   const verdict = skG('F_G', `<rect x="${r1(W / 2 - wS / 2)}" y="${r1(yF - 12)}" width="${r1(wS)}" height="18" rx="5" fill="${okColor}" fill-opacity="0.1" stroke="${okColor}" stroke-width="1.1"/>`
     + txt(W / 2, yF + 1, sText, { size: readable(size), color: okColor, anchor: 'middle', weight: 700, halo: false }));
-  const aria = `${L('Skizze zum Gleiten in der tieferen Fuge unter der Schubnocke', 'Sketch for sliding in the deeper joint below the shear key')}: `
-    + `${L('Fuge von der Spornspitze S zur Unterkante der Nocke K, der Bodenkeil dazwischen geht mit der Mauer', 'joint from the toe tip S to the underside of the key K, the soil wedge in between moves with the wall')} (ψ = ${ang(k.psi)}°); `
+  const aria = `${L('Skizze zum Gleiten in der tieferen Fuge unter der Schubnocke', 'Sketch for sliding along the deeper sliding surface below the shear key')}: `
+    + `${L('Fuge von der Spornspitze Sp zur Unterkante der Nocke K, der Bodenkeil dazwischen geht mit der Mauer', 'joint from the toe tip Sp to the underside of the key K, the soil wedge in between moves with the wall')} (ψ = ${ang(k.psi)}°); `
     + `H_d = ${nf(k.Hd, dd)} kN/m; ${L('zerlegt in der Fuge', 'resolved in the joint')}: N′ = ${nf(k.N, dd)} kN/m, T_d = ${nf(k.Td, dd)} kN/m, R_d = ${nf(k.Rd, dd)} kN/m; ${sText.replace(/_/g, '')}.`;
   return svgRoot(W, Math.max(yF + 12, lab.bottom + 3), body + lab.svg + over + verdict, aria);
 }
@@ -1378,7 +1384,7 @@ function soleView(shape, sp) {
   const c = incl ? Math.cos(shape.soleAngle * DEG) : 1;
   const s = incl ? Math.sin(shape.soleAngle * DEG) : 0;
   const rot = ([x, y]) => (incl ? [x * c - y * s, x * s + y * c] : [x, y]);
-  return { incl, c, s, b: incl ? sp.b : shape.b, footing: shape.footing.map(rot), wall: shape.wall.map(rot), N: incl ? 'N′' : 'N', bSym: incl ? 'b′' : 'b', xSym: incl ? 'x′_R' : 'x_R' };
+  return { incl, c, s, b: incl ? sp.b : shape.b, footing: shape.footing.map(rot), wall: shape.wall.map(rot), N: incl ? 'N′_S' : 'N_S', bSym: incl ? 'b′' : 'b', xSym: incl ? 'x′_R' : 'x_R' };
 }
 // Lot im gedrehten Bild (zeigt, wie stark der Schnitt gedreht ist)
 function plumbMark(lab, view, x, y, angle, size) {
@@ -1452,6 +1458,12 @@ function baseSketch(d) {
   const xn = X(sp.xR);
   const depth = 40;
   const e = num(sp.e, Math.abs(b / 2 - sp.xR));
+  // Welcher Fall gezeichnet ist (veränderliche Auflast), oben in der Ecke, die der Pfeil N nicht braucht
+  const caseText = d.caseQ === 'withQ' ? L('mit q', 'with q') : d.caseQ === 'withoutQ' ? L('ohne q', 'without q') : '';
+  if (caseText) {
+    const [near, far] = xn <= xm ? [{ x: W - 5, y: 11, anchor: 'end' }, { x: 5, y: 11 }] : [{ x: 5, y: 11 }, { x: W - 5, y: 11, anchor: 'end' }];
+    lab.put([near, far], caseText, { size, color: P.muted, weight: 700 });
+  }
   // N zuerst: Pfeil und Zahl haben Vorrang (über dem Fundament ist Platz gesperrt, bevor die anderen kommen)
   lab.block(xn - 2.5, top - 14, xn + 2.5, yb);
   over += skG('N', grab(lab, () => {
@@ -1468,9 +1480,13 @@ function baseSketch(d) {
     const ye = top + 8;
     const text = `e = ${nf(e, m3)}`;
     if (Math.abs(xn - xm) > 1) {
-      lab.block(Math.min(xm, xn) - 3, ye - 2, Math.max(xm, xn) + 3, ye + 2);
-      const outer = xn <= xm ? { x: xm + 6, y: ye + 3.4, anchor: 'start' } : { x: xm - 6, y: ye + 3.4, anchor: 'end' };
-      lab.put([{ x: (xm + xn) / 2, y: ye - 5, anchor: 'middle' }, outer, { x: (xm + xn) / 2, y: ye + size + 3, anchor: 'middle' }], text, { size, color: P.active, weight: 700 });
+      // sehr kleine Ausmitte: Pfeile von aussen, die Striche der Masslinie lagen sonst aufeinander
+      const small = Math.abs(xn - xm) < 12;
+      const reach = small ? 11 : 3;
+      lab.block(Math.min(xm, xn) - reach, ye - 2, Math.max(xm, xn) + reach, ye + 2);
+      const outer = xn <= xm ? { x: xm + reach + 3, y: ye + 3.4, anchor: 'start' } : { x: xm - reach - 3, y: ye + 3.4, anchor: 'end' };
+      lab.put([...(small ? [] : [{ x: (xm + xn) / 2, y: ye - 5, anchor: 'middle' }]), outer, { x: (xm + xn) / 2, y: ye + size + 3, anchor: 'middle' }], text, { size, color: P.active, weight: 700 });
+      if (small) return arrow(Math.min(xm, xn) - 11, ye, Math.min(xm, xn), ye, P.active, { w: 1, head: 4 }) + arrow(Math.max(xm, xn) + 11, ye, Math.max(xm, xn), ye, P.active, { w: 1, head: 4 });
       return dimH(xm, xn, ye, { color: P.active });
     }
     lab.put([{ x: xm + 6, y: ye + 3.4 }, { x: xm - 6, y: ye + 3.4, anchor: 'end' }], text, { size, color: P.active, weight: 700 });
@@ -1515,7 +1531,7 @@ function baseSketch(d) {
         // klaffende Fuge: der unbelastete Teil hebt ab
         const g1 = maxLeft ? X(bc) : X(b - bc);
         const g2 = maxLeft ? X(b) : X(0);
-        lab.put([{ x: (g1 + g2) / 2, y: yb + size + 6, anchor: 'middle' }, { x: g2, y: yb + size + 6, anchor: maxLeft ? 'end' : 'start' }], L('Fuge klafft', 'joint gapes'), { size, color: P.active, weight: 700 });
+        lab.put([{ x: (g1 + g2) / 2, y: yb + size + 6, anchor: 'middle' }, { x: g2, y: yb + size + 6, anchor: maxLeft ? 'end' : 'start' }], L('Fuge klafft', 'joint opens'), { size, color: P.active, weight: 700 });
         lab.put([2, 3, 4].flatMap((k) => [{ x: (g1 + g2) / 2, y: yb + k * size + 6 + 2 * (k - 1), anchor: 'middle' }, { x: g2, y: yb + k * size + 6 + 2 * (k - 1), anchor: maxLeft ? 'end' : 'start' }]), 'σ_min = 0', { size: size - 1, color: P.active });
         return pg([[g1, yb], [g2, yb], [g2, yb + 4]], { stroke: P.active, w: 1, dash: '2 2' }) + ln(g1, yb, g2, yb, P.active, { w: 1.8 });
       }
@@ -1548,20 +1564,20 @@ function baseSketch(d) {
     yk += 21;
   };
   if (valid && sp.gaping && fin(sp.a)) {
-    // a – a – a: N greift im Schwerpunkt des Druckdreiecks an, die gedrückte Breite ist 3a
+    // a_R – a_R – a_R: N_S greift im Schwerpunkt des Druckdreiecks an, die gedrückte Breite ist 3·a_R
     const y = yk;
     const p0 = maxLeft ? 0 : b;
     const sgn = maxLeft ? 1 : -1;
     const xs = [0, 1, 2, 3].map((i) => X(clamp(p0 + sgn * i * sp.a, 0, b)));
     over += skG('a', grab(lab, () => {
       lab.block(Math.min(...xs) - 3, y - 2, Math.max(...xs) + 3, y + 2);
-      dimHLabel(lab, xs[0], xs[1], y, `a = ${nf(sp.a, m3)}`, { color: P.result, size: size - 0.5, below: true });
-      [[xs[1], xs[2]], [xs[2], xs[3]]].forEach(([u, w]) => { if (Math.abs(w - u) > 12) lab.put([{ x: (u + w) / 2, y: y + size + 1, anchor: 'middle' }], 'a', { size: size - 1, color: P.result }); });
+      dimHLabel(lab, xs[0], xs[1], y, `a_R = ${nf(sp.a, m3)}`, { color: P.result, size: size - 0.5, below: true });
+      [[xs[1], xs[2]], [xs[2], xs[3]]].forEach(([u, w]) => { if (Math.abs(w - u) > 12) lab.put([{ x: (u + w) / 2, y: y + size + 1, anchor: 'middle' }], 'a_R', { size: size - 1, color: P.result }); });
       return dimLine(Math.min(...xs) - 3, y, Math.max(...xs) + 3, y, { color: P.result }) + xs.map((x) => dimSlash(x, y, false, { k: 0.62, color: P.result })).join('')
         + extLine(xn, yb + 2, xn, y + 3);
     }));
     yk += 21;
-    rowDim('b_Druck', maxLeft ? X(0) : X(b - bc), maxLeft ? X(bc) : X(b), `b_{${L('Druck', 'contact')}} = 3a = ${nf(bc, m3)}`, P.result, null);
+    rowDim('b_Druck', maxLeft ? X(0) : X(b - bc), maxLeft ? X(bc) : X(b), `b_{${L('Druck', 'contact')}} = 3·a_R = ${nf(bc, m3)}`, P.result, null);
     const dl = detailLabels(W, track, lab);
     over += skG('core', coreBand) + skD('core', grab(dl, () => { dl.put([{ x: xm, y: yb + size + 6, anchor: 'middle' }], `${L('Kern', 'kern')}: ${view.bSym}/6 = ${nf(b / 6, m3)}`, { size: size - 0.5, color: HL(), weight: 600 }); }));
     const dx = detailLabels(W, track, lab);
@@ -1590,9 +1606,9 @@ function baseSketch(d) {
 
   const turned = view.incl ? ` (${L(`geneigte Sohle, Bild um α_s = ${ang(shape.soleAngle)}° gedreht: die Sohle liegt waagrecht, Länge b′ = ${nf(b, m3)} m`, `inclined base, picture rotated by α_s = ${ang(shape.soleAngle)}°: the base lies horizontal, length b′ = ${nf(b, m3)} m`)})` : '';
   const aria = valid
-    ? `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${turned}: ${view.N} = ${nf(sp.N, dd)} kN/m, ${view.xSym.replace('_', '')} = ${nf(sp.xR, m3)} m, e = ${nf(e, m3)} m, ${view.bSym}/6 = ${nf(b / 6, m3)} m, σ_max = ${nf(sp.sigmaMax, dd)} kN/m², σ_min = ${nf(num(sp.sigmaMin), dd)} kN/m²`
-      + `${sp.gaping ? `${L(', klaffende Fuge', ', gaping joint')}${fin(sp.a) ? `: a = ${nf(sp.a, m3)} m, b_${L('Druck', 'contact')} = 3a = ${nf(bc, m3)} m` : ''}` : `${fin(sp.sigmaMean) ? `, σ_m = ${nf(sp.sigmaMean, dd)} kN/m²` : ''}`}.`
-    : `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}: N = ${nf(sp.N, dd)} kN/m ${L('liegt ausserhalb der Sohle', 'lies outside the base')}, e = ${nf(e, m3)} m, b = ${nf(b, Math.max(2, dd))} m.`;
+    ? `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText}` : ''}${turned}: ${view.N} = ${nf(sp.N, dd)} kN/m, ${view.xSym.replace('_', '')} = ${nf(sp.xR, m3)} m, e = ${nf(e, m3)} m, ${view.bSym}/6 = ${nf(b / 6, m3)} m, σ_max = ${nf(sp.sigmaMax, dd)} kN/m², σ_min = ${nf(num(sp.sigmaMin), dd)} kN/m²`
+      + `${sp.gaping ? `${L(', klaffende Fuge', ', open joint')}${fin(sp.a) ? `: a_R = ${nf(sp.a, m3)} m, b_${L('Druck', 'contact')} = 3·a_R = ${nf(bc, m3)} m` : ''}` : `${fin(sp.sigmaMean) ? `, σ_m = ${nf(sp.sigmaMean, dd)} kN/m²` : ''}`}.`
+    : `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText}` : ''}: N = ${nf(sp.N, dd)} kN/m ${L('liegt ausserhalb der Sohle', 'lies outside the base')}, e = ${nf(e, m3)} m, b = ${nf(b, Math.max(2, dd))} m.`;
   return svgRoot(W, Math.max(yB + size + 8, lowest(track) + 3), body + lab.svg + over, aria);
 }
 
@@ -1686,14 +1702,23 @@ const dot = (x, y, color, r = 1.7) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${
 // Beton blass (der Teil, um den es im Schritt nicht geht)
 const faintConcrete = (points) => `<g opacity="0.4">${concreteFill(points)}</g>`;
 
-// Masslinie unter dem Bild von x1 nach x2 (px) mit Hilfslinie vom Punkt from und Beschriftung
-function dimRow(lab, x1, x2, y, from, text, color, size) {
+// Masslinie unter dem Bild von x1 nach x2 (px) mit Hilfslinie vom Punkt from und Beschriftung. axisX: Die Linie der Kippachse
+// geht durch die Zeile; die Zahl weicht ihr aus, solange es einen Platz gibt. lab.rowBottom: so tief reicht die Zeile
+function dimRow(lab, x1, x2, y, from, text, color, size, axisX = null) {
   let out = dimH(x1, x2, y, { color, ext: from });
+  // die Hilfslinien frei halten: Ist die Zahl breiter als das Mass, steht sie unter der Masslinie statt auf ihnen
+  for (const [px, py] of from || []) lab.block(px - 0.6, Math.min(py, y), px + 0.6, y);
   lab.block(Math.min(x1, x2) - 3, y - 2, Math.max(x1, x2) + 3, y + 2);
   if (Math.abs(x2 - x1) < 0.5) out = '';
-  dimHLabel(lab, x1, x2, y, text, { color, size });
+  const soft = lab.soft;
+  if (axisX !== null) lab.soft = [...(soft || []), { x1: axisX - 1, x2: axisX + 1, y1: y - 24, y2: y + 30 }];
+  const spot = dimHLabel(lab, x1, x2, y, text, { color, size });
+  lab.soft = soft;
+  lab.rowBottom = spot ? Math.max(y + 2, spot.box.y2) : y + 2;
   return out;
 }
+// nächste Zeile (Masslinie, Name der Kippachse) unter einer Masslinie: nicht auf deren Zahl
+const nextRow = (lab, y, step, room) => Math.max(y + step, lab.rowBottom + room);
 
 // ---------------------------------------------------------------- 4a Fundament bzw. Wand: Teilflächen und Schwerpunkt
 
@@ -1847,10 +1872,10 @@ function weightSketch(d) {
   // Gewicht neben dem Pfeil im Freien (nicht quer über dem Umriss): unter der Sohle beim Pfeil, sonst seitlich
   marks += skG('G_Mauer', grab(lab, () => {
     lab.put([{ x: pT[0] + 7, y: pT[1] - 4 }, { x: pT[0] - 7, y: pT[1] - 4, anchor: 'end' }, { x: pT[0], y: pT[1] - 8, anchor: 'middle' }], 'S', { size, color: P.result, weight: 700 });
-    let out = dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(T.xs, m3)}`, P.result, size);
+    let out = dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(T.xs, m3)}`, P.result, size, F.X(xa));
     if (Math.abs(xa) > EPS) {
-      y += 15;
-      out += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.ya + 4]], `a_{${name}} = ${nf(Math.abs(lever), m3)}`, turnColor(lever), size);
+      y = nextRow(lab, y, 15, 5);
+      out += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.ya + 4]], `a_{${name}} = ${nf(Math.abs(lever), m3)}`, turnColor(lever), size, F.X(xa));
     }
     const text = `G_{${name}} = ${nf(T.G, dd)}`;
     const xr = Math.max(...shape.wall.map((p) => F.X(p[0])), pT[0]) + 8;
@@ -1866,7 +1891,7 @@ function weightSketch(d) {
       return centroidMark(...p, P.muted, 3.4);
     }));
   }
-  const yText = y + 22;
+  const yText = nextRow(lab, y, 22, size + 2);
   body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
   // Zusatz: Koordinaten der Teilschwerpunkte. Die Zeile der Rechnung hebt G, S_F und S_W zusammen hervor – alles, was
   // im Bild beschriftet ist, steht dann voll da: Die Koordinaten teilen sich einen Platzhalter und lassen Namen,
@@ -1879,7 +1904,10 @@ function weightSketch(d) {
   const keySize = readable(size);
   const keyWidth = Kb ? richWidth(keyText, keySize, 600) : 0;
   const keyX = W - 9 - keyWidth; // so weit rechts darf sie höchstens beginnen (Ränder und Abstand in Labels.put)
-  const keySpot = axisBox.x2 + 8 <= keyX ? { x: axisBox.x2 + 8, y: axisBox.y2 - 0.3 * keySize } : { x: Math.max(5, Math.min(F.X(xa) - 6, keyX)), y: axisBox.y2 + keySize + 3 };
+  // rechts der Kippachse nur, wenn dort auch die Zahl eines Masses nicht steht (sie rückt unter die Masslinie, wenn sie breiter ist)
+  const besideY = axisBox.y2 - 0.3 * keySize;
+  const besideFree = axisBox.x2 + 8 <= keyX && !lab.boxes.some((b) => b !== axisBox && b.x2 > axisBox.x2 + 4 && b.x1 < axisBox.x2 + 12 + keyWidth && b.y2 > besideY - keySize - 2 && b.y1 < besideY + 0.3 * keySize + 2);
+  const keySpot = besideFree ? { x: axisBox.x2 + 8, y: besideY } : { x: Math.max(5, Math.min(F.X(xa) - 6, keyX)), y: axisBox.y2 + keySize + 3 };
   const bottom = Math.max(yText + 6, lowest(track) + 3, Kb ? keySpot.y + 0.3 * keySize + 6 : 0);
   const dl = detailLabels(W, track, null, [...lab.boxes, { x1: pT[0] - 3, x2: pT[0] + 3, y1: pT[1], y2: tipY + 2 }], bottom - 3);
   for (const [p, t, b] of centroids) {
@@ -1943,10 +1971,10 @@ function soilLoadSketch(d) {
   const sum = skG('G_Erde', grab(lab, () => {
     lab.put([{ x: pT[0] + 7, y: pT[1] + len - 2 }, { x: pT[0] - 7, y: pT[1] + len - 2, anchor: 'end' }, { x: pT[0] + 7, y: pT[1] - 5 }, { x: pT[0] - 7, y: pT[1] - 5, anchor: 'end' }],
       `G_{${name}} = ${nf(tot.G, dd)}`, { size, color: P.result, weight: 700 });
-    let out = dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(tot.xs, m3)}`, P.result, size);
+    let out = dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(tot.xs, m3)}`, P.result, size, F.X(xa));
     if (Math.abs(xa) > EPS) {
-      y += 15;
-      out += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.ya + 4]], `a_{${name}} = ${nf(Math.abs(lever), m3)}`, turnColor(lever), size);
+      y = nextRow(lab, y, 15, 5);
+      out += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.ya + 4]], `a_{${name}} = ${nf(Math.abs(lever), m3)}`, turnColor(lever), size, F.X(xa));
     }
     return out + arrow(pT[0], pT[1] + 4.5, pT[0], pT[1] + 4.5 + len, P.result, { w: 1.7, head: 6 }) + centroidMark(...pT, P.result, 4.4);
   }));
@@ -1959,7 +1987,7 @@ function soilLoadSketch(d) {
     ownBoxes.push(boxesSince(lab, n0));
   });
   lab.soft = null;
-  const yText = y + 22;
+  const yText = nextRow(lab, y, 22, size + 2);
   body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
   // Zusatz je Erdkörper: Gewicht und Lage mit Lot auf die Sohle. Zuletzt gesetzt: frei von Nummer, Punkt und Lot
   const hBody = Math.max(yText + 6, lowest(track) + 3);
@@ -2471,6 +2499,14 @@ function settlementSketch(d) {
 
 const wallData = (data) => !!(data && wallUsable(data.wall));
 
+// Gleiten: H_d enthält den Erdwiderstand schon (− 0.7 · E_ph). Ohne diesen Satz las man den Pfeil E_ph als zweite Kraft
+// (nur, wo das Bild H_d zeigt: ohne treibende Kraft im Nachweis steht dort H_dst)
+const slidingNote = (s, Td) => [
+  s && num(s.EPass) > EPS && fin(s.gammaEInf) && (s.inclined || (fin(s.denominator) && !s.trivial)) ? L(`in H_d ist ${ang(s.gammaEInf)} · E_ph schon abgezogen`, `${ang(s.gammaEInf)} · E_ph is already deducted in H_d`) : '',
+  fin(Td) && Td <= 0 ? L('T_d ist negativ: Die Kraft wirkt gegen den gestrichelten Pfeil, die Mauer gleitet nicht', 'T_d is negative: the force acts against the dashed arrow, the wall does not slide') : '',
+].filter(Boolean).join('; ');
+SKETCH_NOTES.sliding = (data) => { const s = data && data.wall ? data.wall.sliding : null; return slidingNote(s, s && s.inclined ? s.Td : NaN); };
+SKETCH_NOTES.deepSliding = (data) => { const s = data && data.wall ? data.wall.sliding : null; return s && s.deep ? slidingNote(null, s.deep.Td) : ''; };
 registerSketches({
   dimensions: (data) => (wallData(data) ? dimensionsSketch(data) : ''),
   bodies: (data) => (wallData(data) && data.wall.bodies ? bodiesSketch(data) : ''),

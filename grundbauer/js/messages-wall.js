@@ -108,11 +108,11 @@ export const MESSAGES = {
     `Der Erddruck wurde nicht auf der Ebene durch das Fersenende gerechnet (Oberkante ${fmt(p.value)} m statt ${fmt(p.expected)} m über OK Gelände an der Wand).`,
     `The earth pressure was not calculated on the plane through the heel end (top ${fmt(p.value)} m instead of ${fmt(p.expected)} m above ground level at the wall).`),
   wallBaseAboveSole: (p) => L(
-    `Die Fundamentunterkante (${fmt(p.depth)} m) liegt höher als die Sohle H = ${fmt(p.H)} m. Erddruck unter der Fundamentunterkante wirkt mit umgekehrtem Hebel.`,
-    `The footing underside (${fmt(p.depth)} m) is higher than the base level H = ${fmt(p.H)} m. Earth pressure below the footing underside acts with a reversed lever arm.`),
+    `Die Fundamentunterkante (${fmt(p.depth)} m Tiefe) liegt höher als das Gelände vor der Mauer (H = ${fmt(p.H)} m): Das Fundament steckt vorne nicht im Boden. Bitte H und die Masse der Mauer prüfen. Erddruck unter der Fundamentunterkante wirkt mit umgekehrtem Hebel.`,
+    `The underside of the footing (${fmt(p.depth)} m deep) is higher than the ground in front of the wall (H = ${fmt(p.H)} m): the footing is not embedded at the front. Please check H and the wall dimensions. Earth pressure below the underside acts with a reversed lever arm.`),
   wallPSoleHolding: (p) => L(
-    `p_Sohle = ${fmt(p.value)} kN/m² vor der Mauer erhöht den Erdwiderstand E_ph und wirkt beim Kippen und Gleiten haltend. Das gilt nur für eine ständige Last; eine Verkehrslast vor der Mauer nicht ansetzen (p_Sohle = 0).`,
-    `p_exc = ${fmt(p.value)} kN/m² in front of the wall increases the passive resistance E_ph and holds the wall against overturning and sliding. This only applies to a permanent load; do not apply a live load in front of the wall (p_exc = 0).`),
+    `p_Sohle = ${fmt(p.value)} kN/m² vor der Mauer erhöht den Erdwiderstand E_ph und wirkt beim Kippen und Gleiten haltend. Das gilt nur für eine ständige Last; eine veränderliche Auflast vor der Mauer nicht ansetzen (p_Sohle = 0).`,
+    `p_exc = ${fmt(p.value)} kN/m² in front of the wall increases the passive resistance E_ph and holds the wall against overturning and sliding. This only applies to a permanent load; do not apply a variable surcharge in front of the wall (p_exc = 0).`),
   wallMinPressureGoverns: (p) => L(
     `In Schicht${layer(p)} ist der Mindesterddruck massgebend; Kippen und Gleiten rechnen mit ihm (ohne Kohäsionsabzug).`,
     `In layer${layer(p)} the minimum earth pressure governs; overturning and sliding use it (without cohesion deduction).`),
@@ -130,11 +130,11 @@ export const MESSAGES = {
     `M_E = ${fmt(p.value)} MN/m² in Schicht${layer(p)} ist sehr gross (üblich sind etwa 1 bis 300 MN/m²); die Setzung wird dadurch fast 0. Ist der Wert in kN/m² gemeint, ${fmt(p.value / 1000)} eingeben.`,
     `M_E = ${fmt(p.value)} MN/m² in layer${layer(p)} is very large (usual values are about 1 to 300 MN/m²); this makes the settlement almost zero. If the value is meant in kN/m², enter ${fmt(p.value / 1000)}.`),
   wallBaseWide: (p) => L(
-    `Das Fundament ist mit b = ${fmt(p.b)} m mehr als viermal so breit, wie die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm.`,
-    `With b = ${fmt(p.b)} m the footing is more than four times as wide as the wall is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm.`),
+    `Das Fundament ist mit b = ${fmt(p.b)} m mehr als viermal so breit, wie die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm oder m.`,
+    `With b = ${fmt(p.b)} m the footing is more than four times as wide as the wall is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm or m.`),
   wallStemWide: (p) => L(
-    `Die Wand ist mit b_W = ${fmt(p.bW)} m dicker, als die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm.`,
-    `With b_W = ${fmt(p.bW)} m the wall is thicker than it is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm.`),
+    `Die Wand ist mit b_W = ${fmt(p.bW)} m dicker, als die Mauer hoch ist (D = ${fmt(p.D)} m). Die Masse sind in cm einzugeben, nicht in mm oder m.`,
+    `With b_W = ${fmt(p.bW)} m the wall is thicker than it is high (D = ${fmt(p.D)} m). Enter the dimensions in cm, not in mm or m.`),
   wallSettlementProfileShort: (p) => L(
     `Die Bodenschichten reichen nicht bis zur Einflusstiefe (${fmt(p.depth)} m unter Gelände); die Setzung wird nicht gerechnet.`,
     `The soil layers do not reach the influence depth (${fmt(p.depth)} m below ground); the settlement is not calculated.`),

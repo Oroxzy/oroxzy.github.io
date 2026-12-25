@@ -8,6 +8,7 @@ import { termTipChecks, appTermsBoxCheck } from '../shared/tests-term-tips.js';
 import { termForKey } from '../shared/term-tips.js';
 import { texTerms } from '../shared/design-terms.js';
 import { EXAMPLES } from './examples.js';
+import { sanitizeModel, clone } from './model.js';
 import { compute, exampleModel } from './app.js';
 import { renderSolution } from './solution.js';
 import { slopeSolution } from './solution-slope.js';
@@ -256,6 +257,69 @@ function wordingChecks() {
   return { title: 'Begriffe passen zur Rechnung, ein Wort je Grösse', checks };
 }
 
+// Kurze Einträge: eine Sache je Eintrag, deutsch höchstens 25 Wörter (Rechenzeichen zählen nicht)
+function lengthChecks() {
+  const words = (html) => html.replace(/<[^>]+>/g, '').replace(/[·=/+−–≤≥]/g, ' ').trim().split(/\s+/).length;
+  const long = GRUND_TERMS.filter((term) => words(term.text.de) > 25).map((term) => `${term.sym.replace(/<[^>]+>/g, '')} (${words(term.text.de)})`);
+  const slope = termsFor('slope');
+  const radius = termForKey('R', slope);
+  const wedge = termForKey('R_Keil', slope);
+  return {
+    title: 'Erklärt: Einträge der Begriffe kurz und je Zeichen eine Grösse',
+    checks: [
+      check(long.length === 0, `jeder Eintrag höchstens 25 Wörter${long.length ? ` – zu lang: ${long.join(', ')}` : ''}`),
+      check(radius && wedge && radius !== wedge && /Radius/.test(radius.text.de) && /Widerstand/.test(wedge.text.de) && !/Widerstand/.test(radius.text.de),
+        'Böschung: R ist nur der Radius des Gleitkreises, der Widerstand der ebenen Fuge heisst R_Keil'),
+      check(termForKey('R_wedge', slope) === wedge && termForKey('R_2', slope) !== wedge, 'Böschung: R_wedge (englisch) gehört zu R_Keil, R_2 zu den Abschnitten'),
+      check(termForKey('γ_Q', termsFor('wall')) !== termForKey('γ_E', termsFor('wall')), 'Stützmauer: γ_Q (fest) und γ_E (Eingabe) sind getrennt erklärt'),
+    ],
+  };
+}
+
+// Was in „Prüfung“ zu sehen ist: ohne die Erklärsätze (.sol-note blendet die Stufe aus) und ohne „Warum?“
+const examText = (id) => decode(withFakeKatex(() => solutionOf(exampleModel(EXAMPLES.find((ex) => ex.id === id)), 'exam'))
+  .replace(/<p class="sol-note"[^>]*>[\s\S]*?<\/p>/g, '').replace(/<details[\s\S]*?<\/details>/g, '').replace(/<[^>]+>/g, '\n')).replace(/\\mathord\{([^{}]*)\}/g, '$1');
+
+// Jede Zahl hat auch in „Prüfung“ eine Herkunft: Zwischenwerte gerechnet, Ablesungen als „gegeben“ (Prüfrunde 2, 24.12.2026)
+function originChecks() {
+  const checks = [];
+  const before = lang();
+  try {
+    setLanguage('de', { store: false });
+    const berm = examText('boeschung-berme');
+    checks.push(check(/R_\{\\text\{Keil\}\} = \\sum R_i/.test(berm) && /\\dfrac\{R_\{\\text\{Keil\}\}\}\{T\}/.test(berm) && !/(?:^|[^A-Za-z\\])R = \\sum|\\dfrac\{R\}\{T\}/m.test(berm),
+      'Böschung mit Berme: Widerstand der ebenen Fuge heisst R_Keil, nicht R'));
+    const load = berm.match(/zwischen x = (\d+\.\d+) und (\d+\.\d+) m, also auf b\s*_?P\s*= (\d+\.\d+) m/);
+    checks.push(check(load && Math.abs(Number(load[2]) - Number(load[1]) - Number(load[3])) < 0.011 && berm.includes(`\\cdot ${load[3]}`),
+      'Böschung mit Berme: Breite der Auflast auf dem Keil aus den beiden Rändern, mit derselben Zahl gerechnet'));
+    checks.push(check(/kleinsten Sicherheit, durch Probieren gefunden[\s\S]{0,120}M\\,\(x\\;\{\\mid\}\\;y\)/.test(berm), 'Böschung: Der massgebende Kreis sagt, woher er kommt'));
+    const nook = examText('stuetzmauer-sohle-nocke');
+    const drive = nook.match(/H_\{d,\\text\{dst\}\} = \\gamma_E \\cdot H_\{\\text\{E\}\} \+ \\gamma_Q \\cdot E_\{\\text\{aq\}\} = ([\d.]+) \\cdot ([\d.]+) \+ ([\d.]+) \\cdot ([\d.]+) (?:=|\\approx) ([\d.]+)/);
+    checks.push(check(drive && Math.abs(drive[1] * drive[2] + drive[3] * drive[4] - drive[5]) < 0.02 && nook.includes(`H_{d,\\text{dst}} - 0.7 \\cdot E_{\\text{ph,Sp}} = ${drive[5]} -`),
+      'Schubnocke, tiefere Fuge: H_d,dst ist vorgerechnet und geht so in H_d ein'));
+    const noQ = nook.match(/H_k = H_\{\\text\{dst\}\} - E_\{\\text\{aq\}\} - H_\{\\text\{stb\}\} = ([\d.]+) - ([\d.]+) - ([\d.]+) (?:=|\\approx) (-?[\d.]+)/);
+    checks.push(check(noQ && Math.abs(noQ[1] - noQ[2] - noQ[3] - noQ[4]) < 0.011, 'Sohldruck ohne Auflast, geneigte Sohle: H ist vorgerechnet'));
+    checks.push(check(/Massgebend ist der Fall (?:mit|ohne) q/.test(nook), 'Sohldruck: Der massgebende Fall steht auch in „Prüfung“'));
+    const base = examText('fundament-einzel-ausmitte');
+    const byId = (id) => EXAMPLES.find((ex) => ex.id === id);
+    // m (Lastneigung) steht nur bei den Neigungsfaktoren in der Box, nicht beim Index von M_E,m
+    const withM = sectionsOf(withFakeKatex(() => solutionOf(exampleModel(byId('fundament-setzung-schichten')), 'explain'))).map((part) => [dtsOf(part).includes('m'), /M_\{E,m\}|M_\{E,\\text\{m\}\}/.test(decode(part))]);
+    const tilted = sectionsOf(withFakeKatex(() => solutionOf(sanitizeModel({ ...clone(exampleModel(byId('fundament-streifen-kies'))), footing: { ...clone(exampleModel(byId('fundament-streifen-kies')).footing), deltaR: 10 } }), 'explain'))).filter((part) => dtsOf(part).includes('m'));
+    checks.push(check(withM.some(([, index]) => index) && withM.every(([box, index]) => !(box && index)) && tilted.length === 1, `Fundament: Begriff m nur bei der Lastneigung (${tilted.length} Schritt), nicht beim Index von M_E,m`));
+    // p (Druck auf die Wand) ebenso: nicht beim p in δ_p*
+    const active = sectionsOf(withFakeKatex(() => solutionOf(exampleModel(byId('spundwand-mehrfach')), 'explain'))).filter((part) => /\\delta_\{p\}/.test(decode(part)));
+    checks.push(check(active.length && active.every((part) => !dtsOf(part).includes('p')), 'Verankerte Wand: Begriff p nicht beim Index von δ_p*'));
+    checks.push(check(/Teile über der Sohle: Schicht 1/.test(base) && /\\gamma' = \\gamma - \\gamma_w = 19\.5 - 10 = 9\.5/.test(base), 'Fundament: Teile der Überlagerung und γ′ stehen auch in „Prüfung“'));
+    const one = decode(withFakeKatex(() => solutionOf(exampleModel(EXAMPLES.find((ex) => ex.id === 'passiv')), 'explain')));
+    checks.push(check(/Es gibt nur eine Schicht: Ihre Kraft und ihre Tiefe gelten auch für die Gesamtkraft/.test(one), 'Eine Schicht: Der Gesamtkraft-Schritt sagt, dass nichts zusammenzuzählen ist'));
+  } catch (error) {
+    checks.push(check(false, `Lösungsweg lesbar (${error.message})`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Lösungsweg: Herkunft der Zahlen auch in „Prüfung“', checks };
+}
+
 export function testGroups() {
-  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), wordingChecks()];
+  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), wordingChecks(), lengthChecks(), originChecks()];
 }

@@ -1018,7 +1018,7 @@ function ownCircleGroup() {
   const m2 = msgLower({ deep: true, outside: true });
   const m3 = msgLower({});
   const m4 = msgLower({ design: true, narrow: true });
-  checks.push(check(m1.includes('F_eigen = 1.231 < F_min = 1.235') && m1.includes('b_min = 2.5 m') && m1.includes('Das Urteil bleibt beim gesuchten Kreis'),
+  checks.push(check(m1.includes('F_eigen = 1.231 < F_min = 1.235') && m1.includes('b_min = 2.5 m') && m1.includes('Das Urteil bleibt bei ihm'),
     `slOwnCircleLower: Zahlen mit so vielen Stellen, dass sie sich unterscheiden („${m1}“)`));
   checks.push(check(m2.includes('Der Kreis reicht unter die Suchtiefe; sein Mittelpunkt liegt ausserhalb des Suchbereichs') && m3.includes('nicht gefunden') && m4.includes('F_eigen,d') && m4.includes('F_d = '),
     'slOwnCircleLower: Gründe (Suchtiefe, Suchbereich, nicht gefunden) und Index d mit SIA 267'));

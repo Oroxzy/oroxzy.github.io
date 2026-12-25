@@ -36,8 +36,8 @@ const FIELD_NAMES = {
   heights: () => L('Eingabe der Höhen', 'height input'), toeLevel: () => L('BUK', 'toe level'),
 };
 const SHEET_NAMES = {
-  method: () => L('Rechenweg der Verankerung', 'anchor method'), overdig: () => L('Voraushub', 'excavation below the next anchor'),
-  loadFigure: () => L('Lastfigur', 'load figure'), loadFactor: () => L('Zuschlag der Umlagerung', 'redistribution factor'), foot: () => L('Fussauflager', 'toe support'),
+  method: () => L('Rechenweg der Verankerung', 'anchor method'), overdig: () => L('Aushub unter die nächste Ankerlage', 'excavation below the next anchor'),
+  loadFigure: () => L('Lastfigur', 'pressure diagram'), loadFactor: () => L('Faktor der Umlagerung', 'redistribution factor'), foot: () => L('Fussauflager', 'toe support'),
 };
 export function fieldPathText(path) {
   const parts = String(path).split('.');

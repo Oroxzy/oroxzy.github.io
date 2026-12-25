@@ -358,6 +358,7 @@ export function computeFooting(model) {
     result.soil = soil;
     if (gws !== null && gws < t - 1e-9) warn('ftWaterAboveBase', { gws, t });
     if (q > 0) warn('ftSurchargeHolding', { value: q });
+    if (input.VG === 0 && input.VQ > 0) warn('ftNoPermanent');
 
     // Lasten
     const Vk = input.VG + input.VQ;

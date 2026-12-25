@@ -3,7 +3,7 @@
 import { EXAMPLES } from './examples.js';
 import { plainText, textBox, textWidth, segmentHitsBox } from './figure.js';
 import { solveAny, drawAny } from './tests-drawing.js';
-import { clone, activeLayers, passiveLayers, SKETCH_STYLES } from './model.js';
+import { clone, activeLayers, passiveLayers, SKETCH_STYLES, suggestAnchors } from './model.js';
 import { fixed } from '../shared/format.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -212,6 +212,17 @@ export async function testGroups() {
         const body = linesOf(svg, 'gb-anchor-body');
         return body.length && !body.some((l) => segmentHitsBox(l, { x0: x - 3, y0: y - 2.5, x1: x + 13, y1: y + 16 })) ? [] : ['Verpresskörper auf dem GWS-Zeichen'];
       }, { widths: [322, 700, 1100, 1280], views: SCREEN_AND_PRINT }), 'spundwand-fall4: GWS-Zeichen neben dem Verpresskörper'));
+      // Abnahme 24.12.2026: Bei fünf Ankern lag das Dreieck auf „A₁“
+      const five = example('spundwand-mehrfach').model;
+      Object.assign(five, { H: 14, gws: 4, T: 6, layers: [{ ...five.layers[0], h: 30, gamma: 20, phi: 32.5, c: 0 }] });
+      five.sheetPile.anchors = suggestAnchors(14, 5);
+      checks.push(verdict(sweep(solveAny(five), (svg) => {
+        const m = /<g class="gb-water-mark"><path d="M([-\d.]+),([-\d.]+)h10/.exec(svg);
+        const names = textsOf(svg).filter((t) => /^A\d/.test(t.text));
+        if (!m || names.length < 5) return ['GWS-Zeichen oder Ankernamen fehlen'];
+        const [x, y] = [Number(m[1]), Number(m[2])];
+        return names.filter((t) => t.box.x0 < x + 10 && t.box.x1 > x && t.box.y0 < y + 14 && t.box.y1 > y).map((t) => `GWS-Zeichen auf „${t.text}“`);
+      }, { widths: [724, 1100, 1280] }), 'fünf Anker: GWS-Zeichen neben den Ankernamen'));
       for (const code of ['de', 'en']) {
         setLanguage(code, { store: false });
         const raw = [];

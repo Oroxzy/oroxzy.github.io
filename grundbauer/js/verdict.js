@@ -6,6 +6,18 @@ import { fixed } from '../shared/format.js';
 
 export const VERDICT_MAX_DIGITS = 6;
 
+// Was die Rechnung nicht nachweist, je [de, en] – steht in der Ergebniskarte (auch im Druck) und am Schluss des
+// Lösungswegs. Vorher stand es nur im Hinweis unter der Moduswahl.
+export const NOT_CHECKED = {
+  // Böschung ohne den Haken „Auch frei geformte Gleitflächen“: In 27 von 934 Zufallsmodellen kippt das Urteil erst mit ihm
+  slope: ['Nicht geprüft: frei geformte Gleitflächen und Zugrisse, der Haken dafür ist aus. Sie können eine kleinere Sicherheit geben.',
+    'Not checked: free slip surfaces and tension cracks, the box for them is off. They can give a smaller factor of safety.'],
+  wall: ['Nicht nachgewiesen: Grundbruch unter der Sohle, Geländebruch und der Beton selbst. Für σ_max und die Setzung gibt es hier keinen Grenzwert: Vergleiche sie mit den zulässigen Werten.',
+    'Not checked: bearing capacity failure below the base, overall stability and the concrete itself. There is no limit for σ_max and the settlement here: compare them with the allowable values.'],
+  footing: ['Nicht nachgewiesen: Gleiten, Geländebruch und der Beton selbst. Für die Setzung gibt es hier keinen Grenzwert: Vergleiche sie mit dem zulässigen Wert.',
+    'Not checked: sliding, overall stability and the concrete itself. There is no limit for the settlement here: compare it with the allowable value.'],
+};
+
 // Stellen, mit denen ein fester Grenzwert genau dasteht (1.35 → 2, 1.785 → 3), mindestens min
 export function exactDigits(limit, min = 2) {
   if (!Number.isFinite(limit)) return min;
@@ -49,6 +61,12 @@ export function betweenText(value, limit, d = 2) {
   }
   return fixed(value, 12);
 }
+
+// Stützmauer mit veränderlicher Auflast: der Fall (mit oder ohne q), der den grössten Sohldruck σ_max gibt. Oben in
+// wall.soilPressure steht der Fall mit der grösseren Ausmitte e; das ist nicht immer derselbe
+export const sigmaCaseOf = (sp) => (sp && sp.cases && sp.sigmaCase && sp.cases[sp.sigmaCase]) || sp;
+// Sind es verschiedene Fälle?
+export const sigmaDiffers = (sp) => Boolean(sp && sp.cases && sp.sigmaCase && sp.sigmaCase !== sp.governing);
 
 // { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
 export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {

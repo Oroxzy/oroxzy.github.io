@@ -22,7 +22,7 @@ import { showsPartBar } from './solution-ui.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { keepEntries } from '../shared/self-check.js';
-import { parseNumber } from '../shared/format.js';
+import { parseNumber, fixed } from '../shared/format.js';
 import { EXAMPLES } from './examples.js';
 import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES, DEFAULT_SKETCH_STYLE } from './model.js';
 import { FIGURE_STYLE_DEFS } from './figure.js';
@@ -784,7 +784,7 @@ function resultGroup() {
   checks.push(check(text.includes('0.202') && text.includes('Mindesterddruck') && text.includes('mit Kohäsion') && text.includes('t₀ = 0.42 m') && text.includes('unter GWS') && text.includes('über GWS') && text.includes('fortgesetzt'), 'Kennzeichen: über/unter GWS, fortgesetzt, mit Kohäsion (t₀), Mindesterddruck (mit K bei φ = 40°)'));
   checks.push(check(text.includes('−1.20'), 'Negative Ordinate (Zug bei Kohäsion) mit echtem Minus'));
   checks.push(check(text.includes('61.42') && text.includes('123.46') && text.includes('41.25'), 'Summen E_ah, E_ph und W'));
-  checks.push(check(html.includes('E<sub>a</sub> = 64.96') && html.includes('E<sub>av</sub> = 21.15') && text.includes('102.67'), 'Kräfteparallelogramm mit E_a, E_av und dem Anteil mit Wasser'));
+  checks.push(check(html.includes('E<sub>a,ges</sub> = 64.96') && html.includes('E<sub>av</sub> = 21.15') && text.includes('102.67'), 'Kräfteparallelogramm mit E_a, E_av und dem Anteil mit Wasser'));
   checks.push(check(html.includes('gb-verdict is-ok') && text.includes('2.01 ≥ 1.35 ✓'), 'E_ph / E_ah erfüllt: grün mit ✓'));
   const badRatio = ratioHtml({ Eph: 50, Eah: 61.42, value: 0.81, required: 1.35, ok: false });
   checks.push(check(badRatio.includes('is-bad') && plainText(badRatio).includes('✗') && badRatio.includes('&lt; 1.35'), 'E_ph / E_ah nicht erfüllt: rot mit ✗'));
@@ -844,7 +844,7 @@ function resultGroup() {
     soilPressure: { ...sp0, U: 12.5, kern: 0.42, sigmaMax: 69.69, sigmaMin: 41.31, inCore: true, maxAt: 'left', governing: 'withoutQ', cases: { withQ: { N: 150, e: 0.123, valid: true }, withoutQ: sp0 } } }, { decimals: 2 }));
   checks.push(check(dec.includes('Wasserdruck auf die Sohle U 12.50') && dec.includes('Eigenlast beim Gleiten N d = 0.80·N 121.00') && dec.includes('N′ = N d − 1.20·U 106.00') && dec.includes('b c = 3·(b/2 − e) 1.55')
     && dec.includes('Tiefere Fuge (Schubnocke): Neigung ψ 5.7') && dec.includes('in der tieferen Fuge F G,N = 2.54; massgebend ist die Sohle')
-    && dec.includes('N = V − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
+    && dec.includes('N S = V S − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
   'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
   // Prüfrunde 26-12: Schubnocke – ΣM_p vorzeichenrichtig (+15.81 über, −20.11 unter der Kippachse = −4.30);
   // M_stb,d = 0.9·120 + 0.7·(−4.30) = 104.99, M_dst,d = 1.35·74 = 99.90, F_K = 1.051
@@ -1042,6 +1042,11 @@ function selfCheckGroup() {
   checks.push(check(result.verdicts.aE.state === 'good' && result.verdicts.pE.state === 'bad' && result.verdicts.wE.state === 'bad' && result.verdicts.az.state === '' && result.filled === 2 && result.right === 1, 'Prüfen: Komma als Dezimalzeichen, daneben, keine Zahl, leer'));
   checks.push(check(evaluateEntries(targets, { aE: '5' }, { checked: false }).verdicts.aE.text === '' && evaluateEntries(targets, {}, { shown: true }).verdicts.aE.solution === '61.42 kN/m', 'Vor dem Prüfen keine Bewertung; „Lösung zeigen“ nennt den Wert'));
   checks.push(check(summaryText(2, 2).includes('2 von 2') && summaryText(0, 0) === '' && groupTitle('water') === 'Wasserdruck', 'Zusammenfassung'));
+  // Lob nur, wenn jeder Wert stimmt: „≈ fast“ ist bis 2 % daneben (wie shared/self-check.js, RE-6)
+  const close = evaluateEntries(targets, { aE: fixed(targets[0].value * 1.01, 2) }, { decimals: 2, checked: true });
+  checks.push(check(targets[0].key === 'aE' && close.verdicts.aE.state === 'near' && close.near === 1 && close.right === 1
+    && summaryText(2, 2).includes('sauber gerechnet') && !summaryText(close.filled, close.right, close.near).includes('sauber gerechnet') && summaryText(close.filled, close.right, close.near) === '1 von 1 Wert stimmt.',
+  'Zusammenfassung: kein „sauber gerechnet!“, wenn ein Wert nur fast stimmt'));
   // Komma mit drei Ziffern dahinter: auf Deutsch Dezimalzeichen, auf Englisch Tausender (vorher still 1.5, tausendmal zu
   // klein). Beim Umschalten behält eine eingetragene Lösung ihren Wert.
   {
@@ -1209,12 +1214,12 @@ async function familyGroup() {
   if (tests) checks.push(check(tests.includes("await import('./js/tests.js')") && tests.includes('Internetverbindung'), 'tests.html: Selbsttest offline mit klarem Satz statt endlos „Läuft …“'));
   // Schrift-Zoom ist CSS zoom auf <html> und rechnet vh mit: Bei 90 % endete die Eingabespalte ein Zehntel über dem
   // Fensterrand. Die Eingabespalte regelt shared/app.css selbst (vh durch --ui-zoom, gleich wie in StatiCulator); keine
-  // eigene Regel mehr, die das überdeckt. Die stehende Skizze im Breitbild teilt vh durch --gb-zoom.
+  // eigene Regel mehr, die das überdeckt. Die stehende Skizze im Breitbild teilt vh ebenso durch --ui-zoom.
   const [css, figCss, appJs, sharedCss, skCss, solUi] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js', 'shared/app.css', 'css/solution-sketch.css', 'js/solution-ui.js'].map(readWebFile));
   if (css && figCss && appJs && sharedCss) {
     checks.push(check(!/\.inputs\s*\{[^}]*max-height/.test(css) && sharedCss.includes('100vh / var(--ui-zoom, 1)')
-      && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("setProperty('--gb-zoom', String(z))"),
-    'Schrift-Zoom: Eingabespalte (shared/app.css, --ui-zoom) und stehende Skizze (--gb-zoom) reichen auch bei 90 % und 125 % bis an den Fensterrand'));
+      && figCss.includes('max-height: calc(100vh / var(--ui-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("initZoom($('zoomControl'), wideChanged)") && !(css + figCss + appJs).includes('--gb-zoom'),
+    'Schrift-Zoom: Eingabespalte (shared/app.css) und stehende Skizze teilen durch --ui-zoom und reichen auch bei 90 % und 125 % bis an den Fensterrand'));
   }
   // Das Fenster „Skizze gross zeigen“ war bei 150 % breiter als der Bildschirm (320 px: 437 px)
   if (skCss && solUi) {
@@ -1771,7 +1776,7 @@ async function slopeUiGroup() {
       const baseSt = statusOf(base, compute(base, { slope }), all);
       checks.push(check(sl.ownCircle && sl.ownCircle.valid && html.includes('<h3>Eigener Gleitkreis (Kontrolle)</h3>') && text.includes('M e (x | y) −2.50 | 9.75 m')
         && text.includes('R e 11.00 m') && text.includes('Eintritt (x | y)') && text.includes('Austritt (x | y)') && html.includes(`F<sub>eigen</sub></th><td>${fx(sl.ownCircle.F, 2)}`)
-        && html.includes('Vergleich mit dem gesuchten Kreis') && !/NaN|undefined/.test(html) && st.html === baseSt.html && st.level === baseSt.level,
+        && html.includes('Vergleich mit dem Kreis aus der Suche') && !/NaN|undefined/.test(html) && st.html === baseSt.html && st.level === baseSt.level,
       `Eigener Kreis, Karte: M_e, R_e, Ein- und Austritt, F_eigen = ${fx(sl.ownCircle && sl.ownCircle.F, 2)}, Vergleich; Kopfzeile unverändert`));
       checks.push(check(!slopeHtml(baseSl, { decimals: 2 }).includes('Eigener Gleitkreis') && !('ownCircle' in baseSl),
         'Ohne eigenen Kreis: kein Abschnitt in der Karte, kein sl.ownCircle'));
@@ -1791,7 +1796,7 @@ async function slopeUiGroup() {
       const softOwnSt = statusOf(soft, softResult, all);
       const softHtml = slopeHtml(softResult.slope, { decimals: 2 });
       checks.push(check(softResult.slope && softResult.slope.ownCircle && softResult.slope.ownCircle.compare && softResult.slope.ownCircle.compare.lower && softOwnSt.level === 'ok' && softOwnSt.html === softSt.html && SLOPE_NOTES.includes('slOwnCircleLower')
-        && softHtml.includes('&lt;') && plainText(softHtml).includes('Das Urteil bleibt beim gesuchten Kreis') && resultMessages(softResult).warnings.some((w) => w.includes('F_eigen')),
+        && softHtml.includes('&lt;') && plainText(softHtml).includes('Das Urteil bleibt bei ihm') && resultMessages(softResult).warnings.some((w) => w.includes('F_eigen')),
       'Eigener Kreis ungünstiger: Hinweis in Karte und Meldungen, Kopfzeile bleibt grün mit F_min des gesuchten Kreises'));
       // Deckschicht ohne Kohäsion (Entscheid vom 21.12.2026, Frage 9): F∞ der Schicht 1 ist massgebend – Kopfzeile, Karte
       // (Abschnitt mit dem Urteil), eigener Kreis im Vergleich mit F∞; die Methodenhinweise grau (Vorschlag 2, SLOPE_HINTS)
@@ -1807,7 +1812,7 @@ async function slopeUiGroup() {
       const s0 = soft0Result.slope;
       const soft0St = statusOf(soft0, soft0Result, all);
       const soft0Html = slopeHtml(s0, { decimals: 2 });
-      const infPart = soft0Html.slice(soft0Html.indexOf('<h3>Unendlich lange Böschung (massgebend)</h3>'), soft0Html.indexOf('Starrkörper'));
+      const infPart = soft0Html.slice(soft0Html.indexOf('<h3>Unendlich lange Böschung (massgebend)</h3>'), soft0Html.indexOf('Ebene Gleitfuge durch den Fuss'));
       const msgs0 = resultMessages(soft0Result);
       checks.push(check(s0.governs === 'infinite' && soft0St.level === 'bad' && plainText(soft0St.html).endsWith('Unendlich lange Böschung, Schicht 1') && plainText(soft0St.html).includes('0.57')
         && infPart.includes('gb-verdict') && infPart.includes('Schicht ohne Kohäsion: F∞ zählt zum Urteil.') && soft0Html.includes('<h3>Gleitkreis nach Bishop</h3>')
@@ -1890,7 +1895,7 @@ async function slopeUiGroup() {
       const onModel = clone(base);
       onModel.slope.freeSurface = true;
       const on = slopeFreeRows(onModel).join('');
-      checks.push(check(on.includes('data-kind="check" checked') && /id="slopeFreeHint">Nicht in Kap\. 9\. Spencer erfüllt Kräfte- und Momentengleichgewicht; massgebend ist das kleinere F von Gleitkreis und freier Fläche\./.test(on),
+      checks.push(check(on.includes('data-kind="check" checked') && /id="slopeFreeHint">Nicht in Kap\. 9\. Spencer erfüllt Kräfte- und Momentengleichgewicht\. Massgebend ist das kleinste F; in Schichten ohne Kohäsion zählt auch F∞\./.test(on),
         'Freie Fläche, Eingabe: eingeschaltet mit Hinweis „Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht; …“'));
       // Ohne Umschalter: Karte und Kopfzeile wie ohne das Feld (Zeichen für Zeichen), kein Abschnitt der freien Fläche
       const baseResult = compute(base, { slope });
@@ -1920,7 +1925,7 @@ async function slopeUiGroup() {
         && (html.match(/gb-verdict/g) || []).length === 1 && freePart.includes('gb-verdict is-ok')
         && text.includes('Eintritt (x | y)') && text.includes('Austritt (x | y)') && text.includes(`Lamellen ${fr && fr.slices.length}`)
         && freePart.includes(`Dicke des Gleitkörpers t</th><td>${fx(fr && fr.thickness, 2)}`)
-        && freePart.includes(`Neigung der Zwischenkräfte θ</th><td>${fx(fr && fr.theta, 2)}`)
+        && freePart.includes(`Neigung der Zwischenkräfte θ<sub>Q</sub></th><td>${fx(fr && fr.theta, 2)}`)
         && freePart.includes(`F<sub>Spencer</sub></th><td>${fx(fr && fr.F, 2)}`)
         && !/F<sub>0<\/sub>|f<sub>0<\/sub>|b<sub>1<\/sub>|Janbu/.test(freePart)
         && freePart.includes('Vergleich mit dem Gleitkreis') && freePart.includes('&lt; ') && freePart.includes('Nicht in Kap. 9') && !/NaN|undefined/.test(html),
@@ -1967,7 +1972,7 @@ async function slopeUiGroup() {
       const ownSl = compute(own, { slope }).slope;
       const ownHtml = slopeHtml(ownSl, { decimals: 2 });
       checks.push(check(ownSl.ownCircle && ownSl.ownCircle.compare && ownSl.ownCircle.compare.governs === 'free' && ownHtml.includes('Vergleich mit der freien Gleitfläche nach Spencer')
-        && ownHtml.includes('Die freie Gleitfläche nach Spencer bleibt massgebend.') && ownHtml.includes('das Urteil gilt für die gesuchte Gleitfläche') && !ownHtml.includes('Der gesuchte Kreis bleibt massgebend'),
+        && ownHtml.includes('Die freie Gleitfläche nach Spencer bleibt massgebend.') && ownHtml.includes('das Urteil gilt für die gesuchte Gleitfläche') && !ownHtml.includes('Der Kreis aus der Suche bleibt massgebend'),
       'Spencer und eigener Kreis: Vergleich mit der freien Gleitfläche, sie bleibt massgebend'));
       // Eigene Lösung prüfen: F_Spencer nur mit Umschalter; Gruppentitel ohne feste Zahl der Verfahren
       const keys = (s, m) => selfCheckTargets(m, null, { slope: s }).map((t) => t.key);

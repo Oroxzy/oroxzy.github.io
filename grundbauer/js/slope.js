@@ -83,7 +83,7 @@ export const OWN_CIRCLE = Object.freeze({ lower: 1e-4 });
 // Gründe, warum ein eigener Kreis keinen gültigen Gleitkörper bildet (Meldung slOwnCircleInvalid, messages-slope.js)
 export const OWN_CIRCLE_REASONS = Object.freeze(['input', 'cuts', 'above', 'empty', 'drive', 'mAlpha', 'water', 'iteration', 'other']);
 
-const SLICES = 30;
+export const SLICES = 30;
 const DEG = Math.PI / 180;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const blank = (v) => v === null || v === undefined || v === '';
@@ -1604,7 +1604,7 @@ function wedgeAt(geo, thetaDeg) {
     const Ui = (gw * Uint) / ct;
     const Ni = Wi * ct - Ui;
     const Ri = Math.max(0, Ni) * Math.tan(lay.phi * DEG) + lay.c * li;
-    parts.push({ id: lay.id, nr: lay.nr, l: li, c: lay.c, phi: lay.phi, N: Ni, R: Ri });
+    parts.push({ id: lay.id, nr: lay.nr, l: li, c: lay.c, phi: lay.phi, W: Wi, U: Ui, N: Ni, R: Ri });
     G += Wsoil;
     P += Pi;
     U += Ui;

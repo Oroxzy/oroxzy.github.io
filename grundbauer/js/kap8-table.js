@@ -1,7 +1,7 @@
 // Spundwand-Beiwerte aus Grundbau Kap. 8 (Bauschule Aarau): α für die Länge, β für das Biegemoment und der
 // Abstützkraft-Beiwert δ (in ‰) für die Ankerkraft – je Zeile ein Reibungswinkel φ, je Spalte ein Grundwasserfall 1–4.
 // Die Werte gelten für einen einheitlichen, kohäsionslosen Boden und die Auflast 10 kN/m². Zwischen den Zeilen wird
-// nicht interpoliert (wie in der Unterlage und in der Desktop-App).
+// nicht interpoliert (wie im Skript und in der Desktop-App).
 // Seit 07.12.2026 mit OK des Nutzers im Web. Erzeugt von tools/build-kap8-table.mjs aus data/*.csv – nicht von Hand
 // ändern; tools/check-web-data.mjs prüft, dass die Abschrift genau den Tabellen der Desktop-App entspricht.
 

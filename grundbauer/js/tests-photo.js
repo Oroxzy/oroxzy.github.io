@@ -102,13 +102,13 @@ function mappingGroup() {
   checks.push(check(em.footing.b === emptyModel().footing.b && em.footing.shape === emptyModel().footing.shape,
     'Angaben einer anderen Aufgabe (Fundament) bleiben weg'));
   // Prüfrunde 10.12.2026: Fremdes bleibt weg, wird aber mit Wert genannt (vorher still verworfen)
-  checks.push(check(!ep.issues.length && ep.lost.length === 1 && ep.lost[0].includes('b = 3 m') && ep.lost[0].includes('shape = rect') && ep.given.includes('delta') && ep.given.includes('alpha'),
+  checks.push(check(!ep.issues.length && ep.lost.length === 1 && ep.lost[0].includes('Breite b = 3 m') && ep.lost[0].includes('Form = Rechteck') && ep.given.includes('delta') && ep.given.includes('alpha'),
     `Erddruck: ohne Eingabefehler, nur die fremden Angaben genannt (${ep.lost.join(' | ')}), δ/φ und α vom Foto${ep.issues.length ? ` – ${ep.issues.map((i) => i.code).join(', ')}` : ''}`));
   {
     // Ruhedruck: β, α, δ und c wirken nicht – genannt statt still verworfen
     const r0 = run(answer('ruhedruck', { layers: [layer('aktiv', 5, 19, 30, 10)], werte: [w('H', 3), w('beta', 15), w('alpha', 5)], optionen: [w('delta', '1/3')] }));
     const text = r0.lost.join(' | ');
-    checks.push(check(r0.model.beta === 0 && text.includes('Geländeneigung β = 15°') && text.includes('Wandneigung α = 5°') && text.includes('Wandreibung δ = 1/3') && text.includes('Ruhedruck nicht') && text.includes('Kohäsion c'),
+    checks.push(check(r0.model.beta === 0 && text.includes('Geländeneigung β = 15°') && text.includes('Wandneigung α = 5°') && text.includes('Wandreibung δ/φ = 1/3') && text.includes('Ruhedruck nicht') && text.includes('Kohäsion c'),
       `Ruhedruck: β, α, δ und c im Hinweis genannt (${text})`));
     // Stützmauer: Nocke ohne Lage vorn bündig, genannt; β_p und p_Sohle kommen an
     const r1 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('H', 4), w('wall.hW', 400), w('wall.bL', 40), w('wall.keyT', 40), w('wall.keyB', 40), w('betaP', -10), w('pSole', 5)] }));

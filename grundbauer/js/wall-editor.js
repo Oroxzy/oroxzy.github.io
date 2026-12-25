@@ -209,7 +209,7 @@ export function wallFieldGroups(links = {}) {
       id: 'wall', title: L('Wand', 'Wall'), link: 'uniform', linkText: uniformText,
       switches: [
         { name: 'uniform', text: uniformText, tip: '' },
-        { name: 'crownSlope', text: L('Krone schräg', 'Sloping crest'), tip: L('Die Oberkante der Wand fällt zur Luftseite (oder steigt, mit negativem Wert).', 'The top of the wall falls towards the air side (or rises, with a negative value).') },
+        { name: 'crownSlope', text: L('Krone schräg', 'Sloping crest'), tip: L('Die Oberkante der Wand fällt zur Luftseite (oder steigt, mit negativem Wert).', 'The top of the wall falls towards the front side (or rises, with a negative value).') },
       ],
       keys: links.crownSlope ? [...wallKeys, 'crownDrop'] : wallKeys,
     },

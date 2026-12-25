@@ -27,12 +27,12 @@ const NAMES = {
   deltaR: ['Die Lastneigung δ_R', 'The load inclination δ_R', '°'],
   alpha: ['Die Sohlneigung α', 'The base inclination α', '°'],
   beta: ['Die Geländeneigung β', 'The ground inclination β', '°'],
-  gammaG: ['Der Lastbeiwert γ_G', 'The load factor γ_G', ''],
-  gammaQ: ['Der Lastbeiwert γ_Q', 'The load factor γ_Q', ''],
-  gammaPhi: ['Der Widerstandsbeiwert γ_φ', 'The resistance factor γ_φ', ''],
-  gammaC: ['Der Widerstandsbeiwert γ_c', 'The resistance factor γ_c', ''],
-  gammaGamma: ['Der Widerstandsbeiwert γ_γ', 'The resistance factor γ_γ', ''],
-  gammaR: ['Der Modellbeiwert γ_R', 'The model factor γ_R', ''],
+  gammaG: ['Der Teilsicherheitsbeiwert γ_G', 'The partial factor γ_G', ''],
+  gammaQ: ['Der Teilsicherheitsbeiwert γ_Q', 'The partial factor γ_Q', ''],
+  gammaPhi: ['Der Teilsicherheitsbeiwert γ_φ', 'The partial factor γ_φ', ''],
+  gammaC: ['Der Teilsicherheitsbeiwert γ_c', 'The partial factor γ_c', ''],
+  gammaGamma: ['Der Teilsicherheitsbeiwert γ_γ', 'The partial factor γ_γ', ''],
+  gammaR: ['Der Teilsicherheitsbeiwert γ_R', 'The partial factor γ_R', ''],
   zs: ['Die Einflusstiefe z_s', 'The influence depth z_s', 'm'],
   q: ['Die Auflast q', 'The surcharge q', 'kN/m²'],
   gws: ['Die Tiefe des Grundwasserspiegels', 'The depth of the groundwater level', 'm'],
@@ -68,7 +68,7 @@ export const MESSAGES = {
     `Layer ${fmt(p.layer, 0)} at the base has neither friction nor cohesion (φ = 0 and c = 0): it carries nothing.`),
   ftResultantOutside: () => L(
     'Die Last greift ausserhalb des Fundaments an (Ausmitte ≥ halbe Seite): Es bleibt keine reduzierte Fläche.',
-    'The load acts outside the footing (eccentricity ≥ half the side): no reduced area remains.'),
+    'The load acts outside the footing (eccentricity ≥ half the side): no effective area remains.'),
   ftComputeFailed: () => L('Das Fundament liess sich nicht berechnen (interner Fehler).', 'The footing could not be computed (internal error).'),
   // Hinweise
   ftSidesSwapped: (p) => L(
@@ -80,10 +80,10 @@ export const MESSAGES = {
   ftGapOverHalf: (p) => (p.strip || !(p.el > 0) || !(p.eb > 0)
     ? L(
       'Die klaffende Fuge reicht über die halbe Fundamentbreite (Ausmitte grösser als ein Drittel der Seite).',
-      'The gaping joint extends beyond half the footing width (eccentricity larger than one third of the side).')
+      'The open joint extends beyond half the footing width (eccentricity larger than one third of the side).')
     : L(
       'Die klaffende Fuge reicht über den Schwerpunkt der Sohlfläche: (e_b/b)² + (e_l/l)² > 1/9.',
-      'The gaping joint extends beyond the centroid of the base: (e_b/b)² + (e_l/l)² > 1/9.')),
+      'The open joint extends beyond the centroid of the base: (e_b/b)² + (e_l/l)² > 1/9.')),
   ftLayerInZone: (p) => L(
     `Schicht ${fmt(p.layer, 0)} beginnt ${fmt(p.depth, 2)} m unter der Sohle, innerhalb des Bruchkörpers (Tiefe rund ${fmt(p.zone, 2)} m). Die Formel setzt einen Boden voraus; gerechnet ist mit Schicht ${fmt(p.base, 0)} an der Sohle.`,
     `Layer ${fmt(p.layer, 0)} starts ${fmt(p.depth, 2)} m below the base, within the failure zone (depth about ${fmt(p.zone, 2)} m). The formula assumes one soil; layer ${fmt(p.base, 0)} at the base is used.`),
@@ -109,7 +109,7 @@ export const MESSAGES = {
     `Settlement: layer ${fmt(p.layer, 0)} lies within the influence depth and has no constrained modulus M_E.`),
   ftSettlementEccentric: () => L(
     'Setzung für die mittige Last auf der ganzen Fläche; die Schiefstellung aus der Ausmitte ist nicht gerechnet.',
-    'Settlement for the centric load on the whole area; the tilt caused by the eccentricity is not computed.'),
+    'Settlement for the concentric load on the whole area; the tilt caused by the eccentricity is not computed.'),
   ftNetZero: () => L(
     'Die Entlastung durch den Aushub ist mindestens so gross wie der Sohldruck: keine Setzung aus der Last.',
     'The excavation unloading is at least as large as the base pressure: no settlement from the load.'),
@@ -138,6 +138,9 @@ export const MESSAGES = {
       `Die waagrechte Last H_d = ${fmt(load, d)}${unit} ist grösser als der Widerstand gegen Gleiten V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: Das Fundament gleitet.`,
       `The horizontal load H_d = ${fmt(load, d)}${unit} exceeds the sliding resistance V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: the footing slides.`);
   },
+  // leeres Feld zählt als 0: Ohne Eigengewicht stand „✓“ ohne Hinweis da (Prüfrunde 24.12.2026)
+  ftNoPermanent: () => L('V_G,k = 0: Das Eigengewicht des Fundaments und die übrigen ständigen Lasten fehlen. Trag sie ein, sonst ist die Einwirkung zu klein.',
+    'V_G,k = 0: the self-weight of the footing and the other permanent loads are missing. Enter them, otherwise the action is too small.'),
   ftSurchargeHolding: (p) => L(
     `q = ${fmt(p.value)} kN/m² neben dem Fundament erhöht den Tragwiderstand. Das gilt nur für eine ständige Last; Verkehr oder Lager nicht ansetzen (q = 0).`,
     `q = ${fmt(p.value)} kN/m² next to the footing increases the bearing resistance. This only applies to a permanent load; do not apply traffic or storage (q = 0).`),

@@ -40,7 +40,7 @@ const TITLES = {
   length: ['Einbindetiefe und Wandlänge', 'Embedment and wall length'],
   slopeGeo: ['Böschung und Boden', 'Slope and soil'],
   slopeInf: ['Unendlich lange Böschung', 'Infinite slope'],
-  slopeWedge: ['Starrkörper', 'Rigid body'],
+  slopeWedge: ['Ebene Gleitfuge', 'Planar slip surface'],
   slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle (Bishop)'],
   slopeFree: ['Freie Gleitfläche nach Spencer', 'Free slip surface (Spencer)'],
   slopeProof: ['Nachweis', 'Check'],

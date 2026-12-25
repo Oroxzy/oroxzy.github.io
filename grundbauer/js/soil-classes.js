@@ -37,7 +37,7 @@ export const EST_FIELDS = Object.freeze(['phi', 'gamma']);
 const byKey = new Map(SOIL_CLASSES.map((item) => [item.key, item]));
 export const soilClass = (key) => byKey.get(key) || null;
 export const soilName = (key) => { const s = soilClass(key); return s ? L(s.de, s.en) : ''; };
-export const soilSource = () => L('Baugrundwerte je Bodenklasse (USCS), u. a. nach SN 670 010b (VSS 1999)', 'soil parameters per soil class (USCS), partly after SN 670 010b (VSS 1999)');
+export const soilSource = () => L('Baugrundwerte je Bodenklasse (USCS), u. a. nach SN 670 010b (VSS 1999)', 'soil parameters per soil class (USCS), based on SN 670 010b (VSS 1999) and others');
 
 // ---------- Schätzwerte einer Schicht (ändern die übergebene Schicht)
 
@@ -123,8 +123,8 @@ export function refillEstimate(layer, field) {
 }
 
 // Klasse und Markierungen aus Datei oder Link in die geprüfte Schicht übernehmen. Eine Markierung zählt nur, solange im
-// Feld wirklich der Wert der Klasse steht; ein leeres Feld mit Klasse bekommt den Schätzwert (wie beim Leeren) – auch,
-// wenn die Seite neu lädt, bevor jemand das geleerte Feld verlässt (NaN im Speicher).
+// Feld wirklich der Wert der Klasse steht; ein leeres Feld mit Klasse (null) bekommt den Schätzwert, wie beim Leeren. Eine
+// Eingabe, die keine Zahl ist (NaN im Speicher, „12a“), bleibt ein Fehler: Sie wurde sonst beim Neuladen still ersetzt.
 export function readSoil(raw, layer) {
   const listed = (name, field) => Array.isArray(raw[name]) && raw[name].includes(field);
   const soil = soilClass(raw.soil);
@@ -135,7 +135,7 @@ export function readSoil(raw, layer) {
   layer.soil = soil.key;
   setFields(layer, 'pre', EST_FIELDS.filter((field) => listed('pre', field) && layer[field] !== null));
   setFields(layer, 'est', EST_FIELDS.filter((field) => listed('est', field) && layer[field] === soil[field]));
-  for (const field of EST_FIELDS) if (layer[field] === null || Number.isNaN(raw[field])) refillEstimate(layer, field);
+  for (const field of EST_FIELDS) if (layer[field] === null) refillEstimate(layer, field);
   arrange(layer);
 }
 
@@ -196,12 +196,12 @@ export function soilHelp(layer, invalid = [], mode = '') {
     est.includes('phi') && layer.c > 0 && mode !== 'atRest' ? drained() : '',
     pre.length ? L(`${pre.join(' und ')}: Vorgabe, bitte prüfen.`, `${pre.join(' and ')}: default, please check.`) : '',
     own.length === 2 ? L('Deine Werte für φ und γ bleiben; leer gilt der Schätzwert.', 'Your values for φ and γ are kept; leave them empty for the estimate.')
-      : own.length ? L(`Dein Wert für ${own[0]} bleibt; leer gilt der Schätzwert.`, `Your value for ${own[0]} is kept; leave it empty for the estimate.`) : '',
+      : own.length ? L(`Dein Wert für ${own[0]} bleibt. Leerst du das Feld, gilt wieder der Schätzwert.`, `Your value for ${own[0]} is kept. Clear the field to get the estimate back.`) : '',
     open.length ? L(`${open.join(' \u00b7 ')}: noch kein gültiger Wert.`, `${open.join(' \u00b7 ')}: no valid value yet.`) : '',
   ].filter(Boolean).join(' ');
 }
 // φ der Klasse ist φ′: mit c_u zusammen wäre die Festigkeit zu gross
-const drained = () => L('Zu diesem φ gehört c′, nicht c_u.', 'This φ goes with c′, not c_u.');
+const drained = () => L('Dieses φ gilt für entwässerten Boden: Dazu gehört die Kohäsion c′ (drainiert), nicht c_u (undrainiert).', 'This φ applies to drained soil: it goes with the cohesion c′ (drained), not c_u (undrained).');
 
 // Geschätzte Schichten als Aufzählung: „Schicht 1 (CM): φ = 24° ± 2°; Schicht 3 (GP): …“. layers: [{ layer, nr, side }]
 const estimateList = (layers) => layers.map(({ layer, nr, side }) => `${L('Schicht', 'layer')} ${nr}${side ? ` ${side}` : ''} (${layer.soil}): ${estimateText(layer)}`).join('; ');

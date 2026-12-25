@@ -23,10 +23,10 @@
 //                 „Voraushub“ unter die nächste Lage; n: Aushub bis zur Sohle. Je Anker und für das Moment zählt der
 //                 grösste Wert aus allen Zuständen. Ohne Vorspannung und ohne Verformungen aus früheren Zuständen
 //   Einbindung    'zero': Drehpunkt, um den die Fusskraft B und der Netto-Erdwiderstand darunter im Gleichgewicht sind, um
-//                 20 % verlängert (Ersatzkraft nach Blum, wie beim Voraushub); 'sole': Kräftegleichgewicht unter der Sohle
+//                 20 % verlängert (Ersatzkraft nach Blum, wie beim Voraushub), mit dem Einspannmoment dazwischen (toeMoment); 'sole': Kräftegleichgewicht unter der Sohle
 //
 // Vorzeichen: Lasten zur Baugrube hin positiv, Auflagerkräfte positiv, wenn sie die Wand halten. Biegemoment M positiv im
-// Feld (Zug auf der Luftseite), negativ über den Ankern (Zug auf der Erdseite). Alle Kräfte je Meter Wand.
+// Feld (Zug auf der Luftseite), negativ über den Ankern und unter dem Fussauflager (Zug auf der Erdseite). Alle Kräfte je Meter Wand.
 import { computeEarthPressure } from './earth-pressure.js';
 import { GAMMA_W, LIMITS, ANCHOR_SPACING, SHEET_FEET, SHEET_FIGURES, activeLayers, passiveLayers } from './model.js';
 
@@ -374,10 +374,32 @@ function turningDepth(net, zF, B) {
   return null;
 }
 
+// Einspannmoment unter dem Fussauflager: Von zF bis zum Drehpunkt D0 hält der Boden die Fusskraft B, dazwischen biegt sich die
+// Wand noch einmal: M(z) = ∫ net · (z − s) ds − B · (z − zF), null in zF und D0, dazwischen negativ (Zug auf der Erdseite).
+// Am grössten, wo die Querkraft null ist (∫ net = B). Fehlte bis zur Prüfrunde vom 24.12.2026: In rund 5 % der Fälle ist es
+// grösser als alle Momente darüber. Rückgabe { M, z, moment(z) } oder null (keine Fusskraft)
+function toeMoment(net, zF, D0, B) {
+  if (!(B > 1e-9) || !(D0 > zF + EPS)) return null;
+  const segs = clipLoads(net, zF, D0, false);
+  const moment = (z) => loadMoment(segs, z) - B * (z - zF);
+  const best = { M: 0, z: zF, moment };
+  let V = B;
+  for (const s of segs) {
+    for (const x of rootsOf(V, s)) {
+      const M = moment(s.z0 + x);
+      if (M < best.M) { best.M = M; best.z = s.z0 + x; }
+    }
+    V -= 0.5 * (s.p0 + s.p1) * (s.z1 - s.z0);
+  }
+  return best;
+}
+
 // ---------- Bauzustände ----------
 
 // Voraushub ohne Anker: Kragwand mit dem klassischen Erddruck, Erdwiderstand durch 1.5. Grösstes Moment, wo die Querkraft
-// null ist; Einbindetiefe aus dem Drehpunkt (Moment null), um 20 % verlängert (vereinfachtes Verfahren nach Blum).
+// null ist (mit einer weichen Schicht unter einer festen an mehreren Stellen, dann zählt die grösste bis zum Drehpunkt; steht
+// die Wand nicht oder endet der eingegebene Boden vorher, die grösste bis dorthin); Einbindetiefe aus dem Drehpunkt (Moment
+// null), um 20 % verlängert (vereinfachtes Verfahren nach Blum).
 function cantileverStage(model, h, gammaG, depth) {
   const search = searchDepths(model, depth);
   let found = null;
@@ -396,14 +418,23 @@ function cantileverStage(model, h, gammaG, depth) {
     let lo = zV;
     let hi = null;
     let V = 0;
+    let peak = { M: loadMoment(net, zV), z: zV };
     for (const s of clipLoads(net, zV, D, false)) {
-      for (const x of [...rootsOf(-V, s), s.z1 - s.z0].filter((v) => v > 1e-7).sort((a, b) => a - b)) {
+      const roots = rootsOf(-V, s);
+      for (const x of [...roots, s.z1 - s.z0].filter((v) => v > 1e-7).sort((a, b) => a - b)) {
         if (hi !== null) break;
-        if (loadMoment(net, s.z0 + x) <= 1e-9) hi = s.z0 + x;
+        const here = loadMoment(net, s.z0 + x);
+        if (here <= 1e-9) hi = s.z0 + x;
         else lo = s.z0 + x;
+        if (roots.includes(x) && here > peak.M + 1e-9) peak = { M: here, z: s.z0 + x };
       }
       V += 0.5 * (s.p0 + s.p1) * (s.z1 - s.z0);
       if (hi !== null) break;
+    }
+    // auch ohne Drehpunkt: Sonst stand bei zu kurz eingegebenem Boden nur die erste, kleinere Stelle da (69.45 statt 83.71 kNm/m)
+    if (peak.z !== zV) {
+      found.M = -peak.M;
+      found.Mz = peak.z;
     }
     if (hi === null) continue;
     for (let i = 0; i < 60; i++) {
@@ -451,10 +482,17 @@ function beamStage(model, h, anchors, opts) {
       const D0 = foot === 'sole' ? firstBalance(net, -Math.max(0, result.B)) : turningDepth(net, zFoot, result.B);
       if (Number.isNaN(D0)) continue;
       // skipped: höherer Lastnullpunkt in einer festen Lage, die zu dünn ist, um die Wand zu halten
-      found = { ...result, D0, Dreq: null, support: null, weak: null, skipped: zFoot > zeros[0] + EPS ? zeros[0] : null };
+      found = { ...result, D0, Dreq: null, support: null, toe: null, atToe: false, weak: null, skipped: zFoot > zeros[0] + EPS ? zeros[0] : null };
       if (D0 === null) break; // tiefer suchen
       found.Dreq = foot === 'sole' ? D0 : h + TOE_FACTOR * (D0 - h);
       found.support = footSupport(p, zFoot, D0, result.B, gammaG);
+      // Nur beim Lastnullpunkt: In der Sohle ist der Fuss frei aufgelagert, ein Einspannmoment gibt es dort nicht
+      found.toe = foot === 'sole' ? null : toeMoment(net, zFoot, D0, result.B);
+      if (found.toe && -found.toe.M > Math.abs(found.M) + 1e-9) {
+        found.M = found.toe.M;
+        found.Mz = found.toe.z;
+        found.atToe = true;
+      }
       // Wird der Boden bis 1 m unter der nötigen Tiefe wieder zu weich, hängt das Ergebnis an der Dicke der festen Lage:
       // Hinweis spAnchorThin. Bewusst kein Wechsel zum tieferen Lastnullpunkt – mit ihm drückt die feste Lage die Wand
       // zurück, und Kräfte und Tiefe können kleiner werden (Prüfung 24.12.2026). Geprüft wird bis zu einer Tiefe aus dem
@@ -517,13 +555,15 @@ function beamResult(h, anchors, zFoot, p, net, { gammaG, factor, figure }) {
 export function momentLine(stage, count = 60) {
   const line = [];
   if (!stage) return line;
-  const end = stage.kind === 'cantilever' ? (stage.zTurn ?? stage.Mz) : stage.zFoot;
-  const value = stage.kind === 'cantilever' ? (z) => -loadMoment(stage.net, z) : stage.beam.moment;
+  const end = stage.kind === 'cantilever' ? (stage.zTurn ?? stage.Mz) : stage.toe ? stage.D0 : stage.zFoot;
+  const value = stage.kind === 'cantilever' ? (z) => -loadMoment(stage.net, z)
+    : (z) => (stage.toe && z > stage.zFoot ? stage.toe.moment(z) : stage.beam.moment(z));
   const zs = new Set([0, end, stage.Mz]);
   for (let i = 1; i < count; i++) zs.add((end * i) / count);
   if (stage.beam) {
     stage.beam.supports.forEach((z) => zs.add(z));
     stage.beam.spans.forEach((s) => zs.add(s.zMax));
+    if (stage.toe) zs.add(stage.toe.z);
   }
   for (const z of [...zs].filter((v) => finite(v) && v >= 0 && v <= end + EPS).sort((a, b) => a - b)) line.push([z, value(z)]);
   return line;
@@ -549,7 +589,7 @@ export function anchorErrors(anchors, H) {
 // bis zur Sohle, final der erste davon. Rückgabe: { ok, errors, warnings, anchors: [z], overdig, factor, foot, figure,
 //   stages, finals, final, table: [{ nr, h, kind, A: [], B, M (Betrag), field, Mz, D }], maxA: [{ nr, z, A, stage }], A (grösste), Anr, M (Betrag), Msigned, Mz, Mstage, Treq,
 //   TreqStage, support }; stage in maxA sowie Mstage und TreqStage sind Einträge aus stages
-// compare: rechnet dazu mit dem anderen Fussauflager (other: { foot, u, A, Anr, M }), weil diese Annahme stark zählt
+// compare: rechnet dazu mit dem anderen Fussauflager (other: { foot, u, A, Anr, M, Treq }), weil diese Annahme stark zählt
 export function computeAnchoredWall(model, { compare = true } = {}) {
   const sp = model.sheetPile || {};
   const H = model.H;
@@ -626,7 +666,7 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
   const unknown = out.stages.find((stage) => stage.Dreq === null);
   if (unknown) {
     out.TreqStage = unknown;
-    err('spAnchorNoSupport', { short: Boolean(unknown.short), stage: unknown.nr, depth: depth - H + DEPTH_STEPS[DEPTH_STEPS.length - 1] });
+    err('spAnchorNoSupport', { short: Boolean(unknown.short), stage: unknown.nr, water: finite(model.gws), depth: depth - H + DEPTH_STEPS[DEPTH_STEPS.length - 1] });
   } else {
     const deep = out.stages.reduce((a, b) => (b.Dreq > a.Dreq + 1e-9 ? b : a));
     out.Treq = Math.max(0, deep.Dreq - H);
@@ -656,9 +696,11 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
   if (H > 10 + EPS || n > 3) warn('spAnchorLarge', { H, n });
   if (compare) {
     const other = computeAnchoredWall({ ...model, sheetPile: { ...sp, foot: foot === 'sole' ? 'zero' : 'sole' } }, { compare: false });
-    // Auflager in der Sohle gewählt, aber der Boden darunter gibt nach: deutlich grössere Werte nicht nur zum Vergleich zeigen
-    if (foot === 'sole' && finite(other.M) && (other.M > 1.15 * out.M || other.A > 1.15 * out.A)) warn('spAnchorSole', { A: other.A, M: other.M });
-    if (finite(other.A) && finite(other.M)) out.other = { foot: other.foot, u: Math.max(...other.finals.map((stage) => stage.u)), A: other.A, Anr: other.Anr, M: other.M };
+    // Auflager in der Sohle gewählt: deutlich grössere Werte nicht nur zum Vergleich zeigen. Die Einbindetiefe folgt dort nur aus
+    // den Kräften (FHWA GEC 4) und ist fast immer kleiner als mit dem Momentengleichgewicht (Prüfrunde 24.12.2026: 3.09 statt 4.46 m)
+    const more = (a, b) => finite(a) && finite(b) && a > 1.15 * b;
+    if (foot === 'sole' && finite(other.M) && (more(other.M, out.M) || more(other.A, out.A) || more(other.Treq, out.Treq))) warn('spAnchorSole', { A: other.A, M: other.M, T: other.Treq, Tsole: out.Treq });
+    if (finite(other.A) && finite(other.M)) out.other = { foot: other.foot, u: Math.max(...other.finals.map((stage) => stage.u)), A: other.A, Anr: other.Anr, M: other.M, Treq: other.Treq };
   }
   out.ok = out.errors.length === 0;
   return out;

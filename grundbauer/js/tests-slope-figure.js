@@ -688,7 +688,7 @@ export async function testGroups() {
       // der Berme (H − z1 = 3.00) als Kette in der Spalte von z1
       {
         const g = sl.geometry;
-        const want = [`l = ${fixed(g.parts[0].x1 - g.parts[0].x0, 2)}`, `b1 = ${fixed(g.berms[0].b, 2)}`, `l1 = ${fixed(g.parts[1].x1 - g.parts[1].x0, 2)}`, `L = ${fixed(g.crest.x - g.toe.x, 2)}`];
+        const want = [`L1 = ${fixed(g.parts[0].x1 - g.parts[0].x0, 2)}`, `b1 = ${fixed(g.berms[0].b, 2)}`, `L2 = ${fixed(g.parts[1].x1 - g.parts[1].x0, 2)}`, `L = ${fixed(g.crest.x - g.toe.x, 2)}`];
         const missing = want.filter((w) => !all.includes(w));
         const rows = linesOf(out.svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[1] - l[3]) < 0.1 && l[1] > f.toe.y + 5);
         const ticksBelow = linesOf(out.svg, /<line class="dim-tick"([^>]*)>/g).map((l) => [(l[0] + l[2]) / 2, (l[1] + l[3]) / 2]).filter((t) => t[1] > f.toe.y + 5);
@@ -1250,6 +1250,9 @@ export async function testGroups() {
     const print = drawSlopeFigure(model, sl, { ...view, width: 700, print: true });
     const printTall = drawSlopeFigure(model, sl, { ...view, width: 700, print: true, height: 1000 });
     const errors = inspect(tall, { needArc: true });
+    // Teillängen heissen wie im Formular und im Lösungsweg L_1, L_2; L ist die ganze Länge (24.12.2026)
+    const names = [...base.svg.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((x) => x[1].replace(/<[^>]+>/g, ''));
+    checks.push(check(['L1 = 3.00', 'L2 = 3.75', 'L = 8.75'].every((x) => names.includes(x)) && !names.some((x) => /^l\d? = /.test(x)), `Masskette: L_1, L_2 und L (${names.filter((x) => /^[Ll]\d? = /.test(x)).join(', ')})`));
     checks.push(check(small.svg === base.svg, 'ohne oder mit wenig freier Höhe (≤ 520 px) genau wie bisher'));
     checks.push(check(tall.frame.height > base.frame.height * 1.3 && tall.frame.height <= 900 + 2 && !errors.length,
       `900 px frei: Skizze höher (${base.frame.height} → ${tall.frame.height} px), Bild vollständig, Schrift frei${report(errors)}`));

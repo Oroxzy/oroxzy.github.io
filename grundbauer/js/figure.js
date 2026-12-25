@@ -43,7 +43,7 @@
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine as sharedDimLine, extLine as sharedExtLine } from '../shared/dimension.js';
-import { fixedUp } from './verdict.js';
+import { fixedUp, sigmaCaseOf, sigmaDiffers } from './verdict.js';
 import { soilClass } from './soil-classes.js';
 
 // Helle Zeichenfarben (Attribute); die dunklen Gegenstücke stehen in css/figure.css
@@ -731,13 +731,22 @@ function build(rawModel, ep, extraIn, viewIn) {
     const soil = L('γ in kN/m³ · c in kN/m²', 'γ in kN/m³ · c in kN/m²');
     const metres = L('Masse in m', 'lengths in m');
     const forces = L('Kräfte in kN/m', 'forces in kN/m');
-    if (!narrow && fits(note, 1.12)) return [note];
-    if (!(narrow && showPressure)) return [`${soil} · ${metres}`];
+    // Anker sind immer gleich lang gezeichnet: Ihre Länge ist nicht bemessen
+    const tie = sheetIn && sheetIn.anchored ? L('Anker schematisch', 'anchors schematic') : '';
+    const withTie = (lines) => {
+      if (!tie) return lines;
+      const last = `${tie} · ${lines[lines.length - 1]}`;
+      return fits(last, 1.08) ? [...lines.slice(0, -1), last] : [...lines, tie];
+    };
+    if (!narrow && fits(note, 1.12)) return withTie([note]);
+    if (!(narrow && showPressure)) return withTie([`${soil} · ${metres}`]);
     const one = `${soil} · ${forces} · ${metres}`;
-    return fits(one, 1.08) ? [one] : [soil, `${forces} · ${metres}`];
+    return withTie(fits(one, 1.08) ? [one] : [soil, `${forces} · ${metres}`]);
   })();
   const footRoom = 16 + footLines.length * (fsS + 3) + 5;
-  const sp = wallRes && wallRes.soilPressure && wallRes.soilPressure.valid && !cover ? wallRes.soilPressure : null;
+  // Sohldruck: mit veränderlicher Auflast der Fall mit dem grössten Druck (wie σ_max in der Ergebniskarte)
+  const spTop = wallRes && wallRes.soilPressure && wallRes.soilPressure.valid && !cover ? wallRes.soilPressure : null;
+  const sp = spTop && sigmaCaseOf(spTop);
   // Masskette der Sohle: b_L | b_W | b_R, darunter die Gesamtbreite. Ein Teilmass ohne Platz für seine Zahl steht in einer
   // eigenen Reihe unter der Kette; die Gesamtbreite rückt dann um diese Reihe tiefer
   const dimXs = geo ? [0, num(geo.x && geo.x.wallL, 0), num(geo.x && geo.x.wallR, 0), geo.b].filter((v, i, all) => i === 0 || v - all[i - 1] > 1e-6) : [];
@@ -1213,7 +1222,8 @@ function build(rawModel, ep, extraIn, viewIn) {
     const band = yg === null ? null : yg - y(0) < fsS + 12 ? [yg - 9, yg + fsS + 6] : [yg - fsS - 5, yg + 8];
     const offWater = (c) => !band || c.box.y1 < band[0] || c.box.y0 > band[1];
     const offGround = (c) => c.box.y0 > yTerrain(c.x) + (tb ? 6 : 1);
-    const place = (anchor, belowWater) => {
+    const offLine = (c) => yg === null || c.box.y1 < yg - 1 || c.box.y0 > yg + 1; // nur die Wasserlinie selbst frei
+    const place = (anchor, belowWater, only = -1, near = false) => {
       const hasA = !cover && sheet && fin(anchor.A);
       const index = anchor.nr ? String(anchor.nr) : '';
       let name = sym('A', index, hasA ? ` = ${fx(anchor.A)} kN/m` : '');
@@ -1233,6 +1243,12 @@ function build(rawModel, ep, extraIn, viewIn) {
       if (anchor.ex + 8 + w < xSecR - 4) cand.splice(anchor.nr ? 2 : cand.length, 0, at(anchor.ex + 8, anchor.ey + 4));
       // belowWater: auch den Streifen unter der Wasserlinie frei lassen, damit die Kote dort Platz hat
       const clear = cand.filter((c) => offWater(c) && !(belowWater && c.box.y1 > band[0] && c.box.y0 < yg + fsS + 8));
+      // only: nur dieser eine Platz (0 über dem Zugglied, 1 darunter, 2 hinter dem Verpresskörper)
+      if (only >= 0) {
+        const own = only === 0 ? cand[0] : only === 1 ? cand.find((c) => c !== cand[0] && c.x === cand[0].x) : cand.find((c) => c.x > cand[0].x + 1);
+        const free = own && (near ? offLine(own) : clear.includes(own)) && offGround(own) ? placer.take([own]) : null;
+        return { hasA, spot: free, svg: label.svg, good: Boolean(free) };
+      }
       let spot = placer.take(anchor.nr ? clear.filter(offGround) : clear);
       const good = Boolean(spot);
       spot = spot || placer.take(cand);
@@ -1260,7 +1276,22 @@ function build(rawModel, ep, extraIn, viewIn) {
         placer.reset(start);
         return null;
       };
-      return every((c) => [c[0]]) || every((c) => [c[1]]) || anchors.map((anchor) => {
+      // dicht liegende Anker: die Namen als Spalte hinter den Verpresskörpern, in der Reihenfolge der Lagen
+      const column = () => {
+        const spots = anchors.map((anchor) => spotsOf(anchor)[0]);
+        const step = spots[0].box.y1 - spots[0].box.y0 + 0.5;
+        const mid = spots.reduce((sum, c) => sum + c.y, 0) / spots.length;
+        if (!spots.some((c, i) => i && c.y - spots[i - 1].y < step)) return null;
+        const x = Math.max(...spots.map((c) => c.x));
+        const out = spots.map((c, i) => {
+          const yy = mid + (i - (spots.length - 1) / 2) * step;
+          return placer.take([{ x, y: yy, svg: c.svg, box: textBox(x, yy, c.box.x1 - c.box.x0 - 3, fsS) }].filter(fine));
+        });
+        if (out.every(Boolean)) return out;
+        placer.reset(start);
+        return null;
+      };
+      return every((c) => [c[0]]) || every((c) => [c[1]]) || column() || anchors.map((anchor) => {
         const spots = spotsOf(anchor);
         const spot = placer.take(spots.filter(fine)) || spots.reduce((a, c) => (placer.cost(c.box) < placer.cost(a.box) ? c : a));
         placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
@@ -1272,7 +1303,16 @@ function build(rawModel, ep, extraIn, viewIn) {
     // false: Mit frei gelassenem Streifen finden nicht alle Zahlen Platz
     const setLabels = (belowWater) => {
       placer.reset(start);
-      let labels = anchors.map((anchor) => place(anchor, belowWater));
+      // mehrere Lagen: alle Zahlen auf derselben Seite ihres Ankers. Stand eine darunter und die nächste darüber, las man
+      // sie am falschen Anker
+      let labels = null;
+      // near: notfalls bis an die Wasserlinie, das GWS-Zeichen weicht dann zur Seite aus
+      if (anchors.length > 1) for (const [only, near] of [[0, false], [2, false], [1, false], ...(belowWater ? [] : [[0, true], [2, true], [1, true]])]) {
+        const same = anchors.map((anchor) => place(anchor, belowWater, only, near));
+        if (same.every((l) => l.good)) { labels = same; break; }
+        placer.reset(start);
+      }
+      labels = labels || anchors.map((anchor) => place(anchor, belowWater));
       if (labels.length > 1 && labels.some((l) => l.hasA && !l.good)) {
         if (belowWater) return false;
         placer.reset(start);
@@ -1351,12 +1391,22 @@ function build(rawModel, ep, extraIn, viewIn) {
         free = relabel(true) ? cands.find(ok) : null;
         if (!free) relabel(false);
       }
+      // Das Dreieck läge auf einem Ankernamen: weiter nach rechts, die Kote eine Stufe tiefer unter ihm (Abnahme 24.12.2026:
+      // bei fünf Ankern stand es auf „A₁“)
+      if (!free) {
+        const textX = xSecR - 4 - tw;
+        for (let xg = xSecR - 12; !free && textX > base && xg >= base; xg -= 6) { // nahe bei der Kote zuerst
+          const c = { xg, below: true, textX, gap: 6 };
+          if (ok(c)) free = c;
+        }
+        if (free) lowGap = gapOf(free);
+      }
       spot = free || least();
       // breiter als der Schnitt: Kote bündig mit dem rechten Rand, unter der Linie (das Dreieck steht darüber) oder darüber
       // (das Dreieck links davon); frei von Beschriftungen und Schichtgrenzen (Änderungsprüfung 20.12.2026: sie lag auf „α = 3°“
       // bzw. auf der Schichtgrenze)
       const limit = stacked ? width - 3 : xSecR + 4;
-      if (!spot.left && spot.xg + 9 + tw > limit) {
+      if (!spot.left && !fin(spot.textX) && spot.xg + 9 + tw > limit) {
         const textX = limit - tw;
         const levels = actBands.map((band) => y(band.z1)).filter((v) => fin(v));
         const onLevel = (box) => levels.some((v) => v > box.y0 - 1 && v < box.y1 + 1);
@@ -1491,11 +1541,14 @@ function build(rawModel, ep, extraIn, viewIn) {
       const hL = ((leftMax ? sp.sigmaMax : sp.sigmaMin) / sp.sigmaMax) * hMax;
       const hR = ((leftMax ? sp.sigmaMin : sp.sigmaMax) / sp.sigmaMax) * hMax;
       res.push(tb ? areaSvg('gb-base-pressure', [[xa, y0], [xb, y0], [xb, y0 + hR], [xa, y0 + hL]], COLORS.result, 'result', 0.18, 90) : polySvg('gb-res gb-base-pressure', [[xa, y0], [xb, y0], [xb, y0 + hR], [xa, y0 + hL]], { fill: COLORS.result, opacity: 0.18, stroke: COLORS.result, width: 1.1 }));
-      const lText = sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMax : sp.sigmaMin)}`);
-      const rText = sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMin : sp.sigmaMax)}`);
+      const texts = (tag = '') => [sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMax : sp.sigmaMin)}${leftMax ? tag : ''}`), sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMin : sp.sigmaMax)}${leftMax ? '' : tag}`)];
+      const both = ([a, b]) => xb - xa > textWidth(a.plain, fsS, 600) + textWidth(b.plain, fsS, 600) + 10;
+      // gehört σ_max zu einem anderen Fall als die Ausmitte, steht er dabei (wenn Platz ist)
+      const tagged = sigmaDiffers(spTop) ? texts(` (${spTop.sigmaCase === 'withoutQ' ? L('ohne q', 'without q') : L('mit q', 'with q')})`) : null;
+      const [lText, rText] = tagged && both(tagged) ? tagged : texts();
       const ty = y0 + hMax + fsS + 2;
       res.push(textSvg(xa, ty, lText.svg, { size: fsS, color: COLORS.result, cls: 'gb-res-text', weight: 600 }));
-      if (xb - xa > textWidth(lText.plain, fsS, 600) + textWidth(rText.plain, fsS, 600) + 10) {
+      if (both([lText, rText])) {
         res.push(textSvg(xb, ty, rText.svg, { size: fsS, color: COLORS.result, cls: 'gb-res-text', weight: 600, anchor: 'end' }));
       }
       placer.add(xa - 2, y0, xb + 2, ty + 3);
@@ -1960,7 +2013,10 @@ function build(rawModel, ep, extraIn, viewIn) {
       if (!(len > 12)) continue;
       const tail = a.x + a.side * len;
       res.push(arrowSvg('gb-res gb-resultant', tail, yy, a.x + a.side * 1.5, yy, a.color, tb ? { width: 2.6, head: 10 } : { width: 2.2, head: 9 }));
-      placer.add(Math.min(tail, a.x), yy - 3, Math.max(tail, a.x), yy + 3);
+      // Spitze an der Achse, Schaft schmaler: Dicht unter einer Schichtgrenze hat so noch deren Randwert Platz
+      const neck = a.x + a.side * 12;
+      placer.add(Math.min(neck, a.x), yy - 3, Math.max(neck, a.x), yy + 3);
+      placer.add(Math.min(tail, neck), yy - 1.8, Math.max(tail, neck), yy + 1.8);
       a.tail = tail;
       a.y = yy;
     }
@@ -2013,6 +2069,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       const partner = item.where === 'top' ? ordinates[i + 1] : ordinates[i - 1];
       // Dünne Schicht: Der obere Wert stünde unter der oberen Grenze und damit neben der unteren (und umgekehrt) – die
       // beiden Zahlen schienen vertauscht. Dort nur mit Hinweislinie
+      item.twin = ordinates.some((other) => other !== item && other.fig === item.fig && other.where !== item.where && Math.abs(other.py - item.py) < 0.5);
       item.thin = mine(partner) && partner.where !== item.where && Math.abs(partner.py - item.py) < fsS + 1;
     });
     for (const fig of ['a', 'p', 'w']) {
@@ -2048,6 +2105,8 @@ function build(rawModel, ep, extraIn, viewIn) {
       for (let k = 0; k < steps; k++) placer.add(x1 + ((x2 - x1) * k) / steps - 0.4, y1 + ((y2 - y1) * k) / steps - 0.4, x1 + ((x2 - x1) * (k + 1)) / steps + 0.4, y1 + ((y2 - y1) * (k + 1)) / steps + 0.4);
       return spot;
     };
+    // Ein Wert des Erddrucks in der Wasserdruckfigur (oder neben ihrem Namen) läse sich als Wasserdruck
+    const inWater = (item, box) => item.fig === 'a' && pressure !== 'overlay' && water && waterX !== null && waterX > axisX && box.x1 > waterX - 2 && box.y1 > yD(water.parts[0].top) - fsS - 5;
     const besideEdge = (item) => {
       if (item.thin) return null;
       const w = textWidth(item.text, fsS);
@@ -2078,6 +2137,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       const box = textBox(x, cy + fsS * 0.29, w, fsS, item.anchor, 1);
       // neben der Figur bleiben: unter ihrem Ende läse sich die Zahl als Wert einer tieferen Stelle
       if (box.x0 < zoneL - 3 || box.x1 > zoneR + padR - 0.5 || cy < item.y0 - 6 || cy > item.y1 + 1) return null;
+      if (inWater(item, box)) return null;
       if (onAxis(box) || !placer.free(box) || (!loose && crossings(box) > 0)) return null;
       const len = Math.hypot(dx - 1, dy);
       const seg = [item.px + (item.side * dx * 2) / len, item.py + (dy * 2) / len, item.side > 0 ? box.x0 : box.x1, cy];
@@ -2093,7 +2153,10 @@ function build(rawModel, ep, extraIn, viewIn) {
           if (best && far >= best.value) break; // nach Abstand sortiert: ab hier wird es nur weiter weg
           const spot = leaderSpot(item, w, dx, dy, loose);
           if (!spot) continue;
-          const value = far + (onFigure(spot.box) ? 25 : 0);
+          // an einer Schichtgrenze steht der obere Wert der unteren Schicht unter der Grenze und umgekehrt: Vertauscht las man
+          // sie falsch
+          const swapped = item.twin && (item.where === 'top' ? spot.cy < item.py : spot.cy > item.py);
+          const value = far + (onFigure(spot.box) ? 25 : 0) + (swapped ? 80 : 0);
           if (!best || value < best.value) best = { ...spot, value };
         }
         if (best) break;
@@ -2202,6 +2265,9 @@ function build(rawModel, ep, extraIn, viewIn) {
       for (const d of [5, 20, 36, 54, 74, 96]) cands.push(block(xEdge, anchorSide, a.y - d - hBlock, rank++), block(xEdge, anchorSide, a.y + d, rank++));
       cands.push(block(a.tail + a.side * 5, away, a.y - hBlock / 2, 0.5));
       for (const d of [5, 20, 36]) cands.push(block(a.x + a.side * 7, away, a.y - d - hBlock, rank++), block(a.x + a.side * 7, away, a.y + d, rank++));
+      // Erddruck: links der Achse an der Pfeilspitze. Über der Sohle ist dort nichts, rechts lag das Schild auf dem Umriss
+      // der eigenen Figur oder auf dem Wasserdruck
+      if (a.side > 0 && a.base === 'E') for (const [d, r] of [[0, 1.5], [hBlock / 2 + 5, 2], ...[5, 11, 17, 23, 29, 36, 44, 54].map((g, i) => [-hBlock / 2 - g, 2 + i * 0.7])]) cands.push(block(a.x - 7, 'end', a.y - hBlock / 2 + d, r));
       // Erdwiderstand mit vielen Schichten: in der Luft über der Figur (dort steht nichts), statt ihre Randwerte zu verdecken
       if (a.side < 0) for (const d of [118, 140]) cands.push(block(xEdge, anchorSide, a.y - d - hBlock, rank++));
       const hitBox = (p, q) => p.x0 < q.x1 && p.x1 > q.x0 && p.y0 < q.y1 && p.y1 > q.y0;

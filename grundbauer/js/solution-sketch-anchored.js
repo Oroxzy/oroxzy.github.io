@@ -3,17 +3,19 @@
 // anchored-wall.js (sheet.beam). Bausteine und Stile: solution-sketch.js; solution-sheet.js importiert dieses Modul.
 // Läuft ohne DOM (Node-Tests: tests-sketch.js, tests-anchored.js).
 import { L } from './i18n.js';
+import { fixedUp } from './verdict.js';
 import { momentLine, clipLoads, addLoads, PASSIVE_FACTOR } from './anchored-wall.js';
 import {
   EPS, fin, num, r1, clamp, nf, P, HL, viewWidth, readable, richWidth, Labels, ln, pl, pg, rectPts, arrow, dimV, dimVLabel, areaFill,
   soilFill, soilBook, terrain, waterMark, svgRoot, skg, labIn, registerSketches,
+  SKETCH_NOTES,
 } from './solution-sketch.js';
 
 const pile = (x, y1, y2) => pg(rectPts(x - 1.6, y1, x + 1.6, y2), { fill: P.pile, stroke: P.ink, w: 0.6, cls: 'gb-pile' });
 // Anker: Zugglied schräg in den Boden mit Verpresskörper, Kopf an der Wand
 const tendon = (x, y, len) => ln(x, y, x + len, y + len * 0.21, P.ink, { w: 1 }) + ln(x + len * 0.62, y + len * 0.13, x + len, y + len * 0.21, P.ink, { w: 3, cap: 'round' })
   + `<rect x="${r1(x - 4)}" y="${r1(y - 2.5)}" width="3.4" height="5" fill="${P.ink}"/>`;
-const stageName = (nr) => (nr === 0 ? L('Voraushub', 'First excavation') : L(`Bauzustand ${nr}`, `Stage ${nr}`));
+const stageName = (nr) => (nr === 0 ? L('Voraushub', 'Initial excavation') : L(`Bauzustand ${nr}`, `Stage ${nr}`));
 // Text unter dem Bild, am Wort umbrochen
 function note(lab, x, y, content) {
   const size = readable(9);
@@ -111,7 +113,9 @@ function loadSketch(d) {
   const soil = clipLoads(stage.soil, 0, h, false);
   const both = addLoads([{ segs: stage.loads }], 0, zFoot).filter((p) => p.z1 - p.z0 > 1e-6);
   const pMax = Math.max(...both.map((p) => Math.max(Math.abs(p.p0), Math.abs(p.p1))), EPS);
-  const k = (wide * 0.86) / pMax;
+  // „e = …“ steht rechts neben der Lastfigur: Auf der Schraffur liefen deren Linien durch die Zahl
+  const eName = `e_${stage.figure === 'trap' ? 'T' : 'R'}`;
+  const k = Math.min((wide * 0.86) / pMax, (wide - richWidth(`${eName} = ${nf(stage.e, dd)}`, readable(10), 600) - 6) / Math.max(stage.e, EPS));
   const X = (p) => x + 3 + p * k;
   let body = terrain(x, Y(0), W - 4, Y(0), { comb: false }) + terrain(4, Y(h), x, Y(h));
   // Erddruck an der Wand, Wasser (und unter der Sohle der Rest) aussen daran
@@ -151,15 +155,24 @@ function loadSketch(d) {
   stage.anchors.forEach((a) => force(`A${a.nr}`, a.z, a.A, `A_${a.nr}`));
   force('B', zFoot, stage.B, 'B');
   // Ordinaten
-  labIn(lab, 'e', () => lab.put([{ x: X(stage.e) + 4, y: Y(h * 0.3) }, { x: X(stage.e) + 4, y: Y(h * 0.18) }, { x: X(stage.e / 2), y: Y(h * 0.45), anchor: 'middle' }, { x: X(0) + 6, y: Y(h * 0.55) }], `e = ${nf(stage.e, dd)}`, { size, color: P.active, weight: 600 }));
+  labIn(lab, 'e', () => lab.put([{ x: X(stage.e) + 4, y: Y(h * 0.3) }, { x: X(stage.e) + 4, y: Y(h * 0.18) }, { x: X(stage.e / 2), y: Y(h * 0.45), anchor: 'middle' }, { x: X(0) + 6, y: Y(h * 0.55) }], `e_${stage.figure === 'trap' ? 'T' : 'R'} = ${nf(stage.e, dd)}`, { size, color: P.active, weight: 600 }));
+  const wName = d.sheet.beam.gammaG === 1 ? 'w' : 'γ_G · w'; // stage.w enthält γ_G wie die Last auf der Wand
   if (stage.w > EPS) {
     const xw = X(soilAt(h - 1e-6) + stage.w);
-    labIn(lab, 'w', () => lab.put([{ x: xw, y: Y(h) + 14, anchor: 'end' }, { x: W - 5, y: Y(h) + 14, anchor: 'end' }, { x: W - 5, y: Y(h) - 14, anchor: 'end' }, { x: W - 5, y: Y(h) + 26, anchor: 'end' }], `w = ${nf(stage.w, dd)}`, { size, color: P.water, weight: 600 }));
+    // zuerst rechts neben dem Wasserdreieck: Unter der Sohle stand „w“ beim roten Rest
+    const gw = num(d.sheet.gws);
+    const wSide = [0.45, 0.35, 0.6].flatMap((t) => { const y = Y(gw + (h - gw) * t) + 1; return [{ x: X(soilAt(h - 1e-6) + stage.w * t) + 7, y }, { x: W - 4, y, anchor: 'end' }]; });
+    labIn(lab, 'w', () => lab.put([...wSide, { x: xw, y: Y(h) + 14, anchor: 'end' }, { x: W - 5, y: Y(h) + 14, anchor: 'end' }, { x: W - 5, y: Y(h) - 14, anchor: 'end' }, { x: W - 5, y: Y(h) + 26, anchor: 'end' }], `${wName} = ${nf(stage.w, dd)}`, { size, color: P.water, weight: 600 }));
     const gws = d.sheet.gws;
     if (fin(gws) && gws > 0) body += ln(W - 34, Y(gws), W - 6, Y(gws), P.water, { w: 1 }) + waterMark(W - 20, Y(gws));
   }
-  lab.put([{ x: 5, y: 10 }], `${stageName(stage.nr)}, ${stage.figure === 'trap' ? L('Trapez', 'trapezium') : L('Rechteck', 'rectangle')}`, { size: 9.5, color: P.muted, weight: 600 });
-  const aria = `${L('Skizze der Last und der Auflagerkräfte', 'Sketch of the load and the support forces')}, ${stageName(stage.nr)}: e = ${nf(stage.e, dd)} kN/m²${stage.w > EPS ? `, w = ${nf(stage.w, dd)} kN/m²` : ''}, `
+  // Rest unter der Sohle: sein grösster Wert (Tabelle der Lasten, p oben)
+  if (under.length && Math.abs(under[0].p0) > EPS) {
+    const xu = X(under[0].p0);
+    labIn(lab, 'u', () => lab.put([{ x: Math.min(xu + 4, W - 5), y: Y(h) + 15, anchor: 'end' }, { x: W - 5, y: Y(h) + 15, anchor: 'end' }, { x: W - 5, y: Y(h) + 26, anchor: 'end' }, { x: xu + 5, y: Y(h) + 4 }, { x: W - 4, y: Y(h) + 34, anchor: 'end' }, { x: W - 4, y: Y(h) + 42, anchor: 'end' }], `p = ${nf(under[0].p0, dd)}`, { size, color: P.active, weight: 600 }));
+  }
+  lab.put([{ x: 5, y: 10 }], `${stageName(stage.nr)}, ${stage.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}`, { size: 9.5, color: P.muted, weight: 600 });
+  const aria = `${L('Skizze der Last und der Auflagerkräfte', 'Sketch of the load and the support forces')}, ${stageName(stage.nr)}: e_${stage.figure === 'trap' ? 'T' : 'R'} = ${nf(stage.e, dd)} kN/m²${stage.w > EPS ? `, ${wName} = ${nf(stage.w, dd)} kN/m²` : ''}, `
     + `${stage.anchors.map((a) => `A_${a.nr} = ${nf(a.A, dd)}`).join(', ')}, B = ${nf(stage.B, dd)} kN/m.`;
   return svgRoot(W, Math.max(Y(zBot), lab.bottom) + 5, body + lab.svg, aria);
 }
@@ -199,26 +212,49 @@ function momentSketch(d) {
     body += set(i) ? tendon(x, Y(z), 26) : `<g opacity="0.35">${tendon(x, Y(z), 26)}</g>`;
     lab.block(x, Y(z) - 2, x + 27, Y(z) + 8);
   });
-  const names = () => wall.anchors.forEach((z, i) => {
-    lab.put([{ x: W - 5, y: Y(z) + 3.5, anchor: 'end' }, { x: x + 31, y: Y(z) + 9 }, { x: x + 31, y: Y(z) - 3 }, { x: x - 8, y: Y(z) - 4, anchor: 'end' }], `A_${i + 1}`, { size: 9.5, color: P.muted, weight: 600 });
-  });
+  // Name rechts auf der Höhe seines Ankers. Liegen die Anker eng, reicht eine Spalte nicht: Ein Name fehlte oder stand beim
+  // falschen Anker; reicht die Momentenlinie bis an den Rand, fehlt der zweiten Spalte der Platz. Darum werden die Anordnungen
+  // versucht, und es gilt die beste: kein Name fehlt, alle stehen rechts und nahe bei ihrem Anker, möglichst in einer Spalte
+  const names = () => {
+    const was = { n: lab.boxes.length, svg: lab.svg, bottom: lab.bottom };
+    const columns = [W - 5, W - 29];
+    const run = (col, gaps) => {
+      lab.boxes.length = was.n;
+      lab.svg = was.svg;
+      lab.bottom = was.bottom;
+      return wall.anchors.reduce((bad, z, i) => {
+        const own = col(i);
+        const right = (c) => gaps.map((g) => ({ x: columns[c], y: Y(z) + g, anchor: 'end' }));
+        const spot = lab.put([...right(own), ...(own ? right(0) : []), { x: x + 31, y: Y(z) + 9 }, { x: x + 31, y: Y(z) - 3 }, { x: x - 8, y: Y(z) - 4, anchor: 'end' }], `A_${i + 1}`, { size: 9.5, color: P.muted, weight: 600 });
+        if (!spot) return bad + 1000;
+        const off = Math.abs(spot.y - Y(z) - 3.5);
+        const next = Math.min(...wall.anchors.filter((_, j) => j !== i).map((o) => Math.abs(Y(o) - Y(z))));
+        return bad + off + (off > next / 2 ? 50 : 0) + (spot.x === columns[0] ? 0 : spot.x === columns[1] ? 4 : 100);
+      }, 0);
+    };
+    const wide = [3.5, -1, -5, 8, 12];
+    const tries = [[() => 0, wide], [(i) => i % 2, [3.5, 1, 6]], [(i) => 1 - (i % 2), [3.5, 1, 6]], [(i) => i % 2, wide], [(i) => 1 - (i % 2), wide]];
+    const marks = tries.map((args) => run(...args));
+    run(...tries[marks.indexOf(Math.min(...marks))]);
+  };
   body += ln(x, Y(0) - 4, x, Y(deep) + 3, P.ink, { w: 2.2 });
   lab.block(x - 2, Y(0) - 4, x + 2, Y(deep) + 3);
   const xM = X(best.M);
   const yM = Y(best.Mz);
   body += skg('M', `<circle cx="${r1(xM)}" cy="${r1(yM)}" r="2.6" fill="${P.result}"/>` + ln(x, yM, xM, yM, P.result, { w: 1 }));
   lab.blockLine(pts, 1.5);
-  lab.put([{ x: 5, y: 10 }], `${L('massgebend', 'governing')}: ${stageName(best.nr)}${best.figure ? `, ${best.figure === 'trap' ? L('Trapez', 'trapezium') : L('Rechteck', 'rectangle')}` : ''}`, { size: 9.5, color: P.muted, weight: 600 });
+  for (const l of lines) if (l !== main) lab.blockLine(l.pts.map(([z, m]) => [X(m), Y(z)]), 0.8); // auch die dünnen Linien liefen durch die Zahl
+  lab.put([{ x: 5, y: 10 }], `${L('massgebend', 'governing')}: ${stageName(best.nr)}${best.figure ? `, ${best.figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle')}` : ''}`, { size: 9.5, color: P.muted, weight: 600 });
   note(lab, 5, Y(deep) + 17, L('dünn: die übrigen Bauzustände', 'thin: the other stages'));
   const left = best.M > 0;
   const out = { x: left ? xM - 6 : xM + 6, anchor: left ? 'end' : 'start' };
   // in der Fläche, über oder unter der Linie zum Wert
   const within = [10, 18, 26, 34].flatMap((g) => [-4, 12].map((dy) => ({ x: left ? xM + g : xM - g, y: yM + dy, anchor: left ? 'start' : 'end' })));
   labIn(lab, 'M', () => lab.put([{ ...out, y: yM + 3.5 }, { ...out, y: yM - 8 }, { ...out, y: yM + 16 }, ...within, { x: left ? 5 : W - 5, y: yM - 12, anchor: left ? 'start' : 'end' }, { x: left ? 5 : W - 5, y: yM + 18, anchor: left ? 'start' : 'end' },
-    { ...out, y: yM - 20 }, { ...out, y: yM + 28 }, { ...out, y: yM - 32 }, { ...out, y: yM + 40 }, { x: 5, y: lab.bottom + 11 }], `M_{max} = ${nf(Math.abs(best.M), dd)}`, { size: 10, color: P.result, weight: 700 }));
+    { ...out, y: yM - 20 }, { ...out, y: yM + 28 }, { ...out, y: yM - 32 }, { ...out, y: yM + 40 }, { x: 5, y: lab.bottom + 11 }], `M_{max} = ${nf(Math.abs(best.M), dd)} (z = ${nf(best.Mz, 2)})`, { size: 10, color: P.result, weight: 700 }));
   names();
   const aria = `${L('Momentenlinien aller Bauzustände, massgebend', 'Moment diagrams of all stages, governing')}: ${stageName(best.nr)}, M_max = ${nf(Math.abs(best.M), dd)} kNm/m ${L('in der Tiefe', 'at the depth')} ${nf(best.Mz, 2)} m `
-    + `(${left ? L('Feldmoment', 'span moment') : L('Stützmoment am Anker', 'support moment at the anchor')}).`;
+    + `(${left ? L('Feldmoment', 'span moment') : best.atToe ? L('Moment unter dem Fussauflager', 'moment below the toe support') : L('Stützmoment am Anker', 'support moment at the anchor')}).`;
   return svgRoot(W, lab.bottom + 5, body + lab.svg, aria);
 }
 
@@ -264,26 +300,39 @@ function footSketch(d) {
     labIn(lab, 'B', () => lab.put([{ x: x + 52, y: y - 1 }, { x: x + 8, y: y - 8 }, { x: x + 52, y: y - 12 }, { x: x + 52, y: y + 12 }], `B = ${nf(stage.B, dd)}`, { size: 10, color: P.result, weight: 700 }));
   }
   // Tiefen: links aussen die nötige Einbindung, daneben die Tiefe des Gleichgewichts
-  const depth = (id, xd, z, name) => {
+  // T_erf aufgerundet wie im Lösungsweg (in der Skizze stand 3.40, im Text 3.41)
+  const needed = stage.last ? fixedUp(stage.Dreq - h, dd) : nf(stage.Dreq - h, 2);
+  const depth = (id, xd, z, name, shown = nf(z - h, 2)) => {
     const y = Y(z);
     body += skg(id, ln(x - 30, y, x + 30, y, HL(), { w: 1.2, dash: '4 2' }) + dimV(xd, Y(h), y, { color: HL(), ext: [[x - 4, y]] }));
     lab.block(xd - 2, Y(h), xd + 2, y);
     lab.block(x - 30, y - 1, x + 30, y + 1);
-    labIn(lab, id, () => dimVLabel(lab, xd, Y(h), y, `${name} = ${nf(z - h, 2)}`, { color: HL(), size: 9.5, side: 'right' }));
+    labIn(lab, id, () => dimVLabel(lab, xd, Y(h), y, `${name} = ${shown}`, { color: HL(), size: 9.5, side: 'right' }));
   };
   if (stage.Dreq > D0 + EPS) depth('t', 32, D0, 't_0');
-  depth('t', 12, stage.Dreq, stage.last ? `T_{${L('erf', 'req')}}` : 't');
+  depth('t', 12, stage.Dreq, stage.last ? `T_{${L('erf', 'req')}}` : 't', needed);
+  // die Tiefen der Rechnung unter OK Gelände, rechts aussen an ihrer Höhe
+  if (zero) {
+    const at = (id, z, name) => labIn(lab, id, () => lab.put([0, -9, 9, -18, 18].map((g) => ({ x: W - 5, y: Y(z) + 3.5 + g, anchor: 'end' })), `${name} = ${nf(z, dd)}`, { size: 9, color: P.muted, weight: 600 }));
+    if (stage.B > EPS) at('B', stage.zFoot, 'z_F');
+    at('t', D0, 'z_0');
+  }
   const names = zero
     ? [`e_{ph} / ${PASSIVE_FACTOR}`, `${wall.gammaG === 1 ? '' : 'γ_G · '}${stage.w > EPS ? wall.gammaG === 1 ? 'e_{ah} + w' : '(e_{ah} + w)' : 'e_{ah}'}`]
     : [`R = ${nf(stage.support.R, dd)}`, `S = ${nf(stage.support.S, dd)}`];
   const yN = Y(D) + 14;
   labIn(lab, 'R', () => lab.put([{ x: x - 8, y: yN, anchor: 'end' }, { x: 5, y: yN }, { x: 5, y: Y(h) - 7 }], names[0], { size: 10, color: P.passive, weight: 700 }));
   labIn(lab, 'S', () => lab.put([{ x: x + 8, y: yN }, { x: W - 5, y: yN, anchor: 'end' }], names[1], { size: 10, color: P.active, weight: 700 }));
-  const aria = `${L('Skizze zum Fussauflager', 'Sketch of the toe support')}, ${stageName(stage.nr)}: B = ${nf(stage.B, dd)} kN/m, ${L('nötige Einbindung', 'required embedment')} ${nf(stage.Dreq - h, 2)} m${zero ? '' : `, R = S = ${nf(stage.support.R, dd)} kN/m`}.`;
+  const aria = `${L('Skizze zum Fussauflager', 'Sketch of the toe support')}, ${stageName(stage.nr)}: B = ${nf(stage.B, dd)} kN/m, ${L('nötige Einbindung', 'required embedment')} ${needed} m${zero ? '' : `, R = S = ${nf(stage.support.R, dd)} kN/m`}.`;
   return svgRoot(W, Math.max(Y(D) + 6, lab.bottom + 4), body + lab.svg, aria);
 }
 
 const ready = (data) => Boolean(data && data.sheet && data.sheet.beam && data.sheet.beam.final && data.sheet.beam.table.length);
+// Was im Bild keine eigene Beschriftung hat, sagt die Zeile darunter
+const schematic = () => L('Anker schematisch, Länge nicht bemessen', 'anchors schematic, length not designed');
+const dashedEnd = () => L('gestrichelt: Sohle im Endzustand', 'dashed: base in the final stage');
+SKETCH_NOTES.wallStages = (data) => [data.sheet.beam.table.some((t) => t.h < data.sheet.H - EPS) ? dashedEnd() : '', schematic()].filter(Boolean).join('; ');
+SKETCH_NOTES.wallMoment = (data) => { const best = data.stage || data.sheet.beam.Mstage; return [best && best.h < data.sheet.H - EPS ? dashedEnd() : '', schematic()].filter(Boolean).join('; '); };
 registerSketches({
   wallStages: (data) => (ready(data) ? stagesSketch(data) : ''),
   wallLoad: (data) => (ready(data) ? loadSketch(data) : ''),

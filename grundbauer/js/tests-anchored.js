@@ -15,7 +15,7 @@ import { setLanguage, lang } from './i18n.js';
 import { sheetSolution } from './solution-sheet.js';
 import { drawSketch } from './solution-sketch.js';
 import { drawFigure } from './figure.js';
-import { sheetHtml, refreshRecent, contentKey } from './app.js';
+import { sheetHtml, statusOf, refreshRecent, contentKey } from './app.js';
 import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -396,6 +396,75 @@ function textGroup() {
   return { title: 'Mehrfach verankert: Meldungen DE/EN', checks };
 }
 
+// Lösungsweg von Hand nachrechnen, nur mit den gezeigten Zahlen (Prüfrunde 26-12 Runde 2: Beiwerte, Spannungen, Last,
+// Auflagerkräfte und Momente am Fuss standen ohne Herkunft da)
+function traceGroup() {
+  const checks = [];
+  const before = lang();
+  const num = (s) => Number(String(s).replace(/[−–]/g, '-').replace(/[^\d.\-]/g, ''));
+  const cellsOf = (html) => [...html.matchAll(/<table[\s\S]*?<\/table>/g)].map((m) => [...m[0].matchAll(/<tr[\s\S]*?<\/tr>/g)].map((r) => [...r[0].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((c) => c[1].replace(/<[^>]+>/g, '').trim())));
+  const stepOf = (html, title) => html.split(/(?=<section class="sol-step)/).find((part) => part.includes(title)) || '';
+  const close = (a, b, tol = 0.01) => Math.abs(a - b) <= Math.max(0.06, Math.abs(b) * tol);
+  try {
+    setLanguage('de');
+    for (const name of ['Beispiel', 'fünf Anker', 'nur Rechteck', 'γ_G 1.35, Kopfüberstand', 'ohne Auflast und Wasser', 'Fuss in der Sohle', 'mit Kohäsion']) try {
+      const m = VARIANTS[name]();
+      const r = computeSheetPile(m);
+      const wall = r.beam;
+      const html = sheetSolution(m, null, r, { mode: 'exam', decimals: 2 }).html;
+      // Erddruck: K_ah aus φ und δ, jede Zeile e = K · σ_v (− 2c√K) und die Kraft
+      const pressure = stepOf(html, 'Aktiver Erddruck bis zur Sohle');
+      const [coef, table] = cellsOf(pressure);
+      const head = (t, key) => t[0].findIndex((c) => c.startsWith(key));
+      const rad = Math.PI / 180;
+      const K = (phi, delta, sign) => Math.cos(phi * rad) ** 2 / (1 + sign * Math.sqrt((Math.sin((phi + delta) * rad) * Math.sin(phi * rad)) / Math.cos(delta * rad))) ** 2;
+      const bad = coef.slice(1).filter((row) => Math.abs(K(num(row[head(coef, 'φ')]), num(row[head(coef, 'δ')]), 1) - num(row[head(coef, 'Kah')])) > 0.0011
+        || Math.abs(K(num(row[head(coef, 'φ')]), num(row[head(coef, 'δp')]), -1) - num(row[head(coef, 'Kph')])) > 0.006);
+      checks.push(check(coef.length > 1 && !bad.length, `${name}: K_ah und K_ph der Tabelle aus φ und δ nachgerechnet`));
+      const c = m.layers[0].c || 0;
+      const rows = table.slice(1).filter((row) => !/Mindest/.test(row[0]));
+      checks.push(check(rows.length && rows.every((row) => close(Math.max(0, num(row[4]) * num(row[3]) - 2 * c * Math.sqrt(num(row[4]))), num(row[6]))), `${name}: e_unten = K_ah · σ_v in jeder Zeile`));
+      // Träger: Last → Kragmoment → Kräfte
+      const beam = stepOf(html, 'Durchlaufträger im Endzustand');
+      const tables = cellsOf(beam);
+      const load = tables[0].slice(1).filter((row) => /\d/.test(row[0])).map((row) => [...row[0].split('–').map(num), num(row[1]), num(row[2])]);
+      // ein Anker, der nicht mitträgt, hat kein Stützmoment („–“) und keine Kraft
+      const support = tables[tables.length - 1].slice(1).filter((row) => !/^–$/.test(row[2])).map((row) => row.map(num));
+      const total = load.reduce((s, [a, b, p, q]) => s + ((p + q) / 2) * (b - a), 0);
+      checks.push(check(close(total, support.reduce((s, row) => s + row[3], 0)), `${name}: Last der Tabelle = Summe der Auflagerkräfte (${total.toFixed(1)} kN/m)`));
+      const moment = (z) => load.reduce((s, [a, b, p, q]) => { const e = Math.min(b, z); if (e <= a) return s; const l = e - a; const pe = p + ((q - p) * l) / (b - a); return s + p * l * (z - a - l / 2) + ((pe - p) / 2) * l * (z - a - (2 * l) / 3); }, 0);
+      // Unterschied grosser Zahlen: erlaubt ist die Rundung der gezeigten Werte, 2 ‰ des Lastmoments
+      checks.push(check(support.every((row, i) => Math.abs(support.slice(0, i).reduce((s, up) => s + up[3] * (row[1] - up[1]), 0) - moment(row[1]) - row[2]) <= Math.max(0.06, 0.002 * moment(row[1]))), `${name}: Stützmomente aus Kräften und Last nachgerechnet`));
+      // Fuss: Moment bzw. Kraft jeder Zeile aus den gezeigten Drücken
+      const foot = stepOf(html, 'Einbindetiefe für das Fussauflager');
+      if (wall.TreqStage.kind === 'beam') {
+        const t = cellsOf(foot)[0].slice(1);
+        const z0 = wall.TreqStage.support.D0;
+        const wrong = t.filter((row) => !/Σ/.test(row[0])).filter((row) => {
+          const [a, b] = row[1].split('–').map(num);
+          const [p, q] = [num(row[2]), num(row[3])];
+          const l = b - a;
+          const value = wall.foot === 'zero' ? p * l * (z0 - a - l / 2) + ((q - p) / 2) * l * (z0 - a - (2 * l) / 3) : ((p + q) / 2) * l;
+          return !close(value, num(row[4]), 0.015);
+        });
+        checks.push(check(t.length >= 1 && !wrong.length, `${name}: ${wall.foot === 'zero' ? 'Momente' : 'Kräfte'} unter dem Fussauflager aus den gezeigten Drücken nachgerechnet`));
+      }
+      // Grösstes Moment mit eingesetzten Zahlen, f als Angabe, Druck der Lastfigur je Bauzustand
+      const text2 = plainHtml(html);
+      checks.push(check(/Umlagerung f = 1\.3/.test(text2) && wall.stages.filter((s) => s.kind === 'beam').every((s) => stepOf(html, 'Alle Bauzustände').includes(`>${fixed(s.e, 2)}<`))
+        && (wall.Mstage.kind === 'cantilever' || new RegExp(`M_L = [\\s\\S]*${fixed(wall.Mstage.M, 2)}`).test(stepOf(html, 'Massgebende Kräfte und Moment'))), `${name}: f, e je Bauzustand und die Rechnung zu M_max stehen da`));
+    } catch (error) {
+      checks.push(check(false, `${name}: eine Tabelle zum Nachrechnen fehlt (${error.message})`));
+    }
+    const explain = sheetSolution(VARIANTS.Beispiel(), null, computeSheetPile(VARIANTS.Beispiel()), { mode: 'explain', decimals: 2 }).html;
+    const without = ['Aktiver Erddruck bis zur Sohle', 'Durchlaufträger im Endzustand', 'Massgebende Kräfte und Moment', 'Einbindetiefe für das Fussauflager'].filter((title) => !/class="why/.test(stepOf(explain, title)));
+    checks.push(check(!without.length, `„Erklärt“: jeder Schritt der verankerten Wand hat ein „Warum?“${without.length ? ` – fehlt: ${without.join()}` : ''}`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: Lösungsweg mit den gezeigten Zahlen nachgerechnet', checks };
+}
+
 // Lösungsweg, Ergebniskarte und Skizzen: viele Varianten in beiden Sprachen und allen Stufen
 const VARIANTS = {
   Beispiel: () => wall(),
@@ -455,7 +524,7 @@ function outputGroup() {
     checks.push(check(r.beam.maxA.every((a) => text2.includes(fixed(a.A, 2))) && text2.includes(fixed(r.M, 2)) && text2.includes(fixed(r.W.S355, 2)), 'Lösungsweg zeigt jede Ankerkraft, M_max und W_erf der Rechnung'));
     const solved = (model) => plainHtml(sheetSolution(model, null, computeSheetPile(model), { mode: 'explain', decimals: 2 }).html);
     const off = solved(wall({ gws: null }, { anchors: [1, 1.4, 7] }));
-    checks.push(check(/Balken auf 3 Stützen/.test(off) && /trägt nicht mit; das Feld geht darüber hinweg/.test(off) && /Anker \d bis Fuss/.test(off), 'Ausgefallener Anker: Stützen und Felder nur mit den tragenden Ankern'));
+    checks.push(check(/Balken auf 3 Stützen/.test(off) && /trägt nicht mit; das Feld geht darüber hinweg/.test(off) && /A\d\u2060–\u2060Fuss/.test(off.replace(/A (\d) /g, 'A$1')), 'Ausgefallener Anker: Stützen und Felder nur mit den tragenden Ankern'));
     const loaded = solved(wall({ H: 7, gws: null, pSole: 10 }, { anchors: [1.5, 4.5] }, [layer(0, 60, 20, 36)]));
     checks.push(check(/dank der Auflast auf der Sohle/.test(loaded) && !/dank Kohäsion|Warum liegt das Fussauflager nicht in der Sohle/.test(loaded), 'Fussauflager in der Sohle: richtiger Grund, keine widersprüchliche Frage'));
     checks.push(check(/Massgebend ist der Voraushub/.test(solved(wall({ H: 5, gws: null }, { anchors: [3.4] }, [layer(0, 60, 20, 30)]))), 'Bestimmt der Voraushub die Tiefe, steht das am Schluss'));
@@ -476,6 +545,27 @@ function outputGroup() {
       }
     }
     checks.push(check(!empty.length, `Skizzen aller Varianten in 5 Stilen${empty.length ? ` – ${empty.slice(0, 6).join(' | ')}` : ''}`));
+    // Momentenskizze: jeder Anker hat seinen Namen, auch eng beieinander (24.12.2026: A_4 fehlte, A_3 stand beim vierten Anker)
+    // tief liegende ebenso: Dort reicht die Momentenlinie bis an den Rand, und die Namen stehen trotzdem alle rechts
+    const nameless = [];
+    let drawn = 0;
+    for (const [H, anchors, gws] of [[8, [1, 2, 3, 4, 5]], [8, [1, 1.8, 2.6, 3.4, 4.2]], [9, [1.5, 4.5, 7.5]], [6, [1, 2, 3]], [16, [2, 5, 8, 11, 14]], [5, [2]],
+      [9, [5, 6, 7, 8], 6], [9, [6, 7]], [9, [5, 6, 7]], [8, [3.7, 4]], [12, [8, 9, 10, 11]], [14, [9.65, 11, 12.35, 13.7]]]) {
+      for (const soil of [[layer(0, 60, 20, 32)], [layer(0, 3, 21, 35), layer(1, 4, 19.5, 27.5), layer(2, 60, 22, 35)]]) {
+        const tightWall = wall({ H, T: 6, gws: gws || null }, { anchors }, soil);
+        const sheet = computeSheetPile(tightWall);
+        for (const style of ['simple', 'hatch', 'book', 'sepia', 'accent']) for (const room of [0, 300, 278]) {
+          const svg = drawSketch('wallMoment', { sheet, model: tightWall, decimals: 2 }, { style, uid: 'x', room }) || '';
+          if (!svg) continue;
+          drawn++;
+          const width = Number((svg.match(/viewBox="0 0 ([\d.]+)/) || [])[1]);
+          const at = [...svg.matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)].map((x) => ({ x: Number((x[1].match(/\bx="([\d.-]+)"/) || [])[1]), y: Number((x[1].match(/\by="([\d.-]+)"/) || [])[1]), text: plainHtml(x[2].replace(/<\/?tspan[^>]*>/g, '')) }));
+          const names = anchors.map((z, i) => at.find((x) => x.text === `A${i + 1}`));
+          if (names.some((n) => !n || n.x < width - 34) || names.some((n, i) => i && n.y <= names[i - 1].y)) nameless.push(`H ${H}, Anker ${anchors.join('/')}, ${style}, ${room || 'frei'}: ${names.map((n) => (n ? `${n.x}|${n.y}` : 'fehlt')).join(' ')}`);
+        }
+      }
+    }
+    checks.push(check(drawn > 200 && !nameless.length, `Momentenskizze: Jeder Anker ist rechts angeschrieben, in der richtigen Reihenfolge (${drawn} Bilder)${nameless.length ? ` – nicht bei ${nameless.length}: ${nameless.slice(0, 4).join(' · ')}` : ''}`));
     const fig = drawFigure(m, computeEarthPressure(m), { sheetPile: r }, { width: 900 });
     const figure = typeof fig === 'string' ? fig : fig.svg;
     const names = plainHtml(figure.replace(/<\/?tspan[^>]*>/g, ''));
@@ -486,6 +576,212 @@ function outputGroup() {
   return { title: 'Mehrfach verankert: Lösungsweg, Karte und Skizzen', checks };
 }
 
+// Zweite Prüfrunde (24.12.2026): Lösungsweg von Hand nachrechenbar und ohne doppelte Zeichen
+function readingGroup() {
+  const checks = [];
+  const before = lang();
+  const run = (m, mode) => { const r = computeSheetPile(m); return { r, html: sheetSolution(m, null, r, { mode, decimals: 2 }).html }; };
+  const stepOf = (html, title) => html.split(/(?=<section class="sol-step)/).find((part) => part.includes(title)) || '';
+  const raw = (html) => html.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const results = (html) => [...html.matchAll(/<[^>]*class="sol-res[^"]*"[^>]*>[\s\S]*?<\/(?:p|div)>/g)].map((m) => raw(m[0]));
+  try {
+    setLanguage('de');
+    const base = run(VARIANTS.Beispiel(), 'exam');
+    const all = plainHtml(base.html);
+    const beam = stepOf(base.html, 'Durchlaufträger im Endzustand');
+    checks.push(check(results(beam).some((t) => t.includes('\\mathord{\\sum A + B} = ')), 'Übersicht: «∑A + B» bleibt als Ganzes stehen'));
+    checks.push(check(new RegExp(`ist ebenfalls ${fixed(base.r.beam.final.sumLoad, 2)}`).test(plainHtml(beam)), 'Kontrolle der Kräfte nennt die Last, mit der sie verglichen wird'));
+    checks.push(check(raw(beam).includes('F_K = e_R \\cdot z_1 = ') && raw(beam).includes('a_K = \\frac{z_1}{2} = '), 'Kragarm: F_K und a_K mit Rechnung'));
+    const load = stepOf(base.html, 'Lastfigur im Endzustand').replace(/<p class="sol-note">[\s\S]*?<\/p>/g, ''); // in „Prüfung“ ausgeblendet
+    checks.push(check(new RegExp(`z_F = ${fixed(base.r.beam.final.zFoot, 2)} m`).test(plainHtml(load).replace(/z F/g, 'z_F')) || new RegExp(`z_F = ${fixed(base.r.beam.final.zFoot, 2)}`).test(raw(load)), 'Stufe Prüfung nennt die Tiefe des Fussauflagers z_F'));
+    checks.push(check(!/also u =|i\.e\. u =/.test(plainHtml(run(VARIANTS.Beispiel(), 'explain').html)), 'u ist nur der Kopfüberstand'));
+    checks.push(check(!/derselben Summe/.test(plainHtml(run(VARIANTS.Beispiel(), 'explain').html)) && /Ihre Summe ist f-mal/.test(plainHtml(run(VARIANTS.Beispiel(), 'explain').html)), 'Lastfigur: ihre Summe ist f-mal E_ah'));
+    checks.push(check(!/A_max = [\d.]+ kN\/m, M_max/.test(all) && !/A max = [\d.]+ kN\/m, M max/.test(all), 'Vergleich mit dem anderen Fussauflager ohne zweite Werte für A_max und M_max'));
+    // Schlussurteil: Nachweiszeile mit ✓ oder ✗ in jeder Stufe
+    for (const [T, ok] of [[9, true], [0.5, false]]) {
+      const end = stepOf(run(wall({ T }), 'overview').html, 'Massgebende Einbindetiefe');
+      checks.push(check(results(end).some((t) => t.includes(`T = ${fixed(T, 2)}`) && t.includes(ok ? '\\ge' : ' < ') && (ok ? /✓|checkmark/ : /✗|✕|×|times/).test(t)), `Eingegebene Tiefe T = ${T} m: Nachweiszeile ${ok ? 'erfüllt' : 'nicht erfüllt'}`));
+    }
+    // γ_G ≠ 1: w ist der Wasserdruck, erst γ_G · w ist die Last
+    const g = stepOf(run(VARIANTS['γ_G 1.35, Kopfüberstand'](), 'exam').html, 'Lastfigur im Endzustand');
+    checks.push(check(raw(g).includes('w = \\gamma_w \\cdot (h - z_{\\text{GWS}})') && /\\gamma_G \\cdot w = /.test(raw(g)), 'γ_G = 1.35: w ohne γ_G, danach γ_G · w'));
+    const one = plainHtml(run(wall({ H: 5, T: 4 }, { anchors: [1.5] }), 'explain').html);
+    checks.push(check(!/zwischen den Ankern|die Lagen dazwischen/.test(one) && /auf der Höhe des Ankers/.test(one), 'Ein einziger Anker: kein «zwischen den Ankern»'));
+    const heave = stepOf(run(wall({ T: 9 }), 'explain').html, 'Erforderliche Einbindetiefe (hydraulischer Grundbruch)');
+    checks.push(check(heave.indexOf('L_{\\text{hyd}} = ') > 0 && heave.indexOf('L_{\\text{hyd}} = ') < heave.indexOf('class="why"'), 'L_hyd steht vor dem Kasten «Warum»'));
+    // Skizzen mit den Zeichen der Rechnung
+    const svg = (kind, sheet, model, extra = {}) => plainHtml(drawSketch(kind, { sheet, model, decimals: 2, ...extra }, { style: 'hatch', uid: 'r' }).replace(/<\/?tspan[^>]*>/g, ''));
+    const m = VARIANTS.Beispiel();
+    const [rect, trap] = ['rect', 'trap'].map((figure) => base.r.beam.finals.find((s) => s.figure === figure));
+    checks.push(check(/eR = [\d.]+/.test(svg('wallLoad', base.r, m, { stage: rect })) && /eT = [\d.]+/.test(svg('wallLoad', base.r, m, { stage: trap })), 'Skizze der Last: e_R und e_T wie in der Rechnung'));
+    checks.push(check(new RegExp(`Mmax = [\\d.]+ \\(z = ${fixed(base.r.beam.Mstage.Mz, 2)}\\)`).test(svg('wallMoment', base.r, m)), 'Skizze der Momente nennt die Tiefe des grössten Moments'));
+    const foot = svg('wallFoot', base.r, m);
+    checks.push(check(!foot || (/zF = [\d.]+/.test(foot) && /z0 = [\d.]+/.test(foot)), 'Skizze zum Fussauflager: z_F und z_0'));
+    // Karte: grösserer Wert aus zwei Lastfiguren nur, wenn beide gerechnet sind
+    const both = plainHtml(sheetHtml(base.r, { T: m.T }));
+    const single = VARIANTS['nur Rechteck']();
+    checks.push(check(/der grössere Wert aus Rechteck und Trapez/.test(both) && !/der grössere Wert aus Rechteck und Trapez/.test(plainHtml(sheetHtml(computeSheetPile(single), { T: single.T }))), 'Karte erklärt, warum Tabelle und Bild verschiedene Kräfte zeigen'));
+    setLanguage('en');
+    const en = plainHtml(run(VARIANTS.Beispiel(), 'explain').html) + plainHtml(sheetHtml(base.r, { T: m.T }));
+    checks.push(check(!/first dig|first excavation/i.test(en) && /initial excavation/i.test(en), 'Englisch: Bauzustand 0 heisst überall «initial excavation»'));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: Lösungsweg lesbar und nachrechenbar', checks };
+}
+
+// Zweite Prüfrunde (24.12.2026), unsichere Seite: Urteil bei zu kurzer Wand, Vergleich beim Auflager in der Sohle
+function safetyGroup() {
+  const checks = [];
+  const before = lang();
+  const available = { earth: true, sheet: true, wall: true };
+  const head = (m) => { const sheet = computeSheetPile(m); return { sheet, s: statusOf(m, { ep: computeEarthPressure(m), sheet, wall: null, crashed: [] }, available) }; };
+  const ground = [layer(0, 30, 20, 30)];
+  try {
+    for (const lng of ['de', 'en']) {
+      setLanguage(lng);
+      const why = lng === 'de' ? 'Einbindetiefe reicht nicht' : 'Embedment is not enough';
+      for (const [T, ok] of [[2, false], [0, false], [9, true]]) {
+        const { sheet, s } = head(wall({ H: 8, T, gws: null }, { anchors: [1.5, 4, 6.5] }, ground));
+        const card = plainHtml(sheetHtml(sheet, { T }));
+        checks.push(check(ok ? s.level !== 'bad' && !s.html.includes(why) : s.level === 'bad' && s.html.startsWith(`${why}: T = ${fixed(T, 2)} m`), `${lng}, T = ${T} m bei T_massg = ${fixed(sheet.Tgov, 2)} m: Kopfzeile ${ok ? 'ohne' : 'mit'} ✗ und Grund`));
+        checks.push(check(new RegExp(`T = ${fixed(T, 2)} m <`).test(card.replace(/&lt;/g, '<')) === !ok, `${lng}, T = ${T} m: Karte ${ok ? 'ohne' : 'mit'} ✗ bei der Einbindetiefe`));
+      }
+    }
+    setLanguage('de');
+    // Auflager in der Sohle: Die Tiefe aus den Kräften allein ist kleiner als die mit Momentengleichgewicht – nie still
+    const m = wall({ H: 9.4, T: 3.1, q: 20, gws: null }, { anchors: [1.6, 4.4, 7.2], foot: 'sole' }, ground);
+    const { sheet, s } = head(m);
+    const zero = computeAnchoredWall({ ...m, sheetPile: { ...m.sheetPile, foot: 'zero' } });
+    const hint = sheet.warnings.concat(sheet.beam ? sheet.beam.warnings : []).find((w) => w.code === 'spAnchorSole');
+    checks.push(check(zero.Treq > 1.15 * sheet.Treq && hint && near(hint.params.T, zero.Treq, 1e-9) && s.level === 'warn', `Auflager in der Sohle, T_erf ${fixed(sheet.Treq, 2)} statt ${fixed(zero.Treq, 2)} m: Hinweis nennt beide Tiefen, kein ✓`));
+    checks.push(check(message(hint, { decimals: 2 }).includes('T_erf = ') && /T erf = [\d.]+ m\. Umstellen|T_?erf = [\d.]+ m\. Umstellen/.test(plainHtml(sheetHtml(sheet, { T: m.T })).replace(/\s+/g, ' ')), 'Hinweis und Vergleich in der Karte nennen die Einbindetiefe'));
+    checks.push(check(/bei einer Einbindetiefe von [\d.]+ m/.test(plainHtml(sheetSolution(m, null, sheet, { mode: 'exam', decimals: 2 }).html)), 'Vergleich im Lösungsweg nennt die Einbindetiefe'));
+    // Moment unter dem Fussauflager: Gleichgewicht von Hand (Rechteckregel mit 1 mm), unabhängig von toeMoment
+    const deep = wall({ H: 8, T: 6, gws: 8 }, { anchors: [1.5, 4, 6.5] }, ground);
+    const r = computeAnchoredWall(deep);
+    const numeric = (stage) => {
+      const p = stage.pressures;
+      const sum = (segs, z) => segs.reduce((v, x) => (z > x.z0 && z <= x.z1 ? v + x.p0 + ((x.p1 - x.p0) * (z - x.z0)) / (x.z1 - x.z0) : v), 0);
+      let [V, M, low, at] = [stage.B, 0, 0, 0];
+      const dz = 0.001;
+      for (let z = stage.zFoot + dz / 2; z < stage.D0; z += dz) {
+        const q = sum(p.passive, z) / PASSIVE_FACTOR - r.gammaG * (sum(p.active, z) + sum(p.water, z));
+        M -= V * dz - (q * dz * dz) / 2;
+        V -= q * dz;
+        if (M < low) { low = M; at = z + dz / 2; }
+      }
+      return { low, at, end: M };
+    };
+    const big = r.Mstage;
+    const own = numeric(big);
+    checks.push(check(big.atToe && near(r.M, 53.62, 0.01) && near(r.Mz, 9.8, 0.01) && near(own.low, r.Msigned, 0.1) && near(own.at, r.Mz, 0.01) && Math.abs(own.end) < 0.1, `Grösstes Moment unter dem Fussauflager: ${fixed(r.Msigned, 2)} kNm/m in ${fixed(r.Mz, 2)} m (bis 24.12.2026: 43.37), am Drehpunkt wieder null`));
+    checks.push(check(r.stages.filter((stage) => stage.toe).every((stage) => near(numeric(stage).low, stage.toe.M, Math.max(0.1, 0.003 * Math.abs(stage.toe.M)))), 'Moment unter dem Fussauflager in jedem Bauzustand wie die eigene Integration'));
+    const line = momentLine(big);
+    checks.push(check(near(line[line.length - 1][0], big.D0, 1e-9) && near(line[line.length - 1][1], 0, 1e-6) && near(Math.min(...line.map((q) => q[1])), big.M, 1e-9), 'Momentenlinie reicht bis zum Drehpunkt'));
+    checks.push(check(computeAnchoredWall({ ...deep, sheetPile: { ...deep.sheetPile, foot: 'sole' } }).stages.every((stage) => !stage.toe), 'Auflager in der Sohle: kein Einspannmoment'));
+    const way = sheetSolution(deep, null, computeSheetPile(deep), { mode: 'exam', decimals: 2 }).html;
+    checks.push(check(/unter dem Fussauflager in der Tiefe z = 9\.80/.test(plainHtml(way)) && /M = \\dfrac\{M_\{Eph\}\}/.test(way) && /Moment um z \[kNm\/m\]/.test(plainHtml(way)), 'Lösungsweg zeigt die Rechnung zum Moment unter dem Fussauflager'));
+    // Voraushub: weiche Schicht unter einer festen. Die Querkraft wird mehrmals null, es zählt das grösste Moment (eigene
+    // Rechteckregel mit 1 mm, unabhängig von cantileverStage)
+    const dig = (stage, gammaG) => {
+      const p = stage.pressures;
+      const sum = (segs, z) => segs.reduce((v, x) => (z > x.z0 && z <= x.z1 ? v + x.p0 + ((x.p1 - x.p0) * (z - x.z0)) / (x.z1 - x.z0) : v), 0);
+      let [V, M, top, at] = [0, 0, 0, 0];
+      const dz = 0.001;
+      for (let z = dz / 2; z < stage.zTurn; z += dz) {
+        const q = gammaG * (sum(p.active, z) + sum(p.water, z)) - sum(p.passive, z) / PASSIVE_FACTOR;
+        M += V * dz + (q * dz * dz) / 2;
+        V += q * dz;
+        if (M > top) { top = M; at = z + dz / 2; }
+      }
+      return { top, at };
+    };
+    for (const [name, m2, want] of [
+      ['weiche Schicht unter fester', wall({ H: 4, T: 6, gws: null }, { anchors: [2], gammaG: 1.35 }, [layer(0, 4, 20, 33), layer(1, 2, 18, 15), layer(2, 40, 21, 34)]), 117.97],
+      ['ein Boden', wall({ H: 6, T: 6, gws: null }, { anchors: [2] }, ground), null],
+    ]) {
+      const pre = computeAnchoredWall(m2).stages.find((stage) => stage.kind === 'cantilever');
+      const own2 = dig(pre, m2.sheetPile.gammaG);
+      checks.push(check(near(-pre.M, own2.top, 0.3) && near(pre.Mz, own2.at, 0.02) && (want === null || near(-pre.M, want, 0.3)), `Voraushub, ${name}: M = ${fixed(-pre.M, 2)} kNm/m in ${fixed(pre.Mz, 2)} m wie die eigene Integration (${fixed(own2.top, 2)})`));
+    }
+    // Steht die Wand im Voraushub gar nicht, wächst das Moment bis zum Ende der Suche: Diese Zahl darf nie als M_max dastehen
+    const falls = computeAnchoredWall(wall({ H: 5, T: 6, gws: null }, { anchors: [1.5], gammaG: 1.35, foot: 'sole' }, [layer(0, 3, 20, 30), layer(1, 1, 21, 32), layer(2, 40, 17, 8)]));
+    const free0 = falls.stages.find((stage) => stage.kind === 'cantilever');
+    checks.push(check(codes(falls.errors).includes('spAnchorNoSupport') && free0.zTurn === null && falls.M < 200 && free0.Mz < 6, `Voraushub ohne Halt im weichen Boden: Fehler, und M_max = ${fixed(falls.M, 2)} kNm/m bleibt das der Bauzustände (nicht das Moment am Ende der Suche)`));
+    // Voraushub bei zu kurz eingegebenem Boden oder ohne Halt weiter unten (Entscheid 25.12.2026): Auch dann zählt das grösste
+    // Moment, nicht die erste Stelle ohne Querkraft. Von Hand: Rechteckregel mit 1 mm bis zum Ende des Bodens, Maximum nur
+    // dort, wo die Querkraft null wird
+    const peakAt = (stage, gammaG) => {
+      const p = stage.pressures;
+      const sum = (segs, z) => segs.reduce((v, x) => (z > x.z0 && z <= x.z1 ? v + x.p0 + ((x.p1 - x.p0) * (z - x.z0)) / (x.z1 - x.z0) : v), 0);
+      let [V, M, top, at, first] = [0, 0, 0, 0, null];
+      const dz = 0.001;
+      for (let z = dz / 2; z < stage.D && M > -1e-9; z += dz) {
+        const q = gammaG * (sum(p.active, z) + sum(p.water, z)) - sum(p.passive, z) / PASSIVE_FACTOR;
+        M += V * dz + (q * dz * dz) / 2;
+        if (V > 0 && V + q * dz <= 0) {
+          if (first === null) first = M;
+          if (M > top) { top = M; at = z + dz / 2; }
+        }
+        V += q * dz;
+      }
+      return { top, at, first };
+    };
+    for (const [name, changes, sheetOf, layers, want] of [
+      ['15° unter 33°, Boden endet in 6 m', { H: 4, T: 2 }, {}, [layer(0, 4, 20, 33), layer(1, 1, 18, 15), layer(2, 1, 21, 34)], 83.71],
+      ['10° unter 33°, Boden endet in 8 m', { H: 3, T: 2 }, {}, [layer(0, 4, 20, 33), layer(1, 3, 18, 10), layer(2, 1, 21, 34)], 331.01],
+      ['kein Halt in 3° darunter', { H: 3, T: 6, continueLast: true }, { anchors: [1], foot: 'sole' }, [layer(0, 3, 20, 33), layer(1, 2, 18, 8), layer(2, 0.5, 21, 34), layer(3, 40, 17, 3)], 42.78],
+    ]) {
+      const m2 = wall({ gws: null, continueLast: false, ...changes }, { anchors: [2], gammaG: 1.35, ...sheetOf }, layers);
+      const pre = computeAnchoredWall(m2).stages.find((stage) => stage.kind === 'cantilever');
+      const own3 = peakAt(pre, 1.35);
+      checks.push(check(pre.zTurn === null && near(-pre.M, own3.top, 0.3) && near(pre.Mz, own3.at, 0.02) && near(-pre.M, want, 0.02) && own3.top > own3.first + 10,
+        `Voraushub, ${name}: M = ${fixed(-pre.M, 2)} kNm/m in ${fixed(pre.Mz, 2)} m wie die eigene Integration (${fixed(own3.top, 2)}), nicht die erste Stelle (${fixed(own3.first, 2)})`));
+    }
+    // Glatte Wand: vorne nie mehr Reibung als hinten (Entscheid 25.12.2026). Ohne Reibung ist K_ph = tan²(45° + φ/2)
+    {
+      const at = (delta) => { const mm = wall({ H: 8, T: 6, gws: null, delta }, { anchors: [1.5, 4, 6.5] }, ground); return { mm, r: computeAnchoredWall(mm), ep: computeEarthPressure(mm) }; };
+      const KphOf = (one) => one.r.stages[0].pressures.passive.reduce((v, x) => Math.max(v, (x.p1 - x.p0) / (x.z1 - x.z0)), 0) / 20; // e_ph wächst mit γ·K_ph
+      const [smooth, third, rough] = ['0', '1/3', '2/3'].map(at);
+      const flat = Math.tan(((45 + 30 / 2) * Math.PI) / 180) ** 2;
+      const rad = Math.PI / 180;
+      const inclined = Math.cos(30 * rad) ** 2 / (1 - Math.sqrt((Math.sin(40 * rad) * Math.sin(30 * rad)) / Math.cos(10 * rad))) ** 2;
+      checks.push(check(near(KphOf(smooth), flat, 0.006) && near(KphOf(third), inclined, 0.006) && near(KphOf(rough), inclined, 0.006), `Mehrere Anker: K_ph = ${fixed(KphOf(smooth), 3)} bei glatter Wand (tan²(45° + φ/2) = ${fixed(flat, 3)}), sonst ${fixed(KphOf(third), 3)} mit φ/3`));
+      checks.push(check(smooth.r.Treq > third.r.Treq + 1 && smooth.r.M > third.r.M, `Glatte Wand braucht mehr Einbindetiefe: ${fixed(smooth.r.Treq, 2)} statt ${fixed(third.r.Treq, 2)} m`));
+      checks.push(check(near(smooth.ep.passive.parts[0].Kexact, flat, 1e-6) && smooth.ep.passive.parts[0].delta === 0 && near(third.ep.passive.parts[0].Kexact, inclined, 1e-6), 'Karte und Skizze (Erddruck) rechnen mit demselben K_ph wie der Lösungsweg'));
+      for (const [lng, zero, usual] of [['de', 'Eine glatte Wand hat auch vorne keine Reibung', 'δ_p* = φ/3'], ['en', 'A smooth wall has no friction in front either', 'δ_p* = φ/3']]) {
+        setLanguage(lng);
+        const text = (one) => sheetSolution(one.mm, null, computeSheetPile(one.mm), { mode: 'exam', decimals: 2 }).html.replace(/<sub>([^<]*)<\/sub>/g, '_$1').replace(/<[^>]+>/g, '');
+        checks.push(check(text(smooth).includes(zero) && !text(smooth).includes(usual) && text(third).includes(usual) && !text(third).includes(zero), `Lösungsweg sagt, welche Wandreibung vorne gilt (${lng})`));
+      }
+      setLanguage('de');
+      // Kragwand und ein Anker nach Kap. 8 bleiben bei φ/3 (Tabelle der Schule)
+      const kap8 = emptyModel();
+      Object.assign(kap8, { mode: 'sheetPile', H: 4, T: 4, gws: null, delta: '0' });
+      kap8.layers = ground.map((l) => ({ ...l }));
+      checks.push(check(near(computeEarthPressure(kap8).passive.parts[0].Kexact, inclined, 1e-6), 'Spundwand nach Tabelle: vorne weiterhin φ/3'));
+    }
+    // aufgerundete Tiefen: danach überall dieselbe Zahl
+    let odd = '';
+    let seen = 0;
+    for (const [H, T, gws, gammaG] of [[7.5, 6, 2, 1.35], [6.8, 3, null, 1], [9, 4, 4, 1], [8.3, 9, 3.1, 1.35], [10.2, 5, 5.5, 1], [5.6, 2.4, 1.2, 1]]) {
+      const mm = wall({ H, T, gws }, { anchors: [1.5, H * 0.6], gammaG }, ground);
+      const html = sheetSolution(mm, null, computeSheetPile(mm), { mode: 'exam', decimals: 2 }).html.replace(/<table[\s\S]*?<\/table>/g, '');
+      for (const g of html.matchAll(/\\Rightarrow\\; \\underline\{\\underline\{(\d+\.\d\d)/g)) {
+        seen++;
+        const down = (Number(g[1]) - 0.01).toFixed(2);
+        const rest = html.slice(g.index + g[0].length);
+        if (new RegExp(`[^0-9.]${down.replace('.', '\\.')}(?![0-9])`).test(rest)) odd = `${g[1]} und danach ${down} (H = ${H})`;
+      }
+    }
+    checks.push(check(seen > 3 && !odd, `Aufgerundete Tiefe wird überall gleich weiterverwendet (${seen} Stellen) ${odd}`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: Urteil auf der sicheren Seite', checks };
+}
+
 export function testGroups() {
-  return [beamGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup()];
+  return [beamGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup(), traceGroup(), readingGroup(), safetyGroup()];
 }

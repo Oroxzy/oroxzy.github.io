@@ -17,7 +17,7 @@ const STEP_EXAMPLES = EXAMPLES.filter((ex) => !['slope', 'footing'].includes(ex.
 const WALLS = STEP_EXAMPLES.filter((ex) => ex.model.mode === 'wall');
 
 const attr = (text, name) => (text.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`)) || [])[1];
-const num = (text, name) => Number(attr(text, name));
+export const num = (text, name) => Number(attr(text, name));
 const decode = (text) => text.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\u200b/g, '');
 
 // Alle Schrittskizzen eines Modells: [{ id, kind, svg, at(room) }] – svg wie am Bildschirm, at(room) wie am Handy
@@ -33,7 +33,7 @@ const wallWith = (change) => { const m = clone(example('stuetzmauer')); change(m
 const viewBox = (svg) => (attr(svg.slice(0, 400), 'viewBox') || '').split(' ').map(Number);
 
 // Teile des Bilds in der Reihenfolge, wie sie gemalt werden, mit Verknüpfung und Merkmal „Zusatzangabe“
-function parts(svg) {
+export function parts(svg) {
   const out = [];
   const stack = [];
   for (const t of svg.matchAll(/<\/g>|<g\b([^>]*)>|<text\b([^>]*)>([\s\S]*?)<\/text>|<(line|path)\b([^>]*)\/?>/g)) {
@@ -49,7 +49,7 @@ function parts(svg) {
 // Kästchen einer Beschriftung. Ohne Browser schätzt die Zeichnung die Breite selbst so; im Browser ist die Schrift
 // schmaler, dort prüft der knappere Wert
 const WIDE = typeof document === 'undefined' ? 0.54 : 0.44;
-function boxOf(l) {
+export function boxOf(l) {
   let w = 0;
   for (const m of l.raw.matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>|([^<]+)/g)) w += decode(m[2] ?? m[3]).length * (num(m[1] || '', 'font-size') || l.size) * WIDE;
   if (l.turned) return { x1: l.x - l.size * 0.7, x2: l.x + l.size * 0.15, y1: l.y - w / 2, y2: l.y + w / 2 };
@@ -57,10 +57,10 @@ function boxOf(l) {
   return { x1, x2: x1 + w, y1: l.y - l.size * 0.7, y2: l.y + l.size * 0.15 };
 }
 const overlap = (a, b, gap = 0.5) => a.x1 + gap < b.x2 && b.x1 + gap < a.x2 && a.y1 + gap < b.y2 && b.y1 + gap < a.y2;
-const shown = (svg) => parts(svg).filter((p) => p.tag === 'text' && !p.detail);
+export const shown = (svg) => parts(svg).filter((p) => p.tag === 'text' && !p.detail);
 
 // Verläuft die Strecke durch das Kästchen?
-function crosses(b, x1, y1, x2, y2) {
+export function crosses(b, x1, y1, x2, y2) {
   const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1)));
   for (let i = 0; i <= n; i++) {
     const x = x1 + ((x2 - x1) * i) / n;

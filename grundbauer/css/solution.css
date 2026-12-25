@@ -25,11 +25,6 @@
   }
 }
 
-/* Wurzelzeichen: KaTeX legt es als Kasten (.hide-tail mit <svg>) über alles, was unter der Wurzel steht. Die Regel für
-   .vlist in shared/app.css gibt ihm den Zeiger, und die Formelzeichen darunter (φ, δ, α, β in K_ah und K_ph) zeigten ihre
-   Erklärung beim Überfahren und Antippen nicht. Gleiches Gewicht wie dort, später geladen. */
-.katex .vlist > span > .hide-tail { pointer-events: none; }
-
 /* Übersicht, Schritt zugeklappt: In der Ergebnisspalte steht nur „Name = Ergebnis“ (wie der Knopf verspricht: „Je
    Schritt Titel und Ergebnis“). Die Ergebniszeilen von Grundbauer enthalten die ganze Rechnung
    („E = (e_o + e_u)/2 · h = … = 32.22 kN/m“); zugeklappt würde sie in der schmalen Spalte mitten im Bruch umbrechen.
@@ -50,8 +45,8 @@
    (in einer Zeile ohne Umbruch ändert es nichts Sichtbares) */
 #solution :is(.sol-eq, .sol-res) .katex-html > .base { margin-block: 0.22em; }
 /* Mehrere Werte in einer Zeile (shared/steps.js tex): Ein Wert, der allein breiter ist als die Zeile, bricht vor seinem „=“
-   um, statt am Handy aus dem Bild zu laufen (gleich wie Fachwerker, UM-1) */
-#solution .sol-body :is(.sol-eq, .sol-res) .tex-part { white-space: normal; }
+   um, statt am Handy aus dem Bild zu laufen (UM-1). Für .sol-eq steht die Regel in shared/app.css, hier für Endwerte. */
+#solution .sol-body .sol-res .tex-part { white-space: normal; }
 
 /* Stützmauer, Momententabelle (js/solution-wall.js): ↓ haltend grün, ↑ kippend rot. Die Farbe kommt nur dazu – Pfeil
    und Text in der Spalte „Wirkung“ sagen dasselbe. Die Variablen wechseln im dunklen Thema; gedruckt bleibt es hell. */
@@ -181,10 +176,11 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
 
 /* ---------- Tabellen im Lösungsweg ---------- */
 #solution .sol-body > .gb-table-wrap { margin-bottom: 10px; }
+#solution .sol-table td.rng { white-space: nowrap; } /* „0.00 – 3.00“ brach trotz geschützter Leerzeichen hinter dem Strich um */
 @media screen {
   #solution .sol-table { width: 100%; font-size: 13.5px; }
   #solution .sol-table th { vertical-align: bottom; font-size: 12.5px; }
-  #solution .sol-details > .sol-table { width: auto; }
+  #solution .sol-details .gb-sol-series { width: auto; }
 }
 @container steps (min-width: 641px) {
   #solution .gb-table-wrap > .sol-table td:first-child { white-space: nowrap; }
@@ -194,10 +190,13 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
 @container steps (max-width: 640px) {
   #solution .sol-table { font-size: 12.5px; }
   #solution .sol-table :is(th, td) { padding: 4px 3px; }
+  /* ab 5 Spalten etwas kleiner: Sonst fehlten bei 375 px wenige Pixel, und die Tabelle rollte */
+  #solution .sol-table:has(th:nth-child(5)), #solution .sol-table:has(th:nth-child(5)) th { font-size: 12px; }
   #solution .sol-table :is(th, td).c { padding-inline: 1px; }
   #solution .sol-table :is(th, td):first-child { padding-left: 0; }
   #solution .sol-table :is(th, td):last-child { padding-right: 0; }
   #solution .sol-table td:is(:first-child, :last-child) { hyphens: auto; }
+  #solution .sol-table:not(.gb-sol-series) td.num { white-space: nowrap; } /* „x = 1.601“ brach hinter dem Gleichheitszeichen um */
 }
 
 /* Böschung (js/solution-slope.js): Lamellentabelle mit bis zu 13 Spalten und Abtastung F(θ) – engere Zellen, Zahlen

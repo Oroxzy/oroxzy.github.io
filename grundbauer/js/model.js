@@ -26,7 +26,7 @@
 //   betaAllLayers: true, β gilt in allen aktiven Schichten (wie das Skript, Kap. 10); false = nur in der obersten
 //                      Schicht, darunter β = 0 (Verhalten der Desktop-App und von Web vor 2026-12). Fehlt das Feld
 //                      (ältere Datei, älterer Link), gilt der Standard true.
-//   delta: '2/3',      Wandreibung aktiv δ/φ: '0' | '1/3' | '2/3'  (passiv immer δ_p = −φ/3 wie Desktop)
+//   delta: '2/3',      Wandreibung aktiv δ/φ: '0' | '1/3' | '2/3'  (passiv δ_p = −φ/3 wie Desktop; mit mehreren Ankern nie mehr als aktiv)
 //   T: 0,              Einbindetiefe [m] unter der Sohle; 0 = keine passive Seite. Bei der Stützmauer gilt nicht dieses
 //                      Feld: T folgt aus der Geometrie (retaining-wall.js wallEmbedment, Unterkante Fundament − H).
 //   alphaP: 0,         passive Wandneigung [°] (Desktop „Einbindneigung“, 0 / −10 / −20)

@@ -128,12 +128,12 @@ function expected(model, ft) {
   const parts = ['footGeo', 'footPressure', 'footN', 'footFactors', 'footSigma', 'footProof'].concat(settle ? ['footSettle'] : []);
   const titles = [['Fundament und Lasten', 'Footing and loads'], ['Boden und Bemessungswerte', 'Soil and design values']];
   if (ft.pressure) titles.push(['Sohldruck aus der Last', 'Base pressure from the load']);
-  titles.push(['Reduzierte Fläche', 'Reduced area'], ['Beiwerte aus dem Reibungswinkel', 'Factors from the friction angle'], ['Form und Tiefe', 'Shape and depth'],
+  titles.push(['Reduzierte Fläche', 'Effective area'], ['Beiwerte aus dem Reibungswinkel', 'Factors from the friction angle'], ['Form und Tiefe', 'Shape and depth'],
     ['Neigungen', 'Inclinations'], ['Überlagerung und Wichte', 'Overburden and unit weight'], ['Summe der drei Glieder', 'Sum of the three terms'],
     ['Widerstand und Höchstlast', 'Resistance and maximum load']);
   if (ft.verdict) titles.push(['Nachweis', 'Check']);
   if (settle) {
-    if (ft.settlement) titles.push(['Setzungsbeiwert', 'Settlement coefficient'], ['Pressung und Setzung', 'Pressure and settlement']);
+    if (ft.settlement) titles.push(['Setzungsbeiwert', 'Settlement coefficient'], ['Sohldruck und Setzung', 'Base pressure and settlement']);
     else titles.push(['Setzung nicht berechnet', 'Settlement not calculated']);
   }
   return { parts, titles, settle };
@@ -291,7 +291,7 @@ function contentChecks(runs) {
     // Sohldruck
     checks.push(check(/^\\sigma_\{\\max\} = /m.test(tex('biaxCore')) && /^\\sigma_\{\\min\} = /m.test(tex('biaxCore')) && !/^\\sigma_1 = /m.test(tex('biaxCore')), 'zweiachsig im Kern: Eckpressungen σ_max, σ_min, keine Randpressungen je Richtung'));
     checks.push(check(/^\\sigma_\{\\min\} = \\sigma \\cdot \\left\(1 - \\left\(/m.test(tex('biaxCore')), 'σ_min zweiachsig: die Summe der Ausmitten steht in Klammern (Prüfrunde 10.12.2026)'));
-    checks.push(check(!/\\sigma_\{\\max\}|\\sigma_1 = /.test(tex('biaxGap')) && /\\dfrac\{1\}\{9\}/.test(tex('biaxGap')) && verdictOf(stepOf('biaxGap', 'Sohldruck aus der Last')) === 'bad' && html.biaxGap.includes('kein Maximum'),
+    checks.push(check(!/\\sigma_\{\\max\}|\\sigma_1 = /.test(tex('biaxGap')) && /\\dfrac\{1\}\{9\}/.test(tex('biaxGap')) && verdictOf(stepOf('biaxGap', 'Sohldruck aus der Last')) === 'bad' && html.biaxGap.includes('Der grösste Sohldruck in der Ecke ist dann nicht gerechnet'),
       'zweiachsig ausserhalb des Kerns: kein σ_max, Prüfung (e_b/b)² + (e_l/l)² ≤ 1/9 ✗, gekennzeichnet'));
     checks.push(check(/^a = \\dfrac\{b\}\{2\} - e_b = /m.test(tex('gapOk')) && /^b_\{\\text\{Druck\}\} = 3a = /m.test(tex('gapOk')) && /^\\sigma_2 = \\underline\{\\underline\{0/m.test(tex('gapOk')) && verdictOf(stepOf('gapOk', 'Sohldruck aus der Last')) === 'ok',
       'klaffende Fuge bis zur Mitte: a, 3a, σ₂ = 0, e ≤ b/3 ✓'));
@@ -307,7 +307,7 @@ function contentChecks(runs) {
       const shown = (texOf(html.waterAbove).find((t) => t.startsWith("\\sum \\gamma'_i")) || '').match(/= ([\d.]+)\\,\\text/);
       checks.push(check(st && shown && shown[1] === fixed(st.sigmaRemoved, 2) && Math.abs(st.sigmaRemoved - (19 * 0.5 + 9 * 0.7)) < 1e-9, `Aushubentlastung Σγ′·h = ${shown ? shown[1] : '?'} = Rechenkern ${st ? fixed(st.sigmaRemoved, 2) : '?'}`));
     }
-    checks.push(check(/^\\gamma_2 = \\gamma' \+ \\dfrac\{z_\{\\text\{GWS\}\} - t\}\{b'\} \\cdot \\gamma_w/m.test(tex('waterWithin')), 'GWS im Bruchkörper: γ₂ geradlinig eingeschaltet'));
+    checks.push(check(/^\\gamma_2 = \\gamma' \+ \\dfrac\{z_\{\\text\{GWS\}\} - t\}\{b'\} \\cdot \\gamma_w/m.test(tex('waterWithin')), 'GWS im Bruchkörper: γ₂ linear interpoliert'));
     checks.push(check(html.waterDeep.includes('tiefer als t + b′') && /^\\gamma_2 = \\gamma_d = /m.test(tex('waterDeep')), 'GWS tief: γ₂ = γ_d'));
     checks.push(check(/^\\gamma_d = \\dfrac\{\\gamma\}\{\\gamma_\\gamma\}/m.test(tex('gammaGamma')) && /^\\gamma_2 = \\gamma'_d \+ /m.test(tex('gammaGamma')) && /\\dfrac\{20\}\{1\.1\}/.test(tex('gammaGamma')),
       'γ_γ ≠ 1: γ_d = γ/γ_γ, Wichten in σ′_t und γ₂ geteilt'));

@@ -1073,17 +1073,21 @@ export function testGroups() {
       checks.push(check(ownEdges.some((e) => Math.abs(e[0] - e[2]) < 0.6 && Math.min(e[1], e[3]) > yFootOwn - 0.6 && e[0] < ownOut.frame.wallX + 1), 'einfache Skizze mit eigener passiver Schicht: Grenze unter dem Wandfuss bleibt gezeichnet'));
     }
 
-    // Kraftbeschriftung weit vom Pfeil: Hinweislinie vom Pfeil zum Schild, sie kreuzt keine andere Beschriftung
+    // Kraftbeschriftung: am Pfeil (E_ah links der Achse an der Spitze), sonst eine Hinweislinie vom Pfeil zum Schild, die
+    // keine andere Beschriftung kreuzt
     {
       const far = variant({ gws: 0, sheetPile: { anchored: false } });
       const svg = draw(far, { style: 'hatch', width: 724 }).svg;
       const leaders = linesOf(svg, 'gb-res gb-leader gb-force-leader');
       const labels = forceLabels(svg);
       const others = [...textsOf(svg, 'gb-ordinate'), ...textsOf(svg, 'gb-head')];
-      checks.push(check(leaders.length >= 1 && leaders.every((l) => Math.abs(l[0] - l[2]) < 0.1 && Math.abs(l[1] - l[3]) > 16
+      const arrowsAt = [...svg.matchAll(/<g class="gb-res gb-resultant">(<line[^>]*>)/g)].map((m) => ['x1', 'y1', 'x2', 'y2'].map((n) => numAttr(m[1], n)));
+      const near = labels.every(({ plate }) => plate && arrowsAt.some((l) => (Math.max(plate.y0 - l[1], l[1] - plate.y1) < 40 && Math.max(plate.x0 - Math.max(l[0], l[2]), Math.min(l[0], l[2]) - plate.x1) < 20)
+        || leaders.some((q) => q[0] > plate.x0 && q[0] < plate.x1)));
+      checks.push(check(labels.length >= 1 && arrowsAt.length >= labels.length && near && leaders.every((l) => Math.abs(l[0] - l[2]) < 0.1 && Math.abs(l[1] - l[3]) > 16
         && labels.some(({ plate }) => plate && l[0] > plate.x0 && l[0] < plate.x1 && (Math.abs(l[3] - plate.y0) < 1.5 || Math.abs(l[3] - plate.y1) < 1.5))
         && others.every((t) => !segmentIn(l, t.box))),
-      `kleine Druckfigur (GWS ±0.00): ${leaders.length} Hinweislinie(n) vom Pfeil zur Beschriftung`));
+      `kleine Druckfigur (GWS ±0.00): jede Kraft steht an ihrem Pfeil oder hat eine Hinweislinie (${leaders.length})`));
       checks.push(check(linesOf(draw(example, { style: 'hatch', width: 724 }).svg, 'gb-res gb-leader gb-force-leader').length === 0, 'Beschriftung am Pfeil: keine Hinweislinie'));
     }
 

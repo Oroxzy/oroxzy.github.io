@@ -184,7 +184,7 @@ function pureGroups() {
   // ---- Skizzen: Knopf, Saum, Einheitenzeile
   const { html, wall, model } = wallSolution();
   const figures = [...html.matchAll(/<figure class="sol-sk" id="([^"]+)" data-sk="(\w+)"[^>]*>([\s\S]*?)<\/figure>/g)].map((m) => ({ id: m[1], kind: m[2], inner: m[3] }));
-  const unitsOf = (kind) => ((figures.find((f) => f.kind === kind) || { inner: '' }).inner.match(/<figcaption class="sol-sk-units">([^<]*)<\/figcaption>/) || [])[1] || '';
+  const unitsOf = (kind) => (((figures.find((f) => f.kind === kind) || { inner: '' }).inner.match(/<figcaption class="sol-sk-units">([\s\S]*?)<\/figcaption>/) || [])[1] || '').split(' · ')[0]; // ohne den Satz zu den Linien (SKETCH_NOTES)
   const svg = drawSketch('weight', { wall, model }, { uid: 't' });
   const texts = [...svg.matchAll(/<text([^>]*)>/g)].map((m) => m[1]);
   const halos = [...svg.matchAll(/<use class="gb-halo" href="#([^"]+)"/g)].map((m) => m[1]);

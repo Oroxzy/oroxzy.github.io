@@ -1,6 +1,6 @@
 // Urteile: Kopfzeile, Karte, Meldung und Lösungsweg müssen dasselbe sagen. Die Fälle stammen aus der Prüfrunde vom
 // 19.12.2026: Dort stand „✓“ oder nur „!“ im Kopf, obwohl ein Nachweis nicht erfüllt war oder die Formel nicht galt.
-import { compute, sheetHtml, sheetDepthOffer, exampleModel, footingFaults, footingHtml, fileNotesOf, hasResult, modeDescription, parseModelFile, resultMessages, statusOf, wallChecks, wallHtml, wallSuggestItems } from './app.js';
+import { compute, slopeHtml, sheetHtml, sheetDepthOffer, exampleModel, footingFaults, footingHtml, fileNotesOf, fileNotesLeft, hasResult, modeDescription, parseModelFile, resultMessages, statusOf, wallChecks, wallHtml, wallSuggestItems } from './app.js';
 import { EXAMPLES } from './examples.js';
 import { setLanguage } from './i18n.js';
 import { ME_ASK, inputIssues, sanitizeModel } from './model.js';
@@ -91,7 +91,7 @@ function wallGroup() {
   checks.push(check(!hasResult(broken, brokenResult) && hasResult(mm.m, mm.result) && !hasResult({ mode: 'footing' }, { footing: { ok: false } }) && !hasResult(broken, null), 'ohne Ergebnis gibt es nichts zu verdecken (Wandbreite oben grösser als unten)'));
   for (const lang of ['de', 'en']) {
     setLanguage(lang, { store: false });
-    checks.push(check(/Grundbruch unter der Sohle|Bearing failure below the base/.test(modeDescription('wall')), `${lang}: Die Beschreibung sagt, dass Grundbruch und Geländebruch nicht nachgewiesen sind`));
+    checks.push(check(/Grundbruch unter der Sohle|Bearing capacity failure below the base/.test(modeDescription('wall')), `${lang}: Die Beschreibung sagt, dass Grundbruch und Geländebruch nicht nachgewiesen sind`));
     checks.push(check(/18/.test(WALL_MESSAGES.wallMELarge({ layer: 2, value: 18000 })), `${lang}: Die Meldung zu M_E nennt den Wert in MN/m²`));
   }
   setLanguage('de', { store: false });
@@ -159,6 +159,12 @@ function footingGroup() {
   const cohesive = footCase('fundament-streifen-kies', { b: 2.2, t: 1.6, VG: 420, VQ: 0, eb: 0, deltaR: 27 }, { q: 30 }, (x) => { x.phi = 26.5; x.c = 11; });
   const wider = suggestFooting(cohesive.m, footing.computeFooting);
   checks.push(check(cohesive.r.sliding.ok === false && wider && (!wider.ok || wider.b > 2.2), `Gleiten allein: Vorschlag „breiter“ wird gesucht (${wider && wider.ok ? `b = ${wider.b} m` : 'keiner'})`));
+  // leere ständige Last: „✓“ ohne Hinweis, obwohl das Eigengewicht fehlt (Prüfrunde 24.12.2026)
+  const bare = footCase('fundament-streifen-kies', { VG: 0 });
+  checks.push(check(codesOf(bare.r).includes('ftNoPermanent') && bare.head.level === 'warn' && resultMessages(bare.result).warnings.some((text) => /Eigengewicht des Fundaments/.test(text)), `V_G,k = 0: Hinweis und „!“ statt „✓“ (${bare.head.level})`));
+  const none = footCase('fundament-streifen-kies', { VG: 0, VQ: 0 });
+  checks.push(check(!codesOf(none.r).includes('ftNoPermanent'), 'Ganz ohne Last (nur Höchstlast): kein Hinweis zum Eigengewicht'));
+  checks.push(check(/Nicht nachgewiesen: Gleiten, Geländebruch/.test(bare.card), 'Karte: Was das Fundament nicht nachweist, steht da'));
   // Auflast neben dem Fundament hält
   const held = footCase('fundament-streifen-kies', {}, { q: 5 });
   checks.push(check(codesOf(held.r).includes('ftSurchargeHolding') && !codesOf(footCase('fundament-streifen-kies', {}, { q: 0 }).r).includes('ftSurchargeHolding') && held.head.level === 'ok'
@@ -223,6 +229,25 @@ function stepGroup() {
   other.q = (other.q || 0) + 1;
   const keyOf = (x) => fileNotesOf(x, notes.items).key;
   checks.push(check(keyOf(shown) === notes.key && keyOf(other) !== notes.key && fileNotesOf(m, ['x', null, { code: 5 }]) === null, 'Hinweis der Datei: bleibt bei anderen Dezimalstellen, gilt nicht für eine geänderte Aufgabe, unbrauchbare Einträge fallen weg'));
+  // Ersetzte Angabe: Der Hinweis bleibt, bis das Feld selbst ausgefüllt ist (vorher „✓“ nach der nächsten Eingabe)
+  const broken = JSON.parse(JSON.stringify(example('boeschung-lehm')));
+  const opened = (change) => { const raw = JSON.parse(JSON.stringify(broken)); change(raw); return parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: raw })); };
+  const typo = opened((raw) => { raw.H = '12a'; });
+  const left = fileNotesOf(typo.model, typo.warnings);
+  const later = JSON.parse(JSON.stringify(typo.model));
+  later.slope.Freq = 1.25;
+  const fixed = JSON.parse(JSON.stringify(later));
+  fixed.H = 6;
+  checks.push(check(fileNotesLeft(left, typo.model).length === 1 && fileNotesLeft(left, later).length === 1 && !fileNotesLeft(left, fixed).length && !fileNotesLeft(left, later, ['H']).length, 'Datei mit H = „12a“: Hinweis bleibt nach einer Eingabe in ein anderes Feld, bis H ausgefüllt ist'));
+  const missing = [['boeschung-lehm', 'H'], ['boeschung-lehm', 'slope.angle'], ['fundament-streifen-kies', 'footing.b'], ['spundwand-mehrfach', 'sheetPile.anchors'], ['spundwand-mehrfach', 'delta'], ['stuetzmauer', 'wall.hW']].map(([id, path]) => {
+    const raw = JSON.parse(JSON.stringify(example(id)));
+    const keys = path.split('.');
+    delete (keys.length > 1 ? raw[keys[0]] : raw)[keys.at(-1)];
+    const note = parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: raw })).warnings.find((w) => w.code === 'fileValuesReplaced');
+    return note && note.params.fields.includes(path) ? '' : `${id}: ${path}`;
+  }).filter(Boolean);
+  checks.push(check(!missing.length, `Hauptangabe fehlt ganz in der Datei: Hinweis statt stiller Vorgabe${missing.length ? ` – ohne: ${missing.join(', ')}` : ''}`));
+  checks.push(check(EXAMPLES.every((item) => !parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: exampleModel(item) })).warnings.length), 'Gespeicherte Beispiele öffnen ohne Hinweis'));
   return { title: 'Urteile: Datei und Lösungsweg', checks };
 }
 
@@ -290,6 +315,20 @@ function sheetGroup() {
   const typed = sheetCase('spundwand-frei', base, { anchored: false, coefAlpha: 2, coefBeta: 0.7, coefFor: 'unverankert|Fall 1|phi 31' }, (x) => { soil(x); x.phi = 31; });
   checks.push(check(typed.r.caseOutdated && !typed.r.adopted && typed.head.level === 'bad' && /Fall 2 statt 1/.test(plain(typed.head.html)), 'eigene Beiwerte, Fallwechsel: Kopfzeile ✕, ohne erfundene Werte'));
   checks.push(check(!codesOf(shallow.r).includes('spTBelowGov') && codesOf(typed.r).includes('spTBelowGov'), 'Boden zu wenig tief eingegeben: keine zweite, kleinere „massgebende Einbindetiefe“'));
+  // Einbindetiefe zu klein (Entscheid 25.12.2026): Kopfzeile, Karte und Lösungsweg sagen dasselbe. Vorher stand oben „!“ mit
+  // den Bemessungswerten, während der Lösungsweg „nicht erfüllt“ sagte. Dazu der Rand: genau T_massg reicht
+  for (const [id, name] of [['spundwand-frei', 'unverankert'], ['spundwand-anker', 'ein Anker'], ['spundwand-fall2', 'Fall 2'], ['spundwand-fall4', 'Fall 4']]) {
+    const need = sheetCase(id).r.Tgov;
+    for (const [T, enough] of [[1, false], [need - 0.02, false], [need, true], [need + 1, true]]) {
+      const one = sheetCase(id, { T });
+      if (one.r.caseOutdated || !Number.isFinite(one.r.Tgov) || Math.abs(one.r.Tgov - need) > 1e-9) continue;
+      const head = plain(one.head.html);
+      const red = /Einbindetiefe reicht nicht: T = /.test(head) && one.head.level === 'bad';
+      const card = /T = [\d.]+ m < T massg ✗/.test(one.card);
+      const step = /Die Wand muss tiefer einbinden als eingegeben/.test(one.solution);
+      checks.push(check(red === !enough && card === !enough && step === !enough, `Spundwand nach Tabelle, ${name}, T = ${T.toFixed(2)} m bei T_massg = ${need.toFixed(2)} m: Kopfzeile, Karte und Lösungsweg ${enough ? 'ohne' : 'mit'} „nicht erfüllt“`));
+    }
+  }
   // T_erf = L_erf − min(H, H′) (Prüfrunde 26-12, Frage 10): Mit q = 0 ist L_erf kürzer als H, aber länger als H′ – die Wand
   // bindet ein, Kopfzeile, Karte und Lösungsweg nennen dieselbe Tiefe (vorher „keine Bemessung“)
   const low = sheetCase('spundwand-anker', { H: 2, T: 1, gws: null, q: 0 }, { anchored: true }, (x) => { x.h = 30; x.gamma = 20; x.phi = 40; x.c = 0; });
@@ -345,6 +384,11 @@ function slopeGroup() {
   `eigener Kreis ausserhalb des Suchbereichs: F_min = F∞ = ${far.F.toFixed(3)} < F_eigen = ${own.F.toFixed(3)} < F_Kreis = ${far.circle.F.toFixed(3)}, kein Hinweis, Kopfzeile ✗`));
   const alarm = (params, Freq) => statusOf(sand, { slope: { ok: true, F: 1.5, Freq, verdict: { F: 1.5, Freq, ok: true }, warnings: [{ code: 'slOwnCircleLower', params: { F: 1.2, Fmin: 1.5, minWidth: 1, ...params } }] } }, all).level;
   checks.push(check(alarm({ deep: true }, 1.3) === 'warn' && alarm({ outside: true }, 1.3) === 'warn' && alarm({ narrow: true, deep: true }, 1.3) === 'ok' && alarm({ deep: true }, 1.1) === 'ok', 'eigener Kreis unter F_erf: „!“, wenn nur die Grenzen der Suche ihn auslassen; schmaler als b_min oder über F_erf bleibt ✓'));
+  // ohne den Haken „frei geformte Gleitflächen“ sagt die Karte, dass sie fehlen
+  const lehm = example('boeschung-lehm');
+  const circleOnly = plain(slopeHtml(compute(lehm, { slope: slopeCore }).slope));
+  lehm.slope.freeSurface = true;
+  checks.push(check(/Nicht geprüft: frei geformte Gleitflächen und Zugrisse/.test(circleOnly) && !/Nicht geprüft/.test(plain(slopeHtml(compute(lehm, { slope: slopeCore }).slope))), 'Karte: ohne den Haken steht da, dass freie Gleitflächen und Zugrisse fehlen'));
   return { title: 'Urteile: Böschung (Prüfrunde 19.12.2026)', checks };
 }
 

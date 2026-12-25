@@ -960,7 +960,7 @@ function layerSketch(d) {
     const govTag = () => {
       if (gov === 'gross') return;
       const tag = gov === 'net' ? L('netto', 'net') : 'min';
-      const tagColor = gov === 'net' ? P.cohesion : kc;
+      const tagColor = kc; // die Farbe ihrer Druckfläche; violett ist nur der Anteil der Kohäsion
       const wMid = Math.max(0, (top + bot) / 2) * sE;
       const yE2 = yE !== null ? yE : (ya + yb) / 2;
       const ys = [(ya + yE2) / 2, (yE2 + yb) / 2, (ya + yb) / 2];
@@ -974,7 +974,8 @@ function layerSketch(d) {
       const aside = gov === 'net' ? [at(ax + wD + 4, (ya + yb) / 2 + 3)] : [];
       const beside = [...ys.map((yy) => at(axX + Math.max(top, bot, 0) * sE + 4, yy + 3)).filter((c) => tall(c.y - 3)), ...aside, at(axX + 3, ya - 3)];
       const inside = [...inArea, ...atAxis];
-      lab.put([...inArea.filter((c) => tall(c.y - 3)), ...beside, ...atAxis.filter((c) => tall(c.y - 3)), at(axX + Math.max(0, bot) * sE + 3, yb + size + 1), at(ax + wD + 4, (ya + yb) / 2 + 3), at(axX + 3, ya - 3), at(axX + 3, yb + size + 1),
+      // neben der Fläche zuerst: In ihr liefen Schraffur und Teilungslinie durch das Wort
+      lab.put([...beside, ...inArea.filter((c) => tall(c.y - 3)), ...atAxis.filter((c) => tall(c.y - 3)), at(axX + Math.max(0, bot) * sE + 3, yb + size + 1), at(ax + wD + 4, (ya + yb) / 2 + 3), at(axX + 3, ya - 3), at(axX + 3, yb + size + 1),
         at(ax + wD + 4, ya - 3), at(ax + wD + 4, yb + size + 1), ...inside], tag, { size: size - 1, color: tagColor });
     };
     if (yE !== null) {
@@ -982,8 +983,10 @@ function layerSketch(d) {
       // (Fable-Prüfung 06.12.2026: „E = …“ fehlte in dünnen Schichten); weitere Plätze hinter dem Pfeilende und eine Zeile höher
       const tail = Math.min(axX + Math.max(0, Math.max(top, bot)) * sE + 22, ax + wD + 10);
       // ganz rechts am Rand: „E_ah2.1 = …“ ist breiter als „E = …“ und stiess sonst an die schrägen Hilfslinien
-      const eCands = [at(ax + wD + 14, yE - 6, 'end'), at(ax + wD + 14, yE + size + 2, 'end'), at(W - 4, yE - 6, 'end'), at(W - 4, yE + size + 2, 'end'), at(axX + 4, yE - 6), at(axX + 4, yE + size + 2),
-        at(tail + 3, yE + size * 0.35), at(ax + wD + 14, yE - 6 - size, 'end'), at(axX + 4, yE - 6 - size), at(W - 4, yE - 8 - size, 'end'), at(W - 4, yE + 2 * size + 6, 'end')];
+      const eOut = [at(ax + wD + 14, yE - 6, 'end'), at(ax + wD + 14, yE + size + 2, 'end'), at(W - 4, yE - 6, 'end'), at(W - 4, yE + size + 2, 'end'),
+        at(tail + 3, yE + size * 0.35), at(ax + wD + 14, yE - 6 - size, 'end'), at(W - 4, yE - 8 - size, 'end'), at(W - 4, yE + 2 * size + 6, 'end')];
+      const eIn = [at(axX + 4, yE - 6), at(axX + 4, yE + size + 2), at(axX + 4, yE - 6 - size)]; // auf der Schraffur: erst, wenn aussen nichts frei ist
+      const eCands = [...eOut, ...eIn];
       // das Ergebnis des Schritts fehlt nie: ohne freien Platz an der ersten Stelle (auch über einer Hilfslinie)
       const eText = `E_{${p.tag}} = ${fmt(p.E)}`;
       const eStyle = { size, color: kc, weight: 700 };
@@ -995,7 +998,10 @@ function layerSketch(d) {
         if (Math.min(top, bot) > 0) lab.block(ex(Math.min(top, bot)) - 1, ya, ex(Math.min(top, bot)) + 1, yb);
         const edges = lab.boxes.splice(before);
         lab.boxes.unshift(...edges);
-        const free = lab.put(eCands, eText, eStyle) || lab.stack([at(tail + 3, yE - 2)], [`E_{${p.tag}}`, `= ${fmt(p.E)}`], eStyle);
+        const free = lab.put(eOut, eText, eStyle) || lab.stack([at(tail + 3, yE - 2), at(W - 4, yE - 2, 'end'), at(W - 4, yE - 5, 'end')], [`E_{${p.tag}}`, `= ${fmt(p.E)}`], eStyle) || lab.put(eIn, eText, eStyle)
+          || lab.stack([at(axX + 4, yE + size + 2), at(axX + 4, yE - 8 - size)], [`E_{${p.tag}}`, `= ${fmt(p.E)}`], eStyle) // zweizeilig links der Teilungslinie
+          // dünne Schicht: unter der Druckfläche statt auf ihrer Teilungslinie (Abnahme 24.12.2026: „E_ah2 = 25.10“)
+          || lab.put([size + 4, size + 9, 2 * size + 8].flatMap((dy) => [at(axX + 4, yb + dy), at(ax + wD + 14, yb + dy, 'end')]), eText, eStyle);
         lab.boxes.splice(0, edges.length);
         return free || lab.put(eCands, eText, eStyle) || lab.put(eCands.slice(0, 1), eText, { ...eStyle, force: true });
       });
@@ -1137,7 +1143,14 @@ function totalSketch(d) {
   const sym = passive ? 'ph' : d.kind === 'atRest' ? '0h' : 'ah';
   const eText = `E_{${sym}} = ${nf(d.E, dd)} kN/m`;
   // rechts neben der Kontur in der Höhe der Resultierenden, sonst über/unter dem Pfeil; fehlt nie (zuletzt erzwungen)
-  const eCands = [at(ax + wD + 30, yz - 5, 'end'), at(ax + wD + 30, yz + size + 3, 'end'), at(ax + 6, yz - 5), at(ax + 6, yz + size + 3),
+  // zuerst ganz neben der Druckfigur: Die schräge Kante lief sonst durch „E = …“
+  const widest = (y1, y2) => Math.max(0, ...parts.flatMap((p) => {
+    const [ya, yb] = [Y(p.top), Y(p.bottom)];
+    if (yb <= y1 || ya >= y2 || !(yb > ya)) return [];
+    const press = (y) => num(p.pTop) + (num(p.pBottom) - num(p.pTop)) * clamp((y - ya) / (yb - ya), 0, 1);
+    return [press(Math.max(y1, ya)), press(Math.min(y2, yb))];
+  })) * sE;
+  const eCands = [at(ax + widest(yz - 6 - size, yz) + 5, yz - 5), at(ax + widest(yz, yz + size + 5) + 5, yz + size + 3), at(ax + wD + 30, yz - 5, 'end'), at(ax + wD + 30, yz + size + 3, 'end'), at(ax + 6, yz - 5), at(ax + 6, yz + size + 3),
     at(W - 4, yz - 5, 'end'), at(W - 4, yz + size + 3, 'end'), at(ax + 6, yz - 5 - size - 2), at(ax + 6, yz + 2 * size + 5)];
   labIn(lab, 'E', () => lab.put(eCands, eText, { size, color: kc, weight: 700 }) || lab.put(eCands.slice(0, 1), eText, { size, color: kc, weight: 700, force: true }));
   const zText = `z_{${sym}} = ${fmt(d.z)}`;
@@ -1216,12 +1229,24 @@ function waterSketch(d) {
   const ex = (e) => ax + (Math.max(0, e) / wMax) * wD;
   const lab = new Labels(W);
   const book = soilBook(d.model);
-  const first = d.model && Array.isArray(d.model.layers) ? d.model.layers.find((l) => l && l.side !== 'passive') : null;
-  const soil = first ? book(first.id, first) : { n: 1, kind: 'sand', variant: 0 };
-  let body = soilFill(rectPts(s0, Y(0), s1, Y(zBot)), soil, { op: 0.7 });
+  // jede Schicht mit ihrer Signatur und Grenze, wie in den Skizzen davor; ohne Schichten ein Band
+  const soils = (side, x0, x1, top, bottom) => {
+    const bands = [];
+    for (const p of (side && Array.isArray(side.parts) ? side.parts : []).filter((q) => fin(q.top) && fin(q.bottom) && q.bottom > top + EPS && q.top < bottom - EPS)) {
+      const last = bands[bands.length - 1];
+      if (last && last.id === p.layerId) last.bottom = p.bottom;
+      else bands.push({ id: p.layerId, bottom: p.bottom, soil: book(p.layerId, p) });
+    }
+    if (!bands.length) bands.push({ soil: { n: 1, kind: 'sand', variant: 0 } });
+    bands[bands.length - 1].bottom = bottom;
+    let z = top;
+    return bands.map((b) => { const out = soilFill(rectPts(x0, Y(z), x1, Y(Math.min(b.bottom, bottom))), b.soil, { op: 0.7 }); z = Math.min(b.bottom, bottom); return out; }).join('');
+  };
+  const back = d.ep.atRest && Array.isArray(d.ep.atRest.parts) && d.ep.atRest.parts.length && !(d.ep.active && Array.isArray(d.ep.active.parts) && d.ep.active.parts.length) ? d.ep.atRest : d.ep.active;
+  let body = soils(back, s0, s1, 0, zBot);
   body += pg(rectPts(s0, Y(gws), s1, Y(zBot)), { fill: P.water, op: 0.16 });
   if (embedded) {
-    body += soilFill(rectPts(xWall - 30, Y(H), xWall, Y(zNet)), soil, { op: 0.7 }) + pg(rectPts(xWall - 30, Y(H), xWall, Y(zNet)), { fill: P.water, op: 0.16 });
+    body += soils(d.ep.passive, xWall - 30, xWall, H, zNet) + pg(rectPts(xWall - 30, Y(H), xWall, Y(zNet)), { fill: P.water, op: 0.16 });
     body += terrain(xWall - 30, Y(H), xWall, Y(H), { comb: false });
   }
   body += concreteFill(rectPts(xWall, Y(0) - 4, s0, Y(zBot)));
@@ -1258,15 +1283,17 @@ function waterSketch(d) {
   body += skg('W', arrow(xTail, yz, ax + 1, yz, P.water, { w: 2, head: 7 }));
   lab.block(ax, yz - 3, xTail, yz + 3);
   const wText = `W = ${nf(wa.E, dd)} kN/m`;
-  const wCands = [{ x: xTail, y: yz - 5, anchor: 'end' }, { x: xTail, y: yz + size + 3, anchor: 'end' }, { x: W - 4, y: yz - 5, anchor: 'end' }, { x: W - 4, y: yz + size + 3, anchor: 'end' },
+  const xd = W - 10;
+  lab.block(xd - 1.5, Y(0), xd + 1.5, yz);
+  // zuerst rechts der Druckfläche: Mit dem Ende am Pfeil lag „W =“ auf der Schraffur
+  const wCands = [{ x: xd - 4, y: yz - 5, anchor: 'end' }, { x: xTail, y: yz - 5, anchor: 'end' }, { x: xTail, y: yz + size + 3, anchor: 'end' }, { x: W - 4, y: yz + size + 3, anchor: 'end' },
     { x: ax + 4, y: yz - 5 }, { x: ax + 4, y: yz + size + 3 }];
   labIn(lab, 'W', () => lab.put(wCands, wText, { size, color: P.water, weight: 700 }) || lab.put(wCands.slice(0, 1), wText, { size, color: P.water, weight: 700, force: true }));
   if (withTri) labIn(lab, 'w', () => lab.put([{ x: ex(wVal) + 3, y: Y(H) + (embedded ? -3 : size + 1) }, { x: ex(wVal) + 3, y: Y(H) - 3 }, { x: ax + 3, y: Y(H) + size + 1 }], `w = ${fmt(wVal)}`, { size, color: P.water, weight: 600 }));
   if (below) lab.put([{ x: xWall - 3, y: Y(below.bottom) - 2, anchor: 'end' }, { x: xWall - 3, y: Y((below.top + below.bottom) / 2) + 3, anchor: 'end' }, { x: 2, y: Y(zBot) + size + 4 }, { x: 2, y: Y(zBot) + 2 * size + 8 }], L('voll von hinten', 'full from behind'), { size: 8.5, color: P.muted });
-  // nur beim Hervorheben: Tiefe z_w der Resultierenden ab OK Gelände
-  const xd = W - 10;
-  body += skg('W', dimV(xd, Y(0), yz, { color: P.water, ext: [[s1 + 4, Y(0)], [xTail, yz]] }), true);
-  labIn(lab, 'W', () => dimVLabel(lab, xd, Y(0), yz, `z_w = ${fmt(wa.z)}`, { color: P.water, size: size - 0.5, side: 'left' }), true);
+  // Tiefe z_w der Resultierenden ab OK Gelände (Ergebnis des Schritts)
+  body += skg('W', dimV(xd, Y(0), yz, { color: P.water, ext: [[s1 + 4, Y(0)], [xTail, yz]] }));
+  labIn(lab, 'W', () => dimVLabel(lab, xd, Y(0), yz, `z_w = ${fmt(wa.z)}`, { color: P.water, size: size - 0.5, side: 'left' }));
   lab.put([{ x: ax + 3, y: Y(0) - 9 }], 'w [kN/m²]', { size: 8.5, color: P.muted });
   lab.put([{ x: s0 + 3, y: Y(gws) - 4 }, { x: s0 + 3, y: Y(gws) + size + 1 }], `z_{${L('GWS', 'GWL')}} = ${fmt(gws)}`, { size: 8.5, color: P.water });
   if (embedded) lab.put([{ x: xWall - 3, y: Y(zBot) + size + 2, anchor: 'end' }, { x: xWall - 3, y: Y(H) - 4, anchor: 'end' }], L('Wasser beidseits: netto w', 'water on both sides: net w'), { size: 8.5, color: P.muted });
@@ -1387,7 +1414,7 @@ function polygonSketch(d) {
   // die Resultierende ist das Ergebnis des Schritts: notfalls unter dem Krafteck
   labIn(lab, 'E', () => lab.put([at(mid[0], mid[1] + below * (size + 6) + (below < 0 ? size : 0), 'middle'), at(xB - 4, C[1] + below * (size + 3), 'end'), at(mid[0], yLow + size + 14, 'middle'),
     at(xB, yLow + size + 14, 'end'), at(xO, yLow + size + 14), at(xB, yLow + 2 * size + 30, 'end'), at(xO, yLow + 2 * size + 30)],
-    `E_{${sub}} = ${nf(p.E, dd)} kN/m`, { size, color: P.ink, weight: 700 }));
+    `E_{${sub}${water ? `,${tot}` : ''}} = ${nf(p.E, dd)} kN/m`, { size, color: P.ink, weight: 700 }));
   angles.forEach((place) => place());
   if (up) lab.put([at(xB + 5, C[1] - 4), at(xB - 5, C[1] - 4, 'end'), ...[16, 28].flatMap((dy) => [at(xB + 5, C[1] - dy), at(xB, C[1] - dy, 'middle')]), at(xB + 5, yV + size + 5)], L('nach oben', 'upward'), { size: 8.5, color: P.muted });
   const name = passive ? L('Krafteck des Erdwiderstands', 'force triangle of the passive resistance') : d.kind === 'atRest' ? L('Krafteck des Ruhedrucks', 'force triangle of the earth pressure at rest') : L('Krafteck des Erddrucks', 'force triangle of the earth pressure');
@@ -1611,7 +1638,8 @@ export function withSketch(stepHtml, sketch, kind, data) {
   const zoomName = L('Skizze gross zeigen', 'Show the sketch enlarged');
   const zoom = `<button type="button" class="sol-sk-zoom" aria-haspopup="dialog" aria-label="${esc(`${zoomName}: ${title}`)}" title="${esc(zoomName)}">${ZOOM_ICON}</button>`;
   const units = unitsLine(sketchUnits(svg, kind));
-  const caption = units ? `<figcaption class="sol-sk-units">${esc(units)}</figcaption>` : '';
+  const line = [units, sketchNote(kind, data, svg)].filter(Boolean).join(' · ');
+  const caption = line ? `<figcaption class="sol-sk-units">${esc(line).replace(/([A-Za-zΑ-ω])_([A-Za-z]+)/g, '$1<sub>$2</sub>')}</figcaption>` : '';
   const figure = `<figure class="sol-sk" id="${id}" data-sk="${kind}" data-sk-key="${esc(key)}"${open ? '' : ' hidden'}>${svg}${zoom}${caption}</figure>`;
   return `${head}${button}</h3>${figure}${stepHtml.slice(close + 5)}`;
 }
@@ -1629,7 +1657,7 @@ export const SKETCH_UNITS = {
   // Mauer: Kippen zeigt nur Momente (die Zahlen der Zerlegung sind Faktor · Moment), Setzung Längen (p, M_E, s tragen ihre Einheit)
   tipping: ['moment'],
   settlement: ['len'],
-  uplift: ['len', 'force', 'stress'], // U ist eine Kraft, u_Sp/u_F Drücke, s_U eine Länge
+  uplift: ['len', 'force', 'stress'], // U ist eine Kraft, u_Sp/u_F Drücke, x_U eine Länge
   deepSliding: ['force'], // ψ trägt sein Grad selbst; N′ zählte sonst nicht als Kraft
   // Erddruck und Spundwand (P1): Werte mit eigener Einheit zählen nicht; Tabellenschema, Profil und Nachweis ohne Zeile
   water: ['len', 'stress'],
@@ -1688,6 +1716,34 @@ export function unitsLine(units) {
     stress: L('Spannungen in kN/m²', 'stresses in kN/m²'),
   };
   const text = (Array.isArray(units) ? units : []).map((u) => names[u]).filter(Boolean).join(', ');
+  return text ? text[0].toUpperCase() + text.slice(1) : '';
+}
+
+// Linien ohne eigene Beschriftung: ein Satz hinter den Einheiten sagt, was sie sind. SKETCH_NOTES[Art](data, svg) → Text
+// (weitere Arten melden ihre Zeile neben registerSketches an)
+export const SKETCH_NOTES = {
+  layer: (data, svg) => [layerLines(data, svg), upright(data.part && data.part.alpha, data.part && data.part.beta)].filter(Boolean).join('; '),
+  water: (data) => (data && data.ep && data.ep.active && !(data.model && data.model.mode === 'wall') ? upright(data.ep.alpha, data.model && data.model.beta) : ''),
+};
+// Diese Skizzen zeigen die Wand senkrecht und das Gelände waagrecht; die Winkel stecken nur im Beiwert
+function upright(alpha, beta) {
+  const [wall, ground] = [Math.abs(num(alpha)) > 1e-9, Math.abs(num(beta)) > 1e-9];
+  if (!wall && !ground) return '';
+  const de = [wall ? 'Wand senkrecht' : '', ground ? 'Gelände waagrecht' : ''].filter(Boolean).join(', ');
+  const en = [wall ? 'wall vertical' : '', ground ? 'ground level' : ''].filter(Boolean).join(', ');
+  return L(`vereinfacht gezeichnet: ${de}`, `drawn simplified: ${en}`);
+}
+function layerLines(data, svg) {
+  const d = layerData(data);
+  const p = d && d.parts[d.cur];
+  if (!p || p.governs === 'gross' || !p.net) return '';
+  const lines = [p.governs === 'min' ? L('gestrichelt: ohne Kohäsion und netto', 'dashed: without cohesion, and net') : L('gestrichelt: ohne Kohäsion', 'dashed: without cohesion')];
+  if (p.min && p.governs !== 'min') lines.push(L('gepunktet: Mindesterddruck', 'dotted: minimum earth pressure'));
+  if (svg.includes('data-sk="ec"')) lines.push(L('dicker Strich unten: Anteil der Kohäsion', 'thick line at the bottom: share of the cohesion'));
+  return lines.join(', ');
+}
+function sketchNote(kind, data, svg) {
+  const text = typeof SKETCH_NOTES[kind] === 'function' ? String(SKETCH_NOTES[kind](data, svg) || '') : '';
   return text ? text[0].toUpperCase() + text.slice(1) : '';
 }
 

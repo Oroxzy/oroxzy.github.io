@@ -5,15 +5,16 @@
 // stehen im Rahmen von solution.js: Ihre Module melden sich beim Laden mit registerSolution() an.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
-import { step, underlined, unit, relation } from '../shared/steps.js';
+import { step, underlined, unit, relation, eq as eqRow, res as resRow } from '../shared/steps.js';
 import { sketchOptions } from './solution-sketch.js';
 import { partHead } from './solution-parts.js';
+import { fixedUp } from './verdict.js';
 
 const MODES = ['overview', 'exam', 'explain'];
 export const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 // Text in der aktuellen Sprache, für HTML maskiert (note/given bekommen HTML). Formelzeichen im Fliesstext
 // („h_FM“, „γ_w“, „M_E,m“) bekommen ihren Index tiefgestellt, wie in den Erddruck-Schritten (solution.js).
-export const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-z0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
+export const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-zäöü0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
 export const tx = (de, en) => subscripts(escapeHtml(L(de, en)));
 
 // Verknüpfung Rechnung ↔ Skizze (Entscheid 9, 06.12.2026): Zeilen, die zu einem Teil der Skizze gehören, stehen in
@@ -27,6 +28,19 @@ export const sk = (ids, html, verdict = null) => (html ? `<div class="gb-sk-row"
 // (Summen über viele Schichten) bleiben umbrechbar, sonst liefen sie am Handy aus der Spalte.
 const visibleLength = (t) => String(t).replace(/\\(?:dfrac|text|left|right|sqrt|underline|mathord)/g, '').replace(/\\cdot/g, '·').replace(/\\[a-zA-Z]+/g, 'x').replace(/[{}^_\\\s]/g, '').length;
 export const hold = (t) => (/[+\-]|\\cdot/.test(t) && !/\\allowbreak|\\qquad/.test(t) && visibleLength(t) <= 34 ? `\\mathord{${t}}` : t);
+// Formelzeilen der Lösungswege: Hinter einem Malpunkt bricht die Zeile nie um („0.7 · | 47.42“ las sich wie zwei
+// Zahlen), hinter „+“ und „−“ weiterhin. In der Annotation (Bildschirmleser, Kopieren, Tests) steht die Formel ohne \nobreak.
+// Lange Produkte und lange Klammern dahinter bleiben umbrechbar, sonst rollten sie am Handy seitlich.
+const TERM_END = /=|[+\-]|\\approx/;
+export const keepProducts = (s) => s.replace(/\\cdot(?![a-zA-Z])/g, (dot, at) => {
+  const rest = s.slice(at);
+  const product = s.slice(0, at).split(TERM_END).pop() + rest.split(TERM_END)[0];
+  const bracket = (rest.match(/^\\cdot\s*\\left([\s\S]*?)\\right/) || [])[1] || '';
+  return visibleLength(product) <= 24 && visibleLength(bracket) <= 18 ? `${dot}\\nobreak` : dot;
+});
+const wholeProducts = (row) => (source) => row(keepProducts(String(source))).replace(/\\cdot\\nobreak/g, '\\cdot');
+export const eq = wholeProducts(eqRow);
+export const res = wholeProducts(resRow);
 // für Tests: Formel ohne die \mathord-Klammern von hold()
 export function unhold(source) {
   let s = String(source);
@@ -81,6 +95,17 @@ export function midText(value, decimals) {
   return more.endsWith('0') ? fixed(value, decimals) : more;
 }
 
+// Zwei Werte, die nebeneinander stehen (oben/unten, Rechteck/Dreieck), mit gleich vielen Stellen: 2.790 neben 16.043.
+// Eine glatte Null bleibt 0.00. Nur für Texte, deren fehlende Nullen stimmen: Längen und midText ab 2 Stellen
+export function samePlaces(...texts) {
+  const places = (s) => (String(s).includes('.') ? String(s).split('.')[1].length : 0);
+  const most = Math.max(...texts.map((s) => (Number(s) === 0 ? 0 : places(s))));
+  return texts.map((s) => (Number(s) === 0 || !finite(Number(s)) || places(s) >= most ? s : `${s}${places(s) ? '' : '.'}${'0'.repeat(most - places(s))}`));
+}
+// Zwischenwerte (midText): Bei 0 und 1 Stelle haben sie drei gültige Ziffern, eine angehängte Null wäre falsch (46.345 → „46.3“,
+// nicht „46.30“); dann bleiben sie, wie sie sind
+export const sameSteps = (decimals, ...texts) => (decimals < 2 ? texts : samePlaces(...texts));
+
 // Kontext: Stufe, Dezimalstellen, Schrittzähler
 export function solutionContext(opts = {}) {
   const decimals = Number.isInteger(opts.decimals) ? Math.min(4, Math.max(0, opts.decimals)) : 2;
@@ -97,6 +122,17 @@ export function addStep(ctx, title, body, hint = '') {
   }
   ctx.n += 1;
   ctx.blocks.push(step(ctx.n, title, hint, body));
+}
+
+// Satz ans Ende des letzten Schritts, vor die erste „Warum?“-Box (z. B. was die Rechnung nicht nachweist)
+export function closeLast(ctx, html) {
+  const i = ctx.blocks.length - 1;
+  if (i < 0 || !ctx.blocks[i].includes('</section>')) return;
+  const block = ctx.blocks[i];
+  const start = block.lastIndexOf('<section class="sol-step">');
+  const why = block.indexOf('<details class="why"', start);
+  const end = why >= 0 ? why : block.lastIndexOf('</section>');
+  ctx.blocks[i] = block.slice(0, end) + html + block.slice(end);
 }
 
 export const finish = (ctx) => ({ html: ctx.blocks.join(''), steps: ctx.n - ctx.start + 1 });
@@ -127,3 +163,23 @@ export const AREA_SOLUTIONS = {};
 export function registerSolution(area, solution) {
   AREA_SOLUTIONS[area] = solution;
 }
+
+// Ergebniszeile der Spundwand: Rechnung als untrennbares Stück (hold); weicht der Zwischenwert vom Ergebnis mit den
+// gewählten Stellen ab (0/1 Stellen), steht beides da: „… = 3.5 m ≈ 4 m“. Weitergerechnet wird mit stepText().
+// up: Mindestmass (T_massg, t_hyd, L_Profil) – auf die gewählten Stellen aufgerundet; liegt das über der gewöhnlichen
+// Rundung, steht der genaue Wert davor: „… = 2.573 m ⇒ 2.58 m (aufgerundet)“ (Prüfrunde 10.12.2026)
+export function finalTex(ctx, lhs, middle, value, u, calc, { up = false } = {}) {
+  if (up && Number.isFinite(value) && fixedUp(value, ctx.d) !== fixed(value, ctx.d)) {
+    const exact = String(Number(fixed(value, Math.min(4, ctx.d + 2))));
+    const un = u ? unit(u) : '';
+    const word = L('aufgerundet', 'rounded up');
+    return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, exact)} ` : ''}${exact}${un} \\;\\Rightarrow\\; ${underlined(`${fixedUp(value, ctx.d)}${un}`)}\\ \\text{(${word})}`;
+  }
+  const shown = fixed(value, ctx.d);
+  const mid = stepText(value, ctx.d);
+  const un = u ? unit(u) : '';
+  if (mid === shown) return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, shown)} ` : ''}${underlined(`${shown}${un}`)}`;
+  return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, mid)} ` : ''}${mid}${un} \\approx ${underlined(`${shown}${un}`)}`;
+}
+// Mindestmass zum Weiterrechnen: aufgerundet, wenn finalTex es so zeigt, sonst wie stepText
+export const upText = (value, decimals) => (Number.isFinite(value) && fixedUp(value, decimals) !== fixed(value, decimals) ? fixedUp(value, decimals) : stepText(value, decimals));

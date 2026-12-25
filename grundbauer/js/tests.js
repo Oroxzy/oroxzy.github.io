@@ -29,6 +29,8 @@ const MODULES = [
   './tests-photo.js', // Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js), Hinweise DE/EN
   './tests-soil.js', // Bodenklassen: Plastizitätsdiagramm, Schätzwerte φ und γ, Modell, Foto, Skizze, Texte DE/EN
   './tests-terms.js', // Stufe „Erklärt“: Box „Begriffe“ je Schritt und Erklärung beim Überfahren (terms.js, shared/term-tips.js)
+  './tests-drawings.js', // Skizzen: Linien erklärt, Zahlen frei und beim richtigen Teil (Prüfrunde 26-12)
+  './tests-wording.js', // Wortlaut des Lösungswegs: ein Wort je Grösse, richtige Sätze, Herkunft fester Zahlen (Prüfrunde 26-12)
   './tests-verdicts.js', // Urteile: Kopfzeile, Karte, Meldung und Lösungsweg sagen dasselbe
   './tests-drawing.js', // Zeichnungsregeln für alle Bilder: Schrift ab 11 px, Linienstärken wie auf einem Bauplan
   './tests-figure-labels.js', // Beschriftung der grossen Skizzen in engen Fällen: nichts fehlt, nichts halb, nichts durchgestrichen

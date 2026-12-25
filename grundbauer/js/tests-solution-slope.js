@@ -354,10 +354,10 @@ function contentChecks() {
   try {
     const texts = HAND.map((h) => slopeSolution(h.model, h.sl, { mode: 'explain', decimals: 2 }).html);
     const [two, limit, soft, none] = texts;
-    checks.push(check(/R = \\sum R_i = /.test(texLines(two).map((l) => l.tex).join('\n')), 'Zwei Schichten: R = Σ R_i aus der Tabelle der Abschnitte'));
+    checks.push(check(/R_\{\\text\{(?:Keil|wedge)\}\} = \\sum R_i = /.test(texLines(two).map((l) => l.tex).join('\n')), 'Zwei Schichten: R_Keil = Σ R_i aus der Tabelle der Abschnitte'));
     checks.push(check(/G = \\sum G_i = /.test(texLines(two).map((l) => l.tex).join('\n')) && two.includes('gb-sol-wedge-bands'), 'Zwei Schichten: G = Σ G_i aus den Trapezen des Keils'));
     checks.push(check(texLines(limit).some((l) => l.tex.includes('\\lim_{\\theta \\to \\beta}')) && limit.includes('Rand θ → β'), 'Rand θ → β: Grenzwert statt Nullen'));
-    checks.push(check(texLines(limit).some((l) => /^F_\{m\}/.test(l.tex) || /^F_\{m,1\}/.test(l.tex)) && texLines(limit).some((l) => /^m = /.test(l.tex)), 'Hangwasser: Fall m mit m = (h₁ − d)/h₁'));
+    checks.push(check(texLines(limit).some((l) => /^F_\{h\}/.test(l.tex) || /^F_\{h,1\}/.test(l.tex)) && texLines(limit).some((l) => /^m = /.test(l.tex)), 'Hangwasser: Fall m mit m = (h₁ − d)/h₁'));
     checks.push(check(limit.includes('Ohne Kohäsion nähern sich flache Kreise'), 'c = 0: Hinweis zu flachen Kreisen (slShallowC0)'));
     checks.push(check(texLines(soft).some((l) => /^P = q \\cdot b_\{\\text\{P\}\}/.test(l.tex)) && soft.includes('nach rechts unbegrenzt'), 'Auflast unbegrenzt: P = q · b_P auf dem Keil'));
     checks.push(check(!texLines(limit).some((l) => /^[GNT] = .*\d/.test(l.tex)), 'Rand θ → β: keine Zeilen G, N, T mit Zahlen (nur Nullen)'));
@@ -424,7 +424,7 @@ function contentChecks() {
     }
     checks.push(check(crash && crash.html.includes('liess sich nicht erstellen') && crash.steps >= 2, 'Kaputtes Teilergebnis: Hinweis statt Ausnahme, die Schritte davor bleiben'));
     // Abschnittstitel
-    const titles = { slopeGeo: ['Böschung und Boden', 'Slope and soil'], slopeInf: ['Unendlich lange Böschung', 'Infinite slope'], slopeWedge: ['Starrkörper', 'Rigid body'], slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle (Bishop)'], slopeProof: ['Nachweis', 'Check'] };
+    const titles = { slopeGeo: ['Böschung und Boden', 'Slope and soil'], slopeInf: ['Unendlich lange Böschung', 'Infinite slope'], slopeWedge: ['Ebene Gleitfuge', 'Planar slip surface'], slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle (Bishop)'], slopeProof: ['Nachweis', 'Check'] };
     const de = SLOPE_PARTS.every((k) => partTitle(k) === titles[k][0]);
     setLanguage('en', { store: false });
     const en = SLOPE_PARTS.every((k) => partTitle(k) === titles[k][1]);
@@ -580,9 +580,9 @@ function bermChecks(name, model, sl, expect) {
       let lOk;
       if (berm) {
         const re = new RegExp(`^l = \\\\dfrac\\{y_e\\}\\{\\\\sin\\\\theta\\} = \\\\dfrac\\{${fixed(berm.y, 2).replace('.', '\\.')}\\}\\{\\\\sin ${fixed(w.theta, 2).replace('.', '\\.')}\\^\\\\circ\\} (=|\\\\approx) ${fixed(w.l, 2).replace('.', '\\.')}\\\\,`);
-        lOk = wt.some((t) => re.test(t)) && secs[3].includes(`tritt auf der Berme ${berm.nr} aus`) && !secs[3].includes('auf der Krone aus') && !wt.some((t) => t.startsWith('l = \\dfrac{H}'));
+        lOk = wt.some((t) => re.test(t)) && secs[3].includes(`endet oben auf der Berme ${berm.nr}`) && !secs[3].includes('die Fuge endet oben auf der Krone') && !wt.some((t) => t.startsWith('l = \\dfrac{H}'));
       } else {
-        lOk = wt.some((t) => t.startsWith('l = \\dfrac{H}{\\sin\\theta} = ')) && secs[3].includes('auf der Krone aus');
+        lOk = wt.some((t) => t.startsWith('l = \\dfrac{H}{\\sin\\theta} = ')) && secs[3].includes('die Fuge endet oben auf der Krone');
       }
       checks.push(check(lOk, `${name}: Gleitfuge ${berm ? `auf Berme ${berm.nr} mit l = y_e / sin θ` : 'auf der Krone mit l = H / sin θ'} (l = ${fixed(w.l, 2)} m)`));
       const Gline = wt.map((t) => t.match(/^G = \\sum G_i = ([\d. +]+?) (=|\\approx) ([\d.]+)\\,/)).find(Boolean);
@@ -679,7 +679,7 @@ function designChecks(name, model, sl) {
     // danach überall φ_d, c_d, q_d und der Index d; kein φ ohne d und kein F ohne d in den Formeln
     const rest = secs.filter((_, i) => i !== at).join('');
     const rt = texLines(rest).map((l) => l.tex);
-    const plainPhi = rt.find((t) => /\\varphi(?!_d|_\{d)/.test(t));
+    const plainPhi = rt.find((t) => /\\varphi(?!_d|_\{d|,d)/.test(t));
     const plainF = rt.find((t) => /F_\{\\infty\}|F_\{\\text\{(Kreis|Keil|tr)\}\}|F_\{\\min\}|F_\{\\text\{erf\}\}/.test(t));
     checks.push(check(!plainPhi && !plainF, `${name}: nach dem Schritt nur φ_d und F mit Index d${plainPhi ? ` – „${plainPhi}“` : ''}${plainF ? ` – „${plainF}“` : ''}`));
     checks.push(check(rt.some((t) => t.startsWith('F_{\\text{tr},d} = \\dfrac{\\tan\\varphi_d}{\\tan\\beta}')) && rt.some((t) => t.startsWith('F_{\\infty,d} = ')),
@@ -695,7 +695,7 @@ function designChecks(name, model, sl) {
       checks.push(check(pNum && shownNear(pNum[1], D.qD) && !rt.some((t) => t.startsWith('P = q \\cdot')), `${name}: Keil mit P = q_d · b_P (q_d = ${pNum ? pNum[1] : '?'})`));
     }
     // Eingaben: q wie eingegeben, F_erf zählt nicht
-    checks.push(check(secs[0].includes('Nachweis mit Bemessungswerten nach SIA 267: F<sub>d</sub> ≥ 1.00') && !secs[0].includes('Erforderliche Sicherheit'),
+    checks.push(check(secs[0].includes('Nachweis mit Bemessungswerten nach SIA 267: F<sub>d</sub> ≥ 1.00') && !secs[0].includes('Erforderliche Sicherheit F'),
       `${name}: Eingaben mit „F_d ≥ 1.00“ statt F_erf`));
     // Nachweis F_d ≥ 1.00
     const last = secs[secs.length - 1] || '';
@@ -765,10 +765,10 @@ function seepageTextChecks(core) {
     checks.push(check(s1.infinite && s1.infinite.governing.case === 'wet' && /aber nur eine Schicht in der Böschungsfläche: Es zählt F(?:_w|<sub>w<\/sub>)/.test(h1) && !/Das Wasser erreicht die Böschung: massgebend/.test(h1), 'Hangwasser mit Flurabstand, eine Schicht: Satz, warum F_w zählt'));
     const two = sanitizeModel({ ...clone(base), gws: 0 });
     const h2 = slopeSolution(two, core.computeSlope(two), { mode: 'explain', decimals: 2 }).html;
-    checks.push(check(/Bei Hangwasser bis OK Gelände \(d = 0\) ist m = 1/.test(h2) && !/der Fall mit Flurabstand \(Anteil m\)/.test(h2), 'Hangwasser bis OK Gelände, zwei Schichten: Regelsatz mit m = 1'));
+    checks.push(check(/Bei Hangwasser bis OK Gelände \(d = 0\) ist m = 1/.test(h2) && !/zählt F<sub>h<\/sub>/.test(h2), 'Hangwasser bis OK Gelände, zwei Schichten: Regelsatz mit m = 1'));
     const deep = sanitizeModel({ ...clone(base), gws: 1 });
     const h3 = slopeSolution(deep, core.computeSlope(deep), { mode: 'explain', decimals: 2 }).html;
-    checks.push(check(/der Fall mit Flurabstand \(Anteil m\)/.test(h3) && !/ist m = 1/.test(h3), 'Hangwasser mit Flurabstand, zwei Schichten: Regelsatz mit Anteil m'));
+    checks.push(check(/obersten Schicht zählt F<sub>h<\/sub>/.test(h3) && !/ist m = 1/.test(h3), 'Hangwasser mit Flurabstand, zwei Schichten: Regelsatz mit Anteil m'));
     // nur die oberste Schicht liegt in der Böschungsfläche, die zweite ganz unter dem Fuss: kein Anteil m (Entscheid vom
     // 21.12.2026), es zählt F_w – mit d = 0 wie mit Flurabstand
     const below = (gws, lng) => {
@@ -781,9 +781,9 @@ function seepageTextChecks(core) {
     };
     const zero = below(0, 'de');
     checks.push(check(zero.inf.rows.length === 1 && zero.inf.governing.case === 'wet' && zero.inf.rows[0].m === null
-      && zero.text.includes('Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (F_w)') && !zero.text.includes('(d = 0)') && !/F_m(?!in)/.test(zero.text), 'Hangwasser bis OK Gelände, zweite Schicht unter dem Fuss: F_w'));
+      && zero.text.includes('Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (F_w)') && !zero.text.includes('(d = 0)') && !/F_h/.test(zero.text), 'Hangwasser bis OK Gelände, zweite Schicht unter dem Fuss: F_w'));
     const zeroEn = below(0, 'en').text;
-    checks.push(check(zeroEn.includes('The water reaches the slope face: F with seepage parallel to the slope governs (F_w).') && !/F_m(?!in)/.test(zeroEn), 'dasselbe auf Englisch'));
+    checks.push(check(zeroEn.includes('The water reaches the slope face: F with seepage parallel to the slope governs (F_w).') && !/F_h/.test(zeroEn), 'dasselbe auf Englisch'));
     // gleicher Boden über zwei Schichten (2 + 1 m) ohne Kohäsion: Satz „zählt als eine“, m mit h₁ = 3 m (DE/EN)
     const same = (lng) => {
       setLanguage(lng, { store: false });
@@ -793,8 +793,8 @@ function seepageTextChecks(core) {
       return html.replace(/<sub>([^<]*)<\/sub>/g, '_$1');
     };
     const [sameDe, sameEn] = [same('de'), same('en')];
-    checks.push(check(sameDe.includes('Gleicher Boden in mehreren Schichten zählt als eine.') && sameDe.includes('3.00 - 1.75') && sameDe.includes('für den Boden der obersten Schicht der Fall mit Flurabstand')
-      && sameEn.includes('The same soil in several layers counts as one.') && sameEn.includes('for the soil of the top layer the case with the seepage line'), 'gleicher Boden 2 + 1 m, Hangwasser: Satz „zählt als eine“ und m mit h_1 = 3 (DE/EN)'));
+    checks.push(check(sameDe.includes('Gleicher Boden in mehreren Schichten zählt als eine.') && sameDe.includes('3.00 - 1.75') && sameDe.includes('Für den Boden der obersten Schicht zählt F_h')
+      && sameEn.includes('The same soil in several layers counts as one.') && sameEn.includes('For the soil of the top layer F_h counts'), 'gleicher Boden 2 + 1 m, Hangwasser: Satz „zählt als eine“ und m mit h_1 = 3 (DE/EN)'));
     const one1 = below(1, 'de');
     const one1En = below(1, 'en').text;
     checks.push(check(one1.inf.rows.length === 1 && one1.inf.governing.case === 'wet' && one1.text.includes('Hangwasser mit Flurabstand d, aber nur eine Schicht in der Böschungsfläche: Es zählt F_w') && !one1.text.includes('F_m =')
@@ -993,20 +993,20 @@ function ownSolutionChecks(name, model, sl, baseModel, base, expect) {
               [cmp.outside, de ? 'ausserhalb des Suchbereichs' : 'outside the search range'],
             ];
             const stays = infGov ? (de ? 'Das Urteil bleibt bei der unendlich langen Böschung.' : 'The verdict stays with the infinite slope.')
-              : (de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.');
+              : (de ? 'Das Urteil bleibt bei ihm.' : 'The verdict stays with it.');
             const textOk = sec.includes(stays)
               && sec.includes(de ? 'solche Kreise lässt die Suche aus.' : 'the search leaves such circles out.')
               && reasons.every(([on, text]) => on === sec.split(de ? 'Eigener Gleitkreis:' : 'Your own slip circle:').slice(1).join('').includes(text));
             checks.push(check(textOk, `${tag}: Satz „ungünstiger als der gesuchte Kreis“ mit den Gründen, Urteil beim gesuchten Kreis`));
           } else {
             const remains = infGov ? (de ? `Die unendlich lange Böschung (Schicht ${infNr}) bleibt massgebend; das Urteil gilt für sie.` : `The infinite slope (layer ${infNr}) remains governing; the verdict applies to it.`)
-              : (de ? 'Der gesuchte Kreis bleibt massgebend; das Urteil gilt für ihn.' : 'The searched circle remains governing; the verdict applies to it.');
+              : (de ? 'Der Kreis aus der Suche bleibt massgebend; das Urteil gilt für ihn.' : 'The circle found by the search still governs; the verdict applies to it.');
             checks.push(check(sec.includes(remains)
-              && !sec.includes(de ? 'Das Urteil bleibt beim gesuchten Kreis.' : 'The verdict stays with the searched circle.'), `${tag}: „${remains.split(';')[0]}“`));
+              && !sec.includes(de ? 'Das Urteil bleibt bei ihm.' : 'The verdict stays with it.'), `${tag}: „${remains.split(';')[0]}“`));
           }
           checks.push(check(why === (mode === 'explain') && verdictOf(sec) === '', `${tag}: „Wozu …?“ nur in Erklärt, kein Urteil im Schritt`));
           if (design) {
-            const plainPhi = tex.find((t) => /\\varphi(?!_d|_\{d)/.test(t));
+            const plainPhi = tex.find((t) => /\\varphi(?!_d|_\{d|,d)/.test(t));
             checks.push(check(sec.includes('<th class="num">φ<sub>d</sub></th>') && sec.includes('<th class="num">c<sub>d</sub></th>') && !plainPhi,
               `${tag}: Bemessungswerte – Tabelle mit φ_d und c_d${plainPhi ? ` – „${plainPhi}“` : ''}`));
           }
@@ -1200,7 +1200,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(bmm && tmm && ttm && shownNear(bmm[1], sl.geometry.minWidth) && nearly(j.minThickness, sl.geometry.minWidth / 5, 1e-12)
             && shownNear(tmm[1], j.minThickness) && shownNear(ttm[1], j.thickness) && j.thickness >= j.minThickness - 1e-9
             && s1.includes(de ? 'Ein dünnerer Streifen an der Oberfläche ist kein Gleitkörper' : 'A thinner strip at the surface is no sliding body')
-            && s1.includes(de ? 'kein Abschnitt steiler als 85° ist' : 'no segment is steeper than 85°')
+            && s1.includes(de ? 'kein Abschnitt ist steiler als 85°' : 'no segment is steeper than 85°')
             && s1.includes(de ? `mindestens ${FREE_SURFACE.strip * 100}\u00a0% des waagrechten Abstands zum näheren Ende` : `at least ${FREE_SURFACE.strip * 100}\u00a0% of the horizontal distance to the nearer end`),
           `${tag}: Regeln b_min = ${bmm ? bmm[1] : '?'} m, t_min = b_min / 5 = ${tmm ? tmm[1] : '?'} m, Dicke t = ${ttm ? ttm[1] : '?'} m ≥ t_min, 85°, kein Streifen (2 %)`));
           // Grenzwinkel nach Rankine: je Schicht der Fläche 45° + φ/2 und −(45° − φ/2), passend zu φ (mit SIA 267 φ_d)
@@ -1224,11 +1224,11 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           const nodesBoxed = /<details class="sol-details gb-sol-nodes-box">[\s\S]*?<tr data-free-node=/.test(s1);
           const se = j.search || {};
           const tested = s1.includes(de ? `Untersucht: ${se.tested} Flächen in der Grobsuche (${se.valid} zulässig), ${se.spencerTested} mit Spencer (${se.spencerValid} mit Lösung).`
-            : `Examined: ${se.tested} surfaces in the rough search (${se.valid} admissible), ${se.spencerTested} with Spencer (${se.spencerValid} with a solution).`);
+            : `Examined: ${se.tested} surfaces in the coarse search (${se.valid} admissible), ${se.spencerTested} with Spencer (${se.spencerValid} with a solution).`);
           checks.push(check(nodeRows === j.nodes.length && nodesBoxed === (mode === 'overview') && tested && se.tested > 0 && se.spencerTested > 0,
             `${tag}: ${nodeRows} Knoten = ${j.nodes.length}, ${mode === 'overview' ? 'zugeklappt' : 'offen'}, untersucht ${se.tested} / ${se.valid}, Spencer ${se.spencerTested} / ${se.spencerValid}`));
           checks.push(check(s1.includes(de ? 'Warum eine freie Gleitfläche?' : 'Why a free slip surface?') === (mode === 'explain') && s1.includes(de ? 'ging aus' : 'developed from') === (mode === 'explain')
-            && s1.includes(de ? 'Grobsuche (Janbu vereinfacht, nur zum Vorsortieren)' : 'rough search (simplified Janbu, only for pre-sorting)'),
+            && s1.includes(de ? 'Grobsuche (Janbu vereinfacht, nur zum Vorsortieren)' : 'coarse search (simplified Janbu, only for pre-selection)'),
           `${tag}: „Warum eine freie Gleitfläche?“ und Herkunft der Startfläche nur in Erklärt, Suche grob mit Janbu, fein mit Spencer`));
 
           // Zugriss: Ort und Tiefe im Text, Grenze nach Rankine, Wasser im Riss mit P_w
@@ -1239,8 +1239,14 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           // Formeln zeigt der zugeklappte Schritt nur die letzte. z_0 nur in einer Schicht und ohne Wasser im Riss
           const rankine = t1.filter((x) => x.startsWith("\\sigma'_v \\cdot K_a - 2 \\cdot") && x.includes('\\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ') && !x.includes('\\text'));
           const lone = Boolean(ck) && sl.geometry.layers.some((l) => ck.yTop <= l.yTop + 1e-6 && (l.yBottom === null || ck.yBottom >= l.yBottom - 1e-6));
-          const z0Line = rankine.length === 1 && rankine[0].includes(',\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot') === (lone && !wet) && !t1.some((x) => x !== rankine[0] && x.includes('z_0'));
-          checks.push(check(ck ? crm && shownNear(signed(crm[1]), ck.x) && shownNear(crm[2], ck.depth) && z0Line && (wet ? pwm && shownNear(pwm[2], wet.Pw) : !pwm)
+          const z0Line = rankine.length === 1 && rankine[0].includes(',\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot') === (lone && !wet);
+          // z_0 dazu mit den Zahlen der Schicht am Riss, nicht kleiner als z_c (Prüfrunde 24.12.2026: Es stand nur die Formel da)
+          const limits = t1.filter((x) => x.startsWith('z_0 = '));
+          const crackLayer = ck && sl.geometry.layers.find((l) => ck.yTop <= l.yTop + 1e-6 && (l.yBottom === null || ck.yBottom >= l.yBottom - 1e-6));
+          const z0Shown = limits.length === 1 ? Number((limits[0].match(/ (?:=|\\approx) ([\d.]+)\\,\\text\{m\}$/) || [])[1]) : NaN;
+          const z0Want = crackLayer ? (2 * crackLayer.c) / (crackLayer.gamma * Math.tan((45 - crackLayer.phi / 2) * Math.PI / 180)) : NaN;
+          const z0Number = lone && !wet ? limits.length === 1 && shownNear(String(z0Shown), z0Want) && z0Shown >= Number(crm && crm[2]) : !limits.length;
+          checks.push(check(ck ? crm && shownNear(signed(crm[1]), ck.x) && shownNear(crm[2], ck.depth) && z0Line && z0Number && (wet ? pwm && shownNear(pwm[2], wet.Pw) : !pwm)
             : !crm && !rankine.length && !pwm && !s1.includes(de ? 'Zugriss' : 'Tension crack'),
           `${tag}: ${ck ? `Zugriss bei x = ${crm ? crm[1] : '?'} m, z_c = ${crm ? crm[2] : '?'} m, Grenze nach Rankine${lone && !wet ? ' mit z_0' : ''}${wet ? `, P_w = ${pwm ? pwm[2] : '?'} kN/m` : ''}` : 'kein Zugriss im Text'}`));
 
@@ -1249,7 +1255,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(t2.some((x) => x.startsWith('R_n = ') && x.includes('P_w \\cdot \\sin\\alpha_n') && x.includes('T_n = ') && x.endsWith('P_w \\cdot \\cos\\alpha_n')) === Boolean(wet),
             `${tag}: ${wet ? 'R_n und T_n der letzten Lamelle mit P_w' : 'keine Formel mit P_w'}`));
           const phiI = design ? '\\varphi_{d,i}' : '\\varphi_i';
-          const formula = `Q_i = \\dfrac{R_i / F - T_i}{m_{\\theta,i}},\\qquad m_{\\theta,i} = \\cos(\\alpha_i - \\theta) \\cdot \\left(1 + \\dfrac{\\tan(\\alpha_i - \\theta) \\cdot \\tan${phiI}}{F}\\right)`;
+          const formula = `Q_i = \\dfrac{R_i / F - T_i}{m_{\\theta,i}},\\qquad m_{\\theta,i} = \\cos(\\alpha_i - \\theta_Q) \\cdot \\left(1 + \\dfrac{\\tan(\\alpha_i - \\theta_Q) \\cdot \\tan${phiI}}{F}\\right)`;
           checks.push(check(t2.includes(formula) && t2.some((t) => t.startsWith(`R_i = ${design ? 'c_{d,i}' : 'c_i'} \\cdot l_i + `) && t.includes('T_i = ')),
             `${tag}: Formeln Q_i mit m_θ, R_i und T_i`));
           const rows = rowsOf(s2, 'data-free-slice');
@@ -1263,7 +1269,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           });
           const sumRow = (s2.match(/<tr class="sum">([\s\S]*?)<\/tr>/) || [])[1] || '';
           const sumCells = cellsOf(sumRow);
-          const units = s2.includes(`${design ? 'F<sub>d</sub>' : 'F'} = ${fixed(j.F, mid)} ${de ? 'und' : 'and'} θ = ${minus(fixed(j.theta, 2))}°`);
+          const units = s2.includes(`${design ? 'F<sub>d</sub>' : 'F'} = ${fixed(j.F, mid)} ${de ? 'und' : 'and'} θ<sub>Q</sub> = ${minus(fixed(j.theta, 2))}°`);
           checks.push(check(rowsOk && boxed === (mode === 'overview') && !/<tr data-slice=/.test(all) && zeroShown(sumCells[sumCells.length - 1]) && units,
             `${tag}: ${rows.length} Zeilen data-free-slice = ${j.slices.length} (α, m_θ, R, T, Q passen), ΣQ = ${sumCells[sumCells.length - 1]}, mit F und θ der Lösung, ${mode === 'overview' ? 'zugeklappt' : 'offen'}`));
           const ex = j.slices.reduce((b, s) => (!b || s.drive > b.drive ? s : b), null);
@@ -1286,11 +1292,11 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           const lastIt = its[its.length - 1];
           const itOk = mode === 'overview' ? its.length === 0 && !s3.includes('gb-sol-free-iter')
             : its.length === (j.iterations.length > 12 ? 10 : j.iterations.length) && its[0].cells[1] === minus(fixed(j.iterations[0].theta, 3))
-              && s3.includes(de ? 'aus der Suche: Ab θ = 0' : 'from the search: starting at θ = 0') === (j.iterations[0].theta !== 0) && !/Start (?:mit|with) θ = -/.test(s3) && s3.includes(de ? 'Bei waagrechten Zwischenkräften' : 'with horizontal interslice forces') === (j.iterations[0].theta === 0)
+              && s3.includes(de ? 'aus der Suche: Ab θ<sub>Q</sub> = 0' : 'from the search: starting at θ<sub>Q</sub> = 0') === (j.iterations[0].theta !== 0) && !/Start (?:mit|with) θ<sub>Q<\/sub> = -/.test(s3) && s3.includes(de ? 'Bei waagrechten Zwischenkräften' : 'with horizontal interslice forces') === (j.iterations[0].theta === 0)
               && lastIt.k === j.iterations.length - 1 && lastIt.cells[1] === minus(fixed(j.theta, 3)) && shownNear(lastIt.cells[2], j.F) && shownNear(lastIt.cells[3], j.F)
               && s3.includes(de ? `${j.iterations.length - 1} Schritt` : `${j.iterations.length - 1} step`);
           checks.push(check(itOk, `${tag}: Iteration θ | F_f | F_m ${mode === 'overview' ? 'nicht gezeigt' : `mit ${its.length} Zeilen, letzte θ = ${lastIt ? lastIt.cells[1] : '?'}`}`));
-          const thm = find(/^\\theta = (-?[\d.]+)\^\\circ$/);
+          const thm = find(/^\\theta_Q = (-?[\d.]+)\^\\circ$/);
           const Fm = find(new RegExp(`^F_\\{\\\\text\\{Spencer\\}${idx}\\} = F_f = F_m = \\\\underline\\{\\\\underline\\{([\\d.]+)\\}\\}$`));
           const proof = sectionsOf(html.slice(iP))[0] || '';
           const pv = proofValue(proof);
@@ -1307,21 +1313,21 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             const [a, b] = t.slice(pre.length, -end.length).split(mid);
             return /^-?[\d.]+$/.test(a) && /^-?[\d.]+$/.test(b) ? [t, a, b] : null;
           }).find(Boolean);
-          const zText = s3.includes(ck ? (de ? 'Am Riss ist Z wieder 0' : 'At the crack Z is 0 again') : (de ? 'Am Eintritt ist Z wieder 0' : 'At the entry Z is 0 again'));
+          const zText = s3.includes(ck ? (de ? 'Am Riss ist S wieder 0' : 'At the crack Z is 0 again') : (de ? 'Am Eintritt ist S wieder 0' : 'At the entry Z is 0 again'));
           const yw = s3.includes(de ? 'auf y<sub>Pw</sub> = ' : 'at y<sub>Pw</sub> = ') === Boolean(wet);
           checks.push(check(p0 && shownNear(signed(p0[1]), j.point.x) && shownNear(signed(p0[2]), j.point.y) && rm && zeroShown(rm[1]) && zeroShown(rm[2]) && zText && yw
-            && t3.some((t) => t.startsWith(`\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i${pwTerm} = 0`)),
+            && t3.some((t) => t.startsWith(`\\sum Q_i(F_f, \\theta_Q) = 0,\\qquad \\sum Q_i(F_m, \\theta_Q) \\cdot a_i${pwTerm} = 0`)),
           `${tag}: Bezugspunkt P_0 = (${p0 ? `${p0[1]} | ${p0[2]}` : '?'}), Kontrolle ΣQ = ${rm ? rm[1] : '?'}, ΣQ·a${wet ? ' + P_w·(y_Pw − y_n)' : ''} = ${rm ? rm[2] : '?'}, Z = 0 ${ck ? 'am Riss' : 'am Eintritt'}`));
           const zr = rowsOf(s3, 'data-free-z');
           const zBoxed = /<details class="sol-details gb-sol-forces-box">[\s\S]*?<tr data-free-z=/.test(s3);
           const zOk = zr.length === zs.length && zeroShown(zr[0].cells[2]) && zeroShown(zr[zr.length - 1].cells[2])
             && zr.every((r, k) => r.k === k && shownNear(signed(r.cells[1]), zs[k].x) && shownNear(signed(r.cells[2]), zs[k].Z) && shownNear(signed(r.cells[3]), zs[k].E) && shownNear(signed(r.cells[4]), zs[k].X));
-          checks.push(check(zOk && zBoxed === (mode === 'overview') && t3.includes('Z_k = Z_{k-1} + Q_k,\\qquad Z_0 = 0,\\qquad E_k = Z_k \\cdot \\cos\\theta,\\qquad X_k = Z_k \\cdot \\sin\\theta'),
+          checks.push(check(zOk && zBoxed === (mode === 'overview') && t3.includes('S_k = S_{k-1} + Q_k,\\qquad S_0 = 0,\\qquad E_k = S_k \\cdot \\cos\\theta_Q,\\qquad X_k = S_k \\cdot \\sin\\theta_Q'.replaceAll('S_', de ? 'S_' : 'Z_')),
             `${tag}: ${zr.length} Zwischenkräfte Z, E, X = ${zs.length}, Z = 0 am Austritt und am Eintritt, ${mode === 'overview' ? 'zugeklappt' : 'offen'}`));
           const cm = find(new RegExp(`^F_\\{\\\\text\\{Spencer\\}${idx}\\} = ([\\d.]+) (<|=|>) ([\\d.]+) = F_\\{\\\\text\\{(?:Kreis|circle)\\}${idx}\\}$`));
           const relWant = governs || j.F < sl.circle.F ? '<' : j.F > sl.circle.F ? '>' : '=';
           const govText = infGov ? (de ? 'Massgebend ist aber die unendlich lange Böschung (Nachweis).' : 'The infinite slope governs, however (check).')
-            : governs ? (de ? 'Sie ist massgebend.' : 'it governs.') : (de ? 'Er bleibt massgebend.' : 'it remains governing.');
+            : governs ? (de ? 'Sie ist massgebend.' : 'it governs.') : (de ? 'Der Kreis bleibt massgebend.' : 'the circle still governs.');
           checks.push(check(cm && cm[2] === relWant && shownNear(cm[1], j.F) && shownNear(cm[3], sl.circle.F) && (relWant === '=' || cm[1] !== cm[3])
             && s3.includes(govText),
           `${tag}: Vergleich ${cm ? `${cm[1]} ${cm[2]} ${cm[3]}` : '(fehlt)'} mit dem Kreis (erwartet ${relWant})`));
@@ -1339,7 +1345,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             : governs ? (de ? 'Massgebend ist die freie Gleitfläche nach Spencer.' : 'The free slip surface (Spencer) governs.') : (de ? 'Massgebend ist der Gleitkreis nach Bishop.' : 'The slip circle (Bishop) governs.');
           checks.push(check(both && shownNear(both[1], sl.circle.F) && shownNear(both[2], j.F) && method === (infGov ? 'infinite' : governs ? 'Spencer' : de ? 'Kreis' : 'circle')
             && proof.includes(proofGov)
-            && proof.includes(de ? 'freier Gleitfläche nach Spencer' : 'free slip surface (Spencer)') && !/Janbu/.test(proof),
+            && (de ? /freier? Gleitfläche nach Spencer/ : /free slip surface \(Spencer\)/).test(proof) && !/Janbu/.test(proof),
           `${tag}: Nachweis mit F_Kreis = ${both ? both[1] : '?'} und F_Spencer = ${both ? both[2] : '?'}, massgebend ${method}`));
           // eigener Kreis: verglichen mit dem massgebenden F
           if (expect.own && sl.ownCircle && sl.ownCircle.valid) {
@@ -1348,7 +1354,7 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             const om = ot.map((t) => t.match(new RegExp(`^F_\\{\\\\text\\{(?:eigen|own)\\}${idx}\\} = ([\\d.]+) (<|\\\\approx|>) ([\\d.]+) = F_\\{${design ? 'd' : '\\\\min'}\\}$`))).find(Boolean);
             const text = infGov ? (de ? `Die unendlich lange Böschung (Schicht ${ig.nr}) bleibt massgebend` : `The infinite slope (layer ${ig.nr}) remains governing`)
               : governs ? (de ? 'Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend' : 'The free slip surface (Spencer, next section) remains governing')
-              : (de ? 'Der gesuchte Kreis bleibt massgebend' : 'The searched circle remains governing');
+              : (de ? 'Der Kreis aus der Suche bleibt massgebend' : 'The circle found by the search still governs');
             checks.push(check(om && shownNear(om[3], sl.F) && sl.ownCircle.compare.governs === sl.governs && (sl.ownCircle.compare.lower || own.includes(text)),
               `${tag}: eigener Kreis vergleicht mit dem massgebenden F = ${om ? om[3] : '?'} (${sl.governs})`));
           }
@@ -1433,6 +1439,64 @@ function freeOffChecks(core, models) {
   return checks;
 }
 
+// Lesertest und Textprüfung vom 24.12.2026: ein Zeichen je Grösse, Herkunft der Zahlen in jeder Stufe
+function readingGroup(core) {
+  const checks = [];
+  const keep = lang();
+  const show = (id, mode, lng = 'de', change = null) => {
+    setLanguage(lng, { store: false });
+    const base = exampleModel(id);
+    const model = change ? sanitizeModel({ ...clone(base), slope: { ...clone(base.slope), ...change } }) : base;
+    return slopeSolution(model, core.computeSlope(model), { mode, decimals: 2 }).html;
+  };
+  const texs = (html) => texLines(html).map((l) => l.tex);
+  try {
+    for (const mode of ['exam', 'explain']) {
+      const lehm = show('boeschung-lehm', mode);
+      const t = texs(lehm);
+      checks.push(check(t.some((x) => /^F_c = F_\{\\text\{tr\}\} \+/.test(x)) && lehm.includes('kein Wasser am Hang: Der Reibungsanteil ist darum F<sub>tr</sub>') && !/F trocken/.test(lehm), `${mode}: F_c = F_tr + … statt eines F ohne Index`));
+      checks.push(check(t.some((x) => /^x_\{\\text\{Krone\}\} = \\dfrac\{H\}\{\\tan\\theta\} - L/.test(x)) && !t.some((x) => /Austritt/.test(x)), `${mode}: x_Krone = H / tan θ − L gerechnet; „Austritt“ nur beim Gleitkreis`));
+      const w = t.find((x) => /^W_\{\d+\} = /.test(x)) || '';
+      const nums = (w.match(/\d+\.?\d*/g) || []).map(Number);
+      checks.push(check(nums.length === 5 && Math.abs(nums[1] * nums[2] * nums[3] - nums[4]) <= 0.01 && t.some((x) => /^W_i \\approx b_i/.test(x)) && lehm.includes('Höhe der Lamelle in ihrer Mitte x<sub>i</sub>, vom Gelände bis zum Kreis'), `${mode}: Gewicht der Beispiel-Lamelle nachrechenbar („${w}“)`));
+      checks.push(check(t.some((x) => /^\\alpha_\{\d+\} = \\arcsin\\dfrac\{x_\{\d+\} - x_M\}\{R\} = /.test(x)), `${mode}: Neigung der Beispiel-Lamelle mit Zahlen`));
+      checks.push(check(/m<sub>α<\/sub> mit F = [\d.]+ aus dem nächsten Schritt/.test(lehm), `${mode}: m_α nennt, woher F kommt`));
+      const wet = texs(show('boeschung-hangwasser', mode));
+      checks.push(check(wet.some((x) => /^F_h = /.test(x)) && !wet.some((x) => /F_m(?!in)|F_\{m[,}\d]/.test(x)), `${mode}: Hangwasser im Überschlag heisst F_h, F_m ist nur das F der Momente nach Spencer`));
+      const free = show('boeschung-weiche-schicht', mode);
+      const freePart = free.slice(free.indexOf('Lamellen nach Spencer'), free.indexOf('Kräfte- und Momentengleichgewicht'));
+      checks.push(check(freePart.length > 500 && !texs(freePart).some((x) => /\\theta(?!_Q|,)/.test(x)) && texs(free).some((x) => x.startsWith('S_k = S_{k-1} + Q_k')) && !texs(free).some((x) => /Z_k/.test(x)), `${mode}: Neigung der Zwischenkräfte θ_Q, Zwischenkraft S_k`));
+      const en = show('boeschung-lehm', mode, 'en');
+      checks.push(check(texs(en).some((x) => /^x_\{\\text\{crest\}\}/.test(x)) && en.includes('from the next step') && en.includes('height at the middle'), `${mode}: dasselbe auf Englisch`));
+    }
+    // Änderungsprüfung vom 24.12.2026: P, U und α der Beispiel-Lamelle gehen aus den gezeigten Zahlen auf, auch bei schmalen
+    // Lamellen und kleinen Kreisen (vorher 15 · 0.25 ≈ 3.70, und α wich um 0.6° ab)
+    const thin = { ...clone(exampleModel('boeschung-lehm')), layers: [[0.3, 19.5, 32, 8], [0.5, 18.5, 16, 3], [10, 21, 34, 20]].map(([h, gamma, phi, c], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })) };
+    const wetLoad = exampleModel('boeschung-gws-auflast');
+    const narrow = { ...clone(wetLoad), q: 15, slope: { ...clone(wetLoad.slope), qDist: 0.5, qWidth: 0.6 } };
+    const val = (x) => Number(String(x).replace(/[()\s]/g, ''));
+    for (const [name, raw] of [['Beispiel mit Wasser und Auflast', wetLoad], ['schmale Auflast', narrow], ['dünne Schichten', thin]]) {
+      setLanguage('de', { store: false });
+      const model = sanitizeModel(clone(raw));
+      const list = texs(slopeSolution(model, core.computeSlope(model), { mode: 'exam', decimals: 2 }).html);
+      let seen = 0;
+      const bad = [];
+      for (const x of list) {
+        const prod = x.match(/^([PU])_\{\d+\} = .*? = ([\d.]+) \\cdot ([\d.]+) (?:=|\\approx) ([\d.]+)/);
+        if (prod) { seen++; if (Math.abs(val(prod[2]) * val(prod[3]) - val(prod[4])) > 0.0005 * val(prod[2]) + 0.005 * val(prod[3]) + 0.0051) bad.push(x); }
+        const arc = x.match(/^\\alpha_\{\d+\} = .*\\dfrac\{(-?[\d.]+) - (\(?-?[\d.]+\)?)\}\{([\d.]+)\} (?:=|\\approx) (-?[\d.]+)\^/);
+        if (arc) { seen++; if (Math.abs((Math.asin((val(arc[1]) - val(arc[2])) / val(arc[3])) * 180) / Math.PI - val(arc[4])) > 0.0505) bad.push(x); }
+      }
+      checks.push(check(seen >= (name === 'dünne Schichten' ? 1 : 2) && !bad.length, `${name}: P, U und α der Lamelle von Hand nachrechenbar (${seen} Zeilen)${bad.length ? `: ${bad[0]}` : ''}`));
+    }
+    const lines = [show('boeschung-lehm', 'explain'), show('boeschung-weiche-schicht', 'explain'), show('boeschung-hangwasser', 'explain')].join(' ');
+    checks.push(check(!/zu tief|gesuchte[nr]? Kreis|Starrkörper/.test(lines.replace(/<[^>]+>/g, '')), 'Wortlaut: „zu klein“ statt „zu tief“, „Kreis aus der Suche“, „ebene Gleitfuge“'));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsweg Böschung – ein Zeichen je Grösse, Herkunft der Zahlen', checks };
+}
+
 export async function testGroups() {
   const groups = [];
   for (const h of HAND) groups.push({ title: `Lösungsweg Böschung – ${h.name}`, checks: caseChecks(h.name, h.model, h.sl) });
@@ -1464,6 +1528,7 @@ export async function testGroups() {
     if (n > 0) checks.push(...bermChecks(ex.id, model, sl, { berms: n }));
   }
   groups.push({ title: 'Lösungsweg Böschung – Beispiele mit computeSlope', checks });
+  groups.push(readingGroup(core));
 
   // eigene Böschungen mit Bermen
   const bermGroup = [];

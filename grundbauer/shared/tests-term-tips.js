@@ -55,6 +55,11 @@ export function termTipChecks({ terms = TERMS, sample = null } = {}) {
       const labels = marked.map((el) => el.getAttribute('aria-label'));
       const missing = sample.expect.filter((label) => !labels.includes(label));
       checks.push({ ok: !missing.length, text: `„Erklärt“: markiert ${labels.join(', ') || 'nichts'}${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}` });
+      // TX-8: ΣM ist ein Ziel über Σ und M (vorher nur über „Σ“)
+      const sum = marked.find((el) => (el.getAttribute('aria-label') || '').startsWith('Σ'));
+      // Probe der App mit Σ (erwartet): dann muss das Ziel da sein, sonst prüfte der Test still nichts
+      const wantsSum = sample.expect.some((label) => label.startsWith('Σ'));
+      if (sum || wantsSum) checks.push({ ok: !!sum && /^Σ\S/.test(sum.textContent.replace(/\u200b/g, '')), text: `Σ samt Folgezeichen als ein Ziel: „${sum ? sum.textContent.replace(/\u200b/g, '') : 'kein Σ markiert'}“ (TX-8)` });
       const keyboard = marked.every((el) => el.tabIndex === 0 && el.getAttribute('role') === 'button' && document.getElementById(el.getAttribute('aria-describedby')));
       checks.push({ ok: marked.length > 0 && keyboard, text: 'jedes markierte Zeichen: Tab-Stopp, Rolle Knopf, Beschreibung (aria-describedby)' });
       checks.push({ ok: marked.every((el) => !el.closest('[aria-hidden="true"]')), text: 'kein markiertes Zeichen in aria-hidden' });
@@ -70,6 +75,11 @@ export function termTipChecks({ terms = TERMS, sample = null } = {}) {
         const hidden = [...root.querySelectorAll('.katex-html')].every((el) => el.getAttribute('aria-hidden') === 'true');
         checks.push({ ok: !left && hidden, text: `„${other === 'exam' ? 'Prüfung' : 'Übersicht'}“: keine Markierung, KaTeX-Grafik wieder aria-hidden` });
       }
+      // wieder „Erklärt“: dieselbe Klammer um Σ und M, keine zweite darin
+      html0.dataset.solMode = 'explain';
+      refreshTermTips();
+      const pairs = root.querySelectorAll('[data-sym-pair]');
+      if (sum || wantsSum) checks.push({ ok: pairs.length === 1 && !pairs[0].querySelector('[data-sym-pair]') && pairs[0].classList.contains('sym-tip'), text: `wieder „Erklärt“: ${pairs.length} Klammer um Σ und Folgezeichen, markiert` });
     } finally {
       if (mode) html0.dataset.solMode = mode;
       else delete html0.dataset.solMode;

@@ -197,6 +197,8 @@
 .gb-more { margin: 10px 0 0; font-size: 12.5px; }
 .gb-more > summary { display: inline-block; cursor: pointer; color: var(--accent); font-weight: 600; }
 .gb-more[open] > summary { margin-bottom: 4px; }
+.gb-nb { white-space: nowrap; } /* „M_max =“ blieb am Zeilenende allein stehen */
+.task-title .gb-nb { display: inline; color: inherit; font-size: inherit; } /* app.css macht aus jedem span im Titel eine graue Zeile */
 #anchorDetails:not([open]):has(.invalid) > summary { color: var(--red); } /* ein Feld darin ist falsch */
 .gb-coef-for strong { color: var(--text); }
 /* Beiwerte aus der Tabelle Kap. 8: nur angezeigt, nicht eingegeben */
@@ -302,6 +304,7 @@
 @container app (max-width: 980px) {
   .gb-layers td.tools button.icon { min-width: var(--ctl-h-touch); min-height: var(--ctl-h-touch); }
   .gb-more > summary { padding-block: 11px; margin-block: -6px; }
+  #anchorDetails > summary { padding-block: 13px; margin-block: -8px; } /* 44 px Tippziel */
   .self-check > summary { display: list-item; padding-top: 11px; padding-bottom: 11px; }
   .view-menu > summary { min-height: var(--ctl-h-touch); }
 }
@@ -510,9 +513,8 @@ html:not([data-theme="dark"]) .gb-tag.is-accent { color: #1d4ed8; }
 }
 
 /* ---------- Schrift-Zoom und Fensterhöhe ----------
-   Die Höhe der klebenden Eingabespalte mit Schrift-Zoom regelt jetzt shared/app.css selbst (100vh / --ui-zoom, dazu
-   --inputs-drop der zweizeiligen Kopfzeile). --gb-zoom (app.js, initZoom) braucht nur noch die Breitbild-Skizze
-   (css/figure.css). */
+   Die Höhe der klebenden Eingabespalte mit Schrift-Zoom regelt shared/app.css selbst (100vh / --ui-zoom, dazu
+   --inputs-drop der zweizeiligen Kopfzeile); die Breitbild-Skizze (css/figure.css) teilt ebenso durch --ui-zoom. */
 
 /* ---------- Breitbild (Knopf «▥ Breitbild», app.js initWide) ---------- */
 /* Ab 1400 px drei Spalten: Eingabe | Skizze | Ergebnisse und Lösungsweg. Die Skizze bleibt beim Blättern stehen.

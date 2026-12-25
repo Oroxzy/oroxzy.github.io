@@ -11,7 +11,7 @@ import {
   Labels, ln, ptsText, pg, rectPts, arrow, dimV, dimVLabel, soilFill, restFill, waterTint, terrain, waterMark,
   loadArrows, svgRoot, soilBook, skg, labIn, registerSketches,
 } from './solution-sketch.js';
-const nfUp = (v, d) => minus(fixedUp(v, d)); // Mindestmass (T_massg, L_Profil, t_erf) aufgerundet wie Kopf und Karte
+const nfUp = (v, d) => minus(fixedUp(v, d)); // Mindestmass (T_massg, L_Profil, t_hyd) aufgerundet wie Kopf und Karte
 
 // Hinweis unter dem Bild: bricht am Wort um, statt in kleiner Schrift auf einer Zeile zu stehen (oder zu entfallen)
 function putNote(lab, x, y, content, opts = {}) {
@@ -351,7 +351,7 @@ function heaveSketch(d) {
   return svgRoot(W, Math.max(F.yBot + 6, lab.bottom + 3), body + lab.svg, aria);
 }
 
-// Einbindetiefe: which 'length' (L = γ_G·α·H′, T_erf, eingegebenes T) oder 'governing' (T_erf, t_erf, T_massg, Profillänge)
+// Einbindetiefe: which 'length' (L = γ_G·α·H′, T_erf, eingegebenes T) oder 'governing' (T_erf, t_hyd, T_massg, Profillänge)
 function embedmentSketch(d) {
   const sh = d.sheet;
   const which = d.which === 'governing' ? 'governing' : 'length';
@@ -362,6 +362,7 @@ function embedmentSketch(d) {
   const u = Math.max(0, num(sh.u));
   const Treq = fin(sh.Treq) ? Math.max(0, sh.Treq) : null;
   const hyd = sh.hydraulic;
+  const TreqText = Treq === null ? '' : (sh.method === 'beam' ? nfUp : nf)(Treq, dd); // beim Durchlaufträger aufgerundet wie im Lösungsweg
   const treq = which === 'governing' && hyd && hyd.needed && hyd.valid && fin(hyd.treq) ? Math.max(0, hyd.treq) : null;
   const Tgov = which === 'governing' && fin(sh.Tgov) ? Math.max(0, sh.Tgov) : null;
   if (which === 'governing' && Tgov === null) return '';
@@ -444,15 +445,15 @@ function embedmentSketch(d) {
       });
     });
   } else {
-    // eine Masslinie T_massg; die beiden erforderlichen Tiefen als Marken darauf (T_erf aus Kap. 8, t_erf aus dem
+    // eine Masslinie T_massg; die beiden erforderlichen Tiefen als Marken darauf (T_erf aus Kap. 8, t_hyd aus dem
     // hydraulischen Grundbruch), die Zahl links daneben
     const x = xr(0);
     const yGov = F.Y(H + Tgov);
     body += skg('Tg', dimV(x, yH, yGov, { color: HL(), ext: [[F.xp + 3, yGov]] }));
     lab.block(x - 2, Math.min(yH, yGov), x + 2, Math.max(yH, yGov));
     const marks = [];
-    if (Treq !== null) marks.push({ z: H + Treq, text: `T_{${L('erf', 'req')}} = ${nf(Treq, dd)}`, color: P.active });
-    if (treq !== null) marks.push({ z: H + treq, text: `t_{${L('erf', 'req')}} = ${nf(treq, dd)}`, color: P.water });
+    if (Treq !== null) marks.push({ z: H + Treq, text: `T_{${L('erf', 'req')}} = ${TreqText}`, color: P.active });
+    if (treq !== null) marks.push({ z: H + treq, text: `t_{hyd} = ${nfUp(treq, dd)}`, color: P.water });
     marks.forEach((k) => {
       const y = F.Y(k.z);
       body += ln(F.xp + 3, y, x - 6, y, k.color, { w: 0.8, dash: '3 2' }) + ln(x - 6, y, x + 6, y, k.color, { w: 1.6 });
@@ -498,7 +499,7 @@ function embedmentSketch(d) {
 
   const aria = which === 'length'
     ? `${L('Skizze zur Länge und Einbindetiefe', 'Sketch of the length and embedment depth')}: L_${L('erf', 'req')} = ${nf(Lh, dd)} m ${fin(sh.Hfict) && sh.Hfict < H - EPS ? L(`ab der fiktiven Oberkante ${nf(H - sh.Hfict, dd)} m unter OK Gelände`, `from the fictitious top ${nf(H - sh.Hfict, dd)} m below ground level`) : L('ab OK Gelände', 'from ground level')}, H = ${nf(H, m)} m, T_${L('erf', 'req')} = ${nf(Treq, dd)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m.`
-    : `${L('Skizze zur massgebenden Einbindetiefe', 'Sketch of the governing embedment depth')}: T_${L('massg', 'gov')} = ${nfUp(Tgov, dd)} m${Treq !== null ? `, T_${L('erf', 'req')} = ${nf(Treq, dd)} m` : ''}${treq !== null ? `, t_${L('erf', 'req')} = ${nfUp(treq, dd)} m` : ''}, H = ${nf(H, m)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m${fin(sh.length) ? `, ${L('Profillänge', 'section length')} ${nfUp(sh.length, dd)} m` : ''}.`;
+    : `${L('Skizze zur massgebenden Einbindetiefe', 'Sketch of the governing embedment depth')}: T_${L('massg', 'gov')} = ${nfUp(Tgov, dd)} m${Treq !== null ? `, T_${L('erf', 'req')} = ${TreqText} m` : ''}${treq !== null ? `, t_hyd = ${nfUp(treq, dd)} m` : ''}, H = ${nf(H, m)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m${fin(sh.length) ? `, ${L('Profillänge', 'section length')} ${nfUp(sh.length, dd)} m` : ''}.`;
   return svgRoot(W, Math.max(F.yBot + 6, lab.bottom + 3), body + lab.svg, aria);
 }
 
@@ -591,7 +592,10 @@ function sheetSystemSketch(d) {
     body += ln(F.xp, ya, end[0], end[1], P.ink, { w: 1 }) + ln(F.xp + 48, ya + 9.8, end[0], end[1], P.ink, { w: 3.4, cap: 'round' });
     body += `<rect x="${r1(F.xp - 4)}" y="${r1(ya - 3)}" width="4" height="6" fill="${P.ink}"/>`;
     for (let i = 0; i < 4; i++) lab.block(F.xp + i * 19.5, ya + i * 4 - 3, F.xp + (i + 1) * 19.5, ya + (i + 1) * 4 + 3);
-    lab.put([{ x: end[0] + 4, y: end[1] + 3 }, { x: end[0] + 4, y: end[1] + 11 }, { x: end[0] + 4, y: end[1] - 5 }, { x: F.xp + 6, y: ya - 5 }, { x: F.xp + 30, y: ya + 22 }, { x: F.xp + 30, y: ya - 8 }], '0.2 · H', { size: 8.5, color: P.muted });
+    // Tiefe des Ankerkopfs als Mass an der Wand: Am Ende des Verpresskörpers las sich „0.2 · H“ als dessen Tiefe
+    body += dimV(F.xp + 8, yG, ya, { color: P.muted });
+    lab.block(F.xp + 5, yG, F.xp + 11, ya);
+    lab.put([{ x: F.xp + 14, y: (yG + ya) / 2 + 4 }, { x: F.xp + 14, y: ya - 3 }, { x: F.xp + 30, y: ya - 3 }, { x: F.xp + 14, y: ya + 22 }, { x: F.xp + 30, y: ya + 22 }], '0.2 · H', { size: 8.5, color: P.muted });
   }
   if (wet) {
     // über der Linie mit Abstand (der Index stand auf ihr, das z war angeschnitten), sonst darunter
@@ -977,7 +981,7 @@ function sheetProfileSketch(d) {
   return svgRoot(W, lab.bottom + 5, body + lab.svg, aria);
 }
 
-// Erforderliche Einbindetiefe aus dem Grundbruch: Prisma bis t_erf, vorhandener Teil und fehlender Teil
+// Erforderliche Einbindetiefe aus dem Grundbruch: Prisma bis t_hyd, vorhandener Teil und fehlender Teil
 // d: { sheet, pieces: [{ top, bottom, gammaEff }], decimals }
 function heaveDepthSketch(d) {
   const sh = d.sheet;
@@ -1008,7 +1012,7 @@ function heaveDepthSketch(d) {
   const yB = F.yBot + size + 3; // erste Zeile unter dem Boden
   body += pileRect(F.xp, F.Y(-u) - 3, yToe);
   lab.block(F.xp - 2, F.Y(-u) - 3, F.xp + 2, Math.max(yToe, yReq));
-  // Gelände, Wasserspiegel und Sohle sperren: „t_erf = 0.09“ und „T = 0.50“ waren von ihnen durchgestrichen (B8)
+  // Gelände, Wasserspiegel und Sohle sperren: „t_hyd = 0.09“ und „T = 0.50“ waren von ihnen durchgestrichen (B8)
   blockH(lab, F.xp, W - 4, F.Y(0));
   blockH(lab, F.xp + 2, W - 4, yW);
   blockH(lab, 4, F.xp - 2, yH, true);
@@ -1016,7 +1020,7 @@ function heaveDepthSketch(d) {
   if (missing) body += ln(F.xp, yToe, F.xp, yReq, P.active, { w: 2.4, dash: '4 3' });
   body += ln(F.xp + 2, yW, W - 4, yW, P.water, { w: 1.2 }) + waterMark(W - 30, yW) + ln(4, yH, F.xp - 2, yH, P.water, { w: 1.2 });
   lab.block(W - 35, yW - 8, W - 25, yW + 6);
-  // Prisma vor der Wand bis t_erf: vorhanden (bis T) voll, fehlend gestrichelt; Stücke mit eigenem γ′ als Teile
+  // Prisma vor der Wand bis t_hyd: vorhanden (bis T) voll, fehlend gestrichelt; Stücke mit eigenem γ′ als Teile
   const wP = Math.min(F.xp - 58, Math.max(14, (Math.max(T, treq) / 2) * F.s));
   const xP = F.xp - 1.6 - wP;
   const pieces = Array.isArray(d.pieces) && d.pieces.length ? d.pieces.filter((p) => fin(p.top) && fin(p.bottom)) : [{ top: H, bottom: H + treq, gammaEff: NaN }];
@@ -1033,30 +1037,30 @@ function heaveDepthSketch(d) {
       if (fin(p.gammaEff)) labIn(lab, `g${i + 1}`, () => lab.put([{ x: xP + wP / 2, y: (F.Y(z1) + F.Y(z2)) / 2 + 3, anchor: 'middle' }], `γ′ = ${ang(p.gammaEff)}`, { size: 8.5, color: P.ink }));
     } else body += piece;
   });
-  // Auftrieb verlangt G′_erf: Pfeil nach oben unter dem Prisma
+  // G′_erf ist ein Gewicht: Pfeil nach unten, in der Farbe von G′ (Skizze zum Grundbruch)
   const xA = xP + wP / 2;
-  body += skg('Greq', arrow(xA, yReq + 20, xA, yReq + 2, P.water, { w: 2, head: 7 }));
+  body += skg('Greq', arrow(xA, yReq + 2, xA, yReq + 20, P.result, { w: 2, head: 7 }));
   lab.block(xA - 3, yReq, xA + 3, yReq + 20);
   const gqText = `G′_{${L('erf', 'req')}} = ${nf(hyd.Greq, dd)}`;
-  // Hilfslinie des eingegebenen T vorher sperren: «G′_erf = …» lag sonst auf ihr, wenn der Fuss knapp unter t_erf liegt
+  // Hilfslinie des eingegebenen T vorher sperren: «G′_erf = …» lag sonst auf ihr, wenn der Fuss knapp unter t_hyd liegt
   if (T > EPS) blockH(lab, 32, xP, yToe);
   // dazu knapp über und unter dieser Hilfslinie, bevor die Zahl unter den Rahmen ausweicht (T = 4.90: 33 px vom Pfeil, A32O)
   const nearToe = T > EPS ? [yToe - 3, yToe + size + 3].filter((y) => y > yReq + 4 && y < yB - 2).flatMap((y) => [{ x: xA + 6, y }, { x: xA - 6, y, anchor: 'end' }]) : [];
-  labIn(lab, 'Greq', () => lab.put([{ x: xA + 6, y: yReq + 15 }, { x: xA - 6, y: yReq + 15, anchor: 'end' }, { x: 8, y: yReq + 15 }, ...nearToe, { x: xA + 6, y: yB }, { x: xA - 6, y: yB, anchor: 'end' }], gqText, { size, color: P.water, weight: 700 })
-    || lab.put([{ x: xA + 6, y: yB }], gqText, { size, color: P.water, weight: 700, force: true }));
-  // t_erf (links aussen) und eingegebenes T (daneben)
+  labIn(lab, 'Greq', () => lab.put([{ x: xA + 6, y: yReq + 15 }, { x: xA - 6, y: yReq + 15, anchor: 'end' }, { x: 8, y: yReq + 15 }, ...nearToe, { x: xA + 6, y: yB }, { x: xA - 6, y: yB, anchor: 'end' }], gqText, { size, color: P.result, weight: 700 })
+    || lab.put([{ x: xA + 6, y: yB }], gqText, { size, color: P.result, weight: 700, force: true }));
+  // t_hyd (links aussen) und eingegebenes T (daneben)
   const x1 = 12;
   const x2 = 32;
   body += skg('t', dimV(x1, yH, yReq, { color: HL(), ext: [[xP, yReq]] }));
   lab.block(x1 - 2, yH, x1 + 2, yReq);
-  // beide Masslinien und ihre Hilfslinien sperren, bevor die Zahlen gesetzt werden («t_erf = …» lag auf der Masslinie
-  // von T, «T = …» auf der Hilfslinie von t_erf)
+  // beide Masslinien und ihre Hilfslinien sperren, bevor die Zahlen gesetzt werden («t_hyd = …» lag auf der Masslinie
+  // von T, «T = …» auf der Hilfslinie von t_hyd)
   blockH(lab, x1, xP, yReq);
   if (T > EPS) {
     lab.block(x2 - 2, yH, x2 + 2, yToe);
     blockH(lab, x2, xP, yToe);
   }
-  const tText = `t_{${L('erf', 'req')}} = ${nf(treq, dd)}`;
+  const tText = `t_{hyd} = ${nfUp(treq, dd)}`;
   labIn(lab, 't', () => dimVLabel(lab, x1, yH, yReq, tText, { color: HL(), size, side: 'right' })
     || lab.put([{ x: x1 - 6, y: yReq + size + 4 }, { x: x1 - 6, y: yH - 6 }, { x: x1 - 6, y: yB }], tText, { size, color: HL(), weight: 700 })
     || lab.put([{ x: x1 - 6, y: yB }], tText, { size, color: HL(), weight: 700, force: true }));
@@ -1065,7 +1069,7 @@ function heaveDepthSketch(d) {
     lab.block(x2 - 2, yH, x2 + 2, yToe);
     labIn(lab, 'Tin', () => dimVLabel(lab, x2, yH, yToe, `T = ${nf(T, m)}`, { size: size - 0.5, side: 'right' }));
   } else {
-    // ohne Einbindung: „T = 0.00“ über der Sohle (die Zeile „T ≥ t_erf“ der Rechnung hätte sonst kein Gegenstück, B13)
+    // ohne Einbindung: „T = 0.00“ über der Sohle (die Zeile „T ≥ t_hyd“ der Rechnung hätte sonst kein Gegenstück, B13)
     labIn(lab, 'Tin', () => lab.put([{ x: x2 + 4, y: yH - 6 }, { x: xP - 4, y: yH - 6, anchor: 'end' }], `T = ${nf(T, m)}`, { size: size - 0.5 }));
   }
   // h_w rechts
@@ -1078,7 +1082,7 @@ function heaveDepthSketch(d) {
     lab.put([{ x: xd - 4, y: Math.max(yW, yH) + size + 4, anchor: 'end' }, { x: F.xp + 8, y: Math.max(yW, yH) + size + 4 }, { x: W - 6, y: yB, anchor: 'end' }], hwText, { size: size - 0.5, color: P.water });
   }
   if (missing) lab.put([{ x: F.xp + 6, y: (yToe + yReq) / 2 + 3 }, { x: F.xp + 6, y: yReq + 12 }], L('fehlt', 'missing'), { size: 8.5, color: P.active, weight: 600 });
-  const aria = `${L('Skizze zur erforderlichen Einbindetiefe aus dem hydraulischen Grundbruch', 'Sketch of the required embedment depth from hydraulic heave')}: t_${L('erf', 'req')} = ${nf(treq, dd)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m`
+  const aria = `${L('Skizze zur erforderlichen Einbindetiefe aus dem hydraulischen Grundbruch', 'Sketch of the required embedment depth from hydraulic heave')}: t_hyd = ${nfUp(treq, dd)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m`
     + `${missing ? ` (${L('der fehlende Teil ist gestrichelt', 'the missing part is dashed')})` : ''}, G′_${L('erf', 'req')} = ${nf(hyd.Greq, dd)} kN/m², h_w = ${nf(num(hyd.hw), m)} m.`;
   return svgRoot(W, Math.max(F.yBot + 6, lab.bottom + 3), body + lab.svg, aria);
 }

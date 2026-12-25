@@ -38,8 +38,8 @@ import './messages-wall.js'; // meldet die Texte zu den Codes dieses Bereichs an
 // ---------- Feste Werte der Desktop-App ----------
 export const WALL_GAMMA_CONCRETE = 25; // Beton [kN/m³] (StuetzwandBerechnung :1071-1074)
 export const WALL_GAMMA_PASSIVE = 0.7; // Faktor auf passive Momente beim Kippen „γ_passiv“ (:1130)
-// Lastfaktor γ_G auf der Eigenlast beim Gleiten (günstig: das Gewicht weckt die Reibung), Desktop „GammaG“ (:1131,
-// :1692). Er wirkt auf jede Vertikalkraft aus Eigenlast (Beton, Boden, ständige Auflast G_q): N_d = γ_G·N – also auch
+// Lastfaktor γ_G,stb auf der Eigenlast beim Gleiten (günstig: das Gewicht weckt die Reibung), Desktop „GammaG“ (:1131,
+// :1692). Er wirkt auf jede Vertikalkraft aus Eigenlast (Beton, Boden, ständige Auflast G_q): N_d = γ_G,stb·N – also auch
 // auf V·sin α_s in T_d, nicht aber auf den Sohlwasserdruck U und das charakteristische H (Entscheid Prüfrunde 26-12).
 export const WALL_GAMMA_G_SLIDING = 0.8;
 export const WALL_GAMMA_E_INF = 0.7; // Faktor auf den passiven Widerstand beim Gleiten „γ_E,inf“ (:1133, :1696)
@@ -52,7 +52,7 @@ export const WALL_AXES_ORDER = ['toeL', 'wallL', 'wallR', 'heelR']; // Fallback-
 export const WALL_GAMMA_WATER_TIPPING = 1.05; // Wasserdruck beim Kippen (γ_sup)
 export const WALL_GAMMA_WATER_SLIDING = 1.2; // Wasserdruck beim Gleiten (γ_sup)
 export const WALL_GAMMA_Q = 1.5; // Erddruck aus einer veränderlichen Auflast (Kategorie Q1, Q2)
-export const WALL_GAMMA_G_SURCHARGE = 1.35; // Erddruck aus einer ständigen Auflast (Kategorie G, GE)
+export const WALL_GAMMA_G_SURCHARGE = 1.35; // γ_G,dst: Erddruck aus einer ständigen Auflast (Kategorie G, GE)
 // Sohlwasserdruck U (Entscheid 08.12.2026): beim Kippen wie der Wasserdruck × 1.05, beim Gleiten × 1.20 (mindert N′)
 export const WALL_GAMMA_UPLIFT_TIPPING = WALL_GAMMA_WATER_TIPPING;
 export const WALL_GAMMA_UPLIFT_SLIDING = WALL_GAMMA_WATER_SLIDING;
@@ -1249,7 +1249,7 @@ export function computeWall(model, ep, options = {}) {
     const group = item.type === 'surcharge' ? 'surcharge' : item.side === 'water' ? 'water' : 'earth';
     rows.push({ kind: 'pressure', pressure: index, side: item.side, type: item.type, nr: item.nr, piece: item.piece, F: item.F, lever: item.lever, M: item.M, use, group, down: item.M >= 0 });
   });
-  // Sohlwasserdruck U: senkrecht zur Sohle, Hebel entlang der Sohle (s_U − s_K, s_K = x_K / cos α_s). Hinter der Achse
+  // Sohlwasserdruck U: senkrecht zur Sohle, Hebel entlang der Sohle (x_U − x_K; geneigt x′_U − x′_K mit x′_K = x_K / cos α_s). Hinter der Achse
   // hebt er die Mauer an der Ferse an und kippt (× γ_W wie der Wasserdruck); vor der Achse (Achse an der Ferse) wird
   // seine günstige Wirkung nicht angesetzt.
   if (uplift) {
@@ -1337,7 +1337,7 @@ export function computeWall(model, ep, options = {}) {
   const gammaWSlide = WALL_GAMMA_WATER_SLIDING;
 
   // Lasten um die Spornspitze (Sohldruck und überdrückte Breite beim Gleiten): Gewichte mit ihrem x, Druckanteile mit
-  // ihrer Höhe y über der Spornspitze (ohne Sohlenneigung = Hebel), U mit s_U entlang der Sohle
+  // ihrer Höhe y über der Spornspitze (ohne Sohlenneigung = Hebel), U mit x_U entlang der Sohle
   const inclinedSole = g.soleAngle > 0;
   const cosS = inclinedSole ? Math.cos(g.soleAngle * RAD) : 1;
   const sinS = inclinedSole ? Math.sin(g.soleAngle * RAD) : 0;
@@ -1365,7 +1365,7 @@ export function computeWall(model, ep, options = {}) {
     const Mh = pressures.reduce((s, item) => s + momentToe(item), 0);
     const Nk = (inclinedSole ? N * cosS + Hk * sinS : N) - Uk;
     const Mk = Mv.total + Mh - MU;
-    cohesionWidth = { N: Nk, M: Mk, b: bS, kern: bS / 6, xR: null, e: null, a: null, full: false, L: 0 };
+    cohesionWidth = { N: Nk, M: Mk, Mv: Mv.total, Mh, MU, b: bS, kern: bS / 6, xR: null, e: null, a: null, full: false, L: 0 };
     if (bS > 0 && Nk > 0) {
       cohesionWidth.xR = Mk / Nk;
       cohesionWidth.e = Math.abs(bS / 2 - cohesionWidth.xR);
@@ -1455,7 +1455,7 @@ export function computeWall(model, ep, options = {}) {
   // Sohldruck (SetzeSohldruckResultat :1154): Momente um die linke Fundamentkante. Geneigte Sohle: Sohldruck auf der
   // schiefen Länge b′ = b / cos α_s mit der Normalkraft N′ = V·cos α_s + H·sin α_s (H = Σ treibend − Σ haltend,
   // charakteristisch). Das Moment um die untere Spornecke bleibt dasselbe; x_R und e zählen entlang der Sohle. sp.b und
-  // sp.N sind dann b′ und N′ (V, H und bHorizontal stehen daneben). Sohlwasserdruck: N = N′ − U, M = M_v + M_h − U·s_U
+  // sp.N sind dann b′ und N′ (V, H und bHorizontal stehen daneben). Sohlwasserdruck: N = N′ − U, M = M_v + M_h − U·x_U
   // (wirksame Sohlpressung).
   const bearing = (V, Mv, list) => {
     const MhResisting = list.filter((item) => momentToe(item) > 0).reduce((s, item) => s + momentToe(item), 0);
@@ -1466,6 +1466,8 @@ export function computeWall(model, ep, options = {}) {
     const sp = {
       b: bS, N: Nn, kern: bS / 6, Mv, MhResisting, MhDriving, Mh: MhResisting - MhDriving, valid: false, inCore: false, gaping: false,
       inclined: inclinedSole, soleAngle: g.soleAngle, bHorizontal: b, V, H,
+      Hdriving: list.filter((item) => !item.resisting).reduce((s, item) => s + Math.abs(item.F), 0),
+      Hresisting: list.filter((item) => item.resisting).reduce((s, item) => s + Math.abs(item.F), 0),
     };
     if (uplift) Object.assign(sp, { Nload, U: Uk, sU: uplift.s, MU });
     if (bS > 0 && Nn > 0) {
@@ -1504,10 +1506,12 @@ export function computeWall(model, ep, options = {}) {
   // Veränderliche Auflast (Kategorie Q1, Q2, Entscheid 08.12.2026): zusätzlich ohne q – ohne ihren lotrechten Anteil auf
   // der Ferse und ohne den Erddruck aus q. Massgebend ist zuerst ein Fall ohne gültigen Sohldruck (Resultierende
   // ausserhalb der Sohle), sonst die grössere Ausmitte e (gleiche Sohlbreite, Regel e ≤ b/6 bzw. b_Druck ≥ b/2), bei
-  // gleicher Ausmitte die grössere Randpressung. Oben im Ergebnis steht der massgebende Fall.
+  // gleicher Ausmitte die grössere Randpressung. Oben im Ergebnis steht der massgebende Fall. σ_max zählt für sich
+  // (sigmaCase, Entscheid des Nutzers 25.12.2026): Bei breiter Ferse ist e ohne q grösser, der Druck aber mit q (104.88 statt
+  // 134.45 kN/m² stand oben). Ohne gültigen Sohldruck im massgebenden Fall gibt es kein σ_max (null).
   if (!favourable && q > 0) {
     const list0 = pressureContributions(withoutSurcharge(ep), D, options, [], [], { q: 0, x: xAt, axisDrop });
-    const sp0 = bearing(Gc + Math.max(0, Gs), MvOf(false), list0);
+    const sp0 = { ...bearing(Gc + Math.max(0, Gs), MvOf(false), list0), parts: list0 }; // parts: für den Lösungsweg
     const worse = (a, c) => {
       if (a.valid !== c.valid) return !a.valid;
       if (!a.valid) return false;
@@ -1515,7 +1519,8 @@ export function computeWall(model, ep, options = {}) {
       return a.sigmaMax > c.sigmaMax + 1e-9;
     };
     const governing = worse(sp0, spQ) ? 'withoutQ' : 'withQ';
-    result.soilPressure = { ...(governing === 'withoutQ' ? sp0 : spQ), cases: { withQ: spQ, withoutQ: sp0 }, governing };
+    const sigmaCase = !spQ.valid || !sp0.valid ? null : sp0.sigmaMax > spQ.sigmaMax + 1e-9 ? 'withoutQ' : 'withQ';
+    result.soilPressure = { ...(governing === 'withoutQ' ? sp0 : spQ), cases: { withQ: spQ, withoutQ: sp0 }, governing, sigmaCase };
   }
 
   // Setzung (SetzeSetzungsResultat :1202) – nur mit Einflusstiefe, J_s und M_E der betroffenen Schichten

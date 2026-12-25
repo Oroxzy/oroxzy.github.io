@@ -1038,6 +1038,11 @@ export async function testGroups() {
       checks.push(check(lc && near(lc.withoutQ.e, lowE0, 1e-9) && near(lc.withQ.e, lowEQ, 1e-9) && low.r.soilPressure.governing === 'withoutQ'
         && near(low.r.soilPressure.N, 112.5, 1e-9) && near(low.r.soilPressure.e, lowE0, 1e-12) && lowE0 > lowEQ,
       `Sohldruck Q1, lange Ferse: ohne q e = ${lowE0.toFixed(4)} m > mit q e = ${lowEQ.toFixed(4)} m → massgebend ohne q`));
+      // σ_max für sich (Entscheid 25.12.2026): Der grösste Druck gehört hier zum Fall mit q, von Hand N/b·(1 + 6e/b)
+      const lowMaxQ = (142.5 / 3.4) * (1 + (6 * lowEQ) / 3.4);
+      const lowMax0 = (112.5 / 3.4) * (1 + (6 * lowE0) / 3.4);
+      checks.push(check(low.r.soilPressure.sigmaCase === 'withQ' && near(lc.withQ.sigmaMax, lowMaxQ, 1e-9) && near(lc.withoutQ.sigmaMax, lowMax0, 1e-9) && lowMaxQ > lowMax0 && q10.r.soilPressure.sigmaCase === 'withQ',
+        `Sohldruck Q1, lange Ferse: grösster Druck σ_max = ${lowMaxQ.toFixed(2)} mit q (ohne q ${lowMax0.toFixed(2)} kN/m²)`));
       // Setzung bleibt mit q: p = 142.5/3.4, s = p·B·J_s/(1000·M_E) = 142.5·0.5/40 000
       checks.push(check(low.r.settlement && near(low.r.settlement.p, 142.5 / 3.4, 1e-9) && near(low.r.settlement.s, (142.5 * 0.5) / 40000, 1e-12),
         'Setzung rechnet weiter mit der Auflast q (p = 142.5 / 3.4 kN/m²)'));

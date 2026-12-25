@@ -84,25 +84,53 @@ function setPath(object, path, value) {
   target[keys[keys.length - 1]] = value;
 }
 
-// Name einer Grösse für die Hinweise
+// Name einer Grösse für die Hinweise: Wort und Zeichen wie im Eingabefeld, nie der Pfad im Modell
 function fieldName(path) {
   const names = {
     H: ['Höhe H', 'height H'], q: ['Auflast q', 'surcharge q'], 'slope.angle': ['Neigung β', 'inclination β'],
-    alpha: ['Wandneigung α', 'wall inclination α'], beta: ['Geländeneigung β', 'ground inclination β'], delta: ['Wandreibung δ', 'wall friction δ'],
-    alphaP: ['α_p', 'α_p'], betaP: ['β_p', 'β_p'], pSole: ['Sohlauflast p_Sohle', 'base surcharge p_sole'], T: ['Einbindetiefe T', 'embedment T'],
+    alpha: ['Wandneigung α', 'wall inclination α'], beta: ['Geländeneigung β', 'ground inclination β'], delta: ['Wandreibung δ/φ', 'wall friction δ/φ'],
+    alphaP: ['Wandneigung α_p', 'wall inclination α_p'], betaP: ['Geländeneigung β_p', 'ground inclination β_p'], pSole: ['Auflast vor der Wand p_Sohle', 'surcharge in front of the wall p_exc'],
+    gws: ['Grundwasserspiegel z_GWS', 'groundwater level z_GWL'], qCategory: ['Kategorie der Auflast', 'surcharge category'], T: ['Einbindetiefe T', 'embedment T'],
     'footing.b': ['Breite b', 'width b'], 'footing.l': ['Länge l', 'length l'], 'footing.t': ['Einbindetiefe t', 'embedment t'],
-    'footing.VG': ['ständige Last V_G', 'permanent load V_G'],
+    'footing.VG': ['ständige Last V_G', 'permanent load V_G'], 'footing.VQ': ['veränderliche Last V_Q', 'variable load V_Q'],
+    'footing.eb': ['Ausmitte e_b', 'eccentricity e_b'], 'footing.el': ['Ausmitte e_l', 'eccentricity e_l'], 'footing.deltaR': ['Lastneigung δ_R', 'load inclination δ_R'],
+    'footing.alpha': ['Sohlneigung α', 'base inclination α'], 'footing.beta': ['Geländeneigung β', 'ground inclination β'], 'footing.zs': ['Einflusstiefe z_s', 'influence depth z_s'],
+    'footing.shape': ['Form', 'shape'],
+    'slope.n': ['Neigung 1 : n, n', 'inclination 1 : n, n'], 'slope.Freq': ['erforderliche Sicherheit F_erf', 'required factor of safety F_req'],
+    'slope.qDist': ['Abstand der Auflast a', 'distance of the surcharge a'], 'slope.qWidth': ['Breite der Auflast b', 'width of the surcharge b'], 'slope.toeLevel': ['Kote des Fusses', 'level of the toe'],
+    'slope.water': ['Wasser', 'water'], 'slope.method': ['Nachweis', 'check'],
+    'sheetPile.u': ['Kopfüberstand u', 'head projection u'], 'sheetPile.soil': ['Bodenart', 'soil type'], 'sheetPile.anchored': ['Anker', 'anchors'],
+    'wall.soleAngle': ['Sohlneigung α_s', 'base inclination α_s'],
   };
   const entry = names[path];
-  return entry ? L(entry[0], entry[1]) : path.replace(/^\w+\./, '');
+  if (entry) return L(entry[0], entry[1]);
+  if (path.startsWith('wall.')) {
+    const [base, sub] = wallDimSymbol(path.slice(5));
+    return sub ? `${base}_${sub}` : base;
+  }
+  return L('unbekannte Angabe', 'unknown value');
 }
 
-function unitOf(path) {
+// Wert einer Auswahl für die Hinweise, wie er in der Liste steht
+function choiceName(path, value) {
+  const names = {
+    'sheetPile.anchored': { ja: ['ja', 'yes'], nein: ['nein', 'no'] },
+    'sheetPile.soil': { fine: ['feinkörnig', 'fine-grained'], coarse: ['grobkörnig', 'coarse-grained'] },
+    'slope.water': { level: ['waagrechter GWS', 'horizontal GWL'], parallel: ['Hangwasser', 'seepage parallel to the ground'] },
+    'slope.method': { char: ['Kap. 9', 'ch. 9'], sia267: ['SIA 267', 'SIA 267'] },
+    'footing.shape': { strip: ['Streifen', 'strip'], rect: ['Rechteck', 'rectangle'] },
+    qCategory: { G: ['ständig', 'permanent'], GE: ['ständig (Erddruck)', 'permanent (earth pressure)'], Q1: ['veränderlich', 'variable'], Q2: ['veränderlich', 'variable'] },
+  };
+  const entry = names[path] && Object.hasOwn(names[path], value) ? names[path][value] : null;
+  return entry ? L(entry[0], entry[1]) : String(value).slice(0, 20);
+}
+
+function unitOf(path, model = null) {
   if (path === 'q' || path === 'pSole') return ' kN/m²';
   if (['slope.angle', 'alpha', 'beta', 'alphaP', 'betaP', 'footing.alpha', 'footing.beta', 'footing.deltaR', 'wall.soleAngle'].includes(path)) return '°';
   if (path.startsWith('wall.')) return ' cm';
-  if (['footing.VG', 'footing.VQ', 'slope.Freq', 'slope.n'].includes(path)) return '';
-  if (path === 'footing.VG') return '';
+  if (path === 'footing.VG' || path === 'footing.VQ') return model && model.mode === 'footing' && model.footing.shape === 'strip' ? ' kN/m' : ' kN';
+  if (path === 'slope.Freq' || path === 'slope.n' || fieldName(path) === L('unbekannte Angabe', 'unknown value')) return '';
   return ' m';
 }
 
@@ -112,7 +140,7 @@ export function isPhotoTask(task) {
 }
 
 // { model, lost, given }: model ist roh (app.js gibt es an sanitizeModel), lost sind kurze Texte für den Abschnitt
-// „Nicht übernommen oder ergänzt“ des Hinweises, given die Pfade, die vom Foto stammen. base(mode) liefert das
+// „Weggelassen oder von der App ergänzt“ des Hinweises, given die Pfade, die vom Foto stammen. base(mode) liefert das
 // Ausgangsmodell der Aufgabe (app.js: wie „Neu“ mit den Vorgaben des Modus; ohne: emptyModel). Wirft, wenn die
 // Antwort keine Grundbau-Aufgabe ist.
 export function photoTaskModel(task, base = null) {
@@ -165,8 +193,8 @@ export function photoTaskModel(task, base = null) {
       }
     });
     if (zero.length) {
-      lost.push(L(`φ = 0 (undrainiert) rechnet hier nicht: Schicht ${zero.join(', ')} mit φ = ${num(phiMin)}° übernommen.`,
-        `φ = 0 (undrained) cannot be calculated here: layer ${zero.join(', ')} adopted with φ = ${num(phiMin)}°.`));
+      lost.push(L(`Mit φ = 0 (undrainiert) rechnet diese Aufgabe nicht. Eingesetzt ist φ = ${num(phiMin)}°: Schicht ${zero.join(', ')}.`,
+        `This task cannot be calculated with φ = 0 (undrained). φ = ${num(phiMin)}° is used instead: layer ${zero.join(', ')}.`));
     }
   }
   if (['slope', 'footing', 'atRest'].includes(mode) && layers.some((layer) => layer.side === 'passive')) {
@@ -176,7 +204,7 @@ export function photoTaskModel(task, base = null) {
       : L('Schichten der passiven Seite: Diese Aufgabe rechnet nur mit den Schichten ab OK Gelände.', 'Layers of the passive side: this task only uses the layers from ground level.'));
   }
   if (layers.length > LIMITS.layers) {
-    lost.push(L(`Nur die ersten ${LIMITS.layers} Schichten übernommen.`, `Only the first ${LIMITS.layers} layers adopted.`));
+    lost.push(L(`Nur die ersten ${LIMITS.layers} Schichten übernommen.`, `Only the first ${LIMITS.layers} layers imported.`));
     layers = layers.slice(0, LIMITS.layers);
   }
   layers.forEach((layer, id) => { layer.id = id; });
@@ -187,10 +215,10 @@ export function photoTaskModel(task, base = null) {
   const keys = (soils) => soils.map((soil) => soil.key).sort().join(' / ');
   const chosen = numbered.filter(({ layer }) => several.has(layer)).map(({ layer, name }) => `${name} ${keys(several.get(layer))} → ${layer.soil}`);
   const open = numbered.filter(({ layer }) => tied.has(layer)).map(({ layer, name }) => `${name} ${keys(tied.get(layer))}`);
-  if (open.length) lost.push(L(`Bodenklassen mit gleichem φ, aber verschiedenem γ auf dem Blatt: ${open.join('; ')} – bitte die Klasse unter der Schicht wählen.`, `Soil classes with the same φ but different γ on the sheet: ${open.join('; ')} – please choose the class below the layer.`));
-  if (chosen.length) lost.push(L(`Mehrere Bodenklassen auf dem Blatt, genommen ist die mit dem kleineren φ: ${chosen.join('; ')}.`, `Several soil classes on the sheet, the one with the smaller φ is used: ${chosen.join('; ')}.`));
+  if (open.length) lost.push(L(`Mehrere Bodenklassen passen, sie haben dasselbe φ, aber ein anderes γ: ${open.join('; ')} – bitte die Klasse unter der Schicht wählen.`, `Several soil classes fit; they have the same φ but a different γ: ${open.join('; ')} – please choose the class below the layer.`));
+  if (chosen.length) lost.push(L(`Mehrere Bodenklassen auf dem Foto, genommen ist die mit dem kleineren φ: ${chosen.join('; ')}.`, `Several soil classes in the photo, the one with the smaller φ is used: ${chosen.join('; ')}.`));
   const absent = numbered.flatMap(({ layer, name }) => [['phi', 'φ'], ['gamma', 'γ']].filter(([field]) => layer[field] === null).map(([, sym]) => `${sym} (${name})`));
-  if (absent.length) lost.push(L(`Auf dem Blatt nicht gefunden: ${absent.join(', ')} – bitte eingeben oder die Bodenklasse wählen.`, `Not found on the sheet: ${absent.join(', ')} – please enter the value or choose the soil class.`));
+  if (absent.length) lost.push(L(`Auf dem Foto nicht gefunden: ${absent.join(', ')} – bitte eingeben oder die Bodenklasse wählen.`, `Not found in the photo: ${absent.join(', ')} – please enter the value or choose the soil class.`));
   const cu = mode === 'footing' ? numbered.filter(({ layer }) => layer.phi === 0 && (layer.soil || tied.has(layer))).map(({ name }) => name) : [];
   if (cu.length) lost.push(L(`φ = 0 mit Kohäsion als undrainiert (c_u) gelesen: ${cu.join(', ')} – bitte prüfen.`, `φ = 0 with cohesion read as undrained (c_u): ${cu.join(', ')} – please check.`));
   if (!model.layers.some((layer) => layer.side === 'active')) {
@@ -219,7 +247,7 @@ export function photoTaskModel(task, base = null) {
   // Auswahlen
   const choices = new Set(CHOICE_FIELDS[mode]);
   for (const item of list(task.optionen)) {
-    if (!choices.has(item.feld) && (typeof item.wert === 'string' || isNum(item.wert))) unused.push(`${fieldName(named(item.feld))} = ${String(item.wert).slice(0, 20)}`);
+    if (!choices.has(item.feld) && (typeof item.wert === 'string' || isNum(item.wert))) unused.push(`${fieldName(named(item.feld))} = ${choiceName(item.feld, item.wert)}`);
     if (!choices.has(item.feld) || !CHOICES[item.feld] || !Object.hasOwn(CHOICES[item.feld], item.wert)) continue;
     setPath(model, item.feld, CHOICES[item.feld][item.wert]);
     given.add(item.feld);
@@ -231,7 +259,7 @@ export function photoTaskModel(task, base = null) {
     const why = mode === 'atRest'
       ? L('wirkt beim Ruhedruck nicht (gerechnet mit waagrechtem Gelände, lotrechter Wand und ohne Wandreibung)', 'has no effect for at-rest pressure (calculated with level ground, vertical wall and no wall friction)')
       : L('gehört nicht zu dieser Aufgabe', 'is not part of this task');
-    lost.push(L(`Nicht übernommen, ${why}: ${unused.join(', ')}.`, `Not adopted, ${why}: ${unused.join(', ')}.`));
+    lost.push(L(`Nicht übernommen, ${why}: ${unused.join(', ')}.`, `Not imported, ${why}: ${unused.join(', ')}.`));
   }
   if (mode === 'atRest' && model.layers.some((layer) => isNum(layer.c) && layer.c > 0)) {
     lost.push(L('Kohäsion c: wirkt beim Ruhedruck nicht (E_0 ohne c).', 'Cohesion c: has no effect for at-rest pressure (E_0 without c).'));
@@ -244,7 +272,7 @@ export function photoTaskModel(task, base = null) {
   // fehlende Hauptgrössen: Vorgabe der App, im Hinweis genannt
   const missing = KEY_FIELDS[mode].filter((path) => !given.has(path) && isNum(getPath(model, path)));
   if (missing.length) {
-    const items = missing.map((path) => `${fieldName(path)} = ${num(getPath(model, path))}${unitOf(path)}`).join(', ');
+    const items = missing.map((path) => `${fieldName(path)} = ${num(getPath(model, path))}${unitOf(path, model)}`).join(', ');
     lost.push(L(`Ohne Angabe auf dem Foto, Vorgabe übernommen: ${items}.`, `Not given in the photo, default used: ${items}.`));
   }
   return { model, lost, given: [...given] };
@@ -259,7 +287,7 @@ function slopeBerms(model, task, lost) {
     })
     .sort((a, b) => a.z - b.z);
   if (berms.length > LIMITS.berms) {
-    lost.push(L(`Nur die untersten ${LIMITS.berms} Bermen übernommen.`, `Only the lowest ${LIMITS.berms} berms adopted.`));
+    lost.push(L(`Nur die untersten ${LIMITS.berms} Bermen übernommen.`, `Only the lowest ${LIMITS.berms} berms imported.`));
     berms = berms.slice(0, LIMITS.berms);
   }
   model.slope.berms = berms;
@@ -282,8 +310,8 @@ function sheetAnchors(model, task, given, lost) {
   const depth = (z) => `${num(z)} m`;
   const table = round(0.2 * model.H, 2);
   if (count === 1 && sorted[0] === null) {
-    lost.push(L(`Die Tiefe des Ankers steht nicht auf dem Blatt: Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)}.`,
-      `The depth of the anchor is not on the sheet: the method of chapter 8 places it at 0.2 · H = ${depth(table)}.`));
+    lost.push(L(`Die Tiefe des Ankers steht nicht auf dem Foto: Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)}.`,
+      `The depth of the anchor is not in the photo: the method of chapter 8 places it at 0.2 · H = ${depth(table)}.`));
     return;
   }
   // zuerst alle Lagen verteilen, dann kürzen: sonst rückten die obersten fünf bis zur Sohle auseinander
@@ -291,20 +319,20 @@ function sheetAnchors(model, task, given, lost) {
   sheet.anchors = anchors;
   if (count === 1) {
     if (Math.abs(sorted[0] - table) > 0.1 + 1e-9) {
-      lost.push(L(`Der Anker liegt auf dem Blatt ${depth(sorted[0])} unter OK Gelände. Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)} und gilt nicht für diese Tiefe; dafür bei „Anker“ „1 bis 5 Anker in freier Tiefe“ wählen.`,
-        `On the sheet the anchor lies ${depth(sorted[0])} below ground level. The method of chapter 8 places it at 0.2 · H = ${depth(table)} and is not valid for this depth; for that, choose “1 to 5 anchors, any depth” under “Anchors”.`));
+      lost.push(L(`Der Anker liegt auf dem Foto ${depth(sorted[0])} unter OK Gelände. Der Rechenweg nach Kap. 8 setzt ihn auf 0.2 · H = ${depth(table)} und gilt nicht für diese Tiefe; dafür bei „Anker“ „1 bis 5 Anker in freier Tiefe“ wählen.`,
+        `In the photo the anchor lies ${depth(sorted[0])} below ground level. The method of chapter 8 places it at 0.2 · H = ${depth(table)} and is not valid for this depth; for that, choose “1 to 5 anchors, any depth” under “Anchors”.`));
     }
     return;
   }
   sheet.method = 'beam';
   given.add('sheetPile.anchors');
   if (all.length > count) {
-    lost.push(L(`Auf dem Blatt sind ${all.length} Ankerlagen, Grundbauer rechnet höchstens ${count}: Nur die obersten ${count} sind übernommen, das Ergebnis gilt nicht für die ganze Wand.`,
-      `The sheet shows ${all.length} anchor levels, Grundbauer calculates at most ${count}: only the top ${count} are adopted, the result is not valid for the whole wall.`));
+    lost.push(L(`Auf dem Foto sind ${all.length} Ankerlagen, Grundbauer rechnet höchstens ${count}: Nur die obersten ${count} sind übernommen, das Ergebnis gilt nicht für die ganze Wand.`,
+      `The photo shows ${all.length} anchor levels, Grundbauer calculates at most ${count}: only the top ${count} are imported, the result is not valid for the whole wall.`));
   }
   const filled = anchors.map((z, i) => (sorted[i] === null ? `${L('Anker', 'anchor')} ${i + 1}: ${depth(z)}` : '')).filter(Boolean);
   if (filled.length) {
-    lost.push(L(`Ankertiefe nicht auf dem Blatt, gleichmässig verteilt: ${filled.join(', ')} – bitte prüfen.`, `Anchor depth not on the sheet, evenly spaced: ${filled.join(', ')} – please check.`));
+    lost.push(L(`Ankertiefe nicht auf dem Foto, gleichmässig verteilt: ${filled.join(', ')} – bitte prüfen.`, `Anchor depth not in the photo, evenly spaced: ${filled.join(', ')} – please check.`));
   }
 }
 
@@ -348,7 +376,7 @@ function wallDimensions(model, given, lost) {
   if (!given.has('H') && has('hW') && isNum(wall.hW) && wall.hW > 0) {
     model.H = round(wall.hW / 100, 4);
     given.add('H');
-    lost.push(L(`Höhe des Geländesprungs H ohne Angabe: gleich der Wandhöhe h_W gesetzt (${num(model.H)} m).`, `Height of the ground step H not given: set equal to the wall height h_W (${num(model.H)} m).`));
+    lost.push(L(`Geländesprung H ohne Angabe: gleich der Wandhöhe h_W gesetzt (${num(model.H)} m).`, `Retained height H not given: set equal to the wall height h_W (${num(model.H)} m).`));
   }
   const suggestion = wallSuggestion(has('hW') && isNum(wall.hW) && wall.hW > 0 ? wall.hW / 100 : model.H);
   const filled = [];

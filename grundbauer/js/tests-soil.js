@@ -48,6 +48,14 @@ function chartGroup() {
     const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
     checks.push(check(!/NaN|undefined|Infinity/.test(svg) && svg.includes('class="dot"') && Math.min(...sizes) >= 11, `Diagramm ${width} px: Punkt da, Schrift ab 11 px, keine kaputten Zahlen`));
   }
+  // Kürzel eines Felds: Die Hilfslinien des Punkts laufen nicht hindurch, solange im Feld Platz ist
+  for (const [wl, wp] of [[38, 28], [41, 30], [66, 20], [74, 60], [40, 15]]) {
+    const s = plasticityChart(wl, wp, { width: 288 });
+    const guides = [...s.matchAll(/<line class="l-o" x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"/g)].map((m) => m.slice(1).map(Number));
+    const names = [...s.matchAll(/<text class="h-(ml|mh|cm|ch)" x="([^"]+)" y="([^"]+)"/g)].map((m) => ({ name: m[1], x: Number(m[2]), y: Number(m[3]) - 4.5 }));
+    const hit = names.filter((n) => guides.some(([x1, y1, x2, y2]) => Math.max(x1, x2) > n.x - 10 && Math.min(x1, x2) < n.x + 10 && Math.max(y1, y2) > n.y - 5 && Math.min(y1, y2) < n.y + 5));
+    checks.push(check(guides.length === 2 && names.length === 4 && !hit.length, `w_L ${wl}, w_P ${wp}: keine Hilfslinie durch ein Kürzel${hit.length ? ` – ${hit.map((n) => n.name).join(', ')}` : ''}`));
+  }
   checks.push(check(!plasticityChart(null, null).includes('class="dot"') && !plasticityChart(20, 30).includes('class="dot"'), 'Ohne gültige Werte kein Punkt'));
   checks.push(check(/<path class="dot"/.test(plasticityChart(95, 25)) && plasticityText(95, 25).includes('über dem Bildrand'), 'I_P über 60: Pfeil am Rand und Hinweis'));
   // Liegt der Punkt auf dem Kürzel eines Felds, rückt es zur Seite
@@ -73,7 +81,10 @@ function chartGroup() {
   const text = (wl, wp) => plasticityText(wl, wp).replace(/\u00a0/g, ' ');
   checks.push(check(labProblem(null, null, '', '') && labProblem(40, null, '40', '') && labProblem(null, 20, 'x', '20') && labProblem(120, 20, '120', '20') && labProblem(20, 30, '20', '30')
     && labProblem(20, 20, '20', '20') && labProblem(41, 18, '41', '18') === '', 'Fehlende oder unmögliche Laborwerte: Meldung statt Klasse'));
+  checks.push(check(/Prozent/.test(labProblem(0.6, 0.25, '0.6', '0.25')) && /Prozent/.test(labProblem(60, 0.25, '60', '0.25')), 'Laborwerte als Anteil (0.6 statt 60): Meldung statt „ML“ mit φ ≈ 30°'));
+  checks.push(check(text(49.99, 20).includes('49.99 − 20 = <b>29.99 %</b>') && text(41, 18).includes('= <b>23 %</b>') && text(41.5, 18).includes('= <b>23.5 %</b>'), 'Differenz mit so vielen Stellen wie die Laborwerte (49.99 − 20 ist nicht 30)'));
   checks.push(check(text(41, 18).includes('= <b>23 %</b>') && text(41, 18).includes('0.73 · (41 − 20) = 15.3 %') && plasticityText(41, 18).includes('CM · ') && text(41, 18).includes('30 bis unter 50 %'), 'Rechenweg mit I_P, A-Linie, Grenze und Klasse'));
+  checks.push(check(text(40, 25.4).includes('Punkt auf der Linie: <b>Ton</b>') && text(41, 18).includes('Punkt darüber: <b>Ton</b>'), 'Punkt genau auf der A-Linie heisst nicht „darüber“'));
   checks.push(check(!plasticityText(24, 18).includes('<b>Ton</b>') && text(24, 18).includes('&lt; 7 %'), 'CL-ML: nicht „Ton“, sondern Übergang mit I_P < 7 %'));
   checks.push(check(text(31, 23).includes('= 8.03 %') && plasticityText(31, 23).includes('<b>Silt</b>') && text(25, 21.04).includes('3.96 %'), 'Knapp neben der A-Linie mehr Stellen statt „8 %“ unter „8 %“'));
   checks.push(check(text(27.5, 20.55).includes('= <b>6.95 %</b>') && text(27, 20).includes('= <b>7 %</b>') && text(29.996, 12).includes('29.996 −'), 'Knapp unter 7 % und 30 %: mehr Stellen'));
@@ -164,8 +175,10 @@ function modelGroup() {
   checks.push(check(odd.layers[1].soil === 'CM' && !('est' in odd.layers[1]), 'Markierung nur, solange der Wert der Klasse im Feld steht'));
   checks.push(check(same(odd.layers[3].est, ['phi', 'gamma']), 'Markierung in fester Reihenfolge, nichts doppelt'));
   const blank = sanitizeModel({ ...emptyModel(), layers: [layerOf({ gamma: 20, soil: 'CM' })] }).layers[0];
-  const left = sanitizeModel({ ...emptyModel(), layers: [layerOf({ gamma: NaN, phi: 30, soil: 'CM' })] }).layers[0];
-  checks.push(check(left.gamma === CM.gamma && left.phi === 30 && same(left.est, ['gamma']), 'Geleertes Feld im Speicher (NaN): beim Laden der Schätzwert'));
+  const left = sanitizeModel({ ...emptyModel(), layers: [layerOf({ gamma: null, phi: 30, soil: 'CM' })] }).layers[0];
+  checks.push(check(left.gamma === CM.gamma && left.phi === 30 && same(left.est, ['gamma']), 'Geleertes Feld im Speicher (null): beim Laden der Schätzwert'));
+  const typo = sanitizeModel({ ...emptyModel(), layers: [layerOf({ gamma: 20, phi: NaN, soil: 'CM' })] }).layers[0];
+  checks.push(check(Number.isNaN(typo.phi) && !('est' in typo), 'Eingabe, die keine Zahl ist („12a“): bleibt nach dem Neuladen ein Fehler, kein stiller Schätzwert'));
   checks.push(check(blank.phi === CM.phi && blank.gamma === 20 && same(blank.est, ['phi']), 'Leeres Feld mit Klasse: beim Laden der Schätzwert'));
   checks.push(check(fieldPathText('layers.0.soil') === 'Schicht 1: Bodenklasse', `Meldung nennt das Feld: ${fieldPathText('layers.0.soil')}`));
   checks.push(check(MODES.every((mode) => {
@@ -206,8 +219,8 @@ function photoGroup() {
   // Gleiches φ, verschiedenes γ: Keine Wahl ist immer sicher, der Nutzer entscheidet
   const tie = (aufgabe, extra = {}) => photoTaskModel(answer(aufgabe, [sheetLayer({ phi: -1, gamma: -1, boden: 'ML / SC', ...extra })]));
   checks.push(check(['fundament', 'boeschung', 'erddruck', 'spundwand', 'stuetzmauer'].every((a) => { const r = tie(a); return !('soil' in r.model.layers[0]) && r.model.layers[0].phi === null && r.model.layers[0].gamma === null
-    && r.lost.some((s) => s.includes('gleichem φ') && s.includes('ML / SC')); }), 'ML / SC ohne γ: Klasse bleibt offen und wird genannt'));
-  checks.push(check(tie('erddruck', { gamma: 20 }).model.layers[0].phi === 30 && !tie('erddruck', { gamma: 20 }).lost.some((s) => s.includes('gleichem φ')), '… mit γ auf dem Blatt genügt φ'));
+    && r.lost.some((s) => s.includes('dasselbe φ') && s.includes('ML / SC')); }), 'ML / SC ohne γ: Klasse bleibt offen und wird genannt'));
+  checks.push(check(tie('erddruck', { gamma: 20 }).model.layers[0].phi === 30 && !tie('erddruck', { gamma: 20 }).lost.some((s) => s.includes('dasselbe φ')), '… mit γ auf dem Blatt genügt φ'));
   checks.push(check(!tie('erddruck', { gamma: 20 }).lost.some((s) => s.includes('kleineren φ')) && tie('erddruck', { gamma: 20, boden: 'SC / ML / SM' }).lost.some((s) => s.includes('kleineren φ')), '… „kleineres φ“ steht nur da, wenn es eines gibt'));
   checks.push(check(tie('fundament', { phi: 0, c: 45 }).lost.some((s) => s.includes('undrainiert')), '… φ = 0 mit c_u wird auch bei offener Klasse genannt'));
   checks.push(check(tie('erddruck', { boden: 'SC / ML / SM' }).lost.some((s) => s.includes('Schicht 1 ML / SC –')), '… nur die mit dem kleinsten φ stehen zur Wahl'));
@@ -262,7 +275,7 @@ function textGroup() {
     checks.push(check(!soilHelp(layerOf({ gamma: 20, phi: 95, soil: 'CM' }), ['phi']).includes('φ bleibt') && soilHelp(layerOf({ gamma: 20, phi: 95, soil: 'CM' }), ['phi']).includes('φ: noch kein'), 'Rotes Feld: nicht „Dein Wert bleibt“'));
     const mixed = { ...one, c: 5 };
     checks.push(check(!soilHelp(mixed, [], 'atRest').includes('c′') && !soilNote([{ layer: mixed, nr: 1, side: '' }], 'atRest').includes('c′'), 'Ruhedruck rechnet ohne c: kein Satz zu c′'));
-    checks.push(check(soilHelp(mixed).includes('c′, nicht c_u') && soilNote([{ layer: mixed, nr: 1, side: '' }]).includes('c′, nicht c_u') && !soilNote([{ layer: one, nr: 1, side: '' }]).includes('c_u'), 'Schätzwert φ mit Kohäsion: Hinweis auf c′'));
+    checks.push(check(soilHelp(mixed).includes('c′ (drainiert), nicht c_u') && soilNote([{ layer: mixed, nr: 1, side: '' }]).includes('c′ (drainiert), nicht c_u') && !soilNote([{ layer: one, nr: 1, side: '' }]).includes('c_u'), 'Schätzwert φ mit Kohäsion: Hinweis auf c′'));
     const single = soilNote([{ layer: { ...one, est: ['phi'] }, nr: 1, side: '' }]);
     checks.push(check(single.startsWith('Schätzwert aus der Bodenklasse, kein Messwert'), 'Ein einzelner Wert: Einzahl'));
     const own = layerOf({ gamma: 20, phi: 30, soil: 'CM' });

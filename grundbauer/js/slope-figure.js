@@ -30,7 +30,7 @@
 // Höhe z_k über dem Fuss als Bezugsmass vom Fuss aus in eigenen Spalten zwischen H und dem Schnitt (aussen H, innen
 // das niedrigste z: keine Hilfslinie kreuzt eine Masslinie), in derselben Spalte als Kette darüber die Höhe des Teils
 // über der Berme (bis zur nächsten Berme bzw. zur Krone, nur die Zahl). Unter dem Schnitt eine waagrechte Masskette
-// mit den Längen der Teile (l unten, l_k über Berme k, wie im Formular) und den Breiten b_k der Bermen, darunter das
+// mit den Längen der Teile (L_1 unten, L_2 … darüber, wie im Formular) und den Breiten b_k der Bermen, darunter das
 // Gesamtmass L vom Fuss bis zur Kante; die Hilfslinien kommen von Fuss, Bermenecken und Kante herunter. Am Handy
 // (unter 520 px) sind nur H und L vermasst, die Einzelmasse stehen als Textzeilen unter dem Schnitt. Die Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
 //
@@ -1085,8 +1085,8 @@ function build(model, sl, geo, view, width) {
     const ceiling = i + 2 < berms.length ? Y(berms[i + 2].y) + 3 : i + 1 < berms.length ? Y(H) + 3 : 2;
     vLabel(xd, yN, yz, [fixed(yNext - bm.y, 2)], DIM_STYLE.text, ceiling, { below: false });
   });
-  // Bermen: waagrechte Masskette unter dem Schnitt (siehe Kopf) – je Böschungsteil die Länge l (unterster Teil) bzw.
-  // l_k (Teil über Berme k), dazwischen die Breiten b_k der Bermen; darunter das Gesamtmass L vom Fuss bis zur Kante.
+  // Bermen: waagrechte Masskette unter dem Schnitt (siehe Kopf) – je Böschungsteil die Länge L_1 (unterster Teil),
+  // L_2 … wie in der Eingabe und im Lösungsweg, dazwischen die Breiten b_k der Bermen; darunter das Gesamtmass L vom Fuss bis zur Kante.
   // Die Hilfslinien kommen von Fuss, Bermenecken und Kante senkrecht herunter.
   if (compact) {
     const yC = yBot + chainRow + 4;
@@ -1108,7 +1108,7 @@ function build(model, sl, geo, view, width) {
     const yC2 = yC1 + chainGapPx;
     const segs = [];
     slopeParts.forEach((p, j) => {
-      segs.push({ x0: p.x0, x1: p.x1, base: 'l', sub: j ? String(j) : '' });
+      segs.push({ x0: p.x0, x1: p.x1, base: 'L', sub: String(j + 1) });
       if (berms[j]) segs.push({ x0: berms[j].xL, x1: berms[j].xR, base: 'b', sub: String(berms[j].nr) });
     });
     const xs = uniqSorted(segs.flatMap((sg) => [sg.x0, sg.x1]));

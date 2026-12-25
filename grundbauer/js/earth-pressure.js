@@ -38,15 +38,19 @@
 //   Water: gammaW
 //   Poly:  Ehw = Bodenanteil von Eh ohne Wasser (wird mit θ zerlegt), Ereib = Ehw / cos θ (Resultierende des
 //          Bodenanteils); ohne Wasser ist Ehw = Eh und E = Ereib, mit Wasser E = √(Eh² + Ev²).
-// Passiv: Part.deltaRatio = −1/3 und Part.delta = −φ/3 (Vorzeichen δ_p); die Formel nutzt |δ_p|.
+// Passiv: Part.deltaRatio = −1/3 und Part.delta = −φ/3 (Vorzeichen δ_p); die Formel nutzt |δ_p|. Ausnahme: Bei der Wand mit
+//   mehreren Ankern (isBeamWall) reibt der Boden vorne nie mehr als hinten (passiveRatioOf): glatte Wand δ/φ = 0 → δ_p = 0.
 // Ruhedruck: Part.alpha/beta/deltaRatio/delta = null (K0 hängt von keinem Winkel ab).
-import { inputIssues, activeLayers, passiveLayers, deltaRatioValue, GAMMA_W, MODES } from './model.js';
+import { inputIssues, activeLayers, passiveLayers, deltaRatioValue, isBeamWall, GAMMA_W, MODES } from './model.js';
 
 const EPS = 1e-9;
 const rad = (deg) => (deg * Math.PI) / 180;
 const PASSIVE_RATIO = 1 / 3; // δ_p = −φ/3 fest wie Desktop (StandardPassiverAnteilRaw)
+// |δ_p|/φ für ein Modell. Wand mit mehreren Ankern: höchstens so viel wie hinter der Wand (Entscheid des Nutzers 25.12.2026).
+// Vorher rechnete eine glatte Wand vorne mit φ/3, und die Einbindetiefe war zu klein (5.33 statt 7.70 m)
+export const passiveRatioOf = (model) => (isBeamWall(model) ? Math.min(PASSIVE_RATIO, Math.max(0, ratioNumber(model.delta))) : PASSIVE_RATIO);
 const MIN_PHI = 40; // Mindesterddruck: Ersatzreibungswinkel φ = 40°
-const PASSIVE_PHI_WARN = 35; // ab hier überschätzt die Coulomb-Formel K_ph deutlich
+const PASSIVE_PHI_WARN = 35; // ab hier überschätzt die Coulomb-Formel K_ph deutlich (ohne Wandreibung nicht: dann ist sie genau)
 
 // ---------- Beiwerte ----------
 
@@ -358,6 +362,8 @@ export function computeEarthPressure(model, options = {}) {
   const q = Number.isFinite(model.q) ? model.q : 0;
   const pSole = Number.isFinite(model.pSole) ? Math.max(0, model.pSole) : 0;
   const deltaRatio = ratioNumber(model.delta);
+  const passiveRatio = passiveRatioOf(model);
+  const passiveSigned = passiveRatio > 0 ? -passiveRatio : 0; // δ_p/φ mit Vorzeichen, ohne „−0“
   const depthOption = (value) => (!atRest && value !== undefined && value !== null && Number.isFinite(Number(value)) ? Math.max(H, Number(value)) : null);
   const activeLow = depthOption(options.activeBottom);
   const passiveLow = depthOption(options.passiveBottom);
@@ -465,16 +471,16 @@ export function computeEarthPressure(model, options = {}) {
         }
       }
     } else {
-      const Kexact = coulombKph({ alpha: alphaP, beta: betaP, phi, deltaRatio: PASSIVE_RATIO });
-      coef = { K: roundK(Kexact), Kexact, alpha: alphaP, beta: betaP, deltaRatio: -PASSIVE_RATIO, delta: -PASSIVE_RATIO * phi, Kmin: null };
-      if (phi > PASSIVE_PHI_WARN) warnings.push({ code: 'epPassivePhiHigh', params: { layer: piece.nr, phi } });
+      const Kexact = coulombKph({ alpha: alphaP, beta: betaP, phi, deltaRatio: passiveRatio });
+      coef = { K: roundK(Kexact), Kexact, alpha: alphaP, beta: betaP, deltaRatio: passiveSigned, delta: passiveSigned * phi, Kmin: null };
+      if (phi > PASSIVE_PHI_WARN && passiveRatio > 0) warnings.push({ code: 'epPassivePhiHigh', params: { layer: piece.nr, phi } });
       // Gelände vor der Wand steiler als φ: Die Formel bleibt rechenbar, K_ph wächst aber ins Unsinnige (φ = 32.5°, β_p = 40°: 157).
       // Bindiger Boden kann so steil stehen, aber nur bis zu einer gewissen Höhe: Hinweis mit eigenem Text und K_ph bei ebenem
       // Gelände zum Vergleich (Änderungsprüfung 20.12.2026: „nichtbindig“ war bei c > 0 falsch; ohne Hinweis stand φ = 10°,
       // c = 0.5, β_p = 15° grün mit E_ph/E_ah 1.81, eben wären es 1.32)
       if (betaP > phi && coef.K > 0) {
         const c = Number(piece.layer.c) || 0;
-        const flat = roundK(coulombKph({ alpha: alphaP, beta: 0, phi, deltaRatio: PASSIVE_RATIO }));
+        const flat = roundK(coulombKph({ alpha: alphaP, beta: 0, phi, deltaRatio: passiveRatio }));
         warnings.push({ code: 'epPassiveSteep', params: { layer: piece.nr, phi, beta: betaP, value: coef.K, c, flat } });
       }
     }
@@ -599,7 +605,7 @@ export function computeEarthPressure(model, options = {}) {
     };
   };
   if (ep.active) ep.polygon.active = polygon('active', ep.active, deltaRatio, alpha, waterE);
-  if (ep.passive) ep.polygon.passive = polygon('passive', ep.passive, -PASSIVE_RATIO, alphaP, 0);
+  if (ep.passive) ep.polygon.passive = polygon('passive', ep.passive, passiveSigned, alphaP, 0);
   if (ep.atRest) ep.polygon.atRest = polygon('atRest', ep.atRest, 0, alpha, waterE);
 
   // E_ph / E_ah (aktiv inklusive Netto-Wasser wie Desktop)

@@ -9,9 +9,9 @@
 /* Stützmauer auf schmalem Bildschirm: Druckflächen stehen unter dem Schnitt, das Bild darf höher als 62vh werden */
 .gb-figure-box svg.gb-sketch.gb-stacked { max-height: none; }
 /* Breite Ansicht: Die Skizze bleibt beim Rollen stehen und muss deshalb ganz ins Fenster passen (vh durch den
-   Schrift-Zoom geteilt, --gb-zoom wie bei der Eingabespalte in css/grundbauer.css) */
+   Schrift-Zoom geteilt, --ui-zoom wie bei der Eingabespalte in shared/app.css) */
 /* --gb-sbar-h: Höhe der Vorschlagsleiste unter der Skizze (app.js renderSuggestBar) – mit ihr lief die Karte über */
-@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh / var(--gb-zoom, 1) - 150px - var(--gb-sbar-h, 0px)); } } }
+@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh / var(--ui-zoom, 1) - 150px - var(--gb-sbar-h, 0px)); } } }
 
 @media screen {
   html[data-theme="dark"] .gb-sketch:not(.print, .gb-style-book, .gb-style-sepia, .gb-style-accent) {

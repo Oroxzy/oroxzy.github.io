@@ -123,7 +123,7 @@ export const MESSAGES = {
     'Der Grundwasserspiegel liegt über dem Böschungsfuss: Das Wasser tritt an der Böschung aus. Freies Wasser vor dem Fuss und Strömungskräfte sind nicht berücksichtigt.',
     'The groundwater level lies above the toe: water seeps out of the slope face. Free water in front of the toe and seepage forces are not considered.'),
   slInfiniteNoCohesion: () => L(
-    'Unendlich lange Böschung: Für Schichten mit Kohäsion ist F∞ nur ein Überschlag, meist deutlich zu tief, und zählt nicht zum Urteil.',
+    'Unendlich lange Böschung: Für Schichten mit Kohäsion ist F∞ nur ein Überschlag, meist deutlich zu klein, und zählt nicht zum Urteil.',
     'Infinite slope: for layers with cohesion F∞ is only an estimate, usually clearly too low, and does not count in the verdict.'),
   // F∞ der Schichten ohne Kohäsion zählt zum Urteil (Entscheid vom 21.12.2026, Frage 9): der letzte Satz sagt das
   slShallowC0: (p) => (p.parallel
@@ -186,8 +186,8 @@ export const MESSAGES = {
         `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the free slip surface (Spencer). ${why[1]} The verdict stays with the searched slip surface.`);
     }
     return L(
-      `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} des gesuchten Kreises. ${why[0]} Das Urteil bleibt beim gesuchten Kreis.`,
-      `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the searched circle. ${why[1]} The verdict stays with the searched circle.`);
+      `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} des Kreises aus der Suche. ${why[0]} Das Urteil bleibt bei ihm.`,
+      `Your own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the circle found by the search. ${why[1]} The verdict stays with it.`);
   },
   // Freie Gleitfläche (model.slope.freeSurface): keine zulässige Fläche gefunden – massgebend bleibt der Kreis
   // p.layer: F∞ dieser Schicht ohne Kohäsion ist massgebend (Entscheid vom 21.12.2026), sonst der Kreis

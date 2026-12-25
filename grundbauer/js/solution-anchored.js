@@ -4,56 +4,86 @@
 // Teile hier in seiner Reihenfolge auf. Läuft ohne DOM (Node-Tests: tests-anchored.js).
 import { L } from './i18n.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
-import { eq, res, note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
-import { finite, tx, sk, hold, plainNum, factorText, stepText, addStep, sumTex } from './solution-base.js';
+import { fixedUp } from './verdict.js';
+import { note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
+import { eq, res, finite, tx, sk, hold, plainNum, factorText, stepText, addStep, sumTex, finalTex } from './solution-base.js';
 import { sketchLast } from './solution-sketch.js';
 import { activeLoads, clipLoads, loadForce, loadMoment, PASSIVE_FACTOR, TOE_FACTOR } from './anchored-wall.js';
+import { coulombKph, passiveRatioOf } from './earth-pressure.js';
 import './solution-sketch-anchored.js';
 
-const cellHtml = (text, num = true) => `<td${num ? ' class="num"' : ''}>${text}</td>`;
+// „von – bis“ und „2: A1–A2“ bleiben auf einer Zeile (Klasse rng, css/solution.css)
+const cellHtml = (text, num = true) => {
+  const cls = [num && 'num', /.–./.test(String(text)) && 'rng'].filter(Boolean).join(' ');
+  return `<td${cls ? ` class="${cls}"` : ''}>${text}</td>`;
+};
 const table = (head, rows, cls = '') => `<div class="gb-table-wrap"><table class="sol-table${cls ? ` ${cls}` : ''}"><thead><tr>${head.map(([text, num = true]) => `<th${num ? ' class="num"' : ''}>${text}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 const strong = (text, on) => (on ? `<strong>${text}</strong>` : text);
 const minus = (text) => String(text).replace(/^-/, '−');
-const figureName = (figure) => (figure === 'trap' ? L('Trapez', 'trapezium') : L('Rechteck', 'rectangle'));
-const stageName = (stage) => (stage.nr === 0 ? L('Voraushub', 'First excavation') : `${L('Bauzustand', 'Stage')} ${stage.nr}`);
+const figureName = (figure) => (figure === 'trap' ? L('Trapez', 'trapezoid') : L('Rechteck', 'rectangle'));
+const stageName = (stage) => (stage.nr === 0 ? L('Voraushub', 'Initial excavation') : `${L('Bauzustand', 'Stage')} ${stage.nr}`);
 const fullName = (stage) => (stage.figure ? `${stageName(stage)}, ${figureName(stage.figure)}` : stageName(stage));
 const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 1e-9;
+// γ_G ≠ 1: Auf die Wand wirkt γ_G · w; w selbst ist immer der wirkliche Wasserdruck
+const factored = (wall) => Math.abs(wall.gammaG - 1) > 1e-9;
 const data = (ctx, sheet, more = {}) => ({ sheet, model: ctx.model, decimals: ctx.d, ...more });
+// „- 12.3“ oder „+ 12.3“ (Zahl mit Vorzeichen hinter einer anderen)
+const signed = (text) => (String(text).startsWith('-') ? ` - ${String(text).slice(1)}` : ` + ${text}`);
+const top = () => `\\text{${L('oben', 'top')}}`;
+const bottom = () => `\\text{${L('unten', 'bottom')}}`;
+// Senkrechte Spannung einer Teilschicht in der Tiefe z
+const svAt = (part, z) => part.sv + part.gammaEff * (z - part.top);
+// Stelle z in einer Liste linearer Drücke
+const pressureAt = (segs, z) => { const s = segs.find((q) => z > q.z0 - 1e-9 && z <= q.z1 + 1e-9); return s ? s.p0 + ((s.p1 - s.p0) * (z - s.z0)) / (s.z1 - s.z0) : 0; };
 
 function systemStep(ctx, sheet) {
   const wall = sheet.beam;
   const d = ctx.d;
-  let body = given(tx('Vorbemessung, keine Ausführungsstatik.', 'Preliminary design, not a construction design.'));
+  let body = given(tx('Vorbemessung, keine Ausführungsstatik.', 'Preliminary design, not a detailed design.'));
   body += note(tx(
     'Die Wand wird von oben nach unten gebaut: ausheben, Anker setzen, weiter ausheben. Jeder dieser Zustände ist ein eigenes System und wird für sich gerechnet; am Schluss zählt je Anker und für das Moment der grösste Wert.',
     'The wall is built from top to bottom: excavate, install an anchor, excavate further. Each of these stages is a system of its own and is calculated separately; in the end the largest value counts for each anchor and for the moment.',
   ));
   const depths = wall.anchors.map((z, i) => `z_${i + 1}\u00a0=\u00a0${length(z, d)}\u00a0m`).join(', ');
   body += given(tx(
-    `Wandhöhe H = ${length(sheet.H, d)} m, Einbindetiefe T = ${length(sheet.T, d)} m; Anker auf ${depths} unter OK Gelände. Voraushub unter die nächste Lage Δ = ${length(wall.overdig, d)} m.`,
+    `Wandhöhe H = ${length(sheet.H, d)} m, Einbindetiefe T = ${length(sheet.T, d)} m; Anker auf ${depths} unter OK Gelände. Aushub unter die nächste Ankerlage, bevor sie gesetzt ist: Δ = ${length(wall.overdig, d)} m.`,
     `Wall height H = ${length(sheet.H, d)} m, embedment depth T = ${length(sheet.T, d)} m; anchors at ${depths} below ground level. Excavation below the next level Δ = ${length(wall.overdig, d)} m.`,
   ));
   const rows = wall.table.map((t) => {
     const next = wall.anchors[t.nr];
     const how = t.last ? 'H' : next + wall.overdig > sheet.H + 1e-9 ? `H (z<sub>${t.nr + 1}</sub> + Δ ${escapeHtml(L('läge tiefer', 'would be deeper'))})` : `z<sub>${t.nr + 1}</sub> + Δ = ${length(next, d)} + ${length(wall.overdig, d)}`;
     const set = t.nr === 0 ? L('kein Anker', 'no anchor') : t.nr === 1 ? L('Anker 1', 'anchor 1') : L(`Anker 1 bis ${t.nr}`, `anchors 1 to ${t.nr}`);
-    return `<tr data-sk="s${t.nr}">${cellHtml(t.nr === 0 ? escapeHtml(L('0 (Voraushub)', '0 (first dig)')) : t.nr, false)}${cellHtml(escapeHtml(set), false)}${cellHtml(how, false)}${cellHtml(length(t.h, d))}</tr>`;
+    return `<tr data-sk="s${t.nr}">${cellHtml(t.nr === 0 ? escapeHtml(L('0 (Voraushub)', '0 (initial excavation)')) : t.nr, false)}${cellHtml(escapeHtml(set), false)}${cellHtml(how, false)}${cellHtml(length(t.h, d))}</tr>`;
   });
   body += table([[escapeHtml(L('Bauzustand', 'Stage')), false], [escapeHtml(L('gesetzt', 'installed')), false], [escapeHtml(L('Aushub', 'excavation')), false], ['h [m]']], rows);
   body += given(tx(
-    `Fussauflager: ${wall.foot === 'zero' ? 'gelenkig im Lastnullpunkt unter der Sohle (dort hebt der Erdwiderstand durch 1.5 den Druck von hinten auf)' : 'gelenkig in der Aushubsohle'}. Teilsicherheitsbeiwert γ_G = ${factorText(wall.gammaG)}.`,
-    `Toe support: ${wall.foot === 'zero' ? 'hinged at the point of zero load below the base (where the passive resistance divided by 1.5 cancels the pressure from behind)' : 'hinged at excavation level'}. Partial factor γ_G = ${factorText(wall.gammaG)}.`,
+    `Fussauflager: ${wall.foot === 'zero' ? 'gelenkig im Lastnullpunkt unter der Sohle (dort hebt der Erdwiderstand, geteilt durch 1.5, den Druck von hinten auf)' : 'gelenkig in der Aushubsohle'}. Teilsicherheitsbeiwert γ_G = ${factorText(wall.gammaG)}, Faktor der Umlagerung f = ${plainNum(wall.factor)}.`,
+    `Toe support: ${wall.foot === 'zero' ? 'hinged at the point of zero load below the base (where the passive resistance divided by 1.5 cancels the pressure from behind)' : 'hinged at excavation level'}. Partial factor γ_G = ${factorText(wall.gammaG)}, redistribution factor f = ${plainNum(wall.factor)}.`,
   ));
   if (ctx.explain) {
     body += why(tx('Was kann diese Vorbemessung nicht?', 'What can this preliminary design not do?'), [
       tx('Sie liefert die Grössenordnung von Ankerkraft, Moment und Einbindetiefe. Nicht nachgewiesen sind: die Länge und die Tragkraft der Anker, die tiefe Gleitfuge, der Geländebruch, die Verformungen und die Vorspannung.',
-        'It gives the order of magnitude of anchor force, moment and embedment. Not checked are: length and resistance of the anchors, the deep slip surface, overall stability, deformations and prestressing.'),
+        'It gives the order of magnitude of anchor force, moment and embedment. Not checked are: length and resistance of the anchors, the lower failure plane, overall stability, deformations and prestressing.'),
       tx('Für die Ausführung rechnet eine Fachperson mit der Steifigkeit von Wand und Boden (Bettungsmodul oder finite Elemente).',
         'For construction a specialist calculates with the stiffness of wall and soil (subgrade reaction or finite elements).'),
     ]);
   }
   addStep(ctx, L('System und Bauzustände', 'System and construction stages'), body);
   sketchLast(ctx, 'wallStages', data(ctx, sheet));
+}
+
+// Beiwerte je Schicht: Winkel, K_ah hinter und K_ph vor der Wand (Coulomb; bei der Spundwand sind α und β immer 0)
+function coefTable(ctx, end) {
+  const { model } = ctx;
+  const active = end.pressures.ep.active.parts;
+  const own = end.pressures.ep.passive.source !== 'active' && (model.layers || []).some((layer) => layer.side === 'passive');
+  const once = (parts) => parts.filter((p, i) => parts.findIndex((q) => q.nr === p.nr) === i);
+  const cohesion = [...active, ...end.pressures.ep.passive.parts].some((p) => p.c > 0);
+  const angle = (value) => `${plainNum(Math.round(value * 100) / 100)}°`;
+  const ratio = passiveRatioOf(model);
+  const row = (p, front) => `<tr>${cellHtml(front ? `${p.nr}, ${escapeHtml(L('vor der Wand', 'in front'))}` : p.nr, false)}${cellHtml(plainNum(p.gamma))}${cellHtml(angle(p.phi))}${cohesion ? cellHtml(plainNum(p.c)) : ''}${cellHtml(front ? '–' : angle(p.delta))}${cellHtml(angle(p.phi * ratio))}${cellHtml(front ? '–' : fixed(p.K, 3))}${cellHtml(fixed(front ? p.K : coulombKph({ phi: p.phi, deltaRatio: ratio }), 3))}</tr>`;
+  const rows = [...once(active).map((p) => row(p, false)), ...(own ? once(end.pressures.ep.passive.parts).map((p) => row(p, true)) : [])];
+  return table([[escapeHtml(L('Schicht', 'Layer')), false], ['γ [kN/m³]'], ['φ'], ...(cohesion ? [['c [kN/m²]']] : []), ['δ'], ['δ<sub>p</sub>*'], ['K<sub>ah</sub>'], ['K<sub>ph</sub>']], rows);
 }
 
 function pressureStep(ctx, sheet) {
@@ -63,10 +93,20 @@ function pressureStep(ctx, sheet) {
   const loads = activeLoads(end.pressures.ep).filter((p) => p.z0 < end.h - 1e-9);
   const least = loads.some((p) => p.min);
   const cohesion = loads.some((p) => p.part.c > 0);
+  const { model } = ctx;
+  const wet = finite(sheet.gws) && end.pressures.ep.active.parts.some((p) => p.wet);
   let body = note(tx(
-    'Zuerst der aktive Erddruck nach Coulomb, Schicht für Schicht, von OK Gelände bis zur Sohle (Auflast eingerechnet, unter dem Grundwasser mit γ′).',
-    'First the active earth pressure after Coulomb, layer by layer, from ground level to the base (surcharge included, with γ′ below the groundwater).',
+    'Zuerst der aktive Erddruck nach Coulomb, Schicht für Schicht, von OK Gelände bis zur Sohle. Er liefert die Kraft E_ah für die Lastfigur.',
+    'First the active earth pressure according to Coulomb, layer by layer, from ground level to the base. It provides the force E_ah for the pressure diagram.',
   ));
+  const water = wet ? [`, Grundwasser z_GWS = ${length(sheet.gws, d)} m, darunter γ′ = γ − γ_w mit γ_w = 10 kN/m³`, `, groundwater z_GWL = ${length(sheet.gws, d)} m, below it γ′ = γ − γ_w with γ_w = 10 kN/m³`] : ['', ''];
+  const front = passiveRatioOf(model) > 0 ? 'φ/3' : '0';
+  body += given(tx(`Auflast q = ${plainNum(model.q || 0)} kN/m²${water[0]}. Wandreibung δ = ${String(model.delta) === '0' ? '0' : `${model.delta} · φ`} hinter der Wand, δ_p* = ${front} davor.${front === '0' ? ' Eine glatte Wand hat auch vorne keine Reibung.' : ''}`,
+    `Surcharge q = ${plainNum(model.q || 0)} kN/m²${water[1]}. Wall friction δ = ${String(model.delta) === '0' ? '0' : `${model.delta} · φ`} behind the wall, δ_p* = ${front} in front.${front === '0' ? ' A smooth wall has no friction in front either.' : ''}`));
+  body += eq('K_{ah} = \\dfrac{\\cos^{2}\\varphi}{\\left(1 + \\sqrt{\\dfrac{\\sin(\\varphi + \\delta) \\cdot \\sin\\varphi}{\\cos\\delta}}\\right)^{2}}');
+  body += eq('K_{ph} = \\dfrac{\\cos^{2}\\varphi}{\\left(1 - \\sqrt{\\dfrac{\\sin(\\varphi + \\delta_{p}^{*}) \\cdot \\sin\\varphi}{\\cos\\delta_{p}^{*}}}\\right)^{2}}');
+  body += coefTable(ctx, end);
+  body += given(tx('Gerechnet wird mit den gezeigten, auf drei Stellen gerundeten Beiwerten.', 'The calculation uses the coefficients as shown, rounded to three decimals.'));
   const forces = [];
   // Schichtgrenzen stehen wie eingegeben, gerechnete Grenzen (Ende des Zugs, Wechsel zum Mindesterddruck) gerundet
   const edge = (z, p) => (Math.abs(z - p.part.top) < 1e-9 || Math.abs(z - p.part.bottom) < 1e-9 || Math.abs(z - end.h) < 1e-9 ? length(z, d) : fixed(z, Math.max(2, d)));
@@ -75,14 +115,32 @@ function pressureStep(ctx, sheet) {
     const pb = p.p0 + ((p.p1 - p.p0) * (b - p.z0)) / (p.z1 - p.z0);
     const force = loadForce(clipLoads([p], 0, end.h));
     forces.push(force);
-    return `<tr>${cellHtml(p.min ? `${p.part.nr}, ${escapeHtml(L('Mindest', 'minimum'))}` : p.part.nr, false)}${cellHtml(`${edge(p.z0, p)}\u00a0–\u00a0${edge(b, p)}`)}${cellHtml(finite(p.K) ? fixed(p.K, 3) : '–')}${cellHtml(minus(fixed(p.p0, d)))}${cellHtml(minus(fixed(pb, d)))}${cellHtml(fixed(force, d))}</tr>`;
+    return `<tr>${cellHtml(p.min ? `${p.part.nr}, ${escapeHtml(L('Mindest', 'minimum'))}` : p.part.nr, false)}${cellHtml(`${edge(p.z0, p)}\u00a0–\u00a0${edge(b, p)}`)}${cellHtml(fixed(svAt(p.part, p.z0), d))}${cellHtml(fixed(svAt(p.part, b), d))}${cellHtml(finite(p.K) ? fixed(p.K, 3) : '–')}${cellHtml(minus(fixed(p.p0, d)))}${cellHtml(minus(fixed(pb, d)))}${cellHtml(fixed(force, d))}</tr>`;
   });
-  body += table([[escapeHtml(L('Schicht', 'Layer')), false], [escapeHtml(L('Tiefe [m]', 'Depth [m]'))], ['K<sub>ah</sub>'], [`e<sub>${escapeHtml(L('oben', 'top'))}</sub> [kN/m²]`], [`e<sub>${escapeHtml(L('unten', 'bottom'))}</sub> [kN/m²]`], ['E<sub>ah</sub> [kN/m]']], rows);
+  body += table([[escapeHtml(L('Schicht', 'Layer')), false], [escapeHtml(L('Tiefe [m]', 'Depth [m]'))], [`σ<sub>v,${escapeHtml(L('oben', 'top'))}</sub> [kN/m²]`], [`σ<sub>v,${escapeHtml(L('unten', 'bottom'))}</sub> [kN/m²]`], ['K<sub>ah</sub>'], [`e<sub>${escapeHtml(L('oben', 'top'))}</sub> [kN/m²]`], [`e<sub>${escapeHtml(L('unten', 'bottom'))}</sub> [kN/m²]`], ['E<sub>ah,i</sub> [kN/m]']], rows);
+  // Musterzeile: die erste Zeile mit eigenem Beiwert, von oben nach unten gerechnet
+  const p = loads.find((q) => !q.min) || loads[0];
+  if (p) {
+    const b = Math.min(p.z1, end.h);
+    const [za, zb] = [edge(p.z0, p), edge(b, p)];
+    const [s0, s1] = [fixed(svAt(p.part, p.z0), d), fixed(svAt(p.part, b), d)];
+    const pb = p.p0 + ((p.p1 - p.p0) * (b - p.z0)) / (p.z1 - p.z0);
+    const [e0, e1] = [fixed(p.p0, d), fixed(pb, d)];
+    const K = fixed(p.K, 3);
+    const c = !p.min && p.part.c > 0 ? plainNum(p.part.c) : '';
+    const g = plainNum(p.part.gammaEff);
+    const dz = Number(zb) - Number(za);
+    const [t0, b0] = [top(), bottom()];
+    body += given(tx(`So entsteht jede Zeile, hier Schicht ${p.part.nr}, ${za} – ${zb} m:`, `Every row is obtained like this, here layer ${p.part.nr}, ${za} – ${zb} m:`));
+    body += eq(`\\sigma_{v,${b0}} = \\sigma_{v,${t0}} + ${p.part.wet ? "\\gamma'" : '\\gamma'} \\cdot ${hold(`(z_{${b0}} - z_{${t0}})`)} = ${hold(`${s0} + ${g} \\cdot (${zb} - ${za})`)} ${relation(Number(s0) + Number(g) * dz, s1)} ${s1}${unit('kN/m^2')}`);
+    body += eq(`e_{${b0}} = K_{ah} \\cdot \\sigma_{v,${b0}}${c ? ' - 2 \\cdot c \\cdot \\sqrt{K_{ah}}' : ''} = ${hold(`${K} \\cdot ${s1}${c ? ` - 2 \\cdot ${c} \\cdot \\sqrt{${K}}` : ''}`)} ${relation(Number(K) * Number(s1) - (c ? 2 * Number(c) * Math.sqrt(Number(K)) : 0), e1)} ${e1}${unit('kN/m^2')}`);
+    body += eq(`E_{ah,${loads.indexOf(p) + 1}} = \\dfrac{e_{${t0}} + e_{${b0}}}{2} \\cdot ${hold(`(z_{${b0}} - z_{${t0}})`)} = \\dfrac{${e0} + ${e1}}{2} \\cdot ${hold(`(${zb} - ${za})`)} ${relation(((Number(e0) + Number(e1)) / 2) * dz, fixed(forces[loads.indexOf(p)], d))} ${fixed(forces[loads.indexOf(p)], d)}${unit('kN/m')}`);
+  }
   if (cohesion) {
     body += given(least
-      ? tx('Schichten mit Kohäsion: K_ah mal Vertikalspannung minus 2 · c · √K_ah, Zug zählt nicht. In jeder Tiefe gilt mindestens der Mindesterddruck (φ = 40° ohne Kohäsion, Zeilen „Mindest“).',
+      ? tx('Schichten mit Kohäsion: K_ah mal senkrechte Spannung minus 2 · c · √K_ah, Zug zählt nicht. In jeder Tiefe gilt mindestens der Mindesterddruck (φ = 40° ohne Kohäsion, Zeilen „Mindest“).',
         'Layers with cohesion: K_ah times the vertical stress minus 2 · c · √K_ah, tension does not count. At every depth at least the minimum earth pressure applies (φ = 40° without cohesion, rows “minimum”).')
-      : tx('Schichten mit Kohäsion: K_ah mal Vertikalspannung minus 2 · c · √K_ah, Zug zählt nicht.', 'Layers with cohesion: K_ah times the vertical stress minus 2 · c · √K_ah, tension does not count.'));
+      : tx('Schichten mit Kohäsion: K_ah mal senkrechte Spannung minus 2 · c · √K_ah, Zug zählt nicht.', 'Layers with cohesion: K_ah times the vertical stress minus 2 · c · √K_ah, tension does not count.'));
   }
   const sum = sumTex(forces, d);
   const shown = fixed(end.E, d);
@@ -90,7 +148,13 @@ function pressureStep(ctx, sheet) {
   const others = wall.table.filter((t) => t.nr > 0 && !t.last && t.h < end.h - 1e-9);
   if (others.length) {
     const list = others.map((t) => `h = ${length(t.h, d)} m: ${fixed(wall.stages.find((s) => s.nr === t.nr).E, d)} kN/m`).join('; ');
-    body += given(tx(`Ebenso für die kleineren Aushubtiefen: ${list}.`, `Likewise for the smaller excavation depths: ${list}.`));
+    body += given(tx(`Ebenso für die kleineren Aushubtiefen, die Tabelle nur bis h gezählt: ${list}.`, `Likewise for the smaller excavation depths, with the table counted down to h only: ${list}.`));
+  }
+  if (ctx.explain) {
+    body += why(tx('Warum zuerst der aktive Erddruck?', 'Why the active earth pressure first?'), [
+      tx('Er ist der kleinste Druck, den der Boden auf eine Wand ausübt, die etwas nachgibt. Seine Summe lässt sich sicher berechnen. Wie sich diese Kraft bei einer verankerten Wand verteilt, legt erst die Lastfigur im nächsten Schritt fest.',
+        'It is the smallest pressure the soil exerts on a wall that yields a little. Its total can be calculated reliably. How this force is distributed on an anchored wall is only set by the pressure diagram in the next step.'),
+    ]);
   }
   addStep(ctx, L('Aktiver Erddruck bis zur Sohle', 'Active earth pressure down to the base'), body);
 }
@@ -105,9 +169,10 @@ function loadStep(ctx, sheet) {
   const h = length(end.h, d);
   const z1 = length(wall.anchors[0], d);
   const zn = length(wall.anchors[wall.anchors.length - 1], d);
+  const one = wall.anchors.length === 1;
   let body = note(tx(
-    'Eine verankerte Wand kann oben nicht ausweichen. Der Erddruck lagert sich darum um: weniger unten, mehr zwischen den Ankern. Statt der Dreiecke setzt man eine einfache Lastfigur mit derselben Summe an, um den Faktor f erhöht (Terzaghi und Peck; FHWA GEC 4).',
-    'An anchored wall cannot yield at the top. The earth pressure is therefore redistributed: less at the bottom, more between the anchors. Instead of the triangles a simple load figure with the same total is used, increased by the factor f (Terzaghi and Peck; FHWA GEC 4).',
+    'Eine verankerte Wand kann oben nicht ausweichen. Der Erddruck lagert sich darum um: weniger unten, mehr ' + (one ? 'auf der Höhe des Ankers' : 'zwischen den Ankern') + '. Statt der Dreiecke setzt man eine einfache Lastfigur an. Ihre Summe ist f-mal die aktive Erddruckkraft E_ah (Terzaghi und Peck; FHWA GEC 4).',
+    'An anchored wall cannot yield at the top. The earth pressure is therefore redistributed: less at the bottom, more ' + (one ? 'at the level of the anchor' : 'between the anchors') + '. Instead of the triangles a simple apparent earth pressure diagram is used. Its total is f times the active earth pressure force E_ah (Terzaghi and Peck; FHWA GEC 4).',
   ));
   const total = Number(g) * Number(f) * Number(E);
   for (const stage of wall.finals) {
@@ -121,14 +186,16 @@ function loadStep(ctx, sheet) {
   }
   if (wall.finals.length > 1) {
     body += given(tx('Rechteck e_R von OK Gelände bis zur Sohle. Trapez e_T: Anstieg von 0 bis 2/3 von z_1, Abfall auf 0 über die untersten 2/3 des Felds unter dem letzten Anker. Gerechnet wird mit beiden, der grössere Wert zählt.',
-      'Rectangle e_R from ground level to the base. Trapezium e_T: rising from 0 to 2/3 of z_1, falling to 0 over the lowest 2/3 of the span below the last anchor. Both are calculated, the larger value governs.'));
+      'Rectangle e_R from ground level to the base. Trapezoid e_T: rising from 0 to 2/3 of z_1, falling to 0 over the lowest 2/3 of the span below the last anchor. Both are calculated, the larger value governs.'));
   }
   if (end.w > 1e-9) {
     const zg = length(sheet.gws, d);
-    const calc = Number(g) * 10 * (Number(h) - Number(zg));
-    body += sk('w', res(`w = \\gamma_G \\cdot \\gamma_w \\cdot (h - z_{\\text{${L('GWS', 'GWL')}}}) = ${hold(`${g} \\cdot 10 \\cdot (${h} - ${zg})`)} ${relation(calc, fixed(end.w, d))} ${underlined(`${fixed(end.w, d)}${unit('kN/m^2')}`)}`));
-    body += given(tx('Das Wasser lagert sich nicht um: Dreieck ab dem Grundwasserspiegel, ohne den Faktor f. In der Baugrube ist es bis zur Sohle abgesenkt.',
-      'Water is not redistributed: triangle from the groundwater level, without the factor f. Inside the excavation it is lowered to the base.'));
+    const calc = 10 * (Number(h) - Number(zg));
+    const shown = fixed(end.pressures.w, d);
+    body += sk('w', res(`w = \\gamma_w \\cdot (h - z_{\\text{${L('GWS', 'GWL')}}}) = ${hold(`10 \\cdot (${h} - ${zg})`)} ${relation(calc, shown)} ${underlined(`${shown}${unit('kN/m^2')}`)}`));
+    if (factored(wall)) body += sk('w', eq(`\\gamma_G \\cdot w = ${hold(`${g} \\cdot ${shown}`)} ${relation(Number(g) * Number(shown), fixed(end.w, d))} ${fixed(end.w, d)}${unit('kN/m^2')}`));
+    body += given(tx('Das Wasser lagert sich nicht um: Dreieck ab dem Grundwasserspiegel, ohne den Faktor f. In der Baugrube ist es bis zur Sohle abgesenkt; unter der Sohle bleibt w gleich gross.',
+      'Water is not redistributed: triangle from the groundwater level, without the factor f. Inside the excavation it is lowered to the base; below the base w stays the same.'));
   }
   if (wall.foot === 'zero') body += zeroText(ctx, sheet, end);
   if (ctx.explain) {
@@ -140,12 +207,12 @@ function loadStep(ctx, sheet) {
           'A support at the base gives forces that are too small if the soil is not firm or water presses. For firm soil it can be chosen under “Assumptions of the preliminary design”.'),
       ]);
     }
-    body += why(tx('Warum zwei Lastfiguren?', 'Why two load figures?'), [
-      tx('Die wirkliche Verteilung kennt man nicht genau. Das Rechteck belastet meist den obersten Anker und den Fuss stärker, das Trapez die Lagen dazwischen. Keine der beiden liegt überall auf der sicheren Seite.',
-        'The real distribution is not known exactly. The rectangle usually loads the top anchor and the toe more, the trapezium the levels in between. Neither of them is on the safe side everywhere.'),
+    body += why(tx('Warum zwei Lastfiguren?', 'Why two pressure diagrams?'), [
+      tx('Die wirkliche Verteilung kennt man nicht genau. ' + (one ? 'Das Rechteck belastet meist den Fuss stärker, das Trapez den Anker.' : 'Das Rechteck belastet meist den obersten Anker und den Fuss stärker, das Trapez die Lagen dazwischen.') + ' Keine der beiden liegt überall auf der sicheren Seite.',
+        'The real distribution is not known exactly. ' + (one ? 'The rectangle usually loads the toe more, the trapezoid the anchor.' : 'The rectangle usually loads the top anchor and the toe more, the trapezoid the levels in between.') + ' Neither of them is on the safe side everywhere.'),
     ]);
   }
-  addStep(ctx, L('Lastfigur im Endzustand', 'Load figure in the final stage'), body);
+  addStep(ctx, L('Lastfigur im Endzustand', 'Apparent earth pressure diagram in the final stage'), body);
 }
 
 function beamStep(ctx, sheet) {
@@ -161,13 +228,19 @@ function beamStep(ctx, sheet) {
     ? ` Anker ${off.join(' und ')} ${off.length > 1 ? 'bekämen Druck und tragen' : 'bekäme Druck und trägt'} nicht mit; das Feld geht darüber hinweg.`
     : ` ${off.length > 1 ? 'Anchors' : 'Anchor'} ${off.join(' and ')} would be in compression and ${off.length > 1 ? 'do' : 'does'} not carry load; the span passes over it.`);
   let body = note(tx(
-    `Die Wand ist ein Balken auf ${active.length + 1} Stützen: ${active.length > 1 ? 'die Anker' : 'der Anker'} und das Fussauflager.${out('de')}${arm ? ' Oben ragt sie als Kragarm über den ersten Anker.' : ''} ${active.length > 1 ? 'Die Stützmomente folgen aus der Dreimomentengleichung: Die Wand hat über keiner Stütze einen Knick.' : 'Die Kräfte folgen direkt aus dem Gleichgewicht.'}`,
+    `Die Wand ist ein Balken auf ${active.length + 1} Stützen: ${active.length > 1 ? 'die Anker' : 'der Anker'} und das Fussauflager.${out('de')}${arm ? ' Oben ragt die Wand als Kragarm über den ersten Anker hinaus.' : ''} ${active.length > 1 ? 'Die Stützmomente folgen aus der Dreimomentengleichung: Die Wand hat über keiner Stütze einen Knick.' : 'Die Kräfte folgen direkt aus dem Gleichgewicht.'}`,
     `The wall is a beam on ${active.length + 1} supports: ${active.length > 1 ? 'the anchors' : 'the anchor'} and the toe support.${out('en')}${arm ? ' At the top it cantilevers above the first anchor.' : ''} ${active.length > 1 ? 'The support moments follow from the three-moment equation: the wall has no kink at any support.' : 'The forces follow directly from equilibrium.'}`,
   ));
+  body += loadTable(ctx, wall, stage, active.length > 1 ? null : stage.zFoot);
+  body += armText(ctx, stage, active[0]);
   if (active.length > 1) {
     body += eq('M_{j-1} \\cdot l_j + 2 \\, M_j \\cdot (l_j + l_{j+1}) + M_{j+1} \\cdot l_{j+1} = -(R_j \\cdot l_j + L_{j+1} \\cdot l_{j+1})');
-    body += given(tx('Das Feld j liegt über der Stütze j; R_j und L_j sind seine Belastungsglieder am unteren und am oberen Ende. Am ersten Anker steht das Kragmoment, am Fuss ist das Moment null.',
-      'Span j lies above support j; R_j and L_j are its load terms at the lower and upper end. The cantilever moment acts at the first anchor, at the toe the moment is zero.'));
+    body += given(tx(`Das Feld j liegt über der Stütze j${arm ? `; Feld ${active[0].nr} ist der Kragarm` : ''}. R_j und L_j sind die Belastungsglieder des Felds j am unteren und am oberen Ende. Am ersten Anker steht das Kragmoment, am Fuss ist das Moment null.`,
+      `Span j lies above support j${arm ? `; span ${active[0].nr} is the cantilever` : ''}. R_j and L_j are the load terms of span j at the lower and upper end. The cantilever moment acts at the first anchor, at the toe the moment is zero.`));
+    body += eq('R_j = \\dfrac{1}{l_j^{2}} \\int_0^{l_j} p \\cdot x \\cdot (l_j^{2} - x^{2}) \\, dx');
+    body += given(tx('x zählt ab dem oberen Ende des Felds, für L_j ab dem unteren. Bei gleichmässiger Last p gibt das R_j = L_j = p · l_j²/4. V_j,o und V_j,u sind die Auflagerkräfte des Felds oben und unten, wenn es allein als einfacher Balken trägt. Bei gleichmässiger Last sind beide p · l_j/2.',
+      'x is measured from the upper end of the span, for L_j from the lower end. For a uniform load p this gives R_j = L_j = p · l_j²/4. V_j,t and V_j,b are the support forces of the span at the top and bottom if it acts alone as a simple beam. For a uniform load both are p · l_j/2.'));
+    body += eq(`V_{j,${L('o', 't')}} = \\dfrac{1}{l_j} \\int_0^{l_j} p \\cdot (l_j - x) \\, dx`) + eq(`V_{j,${L('u', 'b')}} = \\int_0^{l_j} p \\, dx - V_{j,${L('o', 't')}}`);
     body += spanTable(ctx, stage, active);
   } else body += oneAnchor(ctx, stage, active[0]);
   const rows = stage.anchors.map((a) => `<tr data-sk="A${a.nr}">${cellHtml(`${escapeHtml(L('Anker', 'Anchor'))} ${a.nr}`, false)}${cellHtml(length(a.z, d))}${cellHtml(a.slack ? '–' : minus(fixed(a.M, d)))}${cellHtml(`<strong>${minus(fixed(a.A, d))}</strong>`)}</tr>`);
@@ -177,9 +250,19 @@ function beamStep(ctx, sheet) {
   const sum = sumTex(forces, d);
   const load = fixed(stage.sumLoad, d);
   const water = stage.w > 1e-9;
-  body += res(`\\sum A + B = ${sum.tex} ${relation(sum.calc, load)} ${underlined(`${load}${unit('kN/m')}`)}`);
-  body += given(tx(`Kontrolle: Das ist die ganze Last aus Erddruck${water ? ' und Wasser' : ''}${stage.u > 1e-9 ? ' bis zum Fussauflager' : ''}.${checkText(stage)}`, `Check: this is the whole load from earth pressure${water ? ' and water' : ''}${stage.u > 1e-9 ? ' down to the toe support' : ''}.${checkText(stage)}`));
+  body += res(`${hold('\\sum A + B')} = ${sum.tex} ${relation(sum.calc, load)} ${underlined(`${load}${unit('kN/m')}`)}`);
+  body += given(tx(`Kontrolle: Die ganze Last aus Erddruck${water ? ' und Wasser' : ''}${stage.u > 1e-9 ? ' bis zum Fussauflager' : ''} ist ebenfalls ${load}\u00a0kN/m.${checkText(stage)}`, `Check: the whole load from earth pressure${water ? ' and water' : ''}${stage.u > 1e-9 ? ' down to the toe support' : ''} is ${load}\u00a0kN/m as well.${checkText(stage)}`));
   if (active.length < stage.anchors.length) body += given(tx('Ein Anker, der rechnerisch Druck bekäme, trägt nicht mit (Kraft 0).', 'An anchor that would be in compression does not carry load (force 0).'));
+  if (ctx.explain) {
+    body += active.length > 1
+      ? why(tx('Warum braucht es die Stützmomente?', 'Why are the support moments needed?'), [
+        tx('Bei mehr als zwei Stützen reicht das Gleichgewicht nicht: Es gibt mehr unbekannte Kräfte als Gleichungen. Die fehlende Bedingung liefert die Verformung. Die Wand läuft über jeder Stütze ohne Knick durch.',
+          'With more than two supports equilibrium is not enough: there are more unknown forces than equations. The missing condition comes from the deformation. The wall passes over every support without a kink.'),
+      ])
+      : why(tx('Warum Momente um das Fussauflager?', 'Why moments about the toe support?'), [
+        tx('Um diesen Punkt hat die Fusskraft B keinen Hebel. So bleibt die Ankerkraft als einzige Unbekannte.', 'About this point the toe force B has no lever arm. This leaves the anchor force as the only unknown.'),
+      ]);
+  }
   addStep(ctx, L(`Durchlaufträger im Endzustand (${figureName(stage.figure)})`, `Continuous beam in the final stage (${figureName(stage.figure)})`), body);
   sketchLast(ctx, 'wallLoad', data(ctx, sheet, { stage }));
 }
@@ -188,11 +271,11 @@ function beamStep(ctx, sheet) {
 function spanTable(ctx, stage, active) {
   const d = ctx.d;
   const last = stage.anchors.length + 1;
-  const name = (nr) => (nr === last ? L('Fuss', 'toe') : `${L('Anker', 'anchor')} ${nr}`);
+  const name = (nr) => (nr === last ? L('Fuss', 'toe') : `A<sub>${nr}</sub>`);
   const nrs = [...active.map((a) => a.nr), last];
-  const spans = stage.beam.spans.map((s, i) => ({ up: nrs[i], nr: nrs[i + 1], l: stepText(s.l, d), R: stepText(s.R / s.l, d), L: stepText(s.L / s.l, d) }));
-  const rows = spans.map((s) => `<tr>${cellHtml(s.nr, false)}${cellHtml(escapeHtml(`${name(s.up)} ${L('bis', 'to')} ${name(s.nr)}`), false)}${cellHtml(s.l)}${cellHtml(minus(s.L))}${cellHtml(minus(s.R))}</tr>`);
-  let html = table([[escapeHtml(L('Feld j', 'Span j')), false], [escapeHtml(L('von – bis', 'from – to')), false], ['l<sub>j</sub> [m]'], ['L<sub>j</sub> [kNm/m]'], ['R<sub>j</sub> [kNm/m]']], rows);
+  const spans = stage.beam.spans.map((s, i) => ({ up: nrs[i], nr: nrs[i + 1], l: stepText(s.l, d), R: stepText(s.R / s.l, d), L: stepText(s.L / s.l, d), Vo: stepText(loadMoment(s.load, s.to) / s.l, d), Vu: stepText(loadForce(s.load) - loadMoment(s.load, s.to) / s.l, d) }));
+  const rows = spans.map((s) => `<tr>${cellHtml(`${s.nr}: ${name(s.up)}\u2060–\u2060${name(s.nr)}`, false)}${cellHtml(s.l)}${cellHtml(minus(s.L))}${cellHtml(minus(s.R))}${cellHtml(minus(s.Vo))}${cellHtml(minus(s.Vu))}</tr>`);
+  let html = table([[escapeHtml(L('Feld j', 'Span j')), false], ['l<sub>j</sub> [m]'], ['L<sub>j</sub> [kNm/m]'], ['R<sub>j</sub> [kNm/m]'], [`V<sub>j,${L('o', 't')}</sub> [kN/m]`], [`V<sub>j,${L('u', 'b')}</sub> [kN/m]`]], rows);
   for (let i = 0; i < spans.length - 1; i++) {
     const a = spans[i];
     const b = spans[i + 1];
@@ -201,7 +284,80 @@ function spanTable(ctx, stage, active) {
     const from = b.nr === last ? '' : ` + ${b.l} \\, M_{${b.nr}}`;
     html += eq(`${a.l} \\, M_{${a.up}} + 2 \\cdot ${hold(`(${a.l} + ${b.l})`)} \\, M_{${a.nr}}${from} = -${hold(`(${a.R} \\cdot ${a.l} + ${b.L} \\cdot ${b.l})`)} ${relation(right, stepText(exact, d))} ${stepText(exact, d)}${unit('kNm^2/m')}`);
   }
+  // Auflagerkräfte: Anteile der Nachbarfelder als einfache Balken, dazu der Unterschied der Stützmomente
+  const M = active.map((a) => stepText(a.M, d));
+  const [o, u] = [L('o', 't'), L('u', 'b')];
+  html += given(tx('Aus diesen Gleichungen folgen die übrigen Stützmomente:', 'These equations give the remaining support moments:'));
+  html += active.slice(1).map((a, i) => eq(`M_{${a.nr}} = ${M[i + 1]}${unit('kNm/m')}`)).join('');
+  const arm = active[0].z > 1e-9;
+  html += given(tx(`Daraus die Kräfte${arm ? `; bei Anker ${active[0].nr} steht statt V_j,u die Last F_K des Kragarms` : ''}:`, `From them the forces${arm ? `; at anchor ${active[0].nr} the load F_K of the cantilever takes the place of V_j,b` : ''}:`));
+  html += eq(`A_j = V_{j,${u}} + V_{j+1,${o}} + \\dfrac{M_{j-1} - M_j}{l_j} + \\dfrac{M_{j+1} - M_j}{l_{j+1}}`);
+  const quotient = (m1, m0, l) => ({ tex: `\\dfrac{${m1}${signed(minusText(m0))}}{${l}}`, value: (Number(m1) - Number(m0)) / Number(l) });
+  active.forEach((a, i) => {
+    const below = quotient(i + 1 < M.length ? M[i + 1] : '0', M[i], spans[i].l);
+    const above = i > 0 ? quotient(M[i - 1], M[i], spans[i - 1].l) : null;
+    const start = i > 0 ? spans[i - 1].Vu : a.z > 1e-9 ? stepText(loadForce(clipLoads(stage.loads, 0, a.z, false)), d) : '';
+    const calc = (start ? Number(start) : 0) + Number(spans[i].Vo) + (above ? above.value : 0) + below.value;
+    const shown = fixed(a.A, d);
+    html += eq(`A_{${a.nr}} = ${start ? `${start}${signed(spans[i].Vo)}` : spans[i].Vo}${above ? ` + ${above.tex}` : ''} + ${below.tex} ${relation(calc, shown)} ${shown}${unit('kN/m')}`);
+  });
+  const end = spans[spans.length - 1];
+  const shownB = fixed(stage.B, d);
+  const lastM = M[M.length - 1];
+  html += eq(`B = V_{${end.nr},${u}} + \\dfrac{M_{${end.up}}}{l_{${end.nr}}} = ${end.Vu} + \\dfrac{${lastM}}{${end.l}} ${relation(Number(end.Vu) + Number(lastM) / Number(end.l), shownB)} ${shownB}${unit('kN/m')}`);
   return html;
+}
+
+const minusText = (text) => (String(text).startsWith('-') ? String(text).slice(1) : Number(text) === 0 ? text : `-${text}`);
+
+// Last auf der Wand in diesem Zustand, von oben nach unten (Lastfigur, Wasser und der Rest unter der Sohle zusammen);
+// about: Tiefe, um die die Momente der Teile zählen (ein Anker: Fussauflager)
+function loadTable(ctx, wall, stage, about, sym = 'z<sub>F</sub>') {
+  const d = ctx.d;
+  const Z = (z) => (Math.abs(z - stage.h) < 1e-9 || Math.abs(z) < 1e-9 ? length(z, d) : stepText(z, d));
+  const loads = about === null ? stage.loads : clipLoads(stage.loads, 0, about, false);
+  const rows = loads.map((s) => `<tr>${cellHtml(`${Z(s.z0)}\u00a0–\u00a0${Z(s.z1)}`, false)}${cellHtml(minus(stepText(s.p0, d)))}${cellHtml(minus(stepText(s.p1, d)))}${about === null ? '' : `${cellHtml(minus(stepText(loadForce([s]), d)))}${cellHtml(minus(stepText(loadMoment([s], about), d)))}`}</tr>`);
+  if (about !== null) rows.push(`<tr>${cellHtml('Σ', false)}${cellHtml('')}${cellHtml('')}${cellHtml(`<strong>${stepText(loadForce(loads), d)}</strong>`)}${cellHtml(`<strong>${stepText(loadMoment(loads, about), d)}</strong>`)}</tr>`);
+  const water = stage.w > 1e-9 && loads.some((s) => s.z1 > ctx.model.gws + 1e-9);
+  const below = loads.some((s) => s.z0 >= stage.h - 1e-9);
+  const [over, under] = [loads.find((s) => Math.abs(s.z1 - stage.h) < 1e-9), loads.find((s) => Math.abs(s.z0 - stage.h) < 1e-9)];
+  const jump = over && under && stepText(over.p1, d) !== stepText(under.p0, d);
+  let html = given(tx(`Last p auf die Wand: die Lastfigur${water ? ` und der Wasserdruck ${factored(wall) ? 'γ_G · w' : 'w'}` : ''}${below ? `, unter der Sohle der Rest γ_G · ${water ? '(e_ah + w)' : 'e_ah'} − e_ph/${plainNum(PASSIVE_FACTOR)}` : ''}.${jump ? ' An der Sohle springt p: Darüber gilt die Lastfigur, darunter der wirkliche Erddruck.' : ''}`,
+    `Load p on the wall: the pressure diagram${water ? ` and the water pressure ${factored(wall) ? 'γ_G · w' : 'w'}` : ''}${below ? `, below the base the remainder γ_G · ${water ? '(e_ah + w)' : 'e_ah'} − e_ph/${plainNum(PASSIVE_FACTOR)}` : ''}.${jump ? ' At the base p jumps: above it the pressure diagram applies, below it the real earth pressure.' : ''}`));
+  html += table([[escapeHtml(L('Tiefe [m]', 'Depth [m]')), false], [`p<sub>${escapeHtml(L('oben', 'top'))}</sub> [kN/m²]`], [`p<sub>${escapeHtml(L('unten', 'bottom'))}</sub> [kN/m²]`],
+    ...(about === null ? [] : [[escapeHtml(L('Kraft [kN/m]', 'Force [kN/m]'))], [`${escapeHtml(L('Moment um', 'Moment about'))} ${sym} [kNm/m]`]])], rows);
+  return html;
+}
+
+// F_K und a_K mit Zahlen. Rechteck: Mitte der Höhe z_1. Trapez: Dreieck (2/3 · z_1) und Rechteck (1/3 · z_1) zusammen
+// 2/3 · e_T · z_1, Schwerpunkt 13/36 · z_1 über dem Anker. Mit Wasser am Kragarm oder ohne den ersten Anker nur das Ergebnis
+function armLoad(ctx, stage, a, F, arm) {
+  const d = ctx.d;
+  const wet = stage.w > 1e-9 && ctx.model.gws < a.z - 1e-9;
+  if (wet || a.nr !== 1) return given(tx(`Kragarm über Anker ${a.nr}: Seine Last F_K = ${F} kN/m (Fläche der Last darüber) greift a_K = ${arm} m über dem Anker an.`, `Cantilever above anchor ${a.nr}: its load F_K = ${F} kN/m (area of the load above) acts a_K = ${arm} m above the anchor.`));
+  const [e, z] = [fixed(stage.e, d), length(a.z, d)];
+  const trap = stage.figure === 'trap';
+  const [force, lever] = [(trap ? 2 / 3 : 1) * Number(e) * Number(z), (trap ? 13 / 36 : 1 / 2) * Number(z)];
+  const [ef, ea] = trap ? ['\\frac{2}{3} \\cdot e_T \\cdot z_1', '\\frac{13}{36} \\cdot z_1'] : ['e_R \\cdot z_1', '\\frac{z_1}{2}'];
+  const [nf, na] = trap ? [`\\frac{2}{3} \\cdot ${e} \\cdot ${z}`, `\\frac{13}{36} \\cdot ${z}`] : [`${e} \\cdot ${z}`, `\\frac{${z}}{2}`];
+  return given(trap
+    ? tx('Kragarm über Anker 1: seine Last F_K und ihr Abstand a_K vom Anker, aus dem Dreieck und dem Rechteck der Lastfigur.', 'Cantilever above anchor 1: its load F_K and its distance a_K from the anchor, from the triangle and the rectangle of the pressure diagram.')
+    : tx('Kragarm über Anker 1: seine Last F_K und ihr Abstand a_K vom Anker.', 'Cantilever above anchor 1: its load F_K and its distance a_K from the anchor.'))
+    + eq(`F_K = ${ef} = ${hold(nf)} ${relation(force, F)} ${F}${unit('kN/m')}`)
+    + eq(`a_K = ${ea} = ${hold(na)} ${relation(lever, arm)} ${arm}${unit('m')}`);
+}
+
+// Kragarm über dem obersten tragenden Anker: seine Last F_K und ihr Abstand a_K geben das Stützmoment dort
+function armText(ctx, stage, a) {
+  const d = ctx.d;
+  if (a.z <= 1e-9) return '';
+  const force = loadForce(clipLoads(stage.loads, 0, a.z, false));
+  if (!(force > 1e-9)) return '';
+  const F = stepText(force, d);
+  const arm = stepText(loadMoment(stage.loads, a.z) / force, d);
+  const shown = stepText(a.M, d);
+  return armLoad(ctx, stage, a, F, arm)
+    + eq(`M_{${a.nr}} = -F_K \\cdot a_K = ${hold(`-${F} \\cdot ${arm}`)} ${relation(-Number(F) * Number(arm), shown)} ${shown}${unit('kNm/m')}`);
 }
 
 // Ein Anker: Momente um das Fussauflager geben die Ankerkraft
@@ -211,7 +367,8 @@ function oneAnchor(ctx, stage, a) {
   const zF = stepText(stage.zFoot, d);
   const z1 = length(a.z, d);
   return eq(`A_${a.nr} = \\dfrac{M_F}{z_F - z_${a.nr}} = \\dfrac{${MF}}{${zF} - ${z1}} ${relation(Number(MF) / (Number(zF) - Number(z1)), fixed(a.A, d))} ${fixed(a.A, d)}${unit('kN/m')}`)
-    + given(tx('M_F ist das Moment der ganzen Last um das Fussauflager in der Tiefe z_F.', 'M_F is the moment of the whole load about the toe support at the depth z_F.'));
+    + given(tx('M_F ist das Moment der ganzen Last um das Fussauflager in der Tiefe z_F (Summe in der Tabelle).', 'M_F is the moment of the whole load about the toe support at the depth z_F (sum in the table).'))
+    + eq(`B = \\sum p - A_${a.nr} = ${hold(`${stepText(stage.sumLoad, d)} - ${fixed(a.A, d)}`)} ${relation(Number(stepText(stage.sumLoad, d)) - Number(fixed(a.A, d)), fixed(stage.B, d))} ${fixed(stage.B, d)}${unit('kN/m')}`);
 }
 
 // Lastnullpunkt unter der Sohle: Zahlen im Endzustand
@@ -223,46 +380,109 @@ function zeroText(ctx, sheet, stage) {
     const [why1, why2] = first && first.c > 0 ? ['dank Kohäsion ', 'thanks to cohesion '] : sheet.beam.pSole > 0 ? ['dank der Auflast auf der Sohle ', 'thanks to the surcharge on the base '] : ['', ''];
     return given(tx(`Fussauflager: Der Boden hält ${why1}schon in der Sohle mehr als den Druck von hinten, der Lastnullpunkt liegt dort.`, `Toe support: ${why2}the soil already resists more than the pressure from behind at the base, the point of zero load is there.`));
   }
-  const p = (segs) => { const s = segs.find((q) => stage.zFoot > q.z0 - 1e-9 && stage.zFoot <= q.z1 + 1e-9); return s ? s.p0 + ((s.p1 - s.p0) * (stage.zFoot - s.z0)) / (s.z1 - s.z0) : 0; };
+  const p = (segs) => pressureAt(segs, stage.zFoot);
   const [ep, ea, w] = [stage.pressures.passive, stage.pressures.active, stage.pressures.water].map((segs) => stepText(p(segs), d));
   const g = factorText(sheet.beam.gammaG);
   const water = stage.w > 1e-9;
+  const front = stage.pressures.ep.passive.parts.some((q) => q.wet && q.top < stage.zFoot - 1e-9);
   const right = Number(g) * (Number(ea) + (water ? Number(w) : 0));
   const back = stepText(sheet.beam.gammaG * (p(stage.pressures.active) + p(stage.pressures.water)), d);
   // an einer Schichtgrenze springt der Druck: dort sind beide Seiten nicht gleich
   const even = Math.abs(p(stage.pressures.passive) / PASSIVE_FACTOR - sheet.beam.gammaG * (p(stage.pressures.active) + p(stage.pressures.water))) < 1e-6;
-  return note(tx(`Unter der Sohle wächst der Erdwiderstand. In der Tiefe z_F = ${zF} m, also u = ${stepText(stage.u, d)} m unter der Sohle, hält er durch ${plainNum(PASSIVE_FACTOR)} geteilt gerade den Druck von hinten: Dort liegt das Fussauflager.`,
-    `Below the base the passive resistance grows. At the depth z_F = ${zF} m, i.e. u = ${stepText(stage.u, d)} m below the base, divided by ${plainNum(PASSIVE_FACTOR)} it just holds the pressure from behind: the toe support is there.`))
+  return note(tx(`Unter der Sohle wächst der Erdwiderstand. In der Tiefe z_F ist er, geteilt durch ${plainNum(PASSIVE_FACTOR)}, gerade so gross wie der Druck von hinten: Dort liegt das Fussauflager.`,
+    `Below the base the passive resistance grows. At the depth z_F, divided by ${plainNum(PASSIVE_FACTOR)}, it just equals the pressure from behind: the toe support is there.`))
+    + (even ? '' : given(tx(`Fussauflager in der Tiefe z_F = ${zF} m, ${stepText(stage.u, d)} m unter der Sohle.`, `Toe support at the depth z_F = ${zF} m, ${stepText(stage.u, d)} m below the base.`)))
+    + (even ? given(tx(`Durch Probieren gefunden: z_F = ${zF} m, ${stepText(stage.u, d)} m unter der Sohle. Die Drücke in dieser Tiefe; vor der Wand zählt der Boden ab der Sohle${front ? ', unter Wasser mit γ′' : ''}:`, `Found by trial: z_F = ${zF} m, ${stepText(stage.u, d)} m below the base. The pressures at this depth; in front of the wall the soil counts from the base${front ? ', with γ′ below water' : ''}:`)) + depthPressures(ctx, stage, stage.zFoot, [ep, ea]) : '')
     + (even ? eq(`\\dfrac{e_{ph}}{${plainNum(PASSIVE_FACTOR)}} = \\dfrac{${ep}}{${plainNum(PASSIVE_FACTOR)}} = \\gamma_G \\cdot ${water ? '(e_{ah} + w)' : 'e_{ah}'} = ${hold(`${g} \\cdot ${water ? `(${ea} + ${w})` : ea}`)} ${relation(right, back)} ${back}${unit('kN/m^2')}`) : '')
     + given(Number.isFinite(stage.skipped)
       ? tx(`Schon in ${stepText(stage.skipped, d)} m Tiefe wäre ein Lastnullpunkt, die feste Lage dort ist aber zu dünn, um die Wand zu halten. Zwischen Sohle und z_F wirkt auf die Wand der Unterschied zwischen dem Druck von hinten und dem Erdwiderstand durch ${plainNum(PASSIVE_FACTOR)}.`,
         `There is a point of zero load already at a depth of ${stepText(stage.skipped, d)} m, but the firm layer there is too thin to hold the wall. Between the base and z_F the difference between the pressure from behind and the passive resistance divided by ${plainNum(PASSIVE_FACTOR)} acts on the wall.`)
       : tx('Zwischen Sohle und z_F wirkt noch der Rest des Drucks von hinten auf die Wand.', 'Between the base and z_F the remaining pressure from behind still acts on the wall.'));
 }
-const checkText = (stage) => (Math.abs(stage.sumLoad - stage.sumReact) < 1e-6 ? ' ✓' : '');
+// Erdwiderstand und aktiver Erddruck in der Tiefe z unter der Sohle: senkrechte Spannung vor und hinter der Wand mal Beiwert
+function depthPressures(ctx, stage, z, [ep, ea]) {
+  const d = ctx.d;
+  const { active, passive } = stage.pressures.ep;
+  const Z = (value) => stepText(value, d);
+  // Summe γ · Δz über die Teilschichten zwischen der Sohle und z
+  const layers = (parts) => parts.filter((p) => p.bottom > stage.h + 1e-9 && p.top < z - 1e-9)
+    .map((p) => ({ g: plainNum(p.gammaEff), dz: Z(Math.min(p.bottom, z) - Math.max(p.top, stage.h)) }));
+  const line = (name, start, parts, value) => {
+    const list = layers(parts);
+    const calc = Number(start) + list.reduce((sum, l) => sum + Number(l.g) * Number(l.dz), 0);
+    const terms = list.map((l) => `${l.g} \\cdot ${l.dz}`).join(' + ');
+    const shown = Z(value);
+    return eq(`\\sigma_{v,\\text{${name}}} = ${hold(Number(start) ? `${start} + ${terms}` : terms)} ${relation(calc, shown)} ${shown}${unit('kN/m^2')}`);
+  };
+  const at = (parts) => parts.find((p) => z > p.top - 1e-9 && z <= p.bottom + 1e-9);
+  const front = at(passive.parts);
+  const back = at(active.parts);
+  if (!front || !back) return '';
+  const base = active.parts.find((p) => stage.h > p.top - 1e-9 && stage.h <= p.bottom + 1e-9);
+  const [nf, nb] = [L('vorn', 'front'), L('hinten', 'back')];
+  const [sf, sb] = [svAt(front, z), svAt(back, z)];
+  const Kf = fixed(front.K, 3);
+  let html = line(nf, Z(passive.parts[0].sv), passive.parts, sf); // oben die Auflast auf der Sohle
+  const cf = front.c > 0 ? plainNum(front.c) : '';
+  html += eq(`e_{ph} = K_{ph} \\cdot \\sigma_{v,\\text{${nf}}}${cf ? ' + 2 \\cdot c \\cdot \\sqrt{K_{ph}}' : ''} = ${hold(`${Kf} \\cdot ${Z(sf)}${cf ? ` + 2 \\cdot ${cf} \\cdot \\sqrt{${Kf}}` : ''}`)} ${relation(Number(Kf) * Number(Z(sf)) + (cf ? 2 * Number(cf) * Math.sqrt(Number(Kf)) : 0), ep)} ${ep}${unit('kN/m^2')}`);
+  html += line(nb, base ? Z(svAt(base, stage.h)) : '0', active.parts, sb);
+  const own = activeLoads(stage.pressures.ep).find((q) => z > q.z0 - 1e-9 && z <= q.z1 + 1e-9);
+  if (own) {
+    const Kb = fixed(own.K, 3);
+    const cb = !own.min && own.part.c > 0 ? plainNum(own.part.c) : '';
+    html += eq(`e_{ah} = K_{ah} \\cdot \\sigma_{v,\\text{${nb}}}${cb ? ' - 2 \\cdot c \\cdot \\sqrt{K_{ah}}' : ''} = ${hold(`${Kb} \\cdot ${Z(sb)}${cb ? ` - 2 \\cdot ${cb} \\cdot \\sqrt{${Kb}}` : ''}`)} ${relation(Number(Kb) * Number(Z(sb)) - (cb ? 2 * Number(cb) * Math.sqrt(Number(Kb)) : 0), ea)} ${ea}${unit('kN/m^2')}`);
+  } else html += given(tx('Der Boden hält sich dort durch die Kohäsion selbst: e_ah = 0.', 'There the soil holds itself through cohesion: e_ah = 0.'));
+  return html;
+}
+const checkText = (stage) => (Math.abs(stage.sumLoad - stage.sumReact) < 1e-6 ? '\u00a0✓' : '');
 
 function stagesStep(ctx, sheet) {
   const wall = sheet.beam;
   const d = ctx.d;
   const n = wall.anchors.length;
   let body = note(tx(
-    'Dieselbe Rechnung für jeden Bauzustand. Fett steht der grösste Wert jeder Spalte: Er zählt für diesen Anker bzw. für das Profil.',
-    'The same calculation for each construction stage. The largest value of each column is bold: it counts for this anchor and for the section.',
+    'Dieselbe Rechnung für jeden Bauzustand, mit seiner Aushubtiefe h, dem Erddruck E_ah bis dorthin und den schon gesetzten Ankern. Fett steht je Anker und beim Moment der grösste Wert: Er zählt für diesen Anker bzw. für das Profil.',
+    'The same calculation for each construction stage, with its excavation depth h, the earth pressure E_ah down to it and the anchors already installed. The largest value for each anchor and for the moment is bold: it counts for this anchor and for the section.',
   ));
+  const zero = wall.foot === 'zero';
   const rows = wall.stages.map((stage) => {
     const beam = stage.kind === 'beam';
     const A = Array.from({ length: n }, (_, i) => {
       const a = beam ? stage.anchors[i] : null;
       return cellHtml(a ? strong(minus(fixed(a.A, d)), same(a.A, wall.maxA[i].A)) : '–');
     }).join('');
-    return `<tr>${cellHtml(`${stage.nr === 0 ? escapeHtml(L('0 (Voraushub)', '0 (first dig)')) : `${stage.nr}, ${escapeHtml(figureName(stage.figure))}`}`, false)}${cellHtml(length(stage.h, d))}${A}${cellHtml(beam ? minus(fixed(stage.B, d)) : '–')}${cellHtml(strong(minus(fixed(stage.M, d)), same(Math.abs(stage.M), wall.M)))}${cellHtml(fixed(stage.Mz, 2))}</tr>`;
+    return `<tr>${cellHtml(`${stage.nr === 0 ? escapeHtml(L('0 (Voraushub)', '0 (initial excavation)')) : `${stage.nr}, ${escapeHtml(figureName(stage.figure))}`}`, false)}${cellHtml(length(stage.h, d))}${cellHtml(beam ? fixed(stage.e, d) : '–')}${zero ? cellHtml(beam ? stepText(stage.zFoot, d) : '–') : ''}${A}${cellHtml(beam ? minus(fixed(stage.B, d)) : '–')}${cellHtml(strong(minus(fixed(stage.M, d)), same(Math.abs(stage.M), wall.M)))}${cellHtml(fixed(stage.Mz, 2))}</tr>`;
   });
-  body += table([[escapeHtml(L('Bauzustand', 'Stage')), false], ['h [m]'], ...wall.anchors.map((_, i) => [`A<sub>${i + 1}</sub>`]), ['B'], [escapeHtml(L('M', 'M'))], [escapeHtml(L('bei z [m]', 'at z [m]'))]], rows);
-  body += `<p class="gb-muted gb-table-units">${escapeHtml(L('A und B in kN/m, M in kNm/m; M positiv im Feld (Zug auf der Luftseite), negativ über den Ankern und beim Voraushub (Zug auf der Erdseite)', 'A and B in kN/m, M in kNm/m; M positive in the span (tension on the excavation side), negative at the anchors and for the first excavation (tension on the soil side)'))}</p>`;
+  body += table([[escapeHtml(L('Bauzustand', 'Stage')), false], ['h [m]'], ['e<sub>R</sub>, e<sub>T</sub>'], ...(zero ? [['z<sub>F</sub> [m]']] : []), ...wall.anchors.map((_, i) => [`A<sub>${i + 1}</sub>`]), ['B'], [escapeHtml(L('M', 'M'))], [escapeHtml(L('bei z [m]', 'at z [m]'))]], rows);
+  body += `<p class="gb-muted gb-table-units">${escapeHtml(L('e in kN/m², A und B in kN/m, M in kNm/m; M positiv im Feld (Zug auf der Luftseite), negativ über den Ankern, unter dem Fussauflager und beim Voraushub (Zug auf der Erdseite)', 'e in kN/m², A and B in kN/m, M in kNm/m; M positive in the span (tension on the excavation side), negative at the anchors, below the toe support and for the initial excavation (tension on the soil side)'))}</p>`;
+  if (n > 1) {
+    const wet = finite(sheet.gws) && sheet.gws < sheet.H - 1e-9;
+    body += given(tx(`Vor der Wand steht in jedem Zustand der Boden, der unter der Aushubtiefe h liegt.${wet ? ' Das Wasser davor ist bis h abgesenkt; hinter der Wand gilt w = γ_w · (h − z_GWS), bei h über dem Grundwasserspiegel w = 0.' : ''}`,
+      `In each stage the soil in front of the wall is the soil below the excavation depth h.${wet ? ' The water in front is lowered to h; behind the wall w = γ_w · (h − z_GWL), with h above the groundwater level w = 0.' : ''}`));
+  }
+  if (wall.stages.some((stage) => stage.toe)) {
+    const some = wall.stages.some((stage) => stage.atToe);
+    body += given(tx(`Auch unter dem Fussauflager biegt sich die Wand: Dort hält der Boden die Kraft B. ${some ? 'Ist das Moment dort grösser als im Träger, steht es in der Tabelle (z tiefer als z_F).' : 'Dieses Moment ist hier in keinem Zustand das grösste.'}`,
+      `The wall also bends below the toe support, where the soil holds the force B. ${some ? 'If the moment there is larger than in the beam, it is the one in the table (z deeper than z_F).' : 'Here this moment is not the largest in any stage.'}`));
+    // der grösste Wert dort mit Rechnung (Entscheid des Nutzers 25.12.2026, Lesertest: 87.39 gegen 88.94 stand nirgends). Ist er das
+    // grösste Moment der Wand, steht die Rechnung im Schritt „Massgebende Kräfte und Moment“
+    const deep = wall.stages.filter((stage) => stage.toe && stage.toe.M < -1e-9).reduce((a, b) => (!a || b.toe.M < a.toe.M - 1e-9 ? b : a), null);
+    if (deep && !wall.Mstage.atToe) body += toeMomentText(ctx, wall, { ...deep, M: deep.toe.M, Mz: deep.toe.z }, true);
+  }
   const pre = wall.stages.find((stage) => stage.kind === 'cantilever');
   if (pre) {
-    body += given(tx(`Voraushub: Die Wand steht als Kragwand im Boden. Dort wirkt der gewöhnliche Erddruck ohne Umlagerung, dagegen der Erdwiderstand durch ${plainNum(PASSIVE_FACTOR)}. Das grösste Moment liegt dort, wo die Querkraft null ist (${fixed(pre.Mz, 2)} m unter OK Gelände).`,
-      `First excavation: the wall stands in the soil as a cantilever. The ordinary earth pressure without redistribution acts on it, resisted by the passive resistance divided by ${plainNum(PASSIVE_FACTOR)}. The largest moment is where the shear force is zero (${fixed(pre.Mz, 2)} m below ground level).`));
+    // die beiden Anteile des Moments um diese Tiefe: Druck von hinten und Erdwiderstand (beide mit ihren Beiwerten)
+    const back = wall.gammaG * (loadMoment(clipLoads(pre.pressures.active, 0, pre.Mz), pre.Mz) + loadMoment(clipLoads(pre.pressures.water, 0, pre.Mz), pre.Mz));
+    const front = loadMoment(clipLoads(pre.pressures.passive, 0, pre.Mz), pre.Mz) / PASSIVE_FACTOR;
+    const [b, r] = [stepText(back, d), stepText(front, d)];
+    const M = fixed(Math.abs(pre.M), d);
+    const rel = relation(Number(b) - Number(r), M);
+    const sign = rel.includes('approx') ? '≈' : '=';
+    const preMoments = Math.abs(pre.M) > 1e-9
+      ? [` Um diese Tiefe dreht der Druck von hinten mit ${b} kNm/m, der Erdwiderstand hält mit ${r} kNm/m dagegen: ${b} − ${r} ${sign} ${M} kNm/m.`, ` About this depth the pressure from behind gives a moment of ${b} kNm/m, the passive resistance holds against it with ${r} kNm/m: ${b} − ${r} ${sign} ${M} kNm/m.`]
+      : ['', ''];
+    body += given(tx(`Voraushub: Die Wand steht als Kragwand im Boden. Dort wirkt der gewöhnliche Erddruck ohne Umlagerung, dagegen der Erdwiderstand geteilt durch ${plainNum(PASSIVE_FACTOR)}. Das grösste Moment liegt dort, wo die Querkraft null ist (${fixed(pre.Mz, 2)} m unter OK Gelände).${preMoments[0]}`,
+      `Initial excavation: the wall stands in the soil as a cantilever. The ordinary earth pressure without redistribution acts on it, resisted by the passive resistance divided by ${plainNum(PASSIVE_FACTOR)}. The largest moment is where the shear force is zero (${fixed(pre.Mz, 2)} m below ground level).${preMoments[1]}`));
   }
   if (ctx.explain && n > 1) {
     body += why(tx('Warum ist ein früherer Zustand oft schlimmer?', 'Why is an earlier stage often worse?'), [
@@ -273,27 +493,114 @@ function stagesStep(ctx, sheet) {
   addStep(ctx, L('Alle Bauzustände', 'All construction stages'), body);
 }
 
+// Rechnung zum grössten Moment: Ankerkräfte oberhalb mal Abstand, minus das Moment der Last oberhalb. Gerechnet in der
+// gezeigten Tiefe (am grössten Feldmoment ist die Querkraft null, die Rundung der Tiefe ändert M darum kaum)
+function momentText(ctx, sheet) {
+  const wall = sheet.beam;
+  const d = ctx.d;
+  const stage = wall.Mstage;
+  if (stage.kind !== 'beam') return given(tx(`Das grösste Moment gibt der Voraushub (Rechnung im Schritt „${L('Alle Bauzustände', 'All construction stages')}“).`, `The initial excavation gives the largest moment (calculation in step “${L('Alle Bauzustände', 'All construction stages')}”).`));
+  if (stage.atToe) return toeMomentText(ctx, wall, stage);
+  const above = stage.anchors.filter((a) => !a.slack && a.z < stage.Mz - 1e-9);
+  const support = stage.anchors.find((a) => Math.abs(a.z - stage.Mz) < 1e-9);
+  const z = support ? length(support.z, d) : fixed(stage.Mz, Math.max(2, d));
+  const ML = stepText(loadMoment(stage.loads, Number(z)), d);
+  const list = above.map((a) => ({ A: fixed(a.A, d), z: length(a.z, d) }));
+  const calc = list.reduce((sum, a) => sum + Number(a.A) * (Number(z) - Number(a.z)), 0) - Number(ML);
+  const shown = fixed(stage.M, d);
+  return given(tx(`Grösstes Moment: ${fullName(stage)}, in der Tiefe z = ${z} m${support ? '' : ' (dort ist die Querkraft null)'}. Ankerkräfte darüber mal ihren Abstand, minus das Moment M_L der Last darüber.`,
+    `Largest moment: ${fullName(stage)}, at the depth z = ${z} m${support ? '' : ' (the shear force is zero there)'}. Anchor forces above times their distance, minus the moment M_L of the load above.`))
+    + loadTable(ctx, wall, stage, Number(z), 'z')
+    + eq(`M = ${list.length ? '\\sum A_i \\cdot (z - z_i) - ' : '-'}M_L = ${list.map((a) => hold(`${a.A} \\cdot (${z} - ${a.z})`)).join(' + ')}${list.length ? ' - ' : '-'}${ML} ${relation(calc, shown)} ${shown}${unit('kNm/m')}`);
+}
+
+// Grösstes Moment unter dem Fussauflager: Erdwiderstand gegen Druck von hinten und Fusskraft, alles zwischen z_F und z
+function toeMomentText(ctx, wall, stage, there = false) {
+  const d = ctx.d;
+  const z = fixed(stage.Mz, Math.max(2, d));
+  const zF = stepText(stage.zFoot, d);
+  const B = stepText(stage.B, d);
+  const part = (segs) => loadMoment(clipLoads(segs, stage.zFoot, stage.Mz), stage.Mz);
+  const [mEp, mEa, mW] = [stage.pressures.passive, stage.pressures.active, stage.pressures.water].map((segs) => stepText(part(segs), d));
+  const water = stage.w > 1e-9;
+  const g = factorText(wall.gammaG);
+  const F = plainNum(PASSIVE_FACTOR);
+  const Mw = `M_{\\text{${L('Wasser', 'water')}}}`;
+  const shown = fixed(stage.M, d);
+  const calc = Number(mEp) / PASSIVE_FACTOR - Number(g) * (Number(mEa) + (water ? Number(mW) : 0)) - Number(B) * (Number(z) - Number(zF));
+  const line = eq(`M = \\dfrac{M_{Eph}}{${F}} - ${hold(`\\gamma_G \\cdot ${water ? `(M_{Eah} + ${Mw})` : 'M_{Eah}'}`)} - ${hold('B \\cdot (z - z_F)')} = ${hold(`\\dfrac{${mEp}}{${F}}`)} - ${hold(`${g} \\cdot ${water ? `(${mEa} + ${mW})` : mEa}`)} - ${hold(`${B} \\cdot (${z} - ${zF})`)} ${relation(calc, shown)} ${shown}${unit('kNm/m')}`);
+  // Nebenrechnung (there): im eigenen Rahmen, sonst nähme die Übersicht sie als Ergebnis des Schritts neben den Titel
+  // (shared/step-list.js: ein Schritt ohne Ergebnis zeigt dort seine Formeln)
+  return given(there
+    ? tx(`Grösster Wert dort: ${fixed(Math.abs(stage.M), d)}\u00a0kNm/m (${fullName(stage)}), in der Tiefe z = ${z}\u00a0m. Dort ist die Querkraft null. Momente um diese Tiefe aus allem unter z_F = ${zF}\u00a0m:`,
+      `Largest value there: ${fixed(Math.abs(stage.M), d)}\u00a0kNm/m (${fullName(stage)}), at the depth z = ${z} m. The shear force is zero there. Moments about this depth from everything below z_F = ${zF} m:`)
+    : tx(`Grösstes Moment: ${fullName(stage)}, unter dem Fussauflager in der Tiefe z = ${z}\u00a0m. Dort hält der Boden die Fusskraft B, und die Querkraft ist null. Momente um diese Tiefe aus allem unter z_F = ${zF}\u00a0m:`,
+      `Largest moment: ${fullName(stage)}, below the toe support at the depth z = ${z} m. There the soil holds the toe force B and the shear force is zero. Moments about this depth from everything below z_F = ${zF} m:`))
+    + toeTable(ctx, stage, stage.zFoot, stage.Mz, 'M', 'z')
+    + (there ? `<div>${line}</div>` : line);
+}
+
 function resultStep(ctx, sheet) {
   const wall = sheet.beam;
   const d = ctx.d;
   let body = note(tx('Aus allen Bauzuständen zählt je Ankerlage und für das Moment der grösste Wert.', 'From all construction stages the largest value counts for each anchor level and for the moment.'));
-  body += table([[escapeHtml(L('Ankerlage', 'Anchor level')), false], ['z [m]'], [`A<sub>max</sub> [kN/m]`], [escapeHtml(L('aus', 'from')), false]],
+  body += table([[escapeHtml(L('Ankerlage', 'Anchor level')), false], ['z [m]'], [escapeHtml(L('grösste Ankerkraft [kN/m]', 'largest anchor force [kN/m]'))], [escapeHtml(L('aus', 'from')), false]],
     wall.maxA.map((a) => `<tr>${cellHtml(a.nr, false)}${cellHtml(length(a.z, d))}${cellHtml(`<strong>${fixed(a.A, d)}</strong>`)}${cellHtml(escapeHtml(fullName(a.stage)), false)}</tr>`));
   if (wall.maxA.length > 1) body += res(`A_{\\max} = \\max(${wall.maxA.map((a) => fixed(a.A, d)).join(',\\ ')}) = ${underlined(`${fixed(wall.A, d)}${unit('kN/m')}`)}`);
   else body += res(`A_{\\max} = ${underlined(`${fixed(wall.A, d)}${unit('kN/m')}`)}`);
+  body += momentText(ctx, sheet);
   body += sk('M', res(`M_{\\max} = ${underlined(`${fixed(wall.M, d)}${unit('kNm/m')}`)}`));
   const field = wall.Msigned > 0;
-  const [spotDe, spotEn] = wall.Mstage.kind === 'cantilever' ? ['Kragwand', 'cantilever'] : field ? ['im Feld', 'in the span'] : ['über einem Anker', 'at an anchor'];
-  body += given(tx(`M_max: ${fullName(wall.Mstage)}, ${spotDe} in ${fixed(wall.Mz, 2)} m Tiefe.`, `M_max: ${fullName(wall.Mstage)}, ${spotEn} at a depth of ${fixed(wall.Mz, 2)} m.`));
+  const [spotDe, spotEn] = wall.Mstage.kind === 'cantilever' ? ['Kragwand', 'cantilever'] : wall.Mstage.atToe ? ['unter dem Fussauflager', 'below the toe support'] : field ? ['im Feld', 'in the span'] : ['über einem Anker', 'at an anchor'];
+  body += given(tx(`M_max: ${fullName(wall.Mstage)}, ${spotDe} in ${fixed(wall.Mz, 2)} m Tiefe.${wall.Msigned < 0 ? ' Das Vorzeichen zeigt nur, auf welcher Seite Zug ist; für das Profil zählt der Betrag.' : ''}`, `M_max: ${fullName(wall.Mstage)}, ${spotEn} at a depth of ${fixed(wall.Mz, 2)} m.${wall.Msigned < 0 ? ' The sign only shows which side is in tension; the magnitude counts for the section.' : ''}`));
   body += given(tx('Die Ankerkräfte sind waagrecht und gelten je Meter Wand. Für einen Anker mal Abstand der Anker, bei geneigten Ankern geteilt durch den Kosinus der Neigung.',
     'The anchor forces are horizontal and per metre of wall. For one anchor multiply by the anchor spacing, for inclined anchors divide by the cosine of the inclination.'));
   if (wall.other) {
     const where = wall.other.foot === 'zero' ? L('im Lastnullpunkt', 'at the point of zero load') : L('in der Sohle', 'at the base');
-    body += given(tx(`Zum Vergleich mit dem Fussauflager ${where}: A_max = ${fixed(wall.other.A, d)} kN/m, M_max = ${fixed(wall.other.M, d)} kNm/m.`, `For comparison with the toe support ${where}: A_max = ${fixed(wall.other.A, d)} kN/m, M_max = ${fixed(wall.other.M, d)} kNm/m.`));
+    body += given(tx(`Zum Vergleich: Mit dem Fussauflager ${where} wären es ${fixed(wall.other.A, d)} kN/m und ${fixed(wall.other.M, d)} kNm/m${finite(wall.other.Treq) ? ` bei einer Einbindetiefe von ${fixedUp(wall.other.Treq, d)} m` : ''}. So viel macht diese Annahme aus.`, `For comparison: with the toe support ${where} it would be ${fixed(wall.other.A, d)} kN/m and ${fixed(wall.other.M, d)} kNm/m${finite(wall.other.Treq) ? ` with an embedment depth of ${fixedUp(wall.other.Treq, d)} m` : ''}. This is how much the assumption matters.`));
+  }
+  if (ctx.explain) {
+    body += why(tx('Warum gelten die Kräfte je Meter Wand?', 'Why are the forces per metre of wall?'), [
+      tx('Gerechnet ist ein Streifen der Wand von 1 m Breite. Stehen die Anker weiter auseinander, trägt jeder den Druck auf seinen ganzen Abstand.',
+        'The calculation covers a strip of the wall 1 m wide. If the anchors are further apart, each one carries the pressure over its whole spacing.'),
+    ]);
   }
   addStep(ctx, L('Massgebende Kräfte und Moment', 'Governing forces and moment'), body);
   sketchLast(ctx, 'wallMoment', data(ctx, sheet));
 }
+
+// Drücke unter dem Fussauflager bis to, je gerade Strecke eine Zeile, mit Kraft (F) bzw. Moment um to (M; Zeichen about)
+function toeTable(ctx, stage, from, to, kind, about = 'z_0') {
+  const d = ctx.d;
+  const Z = (z) => (Math.abs(z - stage.h) < 1e-9 ? length(z, d) : stepText(z, d));
+  const rows = [];
+  for (const [name, segs] of [['e<sub>ph</sub>', stage.pressures.passive], ['e<sub>ah</sub>', stage.pressures.active], ['w', stage.pressures.water]]) {
+    const parts = clipLoads(segs, from, to);
+    if (!parts.length) continue;
+    const value = (list) => stepText(kind === 'M' ? loadMoment(list, to) : loadForce(list), d);
+    parts.forEach((s) => rows.push(`<tr>${cellHtml(name, false)}${cellHtml(`${Z(s.z0)}\u00a0–\u00a0${Z(s.z1)}`)}${cellHtml(stepText(s.p0, d))}${cellHtml(stepText(s.p1, d))}${cellHtml(value([s]))}</tr>`));
+    if (parts.length > 1) rows.push(`<tr>${cellHtml(`Σ ${name}`, false)}${cellHtml('')}${cellHtml('')}${cellHtml('')}${cellHtml(`<strong>${value(parts)}</strong>`)}</tr>`);
+  }
+  const last = kind === 'M' ? tx(`Moment um ${about} [kNm/m]`, `Moment about ${about} [kNm/m]`) : escapeHtml(L('Kraft [kN/m]', 'Force [kN/m]'));
+  return table([[escapeHtml(L('Druck', 'Pressure')), false], [escapeHtml(L('Tiefe [m]', 'Depth [m]'))], [escapeHtml(L('oben [kN/m²]', 'top [kN/m²]'))], [escapeHtml(L('unten [kN/m²]', 'bottom [kN/m²]'))], [last]], rows)
+    + given(kind === 'M'
+      ? tx(`Drücke wie im Schritt „Lastfigur im Endzustand“ aus Beiwert mal senkrechter Spannung, ohne die Faktoren. Moment: Rechteck und Dreieck jeder Zeile, je Kraft mal Abstand ihres Schwerpunkts von ${about}; gerechnet mit ungerundeten Tiefen.`,
+        `Pressures as in the step “Apparent earth pressure diagram in the final stage” from coefficient times vertical stress, without the factors. Moment: rectangle and triangle of each row, force times distance of its centroid from ${about}; calculated with unrounded depths.`)
+      : tx('Drücke aus Beiwert mal senkrechter Spannung, ohne die Faktoren; gerechnet mit ungerundeten Tiefen.', 'Pressures from coefficient times vertical stress, without the factors; calculated with unrounded depths.'));
+}
+
+// Tiefe des Wandfusses je Bauzustand: warum gerade dieser Zustand T_erf bestimmt (Entscheid des Nutzers 25.12.2026, Lesertest)
+function stageDepths(ctx, wall, worst) {
+  const d = ctx.d;
+  const list = wall.stages.filter((stage) => finite(stage.Dreq));
+  if (list.length < 2) return '';
+  const rows = list.map((stage) => `<tr>${cellHtml(escapeHtml(stage.nr === 0 ? L('0 (Voraushub)', '0 (initial excavation)') : `${stage.nr}, ${figureName(stage.figure)}`), false)}${cellHtml(length(stage.h, d))}${cellHtml(stepText(stage.Dreq - stage.h, d))}${cellHtml(strong(stepText(stage.Dreq, d), stage === worst))}</tr>`);
+  return given(tx(
+    `So tief muss der Wandfuss in jedem Bauzustand reichen, unter OK Gelände gemessen: h + t, mit t unter der Aushubsohle des Zustands. Der tiefste (fett) bestimmt ${tq()}.`,
+    `This is how deep the wall toe must reach in each stage, measured below ground level: h + t, with t below the excavation level of the stage. The deepest (bold) determines ${tq()}.`,
+  )) + table([[escapeHtml(L('Bauzustand', 'Stage')), false], ['h [m]'], ['t [m]'], ['h + t [m]']], rows);
+}
+const tq = () => `T_${subReq()}`;
 
 // Einbindetiefe: In welcher Tiefe hält der Boden das Fussauflager des schlimmsten Zustands?
 export function footStep(ctx, sheet) {
@@ -308,9 +615,9 @@ export function footStep(ctx, sheet) {
   let body = '';
   if (stage.kind === 'cantilever') {
     const t0 = stage.zTurn - stage.h;
-    body += note(tx('Am tiefsten muss die Wand für den Voraushub in den Boden: ohne Anker steht sie als Kragwand.', 'The first excavation needs the deepest embedment: without an anchor the wall stands as a cantilever.'));
+    body += note(tx('Am tiefsten muss die Wand für den Voraushub in den Boden: ohne Anker steht sie als Kragwand.', 'The initial excavation needs the deepest embedment: without an anchor the wall stands as a cantilever.'));
     body += eq(`t = 1.2 \\cdot t_0 = 1.2 \\cdot ${stepText(t0, d)} ${relation(1.2 * Number(stepText(t0, d)), stepText(stage.Dreq - stage.h, d))} ${stepText(stage.Dreq - stage.h, d)}${unit('m')}`);
-    body += given(tx('t_0 ist die Tiefe unter dem Voraushub, in der das Moment wieder null wird; 20 % mehr für die Ersatzkraft am Fuss.', 't_0 is the depth below the first excavation where the moment becomes zero again; 20 % more for the equivalent force at the toe.'));
+    body += given(tx('t_0 ist die Tiefe unter dem Voraushub, in der das Moment wieder null wird (durch Probieren gefunden); 20 % mehr für die Ersatzkraft am Fuss.', 't_0 is the depth below the initial excavation where the moment becomes zero again (found by trial); 20 % more for the equivalent force at the toe.'));
   } else {
     const s = stage.support;
     const water = stage.w > 1e-9;
@@ -325,11 +632,12 @@ export function footStep(ctx, sheet) {
     const B = stepText(s.B, d);
     if (zero) {
       body += note(tx(
-        `Das Fussauflager gibt es nur, wenn der Boden darunter es hält. Gesucht ist die Tiefe z_0, um die sich die Fusskraft B, der Druck von hinten und der Erdwiderstand (geteilt durch ${F}) im Gleichgewicht drehen. Massgebend: ${what}.`,
-        `The toe support only exists if the soil below holds it. Wanted is the depth z_0 about which the toe force B, the pressure from behind and the passive resistance (divided by ${F}) are in moment equilibrium. Governing: ${what}.`,
+        `Das Fussauflager gibt es nur, wenn der Boden darunter es hält. Gesucht ist die Tiefe z_0, für die sich die Momente aus Fusskraft B, Druck von hinten und Erdwiderstand (geteilt durch ${F}) aufheben. Massgebend: ${what}, er braucht den tiefsten Wandfuss.`,
+        `The toe support only exists if the soil below holds it. Wanted is the depth z_0 for which the moments of the toe force B, the pressure from behind and the passive resistance (divided by ${F}) cancel out. Governing: ${what}, it needs the deepest wall toe.`,
       ));
       if (s.B > 1e-9) {
         body += given(tx(`Durch Probieren gefunden: z_0 = ${z0} m unter OK Gelände. Die Momente um diesen Punkt, aus allem unter z_F = ${zF} m:`, `Found by trial: z_0 = ${z0} m below ground level. The moments about this point from everything below z_F = ${zF} m:`));
+        body += toeTable(ctx, stage, stage.zFoot, s.D0, 'M');
         const mEp = stepText(s.mEp, d);
         const MR = stepText(s.MR, d);
         const MS = stepText(s.MS, d);
@@ -338,7 +646,7 @@ export function footStep(ctx, sheet) {
         const calc = s.arm > 0 ? Number(B) * arm + Number(g) * (Number(stepText(s.mEa, d)) + (water ? Number(stepText(s.mW, d)) : 0)) : NaN;
         body += sk('R', eq(`M_R = \\dfrac{M_{Eph}}{${F}} = \\dfrac{${mEp}}{${F}} ${relation(Number(mEp) / PASSIVE_FACTOR, MR)} ${MR}${unit('kNm/m')}`));
         body += sk('S B', eq(`M_S = B \\cdot (z_0 - z_F) + \\gamma_G \\cdot ${water ? `(M_{Eah} + ${Mw})` : 'M_{Eah}'} = ${hold(`${B} \\cdot (${z0} - ${zF})`)} + ${hold(`${g} \\cdot ${inner}`)} ${relation(calc, MS)} ${MS}${unit('kNm/m')}`));
-        body += sk('R S', given(tx(`Kontrolle: M_R = M_S${checkText({ sumLoad: s.MR, sumReact: s.MS })}`, `Check: M_R = M_S${checkText({ sumLoad: s.MR, sumReact: s.MS })}`)));
+        body += sk('R S', given(tx(`Kontrolle: M_R = M_S = ${MS}\u00a0kNm/m${checkText({ sumLoad: s.MR, sumReact: s.MS })}`, `Check: M_R = M_S = ${MS}\u00a0kNm/m${checkText({ sumLoad: s.MR, sumReact: s.MS })}`)));
       } else body += given(tx('In diesem Zustand drückt die Wand am Fuss nicht gegen den Boden (B nicht positiv): Es genügt die Tiefe bis zum Lastnullpunkt, z_0 = z_F.', 'In this stage the wall does not press against the soil at the toe (B not positive): the depth down to the point of zero load is enough, z_0 = z_F.'));
       const t0 = stepText(s.D0 - stage.h, d);
       const tt = stepText(stage.Dreq - stage.h, d);
@@ -347,32 +655,42 @@ export function footStep(ctx, sheet) {
       body += given(tx('20 % mehr für die Ersatzkraft am Wandfuss (vereinfachtes Verfahren nach Blum).', '20 % more for the equivalent force at the wall toe (simplified method after Blum).'));
     } else {
       body += note(tx(
-        `Das Fussauflager gibt es nur, wenn der Boden vor der Wand es hält: Der Erdwiderstand unter der Sohle, geteilt durch ${F}, muss die Kraft B und den Druck von hinten aufnehmen. Massgebend: ${what}.`,
-        `The toe support only exists if the soil in front of the wall holds it: the passive resistance below the base, divided by ${F}, must take the force B and the pressure from behind. Governing: ${what}.`,
+        `Das Fussauflager gibt es nur, wenn der Boden vor der Wand es hält: Der Erdwiderstand unter der Sohle, geteilt durch ${F}, muss die Kraft B und den Druck von hinten aufnehmen. Massgebend: ${what}, er braucht den tiefsten Wandfuss.`,
+        `The toe support only exists if the soil in front of the wall holds it: the passive resistance below the base, divided by ${F}, must take the force B and the pressure from behind. Governing: ${what}, it needs the deepest wall toe.`,
       ));
       body += given(tx(`Durch Probieren gefunden: Gerade im Gleichgewicht ist es in der Tiefe z_0 = ${z0} m unter OK Gelände. Kräfte von der Sohle bis dorthin:`, `Found by trial: equilibrium is just reached at the depth z_0 = ${z0} m below ground level. Forces from the base down to there:`));
+      body += toeTable(ctx, stage, stage.zFoot, s.D0, 'F');
+      // eigener Name: E_ah ist der Druck bis zur Sohle (255.19 und 173.50 hiessen gleich; Entscheid 25.12.2026)
+      body += given(tx('E_ah,F: aktiver Erddruck unter der Sohle, die Summe der Zeilen e_ah. E_ah ohne F reicht nur bis zur Sohle.', 'E_ah,F: active earth pressure below the base, the sum of the rows e_ah. E_ah without F only reaches down to the base.'));
       const Ep = stepText(s.Ep, d);
       const R = stepText(s.R, d);
       const S = stepText(s.S, d);
       body += sk('R', eq(`R = \\dfrac{E_{ph}}{${F}} = \\dfrac{${Ep}}{${F}} ${relation(Number(Ep) / PASSIVE_FACTOR, R)} ${R}${unit('kN/m')}`));
       const inner = water ? `(${stepText(s.Ea, d)} + ${stepText(s.W, d)})` : stepText(s.Ea, d);
       const calc = Number(B) + Number(g) * (Number(stepText(s.Ea, d)) + (water ? Number(stepText(s.W, d)) : 0));
-      body += sk('S B', eq(`S = B + \\gamma_G \\cdot ${water ? `(E_{ah} + ${Ww})` : 'E_{ah}'} = ${hold(`${B} + ${g} \\cdot ${inner}`)} ${relation(calc, S)} ${S}${unit('kN/m')}`));
-      if (s.B > 1e-9) body += sk('R S', given(tx(`Kontrolle: R = S${checkText({ sumLoad: s.R, sumReact: s.S })}`, `Check: R = S${checkText({ sumLoad: s.R, sumReact: s.S })}`)));
+      body += sk('S B', eq(`S = B + \\gamma_G \\cdot ${water ? `(E_{ah,F} + ${Ww})` : 'E_{ah,F}'} = ${hold(`${B} + ${g} \\cdot ${inner}`)} ${relation(calc, S)} ${S}${unit('kN/m')}`));
+      if (s.B > 1e-9) body += sk('R S', given(tx(`Kontrolle: R = S = ${S}\u00a0kN/m${checkText({ sumLoad: s.R, sumReact: s.S })}`, `Check: R = S = ${S}\u00a0kN/m${checkText({ sumLoad: s.R, sumReact: s.S })}`)));
     }
   }
   const D = stepText(stage.Dreq, d);
-  const T = stepText(wall.Treq, d);
   const Tq = `T_{\\text{${erf}}}`;
-  if (wall.Treq <= 0) body += sk('t', res(`${Tq} = ${underlined(`${T}${unit('m')}`)}`));
-  else if (stage.kind === 'beam' && wall.foot !== 'zero') body += sk('t', res(`${Tq} = z_0 - H = ${hold(`${D} - ${H}`)} ${relation(Number(D) - Number(H), T)} ${underlined(`${T}${unit('m')}`)}`));
-  else if (stage.last) body += sk('t', res(`${Tq} = t = ${underlined(`${T}${unit('m')}`)}`));
+  const last = (lhs, middle, calc) => sk('t', res(finalTex(ctx, lhs, middle, wall.Treq, 'm', calc, { up: true })));
+  if (wall.Treq <= 0) body += last(Tq, '', NaN);
+  else if (stage.kind === 'beam' && wall.foot !== 'zero') body += last(`${Tq} = z_0 - H`, `${D} - ${H}`, Number(D) - Number(H));
+  else if (stage.last) body += last(`${Tq} = t`, '', NaN);
   else {
     const h = length(stage.h, d);
     const tt = stepText(stage.Dreq - stage.h, d);
-    body += sk('t', res(`${Tq} = h + t - H = ${hold(`${h} + ${tt} - ${H}`)} ${relation(Number(h) + Number(tt) - Number(H), T)} ${underlined(`${T}${unit('m')}`)}`));
+    body += last(`${Tq} = h + t - H`, `${h} + ${tt} - ${H}`, Number(h) + Number(tt) - Number(H));
   }
-  body += given(tx('Mindesttiefe für dieses Gleichgewicht. Geländebruch und tiefe Gleitfuge sind nicht untersucht; sie können mehr verlangen.', 'Minimum depth for this equilibrium. Overall stability and the deep slip surface are not examined; they may require more.'));
+  body += stageDepths(ctx, wall, stage);
+  body += given(tx('Mindesttiefe für dieses Gleichgewicht. Geländebruch und tiefe Gleitfuge sind nicht untersucht; sie können mehr verlangen.', 'Minimum depth for this equilibrium. Overall stability and the lower failure plane are not examined; they may require more.'));
+  if (ctx.explain && stage.kind === 'beam') {
+    body += why(tx(`Warum wird der Erdwiderstand durch ${plainNum(PASSIVE_FACTOR)} geteilt?`, `Why is the passive resistance divided by ${plainNum(PASSIVE_FACTOR)}?`), [
+      tx('Der volle Erdwiderstand entsteht erst, wenn sich die Wand deutlich gegen den Boden bewegt. Mit dem kleineren Wert bleibt diese Bewegung klein, und es gibt eine Reserve gegen das Nachgeben.',
+        'The full passive resistance only develops once the wall moves noticeably against the soil. With the smaller value this movement stays small and there is a reserve against yielding.'),
+    ]);
+  }
   addStep(ctx, title, body);
   sketchLast(ctx, 'wallFoot', data(ctx, sheet, { stage }));
 }
