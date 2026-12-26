@@ -389,6 +389,26 @@ export const CLOSING = {
 export const closingText = ({ kind, theme, times = 0, all = 0, undone = false }) => (kind === 'praise' ? CLOSING.praise[theme]
   : `${CLOSING.again[theme](times >= 2 ? CLOSING.when.game : CLOSING.when.recent, howOften(times >= 2 ? times : all))} ${CLOSING.more[theme] || (undone ? CLOSING.undone : '')}`.trim());
 
+// ---------- die Stelle von letztem Mal (recall.js) ----------
+// Noch ohne Aufnahme (nicht in allPhrases). Jeder Satz sagt nur, was die gemerkte Stelle hergibt, und verrät den besseren Zug nicht
+export const RECALL = {
+  head: 'Von letztem Mal',                       // steht nur da
+  same: 'Das war dein Zug von letztem Mal.',
+  lead: 'Letztes Mal hast du hier so gezogen:',
+  theme: {
+    piece: 'Danach war eine deiner Figuren in Gefahr.',
+    free: 'Dabei gab es hier für dich etwas zu holen.',
+    missed: 'Dabei war hier ein Matt in einem Zug möglich.',
+    mated: 'Danach drohte dir ein Matt.',
+    fork: 'Hier geht es um eine Gabel.',
+    pin: 'Hier geht es um eine Fesselung.',
+    skewer: 'Hier geht es um einen Spiess.',
+  },
+  ask: 'Findest du heute einen besseren Zug?',
+};
+// offer: aus recall(); der Zug von damals klingt wie jede Zug-Ansage
+export const recallPhrases = ({ spot, played }) => [RECALL.lead, ...movePhrase(played), RECALL.theme[spot.theme], RECALL.ask];
+
 // ---------- alle Bausteine ----------
 // [{ text, where, after }]; after: Satzanfang, auf den der Baustein folgt (Betonung, als Vortext an ElevenLabs)
 export function allPhrases() {
@@ -402,7 +422,7 @@ export function allPhrases() {
   add('Grund', Object.values(TURN), ['q', 'r', 'n'].map(unansweredPhrase));
   add('Grund', forkPhrase([], 'er'), ...[...ORDER].map((a, i) => [...ORDER].slice(i).filter((b) => a !== 'k' || b !== 'k').map((b) => forkPhrase([a, b]))));
   add('Grund', ['n', 'b'].map(developText), [...'qrbnp'].map(rescuePhrase), [...'qrbnp'].map(protectPhrase), [...'qrbnp'].map(keepPhrase), [...'qrbn'].map(giftPhrase), [...'qrbn'].flatMap((type) => [trapPhrase(type, true), trapPhrase(type, false)]), [...'kqrbnp'].map(tipPhrase), [...new Set(Object.values(OTHERS).flat())], TAILS);
-  add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, Object.values(COACH).flat(), RETRY, IMPROVED, MOMENTS);
+  add('Einstufung', Object.values(GRADE).flat(), Object.values(MISSED_MATE), MISSED_PIECE, STILL, Object.values(COACH).flat(), RETRY, IMPROVED, MOMENTS, RECALL.same, RECALL.lead, Object.values(RECALL.theme), RECALL.ask);
   add('Fenster', CHECK, ...[eventWords.castle, eventWords.passing].map(Object.values), eventWords.ownKing, eventWords.theirKing, ['w', 'b'].map(eventWords.check), Object.keys(BECOMES).flatMap((t) => [eventWords.promotion.du(t), promotionPhrase(t)]), eventWords.promotion.er());
   add('Fenster', ['mate', 'stalemate'].flatMap((key) => ['w', 'b'].map((c) => resultPhrase(key, c))), ['win', 'lose', 'beaten', 'material', 'repetition', 'fifty'].map((key) => resultPhrase(key)), Object.values(FRIEND));
   add('Auflösung', Object.values(SOLUTION), [...FILES].flatMap((file) => [...RANKS].map((rank) => lookAt(file + rank))), [...'qrbnp'].flatMap((type) => [SOLVE.check(type), SOLVE.checkToo(type)]),

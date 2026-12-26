@@ -182,6 +182,13 @@
         <div id="explain"></div>
         <p id="threat" class="threat" hidden></p>
       </section>
+      <!-- vor dem ersten Zug einer neuen Partie: die Stelle von letztem Mal (app.js drawOffer, why.css) -->
+      <section class="card offer" id="offer" aria-label="Von letztem Mal" hidden>
+        <div class="card-head"><h2>Von letztem Mal</h2></div>
+        <p class="offer-text"><strong>Magst du eine Stelle nochmals sehen?</strong> <span>In deiner letzten Partie gab es an einer Stelle einen besseren Zug. Findest du ihn heute?</span></p>
+        <div class="offer-buttons"><button type="button" id="offerShow">Stelle zeigen</button><button type="button" id="offerNo">Nein danke</button></div>
+        <p class="note offer-free">Oder zieh einfach los. Dann ist die Frage weg.</p>
+      </section>
       <!-- Hinweis nach dem Einschalten des Vollbilds (app.js fullHint); steht je nachdem auch bei der Erklärung -->
       <p id="fullHint" class="full-hint" role="status" hidden></p>
     </div>

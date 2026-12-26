@@ -52,7 +52,8 @@ const whole = (n) => Number.isFinite(n) && n >= 0;
 const fair = (game) => game && whole(game.id) && LEVELS[game.level] && whole(game.moves) && Array.isArray(game.slips) && Array.isArray(game.lessons)
   && [game.depth, game.wait].every((list) => Array.isArray(list) && list.every(whole)) && game.slips.every((slip) => slip && THEMES[slip.theme] && GRADES[slip.grade] && whole(slip.ply) && Array.isArray(slip.depth));
 const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
-const usable = (spot) => spot && [spot.ply, spot.move, spot.loss, spot.when].every(whole) && THEMES[spot.theme]?.lesson && typeof spot.fen === 'string' && MOVE.test(spot.uci) && MOVE.test(spot.better);
+const usable = (spot) => spot && [spot.ply, spot.move, spot.loss, spot.when].every(whole) && THEMES[spot.theme]?.lesson && typeof spot.fen === 'string' && MOVE.test(spot.uci) && MOVE.test(spot.better)
+  && (spot.why === undefined || (Array.isArray(spot.why) && spot.why.every((words) => typeof words === 'string'))) && (spot.asked === undefined || whole(spot.asked));
 
 export class Notebook {
   // storage: liefert localStorage; wirft der Browser (gesperrt, voll), bleibt das Heft bis zum Neuladen im Kopf
@@ -107,17 +108,18 @@ export function noteMove(game, { ply, fen = '', move, own, theme = '', grade, de
 
 // ---------- eine Stelle je Partie ----------
 // Aus jeder Partie bleibt eine Stelle, an der Chessie etwas erklärt hat, um sie Tage später nochmals anzubieten: { ply, move, theme,
-// fen (vor dem Zug), uci (gespielt), better, loss (verlorene Gewinnprozente), when (ms) }. Solange die Partie läuft, stehen alle da,
+// fen (vor dem Zug), uci (gespielt), better, loss (verlorene Gewinnprozente), when (ms), why (was Chessie zum besseren Zug sagte), many (er war
+// nur ein Beispiel), asked und result (angeboten, siehe recall.js) }. Solange die Partie läuft, stehen alle da,
 // denn erst am Schluss ist klar, welche; mit der nächsten Partie bleibt nur die eine. Das Heft zeigt sie nirgends, ausser beim Kopieren.
 // Erkannt wird eine Stelle an der Stellung: Nach dem Zurücknehmen steht beim selben Halbzug oft eine andere da
 const dropSpot = (game, fen) => { if (game.spots) game.spots = game.spots.filter((spot) => spot.fen !== fen); };
 
 // Nach einem Halt. Nur Themen mit Lektion, ein verpasstes Matt nur, wenn es ein Zug war: Mehr findet ein Anfänger nicht
-export function noteSpot(game, { ply, fen, uci, betterUci, loss = 0, mate = 0, when }) {
+export function noteSpot(game, { ply, fen, uci, betterUci, loss = 0, mate = 0, why = [], many = false, when }) {
   const { theme, move, halt, same } = game.slips.findLast((one) => one.ply === ply) || {};
   if (!halt || same || !betterUci || betterUci === uci || !THEMES[theme].lesson || (theme === 'missed' && mate !== 1)) return;
   dropSpot(game, fen);
-  (game.spots ||= []).push({ ply, move, theme, fen, uci, better: betterUci, loss, when });
+  (game.spots ||= []).push({ ply, move, theme, fen, uci, better: betterUci, loss, when, ...(why[0]?.say?.length && { why: why[0].say }), ...(many && { many: 1 }) });
 }
 
 // Die eine: aus dem Thema, das der Satz am Schluss genannt hat, sonst aus allen; dort die mit dem grössten Verlust
@@ -174,7 +176,8 @@ const tally = (list) => Object.entries(list.reduce((all, one) => ({ ...all, [one
 
 const slipLine = ({ move, grade, theme, halt, short, key, sec, heard, again }) => `  Zug ${move}: ${GRADES[grade].label}, ${THEMES[theme].name}${halt ? `${short ? ', kurz erklärt' : ''}${key ? ` – ${KEYS[key]} nach ${sec} s` : ''}${heard === undefined ? '' : heard ? ', Stimme fertig' : ', Stimme abgebrochen'}${again === undefined ? '' : again ? ', danach besser' : ', danach nicht besser'}` : ' (ohne Halt)'}`;
 const way = (uci) => `${uci.slice(0, 2)}–${uci.slice(2, 4)}${uci[4] ? `=${{ q: 'D', r: 'T', b: 'L', n: 'S' }[uci[4]]}` : ''}`;
-const spotLine = ({ move, theme, fen, uci, better }) => `  Gemerkt zum Wiederholen: Zug ${move}, ${THEMES[theme].name}, gespielt ${way(uci)}, besser ${way(better)} (Stellung ${fen})`;
+const RESULTS = { no: 'abgelehnt', solved: 'gefunden', shown: 'gezeigt', left: 'abgebrochen' };
+const spotLine = ({ move, theme, fen, uci, better, asked, result }) => `  Gemerkt zum Wiederholen: Zug ${move}, ${THEMES[theme].name}, gespielt ${way(uci)}, besser ${way(better)}${asked && RESULTS[result] ? `, am ${day(asked)} angeboten: ${RESULTS[result]}` : ''} (Stellung ${fen})`;
 
 // Die letzten Partien in Worten und Zahlen, damit der Text im Gespräch ohne weitere Erklärung verständlich ist. done: gelöste Lektionen
 export function report(games, { now = Date.now(), done = null } = {}) {

@@ -92,6 +92,42 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 .why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .why-list strong { display: block; }
 
+/* Angebot „Von letztem Mal“ (app.js drawOffer): eine ruhige Tafel bei den Hilfen, ohne Blinken und ohne goldenen Knopf, denn die
+   Hauptsache bleibt das Spielen. Kein Halt: Alles andere bleibt bedienbar. Sie steht vor den anderen Hilfen; nur im breiten Fenster mit drei Spalten
+   zuunterst, dort ist Platz, und so rückt nichts, wenn sie geht */
+.offer { order: -2; }
+.offer[hidden] { display: none; }
+@container app (min-width: 1240px) { @media (min-aspect-ratio: 8/5) { .offer { order: 0; } } }
+.offer-text { margin: 0; font-size: var(--fs-m); line-height: 1.4; }
+.offer-text strong { display: block; margin-bottom: 4px; }
+html[data-gfx="pixel"] .offer-text strong { font: 400 18px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); }
+.offer-buttons { display: grid; grid-template-columns: 1.35fr 1fr; gap: 6px; margin-top: 10px; }
+.offer .offer-free { margin-top: 8px; }
+/* Handy und Tablet hoch: unter dem Brett, wo sonst die Erklärung steht, statt Spielerzeile und Eingabe */
+@container app (max-width: 900px) { @media (orientation: portrait) {
+  .chess-layout.is-offer .under-board { display: none !important; }
+  /* Handy: app.js (drawOffer) lässt weg, was nicht ins Fenster passt: zuerst den Kopf (text), dann den Satz (note), dann die kleine Zeile (small) */
+  @container app (max-width: 600px) {
+    .offer { --fit: 1; }
+    .chess-layout.is-offer:has(.offer:not([data-size="full"])) { gap: 6px; }
+    .offer.card:not([data-size="full"]) { padding: 6px 10px; }
+    .offer:not([data-size="full"]) .card-head, .offer:is([data-size="note"], [data-size="small"]) .offer-text span, .offer[data-size="small"] .offer-free { display: none; }
+    html .offer:not([data-size="full"]) .offer-text strong { font-size: min(15px, 3.4cqw); }   /* die Frage auf einer Zeile */
+    .offer:not([data-size="full"]) .offer-buttons { margin-top: 4px; } .offer:not([data-size="full"]) button { min-height: 40px; } .offer:not([data-size="full"]) .offer-free { margin-top: 6px; }
+  }
+  /* Tablet hoch: unter dem Brett ist wenig Höhe, darum die Knöpfe neben dem Text und die kleine Zeile rechts im Kopf */
+  @container app (min-width: 600.02px) {
+    .chess-layout.is-offer { gap: 6px; }
+    .offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: center; }
+    .offer .card-head { grid-column: 1 / -1; grid-row: 1; } .offer .offer-free { grid-column: 1 / -1; grid-row: 1; justify-self: end; align-self: center; margin: -18px 0 0; }
+    .offer-text { grid-column: 1; grid-row: 2; } .offer-buttons { grid-column: 2; grid-row: 2; grid-template-columns: auto auto; margin: 0; }
+  }
+} }
+/* Handy quer: zuoberst in der Spalte neben dem Brett */
+@media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) { @container app (min-width: 480px) and (max-width: 980px) {
+  .chess-layout.is-offer .side-now { order: -1; }
+} }
+
 /* am PC ist unter der Tafel Platz: Der Text der Erklärung ist mindestens so hoch wie eine übliche Tafel (Überschrift auf drei
    Zeilen, zwei Sätze, „Vorher/Jetzt“). So steht der Hauptknopf bei fast jedem Halt auf derselben Höhe; nur mit der Rechnung
    „Du gibst / Du bekommst“ rückt er tiefer */
