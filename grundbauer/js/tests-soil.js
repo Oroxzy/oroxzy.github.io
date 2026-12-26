@@ -73,12 +73,16 @@ function chartGroup() {
   }
   // „CL-ML“ steht neben seinem Feld: Die waagrechte Hilfslinie läuft bei keiner Plastizitätszahl hindurch
   let crossed = '';
+  let loose = ''; // und die Hinweislinie beginnt immer gleich unter dem Kürzel
   for (const width of [230, 299, 440, 560]) for (let ip = 5; ip <= 60; ip += 0.5) {
     const svg = plasticityChart(80, 80 - ip, { width });
     const label = Number(svg.match(/<text class="h-out" x="[^"]+" y="([^"]+)"/)[1]) - 4.5;
     if (Math.abs(label - Number(svg.match(/class="dot" cx="[^"]+" cy="([^"]+)"/)[1])) < 8) crossed += ` ${ip} bei ${width} px`;
+    const gap = Number(svg.match(/<line class="l-k" x1="[^"]+" y1="([^"]+)"[^>]* stroke-width="1"\/>/)[1]) - label;
+    if (gap < 6 || gap > 24) loose += ` ${ip} bei ${width} px: ${gap.toFixed(1)}`;
   }
   checks.push(check(!crossed, `Keine Hilfslinie durch „CL-ML“${crossed.slice(0, 160)}`));
+  checks.push(check(!loose, `Hinweislinie beginnt gleich unter „CL-ML“${loose.slice(0, 160)}`));
   // Kürzel eines Felds: Die Hilfslinien des Punkts laufen nicht hindurch, solange im Feld Platz ist
   for (const [wl, wp] of [[38, 28], [41, 30], [66, 20], [74, 60], [40, 15]]) {
     const s = plasticityChart(wl, wp, { width: 288 });

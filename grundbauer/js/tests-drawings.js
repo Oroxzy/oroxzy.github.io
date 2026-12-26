@@ -62,6 +62,18 @@ function earthGroup() {
   checks.push(check(polygon.texts.some((t) => t.startsWith('E_a,ges = ')) && !polygon.texts.some((t) => t.startsWith('E_a = ')), 'Krafteck mit Wasser: Die Resultierende samt Wasser heisst E_a,ges'));
   const dry = figuresOf(example('wandneigung-gelaende')).find((f) => f.kind === 'polygon');
   checks.push(check(dry && dry.texts.some((t) => t.startsWith('E_a = ')), 'Krafteck ohne Wasser: E_a'));
+  // Geneigte Wand mit Wasser (26.12.2026): W drückt rechtwinklig auf die Wand, W_v = W · tan(−α) steht im Krafteck
+  const value = (texts, sign) => { const t = texts.find((x) => x.startsWith(`${sign} = `)); return t ? Number(t.slice(sign.length + 3).replace('−', '-').replace(/ kN\/m$/, '')) : NaN; };
+  for (const [alpha, name] of [[-10, 'nach hinten geneigt'], [12, 'nach vorn geneigt']]) {
+    const f = figuresOf(example('wandneigung-gelaende', (m) => { m.alpha = alpha; m.beta = 0; m.gws = 2; })).find((x) => x.kind === 'polygon');
+    const [Eav, Wv, all, W] = ['E_av', 'W_v', 'E_av,ges', 'W'].map((sign) => value(f.texts, sign));
+    checks.push(check(W > 0 && Math.abs(Wv - W * Math.tan((-alpha * Math.PI) / 180)) < 0.011 && Math.abs(Eav + Wv - all) < 0.011,
+      `Krafteck, Wand ${name} (α = ${alpha}°): W_v = W · tan(−α) = ${Wv}, E_av,ges = ${Eav} + (${Wv}) = ${all}`));
+    const Eh = value(f.texts, 'E_ah,ges');
+    checks.push(check(Math.abs(Math.hypot(Eh, all) - value(f.texts, 'E_a,ges')) < 0.011, `Krafteck, α = ${alpha}°: E_a,ges = √(E_ah,ges² + E_av,ges²)`));
+  }
+  const upright = figuresOf(example('kohaesion-gws')).find((f) => f.kind === 'polygon');
+  checks.push(check(!upright.texts.some((t) => t.startsWith('W_v') || t.startsWith('E_av,ges')), 'Krafteck, senkrechte Wand: kein W_v, kein E_av,ges'));
   return { title: 'Skizzen Erddruck: Schichten, Hilfslinien, Zeichen', checks };
 }
 

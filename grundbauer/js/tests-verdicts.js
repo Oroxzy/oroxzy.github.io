@@ -13,6 +13,7 @@ import * as footing from './footing.js';
 import * as sheetCore from './sheet-pile.js';
 import * as slopeCore from './slope.js';
 import { suggestFooting, suggestWall } from './suggest.js';
+import { NOT_CHECKED, footingMaxLoadNote, footingNotChecked, notChecked } from './verdict.js';
 import { wallDimSymbol } from './wall-editor.js';
 import { renderSolution } from './solution.js';
 import { footingSolution } from './solution-footing.js';
@@ -51,11 +52,12 @@ function wallGroup() {
   const plates = EXAMPLES.filter((item) => item.model.mode === 'wall').map((item) => wallCase(item.id, {}));
   checks.push(check(plates.length >= 3 && plates.every((c) => c.r.soilPressure.ok === true && c.head.level === 'ok' && /Sohldruck/.test(c.head.html)),
     'Beispiele der Stützmauer: Sohldruck erfüllt und in der Kopfzeile genannt'));
-  // Fuge klafft über mehr als die halbe Sohle: Kippen und Gleiten gehen auf, der Sohldruck nicht
-  const gap = wallCase('stuetzmauer', { hW: 160, bW: 60, bWtop: 60, bL: 20, bR: 10, hFL: 100, hFM: 100, hFR: 100 }, { H: 1.6, q: 0, gws: null },
-    (x) => { x.gamma = 20; x.phi = 30; x.c = x.side === 'passive' ? 10 : 0; });
+  // Fuge klafft über mehr als die halbe Sohle: Kippen und Gleiten gehen auf, der Sohldruck nicht. Beim Kippen und Gleiten hilft
+  // 0.7 · E_ph voll, im Sohldruck nur so viel, wie hinten schiebt (Entscheid 26.12.2026)
+  const gap = wallCase('stuetzmauer', { hW: 310, bW: 60, bWtop: 60, bL: 10, bR: 10, hFL: 40, hFM: 40, hFR: 40 }, { H: 2.5, q: 0, gws: null },
+    (x) => { x.gamma = 20; x.phi = x.side === 'passive' ? 30 : 35; x.c = x.side === 'passive' ? 20 : 0; });
   const sp = gap.r.soilPressure;
-  checks.push(check(gap.r.tipping.ok && gap.r.sliding.ok && sp && sp.ok === false && !(sp.valid && sp.bContact >= sp.b / 2), `klaffende Fuge: Kippen und Gleiten erfüllt, b_Druck ${sp ? sp.bContact.toFixed(2) : '?'} m < b/2`));
+  checks.push(check(gap.r.tipping.ok && gap.r.sliding.ok && sp && sp.ok === false && !(sp.valid && sp.bContact >= sp.b / 2), `klaffende Fuge: Kippen und Gleiten erfüllt, b_Druck ${sp && sp.bContact ? sp.bContact.toFixed(2) : '?'} m < b/2`));
   checks.push(check(gap.head.level === 'bad' && /Nicht erfüllt/.test(gap.head.html) && /Sohldruck/.test(gap.head.html), `klaffende Fuge: Kopfzeile ✕ (${plain(gap.head.html)})`));
   checks.push(check(!sp.valid || /klafft über mehr als die halbe Sohle/.test(gap.card), 'klaffende Fuge: Die Karte nennt die Grenze b/2'));
   // Vorschlag: nennt, was er beim Sohldruck erreicht
@@ -69,8 +71,7 @@ function wallGroup() {
   const items = wallSuggestItems(sug).filter((item) => item.ok);
   checks.push(check(sug && sug.failed.join() === 'soilPressure' && items.length >= 1 && items.every((item) => /Sohldruck e = [\d.]+ ≤ b\/3 = [\d.]+ m/.test(plain(item.result))), `Vorschlag bei klaffender Fuge: ${items.length ? plain(items[0].result) : 'keiner'}`));
   // Resultierende ausserhalb der Sohle
-  const out = wallCase('stuetzmauer-sohle-nocke', { hW: 250, bW: 140, bWtop: 30, bL: 30, bR: 0, hFL: 40, hFM: 40, hFR: 40, keyX: 60, keyB: 30, keyT: 130, soleAngle: 0, crownDrop: 0 }, { H: 2.5, q: 0 },
-    (x) => { x.phi = x.side === 'passive' ? 27.5 : 35; });
+  const out = wallCase('stuetzmauer', { bL: 0, bR: 10 }, { H: 3, q: 0, gws: null });
   checks.push(check(out.r.soilPressure && !out.r.soilPressure.valid && out.r.soilPressure.ok === false && out.head.level === 'bad', 'Resultierende ausserhalb der Sohle: Sohldruck nicht erfüllt, Kopfzeile ✕'));
   // Einheiten: M_E in kN/m² statt MN/m², Masse in mm statt cm
   const me = wallCase('stuetzmauer', { influenceDepth: 3, Js: 0.5 }, {}, (x) => { x.ME = 18000; });
@@ -392,6 +393,87 @@ function slopeGroup() {
   return { title: 'Urteile: Böschung (Prüfrunde 19.12.2026)', checks };
 }
 
+// Was nicht nachgewiesen ist: ein Text für Karte, Druck und Lösungsweg, mit und ohne Setzung (Entscheid 26.12.2026)
+function notCheckedGroup() {
+  const checks = [];
+  for (const mode of ['slope', 'wall', 'footing']) checks.push(check(notChecked(mode) === NOT_CHECKED[mode] && notChecked(mode, { settlement: true }) === NOT_CHECKED[mode], `${mode}: mit Setzung der bisherige Text`));
+  for (const mode of ['wall', 'footing']) {
+    const [de, en] = notChecked(mode, { settlement: false });
+    checks.push(check(!/Setzung/.test(de) && !/settlement/.test(en) && /Geländebruch und der Beton selbst\./.test(de) && /overall stability and the concrete itself\./.test(en), `${mode}: ohne Setzung kein Wort dazu`));
+  }
+  const [wallDe, wallEn] = notChecked('wall', { settlement: false });
+  checks.push(check(/Für σ_max gibt es hier keinen Grenzwert/.test(wallDe) && /no limit for σ_max here/.test(wallEn), 'wall: der Satz zu σ_max bleibt'));
+  checks.push(check(notChecked('slope', { settlement: false }) === NOT_CHECKED.slope, 'slope: unverändert'));
+  for (const settlement of [true, false]) {
+    const [de, en] = notChecked('footing', { settlement, slides: true });
+    checks.push(check(de.startsWith('Nicht nachgewiesen: Geländebruch und der Beton selbst.') && en.startsWith('Not checked: overall stability and the concrete itself.') && /Setzung/.test(de) === settlement, `footing: gleitet es, fällt nur „Gleiten“ weg (${settlement ? 'mit' : 'ohne'} Setzung)`));
+  }
+  return { title: 'Urteile: Was nicht nachgewiesen ist', checks };
+}
+
+// Fundament: Karte, Kopfzeile und Lösungsweg sagen dasselbe zur klaffenden Fuge, zur Höchstlast und zur Setzung
+// (Entscheid 26.12.2026)
+function footingLimitGroup() {
+  const checks = [];
+  const flat = (html) => String(html).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ');
+  const both = (values, soil, model = {}) => {
+    const c = footCase('fundament-streifen-kies', { shape: 'strip', b: 1.8, t: 1, VG: 40, VQ: 0, eb: 0, deltaR: 0, alpha: 0, beta: 0, zs: null, ...values }, model, (x) => Object.assign(x, soil));
+    return { ...c, html: footingHtml(c.r), flatCard: flat(footingHtml(c.r)), way: flat(footingSolution(c.m, c.r, { mode: 'exam', decimals: 2 }).html) };
+  };
+  const GRAVEL = { phi: 32, c: 0, gamma: 19 };
+  // Fuge genau über die halbe Sohle (e = b/3), knapp darunter und darüber
+  const gap = [0.59, 0.6, 0.61].map((eb) => both({ eb }, GRAVEL));
+  checks.push(check(gap.every((c) => c.r.verdict.ok) && gap.slice(0, 2).every((c) => c.r.pressure.halfOk && / ✓/.test(c.card) && c.head.level !== 'bad' && !/Achtung/.test(c.card)), 'e ≤ b/3: ✓ in Karte und Kopfzeile'));
+  checks.push(check(!/✓/.test(gap[2].card) && /Die Fuge klafft über mehr als die halbe Sohle: kein gültiger Nachweis\./.test(gap[2].card) && gap[2].head.level === 'bad' && /nicht erfüllt/.test(gap[2].way), 'e > b/3: kein ✓ in der Karte, Kopfzeile ✕, Lösungsweg „nicht erfüllt“'));
+  // Höchstlast nicht erreichbar: derselbe Hinweis in Karte und Lösungsweg, mit und ohne Last, deutsch und englisch
+  const CLAY = { phi: 0, c: 12, gamma: 20 };
+  const LOAM = { phi: 24, c: 6, gamma: 19 };
+  const cases = [
+    [{ eb: 0.61 }, GRAVEL, 'klafft die Fuge bei jeder Last'], [{ eb: 0.61, VG: 0 }, GRAVEL, 'klafft die Fuge bei jeder Last'],
+    [{ deltaR: 30 }, GRAVEL, 'gleitet bei jeder Last'], [{ deltaR: 30, VG: 0 }, GRAVEL, 'gleitet bei jeder Last'],
+    [{ deltaR: 30 }, LOAM, 'gleitet schon ab Ed = '], [{ deltaR: 30, VG: 0 }, LOAM, 'gleitet schon ab Ed = '],
+    [{ deltaR: 38, t: 4 }, CLAY, 'gleitet schon ab Ed = '], [{ deltaR: 38, t: 4, VG: 0 }, CLAY, 'gleitet schon ab Ed = '],
+    [{ beta: 28 }, GRAVEL, 'mindestens so steil wie φd'], [{ beta: 28, VG: 0 }, GRAVEL, 'mindestens so steil wie φd'],
+    [{ deltaR: 30, beta: 22, eb: 0.7 }, LOAM, 'mindestens so steil wie φd'],
+  ];
+  const wrong = [];
+  for (const lang of ['de', 'en']) {
+    setLanguage(lang, { store: false });
+    for (const [values, soil, part] of cases) {
+      const c = both(values, soil);
+      const load = `${Number(c.r.maxLoad.slideFrom).toFixed(2)} kN/m`;
+      const note = flat((footingMaxLoadNote(c.r, load) || ['', ''])[lang === 'de' ? 0 : 1]).replace(/([A-Za-zφ])_/g, '$1');
+      if (!note || !c.flatCard.includes(note) || !c.way.includes(note) || (lang === 'de' && !note.includes(part)) || c.flatCard.split(note).length !== 2) wrong.push(`${lang} ${JSON.stringify(values)}`);
+    }
+  }
+  setLanguage('de', { store: false });
+  checks.push(check(!wrong.length, `Höchstlast nicht erreichbar: gleicher Hinweis in Karte und Lösungsweg (${cases.length} Fälle, deutsch und englisch)${wrong.length ? ` – ${wrong.join(', ')}` : ''}`));
+  // Schwelle des Gleitens ohne Kohäsion: δ_R = φ_d
+  const pd = (Math.atan(Math.tan(32 * Math.PI / 180) / 1.2) * 180) / Math.PI;
+  const [below, above] = [Math.floor(pd * 10) / 10, Math.ceil(pd * 10) / 10].map((deltaR) => both({ deltaR }, GRAVEL));
+  checks.push(check(below.r.sliding.ok && !/Achtung/.test(below.card) && !/Achtung/.test(below.way) && !above.r.sliding.ok && /Achtung: Das Fundament gleitet bei jeder Last/.test(above.flatCard), 'Hinweis erst ab δ_R > φ_d'));
+  // Kopfzeile ohne Last: ✕, was bei jeder Last so ist; sonst die Last, ab der es gleitet
+  const [freeGap, freeSlide, freeFrom, freeFine] = [both({ eb: 0.61, VG: 0 }, GRAVEL), both({ deltaR: 30, VG: 0 }, GRAVEL), both({ deltaR: 30, VG: 0 }, LOAM), both({ VG: 0 }, GRAVEL)];
+  checks.push(check(freeGap.head.level === 'bad' && /Fuge klafft über mehr als die halbe Sohle/.test(freeGap.head.html) && freeSlide.head.level === 'bad' && /Fundament gleitet/.test(freeSlide.head.html)
+    && freeFrom.head.level === 'warn' && flat(freeFrom.head.html).includes(`, gleitet schon ab ${freeFrom.r.maxLoad.slideFrom.toFixed(2)} kN/m`) && freeFine.head.level !== 'bad' && !/gleitet/.test(freeFine.head.html), 'Kopfzeile ohne Last: ✕ oder die Last, ab der es gleitet'));
+  checks.push(check([freeGap, freeSlide].every((c) => /gb-verdict is-bad/.test(c.html)) && ![freeFrom, freeFine].some((c) => /gb-verdict/.test(c.html)), 'Karte ohne Last: rot nur, was bei jeder Last so ist'));
+  // undrainiert: „Gleitgrenze“ nur, wo das Gleiten dort beginnt (wie im Lösungsweg)
+  const [edge, early] = [both({ b: 2, t: 1.8, VG: 60, deltaR: 10 }, { phi: 0, c: 15, gamma: 20 }), both({ b: 2, t: 1.8, VG: 60, deltaR: 10, alpha: 28 }, { phi: 0, c: 15, gamma: 20 })];
+  checks.push(check(edge.r.maxLoad.limit === 'sliding' && /Die Höchstlast ist die Gleitgrenze/.test(edge.card) && early.r.maxLoad.limit === 'sliding' && /Die Höchstlast ist die Grenze u = 1/.test(early.card) && !/Gleitgrenze/.test(early.card), 'Karte undrainiert: „Gleitgrenze“ nur, wo es dort gleitet'));
+  // Schlusssatz: Setzung nur mit gerechneter Setzung, „Gleiten“ nur, wenn es nicht schon gleitet
+  const closing = [];
+  for (const [values, settles, slides] of [[{ zs: 4 }, true, false], [{}, false, false], [{ zs: 4, VG: 0 }, false, false], [{ zs: 4, deltaR: 30 }, true, true], [{ deltaR: 30 }, false, true], [{ deltaR: 30, VG: 0 }, false, true]]) {
+    const c = both(values, { ...GRAVEL, ME: 40 });
+    const text = footingNotChecked(c.r)[0];
+    if (!c.flatCard.includes(text) || !c.way.includes(text) || c.flatCard.includes('Für die Setzung gibt es hier keinen Grenzwert') !== settles || /Nicht nachgewiesen: Gleiten/.test(c.flatCard) === slides) closing.push(JSON.stringify(values));
+  }
+  checks.push(check(!closing.length, `Schlusssatz in Karte und Lösungsweg gleich, zur Setzung nur mit Setzung${closing.length ? ` – ${closing.join(', ')}` : ''}`));
+  // Beispiele: kein neuer Hinweis
+  const noisy = EXAMPLES.filter((item) => item.model.mode === 'footing').map((item) => [item.id, footCase(item.id, {})]).filter(([, c]) => /Achtung/.test(c.card) || !/ ✓/.test(c.card)).map(([id]) => id);
+  checks.push(check(!noisy.length, `Beispiele ohne Hinweis zur Höchstlast${noisy.length ? `: ${noisy.join(', ')}` : ''}`));
+  return { title: 'Urteile: Fundament, Höchstlast und Setzung (Entscheid 26.12.2026)', checks };
+}
+
 export function testGroups() {
-  return [wallGroup(), footingGroup(), sheetGroup(), slopeGroup(), stepGroup()];
+  return [notCheckedGroup(), footingLimitGroup(), wallGroup(), footingGroup(), sheetGroup(), slopeGroup(), stepGroup()];
 }

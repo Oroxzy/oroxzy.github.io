@@ -9,7 +9,8 @@ import {
   wallPressurePlane, wallEarthPressureOptions, WALL_GAMMA_Q, WALL_GAMMA_G_SURCHARGE, WALL_GAMMA_WATER_TIPPING, WALL_GAMMA_WATER_SLIDING,
 } from './retaining-wall.js';
 import { MESSAGES } from './messages-wall.js';
-import { MESSAGES as ALL_MESSAGES } from './messages.js';
+import { MESSAGES as ALL_MESSAGES, message } from './messages.js';
+import { computeEarthPressure } from './earth-pressure.js';
 import { setLanguage } from './i18n.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -405,6 +406,26 @@ export async function testGroups() {
     const zNet = parts.reduce((s, p) => s + (p.type === 'cohesion' ? -1 : 1) * p.F * p.z, 0) / net;
     checks.push(check(near(zNet, 10 / 3), 'Referenz Zugabschnitt: Resultierende netto bei 10/3 m (unteres Drittel des Druckdreiecks)'));
 
+    // Hüllkurve (Entscheid 26.12.2026): Die Nachweise hängen nicht davon ab, wie derselbe Boden in Schichten geteilt ist
+    {
+      const real = (hs, changes = {}) => {
+        const model = emptyModel();
+        Object.assign(model, { mode: 'wall', H: 5, q: 10, qCategory: 'Q1', delta: '2/3', minPressure: true, passiveFromActive: true, ...changes });
+        model.layers = hs.map((h, i) => ({ id: i, side: 'active', name: '', h, gamma: 20, phi: 25, c: 10, ME: null }));
+        model.wall = { ...defaultWall(5), crown: 0 };
+        return computeWall(model, computeEarthPressure(model, wallEarthPressureOptions(model)));
+      };
+      for (const changes of [{}, { gws: 3 }, { beta: 8 }]) {
+        const [one, many] = [real([12], changes), real([1.7, 2.1, 0.9, 7.3], changes)];
+        const values = (w) => [w.tipping.S, w.sliding.F, w.soilPressure.e, w.soilPressure.sigmaMax, w.soilPressure.cases.withoutQ.e, w.soilPressure.cases.withoutQ.sigmaMax];
+        const [a, b] = [values(one), values(many)];
+        checks.push(check(one.pressures.some((p) => p.source === 'min') && one.pressures.some((p) => p.type === 'cohesion') && a.every((v, i) => near(v, b[i], 1e-9)), `Kohäsion ${JSON.stringify(changes)}: Kippen, Gleiten und Sohldruck gleich für eine und für vier Schichten (F_K = ${a[0].toFixed(4)} / ${b[0].toFixed(4)})`));
+      }
+      const notice = (w) => w.warnings.filter((x) => x.code === 'wallMinPressureGoverns');
+      const partly = notice(real([12]));
+      const whole = notice(real([1.5, 10.5])).find((x) => x.params.layer === 1);
+      checks.push(check(partly.length === 1 && partly[0].params.whole === false && /in einem Teil der Tiefe/.test(message(partly[0])) && whole && whole.params.whole === true && !/in einem Teil/.test(message(whole)), `Meldung Mindesterddruck: einmal je Schicht, sagt ob in der ganzen Schicht (${partly.map((x) => message(x)).join(' | ')})`));
+    }
     // Mindesterddruck: EP sagt 'min' → Rechteck/Dreieck aus Mindest-Ordinaten; Option minPressure: false = Desktop
     const mc = wallCase({ H: 7, q: 10, layers: [layers[0], { ...layers[1], Kmin: 0.2 }], wall: c.model.wall });
     const mPart = mc.ep.active.parts.find((p) => p.nr === 2);
@@ -875,9 +896,9 @@ export async function testGroups() {
       checks.push(check(key.r.moments.signed && key.r.moments.passiveSigned && near(key.r.tipping.passiveRaw, -Ep / 3, 1e-6)
         && near(key.r.tipping.passiveAboveRaw, 0, 1e-9) && near(key.r.tipping.passiveBelowRaw, -Ep / 3, 1e-6) && near(key.r.tipping.S, FKk, 1e-6),
       `Kippen mit Nocke: Erdwiderstand ganz unter der Kippachse kippt, ΣM_p = −E_p/3 = ${(-Ep / 3).toFixed(3)} kNm/m, F_K = (0.9·ΣM_stb + 0.7·ΣM_p)/M_dst,d = ${FKk.toFixed(3)}`));
-      const xRk = (Mstk - E0 * 3.5 / 3 - Ep / 3) / Vk;
+      const xRk = (Mstk - E0 * 3.5 / 3 - 0.7 * Ep / 3) / Vk; // Erdwiderstand × 0.7 wie beim Gleiten (Entscheid 26.12.2026)
       checks.push(check(near(key.r.soilPressure.b, 2.5, 1e-12) && near(key.r.soilPressure.N, Vk, 1e-6) && near(key.r.soilPressure.xR, xRk, 1e-6),
-        'Sohldruck mit Nocke: in der Sohle ohne die Nocke (b unverändert), Momente um die Spornecke mit dem Erdwiderstand'));
+        'Sohldruck mit Nocke: in der Sohle ohne die Nocke (b unverändert), Momente um die Spornecke mit 0.7 · Erdwiderstand'));
       // Nocke und geneigte Sohle zusammen: Unterseite parallel zur Sohle, Unterkante vorn = x·tan α_s + t
       const both = make({ soleAngle: 10, keyX: 60, keyB: 40, keyT: 50 }, { passiveFromActive: true });
       checks.push(check(both.r.ok && near(both.r.geometry.key.low, 0.6 * t + 0.5, 1e-9) && near(both.o.passiveBottom, 3.5 + 0.6 * t + 0.5, 1e-9) && near(both.o.activeBottom, h, 1e-9)
@@ -1099,20 +1120,20 @@ export async function testGroups() {
       checks.push(check(dp && !dp.skipped && near(dp.psi, Math.atan(0.1) * 180 / Math.PI, 1e-9) && near(dp.l, l, 1e-12) && near(dp.Gwedge, 4, 1e-9) && near(dp.V, 157.25, 1e-9)
         && near(dp.Vd, 125.8, 1e-9) && near(dp.EPassToe, 0, 1e-12) && near(dp.H, H, 1e-9) && near(dp.Hd, 1.35 * H, 1e-9) && near(dp.N, Nd, 1e-9) && near(dp.Td, Tdd, 1e-9) && near(dp.F, Fd, 1e-9),
       `tiefere Gleitfuge: ψ = 5.71°, l = ${l.toFixed(3)} m, G_K = 4 kN/m, V_d = 0.8·157.25 = 125.8, N′ = ${Nd.toFixed(2)}, T_d = ${Tdd.toFixed(2)}, F = ${Fd.toFixed(3)}`));
-      checks.push(check(key.r.sliding.governing === 'sole' && near(key.r.sliding.Fgoverning, key.r.sliding.F, 1e-12) && key.r.sliding.F < dp.F && key.r.sliding.ok,
-        `Gleiten mit Nocke: die Sohle (F_G = ${key.r.sliding.F.toFixed(3)}) ist massgebend, nicht die tiefere Fuge`));
-      // Weiche Schicht unter einer dünnen Lage: die Fuge liegt in φ = 10° → die tiefere Fuge ist massgebend
-      const weak = make({ keyX: 210, keyB: 40, keyT: 30 }, { passiveFromActive: true }, [sand(3.5), sand(0.05, { id: 2 }), sand(10, { id: 3, phi: 10 })]);
+      checks.push(check(key.r.sliding.soleOk && key.r.sliding.F < dp.F && key.r.sliding.Fgoverning <= key.r.sliding.F && key.r.sliding.ok,
+        `Gleiten mit Nocke: F_G in der Sohle ${key.r.sliding.F.toFixed(3)} kleiner als in der tieferen Fuge`));
+      // Weiche Lage (φ = 10°) zwischen Sohle und Nockenunterkante, darunter wieder Sand: Nur die tiefere Fuge liegt in ihr
+      const weak = make({ keyX: 210, keyB: 40, keyT: 30 }, { passiveFromActive: true }, [sand(3.5), sand(0.05, { id: 2 }), sand(0.2, { id: 3, phi: 10 }), sand(10, { id: 4 })]);
       const wd = weak.r.sliding.deep;
       checks.push(check(wd && wd.layer.nr === 3 && weak.r.sliding.sole.nr === 2 && weak.r.sliding.governing === 'deep' && near(weak.r.sliding.Fgoverning, wd.F, 1e-12) && wd.F < weak.r.sliding.F
-        && weak.r.sliding.ok === (weak.r.sliding.soleOk && wd.ok),
+        && weak.r.sliding.level && weak.r.sliding.ok === (weak.r.sliding.soleOk && wd.ok && weak.r.sliding.level.ok) && weak.r.sliding.level.layer.nr === 4,
       `weiche Schicht unter der Sohle: tiefere Fuge massgebend (F = ${wd ? wd.F.toFixed(3) : '?'} < Sohle ${weak.r.sliding.F.toFixed(3)})`));
       // T_d ≤ 0: ∞
       const steep = make({ keyX: 60, keyB: 40, keyT: 50 }, { passiveFromActive: true });
-      checks.push(check(steep.r.sliding.deep.trivial && steep.r.sliding.deep.F === Infinity && steep.r.sliding.governing === 'sole', 'tiefere Fuge mit T_d ≤ 0: F = ∞, die Sohle zählt'));
+      checks.push(check(steep.r.sliding.deep.trivial && steep.r.sliding.deep.F === Infinity && steep.r.sliding.governing !== 'deep', 'tiefere Fuge mit T_d ≤ 0: F = ∞, sie zählt nicht'));
       // a_N = 0: keine eigene Fuge
       const atToe = make({ keyX: 0, keyB: 40, keyT: 50 }, { passiveFromActive: true });
-      checks.push(check(atToe.r.ok && atToe.r.sliding.deep.skipped && atToe.r.sliding.governing === 'sole' && near(atToe.r.sliding.Fgoverning, atToe.r.sliding.F, 1e-12),
+      checks.push(check(atToe.r.ok && atToe.r.sliding.deep.skipped && atToe.r.sliding.governing !== 'deep' && Number.isFinite(atToe.r.sliding.Fgoverning),
         'Nocke an der Spornspitze (a_N = 0): tiefere Fuge entfällt'));
       // mit Wasser: U auf der Fuge zerlegt (Winkel ψ − α_s), × 1.2
       const dw = wetKey.r.sliding.deep;
@@ -1124,6 +1145,129 @@ export async function testGroups() {
       checks.push(check(base.r.sliding.deep === undefined && base.r.sliding.governing === undefined, 'ohne Nocke: keine tiefere Fuge im Ergebnis'));
     }
     groups.push({ title: 'Stützmauer: Entscheide vom 08.12.2026 (Handrechnung)', checks });
+  }
+
+  // ---------- Entscheide vom 26.12.2026: waagrechte Gleitfuge auf der Höhe der Nockenunterkante, Erdwiderstand im
+  // Sohldruck × 0.7 (eigene Zahlen, Handrechnung; Mauer wie oben: D = H = 3.50 m, V = 151.25 kN/m, γ = 20, φ = 30°) ----------
+  {
+    const checks = [];
+    const mod = await import('./earth-pressure.js');
+    const G1 = { bL: 60, bW: 40, bWtop: 40, bR: 150, hFL: 50, hFM: 50, hFR: 50, hW: 300, crown: 0, axis: 'toeL' };
+    const sand = (h = 12, extra = {}) => ({ id: 1, side: 'active', h, gamma: 20, phi: 30, c: 0, ME: 40, ...extra });
+    const make = (wall = {}, top = {}, layers = [sand()]) => {
+      const m = emptyModel();
+      Object.assign(m, { mode: 'wall', H: 3.5, q: 0, beta: 0, alpha: 0, delta: '2/3', continueLast: true, minPressure: false, passiveFromActive: true, ...top });
+      m.layers = layers;
+      m.wall = { ...defaultWall(m.H), ...G1, ...wall };
+      const e = mod.computeEarthPressure(m, wallEarthPressureOptions(m));
+      return collect(computeWall(m, e));
+    };
+    const RAD = Math.PI / 180;
+    const Rf = (N, phi = 30) => (N * Math.tan(phi * RAD)) / 1.2;
+    const plain = make();
+    const K = plain.pressures.find((p) => !p.resisting).F / 122.5; // E = K·½·20·3.5²
+    const key = { keyX: 200, keyB: 40, keyT: 20 };
+
+    // 1 Ebene Sohle: z_UK = 3.70 m; Boden zwischen Sohle und Fuge: (2.5 − 0.4)·0.2 = 0.42 m² → G_B = 8.4 kN/m;
+    // V = 151.25 + 2 (Nocke) + 8.4 = 161.65, V_d = 129.32; E = K·½·20·3.7² = 136.9·K; H_d = 1.35·E − 0.7·E_ph (nur 0.2 m tief)
+    const a = make(key).sliding;
+    const lv = a.level;
+    const Ha = 1.35 * 136.9 * K - 0.7 * a.EPass;
+    checks.push(check(lv && near(lv.depth, 3.7, 1e-9) && near(lv.l, 2.5, 1e-12) && near(lv.block.G, 8.4, 1e-9) && lv.block.faces.length === 2 && near(lv.V, 161.65, 1e-9)
+      && near(lv.Nd, 129.32, 1e-9) && near(lv.N, 129.32, 1e-9) && near(lv.EAct, 136.9 * K, 1e-6) && near(lv.EPass, a.EPass, 1e-9) && a.EPass > 1 && near(lv.Hd, Ha, 1e-6) && near(lv.F, Rf(129.32) / Ha, 1e-6),
+    `waagrechte Fuge: z_UK = 3.70 m, G_B = 0.42·20 = 8.4, V_d = 0.8·161.65 = 129.32, H_d = 1.35·136.9·K − 0.7·E_ph = ${Ha.toFixed(2)}, F_G,UK = ${(Rf(129.32) / Ha).toFixed(3)}`));
+    checks.push(check(lv && a.governing === 'level' && near(a.Fgoverning, lv.F, 1e-12) && lv.F < a.F && lv.F < a.deep.F && a.ok === (a.soleOk && a.deep.ok && lv.ok),
+      'waagrechte Fuge: Der kleinste der drei Werte ist massgebend, erfüllt nur, wenn alle drei reichen'));
+    // Nocke an der Spornspitze: die Fuge gibt es auch ohne die tiefere Fuge; z_UK = 4.00 m, G_B = 2.1·0.5·20 = 21
+    const toe = make({ keyX: 0, keyB: 40, keyT: 50 }).sliding;
+    checks.push(check(toe.deep.skipped && toe.level && near(toe.level.depth, 4, 1e-9) && near(toe.level.block.G, 21, 1e-9) && toe.level.block.faces.every((f) => f.place === 'rear') && toe.governing === 'level',
+      'waagrechte Fuge mit a_N = 0: G_B = 2.1·0.5·20 = 21 kN/m, aller Boden hinter der Nocke'));
+    // Boden unter der Fuge fester (φ = 38°): Die Sohle bleibt massgebend
+    const firm = make(key, {}, [sand(3.6), sand(10, { id: 2, phi: 38 })]).sliding;
+    checks.push(check(firm.level && firm.level.layer.nr === 2 && firm.governing === 'sole' && near(firm.Fgoverning, firm.F, 1e-12) && firm.level.F > firm.F, 'waagrechte Fuge in festerem Boden: Die Sohle bleibt massgebend'));
+    // Die Sohle reicht, die waagrechte Fuge (φ = 10°) nicht: Das Urteil ist „nicht erfüllt“
+    const soft = make(key, {}, [sand(3.6), sand(10, { id: 2, phi: 10 })]).sliding;
+    checks.push(check(soft.soleOk && soft.level && !soft.level.ok && !soft.ok && soft.governing === 'level' && soft.Fgoverning < 1, 'Sohle erfüllt, waagrechte Fuge nicht: Gleiten nicht erfüllt'));
+
+    // 2 Wasser bis OK Gelände: G_B = 0.42·10 = 4.2 (γ′), V = 157.45, U = ½·35·2.5 + 0.8 = 44.55 → N′ = 125.96 − 1.2·44.55 = 72.5;
+    // hinten E = K·½·10·3.7² = 68.45·K, Wasser netto ½·10·3.5² + 35·0.2 = 68.25; H_d = 1.35·E + 1.2·68.25 − 0.7·E_ph
+    const w = make(key, { gws: 0 }).sliding;
+    const Hw = 1.35 * 68.45 * K + 1.2 * 68.25 - 0.7 * w.EPass;
+    checks.push(check(w.level && near(w.level.block.G, 4.2, 1e-9) && near(w.level.V, 157.45, 1e-9) && near(w.level.U, 44.55, 1e-9) && near(w.level.N, 72.5, 1e-9) && near(w.level.EWater, 68.25, 1e-9)
+      && near(w.level.Hd, Hw, 1e-6) && near(w.level.F, Rf(72.5) / Hw, 1e-6),
+    `waagrechte Fuge mit Wasser: Boden mit γ′, N′ = 0.8·157.45 − 1.2·44.55 = 72.5, E_w = 61.25 + 7 = 68.25, F_G,UK = ${(Rf(72.5) / Hw).toFixed(3)}`));
+
+    // 3 Geneigte Sohle 5°, Nocke bei a_N = 1.0 m, 40 × 30 cm: Δz_UK = 1.4·tan 5° + 0.3; Boden = Rechteck b·Δz_UK − Sohlkeil
+    // ½·b²·tan α_s − Nocke 0.4·0.3
+    const t5 = Math.tan(5 * RAD);
+    const inc = make({ keyX: 100, keyB: 40, keyT: 30, soleAngle: 5 }).sliding.level;
+    const dz = 1.4 * t5 + 0.3;
+    checks.push(check(inc && !inc.atHeel && near(inc.depth, 3.5 + dz, 1e-9) && near(inc.block.A, 2.5 * dz - (2.5 * 2.5 * t5) / 2 - 0.12, 1e-9) && ['front', 'under', 'rear'].every((p) => inc.block.faces.some((f) => f.place === p))
+      && near(inc.EAct, 10 * K * (3.5 + dz) ** 2, 1e-6),
+    `waagrechte Fuge, geneigte Sohle: Δz_UK = (a_N + b_N)·tan α_s + t_N = ${dz.toFixed(3)} m, A_B = ${(2.5 * dz - (2.5 * 2.5 * t5) / 2 - 0.12).toFixed(3)} m²`));
+    // Sohle 10°, Nocke vorn und kurz: Die Ferse reicht tiefer als die Nocke, die Fuge läuft unter ihr durch
+    const low = make({ keyX: 0, keyB: 40, keyT: 10, soleAngle: 10 }).sliding.level;
+    checks.push(check(low && low.atHeel && near(low.depth, 3.5 + 2.5 * Math.tan(10 * RAD), 1e-9), 'waagrechte Fuge: Reicht die Ferse tiefer als die Nocke, liegt die Fuge auf ihrer Höhe'));
+
+    // 4 Kohäsion der Schicht an der Fuge nur mit dem Haken, auf der ganzen Breite b
+    const clay = [sand(3.6), sand(10, { id: 2, phi: 25, c: 6 })];
+    const on = make({ ...key, slidingCohesion: true }, {}, clay).sliding.level;
+    const off = make(key, {}, clay).sliding.level;
+    checks.push(check(on && off && near(on.Rcohesion, (6 * 2.5) / 1.5, 1e-9) && off.Rcohesion === 0 && near(on.Rfriction, Rf(on.N, 25), 1e-9) && near(on.Rd, on.Rfriction + 10, 1e-9), 'waagrechte Fuge: φ und c der Schicht an der Fuge, c·b/γ_c nur mit dem Haken'));
+
+    // 5 Schichten reichen nur bis zur Sohle und die unterste läuft nicht weiter: dieselbe Meldung wie am Wandfuss
+    const short = make(key, { continueLast: false }, [sand(3.5)]);
+    checks.push(check(!short.ok && short.errors.some((item) => /ProfileShort$/.test(item.code)), 'waagrechte Fuge: zu kurzes Schichtprofil gibt die Meldung vom Wandfuss'));
+    checks.push(check(plain.sliding.level === undefined && plain.sliding.governing === undefined, 'ohne Nocke: keine waagrechte Fuge im Ergebnis'));
+
+    // 6 Sohldruck: Erdwiderstand × 0.7. Mauer 1.0 m eingebunden (H = 2.50, D = 3.50), E_ph = K_p·½·20·1.0² mit Hebel ⅓ m;
+    // M um die Spornspitze = 220.5625 − 122.5·K·3.5/3 + 0.7·E_ph/3, N = 151.25 (Boden auf dem Sporn: keiner)
+    const deepWall = { hW: 300 };
+    const emb = make(deepWall, { H: 2.5 });
+    const Ep = emb.sliding.EPass;
+    const sp = emb.soilPressure;
+    const xR = sp.Mv.total / sp.N + (-122.5 * K * (3.5 / 3) + (0.7 * Ep) / 3) / sp.N;
+    checks.push(check(Ep > 20 && sp.passiveFactor === 0.7 && near(sp.MhResisting, (0.7 * Ep) / 3, 1e-6) && near(sp.xR, xR, 1e-6) && near(emb.sliding.Hk, 122.5 * K - 0.7 * Ep, 1e-6),
+      `Sohldruck: M_H und H_k mit 0.7·E_ph (E_ph = ${Ep.toFixed(2)} kN/m), x_R = ${xR.toFixed(3)} m`));
+    const withQ = make(deepWall, { H: 2.5, q: 20, qCategory: 'Q1' }).soilPressure;
+    checks.push(check(withQ.cases && ['withQ', 'withoutQ'].every((k) => near(withQ.cases[k].MhResisting, (0.7 * Ep) / 3, 1e-6)) && near(withQ.cases.withoutQ.xR, xR, 1e-6), 'Sohldruck mit und ohne q: derselbe Wert 0.7·E_ph'));
+    const sl5 = make({ ...deepWall, soleAngle: 5 }, { H: 2.5 });
+    checks.push(check(near(sl5.sliding.Hk, sl5.sliding.EAct - 0.7 * sl5.sliding.EPass, 1e-9) && near(sl5.soilPressure.H, sl5.sliding.Hk, 1e-9)
+      && near(sl5.soilPressure.N, sl5.soilPressure.V * Math.cos(5 * RAD) + sl5.sliding.Hk * Math.sin(5 * RAD), 1e-9), 'geneigte Sohle: N′ im Gleiten und im Sohldruck mit H_k = E_ah − 0.7·E_ph'));
+
+    // 7 Erdwiderstand höchstens so gross wie der Schub (H_k ≥ 0): Mauer 2.0 m eingebunden (H = 1.50, D = 3.50), 0.7·E_ph > E_ah =
+    // 122.5·K. Es zählt E_ph,k = E_ah mit dem Hebel 2.0/3: M_H = E_ah·(2.0 − 3.5)/3, H_k = 0. Gleiten und Kippen behalten 0.7·E_ph
+    const Ea = 122.5 * K;
+    const cut = make(deepWall, { H: 1.5 });
+    const limits = (item) => item.passive || {}; // fehlt am alten Stand: rot statt Abbruch
+    const [cs, cp] = [cut.sliding, cut.soilPressure];
+    const xCut = cp.Mv.total / cp.N + (Ea * (2 - 3.5)) / 3 / cp.N;
+    checks.push(check(0.7 * cs.EPass > Ea * 1.2 && limits(cp).limited && near(limits(cp).used, Ea, 1e-6) && near(cp.passiveFactor, Ea / cs.EPass, 1e-9) && cp.H === 0 && cs.Hk === 0 && near(cp.Mh, (Ea * (2 - 3.5)) / 3, 1e-6) && near(cp.xR, xCut, 1e-6),
+      `Sohldruck: E_ph nur bis H_k = 0 (0.7·E_ph = ${(0.7 * cs.EPass).toFixed(1)}, E_ah = ${Ea.toFixed(1)} kN/m), x_R = ${xCut.toFixed(3)} m`));
+    const full = cp.Mv.total - (Ea * 3.5) / 3 + (0.7 * cs.EPass * 2) / 3; // Moment mit 0.7·E_ph, wie es vorher stand
+    checks.push(check(near(cs.Hd, 1.35 * Ea - 0.7 * cs.EPass, 1e-6) && near(cut.tipping.MstabDesign, 0.9 * cut.tipping.stabRaw + 0.7 * cut.tipping.passiveRaw, 1e-6) && Math.abs(full / cp.N - cp.xR) > 0.05, 'Kippen und H_d rechnen weiter mit 0.7·E_ph'));
+    // ohne q ist der Schub kleiner: Dort greift die Grenze früher, je Fall mit seinem Anteil. E_aq = K·q·3.5, Hebel 1.75
+    const both = make(deepWall, { H: 1.5, q: 2, qCategory: 'Q1' }).soilPressure.cases;
+    const only = make(deepWall, { H: 2, q: 40, qCategory: 'Q1' }).soilPressure.cases; // 1.5 m eingebunden: mit q 0.7·E_ph, ohne q begrenzt
+    checks.push(check(limits(both.withQ).limited && near(limits(both.withQ).used, Ea + K * 2 * 3.5, 1e-6) && near(limits(both.withoutQ).used, Ea, 1e-6) && near(both.withoutQ.xR, xCut, 1e-6)
+      && !limits(only.withQ).limited && only.withQ.passiveFactor === 0.7 && only.withQ.H > 0 && limits(only.withoutQ).limited && only.withoutQ.H === 0 && near(only.withoutQ.Mh, (Ea * (1.5 - 3.5)) / 3, 1e-6), 'Grenze H_k = 0 für mit und ohne q getrennt'));
+    // geneigte Sohle: N′ ohne Anteil aus H_k
+    const cut5 = make({ ...deepWall, soleAngle: 5 }, { H: 1.5 });
+    checks.push(check(cut5.sliding.Hk === 0 && near(cut5.sliding.Nnormal, 0.8 * cut5.sliding.N * Math.cos(5 * RAD), 1e-9) && near(cut5.soilPressure.N, cut5.soilPressure.V * Math.cos(5 * RAD), 1e-9), 'geneigte Sohle, H_k = 0: N′ = V·cos α_s im Gleiten und im Sohldruck'));
+    // über alle Einbindetiefen: H_k nie negativ, ohne Sprung an der Grenze; mit H_k > 0 der Faktor 0.7
+    let [bad, before, seen] = [0, null, new Set()];
+    for (let H = 3.4; H >= 0.8; H = Math.round((H - 0.02) * 100) / 100) {
+      const s = make(deepWall, { H }).soilPressure;
+      const cutHere = Boolean(limits(s).limited);
+      seen.add(cutHere);
+      if (s.H < 0 || (s.H > 1e-9) === cutHere || (!cutHere && s.passiveFactor !== 0.7) || (before !== null && Math.abs(s.xR - before) > 0.02)) bad += 1;
+      before = s.xR;
+    }
+    checks.push(check(!bad && seen.size === 2, `H_k ≥ 0 bei jeder Einbindetiefe, x_R ohne Sprung (${bad} Fehler)`));
+    // tiefere Fuge unter der Nocke: H_k mit dem Erdwiderstand bis zur Spornspitze, auch nie unter 0
+    const cutKey = make({ ...deepWall, keyX: 60, keyB: 40, keyT: 60 }, { H: 1.5 }).sliding;
+    checks.push(check(cutKey.Hk === 0 && cutKey.deep.EPassToe > 0 && cutKey.EAct < 0.7 * cutKey.deep.EPassToe && cutKey.deep.H === 0 && near(cutKey.deep.Hd, cutKey.Hd + 0.7 * (cutKey.EPass - cutKey.deep.EPassToe), 1e-9), 'tiefere Fuge: H_k = max(0, …), H_d unverändert'));
+    groups.push({ title: 'Stützmauer: Entscheide vom 26.12.2026 (Handrechnung)', checks });
   }
 
   // ---------- Entscheide der Prüfrunde 26-12: γ_G = 0.8 auf der Eigenlast beim Gleiten; Erdwiderstand mit Schubnocke beim
@@ -1201,6 +1345,152 @@ export async function testGroups() {
         'ohne Nocke: ΣM_p wie bisher (Erdwiderstand über der Sohle hält), keine Teilung an der Achse'));
     }
     groups.push({ title: 'Stützmauer: Entscheide der Prüfrunde 26-12 (Handrechnung)', checks });
+  }
+
+  // ---------- Rechenprüfung 26.12.2026: Erdgewicht an ungewöhnlichen Formen, je mit der Fläche von Hand ----------
+  {
+    const checks = [];
+    const tan = (deg) => Math.tan((deg * Math.PI) / 180);
+    const front = [{ h: 5, gamma: 18, phi: 30, K: 3 }];
+    // Erddruck auf den Wandrücken, Gelände fällt: Über dem Gelände ist keine Erde (vorher zählte sie bis OK Gelände an der Wand)
+    for (const beta of [-14, 0, 14]) {
+      const r = run(wallCase({ H: 4, beta, layers: SAND, wall: { ...RECT, pressureOn: 'back' } }));
+      const A = 2 * 4 + (beta < 0 ? 0.5 * 2 * 2 * tan(beta) : 0);
+      checks.push(check(r.ok && near(r.earthLoads.active.G, 20 * A, 1e-6), `Wandrücken, β = ${beta}°: G = 20·${A.toFixed(3)} kN/m (${beta < 0 ? 'nur bis zum fallenden Gelände' : 'bis OK Gelände an der Wand'})`));
+    }
+    // ohne Sporn, Vorderseite 1.0 m Anzug auf 4 m: Vor der Mauer steht der Boden 0.8 m über dem Fundament, der Keil auf der
+    // Vorderseite ist ½·0.8·0.2 m². Mit einem Sporn von 0.1 mm ist es praktisch dasselbe (vorher fehlte der Keil bei b_L = 0)
+    {
+      const wedge = { bL: 0, bW: 150, bWtop: 50, bR: 60, hFL: 50, hFM: 50, hFR: 50, hW: 400, crown: 0 };
+      const make = (bL, betaP = 0) => run(wallCase({ H: 3.2, betaP, layers: SAND, passive: front, wall: { ...wedge, bL } }));
+      const r = make(0);
+      const p = r.earthLoads.passive;
+      checks.push(check(r.ok && p && near(p.G, 18 * 0.5 * 0.8 * 0.2, 1e-6) && near(p.xs, 0.2 / 3, 1e-6), 'ohne Sporn: Erdkeil auf der geneigten Vorderseite G = 18·½·0.8·0.2 = 1.44 kN/m, x = 0.2/3 m'));
+      checks.push(check(near(make(0.01).earthLoads.total.G, r.earthLoads.total.G, 0.01) && near(make(0.01).sliding.F, r.sliding.F, 1e-3), 'ohne Sporn: kein Sprung gegenüber b_L = 0.1 mm'));
+      // Gelände fällt vor der Mauer: Der Keil wird kleiner; steiler als die Vorderseite gibt es keinen
+      const y = 0.8 - 0.2 * tan(20); // Höhe des Geländes über dem Fundament bei x = 0
+      checks.push(check(near(make(0, -20).earthLoads.passive?.G, 18 * 0.5 * y * 0.2, 1e-6), 'ohne Sporn, β_p = −20°: Keil ½·0.727·0.2 m²'));
+      const vertical = run(wallCase({ H: 3.2, layers: SAND, passive: front, wall: { ...wedge, bWtop: 150 } }));
+      checks.push(check(vertical.ok && !vertical.earthLoads.passive, 'ohne Sporn, lotrechte Vorderseite: kein Boden auf der Mauer'));
+    }
+    // steile Spornoberseite: Der Erdkörper hat an der Wand eine einspringende Ecke, vorher ging dort Fläche verloren
+    {
+      const r = run(wallCase({ H: 3.2, layers: SAND, passive: front, wall: { bL: 20, bW: 150, bWtop: 40, bR: 30, hFL: 20, hFM: 110, hFR: 110, hW: 330, crown: 0 } }));
+      const A = 0.2 * (1.0 + 0.1) / 2 + 0.5 * 0.1 * (0.1 / 3); // Trapez über dem Sporn und Dreieck auf der Vorderseite
+      checks.push(check(r.ok && near(r.earthLoads.passive?.G, 18 * A, 1e-6), `steile Spornoberseite: A = 0.110 + 0.0017 = ${A.toFixed(4)} m²`));
+    }
+    // fallendes Gelände, oberste Schicht dünner als Δh = 3·tan 10° = 0.529 m: Ihr Keil an der Wand zählt mit der eigenen Wichte
+    {
+      const layers = [{ h: 0.5, gamma: 22, phi: 30, K: 0.3 }, { h: 20, gamma: 17, phi: 30, K: 0.3 }];
+      const r = run(wallCase({ H: 4, beta: -10, layers, wall: { ...RECT, bR: 300 } }));
+      const A = 3 * 4 - 0.5 * 9 * tan(10);
+      const A1 = (0.5 * 0.5 * 0.5) / tan(10);
+      const faces = r.earthLoads.faces.filter((f) => f.side === 'active');
+      checks.push(check(r.ok && near(r.earthLoads.active.G, 22 * A1 + 17 * (A - A1), 1e-6) && faces.length === 2 && faces[0].nr === 1 && near(faces[0].A, A1, 1e-9),
+        `dünne oberste Schicht bei β = −10°: G = 22·${A1.toFixed(3)} + 17·${(A - A1).toFixed(3)} kN/m`));
+      // Grundwasser 0.3 m unter OK Gelände an der Wand, noch im Keil: darunter zählt γ′ (ohne Wasserdruck auf die Sohle)
+      const wet = run(wallCase({ H: 4, beta: -10, gws: 0.3, layers, wall: { ...RECT, bR: 300 } }));
+      const width = (z) => Math.min(3, z / tan(10)); // Breite des Bodens in der Tiefe z
+      const area = (z0, z1, n = 4000) => { let A0 = 0; for (let i = 0; i < n; i += 1) A0 += (width(z0 + ((i + 0.5) * (z1 - z0)) / n) * (z1 - z0)) / n; return A0; };
+      const minus = wet.uplift ? 0 : 10;
+      checks.push(check(near(wet.earthLoads.active.G, 22 * area(0, 0.3) + (22 - minus) * area(0.3, 0.5) + (17 - minus) * area(0.5, 4), 0.01), 'Grundwasser im fallenden Keil: trocken γ, darunter die Wichte unter Wasser'));
+      // gleiche Wichte: Die Teilung ändert nichts; Grundwasser im Keil: Der Boden darüber bleibt trocken
+      const same = run(wallCase({ H: 4, beta: -10, layers: layers.map((l) => ({ ...l, gamma: 19 })), wall: { ...RECT, bR: 300 } }));
+      checks.push(check(near(same.earthLoads.active.G, 19 * A, 1e-6), 'gleiche Wichte in beiden Schichten: G = γ·A'));
+    }
+    // Wand stark zur Luftseite geneigt: Der Wandrücken liegt oben vor der Spornspitze (x_tR < 0). Auflast und Erde zählen beide
+    // ab x_tR; auf dem kurzen Sporn liegt nur das Dreieck unter der überhängenden Vorderseite
+    {
+      const r = run(wallCase({ H: 4, q: 25, alpha: -12, layers: SAND, passive: front, wall: { bL: 10, bW: 60, bWtop: 60, bR: 200, hFL: 60, hFM: 60, hFR: 60, hW: 450, crown: 0 } }));
+      const xt = 0.7 - 4.5 * tan(12);
+      checks.push(check(r.ok && xt < 0 && near(r.surcharge.from, xt, 1e-6) && near(r.surcharge.G, 25 * (2.7 - xt), 1e-6) && near(r.surcharge.x, (2.7 + xt) / 2, 1e-6),
+        `Wand über die Spornspitze geneigt: Auflast ab x_tR = ${xt.toFixed(3)} m, G_q = ${(25 * (2.7 - xt)).toFixed(2)} kN/m`));
+      checks.push(check(near(r.earthLoads.active.G, (20 * 4.5 * (2 + (2.7 - xt))) / 2, 1e-6), 'Erde über der Ferse bis zum selben x_tR'));
+      checks.push(check(r.earthLoads.passive && near(r.earthLoads.passive.G, (18 * 0.5 * 0.1 * 0.1) / tan(12), 1e-6), 'überhängende Vorderseite: Dreieck ½·0.1·0.1/tan 12° auf dem Sporn'));
+    }
+    // dasselbe mit schräger Spornoberseite (h_FL ≠ h_FM): Seite des Dreiecks über der Spornspitze, nicht über dem Wandfuss
+    {
+      const r = run(wallCase({ H: 3, alpha: -15, layers: SAND, passive: front, wall: { bL: 30, bW: 70, bWtop: 40, bR: 200, hFL: 20, hFM: 80, hFR: 80, hW: 500, crown: 0 } }));
+      // Vorderseite: von (0.3, 0.8) nach (1.0 − 5·tan 15° − 0.4, 5.8); bei x = 0 in der Höhe y
+      const run0 = 0.3 - (0.6 - 5 * tan(15));
+      const y = 0.8 + (0.3 / run0) * 5;
+      checks.push(check(r.earthLoads.passive && near(r.earthLoads.passive.G, 18 * 0.5 * 0.3 * (y - 0.2), 1e-6), `überhängende Vorderseite, schräger Sporn: Dreieck ½·0.3·${(y - 0.2).toFixed(3)}`));
+    }
+    // Vorderseite trifft das Gelände genau über der Spornspitze: kein Sprung gegenüber 0.1 mm mehr Einbindung
+    {
+      const make = (H) => run(wallCase({ H, alpha: -45, layers: SAND, passive: front, wall: { bL: 50, bW: 50, bWtop: 50, bR: 200, hFL: 50, hFM: 50, hFR: 50, hW: 100, crown: 0 } }));
+      checks.push(check(near(make(0.5).earthLoads.passive?.G, 18 * 0.5 * 0.5 * 0.5, 1e-6) && near(make(0.4999).earthLoads.passive?.G, 18 * 0.5 * 0.5 * 0.5, 1e-6), 'Gelände endet genau über der Spornspitze: Dreieck ½·0.5·0.5 bleibt'));
+    }
+    // Gelände fällt bis unter das Fersenende: Der Erdkörper ist ein Dreieck bis zum Schnitt mit der Fersenoberseite
+    for (const pressureOn of ['heel', 'back']) {
+      const r = run(wallCase({ H: 1, beta: -25, layers: SAND, wall: { ...RECT, bR: 300, hW: 100, pressureOn } }));
+      checks.push(check(r.earthLoads && near(r.earthLoads.active?.G, (20 * 0.5) / tan(25), 1e-6), `β = −25°, Gelände trifft die Fersenoberseite (${pressureOn}): G = 20·½·1·1/tan 25°`));
+    }
+    // schräge Fersenoberseite (h_FR < h_FM): Schnitt der Geländelinie mit der Oberseite von Hand
+    {
+      const r = run(wallCase({ H: 1, beta: -30, layers: SAND, wall: { ...RECT, bR: 300, hW: 100, hFM: 60, hFR: 30, pressureOn: 'back' } }));
+      const width = 1 / (tan(30) - 0.1); // Gelände 1 − x·tan 30° trifft die Oberseite −0.1·x
+      checks.push(check(near(r.earthLoads.active?.G, 20 * 0.5 * width, 1e-6), `β = −30°, Oberseite der Ferse fällt mit 10 %: G = 20·½·${width.toFixed(3)}`));
+    }
+    // Gelände am Fersenende unter der Sohle: Dort wirkt kein Erddruck mehr, die Erde an der Wand liegt trotzdem auf der Ferse
+    for (const beta of [-26.5, -26.6, -30]) {
+      const r = run(wallCase({ H: 1.2, beta, layers: SAND, wall: { ...RECT, bL: 80, bW: 50, bWtop: 50, bR: 300, hFL: 50, hFM: 50, hFR: 50, hW: 100 } }));
+      checks.push(check(near(r.earthLoads.active?.G, (20 * 0.5) / tan(-beta), 1e-6), `β = ${beta}°: G = 20·½·1·1/tan ${-beta}°, kein Sprung`));
+    }
+    // steile Ferse hinter einer nach hinten geneigten Wand: einspringende Ecke auf der Erdseite
+    {
+      const r = run(wallCase({ H: 2.6, alpha: -10, layers: SAND, wall: { bL: 20, bW: 160, bWtop: 60, bR: 15, hFL: 60, hFM: 110, hFR: 10, hW: 280, crown: 0 } }));
+      const A = 0.15 * 2.8 + 0.5 * 0.15 * 1.0 + 0.5 * 2.8 * 2.8 * tan(10); // Rechteck und Dreieck über der Ferse, Dreieck hinter der Wand
+      checks.push(check(r.ok && near(r.earthLoads.active.G, 20 * A, 1e-6), `steile Ferse, α = −10°: A = ${A.toFixed(4)} m²`));
+    }
+    groups.push({ title: 'Stützmauer: Erdgewicht an ungewöhnlichen Formen (Rechenprüfung 26.12.2026)', checks });
+  }
+
+  // ---------- Rechenprüfung 26.12.2026: Kohäsion nur unter der Kippachse (geneigte Sohle, mit dem echten Erddruckmodul) ----------
+  try {
+    const { computeEarthPressure } = await import('./earth-pressure.js');
+    const checks = [];
+    // Sohle 10° geneigt, Achse an der Spornspitze (z = 4.5 m), Ferse 3.5·tan 10° = 0.617 m tiefer. Kohäsion erst ab z = 4.6 m,
+    // also ganz unter der Achse: Sie nimmt dem dort zurückdrehenden Erddruck etwas weg, das kippende Moment wird grösser
+    const drop = 3.5 * Math.tan((10 * Math.PI) / 180);
+    const make = (h1, c, soleAngle = 10) => {
+      const { model } = wallCase({ H: 4.5, layers: [{ h: h1, gamma: 20, phi: 30 }, { h: 20, gamma: 20, phi: 25, c }], wall: { ...RECT, soleAngle } });
+      model.minPressure = false;
+      const ep = computeEarthPressure(model, wallEarthPressureOptions(model));
+      return { ep, r: collect(computeWall(model, ep)) };
+    };
+    const { ep, r } = make(4.6, 6);
+    const r0 = make(4.6, 0).r;
+    const [p1, p2] = ep.active.parts;
+    const h = drop - 0.1;
+    const Mc = -2 * 6 * Math.sqrt(p2.K) * h * (0.1 + h / 2); // Kraft 2c·√K·h, Hebel unter der Achse
+    const t = r.tipping;
+    checks.push(check(r.ok && r0.ok && near(t.cohesionRaw, Mc, 1e-6), `ΣM_c = −E_c·Hebel = ${Mc.toFixed(3)} kNm/m (negativ, nicht 0)`));
+    checks.push(check(near(t.MdriveDesign, r0.tipping.MdriveDesign + 1.35 * -Mc, 1e-6) && t.S < r0.tipping.S, `M_dst,d um 1.35·${(-Mc).toFixed(3)} grösser als ohne Kohäsion`));
+    // Gegenprobe: Netto-Druckfigur (K·σ_v − 2c·√K) direkt um die Achse gedreht
+    const moment = (e, from, to, n = 2000) => { let M = 0; for (let i = 0; i < n; i += 1) { const z = from + ((i + 0.5) * (to - from)) / n; M += (e(z) * (4.5 - z) * (to - from)) / n; } return M; };
+    const M = moment((z) => p1.K * 20 * z, 0, 4.6) + moment((z) => p2.K * 20 * z - 12 * Math.sqrt(p2.K), 4.6, 4.5 + drop);
+    checks.push(check(near(t.driveNetRaw, M, 1e-3), `Gegenprobe mit der Netto-Druckfigur: M = ${M.toFixed(3)} kNm/m`));
+    // Erddruck im Ganzen unter der Achse (niedrige Mauer, lange Sohle mit 20°): Er dreht zurück, auch nach Abzug der Kohäsion.
+    // Dann kippt nichts, obwohl ΣM_c negativ ist
+    {
+      const { model } = wallCase({ H: 0.8, layers: [{ h: 1, gamma: 20, phi: 32 }, { h: 20, gamma: 20, phi: 30, c: 4 }], wall: { ...RECT, bL: 50, bW: 30, bWtop: 30, bR: 400, hFL: 30, hFM: 30, hFR: 30, hW: 70, soleAngle: 20 } });
+      model.minPressure = false;
+      const low = collect(computeWall(model, computeEarthPressure(model, wallEarthPressureOptions(model)))).tipping;
+      checks.push(check(low.cohesionRaw < 0 && low.driveRaw < low.cohesionRaw && low.noDrive && low.MdriveDesign === 0, `Erddruck dreht zurück (ΣM_dst = ${low.driveRaw.toFixed(2)}, ΣM_c = ${low.cohesionRaw.toFixed(2)}): kein kippendes Moment`));
+    }
+    // Anteile einzeln: Mit negativem ΣM_c bleibt die Auflast ganz, der Boden behält sein Vorzeichen; ohne Kohäsion ist er nie kleiner als 0
+    {
+      const below = wallTippingValues({ stabRaw: 100, passiveRaw: 0, driveRaw: -2, cohesionRaw: -1, surchargeRaw: 0.3 });
+      const none = wallTippingValues({ stabRaw: 100, passiveRaw: 0, driveRaw: 1, cohesionRaw: 0, surchargeRaw: 2 });
+      checks.push(check(near(below.earthRaw, -2.3, 1e-9) && below.earthNetRaw === 0 && near(below.MdriveDesign, 0.45, 1e-9) && none.earthRaw === 0 && near(none.MdriveDesign, 3, 1e-9), 'Anteile: Auflast bleibt, Boden mit Vorzeichen nur bei negativem ΣM_c'));
+    }
+    // Kohäsion über der Achse: wie bisher ein positives ΣM_c, das vom kippenden Moment abgezogen wird
+    const above = make(2, 6, 0).r.tipping;
+    checks.push(check(above.cohesionRaw > 0 && near(above.driveNetRaw, above.driveRaw - above.cohesionRaw, 1e-9), 'Kohäsion über der Achse: ΣM_c positiv, wie bisher abgezogen'));
+    groups.push({ title: 'Stützmauer: Kohäsion unter der Kippachse (Rechenprüfung 26.12.2026)', checks });
+  } catch (error) {
+    groups.push({ title: 'Stützmauer: Kohäsion unter der Kippachse (Rechenprüfung 26.12.2026)', checks: [check(false, `Erddruckmodul: ${error.message}`)] });
   }
 
   // ---------- Meldungen ----------

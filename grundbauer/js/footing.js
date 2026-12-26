@@ -89,7 +89,7 @@ export function footingInput(model) {
     [b, l] = [l, b];
     [eb, el] = [el, eb];
     swapped = true;
-    warnings.push({ code: 'ftSidesSwapped', params: { b, l, inclined: deltaR > 0 } });
+    warnings.push({ code: 'ftSidesSwapped', params: { b, l, inclined: deltaR > 0, alpha: alpha > 0, beta: beta > 0 } });
   }
   return {
     input: { shape, strip, b, l, t, VG, VQ, eb, el, deltaR, alpha, beta, ...factors, zs, netPressure, q, gws, layers, swapped },
@@ -356,7 +356,7 @@ export function computeFooting(model) {
       gamma2, water, zone: null,
     };
     result.soil = soil;
-    if (gws !== null && gws < t - 1e-9) warn('ftWaterAboveBase', { gws, t });
+    if (gws !== null && gws < t - 1e-9) warn('ftWaterAboveBase', { gws, t, net: false }); // net: erst nach der Setzung bekannt
     if (q > 0) warn('ftSurchargeHolding', { value: q });
     if (input.VG === 0 && input.VQ > 0) warn('ftNoPermanent');
 
@@ -432,7 +432,12 @@ export function computeFooting(model) {
         slide = { V1, Rbelow: null, Rabove: below.R };
       }
     }
-    result.maxLoad = { Ed: Vmax, Ek: Vmax / gammaF, iterated: dependsOnLoad, limit, slide };
+    result.maxLoad = { Ed: Vmax, Ek: Vmax / gammaF, iterated: dependsOnLoad, limit, slide, at: null, sliding: null, slideFrom: null, halfOk: soilPressure({ V: Vmax, b, l, eb, el, strip }).halfOk };
+    if (dependsOnLoad && limit !== 'sliding') {
+      // Werte bei der Höchstlast für die Probe im Lösungsweg (Rechenprüfung 26.12.2026)
+      const e = evaluate(Vmax);
+      result.maxLoad.at = { H: e.H, m: e.m, u: e.factors.u, i: { c: e.factors.i.c, q: e.factors.i.q, g: e.factors.i.g }, icClipped: e.factors.icClipped, terms: e.terms, sigmaF: e.sigmaF, R: e.R };
+    }
     // Faktoren und Widerstand bei der Bemessungslast; ohne Last bei der Höchstlast
     const at = evaluate(Vk > 0 ? Vd : Vmax);
     result.factors = at.factors;
@@ -441,20 +446,33 @@ export function computeFooting(model) {
     result.R = at.R;
     Object.assign(result.loads, { m: at.m, adhesion, dependsOnLoad, at: at.V });
     if (at.factors.icClipped && cD > 0) warn('ftIcClipped', { phiD, deltaR: input.deltaR });
-    if (at.factors.slides) warn('ftUndrainedSliding', { H: at.H, Ac: AEff * cD });
+    if (at.factors.slides) warn('ftUndrainedSliding', { H: at.H, Ac: AEff * cD, atMax: Vk > 0 ? null : at.V });
     // Gleiten unter der Horizontallast: H_d gegen V_d·tan φ_d + A′·c_d (undrainiert A′·c_d). Kein eigener Nachweis, aber
     // ein Fundament, das gleitet, ist nicht erfüllt (Prüfrunde 19.12.2026: drainiert kam dazu gar keine Meldung).
     // Geneigte Sohle (quer zur Last, α > 0): Kräfte in der Sohle, T = H·cos α − V·sin α, N = V·cos α + H·sin α. Ist T
     // negativ, zieht die Vertikallast das Fundament die Sohle hinunter: Dann zählt der Betrag, auch ohne Horizontallast
     // (Prüfrunde 20.12.2026: galt als erfüllt)
-    if (Vk > 0 && (tanD > 0 || input.alpha > 0)) {
+    const slidingAt = (e) => {
       const a = input.alpha * DEG;
-      const T = at.H * Math.cos(a) - at.V * Math.sin(a);
-      const N0 = at.V * Math.cos(a) + at.H * Math.sin(a);
+      const T = e.H * Math.cos(a) - e.V * Math.sin(a);
+      const N0 = e.V * Math.cos(a) + e.H * Math.sin(a);
       const Rs = undrained ? AEff * cD : N0 * Math.tan(phiD * DEG) + AEff * cD;
       const down = -T > Rs * (1 + 1e-12);
-      result.sliding = { H: at.H, T, N: N0, R: Rs, down, ok: !down && (undrained ? !at.factors.slides : T <= Rs * (1 + 1e-12)) };
-      if (down || (!undrained && !result.sliding.ok)) warn('ftSliding', { H: at.H, T, R: Rs, alpha: input.alpha, strip, undrained });
+      return { H: e.H, T, N: N0, R: Rs, down, ok: !down && (undrained ? !e.factors.slides : T <= Rs * (1 + 1e-12)) };
+    };
+    if (tanD > 0 || input.alpha > 0) {
+      const now = slidingAt(at); // ohne Last bei der Höchstlast: Meldung ja, aber kein Nachweis (result.sliding fehlt)
+      if (Vk > 0) result.sliding = now;
+      if (now.down || (!undrained && !now.ok)) warn('ftSliding', { H: now.H, T: now.T, N: now.N, R: now.R, alpha: input.alpha, strip, undrained, atMax: Vk > 0 ? null : at.V });
+      // Gleitet es bei der Höchstlast, gilt sie nur für den Grundbruch (Rechenprüfung 26.12.2026)
+      result.maxLoad.sliding = slidingAt(evaluate(Vmax));
+      if (!result.maxLoad.sliding.ok) {
+        // Last, ab der es gleitet: T und N wachsen mit V, nur A′·c_d bleibt (0 = bei jeder Last)
+        const a = input.alpha * DEG;
+        const pull = tanD * Math.cos(a) - Math.sin(a);
+        const hold = (Math.cos(a) + tanD * Math.sin(a)) * Math.tan(phiD * DEG);
+        result.maxLoad.slideFrom = (AEff * cD) / (undrained ? Math.max(tanD, -pull) : Math.abs(pull) - hold);
+      }
     }
     if (Vk > 0) {
       const ok = Vd <= result.R * (1 + 1e-12);
@@ -482,6 +500,8 @@ export function computeFooting(model) {
 
     // Setzung
     if (input.zs !== null && Vk > 0) result.settlement = settlement(input, layers, ob, Vk, warn);
+    const above = result.warnings.find((w) => w.code === 'ftWaterAboveBase');
+    if (above) above.params.net = Boolean(result.settlement && input.netPressure);
 
     result.ok = true;
   } catch (error) {

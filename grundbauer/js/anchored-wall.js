@@ -3,8 +3,7 @@
 //
 // Vorbemessung, keine Ausführungsstatik (Entscheid des Nutzers 24.12.2026: Durchlaufträger mit Bauzuständen).
 //   Erddruck      je Schicht aus earth-pressure.js (Coulomb, γ′ unter dem GWS, Kohäsion ohne Zug). Mindesterddruck: In jeder
-//                 Tiefe zählt der grössere der beiden Drücke. earth-pressure.js vergleicht die Kräfte je Teilschicht bis zum
-//                 Wandfuss; damit hinge die Ankerkraft von der eingegebenen Einbindetiefe ab (Prüfung 24.12.2026)
+//                 Tiefe zählt der grössere der beiden Drücke (so rechnet auch earth-pressure.js seit dem 26.12.2026)
 //   Umlagerung    f · E_ah(0…h) von OK Gelände bis zur Aushubsohle neu verteilt, f = 1.3 (Terzaghi/Peck; FHWA GEC 4, 5.2:
 //                 Summe des aktiven Erddrucks über alle Schichten mal 1.3). Die Auflast q steckt in E_ah. Zwei Figuren:
 //                 Rechteck e = f·E_ah/h ('rect') und Trapez ('trap'): Anstieg von 0 bis 2/3 der Tiefe des obersten
@@ -29,7 +28,7 @@
 //
 // Vorzeichen: Lasten zur Baugrube hin positiv, Auflagerkräfte positiv, wenn sie die Wand halten. Biegemoment M positiv im
 // Feld (Zug auf der Luftseite), negativ über den Ankern und unter dem Fussauflager (Zug auf der Erdseite). Alle Kräfte je Meter Wand.
-import { computeEarthPressure } from './earth-pressure.js';
+import { computeEarthPressure, coulombKah, roundK } from './earth-pressure.js';
 import { GAMMA_W, LIMITS, ANCHOR_SPACING, SHEET_FEET, SHEET_FIGURES, activeLayers, passiveLayers } from './model.js';
 
 const EPS = 1e-9;
@@ -42,6 +41,9 @@ export const OVERDIG = 0.5; // Voraushub unter die nächste Ankerlage [m]
 export const MAX_ANCHORS = LIMITS.anchors;
 const DIG_MAX = 5; // Voraushub ohne Anker: darüber ein Hinweis [m] (wie die unverankerte Wand nach Kap. 8)
 const SOFT_PHI = 20; // weicher Boden: φ kleiner als das [°]
+const SOFTER_K = 1.5; // Boden im unteren Drittel mit mehr als so viel mal grösserem K_ah als im Mittel darüber: Hinweis (Entscheid 26.12.2026)
+const SOFTER_H = 0.05; // … ab dieser Dicke, als Teil von H: Eine dünnere Lage ändert die Kräfte nicht merklich
+const LITTLE_E = 0.1; // Kohäsion trägt fast alles: E_ah kleiner als dieser Teil des Werts ohne Kohäsion (Entscheid 26.12.2026)
 const FIRM_COVER = 1; // so viel fester Boden soll unter der nötigen Tiefe noch folgen, sonst ein Hinweis [m]
 const DEPTH_STEPS = [6, 15, 30, 60]; // so viel tiefer als der Wandfuss sucht die App Lastnullpunkt und Mindesttiefe [m]
 
@@ -229,9 +231,10 @@ function layersAt(model, h) {
   act.forEach((layer, i) => {
     const bottom = i === act.length - 1 && model.continueLast !== false ? Math.max(model.H, top + layer.h) : top + layer.h;
     const b = Math.min(bottom, model.H);
-    // Reste unter der kleinsten Schichtdicke gehen in der nächsten Schicht auf: Sonst wies der Erddruck sie als ungültig ab
-    if (b - from >= LIMITS.h[0] + EPS) {
-      front.push({ ...layer, id: `front-${layer.id}`, side: 'passive', h: b - from });
+    // Reste unter der kleinsten Schichtdicke (1 cm) gehen in der nächsten Schicht auf: Sonst wies der Erddruck sie als ungültig ab.
+    // Genau 1 cm zählt mit, das ist bei Eingaben auf cm der kleinste Rest (Rechenprüfung 26.12.2026: M 8 % zu klein)
+    if (b - from >= LIMITS.h[0] - EPS) {
+      front.push({ ...layer, id: `front-${layer.id}`, side: 'passive', h: Math.max(LIMITS.h[0], b - from) });
       from = b;
     }
     top = bottom;
@@ -241,7 +244,7 @@ function layersAt(model, h) {
 }
 
 // Aktiver Druck als Lasten. Mit Kohäsion zählt der Zug nicht; ist der Mindesterddruck (φ = 40° ohne Kohäsion) eingeschaltet,
-// gilt in jeder Tiefe der grössere der beiden Drücke. Jedes Stück nennt seine Teilschicht (part), den verwendeten Beiwert K
+// gilt in jeder Tiefe der grössere der beiden Drücke: earth-pressure.js teilt die Schicht dort, wo sie sich kreuzen. Jedes Stück nennt seine Teilschicht (part), den verwendeten Beiwert K
 // und ob es der Mindesterddruck ist (min)
 export function activeLoads(ep) {
   const out = [];
@@ -250,16 +253,8 @@ export function activeLoads(ep) {
     const line = (a, b) => ({ z0: part.top, z1: part.bottom, p0: a, p1: b });
     const own = part.net ? line(part.net.top, part.net.bottom) : line(part.pTop, part.pBottom);
     const add = (segs, min) => { for (const s of segs) out.push({ ...s, part, K: min ? part.Kmin : part.K, min }); };
-    if (!part.min) {
-      add(clipLoads([own], -Infinity, Infinity), false);
-      continue;
-    }
-    const least = line(part.min.top, part.min.bottom);
-    const d0 = own.p0 - least.p0;
-    const d1 = own.p1 - least.p1;
-    const cut = d0 * d1 < 0 ? part.top + (part.h * d0) / (d0 - d1) : null;
-    const pieces = cut === null ? [[part.top, part.bottom, d0 + d1 > 0]] : [[part.top, cut, d0 > 0], [cut, part.bottom, d1 > 0]];
-    for (const [a, b, mine] of pieces) add(clipLoads([mine ? own : least], a, b), !mine);
+    const min = part.governs === 'min';
+    add(clipLoads([min ? line(part.min.top, part.min.bottom) : own], -Infinity, Infinity), min);
   }
   return out;
 }
@@ -277,11 +272,18 @@ function pressures(model, h, D, last) {
 }
 
 // So tief reicht der eingegebene Boden (ohne „Unterste Schicht fortsetzen“), sonst unbegrenzt
-function soilDepth(model) {
+export function soilDepth(model) {
   if (model.continueLast !== false) return Infinity;
   const sum = (layers) => layers.reduce((total, layer) => total + layer.h, 0);
   const own = passiveLayers(model);
   return Math.min(sum(activeLayers(model)), own.length ? model.H + sum(own) : Infinity);
+}
+// Wirkt Kohäsion in diesem Zustand? Nur Schichten bis zum nötigen Fuss zählen. Liegt der Fuss in der Sohle, zählt die Schicht
+// gleich darunter: Sie hält ihn dann (Änderungsprüfung 26.12.2026)
+export function cohesionActs(stage, side, H, which = () => true) {
+  const from = side === 'passive' ? stage.h : 0;
+  const to = Math.max(finite(stage.Dreq) ? stage.Dreq : H, stage.free ? 0 : stage.h + 1e-3); // ohne Fussauflager endet die Last in der Sohle
+  return stage.pressures.ep[side].parts.some((p) => p.c > 0 && which(p.phi) && p.top < to - EPS && p.bottom > from + EPS);
 }
 // Weicher Boden (φ < SOFT_PHI) zwischen from und to, zusammenhängend mindestens min dick: sein kleinster φ, sonst Infinity.
 // Die erste der Schichten beginnt in der Tiefe top
@@ -300,6 +302,36 @@ function softest(model, layers, top, from, to, min) {
     if (run > EPS && run >= min - EPS) phi = Math.min(phi, low);
   });
   return phi;
+}
+// Beiwert K_ah hinter der Wand für einen Reibungswinkel (senkrechte Wand, waagrechtes Gelände), gerundet wie im Erddruck
+export const wallKah = (model, phi) => roundK(coulombKah({ alpha: 0, beta: 0, phi, deltaRatio: model.delta }));
+
+// Deutlich weicherer Boden im unteren Drittel der Wand: Die Umlagerung verteilt seinen Druck auf die ganze Höhe, die unteren Anker
+// bekommen dann zu wenig. Verglichen wird K_ah einer Schicht mit dem Mittel aller Schichten darüber (nach Dicke). Gleicher Boden
+// in mehreren Schichten zählt als eine. Rückgabe { phi, K, above } der Schicht mit dem grössten Verhältnis oder null
+export function softerBelow(model) {
+  const { H } = model;
+  const act = activeLayers(model);
+  const parts = [];
+  let z = 0;
+  act.forEach((layer, i) => {
+    const end = Math.min(H, i === act.length - 1 && model.continueLast !== false ? H : z + layer.h);
+    const last = parts[parts.length - 1];
+    if (end > z + EPS && last && last.phi === layer.phi) last.bottom = end;
+    else if (end > z + EPS) parts.push({ top: z, bottom: end, phi: layer.phi, K: wallKah(model, layer.phi) });
+    z = Math.max(z, end);
+  });
+  let best = null;
+  let sum = 0;
+  parts.forEach((part, i) => {
+    if (i > 0) {
+      const above = sum / part.top;
+      const thick = part.bottom - Math.max(part.top, (2 * H) / 3);
+      if (part.K > SOFTER_K * above + EPS && thick >= SOFTER_H * H - EPS && (!best || part.K / above > best.K / best.above + EPS)) best = { phi: part.phi, K: part.K, above };
+    }
+    sum += part.K * (part.bottom - part.top);
+  });
+  return best;
 }
 // Tiefen, bis zu denen die App nacheinander rechnet: zuerst bis zum Wandfuss, dann immer tiefer
 function searchDepths(model, depth) {
@@ -580,7 +612,10 @@ function beamResult(h, anchors, zFoot, p, net, { gammaG, factor, figure, foot })
   // Ein Anker kann nur ziehen: Bekommt einer rechnerisch Druck, trägt er in diesem Zustand nicht mit
   const { set, beam } = carrying(anchors, free ? 2 : 1, (list) => solveBeam([...list.map((a) => a.z), ...toe], loads));
   const slack = anchors.filter((a) => !set.includes(a)).map((a) => a.nr);
+  // Kraft des ausgefallenen Ankers, wenn alle mittrügen (negativ = Druck): für den Lösungsweg, nur bei einem einzigen
+  const push = slack.length === 1 ? solveBeam([...anchors.map((a) => a.z), ...toe], loads).reactions[anchors.findIndex((a) => a.nr === slack[0])] : null;
   return {
+    push,
     free, figure, h, E, W, e, up, low, w: gammaG * p.w, soil, loads, beam, pressures: p,
     anchors: anchors.map((a) => {
       const i = set.findIndex((b) => b.nr === a.nr);
@@ -721,17 +756,38 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
   // je Bauzustand höchstens eine Meldung, auch wenn beide Lastfiguren sie auslösen
   const once = (list) => [...new Set(list)].sort((a, b) => a - b);
   const slack = out.stages.filter((stage) => stage.slack && stage.slack.length);
-  if (slack.length) warn('spAnchorSlack', { nr: once(slack.flatMap((stage) => stage.slack)), stages: once(slack.map((stage) => stage.nr)), free });
+  if (slack.length) {
+    const nr = once(slack.flatMap((stage) => stage.slack));
+    // je Anker seine Zustände: Nicht jeder fällt in jedem dieser Zustände aus (Rechenprüfung 26.12.2026)
+    const each = nr.map((a) => ({ nr: a, stages: once(slack.filter((stage) => stage.slack.includes(a)).map((stage) => stage.nr)) }));
+    warn('spAnchorSlack', { nr, stages: once(slack.map((stage) => stage.nr)), free, each });
+  }
   const pull = out.stages.filter((stage) => stage.kind === 'beam' && !free && stage.B < -1e-6);
   if (pull.length) warn('spAnchorFootPull', { stages: once(pull.map((stage) => stage.nr)) });
-  if (layers.some((layer) => layer.c > 0)) warn('spAnchorCohesion', { deep: out.Treq > H, free });
+  // Kohäsion wirkt nur dort, wo sie liegt: hinter der Wand auf den Druck, vor der Wand auf den Widerstand; ohne Einfluss keine Meldung
+  const behindC = out.stages.some((stage) => cohesionActs(stage, 'active', H));
+  const frontC = !free && out.stages.some((stage) => cohesionActs(stage, 'passive', H));
+  // über φ = 40° schaltet erst die Kohäsion den Mindesterddruck ein, und der ist dort grösser: Die Tiefe wird dann nicht kleiner
+  const dense = model.minPressure && activeLayers(model).some((layer) => layer.c > 0 && layer.phi > 40);
+  // ab φ = 40° ist der Mindesterddruck nicht kleiner als der Druck ohne Kohäsion: raised, wenn sie hinter der Wand nur dort wirkt,
+  // mixed, wenn sie auch in weicheren Schichten wirkt
+  const acts = (which) => model.minPressure && out.stages.some((stage) => cohesionActs(stage, 'active', H, which));
+  const [high, low] = [acts((phi) => phi >= 40), acts((phi) => phi < 40)];
+  // ohne Mindesterddruck kann die Kohäsion fast den ganzen Erddruck tragen: dann sagt der Hinweis das, mit beiden Kräften
+  const bare = behindC && !model.minPressure ? pressures({ ...model, layers: model.layers.map((layer) => ({ ...layer, c: 0 })) }, H, H, true) : null;
+  const E0 = bare && bare.ok ? loadForce(clipLoads(bare.active, 0, H)) : null;
+  const little = E0 !== null && out.final.E < LITTLE_E * E0 - EPS ? { E: out.final.E, E0 } : null;
+  if (behindC || frontC) warn('spAnchorCohesion', { free, behind: behindC, front: frontC, raised: high && !low, mixed: high && low, ...(little ? { little } : {}), less: frontC && !dense && out.TreqStage !== null && cohesionActs(out.TreqStage, 'passive', H) });
   const dig = out.stages[0].kind === 'cantilever' ? out.stages[0].h : 0;
   if (dig > DIG_MAX + EPS) warn('spAnchorDigHigh', { h: dig, max: DIG_MAX });
   const own = passiveLayers(model);
   const below = own.length ? softest(model, own, H, H, 1.5 * H, EPS) : softest(model, activeLayers(model), 0, H, 1.5 * H, EPS);
   const behind = softest(model, activeLayers(model), 0, 0, H, 1);
-  if (below < SOFT_PHI) warn('spAnchorSoft', { phi: below });
+  const softer = softerBelow(model);
+  if (below < SOFT_PHI) warn('spAnchorSoft', { phi: below, ...(softer ? { softer: true } : {}) });
   else if (behind < SOFT_PHI) warn('spAnchorSoft', { phi: behind, behind: true });
+  else if (softer) warn('spAnchorSofter', { ...softer, n });
+  if (n === 1) warn('spAnchorOne', { H });
   if (below >= SOFT_PHI && out.Treq > H) warn('spAnchorDeepToe', { T: out.Treq, H, more: n < MAX_ANCHORS, water: finite(model.gws) && model.gws < H });
   const thin = out.stages.filter((stage) => finite(stage.weak));
   if (thin.length) warn('spAnchorThin', { z: once(thin.map((stage) => stage.weak)), stages: once(thin.map((stage) => stage.nr)) });
@@ -744,7 +800,7 @@ export function computeAnchoredWall(model, { compare = true } = {}) {
     // den Kräften (FHWA GEC 4) und ist fast immer kleiner als mit dem Momentengleichgewicht (Prüfrunde 24.12.2026: 3.09 statt 4.46 m)
     const more = (a, b) => finite(a) && finite(b) && a > 1.15 * b;
     if (foot === 'sole' && finite(other.M) && (more(other.M, out.M) || more(other.A, out.A) || more(other.Treq, out.Treq))) warn('spAnchorSole', { A: other.A, M: other.M, T: other.Treq, Tsole: out.Treq });
-    if (finite(other.A) && finite(other.M)) out.other = { foot: other.foot, u: Math.max(...other.finals.map((stage) => stage.u)), A: other.A, Anr: other.Anr, M: other.M, Treq: other.Treq };
+    if (finite(other.A) && finite(other.M)) out.other = { foot: other.foot, u: Math.max(...other.finals.map((stage) => stage.u)), A: other.A, Anr: other.Anr, M: other.M, Treq: other.Treq, all: other.maxA.map((a) => a.A), by: other.TreqStage ? other.TreqStage.kind : null };
   }
   out.ok = out.errors.length === 0;
   return out;

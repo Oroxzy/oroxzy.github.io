@@ -4,7 +4,7 @@
 // aus FHWA GEC 4 (Ground Anchors and Anchored Systems, FHWA-IF-99-015, öffentlich). Alle übrigen Beispiele sind eigene.
 import {
   addLoads, anchorErrors, clipLoads, computeAnchoredWall, loadFigure, loadForce, loadMoment, momentLine, solveBeam,
-  LOAD_FACTOR, MAX_ANCHORS, OVERDIG, PASSIVE_FACTOR, TOE_FACTOR, activeLoads,
+  LOAD_FACTOR, MAX_ANCHORS, OVERDIG, PASSIVE_FACTOR, TOE_FACTOR, activeLoads, softerBelow, wallKah,
 } from './anchored-wall.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, solveSheetPileDepth } from './sheet-pile.js';
@@ -544,7 +544,7 @@ function outputGroup() {
     checks.push(check(r.beam.maxA.every((a) => text2.includes(fixed(a.A, 2))) && text2.includes(fixed(r.M, 2)) && text2.includes(fixed(r.W.S355, 2)), 'Lösungsweg zeigt jede Ankerkraft, M_max und W_erf der Rechnung'));
     const solved = (model) => plainHtml(sheetSolution(model, null, computeSheetPile(model), { mode: 'explain', decimals: 2 }).html);
     const off = solved(wall({ gws: null }, { anchors: [1, 1.4, 7] }));
-    checks.push(check(/Balken auf 3 Stützen/.test(off) && /trägt nicht mit; das Feld geht darüber hinweg/.test(off) && /A\d\u2060–\u2060Fuss/.test(off.replace(/A (\d) /g, 'A$1')), 'Ausgefallener Anker: Stützen und Felder nur mit den tragenden Ankern'));
+    checks.push(check(/Balken auf 3 Stützen/.test(off) && /trägt nicht mit; der Kragarm geht darüber hinweg/.test(off) && /A\d\u2060–\u2060Fuss/.test(off.replace(/A (\d) /g, 'A$1')), 'Ausgefallener Anker: Stützen und Felder nur mit den tragenden Ankern'));
     const loaded = solved(wall({ H: 7, gws: null, pSole: 10 }, { anchors: [1.5, 4.5] }, [layer(0, 60, 20, 36)]));
     checks.push(check(/dank der Auflast auf der Sohle/.test(loaded) && !/dank Kohäsion|Warum liegt das Fussauflager nicht in der Sohle/.test(loaded), 'Fussauflager in der Sohle: richtiger Grund, keine widersprüchliche Frage'));
     checks.push(check(/Massgebend ist der Voraushub/.test(solved(wall({ H: 5, gws: null }, { anchors: [3.4] }, [layer(0, 60, 20, 30)]))), 'Bestimmt der Voraushub die Tiefe, steht das am Schluss'));
@@ -608,6 +608,36 @@ function readingGroup() {
     setLanguage('de');
     const base = run(VARIANTS.Beispiel(), 'exam');
     const all = plainHtml(base.html);
+    // Mindesterddruck und Kohäsion: Die Tiefe des Wechsels ist aus den gezeigten Zahlen vorgerechnet (Rechenprüfung 26.12.2026)
+    const turned = wall({ H: 8, gws: null, minPressure: true }, { anchors: [1.5, 4.5] }, [layer(0, 40, 20, 26, 12), layer(1, 40, 20, 30, 0, 'passive')]);
+    const push = raw(stepOf(run(turned, 'exam').html, 'Aktiver Erddruck bis zur Sohle'));
+    const sv = push.match(/\\sigma_\{v\} = [\s\S]*?\\dfrac\{2 \\cdot ([\d.]+) \\cdot \\sqrt\{([\d.]+)\}\}\{([\d.]+) - ([\d.]+)\} \S+ ([\d.]+)/);
+    const zt = push.match(/z = z_[\s\S]*? = ([\d.]+) \+ \\dfrac\{([\d.]+) - ([\d.]+)\}\{([\d.]+)\} \S+ ([\d.]+)/);
+    const [s1, z1] = [sv && (2 * sv[1] * Math.sqrt(sv[2])) / (sv[3] - sv[4]), zt && Number(zt[1]) + (zt[2] - zt[3]) / zt[4]];
+    checks.push(check(sv && zt && Math.abs(s1 - sv[5]) < 0.001 && Math.abs(z1 - zt[5]) < 0.001 && zt[2] === sv[5] && push.includes('Der Wechsel liegt dort, wo beide Drücke gleich gross sind') && /K<sub>ah,min<\/sub> = 0\.\d{3} folgt aus der Formel für K<sub>ah<\/sub> mit φ<sub>min<\/sub> = 40° und δ<sub>min<\/sub> = δ\/φ · 40° = \d+\.\d\d°/.test(push) && push.includes('wechselt der massgebende Druck, gerechnet weiter unten'),
+      `Wechsel zum Mindesterddruck: σ_v = ${sv ? sv[5] : '–'}, z = ${zt ? zt[5] : '–'} aus den gezeigten Zahlen`));
+    const loose = raw(stepOf(run({ ...turned, minPressure: false }, 'exam').html, 'Aktiver Erddruck bis zur Sohle'));
+    checks.push(check(!loose.includes('Der Wechsel liegt'), 'ohne Mindesterddruck: kein Wechsel vorgerechnet'));
+    // Ohne Mindesterddruck beginnt die Tabelle unter der Zugzone: die Tiefe ist vorgerechnet (Lesertest 26.12.2026)
+    {
+      const a = loose.match(/\\sigma_\{v\} = \\dfrac\{2 \\cdot c\}\{\\sqrt\{K_\{ah\}\}\} = \\dfrac\{2 \\cdot ([\d.]+)\}\{\\sqrt\{([\d.]+)\}\} \S+ ([\d.]+)/);
+      const b = loose.match(/z = z_[\s\S]*? = ([\d.]+) \+ \\dfrac\{([\d.]+) - ([\d.]+)\}\{([\d.]+)\} \S+ ([\d.]+)/);
+      checks.push(check(a && b && Math.abs((2 * a[1]) / Math.sqrt(a[2]) - a[3]) < 0.001 && b[2] === a[3] && Math.abs(Number(b[1]) + (b[2] - b[3]) / b[4] - b[5]) < 0.006 && loose.includes(`Schicht 1 beginnt in der Tabelle erst bei ${b[5]} m`) && !push.includes('beginnt in der Tabelle erst'),
+        `Druckbeginn ohne Mindesterddruck: σ_v = ${a ? a[3] : '–'}, z = ${b ? b[5] : '–'} aus den gezeigten Zahlen`));
+      // Voraushub, den die Kohäsion allein hält: kein Moment, keine Stelle mit Querkraft null
+      const stiff = (minPressure, mode = 'exam', front = 15) => { const r = run(wall({ H: 5, gws: null, q: 0, minPressure }, { anchors: [1.5, 3.5] }, [layer(0, 40, 20, 25, 15), layer(1, 40, 20, 25, front, 'passive')]), mode); return { pre: r.r.beam.stages.find((s) => s.kind === 'cantilever'), html: plainHtml(r.html) }; };
+      const [calm, least] = [stiff(false), stiff(true)];
+      checks.push(check(calm.pre.M === 0 && calm.html.includes(`Bis h = ${fixed(calm.pre.h, 2)} m drückt der Boden nicht auf sie, die Kohäsion hält ihn: kein Moment.`) && !/Voraushub: Die Wand steht als Kragwand im Boden\. Das grösste/.test(calm.html) && least.pre.M !== 0 && !least.html.includes('kein Moment.'), 'Voraushub ohne Druck auf die Wand: Satz „kein Moment“'));
+      // Tabelle unter der Sohle: Zeilen „Mindest“ und die Tiefe des Wechsels
+      checks.push(check(/e ah ?, Mindest/.test(least.html) && /Ab \d\.\d+ m ist hinten der Druck mit Kohäsion grösser als der Mindesterddruck\./.test(least.html) && !/, Mindest/.test(calm.html), 'Drücke unter der Sohle: Zeilen „Mindest“, Tiefe des Wechsels genannt'));
+      const told = stiff(true, 'explain', 0).html;
+      checks.push(check(!told.includes('beginnt bei null') && told.includes('hält der Boden vor der Wand noch weniger, als von hinten drückt'), 'Gleich unter der Sohle: kein „beginnt bei null“ (Kohäsion vor der Wand)'));
+    }
+    // Mindesterddruck in der ganzen Schicht: kein Wechsel, die Herkunft von K_ah,min steht trotzdem da
+    const full = wall({ H: 8, gws: null, minPressure: true }, { anchors: [1.5, 4.5] }, [layer(0, 4, 20, 26, 40), layer(1, 40, 20, 30, 0), layer(2, 40, 20, 30, 0, 'passive')]);
+    const whole = raw(stepOf(run(full, 'exam').html, 'Aktiver Erddruck bis zur Sohle'));
+    checks.push(check(!whole.includes('Der Wechsel liegt') && /K<sub>ah,min<\/sub> = 0\.\d{3} folgt aus der Formel für K<sub>ah<\/sub> mit φ<sub>min<\/sub> = 40° und δ<sub>min<\/sub>/.test(whole) && !loose.includes('K<sub>ah,min</sub>'),
+      'Mindesterddruck ohne Wechsel: Herkunft von K_ah,min genannt'));
     const beam = stepOf(base.html, 'Durchlaufträger im Endzustand');
     checks.push(check(results(beam).some((t) => t.includes('\\mathord{\\sum A + B} = ')), 'Übersicht: «∑A + B» bleibt als Ganzes stehen'));
     checks.push(check(new RegExp(`ist ebenfalls ${fixed(base.r.beam.final.sumLoad, 2)}`).test(plainHtml(beam)), 'Kontrolle der Kräfte nennt die Last, mit der sie verglichen wird'));
@@ -947,6 +977,274 @@ function freeGroup() {
   return { title: 'Mehrfach verankert: ohne Auflager im Boden', checks };
 }
 
+// Rechenprüfung 26.12.2026: Boden hinter der Wand bis zum Fuss, Schichtrest von genau 1 cm, und was im Lösungsweg fehlte
+// oder nur im Normalfall stimmte. visible: der Lösungsweg der Stufe Prüfung ohne die dort ausgeblendeten Sätze
+function followGroup() {
+  const checks = [];
+  const before = lang();
+  const visible = (m, decimals = 2, sheet = computeSheetPile(m)) => plainHtml(sheetSolution(m, null, sheet, { mode: 'exam', decimals }).html.replace(/<p class="sol-note">[\s\S]*?<\/p>/g, '')).replace(/&#39;/g, "'").replace(/&lt;/g, '<');
+  const tex = (m, decimals = 2) => sheetSolution(m, null, computeSheetPile(m), { mode: 'exam', decimals }).html.replace(/&amp;/g, '&').replace(/&#39;/g, "'");
+  const warn = (m, code) => (computeSheetPile(m).warnings || []).find((w) => w.code === code);
+  const both = (make, fn) => ['de', 'en'].map((code) => { setLanguage(code); return fn(make()); });
+  const sand = (phi = 31) => [layer(0, 60, 20, phi)];
+  try {
+    setLanguage('de');
+    // eigene Schichten vor der Wand, Boden hinter der Wand endet über dem nötigen Fuss: früher T_erf ohne Fehler, Übernehmen scheiterte
+    const short = (deep) => wall({ H: 6, T: 2.5, gws: null, continueLast: false }, { anchors: [1.6, 4.2] }, [layer(0, deep, 20, 31), layer(1, 14, 20, 31, 0, 'passive')]);
+    const ends = computeSheetPile(short(8.7));
+    const item = ends.errors.find((e) => e.code === 'spAnchorSoilShort');
+    checks.push(check(item && near(item.params.covered, 8.7, 1e-9) && item.params.depth > 8.7 && ends.length === null, `Boden hinter der Wand endet auf 8.70 m, Fuss tiefer: Fehler statt Länge (${codes(ends.errors).join() || 'keiner'})`));
+    checks.push(check(computeSheetPile(short(12)).ok && computeSheetPile({ ...short(8.7), continueLast: true }).ok && solveSheetPileDepth(short(12)).ok, 'Reicht der Boden (oder wird er fortgesetzt), rechnet und übernimmt die App'));
+    checks.push(check(item && /der eingegebene Boden hinter der Wand aber nur bis 8\.70 m/.test(message(item)) && !/(hinter|vor) der Wand/.test(text('spAnchorSoilShort', { depth: 9, covered: 8.7 })), 'Boden zu kurz: Die Meldung sagt, auf welcher Seite'));
+    const shallow = computeSheetPile(wall({ H: 6, T: 1, gws: 1, continueLast: false }, { anchors: [1.6, 4.2], foot: 'none' }, [layer(0, 30, 20, 31), layer(1, 2.5, 20, 31, 0, 'passive')])).errors.find((e) => e.code === 'spAnchorSoilShort');
+    checks.push(check(shallow && shallow.params.side === 'front' && near(shallow.params.covered, 8.5, 1e-9) && /der eingegebene Boden vor der Wand aber nur bis 8\.50 m/.test(message(shallow)), 'Boden vor der Wand zu kurz: ebenso'));
+    // Aushub genau 1 cm über der Sohle: Der Rest der aktiven Schicht vor der Wand zählt mit seinem eigenen Boden
+    const crumb = computeAnchoredWall(wall({ H: 4.31, gws: null }, { anchors: [1.3, 3.3], overdig: 1 }, [layer(0, 60, 21, 36, 15), layer(1, 3, 18, 31, 5, 'passive'), layer(2, 60, 20, 26, 5, 'passive')]));
+    const stage = crumb.stages.find((s) => s.nr === 1);
+    const [first, second] = stage.pressures.ep.passive.parts;
+    checks.push(check(near(stage.h, 4.3, 1e-9) && first.phi === 36 && near(first.h, 0.01, 1e-9) && second.phi === 31 && near(second.top, 4.31, 1e-9), `Rest von genau 1 cm vor der Wand bleibt eine eigene Schicht (φ = ${first.phi}°, ${f(first.h)} m)`));
+
+    // Meldungen, die nur im Normalfall stimmten
+    const slip = { nr: [1, 3], stages: [2, 4], each: [{ nr: 1, stages: [2] }, { nr: 3, stages: [4] }] };
+    const [slipDe, slipEn] = both(() => slip, (p) => text('spAnchorSlack', p));
+    checks.push(check(/^Anker 1 \(Bauzustand 2\) und Anker 3 \(Bauzustand 4\) bekommen rechnerisch Druck/.test(slipDe) && /^Anchor 1 \(stage 2\) and Anchor 3 \(stage 4\) are calculated/.test(slipEn), `Druck in verschiedenen Zuständen: je Anker sein Zustand (${slipDe})`));
+    setLanguage('de');
+    checks.push(check(/^Anker 1 und 3 bekommen in den Bauzuständen 2 und 4 /.test(text('spAnchorSlack', { ...slip, each: [{ nr: 1, stages: [2, 4] }, { nr: 3, stages: [2, 4] }] })), 'Fallen sie gemeinsam aus, bleibt der kurze Satz'));
+    const [pullDe, pullEn] = both(() => ({ stages: [2] }), (p) => text('spAnchorFootPull', p));
+    checks.push(check(/unterste tragende Anker/.test(pullDe) && /lowest anchor carrying load/.test(pullEn), 'Fusskraft negativ: gemeint ist der unterste tragende Anker'));
+    setLanguage('de');
+    const two = (layers) => wall({ H: 6, gws: null }, { anchors: [1.5, 4] }, layers);
+    const sticky = [
+      ['nur oben', [layer(0, 2, 19, 27, 9), layer(1, 60, 20, 33)], /^Kohäsion senkt den Erddruck\. /],
+      ['nur vor der Wand', [layer(0, 60, 20, 33), layer(1, 60, 20, 28, 9, 'passive')], /^Kohäsion erhöht den Erdwiderstand, darum genügt rechnerisch meist eine kleinere Einbindetiefe\. /],
+      ['überall', [layer(0, 60, 20, 30, 9)], /^Kohäsion senkt den Erddruck und erhöht den Erdwiderstand, darum genügt rechnerisch meist eine kleinere Einbindetiefe\. /],
+    ].filter(([, layers, want]) => !want.test(message(warn(two(layers), 'spAnchorCohesion') || { code: 'spAnchorCohesion' })));
+    checks.push(check(!sticky.length, `Kohäsion: Die Meldung sagt nur, was sie hier bewirkt${sticky.length ? ` – falsch: ${sticky.map(([name]) => name).join(', ')}` : ''}`));
+    checks.push(check(!warn(two([layer(0, 30, 20, 33), layer(1, 60, 20, 28, 9)]), 'spAnchorCohesion'), 'Kohäsion erst weit unter dem Wandfuss: keine Meldung'));
+    // beginnt der bindige Boden genau in der Sohle und braucht es darum keinen Fuss, gehört die Meldung erst recht hin
+    const clay = wall({ H: 6, T: 1, q: 0, gws: null }, { anchors: [3.2], overdig: 0 }, [layer(0, 6, 20, 40), layer(1, 60, 20, 24, 35)]);
+    const held = computeSheetPile(clay);
+    checks.push(check(held.beam.Treq < 0.01 && /erhöht den Erdwiderstand, darum genügt rechnerisch meist eine kleinere Einbindetiefe/.test(message(warn(clay, 'spAnchorCohesion') || { code: 'spAnchorCohesion' })), `Ton ab der Sohle, T_erf ${f(held.beam.Treq, 2)} m nur dank Kohäsion: Meldung da`));
+    // ohne Fussauflager endet die Last in der Sohle: Ton darunter wirkt nicht mit
+    checks.push(check(!warn(wall({ H: 6, gws: null }, { anchors: [1.5, 4], foot: 'none' }, [layer(0, 6, 20, 33), layer(1, 60, 20, 25, 20)]), 'spAnchorCohesion'), 'Ohne Fussauflager, Ton ab der Sohle: keine Meldung'));
+    // über φ = 40° schaltet Kohäsion den grösseren Mindesterddruck ein: keine kleinere Tiefe versprechen
+    const dense = (c) => wall({ H: 7.3, gws: null }, { anchors: [2, 5] }, [layer(0, 60, 20, 42, c)]);
+    checks.push(check(computeSheetPile(dense(1)).beam.Treq > computeSheetPile(dense(0)).beam.Treq && !/kleinere Einbindetiefe/.test(message(warn(dense(1), 'spAnchorCohesion'))), 'φ 42° mit 1 kN/m² Kohäsion: Tiefe grösser, Meldung verspricht keine kleinere'));
+    const [highDe, highEn] = both(() => dense(1), (m) => message(warn(m, 'spAnchorCohesion')));
+    checks.push(check(computeSheetPile(dense(1)).beam.final.E > computeSheetPile(dense(0)).beam.final.E && /gilt hinter der Wand der Mindesterddruck/.test(highDe) && !/senkt den Erddruck/.test(highDe) && /minimum earth pressure/.test(highEn) && !/lowers/.test(highEn), 'φ 42° mit Kohäsion: Der Druck steigt, die Meldung sagt nicht „senkt“'));
+    setLanguage('de');
+
+    // genau φ = 40°: der Druck bleibt gleich; gemischt: er sinkt nur in den Schichten unter 40°
+    const E = (layers) => computeSheetPile(two(layers)).beam.final.E;
+    const told = (layers) => message(warn(two(layers), 'spAnchorCohesion'));
+    checks.push(check(near(E([layer(0, 60, 20, 40, 9)]), E([layer(0, 60, 20, 40)]), 1e-9) && /Ab φ = 40° ist er nicht kleiner/.test(told([layer(0, 60, 20, 40, 9)])) && E([layer(0, 5, 20, 43, 6), layer(1, 60, 20, 29, 6)]) > E([layer(0, 5, 20, 43), layer(1, 60, 20, 29)]) && /^Kohäsion senkt den Erddruck nur in Schichten mit φ unter 40°/.test(told([layer(0, 5, 20, 43, 6), layer(1, 60, 20, 29, 6)])), 'Kohäsion bei φ = 40° und in gemischten Schichten: Die Meldung verspricht keinen kleineren Druck'));
+    // Voraushub bestimmt Moment und Tiefe: beide Rechnungen mit Drücken, γ_G und Kontrolle
+    const dig = () => wall({ H: 5.2, gws: 4, T: 5 }, { anchors: [3.3], gammaG: 1.35, overdig: 0.4 }, sand());
+    const r = computeSheetPile(dig());
+    const pre = r.beam.stages[0];
+    const turn = (segs, z) => loadMoment(clipLoads(segs, 0, z), z);
+    const [mEa, mEp] = [turn(pre.pressures.active, pre.Mz), turn(pre.pressures.passive, pre.Mz)];
+    checks.push(check(r.beam.Mstage === pre && r.beam.TreqStage === pre && near(1.35 * mEa - mEp / PASSIVE_FACTOR, Math.abs(pre.M), 1e-6), 'Beispiel: Der Voraushub bestimmt Moment und Tiefe'));
+    const [digDe, digEn] = both(dig, (m) => visible(m));
+    const digTex = tex(dig());
+    checks.push(check(digTex.includes(`1.35 \\cdot ${fixed(mEa, 2)}`) && digTex.includes(`\\dfrac{${fixed(mEp, 2)}}{1.5}`), `Voraushub: |M| aus M_Eah = ${f(mEa, 2)} mit γ_G und M_Eph = ${f(mEp, 2)} durch 1.5`));
+    checks.push(check(/Kontrolle: M ?R = M ?S = [\d.]+ kNm\/m ✓/.test(digDe) && /Check: M ?R = M ?S = [\d.]+ kNm\/m ✓/.test(digEn) && digDe.includes(`z 0 = ${fixed(pre.zTurn, 2)} m`), 'Voraushub: Tiefe z_0 mit Kontrolle der Momente'));
+    // ist er nicht massgebend, nennt der Satz γ_G und die ungerundete Tiefe
+    const [smallDe, smallEn] = both(() => wall({}, { gammaG: 1.35 }), (m) => visible(m));
+    checks.push(check(/Druck von hinten, mal γ ?G ?, mit [\d.]+ kNm\/m, der Erdwiderstand durch 1\.5 hält/.test(smallDe) && /\(gerechnet mit der ungerundeten Tiefe\)/.test(smallDe) && /times γ ?G ?,/.test(smallEn), 'Voraushub: γ_G, der Teiler 1.5 und die ungerundete Tiefe stehen im Satz'));
+
+    // ausgefallener Anker: vor der Feldtabelle gesagt, mit der Kraft, die er bekäme
+    const gone = () => wall({ H: 8, gws: null }, { anchors: [1.2, 1.7, 5.4], loadFigure: 'trap' }, sand(33));
+    const [end] = computeSheetPile(gone()).beam.finals;
+    const push = end.slack.length === 1 ? solveBeam([1.2, 1.7, 5.4, end.zFoot], end.loads).reactions[end.slack[0] - 1] : null;
+    checks.push(check(end.slack.join() === '1' && push < 0 && near(end.push, push, 1e-9), `Kraft des ausgefallenen Ankers, wenn er mittrüge: ${f(push, 2)} kN/m`));
+    const [goneDe, goneEn] = both(gone, (m) => visible(m));
+    const say = `Anker 1 bekäme Druck (−${fixed(-push, 2)} kN/m, wenn alle mittrügen) und trägt nicht mit`;
+    checks.push(check(goneDe.includes(say) && goneDe.indexOf(say) < goneDe.indexOf('Feld j') && goneEn.includes(`Anchor 1 would be in compression (−${fixed(-push, 2)} kN/m if all of them carried load)`), 'Ausgefallener Anker: sichtbarer Satz mit der Druckkraft vor der Feldtabelle'));
+    checks.push(check(/Am ersten tragenden Anker steht das Kragmoment/.test(goneDe) && /sind die nächsten Stützen, die mittragen/.test(goneDe) && /obersten und der untersten gesetzten Lage/.test(goneDe), 'Ausgefallener Anker: Kragmoment, Nachbarstützen und Trapez richtig bezogen'));
+    checks.push(check(/der Kragarm geht darüber hinweg/.test(goneDe) && /the cantilever passes over it/.test(goneEn), 'Oberster Anker fällt aus: Darüber geht der Kragarm, nicht das Feld'));
+    setLanguage('de');
+    const never = visible(wall({ H: 7, gws: null }, { anchors: [4.2, 4.7] }, sand(42)));
+    checks.push(check(/trägt in keinem Zustand mit/.test(never), 'Anker, der nie trägt: kein Bauzustand als Herkunft der 0'));
+
+    // Formel der Ankerkräfte am ersten Anker, Lage auf OK Gelände
+    const [flushDe, flushEn] = both(() => wall({ H: 6, gws: null }, { anchors: [0, 3] }, sand(33)), (m) => visible(m));
+    checks.push(check(/Am ersten Anker ist M ?1 = 0/.test(flushDe) && /bei Anker 1 entfallen V ?j,u und das Glied mit M ?j−1/.test(flushDe) && !/steht das Kragmoment/.test(flushDe) && /at the first anchor M ?1 = 0/.test(flushEn), 'Lage auf OK Gelände: kein Kragmoment, die wegfallenden Glieder sind genannt'));
+    setLanguage('de');
+    const basic = visible(wall());
+    checks.push(check(/F ?K des Kragarms, und das Glied mit M ?j−1 entfällt/.test(basic), 'Erster Anker: Auch das Glied mit M_j−1 entfällt'));
+
+    // Lastfigur, Annahmen, Vergleich, Tiefen je Zustand
+    const only = visible(wall({}, { loadFigure: 'trap' }));
+    checks.push(check(/Trapez e ?T : Anstieg von 0 bis 2\/3 von z ?1 , Abfall auf 0 über die untersten 2\/3 der Höhe zwischen dem letzten Anker und der Sohle/.test(only) && !/Rechteck e ?R :|Gerechnet wird mit beiden/.test(only), 'Nur Trapez: Form beschrieben, bis zur Sohle'));
+    checks.push(check(/Erdwiderstand zählt überall geteilt durch 1\.5/.test(basic) && /davor \(Annahme\)/.test(basic), 'Teiler 1.5 und δ_p* als Annahme genannt'));
+    checks.push(check(/\(grösste Werte aller Bauzustände; die Tiefe dort aus dem Gleichgewicht der Kräfte, ohne den Zuschlag von 20 %\)/.test(basic), 'Vergleich mit dem Auflager in der Sohle sagt, woher seine Zahlen kommen'));
+    checks.push(check(/Aushub je 0\.50 m unter die nächste Ankerlage/.test(visible(wall({}, { foot: 'none' }))), 'Ohne Fussauflager: Der Vergleich nennt den Voraushub Δ'));
+    checks.push(check(/t = 1\.2 · \(z ?0 − h\); beim Voraushub ist z ?0 die Tiefe/.test(basic) && /t = z ?0 − h, beim Voraushub 1\.2 · /.test(visible(wall({}, { foot: 'sole' }))), 'Tabelle h + t: Regel für t in jeder Zeile'));
+    checks.push(check(/Massgebend: Bauzustand \d, [A-Z][a-z]+ \(h = [\d.]+ m, B = [\d.]+ kN\/m\)/.test(basic), 'Einbindetiefe: massgebender Zustand mit seiner Fusskraft in jeder Stufe'));
+    checks.push(check(!/in keinem Zustand das grösste/.test(Object.values(VARIANTS).map((make) => visible(make())).join(' ')), 'Moment unter dem Fuss: „nicht grösser als im Träger“ (gleich gross ist möglich)'));
+
+    // Kohäsion vor der Wand, Mindesterddruck, Auflast auf der Sohle
+    const stick = visible(two([layer(0, 6, 20, 33), layer(1, 60, 20, 30, 30)]));
+    checks.push(check(/e ?ph = K ?ph · σ ?v \+ 2 · c · √K ?ph/.test(stick) && /Schichten mit Kohäsion: K ?ah/.test(stick), 'Kohäsion erst unter der Sohle: Glieder hinten und vorne genannt'));
+    checks.push(check(/Der Lastnullpunkt liegt hier in jedem Zustand schon in der Sohle, darum sind die Ankerkräfte gleich/.test(visible(wall({ H: 4, gws: null }, { anchors: [1.2] }, [layer(0, 60, 20, 30, 25)]))), 'Lastnullpunkt überall in der Sohle: Der Vergleich sagt, dass die Ankerkräfte gleich sind'));
+    checks.push(check(/Mindesterddruck \(φ = 40° ohne Kohäsion, K ?ah = 0\.\d{3}\) ist in den Schichten mit Kohäsion bis zur Sohle überall kleiner/.test(visible(two([layer(0, 60, 20, 24, 1)]))), 'Mindesterddruck eingeschaltet, nirgends massgebend: gesagt'));
+    checks.push(check(/Auflast auf der Sohle 15 kN\/m² \(zählt nur im Endzustand\)/.test(visible(wall({ pSole: 15 }))), 'Auflast auf der Sohle steht bei den Eingaben'));
+    // Fussauflager an einer Schichtgrenze: die Drücke darüber und darunter
+    const edge = wall({ H: 6, gws: null }, { anchors: [1.5, 4] }, [layer(0, 6.4, 20, 24), layer(1, 60, 21, 40)]);
+    const numbers = visible(edge).match(/Gleich darüber ist e ?ph \/1\.5 = ([\d.]+) kN\/m² noch kleiner als γ ?G · e ?ah = ([\d.]+) kN\/m², gleich darunter ist e ?ph \/1\.5 = ([\d.]+) kN\/m² grösser als γ ?G · e ?ah = ([\d.]+)/);
+    checks.push(check(near(computeSheetPile(edge).beam.final.zFoot, 6.4, 1e-9) && numbers && Number(numbers[1]) < Number(numbers[2]) && Number(numbers[3]) > Number(numbers[4]), `Fussauflager auf der Schichtgrenze: ${numbers ? numbers.slice(1).join(' / ') : 'keine Zahlen'}`));
+
+    // zweiter Leser 26.12.2026: Trapez ohne Anstieg, Auflager in der Sohle mit Zahlen, Kragarm über einen ausgefallenen Anker
+    checks.push(check(/Höhe zwischen dem letzten Anker und der Sohle, darüber gleich gross\./.test(flushDe) && /Sohle, dazwischen gleich gross\./.test(basic), 'Trapez ohne Anstieg: „darüber“ statt „dazwischen gleich gross“'));
+    const under = (segs, z) => { const q = segs.find((x) => z > x.z0 && z <= x.z1); return q ? q.p0 + ((q.p1 - q.p0) * (z - q.z0)) / (q.z1 - q.z0) : 0; };
+    const loaded = wall({ H: 6, gws: null, pSole: 25 }, { anchors: [1.5, 4], gammaG: 1.35 }, sand(33));
+    const atBase = computeSheetPile(loaded).beam.final;
+    const [Kp, eaBase] = [atBase.pressures.ep.passive.parts[0].K, under(atBase.pressures.active, 6 + 1e-6)];
+    const loadedTex = tex(loaded);
+    checks.push(check(atBase.u === 0 && near(under(atBase.pressures.passive, 6 + 1e-6), Kp * 25, 1e-3) && loadedTex.includes(`${fixed(Kp, 3)} \\cdot 25.00`) && loadedTex.includes(`= ${fixed((Kp * 25) / PASSIVE_FACTOR, 2)}`) && loadedTex.includes(`= ${fixed(1.35 * eaBase, 2)}`) && (Kp * 25) / PASSIVE_FACTOR > 1.35 * eaBase,
+      `Lastnullpunkt in der Sohle: e_ph/1.5 = ${f((Kp * 25) / PASSIVE_FACTOR, 2)} gegen γ_G · e_ah = ${f(1.35 * eaBase, 2)} mit Rechnung`));
+    const normal = computeSheetPile(wall()).beam.finals.reduce((a, b) => (Math.max(...b.anchors.map((x) => x.A)) > Math.max(...a.anchors.map((x) => x.A)) + 1e-9 ? b : a));
+    const normalFigure = normal.figure === 'rect' ? 'Rechteck' : 'Trapez';
+    checks.push(check(/Trägt Anker 1 nicht mit, reicht der Kragarm bis zum nächsten Anker/.test(goneDe) && !/Trägt Anker 1 nicht mit/.test(basic), 'Kragarm über einen ausgefallenen obersten Anker: Satz nur, wenn es vorkommt'));
+    checks.push(check(basic.includes(`Gezeigt ist das ${normalFigure}: Es führt im Endzustand zur grössten Ankerkraft`) && !/Gezeigt ist das/.test(only), 'Zwei Lastfiguren: gesagt, welche gezeigt ist und warum'));
+    // grösstes Moment an einem Anker: z ist dort die eingegebene Tiefe, nicht gerundet
+    const peak = wall({ H: 8, gws: null }, { anchors: [1.4, 4, 6.7], loadFigure: 'trap' }, [layer(0, 2.8, 21, 34), layer(1, 4.5, 20, 27), layer(2, 60, 22, 35)]);
+    const top = computeSheetPile(peak).beam.Mstage;
+    checks.push(check(top.anchors.some((a) => near(a.z, top.Mz, 1e-9)) && !/z ist gerundet/.test(visible(peak)) && /z ist gerundet/.test(visible(wall({ H: 5, gws: null }, { anchors: [1.2], loadFigure: 'trap' }, sand()))), `Grösstes Moment am Anker (z = ${f(top.Mz, 2)} m): kein „z ist gerundet“`));
+    // hinten hält sich der Ton selbst, vorne beginnt der Widerstand bei null: kein „mehr als den Druck“ mit 0 gegen 0
+    const both0 = [2, 4].map((n) => visible(wall({ H: 6, gws: null, minPressure: false }, { anchors: [1.5, 4] }, [layer(0, 6, 20, 33), layer(1, 60, 20, 30, 60), layer(2, 60, 20, 30, 0, 'passive')]), n));
+    checks.push(check(both0.every((words) => /Gleich unter der Sohle drückt von hinten nichts mehr/.test(words) && !/mehr als den Druck von hinten/.test(words)), 'Lastnullpunkt in der Sohle, 0 gegen 0: der Satz sagt es richtig'));
+    // ausgefallene Anker: ein Kragarm, ein Feld oder beides
+    const two2 = visible(wall({ H: 10, gws: null }, { anchors: [1, 3, 3.4, 5.6, 6] }, sand(30)));
+    const mixed = visible(wall({ H: 10, gws: null }, { anchors: [1, 1.4, 4, 4.4, 7], foot: 'none', loadFigure: 'trap' }, sand(30)));
+    checks.push(check(/Anker 3 und 4 bekämen Druck und tragen nicht mit; das Feld geht darüber hinweg/.test(two2) && /Anker 1 und 4 bekämen Druck und tragen nicht mit; Kragarm und Feld gehen darüber hinweg/.test(mixed), 'Zwei ausgefallene Anker: Feld, Kragarm oder beides'));
+    const pairs = (H, anchors) => visible(wall({ H, gws: null }, { anchors, foot: 'none', loadFigure: 'rect' }, sand(28)));
+    checks.push(check(/Anker 1 und 4 bekämen Druck und tragen nicht mit; die Kragarme gehen darüber hinweg/.test(pairs(6.5, [0.5, 1, 5.5, 6])) && /Anker 2 und 4 bekämen Druck und tragen nicht mit; die Felder gehen darüber hinweg/.test(pairs(8.5, [1, 1.8, 2.2, 5.2, 6.2])), 'Ausgefallene Anker oben und unten oder in zwei Feldern: Mehrzahl'));
+    // die Kontrolle nennt die Teile der ganzen Last, und ihre gezeigten Zahlen geben sie
+    const pieces = loadForce(clipLoads(normal.loads, 0, normal.anchors[0].z, false)) + normal.beam.spans.reduce((s, span) => s + loadForce(span.load), 0);
+    checks.push(check(/\(F ?K \+ alle V der Felder\) ist ebenfalls/.test(basic) && near(pieces, normal.sumLoad, 1e-6), `Ganze Last = F_K + alle V: ${f(pieces, 2)} kN/m`));
+    // Vergleich mit gleichen Werten: nicht „So viel macht diese Annahme aus“
+    const calm = wall({ H: 3.2, gws: null, pSole: 22 }, { anchors: [1.6], foot: 'sole' }, sand());
+    const same = computeSheetPile(calm).beam;
+    const [calmDe, calmEn] = both(() => calm, (m) => visible(m));
+    checks.push(check(near(same.other.A, same.maxA[0].A, 1e-9) && near(same.other.M, same.M, 1e-9) && near(same.other.Treq, same.Treq, 1e-9) && /Diese Annahme ändert hier nichts an den massgebenden Werten/.test(calmDe) && /does not change the governing values/.test(calmEn) && /So viel macht diese Annahme aus/.test(basic),
+      'Vergleich der Fussauflager: „So viel macht es aus“ nur, wenn sich ein Wert ändert'));
+    // zweite Änderungsprüfung: gleiche grösste Werte, aber eine Lage bekommt eine andere Kraft; T zählt aufgerundet, wie es dasteht
+    setLanguage('de');
+    const main = computeSheetPile(wall());
+    const [As, Mm, Tr] = [main.beam.maxA.map((a) => a.A), main.beam.M, main.beam.Treq];
+    const compared = (change, decimals = 2) => visible(wall(), decimals, { ...main, beam: { ...main.beam, other: { ...main.beam.other, A: Math.max(...As), M: Mm, Treq: Tr, all: As, ...change } } });
+    const low = As.indexOf(Math.min(...As));
+    checks.push(check(/Diese Annahme ändert hier nichts/.test(compared({})) && /Diese Werte bleiben gleich, einzelne Anker bekommen aber eine andere Kraft/.test(compared({ all: As.map((A, i) => (i === low ? A - 5 : A)) })),
+      'Vergleich: „ändert nichts“ nur, wenn auch jede einzelne Lage gleich bleibt'));
+    checks.push(check(/So viel macht diese Annahme aus/.test(compared({ Treq: Math.floor(Tr) + 0.2 }, 0)) === (Math.ceil(Tr) !== Math.floor(Tr) + 1) && /So viel macht diese Annahme aus/.test(compared({ Treq: Math.ceil(Tr) + 0.2 }, 0)), 'Vergleich mit 0 Stellen: T zählt so, wie es aufgerundet dasteht'));
+    setLanguage('de');
+
+    // „=“ nur, wenn die gezeigten Zahlen gleich sind; 0 Stellen: weitergerechnet wird mit genug Ziffern
+    const lines = Object.values(VARIANTS).flatMap((make) => [...tex(make()).matchAll(/\\dfrac\{e_\{ph\}\}\{1\.5\} = \\dfrac\{([\d.]+)\}\{1\.5\} (=|\\approx) (\d+\.\d+)/g)]);
+    const lie = lines.filter(([, ep, sign, value]) => (fixed(Number(ep) / 1.5, 2) === value) !== (sign === '='));
+    checks.push(check(lines.length > 5 && !lie.length, `e_ph/1.5 im Lastnullpunkt: „=“ und „≈“ passen zu den Zahlen (${lines.length} Zeilen${lie.length ? `, falsch: ${lie[0][0]}` : ''})`));
+    const tiny = wall({ H: 1.3, gws: null, T: 1 }, { anchors: [0.5], overdig: 0.4 }, sand());
+    const own = computeSheetPile(tiny).beam.finals.reduce((a, b) => (b.anchors[0].A > a.anchors[0].A + 1e-9 ? b : a));
+    const minusA = tex(tiny, 0).match(/B = \\sum p - A_1 = \{?\\?[a-z]*\{?([\d.]+) - ([\d.]+)\}?\}? (?:=|\\approx) ([\d.]+)/);
+    checks.push(check(minusA && Math.abs(Number(minusA[1]) - Number(minusA[2]) - Number(minusA[3])) < 0.11 && near(Number(minusA[3]), own.B, 0.02), `0 Stellen: B = Σp − A geht mit den gezeigten Zahlen auf (${minusA ? minusA.slice(1).join(' / ') : 'keine Zeile'})`));
+  } catch (error) {
+    checks.push(check(false, `bricht ab: ${error.message}`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: Lösungsweg nachvollziehbar (Rechenprüfung 26.12.2026)', checks };
+}
+
+// Entscheide des Nutzers vom 26.12.2026 nach der Rechenprüfung: Hinweise und Sätze, keine Zahl ändert sich. Je Schwelle knapp darunter,
+// genau darauf und knapp darüber
+function noteGroup() {
+  const checks = [];
+  const before = lang();
+  const visible = (m, mode = 'exam') => plainHtml(sheetSolution(m, null, computeSheetPile(m), { mode, decimals: 2 }).html.replace(/<p class="sol-note">[\s\S]*?<\/p>/g, ''));
+  const find = (m, code) => (computeSheetPile(m).warnings || []).find((w) => w.code === code);
+  const both = (item, decimals = 2) => ['de', 'en'].map((code) => { setLanguage(code); const out = item ? message(item, { decimals }) : ''; setLanguage('de'); return out; });
+  const sand = (phi = 31) => [layer(0, 60, 20, phi)];
+  const dry = (H, anchors, layers, sheet = {}, more = {}) => wall({ H, gws: null, T: 9, ...more }, { anchors, ...sheet }, layers);
+  try {
+    setLanguage('de');
+    // 1. Boden im unteren Drittel deutlich weicher: K_ah mehr als 1.5-mal so gross wie im Mittel darüber
+    const top = 39;
+    const pair = (phi) => dry(7.5, [1, 3, 5.4], [layer(0, 5.2, 20, top), layer(1, 60, 20, phi)]);
+    const wrong = [];
+    let hits = 0;
+    for (let phi = 20; phi <= 39; phi += 0.25) {
+      const expected = wallKah(pair(phi), phi) > 1.5 * wallKah(pair(phi), top) + 1e-9;
+      if (expected) hits++;
+      if (Boolean(find(pair(phi), 'spAnchorSofter')) !== expected) wrong.push(phi);
+    }
+    checks.push(check(hits > 5 && hits < 70 && !wrong.length, `Weicher Boden unten: Hinweis genau ab K_ah über 1.5-mal so gross (${hits} von 77 Winkeln)${wrong.length ? ` – falsch bei ${wrong[0]}°` : ''}`));
+    const [softDe, softEn] = both(find(pair(23), 'spAnchorSofter'));
+    checks.push(check(softDe.includes(`K_ah = ${wallKah(pair(23), 23).toFixed(3)}, darüber im Mittel ${wallKah(pair(23), top).toFixed(3)}`) && /können zu klein sein/.test(softDe) && /clearly softer than above/.test(softEn), `Hinweis mit beiden Beiwerten (${softDe.slice(0, 120)}…)`));
+    checks.push(check(!find(dry(7.5, [1, 3, 5.4], [layer(0, 7.5, 20, top), layer(1, 60, 20, 23)]), 'spAnchorSofter') && !find(dry(7.5, [1, 3, 5.4], [layer(0, 2, 20, top), layer(1, 2, 20, 23), layer(2, 60, 20, top)]), 'spAnchorSofter')
+      && !find(dry(7.5, [1, 3, 5.4], [layer(0, 7.2, 20, top), layer(1, 60, 20, 23)]), 'spAnchorSofter') && find(dry(7.5, [1, 3, 5.4], [layer(0, 7.1, 20, top), layer(1, 60, 20, 23)]), 'spAnchorSofter'),
+    'Weicher Boden erst unter der Sohle, nur weiter oben oder dünner als 5 % von H: kein Hinweis'));
+    const cut = (list) => JSON.stringify(softerBelow(dry(7.5, [1, 3, 5.4], list)), (key, v) => (typeof v === 'number' ? Number(v.toFixed(9)) : v));
+    checks.push(check(cut([layer(0, 5.2, 20, top), layer(1, 60, 20, 23)]) === cut([layer(0, 1.1, 20, top), layer(1, 4.1, 20, top), layer(2, 0.9, 20, 23), layer(3, 0.2, 20, 23), layer(4, 60, 20, 23)]), 'Gleicher Boden, anders in Schichten geteilt: gleicher Hinweis'));
+    // mehrere Schichten darüber: das Mittel nach Dicke, von Hand nachgerechnet
+    const three = dry(7.5, [1, 3, 5.4], [layer(0, 2, 20, 41), layer(1, 3.5, 20, 33), layer(2, 60, 20, 21)]);
+    const [k1, k2, k3] = [41, 33, 21].map((phi) => wallKah(three, phi));
+    const meanK = (2 * k1 + 3.5 * k2) / 5.5;
+    const seen = softerBelow(three);
+    checks.push(check(k3 > 1.5 * meanK && seen && near(seen.above, meanK, 1e-9) && seen.K === k3 && !softerBelow(dry(7.5, [1, 3, 5.4], [layer(0, 0.4, 20, 41), layer(1, 4.4, 20, 26), layer(2, 60, 20, 23)])), `Drei Schichten: verglichen wird mit dem Mittel aller Schichten darüber (${f(meanK)}), nicht mit der festesten`));
+    const under = (phi) => dry(7.5, [1, 3, 5.4], [layer(0, 5.2, 20, top), layer(1, 2.3, 20, phi), layer(2, 60, 20, 17)]);
+    checks.push(check(/Auch im unteren Drittel der Wand/.test(both(find(under(23), 'spAnchorSoft'))[0]) && !find(under(23), 'spAnchorSofter') && !/Auch im unteren Drittel/.test(both(find(under(top), 'spAnchorSoft'))[0]), 'Dazu φ < 20° unter der Sohle: ein Hinweis mit beidem, nicht zwei'));
+
+    // 2. Sehr kleine Einbindetiefe: unter 0.5 m oder unter 0.10 · H
+    const small = [];
+    for (const H of [3.6, 4.9, 5.1, 6.4, 8.2]) for (const z of [0.3, 0.4, 0.5, 0.55]) for (const phi of [30, 36, 42, 46]) {
+      const m = dry(H, [Number((z * H).toFixed(2))], sand(phi));
+      const r = computeSheetPile(m);
+      if (!r.ok) continue;
+      const limit = Math.max(0.5, 0.1 * H);
+      const item = r.warnings.find((w) => w.code === 'spDepthSmall');
+      small.push({ ok: Boolean(item) === (r.Tgov < limit - 1e-9), hit: Boolean(item), shown: [0, 2, 4].every((d) => !item || Number(message(item, { decimals: d }).match(/von ([\d.]+) m/)[1]) < limit), T: r.Tgov, H });
+    }
+    const off = small.find((s) => !s.ok || !s.shown);
+    checks.push(check(small.some((s) => s.hit) && small.some((s) => !s.hit) && !off, `Sehr kleine Einbindetiefe: Hinweis genau unter der Schwelle, die gezeigte Zahl liegt darunter (${small.filter((s) => s.hit).length} von ${small.length})${off ? ` – falsch: H ${off.H}, T ${f(off.T)}` : ''}`));
+    checks.push(check(!find(dry(6, [1.4, 3.8], sand(44), { foot: 'none' }), 'spDepthSmall'), 'Ohne Fussauflager (T_erf = 0) kein Hinweis zur kleinen Einbindetiefe'));
+
+    // 3. nur eine Lage
+    const [oneDe, oneEn] = both(find(dry(5.5, [1.9], sand(32)), 'spAnchorOne'));
+    checks.push(check(/Bei nur einer Lage mit Kap\. 8 vergleichen/.test(oneDe) && oneDe.includes('0.2 · H = 1.1 m') && /compare with chapter 8/.test(oneEn) && !find(dry(5.5, [1.1, 3.4], sand(32)), 'spAnchorOne'), 'Eine Lage: mit Kap. 8 vergleichen; ab zwei Lagen kein Hinweis'));
+
+    // 4. Mindesterddruck über φ = 40°: ein Satz im Lösungsweg erklärt den Sprung, in jeder Stufe
+    const jump = (phi, c, minPressure = true) => dry(6, [1.4, 3.8], [layer(0, 60, 20, phi, c)], {}, { minPressure });
+    const why = /φ = 43° liegt über 40°\. Darum ist der Mindesterddruck \(K ?ah = ([\d.]+)\) hier grösser als der Druck ganz ohne Kohäsion \(K ?ah = ([\d.]+)\)/;
+    const [, K40, K] = visible(jump(43, 2)).match(why) || [];
+    checks.push(check(K40 === wallKah(jump(43, 2), 40).toFixed(3) && K === wallKah(jump(43, 2), 43).toFixed(3) && ['explain', 'normal'].every((mode) => why.test(visible(jump(43, 2), mode))), `Mindesterddruck bei φ = 43°: Der Satz nennt beide Beiwerte (${K40} gegen ${K})`));
+    checks.push(check([jump(40, 2), jump(39, 2), jump(43, 0), jump(43, 2, false)].every((m) => !/liegt über 40°/.test(visible(m))), 'Kein Satz bei φ ≤ 40°, ohne Kohäsion oder ohne Mindesterddruck'));
+
+    // 5. Kohäsion trägt fast alles: E_ah unter 10 % des Werts ohne Kohäsion
+    const lean = (c, minPressure = false) => dry(6, [1.4, 3.8], [layer(0, 60, 20, 28, c)], {}, { minPressure });
+    const E = (c) => computeSheetPile(lean(c)).beam.final.E;
+    let [lo, hi] = [0, 60]; // c, bei dem E_ah genau 10 % erreicht
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; const r = computeSheetPile(lean(mid)); if (r.beam.final && r.beam.final.E > 0.1 * E(0)) lo = mid; else hi = mid; }
+    const little = (c, min) => (find(lean(c, min), 'spAnchorCohesion') || { params: {} }).params.little;
+    checks.push(check(lo > 5 && !little(lo - 0.01) && little(hi + 0.01) && !little(hi + 0.01, true), `Kohäsion trägt fast alles: Hinweis ab c = ${f(hi, 2)} kN/m², nicht mit Mindesterddruck`));
+    const [leanDe, leanEn] = both(find(lean(hi + 1), 'spAnchorCohesion'));
+    checks.push(check(leanDe.includes(`statt ${fixed(E(0), 2)} kN/m ohne Kohäsion`) && /„Mindesterddruck“ einschalten/.test(leanDe) && /switch on “Minimum earth pressure”/.test(leanEn) && computeSheetPile(lean(hi + 1)).warnings.every((w) => w.code !== 'spDepthSmall'), 'Der Hinweis nennt beide Kräfte und die Abhilfe, ohne zweiten Hinweis zur kleinen Einbindetiefe'));
+
+    // 8. Auflast auf der Sohle
+    const [loadDe, loadEn] = both(find(dry(6, [1.4, 3.8], sand(), {}, { pSole: 12 }), 'spSoleLoad'));
+    checks.push(check(/12 kN\/m²\) erhöht den Erdwiderstand vor der Wand.*Nur ansetzen, wenn sie dauernd da ist\.$/.test(loadDe) && /Only use it if it is always there\.$/.test(loadEn) && !find(dry(6, [1.4, 3.8], sand()), 'spSoleLoad'), 'Auflast auf der Sohle: nur ansetzen, wenn sie dauernd da ist'));
+    checks.push(check(/geht sie nicht ein/.test(both(find(dry(6, [1.4, 3.8], sand(), { foot: 'none' }, { pSole: 12 }), 'spSoleLoad'))[0]), 'Ohne Fussauflager zählt die Auflast auf der Sohle nicht, der Hinweis sagt es'));
+    // eingebautes Beispiel: keiner der neuen Hinweise
+    checks.push(check(['spAnchorSofter', 'spDepthSmall', 'spAnchorOne', 'spSoleLoad'].every((code) => !find(defaultModel('sheetPile'), code)), 'Das Startbeispiel bekommt keinen der neuen Hinweise'));
+  } catch (error) {
+    checks.push(check(false, `bricht ab: ${error.message}`));
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Mehrfach verankert: Hinweise nach den Entscheiden vom 26.12.2026', checks };
+}
+
 export function testGroups() {
-  return [beamGroup(), freeGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup(), traceGroup(), readingGroup(), safetyGroup()];
+  return [beamGroup(), freeGroup(), loadGroup(), stageGroup(), compareGroup(), limitGroup(), sheetGroup(), modelGroup(), textGroup(), outputGroup(), traceGroup(), readingGroup(), safetyGroup(), followGroup(), noteGroup()];
 }

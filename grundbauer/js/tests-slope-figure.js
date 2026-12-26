@@ -500,6 +500,15 @@ export async function testGroups() {
         const errors = inspect(outG).concat(inspect(outL));
         checks.push(check(okG && okL && !errors.length, `Legende F∞ (${width} px): „${(tG.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“ bzw. „${(tL.match(/[^|]*∞[^|]*/) || ['?'])[0].trim()}“${report(errors)}`));
       }
+      // Mit Bermen nennt die Legende auch den Böschungsteil mit dem kleinsten F∞ (Entscheid vom 26.12.2026), wie Karte und Lösungsweg
+      const bench = sanitizeModel({ v: 1, mode: 'slope', H: 7, q: 0, gws: null, layers: [{ id: 0, side: 'active', h: 2.5, gamma: 19, phi: 38, c: 0, ME: null }, { id: 1, side: 'active', h: 12, gamma: 20, phi: 34, c: 0, ME: null }], slope: { angle: 15, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [{ z: 3.5, b: 3, angle: 25 }] } });
+      const slBench = core.computeSlope(bench);
+      for (const width of WIDTHS) {
+        const out = drawSlopeFigure(bench, slBench, { width, decimals: 2, colorOf: colorOfFor(bench), style: 'hatch' });
+        const line = (textsOf(out.svg).map((t) => t.text).find((t) => t.includes('∞')) || '?').trim();
+        const errors = inspect(out);
+        checks.push(check(slBench.governs === 'infinite' && /∞ = [\d.]+ · Schicht 2, Teil 2/.test(line) && !errors.length, `Legende F∞ mit Berme (${width} px): „${line}“${report(errors)}`));
+      }
       // Bemessungswerte nach SIA 267: Sicherheiten mit Index d und eine Zeile in der Legende; die Schichten zeigen
       // die Eingabe (φ, c, q charakteristisch)
       for (const ex of examples) {

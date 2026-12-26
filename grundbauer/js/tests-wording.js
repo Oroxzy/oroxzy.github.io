@@ -242,7 +242,7 @@ function messageGroup() {
     ['Erforderliche Sicherheit: ein Wort', () => example('boeschung-lehm'), 'explain', { de: ['Erforderliche Sicherheit'], en: ['Required factor of safety'] }, { de: ['Verlangte Sicherheit', 'geforderten Sicherheit'], en: [] }],
     ['Verankerte Wand: Tiefe z_0 und Teiler 1.5 ohne Rätsel', () => example('spundwand-mehrfach'), 'explain', { de: ['für die sich die Momente aus Fusskraft B, Druck von hinten und Erdwiderstand (geteilt durch 1.5) aufheben', 'der Erdwiderstand, geteilt durch 1.5, den Druck von hinten'], en: ['cancel out'] }, { de: ['Erdwiderstand durch 1.5 den', 'Erdwiderstand durch 1.5,', 'im Gleichgewicht drehen'], en: ['are in moment equilibrium'] }],
     ['Spundwand Kap. 8: Teiler 6, Faktor 1000 und Wasser in der Baugrube erklärt', () => example('spundwand-anker'), 'exam', { de: ['Der Teiler 6 gehört zur Tabelle', 'Der Faktor 1000 gleicht die Einheiten an', 'In der Baugrube steht das Wasser auf Höhe der Sohle'], en: ['The divisor 6 belongs to the table', 'The factor 1000 matches the units', 'the water stands at the excavation base'] }, { de: ['Verlangte Mindestsicherheit'], en: [] }],
-    ['Stützmauer: Was nicht nachgewiesen ist, steht am Schluss', () => example('stuetzmauer'), 'exam', { de: ['Nicht nachgewiesen: Grundbruch unter der Sohle, Geländebruch', 'Für σ_max und die Setzung gibt es hier keinen Grenzwert'], en: ['Not checked: bearing capacity failure below the base'] }, { de: [], en: [] }],
+    ['Stützmauer: Was nicht nachgewiesen ist, steht am Schluss', () => example('stuetzmauer', (m) => { Object.assign(m.wall, { influenceDepth: 3, Js: 0.5 }); }), 'exam', { de: ['Nicht nachgewiesen: Grundbruch unter der Sohle, Geländebruch', 'Für σ_max und die Setzung gibt es hier keinen Grenzwert'], en: ['Not checked: bearing capacity failure below the base'] }, { de: [], en: [] }],
     ['Böschung ohne freie Gleitfläche: Was nicht geprüft ist, steht am Schluss', () => example('boeschung-lehm'), 'exam', { de: ['Nicht geprüft: frei geformte Gleitflächen und Zugrisse'], en: ['Not checked: free slip surfaces and tension cracks'] }, { de: [], en: [] }],
     ['Fundament: K und z_s sind auch in „Prüfung“ erklärt', () => example('fundament-streifen-kies'), 'exam', { de: ['K ist der kennzeichnende Punkt.', 'm unter der Sohle (Eingabe;'], en: ['K is the characteristic point.', 'm below the base (input;'] }, { de: [], en: [] }],
     ['Fundament: Was nicht nachgewiesen ist, steht am Schluss', () => example('fundament-streifen-kies'), 'exam', { de: ['Nicht nachgewiesen: Gleiten, Geländebruch'], en: ['Not checked: sliding, overall stability'] }, { de: [], en: [] }],
@@ -269,9 +269,9 @@ function symbolGroup() {
     }
   }
   const says = (code, model) => inLang(code, () => solutionText(model, 'explain'));
-  for (const [code, presses, lifts, wrong] of [['de', 'zusätzlich auf die Fuge', 'Das entlastet die Fuge um |H_k|·sin α_s', /N′ etwas grösser als V_d/], ['en', 'presses on the joint with an additional', 'this relieves the joint by |H_k|·sin α_s', /N′ slightly larger than V_d/]]) {
+  for (const [code, presses, lifts, wrong] of [['de', 'zusätzlich auf die Fuge', 'auf die Fuge drückt nur das Gewicht', /N′ etwas grösser als V_d/], ['en', 'presses on the joint with an additional', 'only the weight presses on the joint', /N′ slightly larger than V_d/]]) {
     const [plain, wet, deep] = [says(code, inclined()), says(code, inclined((m) => { m.gws = 3; })), says(code, inclined(deepToe))];
-    checks.push(check(plain.includes(presses) && !plain.includes(lifts) && deep.includes(lifts) && !deep.includes(presses), `Geneigte Sohle: H_k drückt auf die Fuge, H_k < 0 entlastet sie (${code})`));
+    checks.push(check(plain.includes(presses) && !plain.includes(lifts) && deep.includes(lifts) && !deep.includes(presses), `Geneigte Sohle: H_k drückt auf die Fuge, mit grossem Erdwiderstand ist H_k = 0 (${code})`));
     checks.push(check(![plain, wet, deep].some((s) => wrong.test(s)), `Geneigte Sohle: kein Vergleich von N′ mit V_d·cos α_s, der mit Wasser nicht stimmt (${code})`));
   }
   // Das Urteil eines Schritts kommt aus seinen Ergebniszeilen (.sol-res): Ein ✗ darf nicht nur in einer Formelzeile stehen
@@ -337,10 +337,12 @@ function originGroup() {
       const part = text.split('Ohne die veränderliche Auflast q')[1] || '';
       checks.push(check(sp0 && part.includes('Darum ist der Erddruck hier ohne q neu gerechnet') && !part.includes('alles andere bleibt gleich') && /\\sigma_\{\\text\{v,oben\}\} - q/.test(part), `Sohldruck ohne q, ${name}: Erddruck neu gerechnet und gezeigt (${mode})`));
       const mh = (part.match(/M_H = [^\n]*/) || [''])[0];
-      const terms = (mh.match(/\([^)]*\) - \([^)]*\)/) || [''])[0];
-      const sum = terms ? terms.split(') - (').map((s) => s.replace(/[()]/g, '').split(' + ').reduce((a, b) => a + Number(b), 0)) : [NaN, NaN];
-      checks.push(check(near(sum[0] - sum[1], sp0.Mh, 0.06) && mh.includes(sp0.Mh.toFixed(2)), `Sohldruck ohne q, ${name}: M_H ist die Summe der gezeigten Momente (${mode})`));
-      checks.push(check(/e_\{\\text\{G\}\} = \\left\|/.test(text) && /M_\{\\text\{G\}\} = M_V \+ M_H/.test(text), `Kohäsion in der Sohle, ${name}: Ausmitte e_G ist hergeleitet (${mode})`));
+      // Gruppen wie „0.7 \cdot (a + b) + c - (d + e)“: Erdwiderstand × 0.7 (Entscheid 26.12.2026), Kohäsion, treibende Anteile
+      const terms = (mh.split(/ (?:=|\\approx) /)[2] || '');
+      const inner = (s) => s.split(/ (?=[+-] )/).reduce((a, b) => a + Number(b.replace(/ /g, '')), 0);
+      const sum = [...terms.matchAll(/([+-] ?|^)(?:([\d.]+) \\cdot )?(?:\(([^)]*)\)|([\d.]+))/g)].reduce((a, t) => a + (t[1].startsWith('-') ? -1 : 1) * Number(t[2] || 1) * inner(t[3] || t[4]), terms ? 0 : NaN);
+      checks.push(check(near(sum, sp0.Mh, 0.06) && mh.includes(sp0.Mh.toFixed(2)), `Sohldruck ohne q, ${name}: M_H ist die Summe der gezeigten Momente (${mode})`));
+      checks.push(check(/e_\{\\text\{G\}\} = \\left\|/.test(text) && /M_\{\\text\{G\}\} = (?:M_V|M_\{\\text\{V,G\}\}) \+ M_H/.test(text), `Kohäsion in der Sohle, ${name}: Ausmitte e_G ist hergeleitet (${mode})`));
     }
   }
   const tension = solutionText(cohesive((m) => { m.minPressure = false; }), 'exam');

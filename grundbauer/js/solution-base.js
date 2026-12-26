@@ -173,8 +173,10 @@ export function finalTex(ctx, lhs, middle, value, u, calc, { up = false } = {}) 
   if (up && Number.isFinite(value) && fixedUp(value, ctx.d) !== fixed(value, ctx.d)) {
     const exact = String(Number(fixed(value, Math.min(4, ctx.d + 2))));
     const un = u ? unit(u) : '';
-    const word = L('aufgerundet', 'rounded up');
-    return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, exact)} ` : ''}${exact}${un} \\;\\Rightarrow\\; ${underlined(`${fixedUp(value, ctx.d)}${un}`)}\\ \\text{(${word})}`;
+    // hat der Zwischenwert nicht mehr Stellen als das Ergebnis (4 Stellen), sähe „(aufgerundet)“ grundlos aus (Rechenprüfung 26.12.2026)
+    const finer = (exact.split('.')[1] || '').length > ctx.d;
+    const word = finer ? `\\ \\text{(${L('aufgerundet', 'rounded up')})}` : '';
+    return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, exact)} ` : ''}${exact}${un} \\;\\Rightarrow\\; ${underlined(`${fixedUp(value, ctx.d)}${un}`)}${word}`;
   }
   const shown = fixed(value, ctx.d);
   const mid = stepText(value, ctx.d);

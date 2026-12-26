@@ -25,7 +25,7 @@
 //   q ≥ 10 kN/m² bleibt T_erf = L − H (H′ ≥ H, sichere Seite).
 
 import { GAMMA_W, STEELS, activeLayers, passiveLayers, isBeamWall } from './model.js';
-import { computeAnchoredWall } from './anchored-wall.js';
+import { computeAnchoredWall, soilDepth } from './anchored-wall.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
 import { KAP8 } from './kap8-table.js';
 import './messages-sheet.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
@@ -38,6 +38,8 @@ export const ANCHOR_RATIO = 0.2; // einfach verankert: Anker auf 0.2·H unter OK
 export const SIGMA_DEFAULT = { S240: 160, S270: 180, S355: 240 }; // N/mm²
 // kleinste fiktive Höhe H′ (bei H′ < H), mit der die Tabellen nach Kap. 8 noch bemessen (A32R1): die 0.5 m Boden der Auflast
 export const SHEET_HFICT_MIN = 0.5;
+// Kleinere Wände [m] mit Auflast unter 10 kN/m²: Länge und Moment können zu klein sein (Hinweis, Entscheid 26.12.2026)
+const SMALL_WALL = 3;
 export const SHEET_Q_STANDARD = 10; // kN/m²: Auflast, für die die Beiwerte aus Kap. 8 gelten (dann H′ = H)
 export const CASE_NEAR = 0.1; // m: GWS so nah an einer Fallgrenze → Hinweis spCaseNearBoundary
 
@@ -446,6 +448,24 @@ function requiredModulus(r) {
   r.profiles = suggestProfiles(r.W);
 }
 
+// Hinweise, die für beide Verfahren gelten (Entscheide des Nutzers vom 26.12.2026)
+const SMALL_T = 0.5; // sehr kleine Einbindetiefe: unter 0.5 m …
+const SMALL_T_H = 0.1; // … oder unter 0.10 · H
+
+// Sehr kleine Einbindetiefe: nur ein Hinweis, die App erzwingt keine Mindesttiefe. T: die Tiefe, die zählt (T_massg oder nach dem
+// Übernehmen); verlangt der hydraulische Grundbruch mehr, ist sie nicht klein
+function smallDepthNote(r, T, H) {
+  const byH = SMALL_T_H * H > SMALL_T;
+  const limit = byH ? SMALL_T_H * H : SMALL_T;
+  if (finite(T) && T < limit - EPS) r.warnings.push({ code: 'spDepthSmall', params: { T, limit, byH } });
+}
+
+// Auflast auf der Sohle: counts, wenn sie in die Bemessung eingeht (Fussauflager des Durchlaufträgers); sonst erhöht sie nur das
+// gezeigte E_ph
+function soleLoadNote(r, model, counts) {
+  if (finite(model.pSole) && model.pSole > 0 && (counts || model.T > 0)) r.warnings.push({ code: 'spSoleLoad', params: { value: model.pSole, counts } });
+}
+
 // Durchlaufträger mit 1 bis 5 Ankern statt der Tabelle Kap. 8: beliebige Schichten, Kohäsion und Ankerlagen. A und M sind
 // die grössten Werte aus allen Bauzuständen, T_erf ist die Tiefe, in der der Boden das Fussauflager hält (ohne Fussauflager:
 // nur der Endzustand, T_erf = 0).
@@ -466,6 +486,7 @@ function beamDesign(r, model) {
   r.beam = wall;
   r.errors.push(...wall.errors);
   r.warnings.push(...wall.warnings);
+  soleLoadNote(r, model, wall.foot !== 'none');
   if (finite(wall.M)) {
     r.M = wall.M;
     r.A = wall.A;
@@ -483,19 +504,38 @@ function beamDesign(r, model) {
     r.TgovBy = deeper ? 'hydraulic' : wall.foot === 'none' ? 'free' : 'support';
     r.length = finite(r.Tgov) ? r.u + H + r.Tgov : Infinity;
     // bis zum Wandfuss muss der Boden eingegeben sein, sonst liesse sich die Tiefe nicht übernehmen (wie spTargetInvalid)
-    const target = finite(r.Tgov) && r.Tgov > T + 1e-6 ? soilProfile(model, H + r.Tgov) : null;
-    if (target && !target.ok) {
-      err('spAnchorSoilShort', { depth: H + r.Tgov, covered: target.covered });
+    // Mit eigenen Schichten vor der Wand zählt auch der Boden dahinter: Er muss selbst bis zum Fuss reichen (Rechenprüfung 26.12.2026)
+    const covered = soilDepth(model);
+    if (finite(r.Tgov) && r.Tgov > T + 1e-6 && covered < H + r.Tgov - EPS) {
+      // eigene Schichten vor der Wand: sagen, auf welcher Seite der Boden fehlt
+      const sum = (side) => model.layers.filter((layer) => (layer.side === 'passive') === side).reduce((total, layer) => total + layer.h, 0);
+      const own = model.layers.some((layer) => layer.side === 'passive');
+      err('spAnchorSoilShort', { depth: H + r.Tgov, covered, side: !own ? null : sum(false) <= H + sum(true) ? 'behind' : 'front' });
       r.Tgov = null;
       r.TgovBy = null;
       r.length = null;
     } else if (finite(r.Tgov)) {
       r.Tdelta = T - r.Tgov;
       if (T < r.Tgov - 1e-6) r.warnings.push({ code: 'spTBelowGov', params: { T, Tgov: r.Tgov } });
+      // trägt die Kohäsion fast alles, sagt das schon ihr Hinweis
+      if (wall.foot !== 'none' && !wall.warnings.some((item) => item.params.little)) smallDepthNote(r, r.Tgov, H);
     }
   }
   r.ok = r.errors.length === 0;
   return r;
+}
+
+// Tabelle Kap. 8 mit Grundwasser wenig unter der Sohle: Eine Tiefe über dem Grundwasser (Fall 1) und eine grössere darin (Fall 2)
+// können beide stimmen. Rückgabe { T1, T2 }, wenn die eingegebene Tiefe die grössere nicht erreicht, sonst null
+function twoDepths(model, r) {
+  if (r.coef.source !== 'table' || !(r.case === 1 || r.case === 2) || !finite(model.gws)) return null;
+  const need = (kase) => {
+    const t = tableCoefficients({ ...r.situation, case: kase });
+    return t.found ? model.sheetPile.gammaG * t.alpha * r.Hfict - r.Hmin : NaN;
+  };
+  const [T1, T2] = [need(1), need(2)];
+  if (!(T1 > EPS && T2 > T1) || sheetPileCase(model.H, ceilTo(T1, 0.01), model.gws) !== 1 || sheetPileCase(model.H, T2, model.gws) !== 2) return null;
+  return model.T < T2 - 1e-6 && kap8Soil(model, model.H + T2).ok ? { T1, T2 } : null;
 }
 
 // Bemessung mit der eingegebenen Einbindetiefe model.T. ep (Ergebnis von computeEarthPressure) ist optional und wird
@@ -558,6 +598,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
   const situation = coefSituation(model);
   r.situation = situation;
   r.need = situation.need;
+  soleLoadNote(r, model, false);
 
   // Beiwerte: aus der Tabelle Kap. 8, wenn φ eine Tabellenzeile ist; sonst eingegeben (eingegebene Werte gelten dann
   // nicht, wenn die Tabelle die Situation kennt)
@@ -573,10 +614,12 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
     for (const name of invalid) err('spCoefInvalid', { name });
     const situationParams = { anchored: situation.anchored, case: situation.case, phi: situation.phi, names: situation.need };
     // Erfüllt der Boden Kap. 8 nicht (Schichten, Kohäsion), nützen eingegebene Beiwerte nichts: kein Aufruf zum Eingeben
-    if (soil.ok && finite(situation.phi) && situation.case >= 1) warn('spCoefNotInTable', { phi: situation.phi, rows: KAP8.phi });
+    if (soil.ok && finite(situation.phi) && situation.case >= 1) warn('spCoefNotInTable', { phi: situation.phi, rows: KAP8.phi, entered: !missing.length && !invalid.length });
     if (missing.length && soil.ok) warn('spCoefMissing', { ...situationParams, missing });
     if (soil.ok && !invalid.length) {
-      for (const item of coefPlausibility(situation, r.coef)) warn('spCoefImplausible', item);
+      // tooShort: Wäre die Wand mit diesem α wirklich kürzer als H? Mit γ_G > 1 oder H′ > H nicht immer (Rechenprüfung 26.12.2026)
+      const Hf = Math.abs(q - SHEET_Q_STANDARD) < 1e-9 ? H : Math.max(0, H - 0.5 + q / soil.gamma);
+      for (const item of coefPlausibility(situation, r.coef)) warn('spCoefImplausible', item.name === 'alpha' && gammaGok ? { ...item, tooShort: gammaG * item.value * Hf < H } : item);
     }
     if (missing.length < situation.need.length && soil.ok) {
       if (!r.coef.forKey) {
@@ -600,6 +643,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
     r.Hfict = r.qStandard ? H : Math.max(0, H - 0.5 + q / gamma);
     r.surcharge = Math.abs(r.Hfict - H) > 1e-9;
     if (!r.qStandard) warn('spQNotStandard', { q, Hfict: r.Hfict, H, field: 'q' });
+    const qNote = r.qStandard ? null : r.warnings[r.warnings.length - 1];
     // Einbindetiefe T_erf = L − min(H, H′) (Prüfrunde 26-12, Frage 10): Bei q < 10 kN/m² gilt L für die fiktive Wand der
     // Höhe H′ < H, abgezogen wird H′; bei q ≥ 10 kN/m² bleibt es bei L − H (H′ ≥ H, sichere Seite)
     r.Hmin = Math.min(H, r.Hfict);
@@ -627,6 +671,8 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
       requiredModulus(r);
     }
     if (r.anchored && finite(r.coef.delta) && !noEmbedment) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
+    // kleine Wand mit kleiner Auflast: Die Umrechnung nimmt ihr zu viel Höhe, die Werte können zu klein sein (Entscheid 26.12.2026)
+    if (qNote && H < SMALL_WALL - EPS && r.Hfict < H - EPS && (finite(r.Treq) || finite(r.M))) qNote.params.low = r.anchored ? 'anchored' : 'cantilever';
     // Anwendungsbereich (Hinweise, keine Fehler): unverankert nur für kleine Höhen; Beiwerte für γ etwa 19 … 21 kN/m³
     if (!r.anchored && H > CANTILEVER_MAX_H + 1e-9) warn('spCantileverHigh', { H, max: CANTILEVER_MAX_H });
     if (gamma < KAP8_GAMMA[0] - 1e-9 || gamma > KAP8_GAMMA[1] + 1e-9) warn('spGammaOutside', { gamma, min: KAP8_GAMMA[0], max: KAP8_GAMMA[1] });
@@ -664,7 +710,7 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
             if (adopt.ok && adopt.changed && finite(adopt.T)) {
               r.Tadopt = adopt.T;
               const a = adopt.result;
-              if (finite(a.length) && finite(a.M)) r.adopted = { T: adopt.T, case: a.case, L: a.L, Treq: a.Treq, Tgov: a.Tgov, length: a.length, M: a.M, A: a.A, W: a.W };
+              if (finite(a.length) && finite(a.M)) r.adopted = { T: adopt.T, case: a.case, L: a.L, Treq: a.Treq, Tgov: a.Tgov, length: a.length, M: a.M, A: a.A, W: a.W, table: { alpha: a.coef.alpha, beta: a.coef.beta, delta: a.coef.delta } };
             } else if (!adopt.ok) {
               // der Knopf „übernehmen“ würde scheitern: sagen, warum (Prüfrunde 19.12.2026)
               const e = adopt.failed ? adopt.failed.errors.find((item) => item.code === 'spTargetInvalid') : null;
@@ -677,9 +723,19 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
           const a = r.adopted;
           warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov, table: fromTable, adopt: finite(r.Tadopt) ? r.Tadopt : null, ...(a ? { length: a.length, M: a.M, caseAdopted: a.case } : {}), ...(r.depthBlocked ? { blocked: r.depthBlocked } : {}) });
         }
+        const two = twoDepths(model, r);
         // mit der Tiefe nach dem Übernehmen wäre der Satz „kleiner als 4.24 m“ neben „T = 6.00 m“ ein Widerspruch, ebenso neben
         // „mit Fall 2 muss die Wand bis 13.75 m reichen“
-        if (T < r.Tgov - 1e-6 && !r.adopted && !r.depthBlocked) warn('spTBelowGov', { T, Tgov: r.Tgov });
+        if (T < r.Tgov - 1e-6 && !r.adopted && !r.depthBlocked) warn('spTBelowGov', { T, Tgov: r.Tgov, ...(two ? { two } : {}) });
+        else if (two) warn('spTwoDepths', two);
+        if (!r.depthBlocked) smallDepthNote(r, r.adopted ? r.adopted.Tgov : r.Tgov, H);
+        // Kap. 8 prüft mit eigenen Schichten vor der Wand nur den Boden davor; der Erddruck braucht nach dem Übernehmen auch den dahinter
+        const goal = H + (finite(r.Tadopt) ? r.Tadopt : r.Tgov);
+        const behind = passiveLayers(model).length && model.continueLast === false ? activeLayers(model).reduce((sum, layer) => sum + layer.h, 0) : Infinity;
+        if (goal > H + T + 1e-6 && !r.depthBlocked && behind < goal - EPS && behind >= H + T - EPS) {
+          r.behindShort = { depth: goal, covered: behind };
+          warn('spSoilBehindShort', r.behindShort);
+        }
       }
     }
   }

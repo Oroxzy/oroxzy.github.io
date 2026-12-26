@@ -325,12 +325,19 @@ function wallGroup() {
     // Prüfrunde 10.12.2026 (Vorschläge F3): Kippen sinkt mit tieferer Nocke – kleinste erfüllte Nocke 40 statt 80 cm
     const m = exampleModel('stuetzmauer');
     Object.assign(m, { H: 4.15, q: 40, gws: null, beta: 0, qCategory: 'Q1' });
-    m.layers = [{ id: 0, side: 'active', h: 4.65, gamma: 20.2, phi: 28.15, c: 4.8, ME: 30 }, { id: 1, side: 'active', h: 10, gamma: 20, phi: 30.15, c: 4.8, ME: 30 },
-      { id: 2, side: 'passive', h: 1, gamma: 20, phi: 28.15, c: 0 }];
+    // fester Boden ab 20 cm unter der Sohle (z = 5.40 m): Die waagrechte Fuge unter der Nocke hält, die Sohle ist massgebend
+    m.layers = [{ id: 0, side: 'active', h: 4.65, gamma: 20.2, phi: 28.15, c: 4.8, ME: 30 }, { id: 1, side: 'active', h: 0.75, gamma: 20, phi: 30.15, c: 4.8, ME: 30 },
+      { id: 3, side: 'active', h: 10, gamma: 20, phi: 38, c: 0, ME: 30 }, { id: 2, side: 'passive', h: 1, gamma: 20, phi: 28.15, c: 0 }];
     Object.assign(m.wall, { hW: 415, bWtop: 60, bW: 85, bL: 0, bR: 175, hFL: 90, hFM: 105, hFR: 85, keyB: 0, keyT: 0, keyX: 0 });
     const sug = suggestWall(m, wallEvaluate);
     const key = sug && sug.options.find((o) => o.kind === 'key');
     checks.push(check(key && key.ok && key.value <= 45, `nicht monotone Nocke: kleinste erfüllte Tiefe ${key && key.value} cm (vorher 80 cm)`));
+    // ohne den festen Boden gleitet die Mauer auf der Höhe der Nockenunterkante: Eine Nocke mit erfüllter Sohle genügt nicht
+    // (Entscheid 26.12.2026), und tiefer kippt sie
+    m.layers = m.layers.filter((l) => l.id !== 3).map((l) => (l.id === 1 ? { ...l, h: 10 } : l));
+    const soft = suggestWall(m, wallEvaluate);
+    const softKey = soft && soft.options.find((o) => o.kind === 'key');
+    checks.push(check(softKey && !softKey.ok, 'Vorschlag Schubnocke: Auch die waagrechte Fuge unter der Nocke muss reichen'));
   }
   return { title: 'Lösungsvorschläge: Stützmauer (Ferse, Sporn, Schubnocke)', checks };
 }

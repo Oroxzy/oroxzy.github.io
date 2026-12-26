@@ -122,17 +122,38 @@ export const MESSAGES = {
   slWaterAboveToe: () => L(
     'Der Grundwasserspiegel liegt über dem Böschungsfuss: Das Wasser tritt an der Böschung aus. Freies Wasser vor dem Fuss und Strömungskräfte sind nicht berücksichtigt.',
     'The groundwater level lies above the toe: water seeps out of the slope face. Free water in front of the toe and seepage forces are not considered.'),
+  // Ebene Gleitfuge unter F_erf, Urteil mit dem massgebenden F erfüllt (Entscheid vom 26.12.2026)
+  slWedgeLower: (p, opts) => {
+    const from = {
+      free: ['aus der freien Gleitfläche nach Spencer', 'from the free slip surface (Spencer)'],
+      infinite: ['aus der unendlich langen Böschung', 'from the infinite slope'],
+    }[p.governs] || ['aus dem Gleitkreis nach Bishop', 'from the slip circle (Bishop)'];
+    const d = p.design ? ',d' : '';
+    const [low, req] = [fBelow(p.Fwedge, p.Freq, opts), fReq(p.Freq)];
+    const F = typeof p.F === 'number' && Number.isFinite(p.F) && Number.isFinite(p.Freq) ? fixed(p.F, verdictDigits(p.F, p.Freq, true, digitsOf(opts), 'ge', 'exact')) : fmtF(p.F, opts);
+    const why = p.narrow ? L(
+      ` Der Keil ist vom Fuss bis zum oberen Ende waagrecht nur ${fNum(p.width, 2)} m breit (Höhe / tan θ), schmaler als die Mindestbreite der Kreise b_min = ${fNum(p.minWidth, 2)} m; darum erfasst ihn die Suche nicht.`,
+      ` From the toe to its upper end the wedge is only ${fNum(p.width, 2)} m wide horizontally (height / tan θ), narrower than the minimum width of the circles b_min = ${fNum(p.minWidth, 2)} m; the search therefore does not cover it.`) : '';
+    return L(
+      `Die ebene Gleitfuge liegt unter der Grenze: F_Keil${d} = ${low} < ${p.design ? '' : 'F_erf = '}${req}.${why} Das Urteil bleibt bei F${p.design ? '_d' : '_min'} = ${F} ${from[0]}. Der Keil selbst hat die verlangte Sicherheit nicht: Böschung flacher ausführen oder sichern.`,
+      `The planar slip surface lies below the limit: F_wedge${d} = ${low} < ${p.design ? '' : 'F_req = '}${req}.${why} The verdict stays with F${p.design ? '_d' : '_min'} = ${F} ${from[1]}. The wedge itself does not have the required safety: make the slope flatter or secure it.`);
+  },
   slInfiniteNoCohesion: () => L(
     'Unendlich lange Böschung: Für Schichten mit Kohäsion ist F∞ nur ein Überschlag, meist deutlich zu klein, und zählt nicht zum Urteil.',
     'Infinite slope: for layers with cohesion F∞ is only an estimate, usually clearly too low, and does not count in the verdict.'),
   // F∞ der Schichten ohne Kohäsion zählt zum Urteil (Entscheid vom 21.12.2026, Frage 9): der letzte Satz sagt das
-  slShallowC0: (p) => (p.parallel
+  // depth: Hangwasser erst d unter dem Gelände – flache Kreise liegen darüber im Trockenen (Prüfrunde 3)
+  slShallowC0: (p) => (p.parallel && p.depth > 0
+    ? L(
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung ohne Wasser (es liegt erst d = ${fmt(p.depth, 4)} m unter dem Gelände). Reicht ein Kreis ins Wasser, kann sein F auch unter F∞ liegen: Die Lamellen rechnen mit der lotrechten Wasserhöhe (sichere Seite). Gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in dünnen Schichten ab ihrer halben Höhe' : ''}. F∞ dieser Schichten zählt im Urteil mit.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope without water (it lies d = ${fmt(p.depth, 4)} m below the ground surface). If a circle reaches into the water, its F can also lie below F∞: the slices use the vertical height of water (safe side). The search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in thin layers at half their height' : ''}. F∞ of these layers counts in the verdict.`)
+    : p.parallel
     ? L(
       `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche einem Grenzwert unter F∞ der unendlich langen Böschung: Die Lamellen setzen den Porenwasserdruck mit der lotrechten Wasserhöhe an (sichere Seite), F∞ rechnet mit γ′/γ. Gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in dünnen Schichten ab ihrer halben Höhe' : ''}. F∞ dieser Schichten zählt im Urteil mit.`,
       `Without cohesion (c = 0), shallow slip circles just below the surface approach a limit below F∞ of the infinite slope: the slices take the pore water pressure from the vertical water height (safe side), F∞ uses γ′/γ. The search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in thin layers at half their height' : ''}. F∞ of these layers counts in the verdict.`)
     : L(
-      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in dünnen Schichten ab ihrer halben Höhe' : ''}. F∞ dieser Schichten zählt darum im Urteil mit.`,
-      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in thin layers at half their height' : ''}. F∞ of these layers therefore counts in the verdict.`)),
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung${p.wet ? ', unter Wasser einem kleineren Wert (die Lamellen rechnen mit der lotrechten Wasserhöhe, sichere Seite)' : ''}; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in dünnen Schichten ab ihrer halben Höhe' : ''}. F∞ dieser Schichten zählt darum im Urteil mit.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope${p.wet ? ', under water a smaller value (the slices use the vertical height of water, safe side)' : ''}; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m${p.thin ? ', in thin layers at half their height' : ''}. F∞ of these layers therefore counts in the verdict.`)),
   slSearchEdge: (p) => (p.bottom
     ? L(
       `Der kritische Kreis liegt am Rand des Suchbereichs (Kreisunterkante an der Suchtiefe y = ${fmt(p.yMin, 2)} m); tiefere Kreise können ungünstiger sein.`,

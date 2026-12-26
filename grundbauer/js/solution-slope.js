@@ -37,7 +37,7 @@
 //
 // Bermen (geo.parts, geo.berms): Teile von unten nach oben nummeriert (Teil i mit h_i, n_i, L_i), Bermen wie in der
 // Eingabe (Berme k mit z_k, b_k; Neigung darüber β_k, leer = wie β). Ohne Bermen bleibt jeder Schritt wie bisher.
-// Unendliche Böschung je Schicht mit ihrem steilsten Teil (row.beta), Starrkörper mit Austritt auf Krone oder Berme
+// Unendliche Böschung je Schicht und Teil mit dessen Neigung und Wasser (row.parts), Starrkörper mit Austritt auf Krone oder Berme
 // (l = y_e / sin θ), Keilgewicht in Streifen zwischen Schichtgrenzen und Bermen, b_min aus dem niedrigsten Teil.
 //
 // Bemessungswerte nach SIA 267 (sl.design, model.slope.method = 'sia267'): Der Rechenkern rechnet schon mit φ_d, c_d
@@ -48,10 +48,10 @@
 // sl.design bleibt jedes Zeichen wie bisher.
 import { L } from './i18n.js';
 import { message } from './messages.js';
-import { verdictTexts, NOT_CHECKED } from './verdict.js';
+import { verdictTexts, slopePartNames, NOT_CHECKED } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { tex, note, given, why, underlined, unit, relation, checkMark } from '../shared/steps.js';
-import { eq, res, tx, hold, plainNum, factorText, solutionContext, addStep, closeLast, finish, stepText, midText, subscripts } from './solution-base.js';
+import { eq, res, tx, hold, plainNum, factorText, solutionContext, addStep, closeLast, finish, stepText, midText, sigDecimals, subscripts } from './solution-base.js';
 import { withTerms, termsFor } from './terms.js';
 import { SPENCER, SLICES } from './slope.js';
 
@@ -75,32 +75,76 @@ const verdictRow = (html, ok) => `<div data-verdict="${ok ? 'ok' : 'bad'}">${htm
 const tagLine = (tag, what = '') => `<div class="sol-res gb-res-text"><b class="gb-case-tag">${escapeHtml(tag)}</b>${what ? ` <span class="gb-case-what">${escapeHtml(what)}</span>` : ''}</div>`;
 // Werte, die man abliest (Kreis, Mittelpunkt), als Ergebnis in Textfarbe
 const givenRes = (source) => `<div class="sol-res gb-res-given">${tex(source)}</div>`;
-// Was gegen eine zu kleine Sicherheit hilft: Auflast und Wasser nur, wenn die Aufgabe sie hat. inf: F∞ einer Schicht
-// ohne Kohäsion ist massgebend – dann helfen Berme, Auflast und Stützkörper am Fuss nicht (F∞ hängt nur von φ, β und
+// Was gegen eine zu kleine Sicherheit hilft: Auflast, Wasser und Stützkörper am Fuss nur, wenn sie auf den massgebenden
+// Gleitkörper wirken (ctx.helps aus helpsOf; Prüfrunde 3: „Wasser absenken“ stand auch da, wo F ohne Wasser gleich bleibt).
+// inf: F∞ einer Schicht ohne Kohäsion ist massgebend – dann helfen Berme, Auflast und Stützkörper am Fuss nicht (F∞ hängt nur von φ, β und
 // dem Wasser ab; Prüfrunde 26-12, A32R2). Liegt der massgebende Kreis ganz in einer dünnen Schicht (ctx.thin), hilft nur, was
 // diese Schicht betrifft: Berme und Stützkörper am Fuss erreichen sie nicht
 function remedies(ctx, inf = false) {
-  const m = ctx.model || {};
-  const load = finite(m.q) && m.q > 0;
-  const water = finite(m.gws);
+  const { load, water, drain, toe } = ctx.helps || {};
+  const dry = water ? ['Wasser absenken', 'lower the water'] : drain ? ['Hang ganz entwässern', 'drain the slope completely'] : null;
   if (inf) {
     return {
-      de: `Abhilfe: Böschung flacher${water ? ', Wasser absenken' : ''} oder die Schicht ohne Kohäsion abdecken, verbessern oder sichern. Berme und Auflast ändern F∞ nicht.`,
-      en: `Remedies: flatter slope${water ? ', lower the water' : ''} or cover, improve or secure the layer without cohesion. A berm or the surcharge does not change F∞.`,
+      de: `Abhilfe: Böschung flacher${dry ? `, ${dry[0]}` : ''} oder die Schicht ohne Kohäsion abdecken, verbessern oder sichern. Eine Berme bei gleicher Neigung und die Auflast ändern F∞ nicht.`,
+      en: `Remedies: flatter slope${dry ? `, ${dry[1]}` : ''} or cover, improve or secure the layer without cohesion. A berm at the same inclination or the surcharge does not change F∞.`,
     };
   }
   if (ctx.thin) {
     const n = thinNames(ctx.thin);
     return {
-      de: `Abhilfe: Böschung flacher, ${load ? 'Auflast weiter weg oder kleiner, ' : ''}${water ? 'Wasser absenken, ' : ''}${n.de} abdecken, verbessern oder sichern.`,
-      en: `Remedies: flatter slope, ${load ? 'surcharge further away or smaller, ' : ''}${water ? 'lower the water, ' : ''}cover, improve or secure ${n.en}.`,
+      de: `Abhilfe: Böschung flacher, ${load ? 'Auflast weiter weg oder kleiner, ' : ''}${dry ? `${dry[0]}, ` : ''}${n.de} abdecken, verbessern oder sichern.`,
+      en: `Remedies: flatter slope, ${load ? 'surcharge further away or smaller, ' : ''}${dry ? `${dry[1]}, ` : ''}cover, improve or secure ${n.en}.`,
     };
   }
   return {
-    de: `Abhilfe: Böschung flacher, Berme, ${load ? 'Auflast weiter weg oder kleiner, ' : ''}${water ? 'Wasser absenken, ' : ''}Stützkörper am Fuss.`,
-    en: `Remedies: flatter slope, a berm, ${load ? 'surcharge further away or smaller, ' : ''}${water ? 'lower the water, ' : ''}a supporting fill at the toe.`,
+    de: `Abhilfe: ${['Böschung flacher', 'Berme', load && 'Auflast weiter weg oder kleiner', dry && dry[0], toe && 'Stützkörper am Fuss'].filter(Boolean).join(', ')}.`,
+    en: `Remedies: ${['flatter slope', 'a berm', load && 'surcharge further away or smaller', dry && dry[1], toe && 'a supporting fill at the toe'].filter(Boolean).join(', ')}.`,
   };
 }
+// Wirken Auflast, Wasser und ein Stützkörper am Fuss auf das massgebende F? Auf F∞ wirkt nur Wasser, das seine Schicht erreicht (F_w bei
+// Hangwasser hängt nicht vom Flurabstand ab: absenken ändert F∞ nicht, nur ganz entwässern); auf Kreis und freie Fläche Wasser, das auf
+// ihre Lamellen drückt, die Auflast, wenn F ohne sie steigt (bei viel Wasser und wenig Kohäsion hält sie den Boden eher fest), und der
+// Stützkörper, wenn der Gleitkörper am oder vor dem Fuss austritt
+// F ohne Auflast auf derselben Fläche höher? Σ Z/m_α / ΣA mit und ohne P beim gefundenen F (reicht für die Richtung)
+function loadDrives(body, slices) {
+  if (!slices.some((s) => s && finite(s.P) && s.P > EPS)) return false;
+  const F = body && finite(body.F) && body.F > 0 ? body.F : 1;
+  const ratio = (on) => {
+    let hold = 0;
+    let drive = 0;
+    for (const s of slices) {
+      if (!s) continue;
+      const V = s.W + (on && finite(s.P) ? s.P : 0);
+      const [sa, ca, t] = [sinD(s.alpha), cosD(s.alpha), tanD(s.phi)];
+      hold += Math.max(0, s.c * s.b + (V - (finite(s.u) ? s.u * s.b : 0)) * t) / Math.max(0.05, ca + (sa * t) / F);
+      drive += V * sa;
+    }
+    return drive > 0 ? hold / drive : Infinity;
+  };
+  return ratio(false) > ratio(true) * 1.002;
+}
+function helpsOf(sl) {
+  const rows = (sl.infinite && sl.infinite.rows) || [];
+  // Hangwasser: F_w einer Schicht ohne Kohäsion unter F_erf bleibt auch bei tieferem Wasser – dann hilft nur ganz entwässern, auch wenn
+  // der Kreis oder eine andere Schicht massgebend ist
+  const stuck = Boolean(sl.geometry && sl.geometry.water && sl.geometry.water.kind === 'parallel')
+    && rows.some((r) => r.counts && r.case === 'wet' && r.F < (finite(sl.Freq) ? sl.Freq : 1) - 1e-9);
+  const wet = (on) => ({ water: on && !stuck, drain: stuck });
+  if (sl.governs === 'infinite') {
+    const nr = sl.infinite && sl.infinite.governing ? sl.infinite.governing.nr : null;
+    const row = rows.find((r) => r.nr === nr);
+    return { load: false, ...wet(Boolean(row && (row.case === 'wet' || (row.case === 'm' && row.m > EPS)))), toe: false };
+  }
+  const body = sl.governs === 'free' && freeValid(sl.free) ? sl.free : sl.circle;
+  const slices = body && Array.isArray(body.slices) ? body.slices : [];
+  return {
+    load: loadDrives(body, slices),
+    ...wet(slices.some((s) => s && finite(s.u) && s.u > EPS) || Boolean(body && body.crack && body.crack.Pw > 0)),
+    toe: !body || !body.exit || !(body.exit.y > 1e-3),
+  };
+}
+// a kleiner als b, auch mit den gezeigten Stellen („kleineres F“ stand unter 1.22 und 1.22)
+const lowerShown = (ctx, a, b) => Number(ctx.f.safe(a)) < Number(ctx.f.safe(b));
 // Schichten eines schmalen Kreises (circle.search.thin): „Schicht 1“ bzw. „die Schichten 1 bis 2“
 const thinNames = (t) => (t.from === t.to ? { de: `Schicht ${t.from}`, en: `layer ${t.from}` } : { de: `die Schichten ${t.from} bis ${t.to}`, en: `layers ${t.from} to ${t.to}` });
 const msgList = (items, decimals) => items.map((item) => subscripts(escapeHtml(message(item, { decimals })))).join('<br>');
@@ -131,11 +175,18 @@ function formats(ctx) {
     len: (v) => fixed(v, m), // Längen, Breiten, Koordinaten [m]
     force: (v) => (d >= 2 ? fixed(v, d) : stepText(v, d)), // Kräfte, Summen [kN/m], Drücke [kN/m²]
     safe: (v) => fixed(v, m), // Sicherheiten
-    ratio: (v) => fixed(v, m), // n, m
+    ratio: (v) => fixed(v, m), // m
+    // n einer steilen Böschung ist klein: Mit 0.18 (80°) gab L = H · n bis 3 % daneben, darum mindestens drei gültige Ziffern
+    slopeN: (v) => fixed(v, Math.max(m, Math.min(5, sigDecimals(v, 3)))),
+    fineDigits: Math.max(3, d),
+    fine: (v) => fixed(v, Math.max(3, d)), // Breite und Lage einer Lamelle, Zwischenwerte der Beispiele
+    height: (v) => fixed(v, m), // Höhe h in der Lamellentabelle
     theta: (v) => fixed(v, 2),
     alpha: (v) => fixed(v, 1),
     mAlpha: (v) => fixed(v, Math.max(3, d)),
-    iter: (v) => fixed(v, Math.max(4, d)),
+    iter: (v) => fixed(v, v > 0 && v < 0.001 ? Math.min(12, sigDecimals(v, 3)) : Math.max(4, d)),
+    // F im Nenner von m_α: Ein F unter 0.1 mit drei gültigen Ziffern (mit „0.00“ stand dort eine Teilung durch 0)
+    small: (v) => (v > 0 && v < 0.1 ? fixed(v, Math.min(12, Math.max(m, sigDecimals(v, 3)))) : fixed(v, m)),
     input: (v) => length(v, d), // H, a, b, Tiefen
   };
 }
@@ -153,7 +204,9 @@ function symbols(design = null) {
     cT: design ? 'c_d' : 'c',
     erf: L('erf', 'req'),
     tr: L('tr', 'dry'),
-    trT: L('F_tr', 'F_dry'),
+    trT: L('F_tr', 'F_dry') + (design ? ',d' : ''),
+    FwT: design ? 'F_w,d' : 'F_w',
+    FhT: design ? 'F_h,d' : 'F_h',
     wedge: L('Keil', 'wedge'),
     circle: L('Kreis', 'circle'),
     Z: L('Z', 'S'), // Zähler der Lamelle (Widerstand ohne m_α)
@@ -193,7 +246,6 @@ function sumOf(texts) {
 // F_erf wie im Nachweis mit zwei Stellen (1.30), eine genauere Eingabe ganz
 const reqText = (v) => (finite(v) && Math.abs(v * 100 - Math.round(v * 100)) < 1e-9 ? fixed(v, 2) : plainNum(v));
 // Breite einer Lamelle: Schmale Streifen an den Grenzen standen als „0.00“ mit einem Gewicht daneben
-const widthText = (f, b) => (finite(b) && b > 0 && b < 0.01 ? fixed(b, 3) : f.len(b));
 
 const hintStep = (ctx, title, html) => addStep(ctx, title, given(html));
 
@@ -272,7 +324,7 @@ function slopeStep(ctx, sl, model) {
   } else {
     body += given(tx(`Böschungshöhe H = ${H} m (Krone über Fuss), Neigung β = ${beta}°.`, `Slope height H = ${H} m (crest above toe), inclination β = ${beta}°.`));
     body += eq(`\\tan\\beta = \\dfrac{1}{n}`);
-    n = f.ratio(g.n);
+    n = f.slopeN(g.n);
     body += res(line('n', '\\dfrac{1}{\\tan\\beta}', `\\dfrac{1}{\\tan ${beta}^\\circ}`, n, '', 1 / tanD(beta)));
     body += res(line('L', 'H \\cdot n', `${H} \\cdot ${n}`, f.len(g.L), 'm', Number(H) * Number(n)));
   }
@@ -378,7 +430,7 @@ function bermPartsHtml(ctx, g, model) {
     const hLine = lower
       ? line(`h_{${i}}`, `${topSym} - z_{${lower.nr}}`, `${topNum} - ${f.input(lower.y)}`, h, 'm', Number(topNum) - Number(f.input(lower.y)), false)
       : line(`h_{${i}}`, topSym, '', h, 'm', Number(topNum), false);
-    const n = f.ratio(p.n);
+    const n = f.slopeN(p.n);
     const nLine = line(`n_{${i}}`, `\\dfrac{1}{\\tan ${partAngleTex(j)}}`, `\\dfrac{1}{\\tan ${pb}^\\circ}`, n, '', 1 / tanD(pb), false);
     out += eq(`${hLine},\\qquad ${nLine}`);
     const Li = f.len(p.h * p.n);
@@ -554,6 +606,20 @@ function mInputs(g, m, z) {
   return Math.abs(Math.min(1, Math.max(0, raw)) - m) < 1e-6 ? { h1, d: g.water.depth, raw } : null;
 }
 
+// Mit Bermen zählt jeder Böschungsteil für sich (Entscheid vom 26.12.2026): Teile einer Schicht (row.parts) mit gleicher Neigung,
+// gleichem Wasser und (mit Kohäsion) gleichem z geben dasselbe F und stehen in einem Eintrag → [{ ...Werte, nrs, list }]
+function partGroups(row, withZ) {
+  const out = [];
+  for (const p of row.parts || []) {
+    const same = out.find((o) => o.beta === p.beta && o.case === p.case && (!withZ || Math.abs(o.z - p.z) < 1e-9));
+    if (same) {
+      same.nrs.push(p.part);
+      same.list.push(p);
+    } else out.push({ ...p, nrs: [p.part], list: [p] });
+  }
+  return out;
+}
+
 function infiniteStep(ctx, sl) {
   // der Abschnitt heisst schon „Unendlich lange Böschung“
   const title = L('Sicherheit im Überschlag', 'Factor of safety: quick estimate');
@@ -586,34 +652,112 @@ function infiniteStep(ctx, sl) {
   if (water) body += eq(`${Fw} = \\dfrac{\\gamma - \\gamma_w}{\\gamma} \\cdot \\dfrac{\\tan${S.phi}}{\\tan\\beta}`);
   if (anyM) body += eq(`${Fh} = \\left(1 - m \\cdot \\dfrac{\\gamma_w}{\\gamma}\\right) \\cdot \\dfrac{\\tan${S.phi}}{\\tan\\beta},\\qquad m = \\dfrac{h_S - d}{h_S}`);
   if (shownC) body += eq(`${Fcc('')} = ${water ? `F_{\\varphi${S.fd}}` : `F_{\\text{${S.tr}}${S.fd}}`} + \\dfrac{${S.c}}{\\gamma \\cdot z \\cdot \\sin\\beta \\cdot \\cos\\beta}`);
+  // F_w, F_h, F_φ und z stehen in den Formeln darüber: Angaben, damit sie auch in „Prüfung“ erklärt sind (Prüfrunde 3, drei Leser)
   if (water) {
-    body += note(tx(
-      `F_w gilt für Wasser bis OK Gelände, das parallel zum Hang strömt (γ_w = ${gw} kN/m³).${anyM ? ' F_h gilt für Hangwasser im Abstand d unter dem Gelände: Die Gleitfläche liegt an der Unterkante des Bodens der obersten Schicht (Tiefe h_S), m ist der Anteil darüber, der im Wasser liegt.' : ''}`,
-      `F_w applies to water up to ground level flowing parallel to the slope (γ_w = ${gw} kN/m³).${anyM ? ' F_h applies to seepage at the depth d below the ground surface: the slip surface lies at the bottom of the soil of the top layer (depth h_S), m is the part above it that lies in water.' : ''}`,
+    body += given(tx(
+      `${S.FwT} gilt für Wasser bis OK Gelände, das parallel zum Hang strömt (γ_w = ${gw} kN/m³).${anyM ? ` ${S.FhT} gilt für Hangwasser im Abstand d unter dem Gelände: Die Gleitfläche liegt an der Unterkante des Bodens der obersten Schicht (Tiefe h_S), m ist der Anteil darüber, der im Wasser liegt.` : ''}`,
+      `${S.FwT} applies to water up to ground level flowing parallel to the slope (γ_w = ${gw} kN/m³).${anyM ? ` ${S.FhT} applies to seepage at the depth d below the ground surface: the slip surface lies at the bottom of the soil of the top layer (depth h_S), m is the part above it that lies in water.` : ''}`,
     ));
   }
   const berms = bermsOf(g).length > 0;
   // gleicher Boden in mehreren Schichten zählt als eine: Neigung, Wasser, m und z gelten für alle (wie in infiniteSlope)
   const sameSoil = rows.some((r, i) => i > 0 && r.phi === rows[i - 1].phi && r.gamma === rows[i - 1].gamma && r.c === rows[i - 1].c);
-  if (sameSoil && !shownC) body += note(tx('Gleicher Boden in mehreren Schichten zählt als eine.', 'The same soil in several layers counts as one.'));
+  if (sameSoil && !shownC) body += (berms ? given : note)(tx('Gleicher Boden in mehreren Schichten zählt als eine.', 'The same soil in several layers counts as one.'));
   if (shownC) {
     const same = sameSoil;
-    body += note(tx(
-      `F_c gilt für eine Schicht mit Kohäsion${water ? `; F_φ ist der Anteil der Reibung, je nach Wasser ${S.trT}, F_w${anyM ? ' oder F_h' : ''}` : ''}. Die Gleitfläche liegt an ihrer Unterkante, z ist die Höhe, mit der die Schicht in der Böschungsfläche ansteht (höchstens bis zum Fuss${berms ? ', mit Bermen in einem Böschungsteil' : ''}).${same ? ' Gleicher Boden in mehreren Schichten zählt als eine.' : ''}${rows.some((r) => withC(r) && r.case === 'm') ? ' Bei Hangwasser mit Flurabstand ist z = h_S.' : ''}`,
-      `F_c applies to a layer with cohesion${water ? `; F_φ is the friction part, depending on the water ${S.trT}, F_w${anyM ? ' or F_h' : ''}` : ''}. The slip surface lies at its bottom, z is the height over which the layer is exposed in the slope face (at most down to the toe${berms ? ', with berms within one part of the slope' : ''}).${same ? ' The same soil in several layers counts as one.' : ''}${rows.some((r) => withC(r) && r.case === 'm') ? ' With the seepage line below the surface z = h_S.' : ''}`,
+    body += given(tx(
+      `F_c gilt für eine Schicht mit Kohäsion${water ? `; F_φ ist der Anteil der Reibung, je nach Wasser ${S.trT}${anyM ? `, ${S.FwT} oder ${S.FhT}` : ` oder ${S.FwT}`}` : ''}. Die Gleitfläche liegt an ihrer Unterkante, z ist die Höhe, mit der die Schicht in der Böschungsfläche ansteht (höchstens bis zum Fuss${berms ? ', mit Bermen in einem Böschungsteil' : ''}).${same ? ' Gleicher Boden in mehreren Schichten zählt als eine.' : ''}${rows.some((r) => withC(r) && r.case === 'm') ? ' Bei Hangwasser mit Flurabstand ist z = h_S.' : ''}`,
+      `F_c applies to a layer with cohesion${water ? `; F_φ is the friction part, depending on the water ${S.trT}${anyM ? `, ${S.FwT} or ${S.FhT}` : ` or ${S.FwT}`}` : ''}. The slip surface lies at its bottom, z is the height over which the layer is exposed in the slope face (at most down to the toe${berms ? ', with berms within one part of the slope' : ''}).${same ? ' The same soil in several layers counts as one.' : ''}${rows.some((r) => withC(r) && r.case === 'm') ? ' With the seepage line below the surface z = h_S.' : ''}`,
     ));
   }
-  // Mit Bermen: je Schicht der steilste Böschungsteil, den sie schneidet (row.beta)
+  // Mit Bermen: jeder Böschungsteil für sich, mit seiner Neigung und seinem Wasser (row.parts)
+  const level = Boolean(water && g.water.kind === 'level' && finite(g.water.depth));
+  const yw = level ? f.input(Math.round((g.H - g.water.depth) * 1e9) / 1e9) : null;
+  const split = berms && rows.some((r) => partGroups(r, withC(r)).length > 1);
   if (berms) {
     const angles = g.parts.map((p) => plainNum(p.beta));
-    body += given(angles.every((a) => a === angles[0])
-      ? tx(`Die Teile zwischen den Bermen haben alle dieselbe Neigung β = ${angles[0]}°; sie zählt für jede Schicht.`,
-        `The parts between the berms all have the same inclination β = ${angles[0]}°; it counts for every layer.`)
-      : tx('Mit Bermen hat die Böschung Teile mit verschiedener Neigung. Je Schicht zählt der steilste Teil, den ihr Boden an der Böschungsfläche schneidet – dort ist F am kleinsten.',
-        'With berms the slope has parts of different inclination. For each layer the steepest part its soil intersects at the slope face counts – that is where F is smallest.'));
+    const same = angles.every((a) => a === angles[0]);
+    const rule = same
+      ? tx(`Alle Teile der Böschung haben dieselbe Neigung β = ${angles[0]}°.`,
+        `All parts of the slope have the same inclination β = ${angles[0]}°.`)
+      : tx(`Mit Bermen ist jeder Teil der Böschung ein eigener Hang: Er zählt mit seiner eigenen Neigung${level ? ' und seinem eigenen Wasser' : ''}.`,
+        `With berms each part of the slope is a slope of its own: it counts with its own inclination${level ? ' and its own water' : ''}.`);
+    const wetRule = level ? ` ${tx(`Wasser zählt in einem Teil, wenn der Spiegel (y_w = ${yw} m über dem Fuss) höher liegt als das untere Ende des Bodens in diesem Teil.`,
+      `Water counts in a part if the water level (y_w = ${yw} m above the toe) lies higher than the lower end of the soil in this part.`)}` : '';
+    const index = split ? ` ${tx('T1 im Index heisst Teil 1.', 'P1 in the index means part 1.')}` : '';
+    body += given(`${rule}${wetRule}${index}`);
   }
   const shownF = new Map();
+  // Schicht r mit Bermen: Bodenwerte, dann je Teil (gleiche zusammen) Höhenbereich, Neigung, Wasser und das F, das dort zählt
+  const bermRow = (r) => {
+    const phi = f.soil(r.phi);
+    const gam = plainNum(r.gamma);
+    const P = S.phiT;
+    const coh = withC(r);
+    const soil = `${P} = ${phi}°, γ = ${gam} kN/m³${coh ? `, ${S.cT} = ${f.soil(r.c)} kN/m²` : ''}`;
+    // Unterkante des Bodens (gleicher Boden darunter zählt mit), wenn sie in der Böschungsfläche liegt: Daher stammen die Höhen in den Teilen
+    let k = g.layers.findIndex((l) => l.nr === r.nr);
+    while (k >= 0 && k + 1 < g.layers.length && ['phi', 'gamma', 'c'].every((key) => g.layers[k + 1][key] === g.layers[k][key])) k++;
+    const low = k >= 0 && finite(g.layers[k].yBottom) && g.layers[k].yBottom > 1e-9 ? g.layers[k].yBottom : null;
+    const lowText = low === null ? '' : `${f.input(g.H)} − ${f.input(g.H - low)} = ${f.input(low)} m`;
+    let out = multi ? sub(tx(`Schicht ${r.nr}: ${soil}${low === null ? '' : `, Unterkante ${lowText} über dem Fuss`}`, `Layer ${r.nr}: ${soil}${low === null ? '' : `, bottom ${lowText} above the toe`}`))
+      : given(tx(`Schicht ${r.nr} an der Böschungsfläche: ${soil}.`, `Layer ${r.nr} at the slope face: ${soil}.`));
+    let mText = null;
+    if (r.case === 'm' && finite(r.m)) {
+      const mi = mInputs(g, r.m, r.z);
+      mText = f.ratio(r.m);
+      if (mi) {
+        const [h1, dd] = [f.input(mi.h1), f.input(mi.d)];
+        const calc = (Number(h1) - Number(dd)) / Number(h1);
+        out += eq(mi.raw < 0
+          ? line('m', '', `\\max\\left(0,\\ \\dfrac{${h1} - ${dd}}{${h1}}\\right)`, mText, '', Math.max(0, calc), false)
+          : line('m', '', `\\dfrac{${h1} - ${dd}}{${h1}}`, mText, '', calc, false));
+      } else out += eq(`m = ${mText}`);
+    }
+    const groups = partGroups(r, coh);
+    for (const p of groups) {
+      const [de, en] = slopePartNames(p.nrs);
+      const range = (to, and) => p.list.map((q) => `${f.input(q.y0)} ${to} ${f.input(q.y1)}`).join(` ${and} `);
+      const rb = plainNum(p.beta);
+      const angle = p.nrs.map((n) => partAngleName(n - 1)).join(' = ');
+      const zDe = coh ? `, z = ${f.input(p.z)} m` : '';
+      const low = p.list.map((q) => f.input(q.y0));
+      // waagrechter Spiegel gegen das untere Ende des Bodens im Teil
+      const what = !level ? (water ? tx(` Es zählt ${p.case === 'm' ? S.FhT : S.FwT}.`, ` ${p.case === 'm' ? S.FhT : S.FwT} counts.`) : '') : p.case === 'wet'
+        ? tx(` Der Spiegel liegt höher als ${low.join(' m und ')} m: Es zählt ${S.FwT}.`, ` The water level lies higher than ${low.join(' m and ')} m: ${S.FwT} counts.`)
+        : tx(` Der Spiegel liegt nicht höher als ${low.join(' m und ')} m: trocken, es zählt ${S.trT}.`, ` The water level does not lie higher than ${low.join(' m and ')} m: dry, ${S.trT} counts.`);
+      const cap = en.charAt(0).toUpperCase() + en.slice(1);
+      out += given(tx(`${de}, Boden von ${range('bis', 'und')} m über dem Fuss: ${angle} = ${rb}°${zDe}.`, `${cap}, soil from ${range('to', 'and')} m above the toe: ${angle} = ${rb}°${zDe}.`) + what);
+      const idx = `${multi ? `,${r.nr}` : ''}${groups.length > 1 ? `,\\text{${p.nrs.map((n) => `${L('T', 'P')}${n}`).join('+')}}` : ''}`;
+      const frac = `\\dfrac{\\tan ${phi}^\\circ}{\\tan ${rb}^\\circ}`;
+      const base = tanD(phi) / tanD(rb);
+      let name;
+      let value;
+      if (p.case === 'wet') {
+        [name, value] = [`F_{w${idx}${S.fd}}`, f.safe(p.Fwet)];
+        out += eq(line(name, '', `\\dfrac{${gam} - ${gw}}{${gam}} \\cdot ${frac}`, value, '', ((Number(gam) - Number(gw)) / Number(gam)) * base, false));
+      } else if (p.case === 'm') {
+        [name, value] = [`F_{h${idx}${S.fd}}`, f.safe(p.Fm)];
+        out += eq(line(name, '', `\\left(1 - ${mText} \\cdot \\dfrac{${gw}}{${gam}}\\right) \\cdot ${frac}`, value, '', (1 - (Number(mText) * Number(gw)) / Number(gam)) * base, false));
+      } else {
+        [name, value] = [`F_{\\text{${S.tr}}${idx}${S.fd}}`, f.safe(p.Fdry)];
+        out += eq(line(name, '', frac, value, '', base, false));
+      }
+      if (coh) {
+        const [c, z] = [f.soil(r.c), f.input(p.z)];
+        const fc = f.safe(p.Fc);
+        out += eq(line(Fcc(idx), '', `${value} + \\dfrac{${c}}{${gam} \\cdot ${z} \\cdot \\sin ${rb}^\\circ \\cdot \\cos ${rb}^\\circ}`, fc, '', Number(value) + Number(c) / (Number(gam) * Number(z) * sinD(rb) * cosD(rb)), false));
+        [name, value] = [Fcc(idx), fc];
+      }
+      if (p.nrs.includes(r.part)) shownF.set(`c${r.nr}`, [name, value]);
+    }
+    return out;
+  };
   for (const r of rows) {
+    if (berms) {
+      body += bermRow(r);
+      continue;
+    }
     const idx = multi ? `,${r.nr}` : '';
     const phi = f.soil(r.phi);
     const gam = plainNum(r.gamma);
@@ -621,9 +765,7 @@ function infiniteStep(ctx, sl) {
     const P = S.phiT;
     const counts = r.case && CASE_TEXT[r.case] && (water || r.case !== 'dry') ? ` – ${L('zählt', 'counts')}: ${CASE_TEXT[r.case]()}` : '';
     const coh = withC(r) ? `, ${S.cT} = ${f.soil(r.c)} kN/m², z = ${f.input(r.z)} m` : '';
-    if (multi && berms) body += sub(tx(`Schicht ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}°${counts}`, `Layer ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}°${counts}`));
-    else if (multi) body += sub(tx(`Schicht ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}${counts}`, `Layer ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}${counts}`));
-    else if (berms) body += given(tx(`Schicht ${r.nr} an der Böschungsfläche: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}° (steilster Teil).`, `Layer ${r.nr} at the slope face: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}° (steepest part).`));
+    if (multi) body += sub(tx(`Schicht ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}${counts}`, `Layer ${r.nr}: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}${counts}`));
     else body += given(tx(`Schicht ${r.nr} an der Böschungsfläche: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}°.`, `Layer ${r.nr} at the slope face: ${P} = ${phi}°, γ = ${gam} kN/m³${coh}, β = ${rb}°.`));
     const frac = `\\dfrac{\\tan ${phi}^\\circ}{\\tan ${rb}^\\circ}`;
     const base = tanD(phi) / tanD(rb);
@@ -675,36 +817,40 @@ function infiniteStep(ctx, sl) {
   // deren F∞ nur Überschlag bleibt
   const counted = rows.filter((r) => !(finite(r.c) && r.c > 0));
   const mixed = counted.length > 0 && counted.length < rows.length;
+  // mit Bermen der Teil mit dem kleinsten F, wenn sich die Teile unterscheiden (gov.parts; wie Kopfzeile und Karte)
+  const [atDe, atEn] = slopePartNames(gov.parts);
   let reason;
   if (multi) {
     // je Schicht steht oben, welcher Fall zählt; hier nur, wie er gewählt wird und welche Schicht massgebend ist
     let rule = '';
-    if (water && g.water.kind === 'level') rule = tx('Wasser zählt für eine Schicht, wenn der Spiegel ihren Teil der Böschungsfläche erreicht. ', 'Water counts for a layer if the water level reaches its part of the slope face. ');
+    if (level && !berms) rule = tx('Wasser zählt für eine Schicht, wenn der Spiegel ihren Teil der Böschungsfläche erreicht. ', 'Water counts for a layer if the water level reaches its part of the slope face. ');
     // Den Anteil m bekommt der Boden der obersten Schicht nur, wenn seine Unterkante in der Böschungsfläche liegt (anyM)
     else if (water && g.water.kind === 'parallel') rule = !anyM && !(finite(g.water.depth) && g.water.depth > EPS)
       ? tx('Bei Hangwasser bis OK Gelände (d = 0) zählt F_w. ', 'With seepage up to the ground surface (d = 0) F_w counts. ')
       : !anyM
-      ? tx('Bei Hangwasser zählt F_w; den Anteil m bekäme nur der Boden der obersten Schicht, wenn seine Unterkante in der Böschungsfläche läge. ', 'With seepage parallel to the slope F_w counts; only the soil of the top layer would get the share m if its bottom lay within the slope face. ')
+      ? tx('Bei Hangwasser zählt F_w (Wasser bis OK Gelände, sichere Seite). ', 'With seepage parallel to the slope F_w counts (water up to the ground surface, safe side). ')
       : finite(g.water.depth) && g.water.depth > EPS
-        ? tx('Für den Boden der obersten Schicht zählt F_h, weil seine Unterkante in der Böschungsfläche liegt; darunter zählt F_w. ', 'For the soil of the top layer F_h counts, as its bottom lies within the slope face; below it F_w counts. ')
+        ? tx('Für den Boden der obersten Schicht zählt F_h: Seine Gleitfläche liegt in der Tiefe h_S, und die obersten d Meter darüber sind trocken. Für die Schichten darunter zählt F_w (Wasser bis OK Gelände, sichere Seite). ', 'For the soil of the top layer F_h counts: its slip surface lies at the depth h_S, and the top d metres above it are dry. For the layers below F_w counts (water up to the ground surface, safe side). ') + (berms ? tx('F_h rechnet in jedem Teil mit der ganzen Tiefe h_S, auch wo dieser Boden weniger hoch ansteht (sichere Seite). ', 'F_h uses the whole depth h_S in every part, also where this soil is exposed over less height (safe side). ') : '')
         : tx('Bei Hangwasser bis OK Gelände (d = 0) ist m = 1: Für den Boden der obersten Schicht gibt auch der Fall mit Flurabstand F mit Wasser bis OK Gelände, für die übrigen zählt F_w. ', 'With seepage up to the ground surface (d = 0) m = 1: for the soil of the top layer the case with the seepage line below the surface also gives F with water up to the surface, for the others F_w counts. ');
     if (mixed) {
       const nrs = counted.map((r) => r.nr);
       const de = nrs.length > 1 ? `die Schichten ${nrs.slice(0, -1).join(', ')} und ${nrs[nrs.length - 1]}` : `Schicht ${nrs[0]}`;
       const en = nrs.length > 1 ? `layers ${nrs.slice(0, -1).join(', ')} and ${nrs[nrs.length - 1]}` : `layer ${nrs[0]}`;
-      reason = `${rule}${tx(`Ohne Kohäsion ${nrs.length > 1 ? 'sind' : 'ist'} hier ${de}. Massgebend ist die Schicht ohne Kohäsion mit dem kleinsten F: Schicht ${gov.nr} (${caseText}).`,
-        `Without cohesion here: ${en}. The layer without cohesion with the smallest F governs: layer ${gov.nr} (${caseText}).`)}`;
+      reason = `${rule}${tx(`Ohne Kohäsion ${nrs.length > 1 ? 'sind' : 'ist'} hier ${de}. Massgebend ist die Schicht ohne Kohäsion mit dem kleinsten F: Schicht ${gov.nr}${atDe ? `, ${atDe}` : ''} (${caseText}).`,
+        `Without cohesion here: ${en}. The layer without cohesion with the smallest F governs: layer ${gov.nr}${atEn ? `, ${atEn}` : ''} (${caseText}).`)}`;
     } else {
-      reason = `${rule}${tx(`Massgebend ist die Schicht mit dem kleinsten F: Schicht ${gov.nr} (${caseText}).`, `The layer with the smallest F governs: layer ${gov.nr} (${caseText}).`)}`;
+      reason = `${rule}${tx(`Massgebend ist die Schicht mit dem kleinsten F: Schicht ${gov.nr}${atDe ? `, ${atDe}` : ''} (${caseText}).`, `The layer with the smallest F governs: layer ${gov.nr}${atEn ? `, ${atEn}` : ''} (${caseText}).`)}`;
     }
   // F_h gibt es nur, wenn die Unterkante der obersten Schicht in der Böschungsfläche liegt – dann liegt auch die nächste Schicht
   // dort (multi); hier steht nur eine Schicht in der Fläche (Entscheid vom 21.12.2026)
-  } else if (gov.case === 'wet' && g.water && g.water.kind === 'parallel' && finite(g.water.depth) && g.water.depth > EPS) reason = tx('Hangwasser mit Flurabstand d, aber nur eine Schicht in der Böschungsfläche: Es zählt F_w (Wasser bis OK Gelände). Den Anteil m bekommt die oberste Schicht nur, wenn ihre Unterkante in der Böschungsfläche liegt (Gleitfläche dort); sonst gilt F_w, auf der sicheren Seite.', 'Seepage line at a depth d, but only one layer in the slope face: F_w (water up to the ground surface) counts. The top layer gets the share m only if its bottom lies within the slope face (slip surface there); otherwise F_w applies, on the safe side.');
-  else if (gov.case === 'wet') reason = tx('Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (F_w).', 'The water reaches the slope face: F with seepage parallel to the slope governs (F_w).');
-  else if (water) reason = tx('Das Wasser erreicht die Böschung nicht: massgebend ist F_tr.', 'The water does not reach the slope face: F_dry governs.');
+  } else if (level && atDe) reason = tx(`Massgebend ist ${gov.parts.length > 1 ? 'das kleinste F' : 'der Teil mit dem kleinsten F'}: ${atDe} (${caseText}).`, `The ${gov.parts.length > 1 ? 'smallest F' : 'part with the smallest F'} governs: ${atEn} (${caseText}).`);
+  else if (gov.case === 'wet' && g.water && g.water.kind === 'parallel' && finite(g.water.depth) && g.water.depth > EPS) reason = tx('Hangwasser mit Flurabstand d, aber nur eine Schicht in der Böschungsfläche: Es zählt F_w (Wasser bis OK Gelände), auf der sicheren Seite. Mit dem trockenen Boden über dem Wasser rechnet der Überschlag nur, wenn eine Schichtgrenze in der Böschungsfläche die Tiefe der Gleitfläche vorgibt.', 'Seepage line at a depth d, but only one layer in the slope face: F_w (water up to the ground surface) counts, on the safe side. The estimate takes the dry soil above the water into account only if a layer boundary in the slope face sets the depth of the slip surface.');
+  else if (gov.case === 'wet') reason = tx(`Das Wasser erreicht die Böschung: massgebend ist F mit Strömung parallel zum Hang (${S.FwT}).`, `The water reaches the slope face: F with seepage parallel to the slope governs (${S.FwT}).`);
+  else if (water) reason = tx(`Das Wasser erreicht die Böschung nicht: massgebend ist ${S.trT}.`, `The water does not reach the slope face: ${S.trT} governs.`);
   else reason = finite(govRow.c) && govRow.c > 0
-    ? tx('Es gibt kein Wasser am Hang: Der Reibungsanteil ist darum F_tr.', 'There is no water at the slope: the friction part is therefore F_dry.')
-    : tx('Es gibt kein Wasser am Hang: Darum zählt F_tr.', 'There is no water at the slope: therefore F_dry applies.');
+    ? tx(`Es gibt kein Wasser am Hang: Der Reibungsanteil ist darum ${S.trT}.`, `There is no water at the slope: the friction part is therefore ${S.trT}.`)
+    : tx(`Es gibt kein Wasser am Hang: Darum zählt ${S.trT}.`, `There is no water at the slope: therefore ${S.trT} applies.`);
+  if (!multi && !level && atDe) reason += ` ${tx(`Das kleinste F gibt ${atDe}.`, `The smallest F comes from ${atEn}.`)}`;
   body += given(reason);
   const anyC = rows.some((r) => finite(r.c) && r.c > 0);
   if (gov.counts) {
@@ -728,9 +874,9 @@ function infiniteStep(ctx, sl) {
         'If water flows parallel to the slope, the pore pressure reduces the normal force: only γ − γ_w (buoyant weight) counts instead of γ, while the driving force stays with γ. Hence the factor (γ − γ_w)/γ.') : '',
     ]);
     if (berms) {
-      body += why(tx('Warum der steilste Teil?', 'Why the steepest part?'), [
-        tx('Der Überschlag denkt sich einen langen Hang mit einer einzigen Neigung. Mit Bermen ist jeder Teil ein eigener kurzer Hang; je steiler er ist, desto grösser tan β und desto kleiner F. Darum zählt je Schicht der steilste Teil, den sie erreicht. Die Bermen selbst kennt der Überschlag nicht – ihr Nutzen zeigt sich erst im Gleitkreis.',
-          'The estimate imagines a long slope with a single inclination. With berms each part is a short slope of its own; the steeper it is, the larger tan β and the smaller F. That is why the steepest part a layer reaches counts for it. The estimate does not know the berms themselves – their benefit only shows in the slip circle.'),
+      body += why(tx('Warum jeder Teil für sich?', 'Why each part on its own?'), [
+        tx('Der Überschlag denkt sich einen langen Hang mit einer einzigen Neigung. Mit Bermen ist jeder Teil ein eigener kurzer Hang, der für sich abrutschen kann: Es zählt der Teil mit dem kleinsten F. Je steiler er ist, desto kleiner tan φ / tan β; mit Wasser kann aber auch ein flacherer Teil das kleinere F haben. Die Bermen selbst kennt der Überschlag nicht – ihr Nutzen zeigt sich erst im Gleitkreis.',
+          'The estimate imagines a long slope with a single inclination. With berms each part is a short slope of its own that can slide by itself: the part with the smallest F counts. The steeper it is, the smaller tan φ / tan β; with water, however, a flatter part can also have the smaller F. The estimate does not know the berms themselves – their benefit only shows in the slip circle.'),
       ]);
     }
     if (anyC) {
@@ -877,10 +1023,11 @@ function wedgeSteps(ctx, sl) {
   const bermBands = berms ? wedgeBandsBerms(g, w) : null;
   const G = f.force(w.G);
   if (bermBands) {
-    body += note(tx(
+    body += given(tx(
       'Der Keil reicht vom Fuss bis zum oberen Ende der Fuge. Seine Breite – waagrecht von der Böschungsfläche bis zur Fuge – ändert sich linear mit der Höhe und springt an jeder Berme um deren Breite. In Streifen zwischen Schichtgrenzen und Bermen ergibt das Trapeze.',
       'The wedge reaches from the toe to the upper end of the surface. Its width – horizontally from the slope face to the surface – changes linearly with height and jumps by the berm width at each berm. In strips between layer boundaries and berms this gives trapezoids.',
     ));
+    body += eq(`b(y) = \\text{${L('x der Fuge', 'x of the surface')}} - \\text{${L('x der Böschung', 'x of the slope')}},\\qquad \\text{${L('x der Fuge', 'x of the surface')}} = \\dfrac{y}{\\tan\\theta} - L`);
     const terms = [];
     const rows = bermBands.bands.map((b) => {
       const Gi = f.force(b.G);
@@ -898,10 +1045,11 @@ function wedgeSteps(ctx, sl) {
     body += eq(`${S.bK} = x_{\\text{${L('Krone', 'crest')}}} = ${bK}${unit('m')}`);
     body += eq(line('G', `\\gamma \\cdot \\dfrac{${S.bK} \\cdot H}{2}`, `${gam} \\cdot \\dfrac{${bK} \\cdot ${H}}{2}`, G, 'kN/m', (Number(gam) * Number(bK) * Number(H)) / 2, false));
   } else if (bands) {
-    body += note(tx(
+    body += given(tx(
       `Der Keil ist ein Dreieck mit der Breite ${S.bKt} = ${f.len(bands.bK)} m auf der Krone; seine Breite wächst linear mit der Höhe. Je Schicht ergibt das ein Trapez.`,
       `The wedge is a triangle of width ${S.bKt} = ${f.len(bands.bK)} m on the crest; its width grows linearly with height. Each layer gives a trapezoid.`,
     ));
+    body += eq(`b(y) = ${S.bK} \\cdot \\dfrac{y}{H}`);
     const terms = [];
     const rows = bands.bands.map((b) => {
       const Gi = f.force(b.G);
@@ -970,6 +1118,12 @@ function wedgeSteps(ctx, sl) {
     body2 += res(neg
       ? line(RK, `${S.c} \\cdot l + \\max(0,\\ N) \\cdot \\tan${S.phi}`, `${c} \\cdot ${li} + 0 \\cdot \\tan ${phi}^\\circ`, R, 'kN/m', calc)
       : line(RK, `${S.c} \\cdot l + N \\cdot \\tan${S.phi}`, `${c} \\cdot ${li} + ${Ni} \\cdot \\tan ${phi}^\\circ`, R, 'kN/m', calc));
+    if (neg) {
+      const load = hasP ? '(G + P)' : 'G';
+      body2 += given(tx(
+        `Der Wasserdruck trägt den Anteil der Last senkrecht zur Fuge ganz (U ≥ ${load} · cos θ): Es bleibt keine Reibung.`,
+        `The water pressure carries the whole part of the load perpendicular to the surface (U ≥ ${load} · cos θ): no friction remains.`));
+    }
   } else if (parts.length > 1) {
     const terms = [];
     const rows = parts.map((p) => {
@@ -989,8 +1143,9 @@ function wedgeSteps(ctx, sl) {
       `V_i ist die Last des Keils senkrecht über dem Abschnitt i der Fuge${hasP ? ', Boden und Auflast' : ''} – nicht das Gewicht der Schicht i aus dem Schritt davor. Zusammen: ΣV_i = ${hasP ? 'G + P' : 'G'}${hasU ? ', ΣU_i = U' : ''}.`,
       `V_i is the load of the wedge vertically above section i of the surface${hasP ? ', soil and surcharge' : ''} – not the weight of layer i from the step before. Together: ΣV_i = ${hasP ? 'G + P' : 'G'}${hasU ? ', ΣU_i = U' : ''}.`,
     ));
+    body2 += wedgeLoadsHtml(ctx, sl.geometry, w, parts, theta);
     if (hasU && wedgeWater(sl.geometry, w)) body2 += given(tx('U_i ist die Summe der ΔU in Schicht i, aus der Tabelle im Schritt davor.', 'U_i is the sum of the ΔU in layer i, from the table in the step before.'));
-    if (parts.some((p) => p.N < 0)) body2 += note(tx('Ein Abschnitt mit N_i < 0 gibt keine Reibung (zählt mit N_i = 0).', 'A section with N_i < 0 gives no friction (counts with N_i = 0).'));
+    if (parts.some((p) => p.N < 0)) body2 += given(tx('Ein Abschnitt mit N_i < 0 gibt keine Reibung (zählt mit N_i = 0).', 'A section with N_i < 0 gives no friction (counts with N_i = 0).'));
     const sum = sumOf(terms);
     body2 += res(line(RK, '\\sum R_i', sum.tex, R, 'kN/m', sum.calc));
   } else {
@@ -1008,6 +1163,76 @@ function wedgeSteps(ctx, sl) {
     ]);
   }
   addStep(ctx, L('Ebene Gleitfuge: Widerstand und Sicherheit', 'Planar slip surface: resistance and factor of safety'), body2);
+}
+
+// Last V_i über jedem Abschnitt der ebenen Fuge: Flächen A_j der Schichten j zwischen Gelände und Fuge, dazu die Auflast.
+// → [{ nr, a, b, areas: [{ nr, gamma, A }], q, bq }]; null, wenn die Summe nicht zu V_i des Rechenkerns passt
+function wedgeShares(g, w, parts) {
+  if (!w.exit || !finite(w.exit.x) || !finite(g.L) || !Array.isArray(g.ground)) return null;
+  const tt = tanD(w.theta);
+  const plane = (x) => (x + g.L) * tt;
+  const xAt = (y) => y / tt - g.L;
+  const pts = g.ground;
+  const ground = (x) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [p, q] = [pts[i], pts[i + 1]];
+      if (q.x > p.x && x >= p.x - 1e-9 && x <= q.x + 1e-9) return p.y + ((x - p.x) * (q.y - p.y)) / (q.x - p.x);
+    }
+    return NaN;
+  };
+  const load = g.load && finite(g.load.q) && g.load.q > 0 ? g.load : null;
+  const out = parts.map((p) => {
+    const own = g.layers.find((l) => l.nr === p.nr);
+    if (!own) return null;
+    const a = Math.max(-g.L, finite(own.yBottom) ? xAt(own.yBottom) : -Infinity);
+    const b = Math.min(w.exit.x, finite(own.yTop) ? xAt(own.yTop) : Infinity);
+    // Knicke von Gelände, Fuge und Schichtgrenzen: dazwischen ist jede Höhe linear, das Trapez genau
+    const cuts = [a, b];
+    const add = (x) => { if (finite(x) && x > a + 1e-9 && x < b - 1e-9) cuts.push(x); };
+    pts.forEach((q) => add(q.x));
+    g.layers.forEach((l) => {
+      if (!finite(l.yBottom)) return;
+      add(xAt(l.yBottom));
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [q, r] = [pts[i], pts[i + 1]];
+        if ((q.y - l.yBottom) * (r.y - l.yBottom) < 0) add(q.x + ((l.yBottom - q.y) * (r.x - q.x)) / (r.y - q.y));
+      }
+    });
+    cuts.sort((x, y) => x - y);
+    const areas = g.layers.map((l) => {
+      const height = (x) => Math.max(0, Math.min(ground(x), l.yTop ?? Infinity) - Math.max(plane(x), l.yBottom ?? -Infinity));
+      const A = cuts.slice(1).reduce((t, x, i) => t + ((height(cuts[i]) + height(x)) / 2) * (x - cuts[i]), 0);
+      return { nr: l.nr, gamma: l.gamma, A };
+    }).filter((s) => s.A > 1e-6);
+    const bq = load ? Math.max(0, Math.min(b, load.x2 ?? Infinity) - Math.max(a, load.x1)) : 0;
+    const V = areas.reduce((t, s) => t + s.gamma * s.A, 0) + (bq > 1e-9 ? load.q * bq : 0);
+    return Math.abs(V - p.W) <= 1e-4 * Math.max(1, Math.abs(p.W)) ? { nr: p.nr, a, b, areas, q: bq > 1e-9 ? load.q : 0, bq, V: p.W, l: p.l } : null;
+  });
+  return out.every(Boolean) ? out : null;
+}
+
+// V_i und l_i mit Zahlen (Prüfrunde 3: Alle drei Leser suchten, woher V_i kommt)
+function wedgeLoadsHtml(ctx, g, w, parts, theta) {
+  if (!parts.every((p) => finite(p.W))) return '';
+  const shares = wedgeShares(g, w, parts);
+  if (!shares) return '';
+  const f = ctx.f;
+  const q = ctx.design ? 'q_d' : 'q';
+  const loaded = shares.some((s) => s.q > 0);
+  let html = eq(`V_i = \\sum \\gamma \\cdot \\text{${L('Fläche', 'area')}}${loaded ? ` + ${q} \\cdot \\text{${L('Breite', 'width')}}` : ''},\\qquad l_i = \\dfrac{x_{\\text{${L('rechts', 'right')}}} - x_{\\text{${L('links', 'left')}}}}{\\cos\\theta}`);
+  html += given(tx(
+    `Fläche: je Schicht der Teil zwischen Gelände und Fuge, von x_links bis x_rechts des Abschnitts${loaded ? '; Breite: Auflast über dem Abschnitt' : ''}. Eine Schichtgrenze schneidet die Fuge bei x = y / tan θ − L.`,
+    `Area: for each layer the part between the ground surface and the slip surface, from x_left to x_right of the section${loaded ? '; width: surcharge above the section' : ''}. A layer boundary cuts the slip surface at x = y / tan θ − L.`,
+  ));
+  for (const s of shares) {
+    const [a, b, l, V] = [f.fine(s.a), f.fine(s.b), f.len(s.l), f.force(s.V)];
+    html += given(tx(`Schicht ${s.nr}, Abschnitt von x = ${htmlNum(a)} bis ${htmlNum(b)} m:`, `Layer ${s.nr}, section from x = ${htmlNum(a)} to ${htmlNum(b)} m:`));
+    html += eq(line(`l_{${s.nr}}`, '', `\\dfrac{${b} - ${par(a)}}{\\cos ${theta}^\\circ}`, l, 'm', (Number(b) - Number(a)) / cosD(theta), false));
+    const list = s.areas.map((t) => [plainNum(t.gamma), f.fine(t.A)]);
+    if (s.q > 0) list.push([f.soil(s.q), f.fine(s.bq)]);
+    html += eq(line(`V_{${s.nr}}`, '', list.map(([x, y]) => `${x} \\cdot ${y}`).join(' + '), V, 'kN/m', list.reduce((t, [x, y]) => t + Number(x) * Number(y), 0), false));
+  }
+  return html;
 }
 
 // Wasser über der ebenen Fuge: gerade Strecken zwischen den Knicken der Wasserlinie und des Geländes, den Schichtgrenzen
@@ -1106,6 +1331,139 @@ function wedgeResistIntro(ctx) {
   return note(text) + eq(`${wedgeR(ctx)} = \\sum \\left(${S.cI} \\cdot l_i + N_i \\cdot \\tan${S.phiI}\\right)`);
 }
 
+// Grenzwert des Keils am Rand θ → β mit Zahlen. Der Keil wird zur dünnen Scheibe unter dem untersten Böschungsteil: Ihre lotrechte
+// Höhe wächst vom Fuss (0) gleichmässig bis zum oberen Ende (y_o). Ein Abschnitt von y_1 bis y_2 trägt darum im Verhältnis
+// g = γ·(y_2² − y_1²) zur Last bei, die Auflast (am oberen Ende) mit 2·q·y_o. Je Abschnitt gilt R/T = tan φ/tan β, unter Wasser
+// (1 − γ_w/(γ·cos²β))·tan φ/tan β, denn u rechnet mit der lotrechten Wasserhöhe; im Überschlag steht γ_w/γ (Prüfrunde 3: Der Satz
+// „Wert der unendlich langen Böschung, mit Wasser entsprechend kleiner“ gab 0.86 statt 0.75).
+// → { parts: [{ nr, y1, y2, gamma, phi, wet, g, F }], load, F }; null, wenn es nicht zu F des Rechenkerns passt
+function limitShares(g, w) {
+  const beta = finite(w.beta) ? w.beta : w.theta;
+  const top = g.layers[0];
+  const ye = bermsOf(g).length ? bermsOf(g)[0].y : g.H;
+  const gw = finite(g.gammaW) && g.gammaW > 0 ? g.gammaW : 10;
+  const yw = g.water && g.water.kind === 'level' && finite(g.water.depth) ? g.H - g.water.depth
+    : g.water && g.water.kind === 'parallel' && !(g.water.depth > EPS) ? Infinity : -Infinity;
+  const base = (phi) => tanD(phi) / tanD(beta);
+  const parts = [];
+  g.layers.forEach((l, i) => {
+    const y2 = Math.min(ye, i === 0 ? Infinity : l.yTop);
+    const y1 = Math.max(0, finite(l.yBottom) ? l.yBottom : 0);
+    if (!(y2 - y1 > EPS)) return;
+    const cut = yw > y1 + EPS && yw < y2 - EPS ? [y2, yw, y1] : [y2, y1];
+    for (let k = 0; k < cut.length - 1; k++) {
+      const wet = yw > cut[k + 1] + EPS;
+      parts.push({ nr: l.nr, y1: cut[k + 1], y2: cut[k], gamma: l.gamma, phi: l.phi, wet, g: l.gamma * (cut[k] ** 2 - cut[k + 1] ** 2), F: (wet ? 1 - gw / (l.gamma * cosD(beta) ** 2) : 1) * base(l.phi) });
+    }
+  });
+  if (!parts.length) return null;
+  const load = finite(w.P) && w.P > 1e-9 && g.load && g.load.q > 0 ? { q: g.load.q, y: ye, nr: parts[0].nr, phi: parts[0].phi, g: 2 * g.load.q * ye, F: base(parts[0].phi) } : null;
+  const all = load ? [load, ...parts] : parts;
+  // Unter Wasser kann F eines Abschnitts negativ sein (der Druck trägt mehr als das Gewicht); zählt, solange die Schicht als Ganzes hält.
+  // Trägt er die ganze Schicht, zählt ihre Reibung nicht: F = 0
+  const lost = g.layers.filter((l) => all.reduce((t, p) => t + (p.nr === l.nr ? p.g * p.F : 0), 0) < 0).map((l) => l.nr);
+  for (const p of all) if (lost.includes(p.nr)) p.F = 0;
+  const F = all.reduce((t, p) => t + p.g * p.F, 0) / all.reduce((t, p) => t + p.g, 0);
+  return top && F > 0 && Math.abs(F - w.F) <= 2e-3 * w.F ? { parts, load, F, beta, gw, lost } : null;
+}
+
+// Braucht F = 0 einer Schicht den Satz „jede Schicht als Ganzes“? Wenn sonst ein Abschnitt negativ zählt oder ein trockener (bzw. die Auflast) F = 0 hat
+const wholeLayer = (s) => [...(s.load ? [s.load] : []), ...s.parts].some((p) => p.F < 0 || (p.F === 0 && !p.wet));
+
+function limitValueHtml(ctx, sl, berm1) {
+  const w = sl.wedge;
+  const g = sl.geometry;
+  const f = ctx.f;
+  const S = ctx.S;
+  const lhs = `F_{\\text{${S.wedge}}${S.fd}}`;
+  const lim = `\\lim_{\\theta \\to \\beta} \\dfrac{${wedgeR(ctx)}}{T}`;
+  const at = given(tx('Das Minimum liegt am Rand θ → β.', 'The minimum lies at the limit θ → β.'));
+  const s = limitShares(g, w);
+  if (!s) {
+    return at + res(`${lhs} = ${lim} = ${underlined(f.safe(w.F))}`) + given(w.F < 1e-6 ? tx(
+      'Der Wasserdruck trägt den Keil ganz (γ_w / (γ · cos²β) ≥ 1): Es bleibt keine Reibung.',
+      'The water pressure carries the whole wedge (γ_w / (γ · cos²β) ≥ 1): no friction remains.') : tx(
+      'Der Keil mittelt Schichten, Wasser und Auflast über die ganze Fuge; der Überschlag oben rechnet jede Schicht für sich.',
+      'The wedge averages layers, water and surcharge over the whole surface; the infinite slope above treats each layer separately.'));
+  }
+  const rb = plainNum(s.beta);
+  const gw = plainNum(s.gw);
+  const dry = `\\dfrac{\\tan${S.phi}}{\\tan\\beta}`;
+  const wet = `\\left(1 - \\dfrac{\\gamma_w}{\\gamma \\cdot \\cos^2\\beta}\\right) \\cdot ${dry}`;
+  const anyWet = s.parts.some((p) => p.wet);
+  const anyDry = Boolean(s.load) || s.parts.some((p) => !p.wet);
+  // ein Boden, ein Fall: eine Zeile
+  const first = s.parts[0];
+  const single = !s.lost.length && (!s.load || !first.wet) && s.parts.every((p) => p.phi === first.phi && p.wet === first.wet && (!p.wet || p.gamma === first.gamma));
+  const lowest = !berm1 ? '' : given(tx(
+    `β = ${rb}° ist die Neigung des untersten Teils. Der Überschlag oben rechnet auch die Teile darüber und kann darum kleiner sein.`,
+    `β = ${rb}° is the inclination of the lowest part. The infinite slope above also covers the parts higher up and can therefore be smaller.`));
+  const ratio = (p) => {
+    const phi = f.soil(p.phi);
+    const frac = `\\dfrac{\\tan ${phi}^\\circ}{\\tan ${rb}^\\circ}`;
+    const b = tanD(phi) / tanD(rb);
+    if (!p.wet) return { tex: frac, calc: b };
+    const gam = plainNum(p.gamma);
+    return { tex: `\\left(1 - \\dfrac{${gw}}{${gam} \\cdot \\cos^2 ${rb}^\\circ}\\right) \\cdot ${frac}`, calc: (1 - Number(gw) / (Number(gam) * cosD(rb) ** 2)) * b };
+  };
+  const height = given(tx(
+    `Im Wasser ist die Kraft N = V · cos β − U mit U = γ_w · h · b / cos β; h ist die lotrechte Höhe des Keils über der Fuge, b eine Breite, V = γ · h · b. h und b kürzen sich weg, es bleibt γ_w / (γ · cos²β). Der Überschlag oben rechnet mit γ_w / γ: Bei gleichem β ist F im Wasser hier darum kleiner als ${S.FwT}.`,
+    `In water the force is N = V · cos β − U with U = γ_w · h · b / cos β; h is the vertical height of the wedge above the surface, b a width, V = γ · h · b. h and b cancel, γ_w / (γ · cos²β) remains. The infinite slope above uses γ_w / γ: for the same β, F in water is therefore smaller here than ${S.FwT}.`));
+  if (single) {
+    const r = ratio(first);
+    const same = lowest ? lowest
+      : first.wet ? '' : given(tx('Das ist derselbe Wert wie bei der unendlich langen Böschung ohne Wasser.', 'This is the same value as for the infinite slope without water.'));
+    return at + res(line(`${lhs} = ${lim}`, first.wet ? wet : dry, r.tex, f.safe(w.F), '', r.calc)) + (first.wet ? height : '') + same;
+  }
+  // mehrere Abschnitte: Mittel von F je Abschnitt, gewichtet mit dem Anteil an der Last (Wörter statt neuer Zeichen)
+  const share = L('Anteil', 'share');
+  let out = at + eq(`${lhs} = ${lim} = \\dfrac{\\sum \\text{${share}} \\cdot F}{\\sum \\text{${share}}},\\qquad \\text{${share}} = \\gamma \\cdot \\left(\\text{${L('oben', 'top')}}^2 - \\text{${L('unten', 'bottom')}}^2\\right)`);
+  out += eq([anyDry ? `F = ${dry}` : '', anyWet ? `${anyDry ? '\\text{' + L('im Wasser', 'in water') + ': } ' : ''}F = ${wet}` : ''].filter(Boolean).join(',\\qquad '));
+  const yo = f.input(berm1 ? berm1.y : g.H);
+  out += given(tx(
+    `Die Fuge ist an Schichtgrenzen${anyWet && anyDry ? ' und am Wasserspiegel' : ''} geteilt; oben und unten sind die Höhen eines Abschnitts über dem Fuss. Anteil: sein Anteil an der Last. Der dünne Keil ist am Fuss 0 hoch und wird nach oben gleichmässig höher; gemeinsame Faktoren sind gekürzt.${s.load ? ` Die Auflast steht am oberen Ende (${yo} m) und zählt mit φ der Schicht dort; ihr Anteil ist 2 · ${ctx.design ? 'q_d' : 'q'} · oben.` : ''}`,
+    `The surface is divided at layer boundaries${anyWet && anyDry ? ' and at the water level' : ''}; top and bottom are the heights of a section above the toe. Share: its share of the load. The thin wedge has height 0 at the toe and grows evenly upwards; common factors are cancelled.${s.load ? ` The surcharge acts at the upper end (${yo} m) and counts with φ of the layer there; its share is 2 · ${ctx.design ? 'q_d' : 'q'} · top.` : ''}`));
+  if (anyWet) out += height;
+  if (s.lost.length) {
+    const many = s.lost.length > 1;
+    const names = (word) => s.lost.join(', ').replace(/, ([^,]*)$/, ` ${word} $1`);
+    const [de, en] = [names('und'), names('and')];
+    const part = wholeLayer(s);
+    out += given(tx(
+      `Schicht${many ? 'en' : ''} ${de}: Der Wasserdruck trägt mehr als die Last (F wäre negativ). Es bleibt keine Reibung, darum F = 0.${part ? ` Es zählt jede Schicht als Ganzes${s.load ? ', die oberste mit der Auflast' : ''}: Ein negativer Abschnitt zählt mit, solange die Summe seiner Schicht positiv ist; sonst haben alle ihre Abschnitte F = 0.` : ''}`,
+      `Layer${many ? 's' : ''} ${en}: the water pressure carries more than the load (F would be negative). No friction remains, so F = 0.${part ? ` Each layer counts as a whole${s.load ? ', the top one with the surcharge' : ''}: a negative section counts as long as the sum of its layer is positive; otherwise all its sections have F = 0.` : ''}`));
+  }
+  const fi = (v) => fixed(v, Math.max(3, ctx.Fdigits + 1));
+  let num = 0;
+  let den = 0;
+  const texN = [];
+  const texD = [];
+  const push = (gi, Fi) => {
+    const a = f.force(gi);
+    const b = fi(Fi);
+    texN.push(`${a} \\cdot ${par(b)}`);
+    texD.push(a);
+    num += Number(a) * Number(b);
+    den += Number(a);
+    return [a, b];
+  };
+  const rows = [];
+  if (s.load) {
+    const [a, b] = push(s.load.g, s.load.F);
+    rows.push(`<tr>${td(escapeHtml(L('Auflast', 'Surcharge')), false)}${td(yo)}${td('')}${td(`q = ${f.input(s.load.q)}`)}${td(f.soil(s.load.phi))}${td(a)}${td(b)}</tr>`);
+  }
+  for (const p of s.parts) {
+    const [a, b] = push(p.g, p.F);
+    rows.push(`<tr>${td(`${p.nr}${p.wet && anyDry ? ` (${escapeHtml(L('im Wasser', 'in water'))})` : ''}`, false)}${td(f.len(p.y2))}${td(f.len(p.y1))}${td(plainNum(p.gamma))}${td(f.soil(p.phi))}${td(a)}${td(b)}</tr>`);
+  }
+  out += tableHtml('gb-sol-wedge-limit', [th(escapeHtml(L('Schicht', 'Layer')), false), th(escapeHtml(L('oben', 'top'))), th(escapeHtml(L('unten', 'bottom'))), th('γ'), th(S.phiT.replace(/_d$/, '<sub>d</sub>')), th(escapeHtml(L('Anteil', 'Share'))), th('F')], rows);
+  out += unitsLine(tx(`oben, unten in m; γ in kN/m³${s.load ? ' (q in kN/m²)' : ''}; ${S.phiT} in °; Anteil in kN/m; β = ${rb}°`, `top, bottom in m; γ in kN/m³${s.load ? ' (q in kN/m²)' : ''}; ${S.phiT} in °; share in kN/m; β = ${rb}°`));
+  out += res(line(lhs, '', `\\dfrac{${texN.join(' + ')}}{${texD.join(' + ')}}`, f.safe(w.F), '', num / den));
+  return out + lowest + given(tx(
+    'Der Keil mittelt über die ganze Fuge. Der Überschlag oben rechnet jede Schicht für sich und gibt darum andere Werte.',
+    'The wedge averages over the whole surface. The infinite slope above treats each layer separately and therefore gives other values.'));
+}
+
 // Minimum am Rand θ → β (ohne Kohäsion): Der Keil wird beliebig dünn, G, N, T und R gehen gegen 0 – Zahlen dazu
 // wären nur Nullen. Gezeigt werden die Formeln und der Grenzwert F = R_Keil/T.
 function limitWedgeSteps(ctx, sl, body) {
@@ -1126,23 +1484,14 @@ function limitWedgeSteps(ctx, sl, body) {
     ));
   if (ctx.explain) {
     body += why(tx('Warum liegt das Minimum am Rand?', 'Why is the minimum at the limit?'), [
-      tx('Ohne Kohäsion wächst der Widerstand nur mit N. Je steiler die Fuge, desto kleiner R_Keil/T – am kleinsten, wenn sie in der Böschungsfläche liegt. Das ist die unendlich lange Böschung.',
-        'Without cohesion the resistance only grows with N. The steeper the surface, the smaller R_wedge/T – smallest when it lies in the slope face. That is the infinite slope.'),
+      tx('Ohne Kohäsion wächst der Widerstand nur mit N. Je steiler die Fuge, desto kleiner R_Keil/T – am kleinsten, wenn sie in der Böschungsfläche liegt.',
+        'Without cohesion the resistance only grows with N. The steeper the surface, the smaller R_wedge/T – smallest when it lies in the slope face.'),
     ]);
   }
   addStep(ctx, L('Ebene Gleitfuge: Lasten und Kräfte', 'Planar slip surface: loads and forces'), body);
 
   let body2 = wedgeResistIntro(ctx);
-  body2 += res(`F_{\\text{${S.wedge}}${S.fd}} = \\lim_{\\theta \\to \\beta} \\dfrac{${wedgeR(ctx)}}{T} = ${underlined(f.safe(w.F))}`);
-  const P = S.phiT; // φ bzw. φ_d (Bemessungswerte)
-  body2 += given(berm1
-    ? tx(
-      `Das Minimum liegt am Rand θ → β. Ohne Kohäsion gibt der Starrkörper dann den Wert der unendlich langen Böschung für den untersten Teil (F = tan ${P} / tan β mit β = ${plainNum(sl.geometry.beta)}°, mit Wasser entsprechend kleiner). Der Überschlag oben nimmt je Schicht den steilsten Teil und kann darum kleiner sein.`,
-      `The minimum lies at the limit θ → β. Without cohesion the rigid body then gives the value of the infinite slope for the lowest part (F = tan ${P} / tan β with β = ${plainNum(sl.geometry.beta)}°, correspondingly smaller with water). The infinite slope above takes the steepest part for each layer and can therefore be smaller.`)
-    : tx(
-      `Das Minimum liegt am Rand θ → β. Ohne Kohäsion gibt der Starrkörper dann den Wert der unendlich langen Böschung (F = tan ${P} / tan β, mit Wasser entsprechend kleiner).`,
-      `The minimum lies at the limit θ → β. Without cohesion the rigid body then gives the value of the infinite slope (F = tan ${P} / tan β, correspondingly smaller with water).`,
-    ));
+  body2 += limitValueHtml(ctx, sl, berm1);
   body2 += scanTable(ctx, w);
   addStep(ctx, L('Ebene Gleitfuge: Widerstand und Sicherheit', 'Planar slip surface: resistance and factor of safety'), body2);
 }
@@ -1185,6 +1534,28 @@ function pointWhere(g, p, isEntry) {
   if (g.toe && near(p.y, g.toe.y) && p.x < g.toe.x) return L('vor dem Fuss', 'in front of the toe');
   return L('auf der Böschung', 'on the slope face');
 }
+
+// Satz zu flachen Kreisen ohne Kohäsion: Unter Wasser liegen sie unter F∞; liegt das Hangwasser erst d unter dem Gelände, gehen ganz flache
+// gegen den trockenen Wert, tiefere reichen ins Wasser und können unter F∞ liegen
+function shallowText(ctx, sl) {
+  const water = sl.geometry && sl.geometry.water;
+  if (water && water.kind === 'parallel' && water.depth > EPS) {
+    const d = ctx.f.input(water.depth);
+    return [
+      `Ohne Kohäsion nähern sich ganz flache Kreise dem Wert ohne Wasser (${ctx.S.trT}), denn das Wasser liegt erst d = ${d} m unter dem Gelände. Reicht ein Kreis ins Wasser, kann sein F auch unter F∞ liegen: Die Lamellen rechnen den Wasserdruck mit der lotrechten Wasserhöhe (sichere Seite).`,
+      `Without cohesion, very shallow circles approach the value without water (${ctx.S.trT}), because the water lies d = ${d} m below the ground surface. If a circle reaches into the water, its F can also lie below F∞: the slices take the water pressure from the vertical height of water (safe side).`,
+      '', '',
+    ];
+  }
+  const wet = wetC0(sl);
+  return [
+    `Ohne Kohäsion nähern sich flache Kreise nahe der Oberfläche dem Wert der unendlich langen Böschung.${wet ? ' Mit Wasser liegen sie darunter: Die Lamellen rechnen den Wasserdruck mit der lotrechten Wasserhöhe (sichere Seite).' : ''}`,
+    `Without cohesion, shallow circles close to the surface approach the value of the infinite slope.${wet ? ' With water they lie below it: the slices take the water pressure from the vertical height of water (safe side).' : ''}`,
+    'darum ', 'therefore ',
+  ];
+}
+// Rechnet F∞ einer Schicht ohne Kohäsion mit Wasser?
+const wetC0 = (sl) => ((sl.infinite && sl.infinite.rows) || []).some((r) => !(r.c > 0) && (r.parts || [r]).some((s) => s.case === 'wet' || (s.case === 'm' && s.m > EPS)));
 
 function circleStep(ctx, sl) {
   const c = sl.circle;
@@ -1231,7 +1602,7 @@ function circleStep(ctx, sl) {
         `h_min = ${hm} m is the height of the lowest part of the slope: between berms a single part can also slide on its own.`,
       ));
     }
-    body += note(tx(
+    body += given(tx(
       'Gültig ist ein Kreis, wenn der Gleitkörper zwischen Ein- und Austritt mindestens b_min breit ist und der Bogen dazwischen unter dem Gelände liegt. So zählt kein Abbröckeln einer dünnen Schale an der Oberfläche.',
       'A circle is valid if the sliding body is at least b_min wide between entry and exit and the arc in between lies below the ground surface. So the crumbling of a thin shell at the surface does not count.',
     ));
@@ -1239,7 +1610,7 @@ function circleStep(ctx, sl) {
     const H = f.input(g.H);
     const mw = f.len(g.minWidth);
     body += eq(line('b_{\\min}', '\\max(1,\\ 0.5 \\cdot H)', `\\max(1,\\ 0.5 \\cdot ${H})`, mw, 'm', Math.max(1, 0.5 * Number(H)), false));
-    body += note(tx(
+    body += given(tx(
       'Gültig ist ein Kreis, wenn der Gleitkörper zwischen Ein- und Austritt mindestens b_min breit ist und der Bogen dazwischen unter dem Gelände liegt. So zählt kein Abbröckeln einer dünnen Schale an der Oberfläche.',
       'A circle is valid if the sliding body is at least b_min wide between entry and exit and the arc in between lies below the ground surface. So the crumbling of a thin shell at the surface does not count.',
     ));
@@ -1286,9 +1657,10 @@ function circleStep(ctx, sl) {
     }
   }
   if ((sl.warnings || []).some((w) => w && w.code === 'slShallowC0')) {
+    const shallow = shallowText(ctx, sl);
     body += given(tx(
-      `Ohne Kohäsion nähern sich flache Kreise nahe der Oberfläche dem Wert der unendlich langen Böschung. Gesucht wird darum erst ab einer Mindestbreite des Gleitkörpers${search.thin ? '' : ` (b_min${finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : ''})`}.`,
-      `Without cohesion, shallow circles close to the surface approach the value of the infinite slope. The search therefore starts at a minimum width of the sliding body${search.thin ? '' : ` (b_min${finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : ''})`}.`,
+      `${shallow[0]} Gesucht wird ${shallow[2]}erst ab einer Mindestbreite des Gleitkörpers${search.thin ? '' : ` (b_min${finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : ''})`}.`,
+      `${shallow[1]} The search ${shallow[3]}starts at a minimum width of the sliding body${search.thin ? '' : ` (b_min${finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : ''})`}.`,
     ));
   }
   if (ctx.explain) {
@@ -1311,13 +1683,21 @@ function slicesStep(ctx, sl) {
   const Zi = `${S.Z}_i`;
   const Ai = `${S.A}_i`;
   const ma = 'm_{\\alpha,i}';
+  const edges = bermsOf(sl.geometry).length ? { de: ', Bermenkanten', en: ', berm edges' } : { de: '', en: '' };
   let body = note(tx(
-    `Der Gleitkörper wird in ${slices.length} lotrechte Lamellen geteilt: ${SLICES} gleich breite, dazu Grenzen an den Knicken des Geländes (Fuss, Böschungskante)${hasP ? ', an den Schichtgrenzen und an den Rändern der Auflast' : ' und an den Schichtgrenzen'} und schmalere an den steilen Enden des Kreises (höchstens 5° Bogen je Lamelle). Jede Lamelle liegt mit ihrer Basis in einer Schicht.`,
-    `The sliding body is divided into ${slices.length} vertical slices: ${SLICES} of equal width, plus boundaries at the kinks of the ground surface (toe, top edge)${hasP ? ', at the layer boundaries and at the edges of the surcharge' : ' and at the layer boundaries'}, and narrower ones at the steep ends of the circle (at most 5° of arc per slice). The base of each slice lies in one layer.`,
+    `Der Gleitkörper wird in ${slices.length} lotrechte Lamellen geteilt: ${SLICES} gleich breite, dazu Grenzen an den Knicken des Geländes (Fuss${edges.de}, Böschungskante)${hasP ? ', an den Schichtgrenzen und an den Rändern der Auflast' : ' und an den Schichtgrenzen'} und schmalere an den steilen Enden des Kreises (höchstens 5° Bogen je Lamelle). Jede Lamelle liegt mit ihrer Basis in einer Schicht.`,
+    `The sliding body is divided into ${slices.length} vertical slices: ${SLICES} of equal width, plus boundaries at the kinks of the ground surface (toe${edges.en}, top edge)${hasP ? ', at the layer boundaries and at the edges of the surcharge' : ' and at the layer boundaries'}, and narrower ones at the steep ends of the circle (at most 5° of arc per slice). The base of each slice lies in one layer.`,
   ));
   body += eq(`F = \\dfrac{\\sum ${Zi} / ${ma}}{\\sum ${Ai}}`);
   body += eq(`${Zi} = ${S.cI} \\cdot b_i + ${net} \\cdot \\tan${S.phiI},\\qquad ${Ai} = ${load} \\cdot \\sin\\alpha_i`);
-  body += eq(`${ma} = \\cos\\alpha_i + \\dfrac{\\sin\\alpha_i \\cdot \\tan${S.phiI}}{F},\\qquad \\sin\\alpha_i = \\dfrac{x_i - x_M}{R}${hasU ? ',\\qquad U_i = u_i \\cdot b_i' : ''}`);
+  body += eq(`${ma} = \\cos\\alpha_i + \\dfrac{\\sin\\alpha_i \\cdot \\tan${S.phiI}}{F},\\qquad \\sin\\alpha_i = \\dfrac{x_i - x_M}{R}`);
+  if (hasU) {
+    body += eq(`U_i = u_i \\cdot b_i,\\qquad u_i = \\gamma_w \\cdot h_{w,i},\\qquad h_{w,i} = y_w - ${arcSym()}`);
+    body += given(tx(
+      'h_w,i ist die lotrechte Wasserhöhe über der Basis in der Mitte der Lamelle. y_w ist dort die Höhe der Wasserlinie, höchstens die des Geländes; liegt sie unter dem Kreis, ist h_w,i = 0.',
+      'h_w,i is the vertical height of water above the base at the middle of the slice. y_w is the height of the water line there, at most that of the ground surface; if it lies below the circle, h_w,i = 0.',
+    ));
+  }
   if (ctx.design) {
     body += given(tx(
       `Mit Bemessungswerten: c_d und φ_d je Schicht, P_i aus q_d; F ist hier F_d.`,
@@ -1346,9 +1726,13 @@ function slicesStep(ctx, sl) {
   ));
   if (!ctx.explain) {
     body += given(tx(
-      `Teilung: ${SLICES} gleich breite Lamellen, zusätzlich geteilt an Fuss, Böschungskante${hasP ? ', Schichtgrenzen und Rändern der Auflast' : ' und Schichtgrenzen'} sowie an den steilen Enden des Kreises. Das gibt ${slices.length} Lamellen.`,
-      `Division: ${SLICES} slices of equal width, additionally divided at the toe, the top edge${hasP ? ', layer boundaries and the edges of the surcharge' : ' and layer boundaries'} and at the steep ends of the circle. This gives ${slices.length} slices.`,
+      `Teilung: ${SLICES} gleich breite Lamellen, zusätzlich geteilt an Fuss${edges.de}, Böschungskante${hasP ? ', Schichtgrenzen und Rändern der Auflast' : ' und Schichtgrenzen'} sowie an den steilen Enden des Kreises (höchstens 5° Bogen je Lamelle). Das gibt ${slices.length} Lamellen.`,
+      `Division: ${SLICES} slices of equal width, additionally divided at the toe${edges.en}, the top edge${hasP ? ', layer boundaries and the edges of the surcharge' : ' and layer boundaries'} and at the steep ends of the circle (at most 5° of arc per slice). This gives ${slices.length} slices.`,
     ));
+  }
+  // Auflast eingegeben, aber hinter dem Kreis: Die Spalte P zeigt sonst ohne ein Wort lauter Nullen
+  if (hasP && !slices.some((s) => finite(s.P) && s.P > EPS)) {
+    body += given(tx('Die Auflast liegt neben dem Gleitkörper: P_i = 0 an jeder Lamelle.', 'The surcharge lies beside the sliding body: P_i = 0 at every slice.'));
   }
   body += sliceTableHtml(ctx, c, hasP, hasU);
   // eine Lamelle mit Zahlen: die mit dem grössten Antrieb
@@ -1368,6 +1752,19 @@ function slicesStep(ctx, sl) {
   addStep(ctx, L('Lamellen nach Bishop', 'Slices (Bishop)'), body);
 }
 
+// Sehr dünner Gleitkörper (grösster Antrieb unter 1 kN/m): Kräfte mit so vielen Stellen, dass er drei gültige Ziffern hat;
+// sonst standen in der Beispiel-Lamelle lauter 0.00. Ist er unter 10 cm dick, bekommen auch Breiten, Lagen und Höhen so viele Stellen,
+// dass h drei gültige Ziffern hat („0.007 · 19 · 0.000 ≈ 0.000041“ war nicht nachrechenbar)
+function thinForces(ctx, slices) {
+  const most = (Array.isArray(slices) ? slices : []).reduce((t, s) => (s && finite(s.drive) ? Math.max(t, s.drive) : t), 0);
+  if (!(most > 0) || most >= 1) return ctx.f;
+  const places = Math.max(ctx.d, Math.min(6, sigDecimals(most, 3)));
+  const thick = slices.reduce((t, s) => (s && finite(s.h) ? Math.max(t, s.h) : t), 0);
+  if (!(thick > 0) || thick >= 0.1) return { ...ctx.f, force: (v) => fixed(v, places) };
+  const n = Math.max(ctx.f.fineDigits, Math.min(7, sigDecimals(thick, 3)));
+  return { ...ctx.f, force: (v) => fixed(v, places), fineDigits: n, fine: (v) => fixed(v, n), height: (v) => fixed(v, n) };
+}
+
 // Auflast P und Wasserdruck U in den Lamellen eines Kreises (Spalten der Tabelle, Glieder der Formeln)
 const sliceLoads = (sl, slices) => ({
   hasP: slices.some((s) => finite(s.P) && Math.abs(s.P) > EPS) || Boolean(sl.geometry.load && sl.geometry.load.q > 0),
@@ -1384,12 +1781,12 @@ function sliceTableHtml(ctx, c, hasP, hasU, rowAttr = 'data-slice') {
   const S = ctx.S;
   const slices = c.slices;
   let body = '';
-  const head = [th('i', false), th('b'), th('h'), th('α'), th('W')];
+  const head = [th('i', false), th('x'), th('b'), th('h'), th('α'), th('W')];
   if (hasP) head.push(th('P'));
   if (hasU) head.push(th('U = u·b'));
   head.push(th(ctx.design ? 'φ<sub>d</sub>' : 'φ'), th(ctx.design ? 'c<sub>d</sub>' : 'c'), th('m<sub>α</sub>'), th(`${S.Z}`), th(`${S.Z}/m<sub>α</sub>`), th(`${S.A}`));
   const rows = slices.map((s) => {
-    const cells = [td(s.i, false), td(widthText(f, s.b)), td(f.len(s.h)), td(htmlNum(f.alpha(s.alpha))), td(f.force(s.W))];
+    const cells = [td(s.i, false), td(htmlNum(f.fine(s.xM))), td(f.fine(s.b)), td(f.height(s.h)), td(htmlNum(f.alpha(s.alpha))), td(f.force(s.W))];
     if (hasP) cells.push(td(f.force(s.P)));
     if (hasU) cells.push(td(f.force(s.U)));
     cells.push(td(f.soil(s.phi)), td(f.soil(s.c)), td(f.mAlpha(s.mAlpha)), td(htmlNum(f.force(s.num))), td(htmlNum(f.force(s.resist))), td(htmlNum(f.force(s.drive))));
@@ -1398,15 +1795,15 @@ function sliceTableHtml(ctx, c, hasP, hasU, rowAttr = 'data-slice') {
   const sums = c.sums || {};
   const numSum = slices.reduce((t, s) => t + (finite(s.num) ? s.num : 0), 0);
   const bSum = slices.reduce((t, s) => t + (finite(s.b) ? s.b : 0), 0);
-  const footCells = [td('Σ', false), td(f.len(bSum)), td(''), td(''), td(f.force(sums.W))];
+  const footCells = [td('Σ', false), td(''), td(f.len(bSum)), td(''), td(''), td(f.force(sums.W))];
   if (hasP) footCells.push(td(f.force(sums.P)));
   if (hasU) footCells.push(td(f.force(sums.U)));
   footCells.push(td(''), td(''), td(''), td(htmlNum(f.force(numSum))), td(htmlNum(f.force(sums.resist))), td(htmlNum(f.force(sums.drive))));
   const foot = `<tr class="sum">${footCells.join('')}</tr>`;
   const table = tableHtml('gb-sol-slices', head, rows, foot);
   const units = unitsLine(tx(
-    `b, h in m; α, ${S.phiT} in °; ${S.cT} in kN/m²; W${hasP ? ', P' : ''}${hasU ? ', U' : ''}, ${S.Z}, ${S.A} in kN/m; m_α mit F = ${f.safe(mF(c))}${rowAttr === 'data-slice' && finite(c.F) && c.F > 0 ? ' aus dem nächsten Schritt' : ''}`,
-    `b, h in m; α, ${S.phiT} in °; ${S.cT} in kN/m²; W${hasP ? ', P' : ''}${hasU ? ', U' : ''}, ${S.Z}, ${S.A} in kN/m; m_α with F = ${f.safe(mF(c))}${rowAttr === 'data-slice' && finite(c.F) && c.F > 0 ? ' from the next step' : ''}`,
+    `x (Mitte der Lamelle), b, h in m; α, ${S.phiT} in °; ${S.cT} in kN/m²; W${hasP ? ', P' : ''}${hasU ? ', U' : ''}, ${S.Z}, ${S.A} in kN/m; m_α mit F = ${f.small(mF(c))}${rowAttr === 'data-slice' && finite(c.F) && c.F > 0 ? ' aus dem nächsten Schritt' : ''}`,
+    `x (middle of the slice), b, h in m; α, ${S.phiT} in °; ${S.cT} in kN/m²; W${hasP ? ', P' : ''}${hasU ? ', U' : ''}, ${S.Z}, ${S.A} in kN/m; m_α with F = ${f.small(mF(c))}${rowAttr === 'data-slice' && finite(c.F) && c.F > 0 ? ' from the next step' : ''}`,
   ));
   if (ctx.mode === 'overview') {
     const summary = escapeHtml(L(`Lamellentabelle (${slices.length} Lamellen)`, `Table of slices (${slices.length} slices)`));
@@ -1438,17 +1835,17 @@ function exampleSlice(ctx, c, s, anyP, anyU, g = null) {
   // nur, was an dieser Lamelle wirkt (keine Zeile „U = 0.00 · 0.13 = 0.00“)
   const hasP = anyP && finite(s.P) && s.P > EPS;
   const hasU = anyU && finite(s.U) && s.U > EPS;
-  const b = f.len(s.b);
+  const b = f.fine(s.b);
   const cc = f.soil(s.c);
   const phi = f.soil(s.phi);
   const a = f.alpha(s.alpha);
   const W = f.force(s.W);
   const P = hasP ? f.force(s.P) : '0';
   const U = hasU ? f.force(s.U) : '0';
-  const F = f.safe(mF(c));
+  const F = f.small(mF(c));
   let out = sub(tx(`Beispiel: Lamelle ${i} (grösster Antrieb)`, `Example: slice ${i} (largest driving force)`));
   if (finite(s.yG) && finite(s.yB) && finite(s.xM) && c.center && finite(c.center.x) && finite(c.center.y)) {
-    const dg = Math.max(3, ctx.d);
+    const dg = f.fineDigits;
     const [yG, yM, xi, xM, R] = [s.yG, c.center.y, s.xM, c.center.x, c.R].map((v) => fixed(v, dg));
     const h = fixed(s.h, dg);
     // in kurzen Zeilen: In einer einzigen lief die Rechnung am Handy über den Rand
@@ -1459,16 +1856,15 @@ function exampleSlice(ctx, c, s, anyP, anyU, g = null) {
   }
   const parts = g && finite(s.yG) && finite(s.yB) ? sliceWeight(g, s) : null;
   if (parts) {
-    const list = parts.map((p) => ({ g: plainNum(p.gamma), h: fixed(p.h, Math.max(3, ctx.d)) }));
-    const b3 = fixed(s.b, Math.max(3, ctx.d));
+    const list = parts.map((p) => ({ g: plainNum(p.gamma), h: fixed(p.h, f.fineDigits) }));
     const inner = list.map((p) => `${p.g} \\cdot ${p.h}`).join(' + ');
-    out += eq(line(`W_{${i}}`, '', `${b3} \\cdot ${list.length > 1 ? `(${inner})` : inner}`, W, 'kN/m', Number(b3) * list.reduce((t, p) => t + Number(p.g) * Number(p.h), 0), false));
+    out += eq(line(`W_{${i}}`, '', `${b} \\cdot ${list.length > 1 ? `(${inner})` : inner}`, W, 'kN/m', Number(b) * list.reduce((t, p) => t + Number(p.g) * Number(p.h), 0), false));
   }
   if (finite(s.xM) && c.center && finite(c.center.x)) {
     // so viele Stellen, dass α aus den gezeigten Zahlen herauskommt (kleine Kreise brauchen mehr als 2)
     const parts3 = (n) => [s.xM, c.center.x, c.R].map((v) => fixed(v, n));
     const angle = ([p, q, r]) => (Math.asin(Math.max(-1, Math.min(1, (Number(p) - Number(q)) / Number(r)))) * 180) / Math.PI;
-    let places = Math.max(2, ctx.d);
+    let places = f.fineDigits;
     while (places < 4 && f.alpha(angle(parts3(places))) !== a) places++;
     const [x, xM, R] = parts3(places);
     out += eq(`\\alpha_{${i}} = \\arcsin\\dfrac{x_{${i}} - x_M}{R} = \\arcsin\\dfrac{${x} - ${par(xM)}}{${R}} ${relation(angle([x, xM, R]), a)} ${a}^\\circ`);
@@ -1503,9 +1899,16 @@ function exampleSlice(ctx, c, s, anyP, anyU, g = null) {
 // P_i = q · b_i; b wie beim Gewicht mit 3 Stellen, sonst geht die Zeile bei schmalen Lamellen nicht auf
 function loadRow(ctx, s) {
   const f = ctx.f;
-  const b = fixed(s.b, Math.max(3, ctx.d));
+  const b = fixed(s.b, f.fineDigits);
   const q = plainNum(Math.round((s.P / s.b) * 1000) / 1000);
   return eq(line(`P_{${s.i}}`, `${ctx.design ? 'q_d' : 'q'} \\cdot b_{${s.i}}`, `${q} \\cdot ${b}`, f.force(s.P), 'kN/m', Number(q) * Number(b), false));
+}
+
+// h_w,i = y_w − y der Basis, mit der Wasserlinie über der Mitte der Lamelle (höchstens das Gelände)
+function headRow(s, gw, n, base) {
+  if (!finite(s.yB) || !finite(s.u)) return '';
+  const [yw, yB, h] = [fixed(s.yB + s.u / gw, n), fixed(s.yB, n), fixed(s.u / gw, n)];
+  return eq(line(`h_{w,${s.i}}`, `y_w - ${base}`, `${yw} - ${par(yB)}`, h, 'm', Number(yw) - Number(yB), false));
 }
 
 // u_i = γ_w · h_w,i und U_i = u_i · b_i
@@ -1513,9 +1916,10 @@ function waterRow(ctx, s, g) {
   const f = ctx.f;
   const gw = g && finite(g.gammaW) && g.gammaW > 0 ? g.gammaW : 10;
   const u = f.force(s.u);
-  const h = fixed(s.u / gw, Math.max(3, ctx.d));
-  const b = fixed(s.b, Math.max(3, ctx.d));
-  return eq(line(`u_{${s.i}}`, `\\gamma_w \\cdot h_{w,${s.i}}`, `${plainNum(gw)} \\cdot ${h}`, u, 'kN/m^2', gw * Number(h), false))
+  const h = fixed(s.u / gw, f.fineDigits);
+  const b = fixed(s.b, f.fineDigits);
+  return headRow(s, gw, f.fineDigits, arcSym())
+    + eq(line(`u_{${s.i}}`, `\\gamma_w \\cdot h_{w,${s.i}}`, `${plainNum(gw)} \\cdot ${h}`, u, 'kN/m^2', gw * Number(h), false))
     + eq(line(`U_{${s.i}}`, `u_{${s.i}} \\cdot b_{${s.i}}`, `${u} \\cdot ${b}`, f.force(s.U), 'kN/m', Number(u) * Number(b), false));
 }
 
@@ -1539,11 +1943,22 @@ function iterationHtml(ctx, c, brief = false) {
     const steps = its.length - 1;
     body += note(tx(`${steps} ${steps === 1 ? 'Schritt' : 'Schritte'} bis zur Toleranz.`, `${steps} ${steps === 1 ? 'step' : 'steps'} to the tolerance.`));
   } else {
-    // ohne Scherwiderstand (φ = 0 und c = 0) gibt es nichts zu iterieren
-    body += given(tx('Ohne Scherwiderstand (φ = 0 und c = 0) ist F = 0; es gibt nichts zu iterieren (m_α mit F = 1).', 'Without shear resistance (φ = 0 and c = 0) F = 0; there is nothing to iterate (m_α with F = 1).'));
+    // ohne Widerstand (φ = 0 und c = 0, oder der Wasserdruck trägt das ganze Gewicht) gibt es nichts zu iterieren
+    const soil = c.slices.some((s) => s.phi > 0 || s.c > 0);
+    body += soil ? given(tx(
+      'Der Wasserdruck trägt hier das ganze Gewicht der Lamellen (U_i ≥ W_i): Es bleibt keine Reibung, F ist 0; es gibt nichts zu iterieren (m_α mit F = 1).',
+      'The water pressure carries the whole weight of the slices here (U_i ≥ W_i): no friction remains, F is 0; there is nothing to iterate (m_α with F = 1).',
+    )) : given(tx('Ohne Scherwiderstand (φ = 0 und c = 0) ist F = 0; es gibt nichts zu iterieren (m_α mit F = 1).', 'Without shear resistance (φ = 0 and c = 0) F = 0; there is nothing to iterate (m_α with F = 1).'));
   }
   return body;
 }
+
+// F strebt gegen 0: Die Gleichung hat kein F > 0 (Reibung ohne Kohäsion, Wasserdruck fast so gross wie das Gewicht)
+const nearZero = (c) => finite(c.F) && c.F > 0 && c.F < 1e-4;
+const nearZeroText = () => given(tx(
+  'F ist hier praktisch 0: Nach Abzug des Wasserdrucks bleibt so wenig Reibung, dass die Gleichung keine Lösung F > 0 hat. F wird mit jedem Schritt kleiner; m_α wird dabei sehr gross und Z_i / m_α fast 0.',
+  'F is practically 0 here: after subtracting the water pressure so little friction remains that the equation has no solution F > 0. F becomes smaller with every step; m_α becomes very large and S_i / m_α almost 0.',
+));
 
 function iterationStep(ctx, sl) {
   const c = sl.circle;
@@ -1561,7 +1976,8 @@ function iterationStep(ctx, sl) {
   const b = f.force(sums.drive);
   const Fshown = fixed(c.F, ctx.FdigitsCircle);
   body += res(line(`F_{\\text{${S.circle}}${S.fd}}`, `\\dfrac{\\sum ${S.Z}_i / ${ma}}{\\sum ${S.A}_i}`, `\\dfrac{${a}}{${b}}`, Fshown, '', Number(a) / Number(b)));
-  body += note(tx('Mit diesem F ergeben beide Seiten der Gleichung denselben Wert: Die Tabelle oben ist damit gerechnet.', 'With this F both sides of the equation give the same value: the table above is calculated with it.'));
+  if (nearZero(c)) body += nearZeroText();
+  else body += note(tx('Mit diesem F ergeben beide Seiten der Gleichung denselben Wert: Die Tabelle oben ist damit gerechnet.', 'With this F both sides of the equation give the same value: the table above is calculated with it.'));
   if (ctx.explain) {
     body += why(tx('Warum die Mittelung?', 'Why the averaging?'), [
       tx('Ohne Mittelung kann die Folge hin und her springen. Der Mittelwert aus altem und neuem F dämpft das, die Folge läuft ruhig auf den Endwert zu.',
@@ -1743,12 +2159,36 @@ const crackWater = (j) => {
   const ck = crackOf(j);
   return ck && finite(ck.Pw) && ck.Pw > 0 && finite(ck.water) ? ck : null;
 };
-// z_0 mit den Zahlen der Schicht am Riss
-function crackLimit(ctx, l) {
+// z_0 mit den Zahlen der Schicht am Riss; q: Auflast über dem Riss (sie drückt den Boden zusammen, die Zugzone reicht um
+// q/γ weniger tief)
+function crackLimit(ctx, l, q = 0) {
   if (!l || !finite(l.c) || !finite(l.phi) || !(l.gamma > 0)) return '';
   const [cc, phi, g] = [ctx.f.soil(l.c), ctx.f.soil(l.phi), plainNum(l.gamma)];
-  const z = (2 * l.c) / (l.gamma * tanD(45 - l.phi / 2));
-  return eq(line('z_0', '', `\\dfrac{2 \\cdot ${cc}}{${g} \\cdot \\tan(45^\\circ - ${phi}^\\circ/2)}`, ctx.f.len(z), 'm', (2 * Number(cc)) / (Number(g) * tanD(45 - Number(phi) / 2)), false));
+  const z = (2 * l.c) / (l.gamma * tanD(45 - l.phi / 2)) - q / l.gamma;
+  const calc = (2 * Number(cc)) / (Number(g) * tanD(45 - Number(phi) / 2));
+  const qs = q > 0 ? ctx.f.soil(q) : '';
+  return eq(line('z_0', '', `\\dfrac{2 \\cdot ${cc}}{${g} \\cdot \\tan(45^\\circ - ${phi}^\\circ/2)}${q > 0 ? ` - \\dfrac{${qs}}{${g}}` : ''}`, ctx.f.len(z), 'm', calc - (q > 0 ? Number(qs) / Number(g) : 0), false));
+}
+// Zugzone am Rissgrund mit Zahlen, wenn Wasser im Riss steht oder der Riss mehrere Schichten schneidet (dann gibt es kein z_0
+// aus einer Formel): σ'_v aus Boden, Auflast und Wasser, σ'_v · tan(45° − φ/2) ≤ 2 · c
+function crackStress(ctx, g, ck, q) {
+  const f = ctx.f;
+  const parts = g.layers.map((l) => ({ l, h: Math.min(ck.yTop, l.yTop ?? Infinity) - Math.max(ck.yBottom, l.yBottom ?? -Infinity) })).filter((p) => p.h > 1e-9);
+  if (!parts.length) return '';
+  const low = parts[parts.length - 1].l;
+  const gw = finite(g.gammaW) ? g.gammaW : 10;
+  const hw = finite(ck.water) && ck.water > 0 ? ck.water : 0;
+  const sv = parts.reduce((t, p) => t + p.l.gamma * p.h, 0) + q - gw * hw;
+  const list = parts.map((p) => [plainNum(p.l.gamma), f.len(p.h)]);
+  const [qs, hs, s] = [q > 0 ? f.soil(q) : '', hw > 0 ? f.len(hw) : '', f.force(sv)];
+  const calc = list.reduce((t, [a, b]) => t + Number(a) * Number(b), 0) + Number(qs || 0) - (hs ? gw * Number(hs) : 0);
+  const [cc, phi] = [f.soil(low.c), f.soil(low.phi)];
+  const left = sv * tanD(45 - low.phi / 2);
+  const shown = f.force(left);
+  const limit = f.force(2 * low.c);
+  let out = eq(line("\\sigma'_v", '', `${list.map(([a, b]) => `${a} \\cdot ${b}`).join(' + ')}${qs ? ` + ${qs}` : ''}${hs ? ` - ${plainNum(gw)} \\cdot ${hs}` : ''}`, s, 'kN/m^2', calc, false));
+  out += eq(`${s} \\cdot \\tan(45^\\circ - ${phi}^\\circ/2) ${relation(Number(s) * tanD(45 - Number(phi) / 2), shown)} ${shown} ${Number(shown) > Number(limit) ? '\\approx' : '\\le'} 2 \\cdot ${cc} ${relation(2 * Number(cc), limit)} ${limit}${unit('kN/m^2')}`);
+  return out;
 }
 function freeCrackHtml(ctx, sl, j) {
   const ck = crackOf(j);
@@ -1761,14 +2201,22 @@ function freeCrackHtml(ctx, sl, j) {
     `Zugriss: Bindiger Boden nimmt kaum Zug auf und kann oben lotrecht aufreissen. Der Gleitkörper endet deshalb an einem Riss bei ${at[0]} tief (von ${at[1]} bis ${at[2]}); am Riss wirkt keine Kohäsion. Der Riss steht dort, wo F am kleinsten wird, höchstens so tief wie die Zugzone nach Rankine.`,
     `Tension crack: cohesive soil can hardly take tension and may crack vertically near the top. The sliding body therefore ends at a crack at ${at[0]} deep (from ${at[1]} to ${at[2]}); no cohesion acts at the crack. The crack is placed where F becomes smallest, at most as deep as the tension zone by Rankine.`,
   ));
-  // z_0 nur, wo es gilt: Riss in einer Schicht und ohne Wasser (mit Auflast reicht die Zugzone weniger tief als z_0). Eine
-  // Formel, damit der zugeklappte Schritt sie ganz zeigt
+  // z_0 nur, wo es gilt: Riss in einer Schicht und ohne Wasser; eine Auflast über dem Riss zieht q/γ ab (Prüfrunde 3: z_0
+  // stand ohne sie da, 1.20 statt 0.15 m). Sonst steht die Bedingung am Rissgrund mit Zahlen
   const w = crackWater(j);
   const layers = sl.geometry && Array.isArray(sl.geometry.layers) ? sl.geometry.layers : [];
+  const load = sl.geometry && sl.geometry.load;
+  const q = load && finite(load.q) && load.q > 0 && ck.x >= load.x1 - 1e-9 && ck.x <= (load.x2 ?? Infinity) + 1e-9 ? load.q : 0;
   const oneLayer = layers.some((l) => ck.yTop <= l.yTop + 1e-6 && (!finite(l.yBottom) || ck.yBottom >= l.yBottom - 1e-6));
-  const z0 = !w && oneLayer ? `,\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot ${c}}{\\gamma \\cdot \\tan(45^\\circ - ${S}/2)}` : '';
+  const z0 = !w && oneLayer ? `,\\qquad z_c \\le z_0 = \\dfrac{2 \\cdot ${c}}{\\gamma \\cdot \\tan(45^\\circ - ${S}/2)}${q > 0 ? ` - \\dfrac{${ctx.S.q}}{\\gamma}` : ''}` : '';
   out += eq(`\\sigma'_v \\cdot K_a - 2 \\cdot ${c} \\cdot \\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ${S}/2)${z0}`);
-  if (z0) out += crackLimit(ctx, layers.find((l) => ck.yTop <= l.yTop + 1e-6 && (!finite(l.yBottom) || ck.yBottom >= l.yBottom - 1e-6)));
+  const terms = [['Bodengewicht', 'weight of the soil'], q > 0 ? ['Auflast', 'surcharge'] : null].filter(Boolean);
+  out += given(tx(
+    `σ'_v ist die lotrechte Spannung am Rissgrund: ${terms.map((t) => t[0]).join(' plus ')}${w ? ' minus Wasserdruck' : ''}.${q > 0 ? ' Der Riss steht unter der Auflast; sie drückt den Boden zusammen, die Zugzone reicht darum weniger tief.' : ''}`,
+    `σ'_v is the vertical stress at the bottom of the crack: ${terms.map((t) => t[1]).join(' plus ')}${w ? ' minus water pressure' : ''}.${q > 0 ? ' The crack lies below the surcharge, which compresses the soil; the tension zone is therefore less deep.' : ''}`,
+  ));
+  if (z0) out += crackLimit(ctx, layers.find((l) => ck.yTop <= l.yTop + 1e-6 && (!finite(l.yBottom) || ck.yBottom >= l.yBottom - 1e-6)), q);
+  else out += crackStress(ctx, sl.geometry, ck, q);
   if (w) {
     const gw = sl.geometry && finite(sl.geometry.gammaW) ? sl.geometry.gammaW : 10;
     const hw = f.len(w.water);
@@ -1821,7 +2269,7 @@ function freeSurfaceStep(ctx, sl) {
     `Limit angles by Rankine: no segment is steeper than the active wedge, α ≤ 45° + ${S_PHI(ctx)}/2 (towards the entry), or steeper than the passive one, α ≥ −(45° − ${S_PHI(ctx)}/2) (towards the exit), with ${S_PHI(ctx)} of the layer in the middle of the segment${rk[1] ? ` (${rk[1]})` : ''}.`,
   ));
   const width = finite(j.width) ? j.width : j.entry.x - j.exit.x;
-  const thick = finite(j.thickness) ? [`, Dicke t = ${f.len(j.thickness)} m`, `, thickness t = ${f.len(j.thickness)} m`] : ['', ''];
+  const thick = finite(j.thickness) ? [`, Dicke t = ${f.len(j.thickness)} m (grösster lotrechter Abstand zum Gelände)`, `, thickness t = ${f.len(j.thickness)} m (largest vertical distance to the ground surface)`] : ['', ''];
   body += given(tx(
     `Eintritt (rechts, ${freeWhere(g, j.entry)}) bei ${pt(j.entry)} m, Austritt (links, ${freeWhere(g, j.exit)}) bei ${pt(j.exit)} m; Breite des Gleitkörpers ${f.len(width)} m${thick[0]}.`,
     `Entry (right, ${freeWhere(g, j.entry)}) at ${pt(j.entry)} m, exit (left, ${freeWhere(g, j.exit)}) at ${pt(j.exit)} m; width of the sliding body ${f.len(width)} m${thick[1]}.`,
@@ -1865,12 +2313,12 @@ function freeSurfaceStep(ctx, sl) {
 function freeTableHtml(ctx, j, hasP, hasU) {
   const f = ctx.f;
   const slices = j.slices;
-  const head = [th('i', false), th('b'), th('h'), th('α'), th('W')];
+  const head = [th('i', false), th('x'), th('y'), th('b'), th('h'), th('α'), th('W')];
   if (hasP) head.push(th('P'));
   if (hasU) head.push(th('u'));
   head.push(th(ctx.design ? 'φ<sub>d</sub>' : 'φ'), th(ctx.design ? 'c<sub>d</sub>' : 'c'), th('m<sub>θ</sub>'), th('R<sub>i</sub>'), th('T'), th('Q'));
   const rows = slices.map((s) => {
-    const cells = [td(s.i, false), td(widthText(f, s.b)), td(f.len(s.h)), td(htmlNum(f.alpha(s.alpha))), td(f.force(s.W))];
+    const cells = [td(s.i, false), td(htmlNum(f.fine(s.xM))), td(htmlNum(f.fine(s.yB))), td(f.fine(s.b)), td(f.len(s.h)), td(htmlNum(f.alpha(s.alpha))), td(f.force(s.W))];
     if (hasP) cells.push(td(f.force(s.P)));
     if (hasU) cells.push(td(f.force(s.u)));
     cells.push(td(f.soil(s.phi)), td(f.soil(s.c)), td(f.mAlpha(s.den)), td(htmlNum(f.force(s.resist))), td(htmlNum(f.force(s.drive))), td(htmlNum(f.force(s.Q))));
@@ -1879,33 +2327,33 @@ function freeTableHtml(ctx, j, hasP, hasU) {
   const sums = j.sums || {};
   const bSum = slices.reduce((t, s) => t + (finite(s.b) ? s.b : 0), 0);
   const qSum = j.residuals && finite(j.residuals.force) ? j.residuals.force : slices.reduce((t, s) => t + (finite(s.Q) ? s.Q : 0), 0);
-  const footCells = [td('Σ', false), td(f.len(bSum)), td(''), td(''), td(f.force(sums.W))];
+  const footCells = [td('Σ', false), td(''), td(''), td(f.len(bSum)), td(''), td(''), td(f.force(sums.W))];
   if (hasP) footCells.push(td(f.force(sums.P)));
   if (hasU) footCells.push(td(''));
   footCells.push(td(''), td(''), td(''), td(''), td(''), td(htmlNum(zeroFixed(qSum, ctx.d >= 2 ? ctx.d : 2))));
   const table = tableHtml('gb-sol-slices gb-sol-free-slices', head, rows, `<tr class="sum">${footCells.join('')}</tr>`);
   const Ft = ctx.design ? 'F_d' : 'F';
   const units = unitsLine(tx(
-    `b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R_i, T, Q in kN/m; m_θ und Q mit ${Ft} = ${f.safe(j.F)} und θ_Q = ${htmlNum(f.theta(j.theta))}°`,
-    `b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R_i, T, Q in kN/m; m_θ and Q with ${Ft} = ${f.safe(j.F)} and θ_Q = ${htmlNum(f.theta(j.theta))}°`,
+    `x, y: Mitte der Basis; x, y, b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R_i, T, Q in kN/m; m_θ und Q mit ${Ft} = ${f.iter(j.F)} und θ_Q = ${htmlNum(f.theta(j.theta))}°`,
+    `x, y: middle of the base; x, y, b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R_i, T, Q in kN/m; m_θ and Q with ${Ft} = ${f.iter(j.F)} and θ_Q = ${htmlNum(f.theta(j.theta))}°`,
   ));
   return boxed(ctx, 'gb-sol-slices-box', L(`Lamellentabelle (${slices.length} Lamellen)`, `Table of slices (${slices.length} slices)`), table + units);
 }
 
 // Beispiel-Lamelle der Fläche (grösster Antrieb T): l, V, R, T, m_θ, Q mit F und θ der Lösung
-function freeExampleSlice(ctx, j, s, anyP, anyU, Hw = 0) {
+function freeExampleSlice(ctx, j, s, anyP, anyU, Hw = 0, gw = 10) {
   const f = ctx.f;
   const i = s.i;
   const hasP = anyP && finite(s.P) && s.P > EPS;
   const hasU = anyU && finite(s.u) && s.u > EPS;
-  const b = f.len(s.b);
+  const b = f.fine(s.b);
   const cc = f.soil(s.c);
   const phi = f.soil(s.phi);
   const a = f.alpha(s.alpha);
   const tht = f.theta(j.theta);
-  const Fs = f.safe(j.F);
+  const Fs = f.iter(j.F); // mit zwei Stellen gab ΣQ nicht 0 (0.93 statt 0.00)
   let out = sub(tx(`Beispiel: Lamelle ${i} (grösster Antrieb T)`, `Example: slice ${i} (largest driving force T)`));
-  const l = f.len(s.l);
+  const l = f.fine(s.l);
   out += eq(line(`l_{${i}}`, `\\dfrac{b_{${i}}}{\\cos\\alpha_{${i}}}`, `\\dfrac{${b}}{\\cos ${a}^\\circ}`, l, 'm', Number(b) / cosD(a), false));
   const W = f.force(s.W);
   let V = W;
@@ -1923,6 +2371,9 @@ function freeExampleSlice(ctx, j, s, anyP, anyU, Hw = 0) {
   let Rcalc;
   if (hasU) {
     const u = f.force(s.u);
+    const hw = f.fine(s.u / gw);
+    out += headRow(s, gw, Math.max(3, ctx.d), 'y_i');
+    out += eq(line(`u_{${i}}`, `\\gamma_w \\cdot h_{w,${i}}`, `${plainNum(gw)} \\cdot ${hw}`, u, 'kN/m^2', gw * Number(hw), false));
     Rnum = `${cc} \\cdot ${l} + (${V} \\cdot \\cos ${a}^\\circ${pwR} - ${u} \\cdot ${l}) \\cdot \\tan ${phi}^\\circ`;
     Rcalc = Number(cc) * Number(l) + (Vn * cosD(a) - pwRn - Number(u) * Number(l)) * tanD(phi);
   } else if (Pw) {
@@ -1955,15 +2406,16 @@ function freeSlicesStep(ctx, sl) {
   const anyP = slices.some((s) => finite(s.P) && s.P > EPS);
   const anyU = slices.some((s) => finite(s.u) && s.u > EPS);
   const V = anyP ? 'V_i' : 'W_i';
-  let body = note(tx(
+  let body = given(tx(
     `Der Gleitkörper wird in ${slices.length} lotrechte Lamellen geteilt: gleich breite, dazu Grenzen an den Knickpunkten der Fläche, an den Knicken des Geländes${anyP ? ', an den Schichtgrenzen und an den Rändern der Auflast' : ' und an den Schichtgrenzen'}. In jeder Lamelle ist die Basis gerade und liegt in einer Schicht.`,
     `The sliding body is divided into ${slices.length} vertical slices: equal widths, plus boundaries at the kinks of the surface, at the kinks of the ground surface${anyP ? ', at the layer boundaries and at the edges of the surcharge' : ' and at the layer boundaries'}. In each slice the base is straight and lies in one layer.`,
   ));
   body += eq(`Q_i = \\dfrac{R_i / F - T_i}{m_{\\theta,i}},\\qquad m_{\\theta,i} = \\cos(\\alpha_i - \\theta_Q) \\cdot \\left(1 + \\dfrac{\\tan(\\alpha_i - \\theta_Q) \\cdot \\tan${S.phiI}}{F}\\right)`);
   body += eq(`R_i = ${S.cI} \\cdot l_i + (${V} \\cdot \\cos\\alpha_i${anyU ? ' - u_i \\cdot l_i' : ''}) \\cdot \\tan${S.phiI},\\qquad T_i = ${V} \\cdot \\sin\\alpha_i,\\qquad l_i = \\dfrac{b_i}{\\cos\\alpha_i}${anyP ? ',\\qquad V_i = W_i + P_i' : ''}`);
+  if (anyU) body += eq(`u_i = \\gamma_w \\cdot h_{w,i},\\qquad h_{w,i} = y_w - y_i`);
   body += given(tx(
-    `Q_i ist die Resultierende der beiden Zwischenkräfte an Lamelle i, um θ_Q gegen die Waagrechte geneigt und positiv in Gleitrichtung. R_i ist der Widerstand auf der Basis (Länge l_i)${anyU ? ' mit dem Porenwasserdruck u_i' : ''}, T_i der Antrieb aus dem Gewicht. α ist die Neigung der Basis, positiv, wo die Fläche zum Eintritt hin ansteigt (dort treibt die Lamelle), negativ nahe dem Austritt (dort hält sie). F und θ_Q sind für alle Lamellen dieselben; sie folgen aus dem nächsten Schritt, die Tabelle ist mit der Lösung gerechnet.`,
-    `Q_i is the resultant of the two interslice forces on slice i, inclined at θ_Q to the horizontal and positive in the sliding direction. R_i is the resistance on the base (length l_i)${anyU ? ' with the pore water pressure u_i' : ''}, T_i the driving force from the weight. α is the inclination of the base, positive where the surface rises towards the entry (there the slice drives), negative near the exit (there it resists). F and θ_Q are the same for all slices; they follow from the next step, and the table is calculated with the solution.`,
+    `Q_i ist die Resultierende der beiden Zwischenkräfte an Lamelle i, um θ_Q gegen die Waagrechte geneigt und positiv in Gleitrichtung. R_i ist der Widerstand auf der Basis (Länge l_i)${anyU ? ' mit dem Porenwasserdruck u_i (h_w,i: lotrechte Wasserhöhe über der Mitte der Basis y_i; y_w: Höhe der Wasserlinie dort, höchstens die des Geländes)' : ''}, T_i der Antrieb aus dem Gewicht. α ist die Neigung der Basis, positiv, wo die Fläche zum Eintritt hin ansteigt (dort treibt die Lamelle), negativ nahe dem Austritt (dort hält sie). F und θ_Q sind für alle Lamellen dieselben; sie folgen aus dem nächsten Schritt, die Tabelle ist mit der Lösung gerechnet.`,
+    `Q_i is the resultant of the two interslice forces on slice i, inclined at θ_Q to the horizontal and positive in the sliding direction. R_i is the resistance on the base (length l_i)${anyU ? ' with the pore water pressure u_i (h_w,i: vertical height of water above the middle of the base y_i; y_w: height of the water line there, at most that of the ground surface)' : ''}, T_i the driving force from the weight. α is the inclination of the base, positive where the surface rises towards the entry (there the slice drives), negative near the exit (there it resists). F and θ_Q are the same for all slices; they follow from the next step, and the table is calculated with the solution.`,
   ));
   if (ctx.design) {
     body += given(tx(
@@ -1980,9 +2432,19 @@ function freeSlicesStep(ctx, sl) {
     const toN = (sym) => sym.replace(/,i}$/, ',n}').replace(/_i$/, '_n');
     body += eq(`R_n = ${toN(S.cI)} \\cdot l_n + (${anyP ? 'V_n' : 'W_n'} \\cdot \\cos\\alpha_n - P_w \\cdot \\sin\\alpha_n${anyU ? ' - u_n \\cdot l_n' : ''}) \\cdot \\tan${toN(S.phiI)},\\qquad T_n = ${anyP ? 'V_n' : 'W_n'} \\cdot \\sin\\alpha_n + P_w \\cdot \\cos\\alpha_n`);
   }
+  body += given(tx(
+    'F ist hier nicht ΣR_i / ΣT_i: Die Zwischenkräfte ändern den Druck auf die Basis und damit die Reibung. Dieser Teil steckt in m_θ,i, nicht in R_i.',
+    'F is not ΣR_i / ΣT_i here: the interslice forces change the pressure on the base and thus the friction. This part is contained in m_θ,i, not in R_i.',
+  ));
+  if (slices.some((s) => finite(s.resist) && s.resist < -EPS)) {
+    body += given(tx(
+      `R_i < 0 ist hier kein Fehler: An dieser Lamelle ist der Wasserdruck${wet ? ' (auf der Basis und im Riss)' : ''} grösser als der Teil des Gewichts, der auf die Basis drückt. R_i geht mit dem Minus in die Rechnung ein.`,
+      `R_i < 0 is not a mistake here: at this slice the water pressure${wet ? ' (on the base and in the crack)' : ''} is larger than the part of the weight that presses on the base. R_i enters the calculation with its minus sign.`,
+    ));
+  }
   body += freeTableHtml(ctx, j, anyP, anyU);
   const ex = slices.reduce((best, s) => (finite(s.drive) && (!best || s.drive > best.drive) ? s : best), null);
-  if (ex) body += freeExampleSlice(ctx, j, ex, anyP, anyU, wet && ex === slices[slices.length - 1] ? wet.Pw : 0);
+  if (ex) body += freeExampleSlice(ctx, j, ex, anyP, anyU, wet && ex === slices[slices.length - 1] ? wet.Pw : 0, sl.geometry && finite(sl.geometry.gammaW) && sl.geometry.gammaW > 0 ? sl.geometry.gammaW : 10);
   if (ctx.explain) {
     body += why(tx('Warum parallele Zwischenkräfte?', 'Why parallel interslice forces?'), [
       tx('Zwischen zwei Lamellen wirken eine Normalkraft E und eine Schubkraft X. Bei vielen Lamellen sind das viel mehr Unbekannte, als es Gleichungen gibt. Spencer nimmt an, dass alle Zwischenkräfte dieselbe Neigung θ_Q haben (X = E · tan θ_Q).',
@@ -2044,6 +2506,21 @@ function freeForcesHtml(ctx, j) {
   return boxed(ctx, 'gb-sol-forces-box', L(`Zwischenkräfte (${list.length} Grenzen)`, `Interslice forces (${list.length} boundaries)`), table + units);
 }
 
+// Moment einer Lamelle mit Zahlen: dieselbe wie im Beispiel der Lamellen (grösster Antrieb T)
+function freeMomentExample(ctx, j, P0) {
+  const f = ctx.f;
+  const s = j.slices.reduce((best, q) => (finite(q.drive) && (!best || q.drive > best.drive) ? q : best), null);
+  if (!P0 || !s || !finite(s.xM) || !finite(s.yB) || !finite(s.Q)) return '';
+  const th = f.theta(j.theta);
+  const [x, y, x0, y0] = [f.fine(s.xM), f.fine(s.yB), f.len(P0.x), f.len(P0.y)];
+  const arm = f.fine((s.xM - P0.x) * sinD(j.theta) - (s.yB - P0.y) * cosD(j.theta));
+  const Q = f.force(s.Q);
+  const thTex = String(th).startsWith('-') ? `(${th}^\\circ)` : `${th}^\\circ`;
+  return given(tx(`Hebelarm und Moment der Lamelle ${s.i}:`, `Lever arm and moment of slice ${s.i}:`))
+    + eq(line('a_i', '', `(${x} - ${par(x0)}) \\cdot \\sin ${thTex} - (${y} - ${par(y0)}) \\cdot \\cos ${thTex}`, arm, 'm', (Number(x) - Number(x0)) * sinD(th) - (Number(y) - Number(y0)) * cosD(th), false))
+    + eq(line('Q_i \\cdot a_i', '', `${Q} \\cdot ${par(arm)}`, f.force(s.Q * Number(arm)), 'kNm/m', Number(Q) * Number(arm), false));
+}
+
 // Schritt 3: Gleichgewicht der Kräfte und der Momente, Iteration, Lösung θ und F, Kontrolle, Zwischenkräfte, Vergleich
 function freeEquilibriumStep(ctx, sl) {
   const j = sl.free;
@@ -2051,9 +2528,9 @@ function freeEquilibriumStep(ctx, sl) {
   const S = ctx.S;
   const FS = `F_{\\text{Spencer}${S.fd}}`;
   const ZK = L('S', 'Z'); // Zwischenkraft; deutsch nicht Z, das ist der Widerstand der Lamelle
-  let body = note(tx(
-    'Für ein festes θ_Q hat jede Bedingung ihr eigenes F: F_f aus dem Gleichgewicht der Kräfte (die Q_i heben sich auf) und F_m aus dem Gleichgewicht der Momente um einen festen Punkt P_0. Gesucht ist das θ_Q, bei dem beide gleich sind; dann ist der Gleitkörper im Gleichgewicht der Kräfte und der Momente.',
-    'For a fixed θ_Q each condition has its own F: F_f from the equilibrium of forces (the Q_i cancel out) and F_m from the equilibrium of moments about a fixed point P_0. We look for the θ_Q at which both are equal; then the sliding body is in equilibrium of forces and of moments.',
+  let body = given(tx(
+    'Für ein festes θ_Q hat jede Bedingung ihr eigenes F: F_f aus dem Gleichgewicht der Kräfte (die Q_i heben sich auf) und F_m aus dem Gleichgewicht der Momente um einen festen Punkt P_0. Beide findet man durch Probieren: F ändern, bis die Summe 0 ist. Gesucht ist das θ_Q, bei dem beide gleich sind; dann ist der Gleitkörper im Gleichgewicht der Kräfte und der Momente.',
+    'For a fixed θ_Q each condition has its own F: F_f from the equilibrium of forces (the Q_i cancel out) and F_m from the equilibrium of moments about a fixed point P_0. Both are found by trial: change F until the sum is 0. We look for the θ_Q at which both are equal; then the sliding body is in equilibrium of forces and of moments.',
   ));
   // Wasser im Zugriss: greift am Riss an (Höhe y_Pw), nicht in der Mitte der letzten Basis (y_n) – Zusatzglied im Moment
   const wet = crackWater(j);
@@ -2068,8 +2545,8 @@ function freeEquilibriumStep(ctx, sl) {
   }
   const P0 = j.point && finite(j.point.x) && finite(j.point.y) ? j.point : null;
   body += given(tx(
-    `(x_i | y_i): Mitte der Basis von Lamelle i${P0 ? `; Bezugspunkt P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. Sind die Kräfte im Gleichgewicht, ist das Moment um jeden Punkt gleich: Die Wahl von P_0 ändert die Lösung nicht.`,
-    `(x_i | y_i): middle of the base of slice i${P0 ? `; reference point P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. When the forces are in equilibrium, the moment is the same about every point: the choice of P_0 does not change the solution.`,
+    `a_i ist der Hebelarm von Q_i um P_0. (x_i | y_i): Mitte der Basis von Lamelle i${P0 ? `; Bezugspunkt P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. Sind die Kräfte im Gleichgewicht, ist das Moment um jeden Punkt gleich: Die Wahl von P_0 ändert die Lösung nicht.`,
+    `a_i is the lever arm of Q_i about P_0. (x_i | y_i): middle of the base of slice i${P0 ? `; reference point P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. When the forces are in equilibrium, the moment is the same about every point: the choice of P_0 does not change the solution.`,
   ));
   if (ctx.mode !== 'overview') body += freeIterationHtml(ctx, j);
 
@@ -2086,6 +2563,7 @@ function freeEquilibriumStep(ctx, sl) {
   if (finite(r.force) && finite(r.moment)) {
     body += given(tx('Kontrolle mit F und θ_Q der Lösung:', 'Check with F and θ_Q of the solution:'));
     body += eq(`\\sum Q_i = ${zeroFixed(r.force, n)}${unit('kN/m')},\\qquad \\sum Q_i \\cdot a_i${pwM} = ${zeroFixed(r.moment, n)}${unit('kNm/m')}`);
+    body += freeMomentExample(ctx, j, P0);
   }
   body += given(crackOf(j) ? tx(
     'Die Zwischenkräfte S entstehen Lamelle für Lamelle vom Austritt her; E ist der waagrechte, X der lotrechte Anteil. Am Riss ist S wieder 0 – das ist das Gleichgewicht der Kräfte (der Riss ist offen und überträgt nichts).',
@@ -2183,12 +2661,24 @@ function taylorNote(sl) {
 function infGovernsText(ctx, iv, other) {
   const fd = ctx.design ? ',d' : '';
   if (iv.governs) {
+    const [de, en] = slopePartNames(iv.g.parts);
     return given(tx(
-      `Massgebend ist die unendlich lange Böschung in Schicht ${iv.g.nr} (ohne Kohäsion): F∞${fd} ist kleiner als ${other === 'free' ? 'Gleitkreis und freie Gleitfläche' : `F_Kreis${fd}`}.`,
-      `The infinite slope in layer ${iv.g.nr} (without cohesion) governs: F∞${fd} is smaller than ${other === 'free' ? 'the slip circle and the free slip surface' : `F_circle${fd}`}.`,
+      `Massgebend ist die unendlich lange Böschung in Schicht ${iv.g.nr}${de ? `, ${de}` : ''} (ohne Kohäsion): F∞${fd} ist kleiner als ${other === 'free' ? 'Gleitkreis und freie Gleitfläche' : `F_Kreis${fd}`}.`,
+      `The infinite slope in layer ${iv.g.nr}${en ? `, ${en}` : ''} (without cohesion) governs: F∞${fd} is smaller than ${other === 'free' ? 'the slip circle and the free slip surface' : `F_circle${fd}`}.`,
     ));
   }
   return '';
+}
+
+// Ebene Gleitfuge kleiner als die Lamellenverfahren (F: ihr kleinstes): unter der Grenze die Warnung mit Zahlen (slWedgeLower, Entscheid vom
+// 26.12.2026), sonst nur der Satz text
+function wedgeAside(ctx, sl, F, text) {
+  const item = (sl.warnings || []).find((w) => w && w.code === 'slWedgeLower');
+  if (item) {
+    const own = message(item, { decimals: ctx.d });
+    return given(tx(own, own));
+  }
+  return sl.wedge && finite(sl.wedge.F) && lowerShown(ctx, sl.wedge.F, F) ? given(text) : '';
 }
 
 function proofStep(ctx, sl) {
@@ -2287,12 +2777,10 @@ function proofStep(ctx, sl) {
     ));
   }
   // ebene Gleitfuge kleiner als der Kreis (mit F∞ massgebend weiterhin gegen den Kreis verglichen)
-  if (wedge !== null && wedge < Fc - 1e-9) {
-    body += note(tx(
-      'Die ebene Gleitfuge gibt hier ein kleineres F als der Kreis: Auch dieser Bruchmechanismus verdient Beachtung.',
-      'The planar slip surface gives a smaller F than the circle here: this failure mechanism also deserves attention.',
-    ));
-  }
+  body += wedgeAside(ctx, sl, Fc, tx(
+    'Die ebene Gleitfuge gibt hier ein kleineres F als der Kreis: Auch dieser Bruchmechanismus verdient Beachtung.',
+    'The planar slip surface gives a smaller F than the circle here: this failure mechanism also deserves attention.',
+  ));
   body += taylorNote(sl);
   if (ctx.explain) {
     const fExplain = design
@@ -2300,10 +2788,16 @@ function proofStep(ctx, sl) {
         'F is the ratio of resisting to driving forces along the failure surface. F_d = 1 means: just in equilibrium with the design values. The reserve is already contained in φ_d, c_d and q_d.')
       : tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F = 1 heisst: gerade noch im Gleichgewicht. F_erf verlangt eine Reserve dazu.',
         'F is the ratio of resisting to driving forces along the failure surface. F = 1 means: just in equilibrium. F_req demands a reserve on top.');
+    // F∞ mit Wasser ist nicht tan φ / tan β: die Formel nennen, die zählt (Rechenprüfung 26.12.2026)
+    const wetCase = ((sl.infinite || {}).governing || {}).case;
+    const [thinDe, thinEn] = wetCase === 'wet'
+      ? ['Hier ist F∞ = (γ − γ_w)/γ · tan φ / tan β: gerechnet mit Wasser bis OK Gelände, das parallel zum Hang strömt. Liegt das Wasser tiefer, ist das die sichere Seite.', 'Here F∞ = (γ − γ_w)/γ · tan φ / tan β: calculated with water up to ground level, flowing parallel to the slope. If the water lies deeper, this is on the safe side.']
+      : wetCase && wetCase !== 'dry' ? ['F∞ hängt nur von φ, β und dem Anteil des Wassers ab (Schritt „Sicherheit im Überschlag“).', 'F∞ only depends on φ, β and the share of the water (step “Rough estimate of safety”).']
+        : ['Sie ist F∞ = tan φ / tan β.', 'It is F∞ = tan φ / tan β.'];
     body += iv.governs
       ? why(tx('Warum zählt hier die unendlich lange Böschung?', 'Why does the infinite slope count here?'), [
-        tx('In einer Schicht ohne Kohäsion hält nur die Reibung. Ein flacher Gleitkörper dicht unter der Oberfläche hat dann die Sicherheit F∞ = tan φ / tan β, egal, wie dünn er ist. Die Gleitkreise der Suche haben eine Mindestbreite; F∞ erfasst die schmaleren.',
-          'In a layer without cohesion only friction holds. A shallow sliding body just below the surface then has the factor of safety F∞ = tan φ / tan β, however thin it is. The slip circles searched have a minimum width; F∞ covers the narrower ones.'),
+        tx(`In einer Schicht ohne Kohäsion hält nur die Reibung. Ein flacher Gleitkörper dicht unter der Oberfläche hat dann immer dieselbe Sicherheit, egal, wie dünn er ist. ${thinDe} Die Gleitkreise der Suche haben eine Mindestbreite; F∞ erfasst die schmaleren.`,
+          `In a layer without cohesion only friction holds. A shallow sliding body just below the surface then always has the same factor of safety, however thin it is. ${thinEn} The slip circles searched have a minimum width; F∞ covers the narrower ones.`),
         fExplain,
       ])
       : why(tx('Warum ist der Kreis massgebend?', 'Why does the circle govern?'), [
@@ -2418,12 +2912,10 @@ function freeProofStep(ctx, sl, title) {
   }
   // ebene Gleitfuge kleiner als Kreis und freie Fläche (mit F∞ massgebend weiterhin gegen diese beiden verglichen)
   const Flam = j ? Math.min(Fc, j.F) : Fc;
-  if (wedge !== null && wedge < Flam - 1e-9) {
-    body += note(tx(
-      'Die ebene Gleitfuge gibt hier ein kleineres F als Kreis und freie Fläche: Auch dieser Bruchmechanismus verdient Beachtung.',
-      'The planar slip surface gives a smaller F than the circle and the free surface here: this failure mechanism also deserves attention.',
-    ));
-  }
+  body += wedgeAside(ctx, sl, Flam, tx(
+    'Die ebene Gleitfuge gibt hier ein kleineres F als Kreis und freie Fläche: Auch dieser Bruchmechanismus verdient Beachtung.',
+    'The planar slip surface gives a smaller F than the circle and the free surface here: this failure mechanism also deserves attention.',
+  ));
   body += taylorNote(sl);
   if (ctx.explain) {
     body += why(tx('Warum zählt die kleinere Sicherheit?', 'Why does the smaller factor of safety count?'), [
@@ -2489,6 +2981,7 @@ function slopeSolutionSteps(model, sl, opts = {}) {
       ? apartDigits(sl.circle.F, sl.free.F, ctx.mid)
       : sl.governs === 'infinite' && finite(infF) && finite(sl.circle.F) ? apartDigits(sl.circle.F, infF, ctx.mid) : ctx.Fdigits;
     // massgebender Kreis ganz in einer dünnen Schicht: eigene Abhilfe (remedies)
+    ctx.helps = helpsOf(sl);
     ctx.thin = sl.governs === 'circle' && sl.circle.search && sl.circle.search.thin ? sl.circle.search.thin : null;
     if (ctx.d < 2) ctx.blocks.push(roundingLine(ctx.d));
 
@@ -2501,9 +2994,12 @@ function slopeSolutionSteps(model, sl, opts = {}) {
     ctx.part = 'slopeWedge';
     wedgeSteps(ctx, sl);
     ctx.part = 'slopeCircle';
+    const plain = ctx.f;
+    ctx.f = thinForces(ctx, sl.circle.slices);
     circleStep(ctx, sl);
     slicesStep(ctx, sl);
     iterationStep(ctx, sl);
+    ctx.f = plain;
     // eigener Gleitkreis (nur eingeschaltet): im selben Abschnitt, vor dem Nachweis
     if (sl.ownCircle && typeof sl.ownCircle === 'object') ownCircleStep(ctx, sl);
     // freie Gleitfläche nach Spencer (nur mit dem Umschalter): eigener Abschnitt vor dem Nachweis

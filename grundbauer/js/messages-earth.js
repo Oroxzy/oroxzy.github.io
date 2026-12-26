@@ -29,8 +29,8 @@ export const MESSAGES = {
     `“Continue the lowest layer” is off: the passive layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,
   ),
   epKUndefined: (p) => L(
-    `Schicht ${layer(p)} (${sideDe(p)}): Für φ = ${num(p.phi)}°, α = ${num(p.alpha)}°, β = ${num(p.beta)}° ist der Erddruckbeiwert nicht definiert (z. B. Gelände steiler als φ).`,
-    `Layer ${layer(p)} (${sideEn(p)}): the earth pressure coefficient is not defined for φ = ${num(p.phi)}°, α = ${num(p.alpha)}°, β = ${num(p.beta)}° (e.g. ground steeper than φ).`,
+    `Schicht ${layer(p)} (${sideDe(p)}): Für φ = ${num(p.phi)}°, α = ${num(p.alpha)}°, β = ${num(p.beta)}° ist der Erddruckbeiwert nicht definiert (${p.side === 'passive' ? 'Gelände vor der Wand zu steil für dieses φ' : 'Gelände steiler als φ'} oder Wand zu stark geneigt).`,
+    `Layer ${layer(p)} (${sideEn(p)}): the earth pressure coefficient is not defined for φ = ${num(p.phi)}°, α = ${num(p.alpha)}°, β = ${num(p.beta)}° (${p.side === 'passive' ? 'ground in front of the wall too steep for this φ' : 'ground steeper than φ'} or wall too strongly inclined).`,
   ),
   epPolygonSingular: (p) => L(
     `Kräfteparallelogramm (${sideDe(p)}): Zerlegung nicht möglich, weil cos θ = 0 (θ = ${num(p.value)}°).`,
@@ -56,6 +56,15 @@ export const MESSAGES = {
       `Passive Schicht ${layer(p)}: Das Gelände vor der Wand steigt mit β_p = ${num(p.beta)}° steiler an als φ = ${num(p.phi)}°. So steil steht nichtbindiger Boden nicht; K_ph = ${num(p.value)}${flatDe(p)} ist viel zu gross (unsichere Seite).`,
       `Passive layer ${layer(p)}: the ground in front of the wall rises at β_p = ${num(p.beta)}°, steeper than φ = ${num(p.phi)}°. Cohesionless soil does not stand that steeply; K_ph = ${num(p.value)}${flatEn(p)} is far too large (unsafe side).`,
     )),
+  // geneigte Wand vor der Baugrube (α_p), Entscheid 26.12.2026: ab +10° ebene Gleitfläche, ab −10° Kohäsionsanteil
+  epPassiveTilt: (p) => L(
+    `Passive Schicht ${layer(p)}: Bei der Wandneigung α_p = ${num(p.alpha)}° (10° oder mehr) überschätzt die Formel nach Coulomb den Erdwiderstand merklich (unsichere Seite): K_ph = ${num(p.value)}${Number.isFinite(p.upright) && p.upright > 0 ? ` (bei senkrechter Wand ${num(p.upright)})` : ''}. Vorsichtiger ist α_p = 0.`,
+    `Passive layer ${layer(p)}: with the wall inclination α_p = ${num(p.alpha)}° (10° or more) the Coulomb formula noticeably overestimates the passive earth pressure (unsafe side): K_ph = ${num(p.value)}${Number.isFinite(p.upright) && p.upright > 0 ? ` (vertical wall: ${num(p.upright)})` : ''}. α_p = 0 is more cautious.`,
+  ),
+  epPassiveTiltCohesion: (p) => L(
+    `Passive Schicht ${layer(p)}: Bei α_p = ${num(p.alpha)}° ist der Kohäsionsanteil 2·c·√K_ph zu gross (unsichere Seite). Der Erdwiderstand dieser Schicht kann dadurch einige Prozent zu gross sein, bei starker Neigung 10 % und mehr.`,
+    `Passive layer ${layer(p)}: with α_p = ${num(p.alpha)}° the cohesion term 2·c·√K_ph is too large (unsafe side). The passive earth pressure of this layer may therefore be a few percent too large, with strong inclination 10% or more.`,
+  ),
   epMinPressureUndefined: (p) => L(
     `Schicht ${layer(p)}: Der Mindesterddruck mit φ = 40° ist für diese Winkel nicht definiert und wird nicht angesetzt.`,
     `Layer ${layer(p)}: the minimum earth pressure with φ = 40° is not defined for these angles and is not applied.`,
@@ -63,6 +72,11 @@ export const MESSAGES = {
   epMinPressurePhiHigh: (p) => L(
     `Schicht ${layer(p)}: φ = ${num(p.phi)}° ist grösser als 40°; der Mindesterddruck mit φ = 40° liegt über dem Erddruck ohne Kohäsion.`,
     `Layer ${layer(p)}: φ = ${num(p.phi)}° exceeds 40°; the minimum earth pressure with φ = 40° is larger than the earth pressure without cohesion.`,
+  ),
+  // Entscheid des Nutzers 26.12.2026; Stützmauer und Spundwand haben eigene Texte (wallPSoleHolding, spSoleLoad)
+  epSoleLoad: (p) => L(
+    `Die Auflast auf der Sohle (${num(p.value)} kN/m²) erhöht den Erdwiderstand E_ph. Nur ansetzen, wenn sie dauernd da ist.`,
+    `The surcharge at excavation level (${num(p.value)} kN/m²) raises the passive resistance E_ph. Only use it if it is always there.`,
   ),
   epNoPassiveLayers: (p) => (p.T > 0
     ? L(

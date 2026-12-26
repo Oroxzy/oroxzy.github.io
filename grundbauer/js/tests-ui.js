@@ -70,7 +70,7 @@ function mockEp() {
     kind: 'active', E: 61.42, Egross: 70, Ec: 8.58, z: 3.111, phiMean: 28.5,
     parts: [
       part(),
-      part({ layerId: 1, nr: 2, piece: 1, top: 2, bottom: 3.5, h: 1.5, c: 8, governs: 'net', net: { top: -1.2, bottom: 6.4, E: 4.1, zRel: 1.1, tension: true, t0: 0.42 }, E: 4.1, z: 3.1, pTop: -1.2, pBottom: 6.4 }),
+      part({ layerId: 1, nr: 2, piece: 1, aboveGws: true, top: 2, bottom: 3.5, h: 1.5, c: 8, governs: 'net', net: { top: -1.2, bottom: 6.4, E: 4.1, zRel: 1.1, tension: true, t0: 0.42 }, E: 4.1, z: 3.1, pTop: -1.2, pBottom: 6.4 }),
       part({ layerId: 1, nr: 2, piece: 2, top: 3.5, bottom: 7, h: 3.5, wet: true, continued: true, c: 8, Kmin: 0.202, governs: 'min', min: { top: 12, bottom: 20, E: 40.58, zRel: 1.85 }, E: 40.58, z: 5.4, pTop: 12, pBottom: 20 }),
     ],
   };
@@ -614,6 +614,23 @@ async function exampleGroup() {
     checks.push(check(!failed.length, `Erddruck: alle Beispiele rechnen ohne Fehler (ep.ok)${failed.length ? ` – ${failed.join('; ')}` : ''}`));
     const html = earthExamples.map((e) => earthHtml(compute(sanitizeModel(clone(e.model)), modules).ep, { decimals: 2 }));
     checks.push(check(html.every((text) => text.includes('<table') && !/NaN|undefined/.test(text)), 'Erddruck-Tabelle für alle Beispiele ohne NaN/undefined'));
+    // Rechenprüfung 26.12.2026: Karte wie Lösungsweg – Teilung an der Kreuzung, δ_min, senkrechter Anteil des Wassers
+    const cardOf = (change) => {
+      const model = clone(EXAMPLES[0].model);
+      Object.assign(model, { H: 6, T: 0, alpha: 0, beta: 0, q: 0, gws: null, delta: '2/3', minPressure: true, layers: [{ id: 0, side: 'active', h: 20, gamma: 20, phi: 25, c: 10, ME: 30 }] }, change);
+      const { ep } = compute(sanitizeModel(model), modules);
+      return { ep, html: earthHtml(ep, { decimals: 2 }), text: plainText(earthHtml(ep, { decimals: 2 })) };
+    };
+    const split = cardOf({});
+    checks.push(check(Math.abs(split.ep.active.E - 74.69) < 0.01 && split.text.includes('74.69') && split.text.includes('1.1') && split.text.includes('1.2') && split.text.includes('wo Mindesterddruck und Erddruck mit Kohäsion gleich gross sind (z = 3.52 m)'), 'Karte: Schicht an der Kreuzung geteilt (1.1 und 1.2), mit Tiefe der Teilung'));
+    checks.push(check(!split.text.includes('über GWS') && !split.text.includes('unter GWS'), 'Karte: Teilung ohne Grundwasser trägt kein Kennzeichen „über/unter GWS“'));
+    checks.push(check(/Teilkräfte haben verschiedene/.test(split.text) && split.text.includes('δ/φ · 40°'), 'Karte: Mindesterddruck mit δ_min = δ/φ · 40° zerlegt'));
+    const onlyMin = cardOf({ layers: [{ id: 0, side: 'active', h: 20, gamma: 20, phi: 25, c: 60, ME: 30 }] });
+    checks.push(check(onlyMin.ep.active.parts.every((p) => p.governs === 'min') && onlyMin.text.includes('26.67°'), 'Karte: nur Mindesterddruck – δ = 2/3 · 40° = 26.67°'));
+    const tilted = cardOf({ alpha: -10, gws: 2, layers: [{ id: 0, side: 'active', h: 20, gamma: 20, phi: 30, c: 0, ME: 30 }] });
+    checks.push(check(tilted.html.includes('E<sub>av,ges</sub>') && tilted.text.includes('W · tan(−α) = 14.11'), 'Karte: geneigte Wand mit Wasser – E_av,ges und W_v = 80 · tan 10° = 14.11'));
+    const upright = cardOf({ gws: 2, layers: [{ id: 0, side: 'active', h: 20, gamma: 20, phi: 30, c: 0, ME: 30 }] });
+    checks.push(check(!upright.html.includes('E<sub>av,ges</sub>') && upright.text.includes('zerlegt wird nur der Bodenanteil'), 'Karte: senkrechte Wand – kein W_v'));
     if (modules.wall) {
       const wallExample = EXAMPLES.find((e) => e.model.mode === 'wall');
       const result = compute(sanitizeModel(clone(wallExample.model)), modules);
@@ -840,12 +857,22 @@ function resultGroup() {
   const sp0 = { N: 138.75, e: 0.256, valid: true };
   const dec = plainText(wallHtml({ ok: true,
     sliding: { ok: true, F: 1.33, required: 1, N: 151.25, gammaG: 0.8, Nd: 121, U: 12.5, gammaU: 1.2, Nnormal: 106, numerator: 60, denominator: 45, cohesionUsed: true, sole: { phi: 30, c: 10 },
-      cohesionWidth: { full: false, L: 1.55 }, deep: { skipped: false, psi: 5.71, N: 159.87, Rd: 76.92, Td: 30.26, F: 2.54 }, governing: 'sole' },
+      cohesionWidth: { full: false, L: 1.55 }, deep: { skipped: false, psi: 5.71, N: 159.87, Rd: 76.92, Td: 30.26, F: 2.54, ok: true }, soleOk: true, required: 1,
+      level: { depth: 5.1, U: 12.5, N: 118.4, Rd: 57.01, Td: 47.12, F: 1.21, ok: true }, governing: 'level' },
     soilPressure: { ...sp0, U: 12.5, kern: 0.42, sigmaMax: 69.69, sigmaMin: 41.31, inCore: true, maxAt: 'left', governing: 'withoutQ', cases: { withQ: { N: 150, e: 0.123, valid: true }, withoutQ: sp0 } } }, { decimals: 2 }));
   checks.push(check(dec.includes('Wasserdruck auf die Sohle U 12.50') && dec.includes('Eigenlast beim Gleiten N d = 0.80·N 121.00') && dec.includes('N′ = N d − 1.20·U 106.00') && dec.includes('b c = 3·(b/2 − e) 1.55')
-    && dec.includes('Tiefere Fuge (Schubnocke): Neigung ψ 5.7') && dec.includes('in der tieferen Fuge F G,N = 2.54; massgebend ist die Sohle')
+    && dec.includes('Tiefere Fuge (Schubnocke): Neigung ψ 5.7') && dec.includes('Waagrechte Fuge (Unterkante Nocke): Tiefe z UK 5.10') && dec.includes('Waagrechte Fuge: Normalkraft N′ 118.40') && dec.includes('F G = 1.21 ≥ 1.00')
+    && dec.includes('F G in der Sohle 1.33, in der tieferen Fuge F G,N = 2.54, in der waagrechten Fuge F G,UK = 1.21; massgebend ist die waagrechte Fuge')
     && dec.includes('N S = V S − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
-  'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
+  'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere und waagrechte Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
+  // ΣM_c behält sein Vorzeichen (Entscheid 26.12.2026): Unter der Kippachse vergrössert die Kohäsion das Kippmoment, und das steht da
+  const below = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90, cohesionRaw: -3.5 } }, { decimals: 2 }));
+  const none0 = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90, cohesionRaw: 0 } }, { decimals: 2 }));
+  checks.push(check(/vergrössert das Kippmoment\) ΣM c [−-]3\.50/.test(below) && !none0.includes('ΣM c'), 'Stützmauer-Karte: negatives ΣM_c steht da, mit passender Beschriftung'));
+  // „Nicht nachgewiesen“: Die Setzung nur, wenn eine gerechnet ist (Entscheid 26.12.2026)
+  const noSet = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90 } }, { decimals: 2 }));
+  const withSet = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90 }, settlement: { s: 0.01, sCm: 1, p: 80, B: 2 } }, { decimals: 2 }));
+  checks.push(check(noSet.includes('Nicht nachgewiesen: Grundbruch') && !/Setzung/.test(noSet) && withSet.includes('und die Setzung gibt es hier keinen Grenzwert'), 'Stützmauer-Karte: Satz „Nicht nachgewiesen“ nennt die Setzung nur, wenn sie gerechnet ist'));
   // Prüfrunde 26-12: Schubnocke – ΣM_p vorzeichenrichtig (+15.81 über, −20.11 unter der Kippachse = −4.30);
   // M_stb,d = 0.9·120 + 0.7·(−4.30) = 104.99, M_dst,d = 1.35·74 = 99.90, F_K = 1.051
   const keyTip = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.051, required: 1, stabRaw: 120, passiveSigned: true, passiveRaw: -4.3, passiveAboveRaw: 15.81,
@@ -1088,7 +1115,9 @@ function selfCheckGroup() {
   // Schubnocke: der kleinere F_G zählt – massgebend die tiefere Fuge (Entscheid 08.12.2026)
   const slideOf = (sliding) => (selfCheckTargets(wm, ep, { wall: { ...wall, sliding } }).find((t) => t.key === 'mSlide') || {}).value;
   checks.push(check(slideOf({ F: 1.42, trivial: false, governing: 'deep', deep: { F: 0.93 } }) === 0.93 && slideOf({ F: 1.42, trivial: false, governing: 'sole', deep: { F: 2.1 } }) === 1.42
-    && slideOf({ F: Infinity, trivial: true, governing: 'deep', deep: { F: 1.7 } }) === 1.7, 'Stützmauer mit Schubnocke: F_G der massgebenden Fuge'));
+    && slideOf({ F: Infinity, trivial: true, governing: 'deep', deep: { F: 1.7 } }) === 1.7
+    // waagrechte Fuge auf der Höhe der Nockenunterkante (Entscheid 26.12.2026)
+    && slideOf({ F: 1.42, trivial: false, governing: 'level', deep: { F: 1.6 }, level: { F: 1.18 } }) === 1.18, 'Stützmauer mit Schubnocke: F_G der massgebenden Fuge'));
   checks.push(check(groupTitle('sheet').includes('Spundwand') && groupTitle('hydraulic').includes('Grundbruch') && groupTitle('wall').includes('Kippen'), 'Überschriften für Spundwand, Grundbruch und Stützmauer'));
   return { title: 'Oberfläche: Eigene Lösung prüfen', checks };
 }

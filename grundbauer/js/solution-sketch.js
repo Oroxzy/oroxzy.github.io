@@ -1303,7 +1303,8 @@ function waterSketch(d) {
 }
 
 // Krafteck: waagrechter und senkrechter Anteil, Resultierende und Neigung; mit Wasserdruck der Bodenanteil (geneigt)
-// und W (waagrecht) getrennt, mit beiden Winkeln θ_Boden und θ_ges
+// und W (waagrecht) getrennt, mit beiden Winkeln θ_Boden und θ_ges. An der geneigten Wand steht das Wasser senkrecht auf der
+// Wandfläche: Seine Kraft ist dann auch im Bild geneigt, W_v ihr senkrechter Anteil (poly.EvWater)
 // d: { kind, poly, model, decimals, fmt }
 function polygonSketch(d) {
   const p = d.poly;
@@ -1319,12 +1320,15 @@ function polygonSketch(d) {
   const W = viewWidth(272);
   const x0 = 30;
   const size = 9.5;
-  const vText = `E_{${sub}v} = ${nf(Ev, dd)}`;
+  const Wv = water && fin(p.EvWater) ? p.EvWater : 0;
+  const tilted = Math.abs(Wv) > EPS;
+  const Evs = tilted && fin(p.Evw) ? p.Evw : Ev; // senkrechter Anteil des Bodens
+  const vText = `E_{${sub}v${tilted ? `,${L('ges', 'tot')}` : ''}} = ${nf(Ev, dd)}`;
   // rechts neben dem senkrechten Pfeil bleibt Platz für seine Zahl: bei kurzem Pfeil (kleines θ) gab es links keinen,
   // und E_v fehlte (Fable-Prüfung 06.12.2026)
-  const s = Math.min(196 / Eh, (W - 4 - x0 - 5 - richWidth(vText, readable(size), 600) - 1) / Eh, 78 / Math.max(Math.abs(Ev), EPS));
+  const s = Math.min(196 / Eh, (W - 4 - x0 - 5 - richWidth(vText, readable(size), 600) - 1) / Eh, 78 / Math.max(Math.max(0, Ev, Evs) - Math.min(0, Ev, Evs), EPS));
   const up = Ev < 0;
-  const yO = up ? 34 + Math.abs(Ev) * s : 36;
+  const yO = Math.min(Ev, Evs) < 0 ? 34 - Math.min(Ev, Evs) * s : 36;
   // Erddruck und Ruhedruck drücken von rechts auf die Wand, der Erdwiderstand von links: Das Krafteck zeigt dieselbe
   // Richtung wie die Zeichnungen (es war für beide Seiten nach rechts gezeichnet). h: Richtung der waagrechten Kraft;
   // at(): Platz einer Beschriftung, gerechnet für „nach rechts“, sonst gespiegelt
@@ -1335,23 +1339,24 @@ function polygonSketch(d) {
   const A = [mx(x0 + Es * s), yO];
   const B = [mx(x0 + Eh * s), yO];
   const C = [B[0], yO + Ev * s];
-  const D = [A[0], yO + Ev * s];
+  const D = [A[0], yO + Evs * s];
   const [xO, xA, xB] = [x0, x0 + Es * s, x0 + Eh * s]; // dieselben Punkte für at()
   const inside = (c, room) => (h > 0 ? c.x < W - room : c.x > room); // Platz bis zum Rand auf der Seite der Pfeilspitze
   const lab = new Labels(W);
   let body = '';
   const hSym = `E_{${sub}h}`;
-  const vSym = `E_{${sub}v}`;
   const tot = L('ges', 'tot');
   const deg = (v) => `${ang(v)}°`;
   const thetaAll = (Math.atan2(Ev, Eh) * 180) / Math.PI;
   const yOver = up ? yO + size + 5 : yO - 6; // Beschriftung der waagrechten Anteile auf der freien Seite
+  // Masslinie E_h,ges: über dem Krafteck, bei einer Resultierenden nach oben darunter – und unter dem Boden, wenn er nach unten drückt
+  const yDim = up ? yO + 22 + (Evs > 0 ? Evs * s + size + 3 : 0) : yO - 20;
   // waagrechte Anteile
   if (water) {
     body += skg('Es', arrow(O[0], O[1], A[0], A[1], kc, { w: 1.8, head: 6 }));
     body += skg('W', arrow(A[0], A[1], B[0], B[1], P.water, { w: 1.8, head: 6 }));
     const yb = up ? yO - 9 : yO + 9;
-    body += skg('Eh', dimH(O[0], B[0], up ? yO + 22 : yO - 20, { color: P.ink }));
+    body += skg('Eh', dimH(O[0], B[0], yDim, { color: P.ink }));
     lab.block(O[0], Math.min(yO, yb) - 2, B[0], Math.max(yO, yb) + 2);
   } else {
     body += skg('Eh', arrow(O[0], O[1], B[0], B[1], kc, { w: 1.8, head: 6 }));
@@ -1366,13 +1371,19 @@ function polygonSketch(d) {
   // θ nahm sonst den freien Platz unter dem Krafteck, und E_ph fiel weg – Fable-Prüfung 06.12.2026)
   const rA = Math.min(46, Math.max(26, Es * s * 0.6));
   const angles = [];
-  const yLow = Math.max(O[1], C[1]);
+  const yLow = Math.max(O[1], C[1], D[1], up && Evs > 0 ? yDim + size : 0);
   if (water) {
     // Bodenanteil: geneigt um θ_Boden; W schiebt die Spitze waagrecht weiter
     let soilPart = ln(O[0], O[1], D[0], D[1], kc, { w: 1.2, dash: '5 3' });
     const arcS = arcSvg(O[0], O[1], rA, [h, 0], [D[0] - O[0], D[1] - O[1]], kc, { w: 1.1 });
-    soilPart += arcS.svg;
-    body += skg('theta', soilPart) + ln(D[0], D[1], C[0], C[1], P.water, { w: 1, dash: '3 3' });
+    if (Math.hypot(D[0] - O[0], D[1] - O[1]) > 1) soilPart += arcS.svg; // ohne Bodenkraft (nur Wasser) kein Winkel zu zeichnen
+    body += skg('theta', soilPart);
+    if (tilted) {
+      // Boden: senkrechter Anteil an der Spitze seiner Kraft; Wasser: geneigte Kraft von dort zur Spitze der Resultierenden
+      if (Math.abs(D[1] - A[1]) > 4) body += skg('Evs', arrow(A[0], A[1], D[0], D[1], kc, { w: 1.1, head: 4 }));
+      body += skg('Wv', arrow(D[0], D[1], C[0], C[1], P.water, { w: 1.3, head: 5 }));
+      lab.blockLine([D, C]);
+    } else body += ln(D[0], D[1], C[0], C[1], P.water, { w: 1, dash: '3 3' });
     lab.blockLine([O, D]);
     const arcT = arcSvg(O[0], O[1], rA + 22, [h, 0], [C[0] - O[0], C[1] - O[1]], P.ink, { w: 1.1 });
     body += skg('thetaAll', arcT.svg);
@@ -1403,7 +1414,7 @@ function polygonSketch(d) {
   if (water) {
     labIn(lab, 'Es', () => lab.put([at((xO + xA) / 2, yOver, 'middle'), at(xO, yOver)], `${hSym} = ${nf(p.Ehw, dd)}`, { size, color: kc, weight: 600 }));
     labIn(lab, 'W', () => lab.put([at((xA + xB) / 2, yOver, 'middle'), at(xB, yOver, 'end'), at((xA + xB) / 2, yOver + (up ? 11 : -11), 'middle')], `W = ${nf(p.Ewater, dd)}`, { size, color: P.water, weight: 600 }));
-    labIn(lab, 'Eh', () => dimHLabel(lab, O[0], B[0], up ? yO + 22 : yO - 20, `E_{${sub}h,${tot}} = ${nf(Eh, dd)}`, { color: P.ink, size, below: up }));
+    labIn(lab, 'Eh', () => dimHLabel(lab, O[0], B[0], yDim, `E_{${sub}h,${tot}} = ${nf(Eh, dd)}`, { color: P.ink, size, below: up }));
   } else {
     labIn(lab, 'Eh', () => lab.put([at((xO + xB) / 2, yOver, 'middle'), at(xO, yOver)], `${hSym} = ${nf(Eh, dd)}`, { size, color: kc, weight: 600 }));
   }
@@ -1415,13 +1426,19 @@ function polygonSketch(d) {
   labIn(lab, 'E', () => lab.put([at(mid[0], mid[1] + below * (size + 6) + (below < 0 ? size : 0), 'middle'), at(xB - 4, C[1] + below * (size + 3), 'end'), at(mid[0], yLow + size + 14, 'middle'),
     at(xB, yLow + size + 14, 'end'), at(xO, yLow + size + 14), at(xB, yLow + 2 * size + 30, 'end'), at(xO, yLow + 2 * size + 30)],
     `E_{${sub}${water ? `,${tot}` : ''}} = ${nf(p.E, dd)} kN/m`, { size, color: P.ink, weight: 700 }));
+  if (tilted) {
+    const f = Ev >= Evs ? 1 : -1;
+    const [xm, ym] = [(xA + xB) / 2, (D[1] + C[1]) / 2];
+    labIn(lab, 'Wv', () => lab.put([at(xm, ym + f * (size + 6) + (f < 0 ? size : 0), 'middle'), at(xB + 5, C[1] + 2 * size + 6), at(xB + 5, yV - size - 3), at(xm, yLow + 2 * size + 8, 'middle'), at(xB, yLow + 3 * size + 34, 'end')], `W_v = ${nf(Wv, dd)}`, { size, color: P.water, weight: 600 }));
+    labIn(lab, 'Evs', () => lab.put([at(xA - 4, (A[1] + D[1]) / 2 + 3, 'end'), at(xA + 4, (A[1] + D[1]) / 2 + 3), at(xA + 4, D[1] + size + 2), at(xA - 4, D[1] + size + 2, 'end'), at(xO, yLow + 3 * size + 34)], `E_{${sub}v} = ${nf(Evs, dd)}`, { size, color: kc, weight: 600 }));
+  }
   angles.forEach((place) => place());
   if (up) lab.put([at(xB + 5, C[1] - 4), at(xB - 5, C[1] - 4, 'end'), ...[16, 28].flatMap((dy) => [at(xB + 5, C[1] - dy), at(xB, C[1] - dy, 'middle')]), at(xB + 5, yV + size + 5)], L('nach oben', 'upward'), { size: 8.5, color: P.muted });
   const name = passive ? L('Krafteck des Erdwiderstands', 'force triangle of the passive resistance') : d.kind === 'atRest' ? L('Krafteck des Ruhedrucks', 'force triangle of the earth pressure at rest') : L('Krafteck des Erddrucks', 'force triangle of the earth pressure');
   const aria = `${L('Skizze', 'Sketch')}: ${name}: ${L(`waagrechter Anteil (nach ${passive ? 'rechts' : 'links'}, zur Wand)`, `horizontal component (to the ${passive ? 'right' : 'left'}, towards the wall)`)} ${nf(Eh, dd)} kN/m${water ? ` (${L('Boden', 'soil')} ${nf(p.Ehw, dd)} + ${L('Wasser', 'water')} ${nf(p.Ewater, dd)})` : ''}, `
-    + `${L('senkrechter Anteil', 'vertical component')} ${nf(Ev, dd)} kN/m${up ? ` (${L('nach oben', 'upward')})` : ''}, ${L('Resultierende', 'resultant')} ${nf(p.E, dd)} kN/m; `
+    + `${L('senkrechter Anteil', 'vertical component')} ${nf(Ev, dd)} kN/m${tilted ? ` (${L('Boden', 'soil')} ${nf(Evs, dd)} + ${L('Wasser', 'water')} ${nf(Wv, dd)})` : ''}${up ? ` (${L('nach oben', 'upward')})` : ''}, ${L('Resultierende', 'resultant')} ${nf(p.E, dd)} kN/m; `
     + (water ? `${L('Neigung des Bodenanteils', 'inclination of the soil part')} ${deg(p.theta)}, ${L('Neigung der Resultierenden samt Wasserdruck', 'inclination of the resultant including water pressure')} ${deg(thetaAll)}.` : `${L('Neigung', 'inclination')} θ = ${deg(p.theta)}.`);
-  return svgRoot(W, Math.max(Math.max(O[1], C[1]) + 16, lab.bottom + 4), body + lab.svg, aria);
+  return svgRoot(W, Math.max(yLow + 16, lab.bottom + 4), body + lab.svg, aria);
 }
 
 // Nachweis Erdwiderstand: haltende gegen treibende Kraft als Balken, Marke bei „verlangt“

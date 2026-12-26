@@ -390,7 +390,8 @@ function coefficientGroup() {
   const incRel = relationErrors(incHtml);
   checks.push(check(!incRel.errors.length && !resultErrors(inclined, incRun.ep, incHtml, 2).length, `geneigte Wand: Ergebnisse und „=“/„≈“ stimmen${incRel.errors.length ? ` (${first(incRel.errors, 2)})` : ''}`));
   const noFlip = render(model, run, 'exam', 'de');
-  checks.push(check(!/htmlData/.test(noFlip) && !allCodes(noFlip).some((t) => t.includes("\\alpha'")), 'α = 0: Formel mit α, kein α′'));
+  // auch bei α = 0 steht α′ in der Formel: Mit α wäre sie mit dem Vorzeichen der Eingabe falsch (Rechenprüfung 26-12)
+  checks.push(check(!/htmlData/.test(noFlip) && allCodes(noFlip).some((t) => t.startsWith("K_{\\text{ah}} = \\dfrac{\\cos^{2}(\\varphi - \\alpha')}")) && !allCodes(noFlip).some((t) => /\\varphi - \\alpha\)/.test(t)) && plainText(noFlip).split('α′ = −α = 0°').length === 2, 'α = 0: Formel mit α′, ein Satz sagt α′ = −α = 0°'));
 
   // Ruhedruck: K0 = 1 − sin φ
   const rest = EXAMPLES.find((e) => e.id === 'ruhedruck');
@@ -456,7 +457,8 @@ function specialGroup() {
   checks.push(check(allCodes(gwsHtml).some((t) => t === "\\gamma' = \\gamma - \\gamma_{w} = 20 - 10 = 10\\,\\text{kN/m}^{3}\\text{}"), 'GWS: γ′ = γ − γ_w = 10 kN/m³'));
   checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith("\\sigma_{\\text{v,unten}} = \\sigma_{\\text{v,oben}} + \\gamma' \\cdot h")), 'GWS: σ_v unter dem GWS mit γ′'));
   checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith('e_{\\text{c}} = 2 \\cdot c \\cdot \\sqrt{K_{\\text{ah2}}} = 2 \\cdot 8 \\cdot \\sqrt{0.346}')), 'Kohäsion: e_c = 2·c·√K_ah2 mit c = 8'));
-  checks.push(check(allCodes(gwsHtml).some((t) => /^E_\{\\text\{ah2\.1,min\}\} = [\d.]+\\,\\text\{kN\/m\} \\le /.test(t)) && /Der Erddruck mit Kohäsion ist grösser/.test(gwsHtml), 'Mindesterddruck nicht massgebend: „≤“ und Hinweis'));
+  checks.push(check(allCodes(gwsHtml).some((t) => /^e_\{\\text\{ah2\.1,min,oben\}\} = [\d.]+ \\le e\^/.test(t)) && allCodes(gwsHtml).some((t) => /^e_\{\\text\{ah2\.1,min,unten\}\} = [\d.]+ \\le e\^/.test(t))
+    && /Der Erddruck mit Kohäsion ist oben und unten nicht kleiner als der Mindesterddruck/.test(gwsHtml), 'Mindesterddruck nicht massgebend: „≤“ oben und unten, Hinweis'));
   const water = gwsRun.ep.water;
   checks.push(check(hasResult(gwsHtml, 'W', fixed(water.E, 2), 'f') && hasResult(gwsHtml, 'z_{w}', fixed(water.z, 2), 'm'), `Wasserdruck: W = ${fixed(water.E, 2)} kN/m, z_w = ${fixed(water.z, 2)} m`));
   const poly = gwsRun.ep.polygon.active;
@@ -487,20 +489,23 @@ function specialGroup() {
   checks.push(check(/Keine eigenen passiven Schichten/.test(faHtml) && hasResult(faHtml, 'K_{\\text{ph1}}', fixed(faRun.ep.passive.parts[0].K, 3)) && hasResult(faHtml, 'E_{\\text{ph}}', fixed(faRun.ep.passive.E, 2), 'f'), 'passive Seite aus dem aktiven Profil: Hinweis, K_ph und E_ph'));
   checks.push(check(allCodes(faHtml).some((t) => t.startsWith('\\sigma_{\\text{v,oben}} = p_{\\text{Sohle}} = ')), 'passive Seite beginnt mit p_Sohle'));
 
-  // Mindesterddruck massgebend (Startbeispiel mit β nur in der obersten Schicht wie die Desktop-App)
+  // Mindesterddruck im oberen Teil der Schicht 2 (Startbeispiel mit β nur in der obersten Schicht wie die Desktop-App): Teilung an
+  // der Tiefe, wo beide Drücke gleich gross sind (Entscheid 26.12.2026)
   const start = defaultModel();
   start.betaAllLayers = false;
   const startRun = compute(start);
-  const part2 = startRun.ep.active.parts.find((p) => p.nr === 2);
+  const [part2, rest2] = startRun.ep.active.parts.filter((p) => p.nr === 2);
   for (const mode of SOLUTION_MODES) {
     const html = render(start, startRun, mode, 'de');
-    const ok = part2.governs === 'min'
-      && allRes(html).some((t) => t.startsWith('E_{\\text{ah2}} = E_{\\text{ah2,min}} = ') && t.includes(`\\underline{\\underline{${fixed(part2.E, 2)}\\,\\text{kN/m}}}`))
-      && allCodes(html).some((t) => /^E_\{\\text\{ah2,min\}\} = [\d.]+\\,\\text\{kN\/m\} > /.test(t));
-    checks.push(check(ok, `Mindesterddruck massgebend (${mode}): E_ah2 = E_ah2,min = ${fixed(part2.E, 2)} kN/m, „>“`));
+    const cut = fixed(part2.bottom, 3);
+    const ok = part2.governs === 'min' && rest2 && rest2.governs === 'net'
+      && hasResult(html, 'E_{\\text{ah2.1}}', fixed(part2.E, 2), 'f') && hasResult(html, 'E_{\\text{ah2.2}}', fixed(rest2.E, 2), 'f')
+      && allCodes(html).some((t) => t.startsWith('\\sigma_{\\text{v,gleich}} = \\dfrac{e_{\\text{c}}}{K_{\\text{ah2}} - K_{\\text{ah2,min}}} = '))
+      && allCodes(html).some((t) => t.startsWith('z_{\\text{gleich}} = z_{\\text{oben}} + ') && t.endsWith(` ${cut}\\,\\text{m}`));
+    checks.push(check(ok, `Mindesterddruck oben in Schicht 2 (${mode}): Teilung bei z = ${cut} m hergeleitet, E = ${fixed(part2.E, 2)} und ${fixed(rest2 ? rest2.E : NaN, 2)} kN/m`));
   }
   const startOv = render(start, startRun, 'overview', 'de');
-  checks.push(check(!/E_\{\\text\{ah2,Rechteck\}\}/.test(decode(startOv)) && /E_\{\\text\{ah2,Rechteck\}\}/.test(decode(render(start, startRun, 'exam', 'de'))), 'Übersicht ohne, Prüfung mit Rechteck + Dreieck'));
+  checks.push(check(!/E_\{\\text\{ah2\.1,Rechteck\}\}/.test(decode(startOv)) && /E_\{\\text\{ah2\.1,Rechteck\}\}/.test(decode(render(start, startRun, 'exam', 'de'))), 'Übersicht ohne, Prüfung mit Rechteck + Dreieck'));
 
   // Referenzwerte ohne Mindesterddruck (frei gewähltes Startbeispiel, nachgerechnet)
   // (β nur oben wie die Desktop-App; die Zerlegung je Schicht ersetzt φ_m – Entscheid E_av = Σ E_ah,i·tan(δ_i − α))
@@ -540,14 +545,14 @@ function specialGroup() {
   const smallRun = compute(small);
   const d0 = render(small, smallRun, 'exam', 'de', 0);
   const d0Codes = allCodes(d0);
-  const compare = d0Codes.filter((t) => /E_\{\\text\{ah[\d.]+,min\}\} = [\d.]+\\,\\text\{kN\/m\} (>|\\le)/.test(t));
+  const compare = d0Codes.filter((t) => /^e_\{\\text\{ah[\d.]+,min,(oben|unten)\}\} = [\d.]+ (>|\\le) /.test(t));
   const fits = compare.every((t) => {
-    const m = /= ([\d.]+)\\,\\text\{kN\/m\} (>|\\le) .* = ([\d.]+)\\,\\text\{kN\/m\}$/.exec(t);
+    const m = /= ([\d.]+) (>|\\le) .* = ([\d.]+)\\,\\text\{kN\/m\}\^\{2\}(?:\\text\{\})?$/.exec(t);
     return m && (m[2] === '>' ? Number(m[1]) > Number(m[3]) : Number(m[1]) <= Number(m[3]));
   });
   checks.push(check(compare.length >= 1 && fits, `0 Stellen: Mindesterddruck-Vergleich mit passenden Zahlen (${compare.length} Zeilen)`));
   checks.push(check(!d0Codes.some((t) => /= 0\.346 \\cdot 2 = 1\\,/.test(t)) && d0Codes.some((t) => /e_\{\\text\{ah1\.1,unten\}\} = .* = 3\.79\\,/.test(t)), '0 Stellen: Ordinaten mit drei gültigen Ziffern (3.79 statt 4)'));
-  checks.push(check(d0Codes.some((t) => /E_\{\\text\{ah1\.1\}\} = E_\{\\text\{ah1\.1,min\}\} = 0\.422\\,\\text\{kN\/m\} \\approx \\underline/.test(t)),'0 Stellen: gerundeter Endwert mit „≈“ hinter dem Zwischenwert'));
+  checks.push(check(allRes(d0).some((t) => /^E_\{\\text\{ah1\.1\}\} = .* = 0\.358 \+ 0\.064 = \\underline\{\\underline\{0\\,/.test(t)), '0 Stellen: Rechteck und Dreieck mit gültigen Ziffern vor dem gerundeten Endwert (0.358 + 0.064)'));
   checks.push(check(d0.includes('sol-rounding') && !render(small, smallRun, 'exam', 'de', 2).includes('sol-rounding') && !relationErrors(d0).errors.length, '0 Stellen: Hinweis zur Rundung; „=“/„≈“ stimmt'));
   setLanguage('en', { store: false });
   const noteEn = roundingNote(0) + roundingNote(1);
@@ -815,19 +820,25 @@ function acceptanceGroup() {
 
 // Prüfrunde 26-12, Fragen 6 und 7: Die Rechnung bleibt wie im Skript, der Lösungsweg zeigt je einen Hinweissatz
 // (given: auch in der Prüfungsansicht). Kohäsion mit Wandreibung: aktiv, c > 0 und δ ≠ 0, einmal beim ersten Abzug von
-// 2·c·√K_ah. Auflast: q > 0, α > 0 und β > 0, im Schritt der obersten Schicht. Eigene Zahlen.
+// 2·c·√K_ah; bei α < 0 oder β < 0 (Rechenprüfung 26-12, auch bei δ = 0) der Satz mit der grösseren Abweichung. Auflast:
+// q > 0, α und β mit gleichem Vorzeichen, im Schritt der obersten Schicht. Eigene Zahlen.
 function caveatGroup() {
   const checks = [];
   const MARK = {
     cohesion: {
-      de: '<p class="sol-note sol-given">Mit Wandreibung ist der Kohäsionsanteil nach DIN 4085 etwas kleiner; die App rechnet wie im Skript mit 2·c·√K<sub>ah</sub>. Der Erddruck kann dadurch einige Prozent zu tief liegen.</p>',
-      en: '<p class="sol-note sol-given">With wall friction, the cohesion term according to DIN 4085 is somewhat smaller; the app uses 2·c·√K<sub>ah</sub> as in the course notes. The earth pressure may therefore come out a few percent too low.</p>',
+      de: '<p class="sol-note sol-given">Mit Wandreibung ist der Kohäsionsanteil nach DIN 4085 etwas kleiner; die App rechnet wie im Skript mit 2·c·√K<sub>ah</sub>. Der Erddruck bindiger Schichten kann dadurch einige Prozent zu klein sein, bei grosser Kohäsion auch mehr.</p>',
+      en: '<p class="sol-note sol-given">With wall friction, the cohesion term according to DIN 4085 is somewhat smaller; the app uses 2·c·√K<sub>ah</sub> as in the course notes. The earth pressure of cohesive layers may therefore be a few percent too small, with high cohesion even more.</p>',
+    },
+    angle: {
+      de: '<p class="sol-note sol-given">Bei α &lt; 0 oder β &lt; 0 ist der Kohäsionsanteil nach DIN 4085 kleiner; die App rechnet wie im Skript mit 2·c·√K<sub>ah</sub>. Der Erddruck bindiger Schichten kann dadurch einige Prozent zu klein sein, bei starker Neigung oder grosser Kohäsion 20 % und mehr.</p>',
+      en: '<p class="sol-note sol-given">With α &lt; 0 or β &lt; 0, the cohesion term according to DIN 4085 is smaller; the app uses 2·c·√K<sub>ah</sub> as in the course notes. The earth pressure of cohesive layers may therefore be a few percent too small, with strong inclination or high cohesion 20% or more.</p>',
     },
     surcharge: {
-      de: '<p class="sol-note sol-given">Bei geneigter Wand und geneigtem Gelände ist der Beiwert für die Auflast genau genommen etwas grösser als K<sub>ah</sub>; die App rechnet wie im Skript mit K<sub>ah</sub>. Der Anteil der Auflast kann dadurch etwas zu tief liegen.</p>',
-      en: '<p class="sol-note sol-given">With an inclined wall and inclined ground, the coefficient for the surcharge is strictly speaking slightly larger than K<sub>ah</sub>; the app uses K<sub>ah</sub> as in the course notes. The share of the surcharge may therefore come out slightly too low.</p>',
+      de: '<p class="sol-note sol-given">Bei geneigter Wand und geneigtem Gelände ist der Beiwert für die Auflast genau genommen grösser als K<sub>ah</sub>; die App rechnet wie im Skript mit K<sub>ah</sub>. Der Anteil der Auflast ist dadurch etwas zu klein, bei starken Neigungen auch deutlich.</p>',
+      en: '<p class="sol-note sol-given">With an inclined wall and inclined ground, the coefficient for the surcharge is strictly speaking larger than K<sub>ah</sub>; the app uses K<sub>ah</sub> as in the course notes. The share of the surcharge is therefore slightly too small, with strong inclinations clearly so.</p>',
     },
   };
+  const NAME = { cohesion: 'Kohäsion mit Wandreibung', angle: 'Kohäsion bei α < 0 oder β < 0', surcharge: 'Auflast bei α, β mit gleichem Vorzeichen' };
   const other = { de: 'en', en: 'de' };
   // Schritttitel, in denen der Satz steht (je Vorkommen einmal); der Satz der anderen Sprache darf nirgends stehen
   const hits = (html, which, language) => sections(html).flatMap((s) => Array(s.html.split(MARK[which][language]).length - 1).fill(s.title));
@@ -851,25 +862,46 @@ function caveatGroup() {
         if (JSON.stringify(got) !== JSON.stringify(want) || foreign(html, which, language)) bad.push(`${mode}/${language}: ${got.join(', ') || 'keiner'}`);
       }
     }
-    checks.push(check(run.ep.ok && !bad.length, `${name}: Satz ${which === 'cohesion' ? 'Kohäsion mit Wandreibung' : 'Auflast bei α, β > 0'} ${labels.length ? `nur in Schicht ${labels.join(', ')}` : 'nicht da'}${bad.length ? ` (${first(bad, 2)})` : ''}`));
+    checks.push(check(run.ep.ok && !bad.length, `${name}: Satz ${NAME[which]} ${labels.length ? `nur in Schicht ${labels.join(', ')}` : 'nicht da'}${bad.length ? ` (${first(bad, 2)})` : ''}`));
   };
 
   // Englisch ohne deutsche Wörter
-  for (const which of ['cohesion', 'surcharge']) {
+  for (const which of ['cohesion', 'angle', 'surcharge']) {
     const text = plainText(MARK[which].en);
     const hit = text.match(GERMAN);
-    checks.push(check(!hit && text.length > 80, `Satz ${which === 'cohesion' ? 'Kohäsion mit Wandreibung' : 'Auflast bei α, β > 0'} englisch ohne deutsche Wörter${hit ? ` („${hit[0]}“)` : ''}`));
+    checks.push(check(!hit && text.length > 80, `Satz ${NAME[which]} englisch ohne deutsche Wörter${hit ? ` („${hit[0]}“)` : ''}`));
   }
 
   // ---------- Frage 6: Kohäsion mit Wandreibung
   const cohLayer = () => [layer(0, 'active', 5.5, 19.5, 27.5, 8)];
   expect('c = 8, δ = 2/3·φ', make({ H: 5.5, q: 0, delta: '2/3' }, cohLayer()), 'cohesion', ['1']);
-  expect('c = 8, δ = 1/3·φ, Mindesterddruck an', make({ H: 5.5, q: 12, delta: '1/3', minPressure: true }, cohLayer()), 'cohesion', ['1']);
+  expect('c = 8, δ = 1/3·φ, Mindesterddruck an: im Teil unter der Kreuzung', make({ H: 5.5, q: 12, delta: '1/3', minPressure: true }, cohLayer()), 'cohesion', ['1.2']);
   expect('c = 8, δ = 0', make({ H: 5.5, q: 0, delta: '0' }, cohLayer()), 'cohesion', []);
   expect('c = 0, δ = 2/3·φ', make({ H: 5.5, q: 0, delta: '2/3' }, [layer(0, 'active', 5.5, 19.5, 27.5, 0)]), 'cohesion', []);
   // zwei bindige Schichten, die untere am GWS geteilt: einmal, beim ersten Abzug
   expect('zwei bindige Schichten mit GWS', make({ H: 6.5, q: 5, gws: 4, delta: '2/3' }, [layer(0, 'active', 2.5, 18, 30, 4), layer(1, 'active', 4, 20, 25, 9)]), 'cohesion', ['1']);
   expect('nur die untere Schicht bindig', make({ H: 6.5, q: 5, gws: 4, delta: '2/3' }, [layer(0, 'active', 2.5, 18, 30), layer(1, 'active', 4, 20, 25, 9)]), 'cohesion', ['2.1']);
+  // α < 0 oder β < 0: der Satz mit der grösseren Abweichung, mit und ohne Wandreibung, nie beide
+  for (const [name, changes] of [['α = −12°, δ = 0', { alpha: -12, delta: '0' }], ['α = −12°, δ = 2/3·φ', { alpha: -12, delta: '2/3' }], ['β = −9°, δ = 0', { beta: -9, delta: '0' }], ['α = −6°, β = 9°, δ = 1/3·φ', { alpha: -6, beta: 9, delta: '1/3' }]]) {
+    expect(`c = 8, ${name}`, make({ H: 5.5, q: 12, ...changes }, cohLayer()), 'angle', ['1']);
+    expect(`c = 8, ${name}`, make({ H: 5.5, q: 12, ...changes }, cohLayer()), 'cohesion', []);
+  }
+  expect('c = 8, α = 12°, β = 9°, δ = 0', make({ H: 5.5, q: 12, alpha: 12, beta: 9, delta: '0' }, cohLayer()), 'angle', []);
+  for (const [name, changes] of [['α = 12°, β = 9°, δ = 2/3·φ', { alpha: 12, beta: 9, delta: '2/3' }], ['α = 9°, β = −4°, δ = 0', { alpha: 9, beta: -4, delta: '0' }], ['α = 18°, β = −6°, δ = 2/3·φ', { alpha: 18, beta: -6, delta: '2/3' }]]) {
+    for (const which of ['cohesion', 'angle']) expect(`c = 8, ${name} (sichere Seite)`, make({ H: 5.5, q: 12, ...changes }, cohLayer()), which, []);
+    const safe = make({ H: 5.5, q: 12, ...changes }, cohLayer());
+    checks.push(check(SOLUTION_MODES.every((level) => !plainText(render(safe, compute(safe), level, 'de')).includes('nach DIN 4085')), `c = 8, ${name}: Erddruck auf der sicheren Seite, kein Hinweis zur Kohäsion`));
+  }
+  expect('c = 0, α = −12°', make({ H: 5.5, q: 12, alpha: -12, delta: '2/3' }, [layer(0, 'active', 5.5, 19.5, 27.5, 0)]), 'angle', []);
+  expect('Ruhedruck mit c = 8, β = −9°', make({ mode: 'atRest', H: 5.5, q: 0, beta: -9 }, cohLayer()), 'angle', []);
+  // δ = 0 und Gelände fast so steil wie φ: kein Satz zur Wandreibung (es gibt keine)
+  expect('c = 8, β = 26°, δ = 0', make({ H: 5.5, q: 12, beta: 26, delta: '0' }, cohLayer()), 'cohesion', []);
+  // Vor der Wand: nur, wo 2·c·√K_ph merklich zu gross ist (α_p < 0 allein genügt nicht)
+  for (const [alphaP, betaP, c, want] of [[-14, -4, 9, 1], [-8, -12, 9, 1], [-5, 0, 9, 0], [-5, 10, 9, 0], [0, 0, 9, 0], [8, -4, 9, 0], [-14, -4, 0, 0]]) {
+    const model = make({ H: 4, T: 2.2, q: 8, alphaP, betaP }, [layer(0, 'active', 7, 19.5, 28), layer(1, 'passive', 1, 19, 27, c), layer(2, 'passive', 2, 20, 29, c)]);
+    const got = SOLUTION_MODES.flatMap((level) => [['de', 'Der Erdwiderstand bindiger Schichten kann dadurch einige Prozent zu gross sein'], ['en', 'may therefore be a few percent too large']].map(([language, text]) => plainText(render(model, compute(model), level, language)).split(text).length - 1));
+    checks.push(check(got.every((n) => n === want), `α_p = ${alphaP}°, β_p = ${betaP}°, c = ${c}: Satz Kohäsion vor der Wand ${want}× (${got.join(' ')})`));
+  }
   // Erdwiderstand (Kohäsion dazugezählt) und Ruhedruck (ohne Kohäsion): kein Satz
   expect('nur die passive Schicht bindig', make({ H: 4, T: 2.5, q: 10, delta: '2/3' }, [layer(0, 'active', 6.5, 19, 31), layer(1, 'passive', 2.5, 19, 31, 7)]), 'cohesion', []);
   expect('Ruhedruck mit c = 8', make({ mode: 'atRest', H: 5.5, q: 0, delta: '2/3' }, cohLayer()), 'cohesion', []);
@@ -904,25 +936,150 @@ function caveatGroup() {
   expect('β = 0', sur({ beta: 0 }), 'surcharge', []);
   expect('α = −8°', sur({ alpha: -8 }), 'surcharge', []);
   expect('β = −12°', sur({ beta: -12 }), 'surcharge', []);
+  expect('α = −8°, β = −12°', sur({ alpha: -8, beta: -12 }), 'surcharge', ['1']);
   expect('zwei Schichten, β in beiden', make({ H: 6, q: 15, alpha: 8, beta: 12, delta: '1/3' }, [layer(0, 'active', 2.5, 18.5, 32.5), layer(1, 'active', 3.5, 20, 35)]), 'surcharge', ['1']);
   expect('Ruhedruck mit q, α, β > 0', sur({ mode: 'atRest' }), 'surcharge', []);
   // beide Sätze im selben Schritt: zuerst die Auflast (bei e = K·σ_v), dann die Kohäsion (nach dem Abzug)
   {
-    const model = make({ H: 4.5, q: 15, alpha: 8, beta: 12, delta: '1/3' }, [layer(0, 'active', 4.5, 18.5, 32.5, 5)]);
+    const model = make({ H: 4.5, q: 15, alpha: -8, beta: -12, delta: '1/3' }, [layer(0, 'active', 4.5, 18.5, 32.5, 5)]);
     const run = compute(model);
     const order = ['de', 'en'].map((language) => {
       const step = sections(render(model, run, 'exam', language)).find((s) => s.title === title[language]('1'));
       const a = step ? step.html.indexOf(MARK.surcharge[language]) : -1;
-      const b = step ? step.html.indexOf(MARK.cohesion[language]) : -1;
+      const b = step ? step.html.indexOf(MARK.angle[language]) : -1;
       return a >= 0 && b > a;
     });
-    checks.push(check(order.every(Boolean), 'q, α, β > 0 und bindige Schicht: beide Sätze im Schritt der Schicht 1, Auflast vor Kohäsion'));
+    checks.push(check(order.every(Boolean), 'q, α, β < 0 und bindige Schicht: beide Sätze im Schritt der Schicht 1, Auflast vor Kohäsion'));
   }
   // Rechnung unverändert: e_oben = K_ah · q
   {
     const run = compute(sur({}));
     const part = run.ep.active.parts[0];
     checks.push(check(part.alpha === 8 && part.beta === 12 && Math.abs(part.eTop - part.K * 15) < 1e-12, `Auflast bei α, β > 0: weiterhin e_oben = K_ah1 · q = ${fixed(part.eTop, 3)} kN/m²`));
+  }
+
+  // ---------- GWS unter der Wand, aber noch in einer Schicht, die tiefer reicht: kein Teilungssatz (er nannte die Sohle
+  // als Tiefe des GWS), Schicht 2 heisst 2; liegt er in der Wand, nennt der Satz seine Tiefe
+  for (const [gws, mode, want] of [[6.4, 'earth', null], [6.4, 'atRest', null], [4.2, 'earth', '4.20'], [4.2, 'atRest', '4.20']]) {
+    const model = make({ mode, H: 5.5, q: 10, gws, delta: '2/3' }, [layer(0, 'active', 3, 20, 30), layer(1, 'active', 4, 21, 34), layer(2, 'active', 2, 19, 26)]);
+    const run = compute(model);
+    const html = SOLUTION_MODES.map((level) => plainText(render(model, run, level, 'de')));
+    const found = html.map((text) => (text.match(/zGWS = ([-−\d.]+) m\) teilt Schicht/) || [])[1] || null);
+    checks.push(check(run.ep.ok && found.every((v) => v === want) && html.every((text) => text.includes('Schicht 2.1') === (want !== null)),
+      `GWS ${gws} m, Sohle 5.5 m (${mode}): ${want ? `Teilungssatz mit ${want} m` : 'kein Teilungssatz, keine Schicht 2.1'} (${found.join(', ')})`));
+  }
+
+  // ---------- Nachvollziehbar mit Blatt und Taschenrechner (Rechenprüfung 26-12, Nachrechner): Herkunft jeder Zahl
+  {
+    const texts = (model, level = 'exam') => ['de', 'en'].map((language) => plainText(render(model, compute(model), level, language)));
+    const has = (model, de, en, what, level) => {
+      const [a, b] = texts(model, level);
+      checks.push(check(a.includes(de) && b.includes(en), `${what}: ${a.includes(de) ? '' : 'de fehlt '}${b.includes(en) ? '' : 'en fehlt'}`));
+    };
+    const not = (model, de, what) => checks.push(check(!texts(model)[0].includes(de), what));
+    const soil = () => [layer(0, 'active', 3, 19, 31), layer(1, 'active', 9, 21, 28)];
+    const pit = make({ H: 5, T: 2.4, q: 10, gws: 3.7, delta: '2/3', passiveFromActive: true }, soil());
+    // h als Differenz, wo die Schicht tiefer reicht als die Rechnung; woher z = 7.40 m kommt
+    has(pit, 'h = 7.40 − 3.70 = 3.70 m, γ = 21 kN/m³, γw = 10 kN/m³', 'h = 7.40 − 3.70 = 3.70 m, γ = 21 kN/m³, γw = 10 kN/m³', 'h als Differenz, γ_w bei γ′');
+    has(pit, 'Gerechnet wird bis zum Wandfuss: z = H + T = 5.00 + 2.40 = 7.40 m.', 'The calculation ends at the wall toe: z = H + T = 5.00 + 2.40 = 7.40 m.', 'Unterkante der Rechnung mit Einbindung');
+    has(make({ H: 5, q: 10 }, soil()), 'Gerechnet wird bis zur Sohle: z = H = 5.00 m. h = 5.00 − 3.00 = 2.00 m', 'The calculation ends at excavation level: z = H = 5.00 m. h = 5.00 − 3.00 = 2.00 m', 'Unterkante der Rechnung ohne Einbindung');
+    has(make({ mode: 'atRest', H: 5, T: 2, q: 10 }, soil()), 'Gerechnet wird bis zur Sohle: z = H = 5.00 m.', 'z = H = 5.00 m.', 'Ruhedruck: bis zur Sohle, auch mit T in der Eingabe');
+    not(make({ H: 5, q: 10 }, [layer(0, 'active', 5, 19, 31)]), 'Gerechnet wird bis', 'Schicht genau bis zur Sohle: kein Satz zur Unterkante');
+    has(pit, 'Wichte des Bodens unter Auftrieb, γ′', 'buoyant unit weight γ′', 'γ′ in Worten');
+    checks.push(check(texts(pit)[0].split('unter Auftrieb, γ′').length === 2, 'γ′ in Worten: einmal'));
+    has(pit, 'δp/φ = −1/3 (fester Wert der App, unabhängig von δ hinter der Wand)', 'δp/φ = −1/3 (fixed value of the app, independent of δ behind the wall)', 'Herkunft von δ_p');
+    has(make({ H: 5, T: 2.4, q: 10, gws: 6, passiveFromActive: true }, soil()), '(wie unten in Schicht 2.1 vor der Wand)', '(as at the bottom of layer 2.1 in front of the wall)', 'Verweis vor der Wand');
+    // Wasser beidseits gleich hoch: ein Satz statt eines fehlenden Schritts; nie zusammen mit dem Wasserdruck
+    has(make({ H: 5, T: 2.4, q: 10, gws: 6, passiveFromActive: true }, soil()), 'Das Wasser drückt von beiden Seiten gleich stark auf die Wand und hebt sich auf, W = 0.', 'The water presses equally on both sides of the wall and cancels out, W = 0.', 'Wasserspiegel unter der Sohle');
+    not(pit, 'hebt sich auf', 'Wasserspiegel über der Sohle: kein Satz „hebt sich auf“');
+    not(make({ H: 5, T: 2.4, q: 10, gws: null, passiveFromActive: true }, soil()), 'hebt sich auf', 'ohne Wasser: kein Satz „hebt sich auf“');
+    // Zerlegung der Kraft: Winkel mit drei Stellen, θ in Worten, Wandneigung genannt
+    const tilt = make({ H: 5, q: 10, delta: '2/3', alpha: -6 }, soil());
+    const codes = allCodes(render(tilt, compute(tilt), 'exam', 'de'));
+    checks.push(check(codes.some((t) => t.includes('31^{\\circ} = 20.667^{\\circ}')) && codes.some((t) => t.includes('\\tan(20.667^{\\circ} - \\left(-6^{\\circ}\\right))')), 'Zerlegung: δ mit drei Stellen'));
+    has(tilt, 'Wandreibung und Wandneigung neigen die Erddruckkraft, zusammen um δ − α.', 'Wall friction and wall inclination incline the earth pressure force, together by δ − α.', 'geneigte Wand: beide Ursachen genannt');
+    has(tilt, 'θ ist die Neigung der Resultierenden gegen die Waagrechte.', 'θ is the inclination of the resultant to the horizontal.', 'θ in Worten');
+    // Mindesterddruck massgebend: Neigung mit δ_min = δ/φ · 40° (Entscheid 26.12.2026)
+    const minimum = make({ H: 5, q: 0, delta: '2/3', minPressure: true }, [layer(0, 'active', 5, 20, 26, 22)]);
+    for (const level of SOLUTION_MODES) {
+      const run = compute(minimum);
+      const lines = allCodes(render(minimum, run, level, 'de'));
+      checks.push(check(lines.some((t) => t.includes('\\delta_{\\min} = \\dfrac{2}{3} \\cdot 40^{\\circ}') || /\\delta_\{\\min\} = \\dfrac\{2\}\{3\} \\cdot (\\varphi_\{\\min\} = \\dfrac\{2\}\{3\} \\cdot )?40/.test(t)) && hasResult(render(minimum, run, level, 'de'), 'E_{\\text{av}}', fixed(run.ep.active.E * Math.tan((80 / 3) * (Math.PI / 180)), 2), 'f'),
+        `Nur Mindesterddruck (${level}): E_av mit δ_min = 26.67°, vorgerechnet`));
+    }
+    not(tilt, 'δmin', 'ohne Mindesterddruck: kein δ_min');
+    // δ = α: θ_Boden = 0, die Zeile θ_ges fehlt; der Satz zum Wasser nennt ihn dann nicht
+    not(make({ H: 5, q: 10, gws: 3, delta: '1/3', alpha: 10 }, [layer(0, 'active', 5, 20, 30)]), 'und θges', 'δ = α mit Wasser: θ_ges nicht genannt');
+    // keine Bodenkraft (grosses c): Die Zeile θ_ges steht da, der Satz nennt θ_ges
+    has(make({ H: 5, q: 0, gws: 2, delta: '2/3', alpha: -10 }, [layer(0, 'active', 5, 20, 30, 40)]), 'θges die der Resultierenden Ea,ges', 'θtot that of the resultant Ea,tot', 'nur Wasserdruck, geneigte Wand: θ_ges genannt');
+    // Wasser an der geneigten Wand: senkrechter Anteil W_v = W · tan(−α), W = 10 · 2² / 2 = 20 kN/m (Entscheid 26.12.2026)
+    const wet = (alpha) => make({ H: 5, q: 10, gws: 3, delta: '2/3', alpha }, soil());
+    for (const alpha of [-6, 9]) {
+      for (const level of SOLUTION_MODES) {
+        const run = compute(wet(alpha));
+        const p = run.ep.polygon.active;
+        const html = render(wet(alpha), run, level, 'de');
+        const lines = allCodes(html);
+        const Wv = 20 * Math.tan((-alpha * Math.PI) / 180);
+        checks.push(check(lines.some((t) => t.startsWith(`W_{v} = W \\cdot \\tan(-\\alpha) = 20.00 \\cdot \\tan(`) && t.includes(`${fixed(Wv, 3)}\\,\\text{kN/m}`))
+          && allRes(html).some((t) => t.startsWith('E_{\\text{av,ges}} = E_{\\text{av}} + W_{v} = ')) && hasResult(html, 'E_{\\text{av,ges}}', fixed(p.Ev, 2), 'f') && hasResult(html, 'E_{\\text{a,ges}}', fixed(p.E, 2), 'f'),
+        `Wasser an der geneigten Wand, α = ${alpha}° (${level}): W_v = ${fixed(Wv, 3)}, E_av,ges = ${fixed(p.Ev, 2)}, E_a,ges = ${fixed(p.E, 2)} kN/m vorgerechnet`));
+      }
+    }
+    has(wet(-6), 'Es drückt rechtwinklig auf die geneigte Wandfläche', 'it presses perpendicular to the inclined wall face', 'Wasser an der geneigten Wand: warum es einen senkrechten Anteil gibt');
+    not(wet(0), 'geneigte Wandfläche', 'Wasser an der senkrechten Wand: kein senkrechter Anteil');
+    has(wet(0), 'Der Wasserdruck wirkt waagrecht und wird nicht zerlegt', 'The water pressure acts horizontally and is not resolved', 'Wasser an der senkrechten Wand: bisheriger Satz');
+    has(tilt, 'der Erddruck e, seine Kraft und ihre Tiefe z ab OK Gelände', 'its force and the depth z of the force below ground level', 'Tiefe der Kraft in Worten');
+    has(wet(0), 'Vor der Wand steht das Wasser höchstens bis zur Sohle; über der Sohle drückt es also nicht dagegen.', 'so it does not press back above it.', 'Wasser ohne Einbindung: warum vorn nichts abgezogen wird');
+    has(wet(0), 'ist die Neigung des Bodenanteils gegen die Waagrechte', 'is the inclination of the soil part to the horizontal', 'θ mit Wasser in Worten');
+    const smooth = (delta) => make({ H: 4, T: 2, q: 5, delta, passiveFromActive: true }, soil());
+    has(smooth('0'), 'Vor der Wand rechnet die App auch bei δ = 0 mit der Wandreibung δp = −φ/3', 'uses the wall friction δp = −φ/3 even with δ = 0', 'glatte Wand: Wandreibung vor der Wand benannt');
+    not(smooth('2/3'), 'auch bei δ = 0', 'Wandreibung hinten: bisheriger Satz');
+    // „≈“ erklärt die App über dem Lösungsweg (app.js approxLine): hier kein zweiter Satz
+    checks.push(check(!/sol-round-note/.test(render(pit, compute(pit), 'exam', 'de')), 'kein zweiter Satz zu „≈“'));
+    // Eingaben mit mehr Stellen als gezeigt: h und H + T mit „≈“, wenn die gezeigten Zahlen nicht aufgehen
+    has(make({ H: 4.4396, T: 1.7298, q: 5, gws: 4.8961, passiveFromActive: true }, soil()), 'z = H + T = 4.440 + 1.730 ≈ 6.169 m', 'z = H + T = 4.440 + 1.730 ≈ 6.169 m', 'H + T mit vier Dezimalen');
+    // φ = 40°: δ_min = δ, kein Satz
+    not(make({ H: 5, q: 0, delta: '2/3', minPressure: true }, [layer(0, 'active', 5, 20, 40, 30)]), 'verschiedene Wandreibungswinkel', 'Mindesterddruck bei φ = 40°: δ_min = δ, keine Zerlegung je Teil');
+    // Kontrollfall der Hüllkurve: H 6, γ 20, φ 25, c 10 – jede Zahl der Teilung steht da, in allen drei Stufen
+    const envelope = make({ H: 6, q: 0, delta: '2/3', minPressure: true }, [layer(0, 'active', 6, 20, 25, 10)]);
+    const env = compute(envelope);
+    for (const level of SOLUTION_MODES) {
+      const html = render(envelope, env, level, 'de');
+      const lines = allCodes(html);
+      const wanted = ['= \\dfrac{11.764}{0.346 - 0.179} \\approx 70.445', '= 0.00 + \\dfrac{70.445 - 0.00}{20} = 3.522'];
+      checks.push(check(wanted.every((x) => lines.some((t) => t.includes(x))) && hasResult(html, 'E_{\\text{ah1.1}}', '22.21', 'f') && hasResult(html, 'E_{\\text{ah1.2}}', '52.49', 'f') && hasResult(html, 'E_{\\text{ah}}', '74.69', 'f') && !relationErrors(html).errors.length,
+        `Teilung der Schicht (${level}): σ_v,gleich = 70.445 kN/m², z_gleich = 3.522 m, E_ah = 22.21 + 52.49 = 74.69 kN/m`));
+      const split = make({ H: 6, q: 0, delta: '2/3', minPressure: true }, [layer(0, 'active', 3, 20, 25, 10), layer(1, 'active', 3, 20, 25, 10)]);
+      checks.push(check(hasResult(render(split, compute(split), level, 'de'), 'E_{\\text{ah}}', '74.69', 'f'), `Derselbe Boden in zwei Schichten (${level}): ebenfalls 74.69 kN/m`));
+    }
+    has(envelope, 'Diese Tiefe liegt in der Schicht, darum ist sie hier geteilt. Darüber zählt der Mindesterddruck (Schicht 1.1), darunter der Erddruck mit Kohäsion (Schicht 1.2).', 'This depth lies within the layer, so it is divided here. Above it the minimum earth pressure counts (layer 1.1), below it the earth pressure with cohesion (layer 1.2).', 'Teilung der Schicht in Worten');
+    // Gegenprüfung 26.12.2026: δ_min auch in der Übersicht, sonst käme mit δ der Schicht ein anderer Beiwert heraus
+    checks.push(check(/δ<sub>min<\/sub> = δ\/φ · 40° = 26\.67°/.test(render(envelope, env, 'overview', 'de')) && !/δ<sub>min/.test(render({ ...envelope, delta: '0' }, compute({ ...envelope, delta: '0' }), 'overview', 'de')), 'Übersicht: Mindesterddruck mit φ_min und δ_min = 26.67°, ohne Wandreibung ohne δ_min'));
+    // drei Teile: Wasser und Wechsel des massgebenden Drucks teilen dieselbe Schicht
+    has(make({ H: 6, q: 10, gws: 2, delta: '2/3', minPressure: true }, [layer(0, 'active', 6, 20, 25, 10)]), 'Zwischen 1.2 und 1.3 wechselt der massgebende Druck vom Mindesterddruck zum Erddruck mit Kohäsion (Teilung gerechnet bei Schicht 1.2).',
+      'Between 1.2 and 1.3 the governing pressure changes from the minimum earth pressure to the earth pressure with cohesion (division calculated at layer 1.2).', 'GWS und Wechsel in einer Schicht: beide Teilungen begründet');
+    // Der Teil über dem Wasser zeigt mit Zahlen, dass auch unten noch der Mindesterddruck zählt (Lesertest 26.12.2026)
+    {
+      const m = make({ H: 6, q: 10, gws: 2, delta: '2/3', minPressure: true }, [layer(0, 'active', 6, 20, 25, 10)]);
+      const p = compute(m).ep.active.parts[0];
+      const net = p.K * (p.sv + p.gammaEff * p.h) - p.sigmaC;
+      for (const [lang, words] of [['de', ['Auch unten in diesem Teil ist der Erddruck mit Kohäsion also noch kleiner', 'der Mindesterddruck e, seine Kraft']], ['en', ['So even at the bottom of this part the earth pressure with cohesion is still smaller', 'the minimum earth pressure e with']]]) {
+        const html = render(m, compute(m), 'exam', lang);
+        const hit = allCodes(html).map((t) => /^K_\{\\text\{ah1\}\} \\cdot \\sigma_\{\\text\{v,\w+\}\} - e_\{\\text\{c\}\} = ([\d.]+) \\cdot ([\d.]+) - ([\d.]+) \S+ ([\d.]+) < .* = ([\d.]+)/.exec(t)).find(Boolean);
+        checks.push(check(net < p.min.bottom && hit && Math.abs(hit[1] * hit[2] - hit[3] - net) < 0.01 && Math.abs(hit[4] - net) < 0.006 && Math.abs(hit[5] - p.min.bottom) < 0.006 && words.every((w) => html.includes(w)) && allCodes(html).filter((t) => t.startsWith('e_{\\text{ah1.1,min,') && t.includes(`= ${hit[5]}`)).length > 0,
+          `Teil über dem Wasser (${lang}): ${hit ? `${hit[4]} < ${hit[5]}` : 'kein Vergleich'} kN/m², der Mindesterddruck zählt`));
+      }
+    }
+    // GWS auf der Schichtgrenze: Er teilt keine Schicht, seine Tiefe steht trotzdem beim ersten Teil unter Wasser
+    has(make({ H: 6, q: 0, gws: 3, delta: '2/3', minPressure: true }, [layer(0, 'active', 3, 19, 30, 0), layer(1, 'active', 3, 20, 28, 0)]), 'Unter dem Grundwasserspiegel (zGWS = 3.00 m) zählt', 'Below the groundwater level (zGWL = 3.00 m) the buoyant', 'GWS auf der Schichtgrenze: Tiefe beim ersten Teil unter Wasser');
+    // Stützmauer, Gelände fällt hinter der Wand: Die Ebene endet unter OK Gelände an der Wand, nicht „−0.450 m über OK Gelände“
+    for (const [beta, de, en] of [[-8, 'm unter OK Gelände an der Wand; Schicht 1 beginnt auf dieser Ebene deshalb bei z = 0.450 m', 'layer 1 therefore starts at z = 0.450 m'], [8, 'm über OK Gelände an der Wand; Schicht 1 beginnt deshalb bei z = −0.450 m', 'layer 1 therefore starts at z = −0.450 m']]) {
+      const sloped = clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model);
+      sloped.beta = beta;
+      const [a, b] = texts(sloped);
+      checks.push(check(a.includes(de) && b.includes(en) && !/−0\.\d+ m über OK Gelände/.test(a), `Stützmauer β = ${beta}°: Lage der Ebene in Worten (${(/Sie reicht bis zum Gelände[^.]*\.[^;]*;[^.]*\.\d+ m/.exec(a) || ['fehlt'])[0]})`));
+    }
   }
 
   // ---------- Mitgelieferte Beispiele (Erddruck, Ruhedruck, Stützmauer)
@@ -940,7 +1097,7 @@ function caveatGroup() {
   checks.push(check(JSON.stringify(shown.cohesion) === JSON.stringify(['start', 'kohaesion-gws', 'kohaesion-mindesterddruck']), `Beispiele mit Satz Kohäsion mit Wandreibung: ${shown.cohesion.join(', ') || 'keines'}`));
   checks.push(check(JSON.stringify(shown.surcharge) === JSON.stringify(['wandneigung-gelaende']), `Beispiele mit Satz Auflast bei α, β > 0: ${shown.surcharge.join(', ') || 'keines'}`));
   setLanguage('de', { store: false });
-  return { title: 'Lösungsweg Erddruck: Hinweissätze Prüfrunde 26-12 (Kohäsion mit Wandreibung, Auflast bei α, β > 0)', checks };
+  return { title: 'Lösungsweg Erddruck: Hinweissätze Prüfrunde 26-12 (Kohäsion, Auflast bei geneigter Wand, GWS unter der Wand)', checks };
 }
 
 export function testGroups() {

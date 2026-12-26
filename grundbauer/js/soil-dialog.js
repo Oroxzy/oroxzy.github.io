@@ -112,9 +112,10 @@ export function plasticityChart(wl, wp, { width = 440 } = {}) {
       dot = `<path class="dot" d="M${X(wl)} ${r1(Y(IP_MAX) - 10)}l7 11h-14z" fill="#d97706" stroke="#ffffff" stroke-width="1.5"/>`;
     }
   }
-  // CL-ML steht neben seinem schmalen Feld: Läuft die waagrechte Hilfslinie dort durch, rückt es darüber
+  // CL-ML steht neben seinem schmalen Feld: Läuft die waagrechte Hilfslinie dort durch, rückt es samt
+  // seiner Hinweislinie darüber
   const outY = shown && ip <= IP_MAX && Math.abs(24 - ip) * sy < 12 ? ip + 13 / sy : 24;
-  s += line(9, 20.5, 13, 5.6, 1, 'k') + zone('cl', '#e3ebf7', 20, 11.5, 'CL') + zone('out', '#ffffff', 8, outY, 'CL-ML') + zone('cm', '#c9d8f0', 40, 25, 'CM')
+  s += line(9, outY - 3.5, 13, 5.6, 1, 'k') + zone('cl', '#e3ebf7', 20, 11.5, 'CL') + zone('out', '#ffffff', 8, outY, 'CL-ML') + zone('cm', '#c9d8f0', 40, 25, 'CM')
     + zone('ch', '#adc3e8', 66, 45, 'CH') + zone('ml', '#efe6cc', 41, 6, 'ML') + zone('mh', '#dccfa8', 74, 16, 'MH')
     + `<text transform="translate(${X(84)},${r1(Y(A(84)) - 6)}) rotate(${r1(-Math.atan((0.73 * sy) / sx) * DEG)})" text-anchor="middle" font-size="12" font-weight="600">${escapeHtml(L('A-Linie', 'A-line'))}</text>`
     + axis(`x="${X(50)}" y="${h - 7}" text-anchor="middle"`, `${escapeHtml(L('Fliessgrenze', 'Liquid limit'))} ${sub('w', 'L')}in %`, 12)

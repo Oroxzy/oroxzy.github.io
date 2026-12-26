@@ -114,8 +114,8 @@ export const MESSAGES = {
     `p_Sohle = ${fmt(p.value)} kN/m² vor der Mauer erhöht den Erdwiderstand E_ph und wirkt beim Kippen und Gleiten haltend. Das gilt nur für eine ständige Last; eine veränderliche Auflast vor der Mauer nicht ansetzen (p_Sohle = 0).`,
     `p_exc = ${fmt(p.value)} kN/m² in front of the wall increases the passive resistance E_ph and holds the wall against overturning and sliding. This only applies to a permanent load; do not apply a variable surcharge in front of the wall (p_exc = 0).`),
   wallMinPressureGoverns: (p) => L(
-    `In Schicht${layer(p)} ist der Mindesterddruck massgebend; Kippen und Gleiten rechnen mit ihm (ohne Kohäsionsabzug).`,
-    `In layer${layer(p)} the minimum earth pressure governs; overturning and sliding use it (without cohesion deduction).`),
+    `In Schicht${layer(p)} ist ${p.whole === false ? 'in einem Teil der Tiefe ' : ''}der Mindesterddruck massgebend; Kippen und Gleiten rechnen ${p.whole === false ? 'dort ' : ''}mit ihm (ohne Kohäsionsabzug).`,
+    `In layer${layer(p)} the minimum earth pressure governs${p.whole === false ? ' over part of the depth' : ''}; overturning and sliding use it${p.whole === false ? ' there' : ''} (without cohesion deduction).`),
   wallSettlementInputMissing: () => L(
     'Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J_s.',
     'The settlement needs both the influence depth and the settlement coefficient J_s.'),

@@ -80,7 +80,7 @@
 // tragen Stil, Druck-Kennung und view.uid.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
-import { verdictDigits } from './verdict.js';
+import { verdictDigits, slopePartNames } from './verdict.js';
 import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import {
   COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, withSoil, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
@@ -196,11 +196,12 @@ function readWedge(w, geo) {
   return { theta: w.theta, F: fin(w.F) ? w.F : null, exit: { x: w.exit.x, y: w.exit.y } };
 }
 
-// F∞ mit Schicht: counts = Schicht ohne Kohäsion (zählt zum Urteil), many = mehr als eine Schicht an der Böschungsfläche
+// F∞ mit Schicht: counts = Schicht ohne Kohäsion (zählt zum Urteil), many = mehr als eine Schicht an der Böschungsfläche,
+// parts = mit Bermen die Teile mit dem kleinsten F (null: alle gleich)
 function readInf(inf) {
   const g = inf && typeof inf === 'object' ? inf.governing : null;
   const many = Array.isArray(inf && inf.rows) && inf.rows.length > 1;
-  return g && fin(g.F) ? { F: g.F, nr: g.nr, case: g.case, counts: g.counts !== false, many } : null;
+  return g && fin(g.F) ? { F: g.F, nr: g.nr, case: g.case, counts: g.counts !== false, many, parts: g.parts || null } : null;
 }
 
 // ---------------------------------------------------------------- Geometrie in Metern
@@ -1456,6 +1457,7 @@ function build(model, sl, geo, view, width) {
       const infGov = !!sl && sl.governs === 'infinite';
       const what = [];
       if (inf.many) what.push(`${L('Schicht', 'layer')} ${inf.nr}`);
+      if (inf.parts) what.push(L(...slopePartNames(inf.parts)));
       if (!inf.counts) what.push(L('Überschlag', 'estimate'));
       const tail = `${what.length ? ` · ${what.join(', ')}` : ''}${infGov ? gov : ''}`;
       lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${infGov ? fxInfGov(inf.F) : fx(inf.F)}`), color: P.ink, weight: infGov ? 700 : 400, gov: tail });

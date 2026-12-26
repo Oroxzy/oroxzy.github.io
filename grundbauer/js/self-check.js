@@ -43,7 +43,7 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const di = sl.design ? ',d' : '';
     // F∞ der App rechnet mit Kohäsion; die Formel aus dem Unterricht (tan φ / tan β, ohne c) ist auch richtig (also)
     if (inf) {
-      const F0 = Math.min(...sl.infinite.rows.map((r) => r.F));
+      const F0 = Math.min(...sl.infinite.rows.flatMap((r) => (r.parts || [r]).map((p) => p.F))); // mit Bermen je Böschungsteil
       add('slInf', 'slope', `F<sub>∞${di}</sub> =`, '', inf.F);
       if (inf.counts === false && Number.isFinite(F0) && Number.isFinite(inf.F)) list[list.length - 1].also = { value: F0, text: L('✓ stimmt (ohne Kohäsion)', '✓ correct (without cohesion)') };
     }
@@ -110,9 +110,10 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const tip = wall.tipping;
     if (tip && Number.isFinite(tip.S)) add('mTip', 'wall', 'F<sub>K</sub> =', '', tip.S);
     const sl = wall.sliding;
-    // mit Schubnocke zählt der kleinere F_G aus Sohle und tieferer Fuge (Entscheid 08.12.2026, sliding.governing)
-    const deepGov = Boolean(sl && sl.governing === 'deep' && sl.deep && Number.isFinite(sl.deep.F));
-    if (sl && (deepGov || !sl.trivial)) add('mSlide', 'wall', 'F<sub>G</sub> =', '', deepGov ? sl.deep.F : sl.F);
+    // mit Schubnocke zählt der kleinste F_G aus Sohle, tieferer und waagrechter Fuge (Entscheide 08. und 26.12.2026, sliding.governing)
+    const joint = sl && (sl.governing === 'deep' ? sl.deep : sl.governing === 'level' ? sl.level : null);
+    const jointGov = Boolean(joint && Number.isFinite(joint.F));
+    if (sl && (jointGov || !sl.trivial)) add('mSlide', 'wall', 'F<sub>G</sub> =', '', jointGov ? joint.F : sl.F);
     const sp = wall.soilPressure;
     if (sp && sp.valid) {
       add('mE', 'wall', 'e =', 'm', sp.e);

@@ -2,13 +2,13 @@
 // Je Fall in allen drei Stufen (Übersicht, Prüfung, Erklärt) und in beiden Sprachen: HTML ohne NaN/undefined,
 // Schrittzahl, Nummern und Titel, Abschnitte in der Reihenfolge des Schemas (ohne die leeren), Zahlen = Rechenkern
 // (φ_d, N_c, σ′_t, γ₂, i_c, σ_f, R_N,d, Höchstlast, J_s, s), „=“/„≈“ in der Summe σ_f und in R_N,d passend zu den
-// gezeigten Zahlen, Urteil ✓/✗ = ft.verdict.ok (nur im Nachweis), jeder Hinweis des Rechenkerns steht im Text,
+// gezeigten Zahlen, Urteil ✓/✗ = ft.verdict.ok und die Fuge klafft höchstens bis zur Mitte (nur im Nachweis), jeder Hinweis des Rechenkerns steht im Text,
 // why() nur im Erklärmodus, englisch ohne deutsche Umlaute. Dazu Randfälle mit Inhalt der einzelnen Schritte.
 // Alle Zahlen sind frei gewählt; gerechnet wird mit dem echten computeFooting.
 import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone } from './model.js';
-import { computeFooting, FOOTING_DEFAULTS } from './footing.js';
+import { computeFooting, influenceK, FOOTING_DEFAULTS } from './footing.js';
 import { footingSolution, FOOTING_PARTS } from './solution-footing.js';
 import { partTitle, PART_KEYS } from './solution-parts.js';
 import { verdictOf } from './solution-ui.js';
@@ -176,7 +176,8 @@ function caseChecks(name, model, ft) {
           const proofIdx = titles.indexOf(proofTitle);
           if (ft.verdict) {
             const v = verdictOf(secs[proofIdx] || '');
-            checks.push(check(v === (ft.verdict.ok ? 'ok' : 'bad'), `${tag}: Urteil im Nachweis ${v || 'keins'} = ${ft.verdict.ok ? 'ok' : 'bad'}`));
+            const wantV = ft.verdict.ok && !(ft.pressure && ft.pressure.halfOk === false) ? 'ok' : 'bad';
+            checks.push(check(v === wantV, `${tag}: Urteil im Nachweis ${v || 'keins'} = ${wantV}`));
             const t = verdictTexts(ft.verdict.E, ft.verdict.R, ft.verdict.ok, d >= 2 ? d : Math.max(d, digitsOf(force(ft.verdict.E, d)), digitsOf(force(ft.verdict.R, d))), 'le', null);
             const shown = shownValue(secs[proofIdx] || '', 'E_{N,d} = \\underline');
             checks.push(check(shown === t.value, `${tag}: E_N,d im Nachweis ${shown} = ${t.value}`));
@@ -255,7 +256,7 @@ function contentChecks(runs) {
         && /^E_\{d,\\max\} = \\dfrac\{A' \\cdot c_d\}\{\\tan\\delta_R\}/m.test(tex('slideLimit')) && !tex('slideLimit').includes('R_{N,d}(E_{d,\\max})')
         && html.slideLimit.includes('Gleitgrenze'),
         `Höchstlast an der Gleitgrenze: E_d,max = A′·c_d/tan δ_R = ${lim.Ed.toFixed(2)} kN (R_N,d ${lim.slide && lim.slide.Rbelow.toFixed(2)} → ${lim.slide && lim.slide.Rabove.toFixed(2)})`));
-      checks.push(check(fix.limit === 'slides' && Math.abs(fix.Ed - 219.79) < 0.01 && Math.abs(fix.slide.V1 - 149.28) < 0.01 && html.slideFix.includes('Gleiten selbst ist hier nicht nachgewiesen')
+      checks.push(check(fix.limit === 'slides' && Math.abs(fix.Ed - 219.79) < 0.01 && Math.abs(fix.slide.V1 - 149.28) < 0.01 && html.slideFix.includes('gleitet schon ab') && html.slideFix.includes('149.28')
         && ft.undrained.maxLoad.limit === 'fixpoint' && ft.strip.maxLoad.limit === 'resistance',
         `Fixpunkt im Gleitbereich: E_d,max = ${fix.Ed.toFixed(2)} kN, gleitet ab ${fix.slide && fix.slide.V1.toFixed(2)} kN – im Text genannt`));
     }
@@ -378,6 +379,246 @@ function contentChecks(runs) {
   return checks;
 }
 
+// ---------- Rechenprüfung 26.12.2026: Der Lösungsweg lässt sich mit dem Blatt nachrechnen ----------
+
+function followChecks() {
+  const checks = [];
+  const keep = lang();
+  const RADIANS = Math.PI / 180;
+  const run = (options, mode = 'exam', decimals = 2) => {
+    const model = footingModel(options);
+    const ft = computeFooting(model);
+    const html = footingSolution(model, ft, { mode, decimals }).html;
+    // was in „Prüfung“ sichtbar ist: ohne erklärende Sätze (sol-note ohne sol-given) und ohne zugeklappte Teile
+    const seen = plainText(html.replace(/<p class="sol-note">[\s\S]*?<\/p>|<details class="sol-details">[\s\S]*?<\/details>/g, ''));
+    return { model, ft, html, seen, tex: texOf(html) };
+  };
+  const near = (a, b, tol) => Math.abs(a - b) <= tol;
+  const numberAfter = (lines, start) => {
+    const row = lines.find((t) => t.startsWith(start));
+    const m = row && row.match(/([\d.]+)[^\d]*$/);
+    return m ? Number(m[1]) : NaN;
+  };
+  const CLAYSAND = [layer(0, 9, 19, 25, 9, 22)];
+  try {
+    setLanguage('de', { store: false });
+    // Höchstlast als Fixpunkt: Probe mit eigener Rechnung (Brinch Hansen) aus den gezeigten Werten
+    {
+      const r = run({ layers: CLAYSAND, footing: { shape: 'rect', b: 1.8, l: 2.6, t: 1.1, VG: 600, VQ: 200, deltaR: 9 } });
+      const E = r.ft.maxLoad.Ed;
+      const phi = Math.atan(Math.tan(25 * RADIANS) / 1.2);
+      const H = E * Math.tan(9 * RADIANS);
+      const m = H / (E + (1.8 * 2.6 * 6) / Math.tan(phi));
+      const Nq = Math.exp(Math.PI * Math.tan(phi)) * Math.tan(Math.PI / 4 + phi / 2) ** 2;
+      const iq = (1 - 0.5 * m) ** 5;
+      const ig = (1 - 0.7 * m) ** 5;
+      const ic = iq - (1 - iq) / (Nq - 1);
+      const from = r.tex.findIndex((t) => t.startsWith('E_{d,\\max} = R_{N,d}(E_{d,\\max})'));
+      const rows = r.tex.slice(from + 1, from + 7);
+      const factors = rows.find((t) => t.startsWith('i_q = ')) || '';
+      const last = rows.find((t) => t.startsWith('R_{N,d}(E_{d,\\max}) = ')) || '';
+      checks.push(check(from >= 0 && near(numberAfter(rows, 'H_d = '), H, 0.006) && near(numberAfter(rows, 'm = '), m, 6e-5)
+        && factors === `i_q = ${fixed(iq, 3)},\\qquad i_\\gamma = ${fixed(ig, 3)},\\qquad i_c = ${fixed(ic, 3)}` && last.includes(fixed(E, 2)) && last.endsWith('= E_{d,\\max}'),
+        `Höchstlast mit Kohäsion und Lastneigung: Probe bei E_d,max = ${fixed(E, 2)} kN mit H_d, m, i-Faktoren und R_N,d`));
+      const clay = run({ layers: [layer(0, 9, 18, 0, 36, 8)], footing: { shape: 'rect', b: 2, l: 2.5, t: 0.8, VG: 250, deltaR: 9 } });
+      const u = (clay.ft.maxLoad.Ed * Math.tan(9 * RADIANS)) / (5 * 24);
+      const at = clay.tex.findIndex((t) => t.startsWith('E_{d,\\max} = R_{N,d}(E_{d,\\max})'));
+      const ur = clay.tex.slice(at + 1, at + 7);
+      checks.push(check(clay.ft.maxLoad.limit === 'fixpoint' && near(numberAfter(ur, 'u = '), u, 6e-5) && ur.includes(`i_c = ${fixed(0.5 + 0.5 * Math.sqrt(1 - u), 3)}`), 'Höchstlast undrainiert: Probe mit u und i_c'));
+      const strip = run({ layers: SAND, footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 300, deltaR: 6 } });
+      checks.push(check(strip.ft.maxLoad.at === null && !strip.seen.includes('Probe mit'), 'Höchstlast ohne Abhängigkeit von der Last: keine Probe nötig'));
+    }
+    // Probe: Π und die drei Glieder mit eigener Rechnung, auch mit g und b; Summe · A′ / γ_R = E_d,max
+    {
+      const r = run({ layers: CLAYSAND, footing: { shape: 'rect', b: 1.8, l: 2.6, t: 1.1, VG: 600, eb: 0.15, deltaR: 8, alpha: 5, beta: 9, gammaR: 1.2 } });
+      const { ft } = r;
+      const F0 = ft.factors;
+      const E = ft.maxLoad.Ed;
+      const cot = 1 / Math.tan(ft.soil.phiD * RADIANS);
+      const m = (E * Math.tan(8 * RADIANS)) / (E + 1.5 * 2.6 * 6 * cot);
+      const iq = (1 - 0.5 * m) ** 5;
+      const i = { c: iq - (1 - iq) / (ft.N.Nq - 1), q: iq, g: (1 - (0.7 - 5 / 450) * m) ** 5 };
+      const P = Object.fromEntries(['c', 'q', 'g'].map((k) => [k, F0.s[k] * F0.d[k] * i[k] * F0.g[k] * F0.b[k]]));
+      const part = [6 * ft.N.Nc * P.c, ft.soil.sigmaT * ft.N.Nq * P.q, 0.5 * 1.5 * ft.soil.gamma2 * ft.N.Ng * P.g];
+      const from = r.tex.findIndex((t) => t.startsWith('E_{d,\\max} = R_{N,d}(E_{d,\\max})'));
+      const rows = r.tex.slice(from + 1, from + 8);
+      checks.push(check(from >= 0 && rows.includes(`\\Pi_c = ${fixed(P.c, 3)},\\qquad \\Pi_q = ${fixed(P.q, 3)},\\qquad \\Pi_\\gamma = ${fixed(P.g, 3)}`)
+        && rows.some((t) => t.startsWith('\\sigma_f = ') && t.includes(`= ${part.map((x) => fixed(x, 2)).join(' + ')} `) && t.includes(` ${fixed(part[0] + part[1] + part[2], 2)}`)) && near(((part[0] + part[1] + part[2]) * 1.5 * 2.6) / 1.2, E, 1e-6 * E),
+        'Höchstlast: Π und die drei Glieder der Probe stimmen, Summe · A′ / γ_R = E_d,max'));
+    }
+    // Schlusssatz: Setzung nur, wenn eine gerechnet ist; Abhilfe beim Streifen ohne „länger“
+    {
+      const without = run({ layers: SAND, footing: { shape: 'strip', b: 1, t: 0.6, VG: 900 } });
+      const withS = run({ layers: SAND, footing: { shape: 'rect', b: 1, l: 1.2, t: 0.6, VG: 2500, zs: 4 } });
+      checks.push(check(!without.seen.includes('Für die Setzung') && without.seen.includes('Nicht nachgewiesen: Gleiten') && withS.seen.includes('Für die Setzung gibt es hier keinen Grenzwert'), 'Schlusssatz zur Setzung nur mit Setzungsrechnung'));
+      checks.push(check(without.seen.includes('Abhilfe: Fundament breiter, tiefer gründen, Last kleiner.') && withS.seen.includes('Abhilfe: Fundament breiter oder länger'), 'Abhilfe: beim Streifen (je Meter) nicht „länger“'));
+      checks.push(check(withS.seen.includes('Ohne Aushubentlastung: Es zählt der ganze Sohldruck'), 'Setzung ohne Aushubentlastung: steht da'));
+    }
+    // Setzungsbeiwert: I(0), Bogenmass, Werte zum Kontrollieren, l/b und z/b für die Tafel
+    {
+      const r = run({ layers: SAND, footing: { shape: 'rect', b: 1.6, l: 2.4, t: 1, VG: 500, zs: 4, netPressure: true } });
+      checks.push(check(r.seen.includes('arctan im Bogenmass. An der Sohle ist I(0) = 1.') && r.seen.includes(`I(1.60 m) = ${fixed(influenceK(2.4, 1.6, 1.6), 3)}`) && r.seen.includes('mit l/b = 1.50 und z/b = 2.50'),
+        'J_s: I(0) = 1, Bogenmass, Kontrollwerte I(ζ), l/b und z/b mit Zahlen'));
+      checks.push(check(r.seen.includes('Aushubentlastung: Vom Sohldruck p') && r.seen.includes('γ′i ist über dem GWS γ, darunter γ − γw') && r.seen.includes('Die 1000 rechnet'), 'Aushubentlastung: was abgezogen wird, was γ′_i heisst und woher die 1000 kommt'));
+      const strip = run({ layers: SAND, footing: { shape: 'strip', b: 1.2, t: 0.5, VG: 200, zs: 3 } });
+      checks.push(check(strip.seen.includes('mit l/b = ∞ und z/b je Schichtgrenze (zs/b = 2.50)') && /^M_\{E,m\} = [^=]+ = \\dfrac\{[\d.]+\}\{[\d.]+ \/ 30 \+ [\d.]+ \/ 50\} (=|\\approx) /m.test(strip.tex.join('\n')), 'Setzung in zwei Schichten: z/b je Schichtgrenze, M_E,m mit Zahlen'));
+    }
+    // M_E,m: Zahl und Satz; mit Aushubentlastung zählt p_0
+    {
+      const TWO = [layer(0, 1.5, 19, 30, 0, 12), layer(1, 2, 20, 28, 3, 30), layer(2, 9, 21, 33, 0, 55)];
+      const foot = { shape: 'rect', b: 1.6, l: 2, t: 0.8, VG: 450, zs: 5 };
+      const [gross, net] = [false, true].map((netPressure) => run({ layers: TWO, footing: { ...foot, netPressure } }));
+      const st = net.ft.settlement;
+      const equal = st.Js / st.rows.reduce((s, x) => s + x.dJs / x.ME, 0);
+      const line = net.tex.find((t) => t.startsWith('M_{E,m} = ')) || '';
+      checks.push(check(line.includes(`${fixed(equal, 2)}\\,`) && near((st.p0 * 1.6 * st.Js) / (1000 * equal), st.s, 1e-9)
+        && gross.seen.includes('s = p · b · Js / (1000 · ME,m)') && net.seen.includes('s = p0 · b · Js / (1000 · ME,m)'), `M_E,m = ${fixed(equal, 2)} MN/m²: Zahl stimmt, mit Aushubentlastung steht p_0 da`));
+    }
+    // klaffende Fuge: in „Prüfung“ erklärt, im Nachweis genannt
+    {
+      const ok = run({ layers: SAND, footing: { shape: 'strip', b: 1.8, t: 1, VG: 150, eb: 0.45 } });
+      const over = run({ layers: SAND, footing: { shape: 'strip', b: 1.8, t: 1, VG: 40, eb: 0.7 } });
+      const proof = (html) => sectionsOf(html).find((s) => titlesOf(s)[0] === 'Nachweis') || '';
+      checks.push(check(ok.seen.includes('Die Fuge klafft.') && ok.seen.includes('höchstens bis zur Mitte der Sohle klaffen') && verdictOf(proof(ok.html)) === 'ok', 'klaffende Fuge: a, 3a und die Regel sind in „Prüfung“ erklärt'));
+      checks.push(check(over.ft.verdict.ok && over.ft.pressure.halfOk === false && verdictOf(proof(over.html)) === 'bad' && !proof(over.html).includes('\\checkmark') && plainText(proof(over.html)).includes('Die Fuge klafft über mehr als die halbe Sohle (siehe Sohldruck). Der Nachweis ist damit nicht erfüllt.'),
+        'Fuge über die halbe Sohle: kein ✓ im Nachweis, wie in der Kopfzeile'));
+    }
+    // γ_γ ≠ 1: Formeln wie die eingesetzten Zahlen
+    {
+      const r = run({ gws: 2, q: 5, layers: [layer(0, 10, 20, 30, 0)], footing: { shape: 'strip', b: 1.6, t: 1.2, VG: 200, gammaGamma: 1.25 } });
+      const all = r.tex.join('\n');
+      checks.push(check(/^\\sigma'_t = \\sum \\dfrac\{\\gamma_i\}\{\\gamma_\\gamma\} \\cdot h_i \+ q = /m.test(all) && r.seen.includes('die Auflast q nicht') && /^\\gamma'_d = \\dfrac\{\\gamma - \\gamma_w\}\{\\gamma_\\gamma\} = \\dfrac\{20 - 10\}\{1\.25\} = 8\.00/m.test(all),
+        'γ_γ ≠ 1: σ′_t mit γ_i/γ_γ, γ′_d gerechnet'));
+    }
+    // Gleiten auf der geneigten Sohle: N_d mit Formel und Zahl
+    {
+      const r = run({ layers: [layer(0, 10, 19, 24, 0, 20)], footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 200, alpha: 28 } });
+      const N = 270 * Math.cos(28 * RADIANS);
+      checks.push(check(r.seen.includes(`mit Nd = Vd·cos α = ${fixed(N, 1)} kN/m`), `geneigte Sohle, Gleiten: N_d = ${fixed(N, 1)} kN/m steht da`));
+      const tilt = run({ layers: [layer(0, 10, 19, 24, 0, 20)], footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 200, alpha: 3, deltaR: 30 } });
+      const H = 270 * Math.tan(30 * RADIANS);
+      const Nt = 270 * Math.cos(3 * RADIANS) + H * Math.sin(3 * RADIANS);
+      checks.push(check(near(tilt.ft.sliding.N, Nt, 1e-9) && tilt.seen.includes(`mit Nd = Vd·cos α + Hd·sin α = ${fixed(Nt, 1)} kN/m`), 'geneigte Sohle mit Horizontallast: N_d mit beiden Anteilen'));
+      const wet = run({ gws: 0.5, layers: SAND, footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 200 } });
+      const wetNet = run({ gws: 0.5, layers: SAND, footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 200, zs: 3, netPressure: true } });
+      checks.push(check(wet.seen.includes('selbst abziehen (wirksame Last).') && wetNet.seen.includes('die Aushubentlastung der Setzung rechnet dazu passend')
+        && [{ VG: 0 }, { zs: 3, VG: 200, layers: SAND.map((x) => ({ ...x, ME: null })) }].every(({ layers = SAND, ...f }) => !run({ gws: 0.5, layers, footing: { shape: 'strip', b: 1.4, t: 0.9, zs: 3, netPressure: true, ...f } }).seen.includes('die Aushubentlastung der Setzung')), 'GWS über der Sohle: Satz zur Aushubentlastung nur mit Setzung'));
+    }
+    // Höchstlast, bei der das Fundament gleitet oder die Formel nicht gilt: steht dabei, auch ohne Last
+    {
+      const slide = { shape: 'strip', b: 1.6, t: 0.8, VG: 80, deltaR: 34 };
+      const withLoad = run({ layers: SAND, footing: slide });
+      const noLoad = run({ layers: SAND, footing: { ...slide, VG: 0 } });
+      const tilted = run({ layers: SAND, footing: { ...slide, VG: 0, deltaR: 0, alpha: 30 } });
+      const fine = run({ layers: SAND, footing: { ...slide, deltaR: 8 } });
+      const steep = run({ layers: SAND, footing: { ...slide, deltaR: 0, beta: 29 } });
+      const gap = { shape: 'rect', b: 2, l: 3, t: 1, eb: 0.75 };
+      const opens = (footing) => run({ layers: SAND, footing: { ...gap, ...footing } }).seen.includes('klafft die Fuge bei jeder Last über mehr als die halbe Sohle');
+      checks.push(check(opens({ VG: 300 }) && opens({ VG: 0 }) && opens({ VG: 300, eb: 0.5, el: 0.8 }) && !opens({ VG: 300, eb: 0.5 }), 'Höchstlast: Fuge über die halbe Sohle steht dabei, auch ohne Last'));
+      const says = (r) => r.seen.includes('Achtung: Das Fundament gleitet bei jeder Last.');
+      checks.push(check(says(withLoad) && says(noLoad) && says(tilted) && !says(fine) && [noLoad, tilted].every((r) => r.ft.warnings.some((w) => w.code === 'ftSliding') && r.seen.includes('Das Fundament gleitet.')) && steep.seen.includes('Achtung: Das Gelände ist mindestens so steil wie φd, die Formel gilt nicht. Ed,max und Ek,max sind keine zulässige Last.'),
+        'Höchstlast: Wo das Fundament gleitet oder die Formel nicht gilt, steht es dabei, auch ohne Last'));
+      checks.push(check(!withLoad.seen.includes('Nicht nachgewiesen: Gleiten') && withLoad.seen.includes('Nicht nachgewiesen: Geländebruch') && fine.seen.includes('Nicht nachgewiesen: Gleiten'), 'gleitet das Fundament, steht nicht zugleich „Nicht nachgewiesen: Gleiten“ da'));
+      checks.push(check([noLoad, tilted].every((r) => !r.seen.includes('Nicht nachgewiesen: Gleiten') && r.seen.includes(`Ohne Last gerechnet mit der Höchstlast Vd = Ed,max = ${fixed(r.ft.maxLoad.Ed, 1)} kN/m`) && r.seen.includes('alles als ständige Last') && !r.seen.includes('Aufteilung')) && !withLoad.seen.includes('Ohne Last'),
+        'ohne Last: Die Gleitmeldung nennt die Höchstlast, der Schlusssatz widerspricht nicht'));
+      // hält unter V_d, gleitet aber bei der Höchstlast
+      const later = run({ layers: [layer(0, 9, 20, 20, 20, 20)], footing: { shape: 'strip', b: 2, t: 1, VG: 40, deltaR: 30 } });
+      checks.push(check(later.ft.sliding.ok && !later.ft.maxLoad.sliding.ok && later.seen.includes('Achtung: Das Fundament gleitet schon ab Ed') && !later.seen.includes('nicht erfüllt'), 'Höchstlast: Hinweis auch, wenn das Fundament unter V_d noch hält'));
+      // Abhilfe: mittiger und weniger geneigt nur, wo es etwas gibt
+      const help = run({ layers: SAND, footing: { shape: 'rect', b: 1, l: 1.2, t: 0.6, VG: 2500, eb: 0.1, deltaR: 4 } });
+      checks.push(check(help.seen.includes('Abhilfe: Fundament breiter oder länger, tiefer gründen, Last kleiner, Last mittiger, Last weniger geneigt.'), 'Abhilfe mit Ausmitte und Lastneigung'));
+      setLanguage('en', { store: false });
+      const [enLoad, enFree, enHelp] = [later.model, noLoad.model, help.model].map((model) => plainText(footingSolution(model, computeFooting(model), { mode: 'exam', decimals: 2 }).html));
+      setLanguage('de', { store: false });
+      checks.push(check(enLoad.includes('Note: The footing slides already from Ed =') && enFree.includes('Without load, calculated with the maximum load Vd = Ed,max =') && enFree.includes('Note: The footing slides at any load.') && enLoad.includes('Sliding starts where the force in the base equals the sliding resistance:')
+        && enHelp.includes('Remedies: wider or longer footing, deeper foundation, smaller load, less eccentric load, less inclined load.'), 'Gleiten und Abhilfe auch auf Englisch'));
+      const flat = run({ layers: SAND, footing: { shape: 'rect', b: 3, l: 2, t: 1, VG: 300, alpha: 6 } });
+      checks.push(check(flat.seen.includes('die Sohle steigt in der Skizze nach rechts an; l waagrecht') && flat.seen.includes('Die Sohlneigung α wirkt damit in Richtung l'), 'Seitentausch: geneigt ist die Seite l'));
+      // die genannte Last ist die Grenze: knapp darunter hält es, knapp darüber gleitet es
+      const COH = [layer(0, 9, 19, 24, 6, 20)];
+      const CLAY = [layer(0, 9, 20, 0, 12, 5)];
+      const undrainedText = (deltaR) => run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, t: 4, VG: 90, deltaR } }).seen;
+      const cases = [
+        [COH, { deltaR: 30 }, '\\tan\\delta_R - \\tan\\varphi_d'],
+        [COH, { alpha: 30 }, '\\sin\\alpha - \\cos\\alpha \\cdot \\tan\\varphi_d'],
+        [COH, { deltaR: 33, alpha: 4 }, 'T_d/V_d - N_d/V_d \\cdot \\tan\\varphi_d', '\\tan\\delta_R \\cdot \\cos\\alpha - \\sin\\alpha'],
+        [[layer(0, 9, 19, 8, 6, 20)], { deltaR: 3, alpha: 29 }, 'T_d/V_d - N_d/V_d \\cdot \\tan\\varphi_d', '\\sin\\alpha - \\tan\\delta_R \\cdot \\cos\\alpha'],
+        [CLAY, { deltaR: 38, t: 4 }, '\\tan\\delta_R'],
+        [CLAY, { deltaR: 18, alpha: 28, t: 4 }, '\\tan\\delta_R'], // u > 1 kommt vor dem Rutschen die Sohle hinunter
+        [CLAY, { deltaR: 5, alpha: 30, t: 4 }, '\\sin\\alpha - \\tan\\delta_R \\cdot \\cos\\alpha'],
+        [CLAY, { alpha: 30, t: 4 }, '\\sin\\alpha'],
+      ];
+      const angle = (v) => String(Number(v.toFixed(2)));
+      const wrongStart = cases.filter(([layers, f, below, along]) => {
+        const at = (VG) => run({ layers, footing: { shape: 'rect', b: 2, l: 2.5, t: 0.9, VG, ...f } });
+        const r = at(400);
+        const from = r.ft.maxLoad?.slideFrom;
+        const row = r.tex.find((t) => t.replace(/ /g, '').startsWith(`E_d = \\dfrac{A' \\cdot c_d}{${below}} = `.replace(/ /g, ''))) || '';
+        // Last und Sohle geneigt: T_d/V_d und N_d/V_d in eigenen Zeilen, mit den Kräften des Kerns verglichen
+        const s = r.ft.maxLoad?.sliding;
+        const V = r.ft.maxLoad?.Ed;
+        const has = (start, value) => r.tex.some((t) => t.replace(/ /g, '').startsWith(start.replace(/ /g, '')) && new RegExp(`(=|approx) ${fixed(value, 4)}$`).test(t));
+        if (along && !(has(`\\dfrac{T_d}{V_d} = ${along} = `, Math.abs(s.T) / V) && has('\\dfrac{N_d}{V_d} = \\cos\\alpha + \\tan\\delta_R \\cdot \\sin\\alpha = ', s.N / V))) return true;
+        return !(from > 0 && r.seen.includes(`gleitet schon ab Ed = ${fixed(from, 2)} kN.`) && row.includes(` ${fixed(from, 2)}`) && row.includes(` = \\dfrac{5.00 \\cdot ${fixed(r.ft.soil.cD, 2)}}{`) && (!row.includes('varphi') || row.includes(`\\tan ${angle(r.ft.soil.phiD)}^\\circ}`)) && at((from * 0.999) / 1.35).ft.sliding.ok && !at((from * 1.001) / 1.35).ft.sliding.ok);
+      }).map(([, f]) => JSON.stringify(f));
+      checks.push(check(!wrongStart.length, `Höchstlast: die Last, ab der das Fundament gleitet, stimmt und ist gerechnet${wrongStart.length ? ` – ${wrongStart.join(', ')}` : ''}`));
+      const byLoad = run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, VG: 100, deltaR: 18, alpha: 28, t: 4 } });
+      const byBase = run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, VG: 100, deltaR: 5, alpha: 30, t: 4 } });
+      checks.push(check(byLoad.seen.includes('so gross ist wie die Haftung A′ · cd (u = 1):') && byBase.seen.includes('wo die Kraft in der Sohle so gross ist wie') && byBase.tex.some((t) => t.startsWith('E_d = ') && t.includes(' = 94.29')), 'Beginn des Gleitens undrainiert: H_d = A′·c_d oder die Sohle hinunter'));
+      const free = run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, t: 4, VG: 0, deltaR: 38 } });
+      const part = 'ohne Last gerechnet mit der Höchstlast Ed,max';
+      checks.push(check(free.seen.includes(part) && free.seen.includes('das Fundament gleitet') && !undrainedText(38).includes(part) && undrainedText(38).includes('das Fundament gleitet'), 'undrainiert gleitend ohne Last: Die Meldung nennt die Höchstlast'));
+      // mehrere Gründe: ein „Achtung“; an der Gleitgrenze ist E_d,max keine Grundbruchlast
+      const many = run({ layers: COH, footing: { shape: 'rect', b: 2, l: 2.5, t: 1, VG: 300, eb: 0.8, deltaR: 30, beta: 25 } });
+      const edge = run({ layers: [layer(0, 9, 20, 0, 20, 5)], footing: { shape: 'rect', b: 2, l: 2.5, t: 1, VG: 60, eb: 0.8, deltaR: 20 } });
+      const count = (text, part) => text.split(part).length - 1;
+      // rutscht es schon vor u = 1 die Sohle hinunter, heisst u = 1 nicht „Gleitgrenze“
+      const early = run({ layers: [layer(0, 9, 20, 0, 15, 5)], footing: { shape: 'rect', b: 2, l: 2.5, t: 1.8, VG: 60, deltaR: 10, alpha: 28 } });
+      checks.push(check(edge.seen.includes('darum die Gleitgrenze u = 1') && early.ft.maxLoad.limit === 'sliding' && early.ft.maxLoad.slideFrom < early.ft.maxLoad.Ed && early.seen.includes('darum die Grenze u = 1') && !early.seen.includes('Gleitgrenze'), 'Höchstlast undrainiert: „Gleitgrenze“ nur, wo das Gleiten dort beginnt'));
+      setLanguage('en', { store: false });
+      const manyEn = run({ layers: COH, footing: { shape: 'rect', b: 2, l: 2.5, t: 1, VG: 300, eb: 0.8, deltaR: 30, beta: 25 } }).seen;
+      setLanguage('de', { store: false });
+      checks.push(check(count(manyEn, 'Note: The footing slides') === 1 && manyEn.includes('The ground is at least as steep as φd, the formula does not apply. Ed,max and Ek,max are not an allowable load.') && manyEn.includes('With this eccentricity the joint opens beyond half the base at any load.'), 'Höchstlast: mehrere Gründe auch englisch'));
+      checks.push(check(count(many.seen, 'Achtung:') === 1 && count(many.seen, 'keine zulässige Last') === 1 && !many.seen.includes('gelten nur für den Grundbruch')
+        && edge.ft.maxLoad.limit === 'sliding' && edge.seen.includes('klafft die Fuge bei jeder Last') && !edge.seen.includes('gelten nur für den Grundbruch'), 'Höchstlast: mehrere Gründe in einem Hinweis, ohne Widerspruch'));
+      // geneigte Sohle: „vereinfacht, lotrecht gemessen“ mit der Richtung (Entscheid 26.12.2026); Schwelle δ_R = α/2
+      const tilt = (deltaR, alpha, layers = SAND, mode = 'exam') => run({ layers, footing: { shape: 'rect', b: 2, l: 3, t: 1, VG: 100, deltaR, alpha } }, mode).seen;
+      const simple = 'Vereinfacht, lotrecht gemessen: ';
+      const [none, under, at, over] = [0, 4.9, 5, 5.1].map((deltaR) => tilt(deltaR, 10));
+      checks.push(check(none.includes('um |δR − α| = 10° geneigt statt um δR = 0°: RN,d kann darum zu gross sein (unsichere Seite).') && under.includes('um |δR − α| = 5.1° geneigt statt um δR = 4.9°: RN,d kann darum zu gross sein')
+        && at.includes('um |δR − α| = 5° geneigt, gleich viel wie δR: Hier ändert das nichts.') && over.includes('um |δR − α| = 4.9° geneigt statt um δR = 5.1°: RN,d kann darum zu klein sein (sichere Seite).'), 'geneigte Sohle: Der Satz nennt die Richtung, genau, knapp unter und über δ_R = α/2'));
+      checks.push(check(['overview', 'exam', 'explain'].every((mode) => tilt(3, 10, SAND, mode).split(simple).length === 2 && !tilt(3, 0, SAND, mode).includes(simple)), 'geneigte Sohle: Satz in jeder Stufe einmal, ohne Sohlneigung nie'));
+      checks.push(check(tilt(3, 10).includes('Die i-Faktoren rechnen mit Vd lotrecht und Hd waagrecht') && tilt(3, 10, CLAY).includes('Der Faktor ic rechnet mit Hd waagrecht'), 'geneigte Sohle: undrainiert geht es nur um i_c'));
+      // die Richtung an der Zahl: i_q mit den Kräften längs und quer zur Sohle
+      const iq = (angle) => (1 - 0.5 * Math.tan((angle * Math.PI) / 180)) ** 5;
+      const app = (deltaR) => run({ layers: SAND, footing: { shape: 'rect', b: 2, l: 3, t: 1, VG: 100, deltaR, alpha: 10 } }).ft.factors.i.q;
+      checks.push(check(app(4.9) > iq(5.1) && near(app(5), iq(5), 1e-9) && app(5.1) < iq(4.9), 'geneigte Sohle: Die Richtung stimmt mit i_q aus T_d/N_d überein'));
+      setLanguage('en', { store: false });
+      const tiltEn = [tilt(0, 10), tilt(8, 10), tilt(5, 10)];
+      setLanguage('de', { store: false });
+      checks.push(check(tiltEn.every((text) => text.includes('Simplified, measured vertically: ')) && tiltEn[0].includes('may therefore be too large (unsafe side)') && tiltEn[1].includes('may therefore be too small (safe side)') && tiltEn[2].includes('this makes no difference here'), 'geneigte Sohle: Satz auch englisch'));
+      const swap = run({ layers: SAND, footing: { shape: 'rect', b: 3, l: 2, t: 1, VG: 300, alpha: 6, beta: 5, deltaR: 4 } });
+      checks.push(check(swap.seen.includes('Die Neigungen δR, α und β wirken damit in Richtung l'), 'Seitentausch mit mehreren Neigungen'));
+      const bare = run({ layers: [layer(0, 9, 20, 0, 20, 5)], footing: { shape: 'rect', b: 2, l: 2.5, t: 0, VG: 100 } });
+      checks.push(check(bare.seen.includes('es zählt nur die Kohäsion') && !withLoad.seen.includes('es zählt nur die Kohäsion') && run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, t: 1, VG: 60 } }).seen.includes('Es zählen die Kohäsion und die Überlagerung'), 'undrainiert: Überlagerung nur genannt, wo es eine gibt'));
+      const both = run({ layers: SAND, footing: { ...slide, deltaR: 5, alpha: 6, beta: 7 } });
+      checks.push(check(both.seen.includes('die Sohle steigt in Richtung der Lastneigung an; b waagrecht, t an der höheren Kante gemessen') && both.seen.includes('das Gelände fällt vom Fundament weg'), 'Sohl- und Geländeneigung: Richtung genannt'));
+      const undrained = run({ layers: [layer(0, 9, 20, 0, 12, 5)], footing: { shape: 'rect', b: 2, l: 2.5, t: 4, VG: 90, deltaR: 38 } }, 'explain');
+      checks.push(check(undrained.ft.maxLoad.limit === 'slides' && undrained.seen.includes('RN,d bleibt gleich gross') && run({ layers: CLAY, footing: { shape: 'rect', b: 2, l: 2.5, t: 1, VG: 30, deltaR: 3 } }).seen.includes('u wird grösser, ic und RN,d werden kleiner') && plainText(undrained.html).includes('Es trägt nur noch das Tiefenglied') && !undrained.html.includes('Der Nachweis ist erfüllt'), 'undrainiert: nur i_c ändert sich, im Gleitbereich trägt nur das Tiefenglied'));
+    }
+    // Sätze und Quellen, die in „Prüfung“ stehen müssen („≈“ erklärt app.js mit approxLine über dem Lösungsweg)
+    {
+      const r = run({ layers: SAND, footing: { shape: 'rect', b: 1.7, l: 2.3, t: 1, VG: 500, VQ: 150 } });
+      const want = ['Die Last steht mittig', 'γF ist das Mittel aus γG und γQ', 'mit derselben Aufteilung VQ/VG', 'Nγ nach Brinch Hansen', 'Formfaktoren nach De Beer und Vesić', 'Tiefenfaktoren nach Brinch Hansen', 'mit den ungerundeten Faktoren', 'Last lotrecht, δR = 0'];
+      const missing = want.filter((text) => !r.seen.includes(text));
+      checks.push(check(!missing.length, `„Prüfung“ nennt Ausmitte, γ_F, Herkunft der Formeln und ungerundete Faktoren${missing.length ? ` – fehlt: ${missing.join('; ')}` : ''}`));
+    }
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
 // Prüfung der Prüfung: ein anderes Urteil fällt auf
 function selfChecks(runs) {
   const c = CASES.find((x) => x.key === 'noSettle');
@@ -410,6 +651,7 @@ export async function testGroups() {
     groups.push({ title: `Lösungsweg Fundament – ${c.name}`, checks: caseChecks(c.name, c.model, ft) });
   }
   groups.push({ title: 'Lösungsweg Fundament – Randfälle und Inhalt', checks: contentChecks(runs).concat(selfChecks(runs)) });
+  groups.push({ title: 'Lösungsweg Fundament – mit dem Blatt nachrechnen (Rechenprüfung 26.12.2026)', checks: followChecks() });
 
   // Beispiele aus examples.js
   const examples = EXAMPLES.filter((ex) => ex.group === 'footing');

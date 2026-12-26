@@ -226,11 +226,12 @@ function infiniteGroup() {
   checks.push(check(t21.rows.slice(0, 2).every((r) => r.case === 'm' && near(r.m, 1.25 / 3, 1e-12) && near(r.z, 3, 1e-12)) && near(t21.governing.F, t3.governing.F, 1e-12)
     && t21.rows.slice(0, 2).every((r) => near(r.Fm, t3.rows[0].Fm, 1e-12)) && near(t3.rows[0].Fm, (1 - (1.25 / 3) * GAMMA_W / 18) * tan(30) / tan(30), 1e-9),
   `gleicher Boden 2 + 1 m: beide Zeilen F_m = ${f4(t21.rows[1].Fm)} mit h₁ = 3 m wie 3 m`));
-  // gleicher Boden zählt als eine auch mit Bermen verschiedener Neigung (Neigung, Wasser, m): F∞ unabhängig von der Teilung
+  // gleicher Boden zählt als eine auch mit Bermen verschiedener Neigung (Neigung, Wasser, m): F∞ unabhängig von der Teilung. Spiegel
+  // 3 m über dem Fuss: unterer Teil nass 0.5 · tan 40 / tan 18.435 = 1.26, oberer trocken tan 40 / tan 35 = 1.20 (Entscheid vom 26.12.2026)
   const bermSplit = (hs, water, gws) => computeSlope(slopeModel({ H: 6, gws, layers: hs.map((h, i) => layer(i, h, 20, 40, 0)), slope: { angle: 18.435, water, Freq: 1, berms: [{ z: 5, b: 2, angle: 35 }] } }));
   const bs = [[12], [1, 11], [2, 10], [5.5, 6.5]].flatMap((hs) => [['level', 3], ['parallel', 0.5], ['level', null]].map(([w, d]) => [hs.join('+') + ' ' + w + (d === null ? ' trocken' : ''), bermSplit(hs, w, d).infinite.governing.F]));
   const ref = (k) => bs.filter(([n]) => n.endsWith(k));
-  checks.push(check(['level', 'parallel', 'trocken'].every((k) => ref(k).every(([, F]) => near(F, ref(k)[0][1], 1e-12))) && near(ref('level')[0][1], 0.5 * tan(40) / tan(35), 1e-9) && near(ref('parallel')[0][1], 0.5 * tan(40) / tan(35), 1e-9),
+  checks.push(check(['level', 'parallel', 'trocken'].every((k) => ref(k).every(([, F]) => near(F, ref(k)[0][1], 1e-12))) && near(ref('level')[0][1], tan(40) / tan(35), 1e-9) && near(ref('parallel')[0][1], 0.5 * tan(40) / tan(35), 1e-9),
     `Bermen 1 : 3 / 35°: gleicher Boden geteilt gibt dasselbe F∞ (${bs.map(([n, F]) => n + ' ' + f4(F)).join(', ')})`));
   // Waagrechter Spiegel: erreicht er die Böschung, zählt Wasser
   const lvl = (gws) => infiniteSlope(buildGeometry(slopeModel({ H: 6, gws, layers: [layer(0, 4, 20, 35, 0), layer(1, 3, 19, 28, 0)], slope: { angle: 30, water: 'level' } })));
@@ -600,6 +601,7 @@ function errorGroup() {
     slBermInvalid: { berm: 1, name: 'b', value: 0 }, slBermAboveCrest: { berm: 1, z: 7, H: 6 }, slBermOrder: { berm: 2, z: 2, below: 3 },
     slBermAngleInvalid: { berm: 1, value: 90, min: 5, max: 85 },
     slOwnCircleInvalid: { reason: 'drive', x: 4, y: 7, R: 3, field: 'slope.ownCircle.x' },
+    slWedgeLower: { F: 1.69, Fwedge: 0.97, Freq: 1.3, governs: 'circle', design: false, width: 0.35, minWidth: 1, narrow: true },
     slOwnCircleLower: { F: 1.18, Fmin: 1.26, narrow: true, deep: false, outside: false, minWidth: 3, design: false },
   };
   const required = ['slNoLayer', 'slAngleInvalid', 'slNoCircle', 'slWaterAboveToe', 'slInfiniteNoCohesion', 'slShallowC0', 'slFBelowOne', 'slFBelowReq'];
@@ -676,7 +678,7 @@ function bermGroup() {
   checks.push(check(plainWater.length === 4 && near(plainWater[2].x, -(6 / tan(35)) + (4 / 6) * (6 / tan(35)), 1e-9),
     'ohne Bermen: Wasserlinie wie bisher (vier Punkte)'));
 
-  // Unendliche Böschung: je Schicht der steilste Teil, den sie schneidet
+  // Unendliche Böschung: ohne Wasser zählt je Schicht der steilste Teil, den sie schneidet
   const geoInf = buildGeometry(slopeModel({ H: 6, layers: [layer(0, 2, 19, 30, 0), layer(1, 10, 20, 28, 0)], slope: { angle: 45, berms: [{ z: 3, b: 2, angle: 30 }] } }));
   const inf = infiniteSlope(geoInf);
   checks.push(check(near(inf.rows[0].beta, 30) && near(inf.rows[1].beta, 45) && near(inf.beta, 45)
@@ -2129,6 +2131,86 @@ function thinLayersGroup() {
   return { title: 'Böschung: schmale Kreise in dünnen Schichten', checks };
 }
 
+// Entscheide des Nutzers vom 26.12.2026: F∞ je Böschungsteil mit eigener Neigung und eigenem Wasser; Warnung, wenn die ebene Fuge unter
+// F_erf liegt, das Urteil aber erfüllt ist
+const k2 = (v) => Math.round(v * 100) / 100;
+function partsGroup() {
+  const checks = [];
+  const inf = (m) => infiniteSlope(buildGeometry(m));
+  const part = (row, nr) => row.parts.find((p) => p.part === nr);
+  // unten 14° nass, oben 23.5° trocken: (1 − 10/20) · tan 37 / tan 14 = 1.5112, tan 37 / tan 23.5 = 1.7330 (vorher beides zusammen 0.87)
+  const wetLow = (layers, gws = 4.5) => slopeModel({ H: 8, gws, layers, slope: { angle: 14, water: 'level', Freq: 1.3, berms: [{ z: 4, b: 2, angle: 23.5 }] } });
+  const x8 = computeSlope(wetLow([layer(0, 20, 20, 37, 0)]));
+  const r8 = x8.infinite.rows[0];
+  checks.push(check(near(part(r8, 1).F, 1.5111701, 1e-6) && part(r8, 1).case === 'wet' && near(part(r8, 2).F, 1.7330557, 1e-6) && part(r8, 2).case === 'dry'
+    && near(x8.infinite.governing.F, 1.5111701, 1e-6) && x8.infinite.governing.parts.join() === '1' && r8.part === 1 && r8.beta === 14 && x8.governs === 'circle' && x8.verdict.ok && near(x8.F, 1.4166, 1e-3),
+  `unten 14° nass ${f4(part(r8, 1).F)}, oben 23.5° trocken ${f4(part(r8, 2).F)}: F∞ = ${f4(x8.infinite.governing.F)}, Kreis ${f4(x8.circle.F)}, erfüllt`));
+  // Spiegel genau an der Berme: oberer Teil trocken; 1 cm höher: nass
+  const at = (gws) => part(inf(wetLow([layer(0, 20, 20, 37, 0)], gws)).rows[0], 2);
+  checks.push(check(at(4).case === 'dry' && at(3.99).case === 'wet' && near(at(3.99).F, 0.5 * tan(37) / tan(23.5), 1e-9), 'Spiegel an der Berme: darüber trocken, 1 cm höher nass'));
+  // Summen gerundeter Zahlen: 1.1 + 2.2 m Sand und 3.3 m Sand über anderem Boden, Spiegel in 3.3 m Tiefe
+  const sum = (hs) => inf(slopeModel({ H: 6, gws: 3.3, layers: [...hs.map((h, i) => layer(i, h, 20, 33, 0)), layer(hs.length, 20, 20, 36, 0)], slope: { angle: 25, water: 'level' } })).rows.filter((r) => r.phi === 33).map((r) => r.case);
+  checks.push(check(sum([1.1, 2.2]).every((c) => c === 'dry') && sum([3.3]).every((c) => c === 'dry'), `Spiegel an der Schichtgrenze: 1.1 + 2.2 m wie 3.3 m (${sum([1.1, 2.2]).join(', ')} / ${sum([3.3]).join()})`));
+  // mit Kohäsion je Teil eigenes z: unten 4 m, oben 2 m; von Hand
+  const c = inf(slopeModel({ H: 6, layers: [layer(0, 20, 19, 27, 6)], slope: { angle: 32, berms: [{ z: 4, b: 1.5, angle: 40 }] } }));
+  const byHand = (beta, z) => tan(27) / tan(beta) + 6 / (19 * z * Math.sin(beta * DEG) * Math.cos(beta * DEG));
+  checks.push(check(near(part(c.rows[0], 1).Fc, byHand(32, 4), 1e-12) && near(part(c.rows[0], 2).Fc, byHand(40, 2), 1e-12) && near(c.governing.F, Math.min(byHand(32, 4), byHand(40, 2)), 1e-12) && c.governing.counts === false,
+    `mit Kohäsion je Teil: ${f4(part(c.rows[0], 1).Fc)} (z = 4 m) und ${f4(part(c.rows[0], 2).Fc)} (z = 2 m), kleinstes zählt`));
+  // alle Teile gleich: keine Nummer (null); zwei von drei gleich: beide
+  const eq3 = (a2, a3) => inf(slopeModel({ H: 9, layers: [layer(0, 20, 20, 33, 0)], slope: { angle: 30, berms: [{ z: 3, b: 1, angle: a2 }, { z: 6, b: 1, angle: a3 }] } })).governing.parts;
+  checks.push(check(eq3(30, 30) === null && eq3(25, 30).join() === '1,3' && eq3(35, 30).join() === '2', 'massgebende Teile: alle gleich → keine Nummer, sonst 1 und 3 bzw. 2'));
+  checks.push(check(!('parts' in inf(slopeModel({ layers: [layer(0, 9, 20, 30, 0)] })).governing) && !('parts' in inf(slopeModel({ layers: [layer(0, 9, 20, 30, 0)] })).rows[0]), 'ohne Bermen: Ergebnis ohne Teile, wie bisher'));
+  // Teilung desselben Bodens ohne Einfluss auf F∞ (Bedingung vom 21.12.2026), zufällige Böschungen mit 1 bis 3 Bermen
+  let seed = 26;
+  const rnd = (a, b) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.round((a + (b - a) * seed / 0x7fffffff) * 100) / 100; };
+  let worst = 0;
+  let count = 0;
+  for (let i = 0; i < 400; i++) {
+    const H = rnd(4, 12);
+    const n = 1 + (i % 3);
+    const berms = Array.from({ length: n }, (_, k) => ({ z: Math.round(H * (k + rnd(0.6, 1.2)) / (n + 1) * 100) / 100, b: rnd(0.5, 3), angle: rnd(12, 55) })).filter((b, k, l) => k === 0 || b.z > l[k - 1].z + 0.05);
+    const soils = [[rnd(0.5, H), rnd(17, 22), rnd(20, 40), i % 2 ? 0 : rnd(1, 15)], [30, rnd(17, 22), rnd(20, 40), i % 4 < 2 ? 0 : rnd(1, 15)]];
+    const base = { H, gws: i % 5 ? rnd(0, H) : null };
+    const slope = { angle: rnd(12, 55), water: i % 2 ? 'level' : 'parallel', berms };
+    const whole = inf(slopeModel({ ...base, layers: soils.map((s, k) => layer(k, ...s)), slope }));
+    const cuts = soils.flatMap(([h, ...s]) => { const a = Math.round(h * rnd(0.1, 0.9) * 100) / 100; const x = k2(h - a); return [[a, ...s], [x, ...s]]; });
+    const split = inf(slopeModel({ ...base, layers: cuts.map((s, k) => layer(k, ...s)), slope }));
+    worst = Math.max(worst, Math.abs(whole.governing.F - split.governing.F) / Math.max(1e-9, whole.governing.F || 1));
+    count++;
+  }
+  checks.push(check(worst < 1e-9, `${count} zufällige Böschungen mit Bermen: gleicher Boden halbiert gibt dasselbe F∞ (grösster Unterschied ${worst.toExponential(1)})`));
+  // ---- ebene Fuge unter F_erf, Urteil erfüllt
+  const low = (Freq, extra = {}) => computeSlope(slopeModel({ H: 0.5, layers: [layer(0, 8, 20, 30, 1)], slope: { angle: 80, Freq, ...extra } }));
+  const warned = (s) => s.warnings.find((x) => x.code === 'slWedgeLower');
+  const l = low(1.3);
+  checks.push(check(l.verdict.ok && l.governs === 'circle' && near(l.circle.F, 1.694, 1e-3) && near(l.wedge.F, 0.97309, 1e-4) && warned(l) && warned(l).params.narrow && near(warned(l).params.width, l.wedge.exit.x + l.geometry.L, 1e-12),
+    `H 0.5 m, 80°: Kreis ${f4(l.circle.F)} erfüllt, ebene Fuge ${f4(l.wedge.F)} < 1.3 → Warnung, Urteil bleibt`));
+  // Schwelle F_erf: genau F_Keil → keine, knapp darüber → Warnung; Urteil nicht erfüllt (F_erf knapp über F) → keine
+  checks.push(check(!warned(low(l.wedge.F)) && !warned(low(l.wedge.F - 1e-6)) && warned(low(l.wedge.F + 1e-6)) && warned(low(l.F)) && !warned(low(l.F + 1e-6)) && !low(l.F + 1e-6).verdict.ok,
+    'Schwelle: nur F_Keil < F_erf ≤ F, genau auf F_Keil keine Warnung, bei nicht erfülltem Urteil keine'));
+  const sia = low(1.3, { method: 'sia267' });
+  checks.push(check(sia.verdict.ok ? Boolean(warned(sia)) === sia.wedge.F < 1 : !warned(sia), `SIA 267: Grenze 1.0 (F_Keil,d = ${f4(sia.wedge.F)}, F_d = ${f4(sia.F)})`));
+  const free = low(1.3, { freeSurface: true });
+  checks.push(check(free.verdict.ok && warned(free) && warned(free).params.governs === free.governs && warned(free).params.F === free.F, `mit freier Fläche: Vergleich mit dem massgebenden F = ${f4(free.F)} (${free.governs})`));
+  // am Rand θ → β (dünne Scheibe, F∞ zählt schon): keine Warnung; Hangwasser, c = 0, Grenze zwischen Keil und F
+  const rim = computeSlope(slopeModel({ H: 5, gws: 0, layers: [layer(0, 20, 20, 36, 0)], slope: { angle: 20, water: 'parallel' } }));
+  const rimAt = computeSlope(slopeModel({ H: 5, gws: 0, layers: [layer(0, 20, 20, 36, 0)], slope: { angle: 20, water: 'parallel', Freq: (rim.wedge.F + rim.F) / 2 } }));
+  checks.push(check(rim.wedge.atLimit && rim.wedge.F < rim.F && rimAt.verdict.ok && rimAt.wedge.F < rimAt.Freq && !warned(rimAt), `Fuge am Rand θ → β (${f4(rim.wedge.F)} gegen ${f4(rim.F)}): keine Warnung`));
+  const inExamples = EXAMPLES.filter((e) => e.group === 'slope').flatMap((e) => ['char', 'sia267'].map((method) => {
+    const m = sanitizeModel(JSON.parse(JSON.stringify(e.model)));
+    return warned(computeSlope({ ...m, slope: { ...m.slope, method } })) ? `${e.id} ${method}` : null;
+  })).filter(Boolean);
+  checks.push(check(!inExamples.length, `Beispiele: keine Warnung zur ebenen Fuge${inExamples.length ? ` – ${inExamples.join(', ')}` : ''}`));
+  // Meldung: Zahlen tragen das Urteil (1.2996 gegen 1.30), Grund „schmaler als b_min“ nur, wenn er stimmt
+  setLanguage('de', { store: false });
+  const text = (p, lng = 'de') => { setLanguage(lng, { store: false }); return message({ code: 'slWedgeLower', params: { F: 1.69, Fwedge: 0.97, Freq: 1.3, governs: 'circle', design: false, width: 0.35, minWidth: 1, narrow: true, ...p } }, { decimals: 2 }); };
+  const [m1, m2, m3, m4] = [text({}), text({ Fwedge: 1.2996 }), text({ narrow: false, governs: 'free' }), text({ design: true, Freq: 1 }, 'en')];
+  setLanguage('de', { store: false });
+  checks.push(check(m1.includes('F_Keil = 0.97 < F_erf = 1.30') && m1.includes('0.35 m breit') && m1.includes('b_min = 1.00 m') && m1.includes('F_min = 1.69 aus dem Gleitkreis') && m2.includes('F_Keil = 1.2996 < F_erf = 1.30')
+    && !m3.includes('b_min') && m3.includes('freien Gleitfläche nach Spencer') && m4.includes('F_wedge,d = 0.97 < 1.00') && m4.includes('F_d = 1.69'), `Meldung: „${m1}“`));
+  return { title: 'Böschung: F∞ je Böschungsteil, Warnung zur ebenen Fuge (Entscheide 26.12.2026)', checks };
+}
+
 export function testGroups() {
-  return [missedGroup(), referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup(), infiniteVerdictGroup(), thinLayersGroup()];
+  return [missedGroup(), referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup(), infiniteVerdictGroup(), thinLayersGroup(), partsGroup()];
 }

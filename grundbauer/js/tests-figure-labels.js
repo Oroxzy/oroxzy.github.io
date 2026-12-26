@@ -198,7 +198,8 @@ export async function testGroups() {
       }, { widths: [322, 700, 724, 1100, 1280], views: [{ pressure: 'overlay' }] }), 'passiv, überlagert: Bezugsachse bleibt ganz'));
       checks.push(verdict(sweep(example('kohaesion-gws'), (svg) => { const n = textsOf(svg).filter((t) => /(?:^|: )ec = 9\.41$/.test(t.text)).length; return n === 1 ? [] : [`e_c = 9.41 steht ${n}×`]; }, { views: SCREEN_AND_PRINT }), 'kohaesion-gws: e_c steht in jeder Breite (Streifen oder Liste)'));
       const minimum = example('kohaesion-mindesterddruck');
-      const value = fixed(minimum.ep.active.parts.find((p) => p.governs === 'min').min.bottom, 2);
+      // die Strichlinie endet an der Kreuzung mit dem Erddruck mit Kohäsion, also am letzten Teil mit Mindesterddruck
+      const value = fixed(minimum.ep.active.parts.filter((p) => p.governs === 'min').at(-1).min.bottom, 2);
       checks.push(verdict(sweep(minimum, (svg) => missingTexts(svg, [new RegExp(`^(?:\\d: )?(?:Mindesterddruck|min) ${value.replace('.', '\\.')}$`)]), { views: SCREEN_AND_PRINT }), `kohaesion-mindesterddruck: Strichlinie mit Name und Endwert ${value}`));
       checks.push(verdict(sweep(minimum, (svg) => missingTexts(svg, [/^(?:Mindesterddruck|min)$/]), { views: [{ pressure: 'cohesion' }] }), 'kohaesion-mindesterddruck, Kohäsion integriert: Name steht weiterhin'));
       groups.push({ title: 'Skizzen-Beschriftung: Kräfte und Kohäsion', checks });

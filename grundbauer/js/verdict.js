@@ -18,6 +18,59 @@ export const NOT_CHECKED = {
     'Not checked: sliding, overall stability and the concrete itself. There is no limit for the settlement here: compare it with the allowable value.'],
 };
 
+// Ohne gerechnete Setzung: derselbe Satz ohne die Setzung (Entscheid 26.12.2026)
+const NOT_CHECKED_NO_SETTLEMENT = {
+  wall: ['Nicht nachgewiesen: Grundbruch unter der Sohle, Geländebruch und der Beton selbst. Für σ_max gibt es hier keinen Grenzwert: Vergleiche ihn mit dem zulässigen Wert.',
+    'Not checked: bearing capacity failure below the base, overall stability and the concrete itself. There is no limit for σ_max here: compare it with the allowable value.'],
+  footing: ['Nicht nachgewiesen: Gleiten, Geländebruch und der Beton selbst.',
+    'Not checked: sliding, overall stability and the concrete itself.'],
+};
+
+// Satz [de, en] für Karte, Druck und Lösungsweg. settlement: Steht eine Setzung da? (Stützmauer, Fundament) slides:
+// Das Fundament gleitet schon und das steht daneben; „Nicht nachgewiesen: Gleiten“ widerspräche dem.
+export function notChecked(mode, { settlement = true, slides = false } = {}) {
+  const text = (!settlement && NOT_CHECKED_NO_SETTLEMENT[mode]) || NOT_CHECKED[mode];
+  if (mode !== 'footing' || !slides) return text;
+  return [text[0].replace(': Gleiten, ', ': '), text[1].replace(': sliding, ', ': ')];
+}
+
+// Fundament: Satz zu ft (footing.js). Ohne Last zählt das Gleiten bei der Höchstlast
+export function footingNotChecked(ft) {
+  const sliding = ft && (ft.sliding || (ft.maxLoad && ft.maxLoad.sliding));
+  return notChecked('footing', { settlement: Boolean(ft && ft.settlement), slides: Boolean(sliding && !sliding.ok) });
+}
+
+// Fundament: E_d,max ist nicht erreichbar, wenn es vorher gleitet, die Fuge mit dieser Ausmitte bei jeder Last über die
+// halbe Sohle klafft oder die Formel nicht gilt: ein Hinweis [de, en] mit allen Gründen für Karte und Lösungsweg, sonst
+// null. load: Last mit Einheit, ab der es gleitet („238.10 kN/m“, maxLoad.slideFrom)
+export function footingMaxLoadNote(ft, load) {
+  const ml = ft && ft.maxLoad;
+  if (!ml) return null;
+  const reasons = [];
+  if (ml.sliding && !ml.sliding.ok) {
+    reasons.push(ml.slideFrom > 0
+      ? [`Das Fundament gleitet schon ab E_d = ${load}.`, `The footing slides already from E_d = ${load}.`]
+      : ['Das Fundament gleitet bei jeder Last.', 'The footing slides at any load.']);
+  }
+  if (ml.halfOk === false) reasons.push(['Mit dieser Ausmitte klafft die Fuge bei jeder Last über mehr als die halbe Sohle.', 'With this eccentricity the joint opens beyond half the base at any load.']);
+  if (ft.slopeValid === false) reasons.push(['Das Gelände ist mindestens so steil wie φ_d, die Formel gilt nicht.', 'The ground is at least as steep as φ_d, the formula does not apply.']);
+  if (!reasons.length) return null;
+  // an der Gleitgrenze und ohne gültige Formel ist E_d,max auch keine Grundbruchlast
+  const result = ml.limit !== 'sliding' && ft.slopeValid !== false
+    ? ['E_d,max und E_k,max gelten nur für den Grundbruch, sie sind keine zulässige Last.', 'E_d,max and E_k,max only apply to bearing capacity failure, they are not an allowable load.']
+    : ['E_d,max und E_k,max sind keine zulässige Last.', 'E_d,max and E_k,max are not an allowable load.'];
+  return [0, 1].map((k) => [['Achtung:', 'Note:'][k], ...reasons.map((r) => r[k]), result[k]].join(' '));
+}
+
+// Böschung mit Bermen: Namen der Böschungsteile, je [de, en] – „Teil 1“, „Teile 1 und 3“; ohne Nummern (null) leer. Für die Teile mit
+// dem kleinsten F∞ (infinite.governing.parts) in Kopfzeile, Karte, Skizze und Lösungsweg
+export function slopePartNames(parts) {
+  if (!Array.isArray(parts) || !parts.length) return ['', ''];
+  if (parts.length === 1) return [`Teil ${parts[0]}`, `part ${parts[0]}`];
+  const [head, last] = [parts.slice(0, -1).join(', '), parts[parts.length - 1]];
+  return [`Teile ${head} und ${last}`, `parts ${head} and ${last}`];
+}
+
 // Stellen, mit denen ein fester Grenzwert genau dasteht (1.35 → 2, 1.785 → 3), mindestens min
 export function exactDigits(limit, min = 2) {
   if (!Number.isFinite(limit)) return min;

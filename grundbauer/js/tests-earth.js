@@ -3,7 +3,7 @@
 // Zahlen stammen aus den Rechenergebnissen von tools/reference_case_checks.js oder werden hier nachgerechnet.
 import {
   computeEarthPressure, coulombKah, coulombKph, jakyK0, roundK,
-  linearCentroid, positiveResultant, positiveCentroid, pressureKernel, decompose, ordinateAt,
+  linearCentroid, positiveResultant, positiveCentroid, pressureKernel, decompose, ordinateAt, activeWithoutLoad, cohesionCoefPassive,
 } from './earth-pressure.js';
 import { defaultModel, emptyModel, clone } from './model.js';
 import { MESSAGES } from './messages-earth.js';
@@ -61,16 +61,20 @@ function referenceGroups() {
       `φ_mittel 27.14 als Angabe, δ je Schicht (${f(ep.active.phiMean, 3)}, ${pa.items.map((x) => f(x.delta, 3)).join(' / ')})`));
     checks.push(check(near(pa.Ev, EvLayer, 1e-9) && near(pa.E, Math.hypot(ep.active.E, EvLayer), 1e-9) && near(pa.theta, (Math.atan2(EvLayer, ep.active.E) * 180) / Math.PI, 1e-9) && !pa.withWater,
       `E_av = Σ E_ah,i·tan(δ_i) = ${f(EvLayer, 3)}, E_a = √(E_ah² + E_av²) = ${f(pa.E, 3)}`));
-    // Mit Mindesterddruck (Desktop: immer an): in Schicht 2 ist K(φ = 40°) massgebend
+    // Mit Mindesterddruck: in Schicht 2 gilt oben K(φ = 40°), unten der Erddruck mit Kohäsion (Hüllkurve, Entscheid 26.12.2026;
+    // die Desktop-App nimmt je Teilschicht die grössere Kraft: 174.27)
     const m2 = defaultModel();
     m2.minPressure = true;
     m2.betaAllLayers = false;
     const ep2 = run(m2);
-    const q2 = ep2.active.parts[1];
+    const [, q2, q3] = ep2.active.parts;
     const kmin = roundK(coulombKah({ alpha: 0, beta: 0, phi: 40, deltaRatio: 2 / 3 }));
-    const minE = 0.5 * ((10 + 21 * 5) + (10 + 21 * 5 + 20 * 2)) * 2 * kmin;
-    checks.push(check(q2.Kmin === kmin && q2.governs === 'min' && near(q2.E, minE, 1e-9) && q2.E > q2.net.E, `Mit Mindesterddruck: Schicht 2 massgebend mit K(40°) (${f(q2.E, 3)} > netto ${f(q2.net.E, 3)})`));
-    checks.push(check(near(ep2.active.E, 174.27, 0.01) && ep2.active.parts[0].Kmin === null, `E_ah mit Mindesterddruck = 174.27 (${f(ep2.active.E, 3)})`));
+    const sv2 = 10 + 21 * 5;
+    const svEqual = q2.sigmaC / (q2.K - kmin);
+    const zEqual = 5 + (svEqual - sv2) / 20;
+    checks.push(check(ep2.active.parts.length === 3 && q2.Kmin === kmin && q2.governs === 'min' && q3.governs === 'net' && q2.cutBelow === 'min' && q2.piece === 1 && q3.piece === 2 && near(q2.bottom, zEqual, 1e-9)
+      && near(q2.E, 0.5 * (sv2 + svEqual) * (zEqual - 5) * kmin, 1e-9), `Mit Mindesterddruck: Schicht 2 bis z = ${f(zEqual, 3)} m mit K(40°), darunter netto (${ep2.active.parts.map((p) => f(p.E, 3)).join(' + ')})`));
+    checks.push(check(near(ep2.active.E, 174.719, 0.001) && ep2.active.parts[0].Kmin === null, `E_ah mit Mindesterddruck = 174.719 (${f(ep2.active.E, 3)})`));
     groups.push({ title: 'Erddruck: Referenzfall Prüfung 2025', checks });
   }
 
@@ -383,11 +387,7 @@ function reference(model, T) {
       const gross = integrate((z) => K * sv(z), a, b);
       let used = gross;
       if (kind === 'active' && c > 0) {
-        used = integrate((z) => Math.max(0, K * sv(z) - sc), a, b);
-        if (Kmin !== null) {
-          const mins = integrate((z) => Kmin * sv(z), a, b);
-          if (mins.E > 1e-9 && mins.E > used.E) used = mins;
-        }
+        used = integrate((z) => Math.max(0, K * sv(z) - sc, Kmin === null ? 0 : Kmin * sv(z)), a, b);
       } else if (kind === 'passive' && c > 0) {
         used = integrate((z) => K * sv(z) + sc, a, b);
       }
@@ -537,7 +537,8 @@ function randomGroups() {
     } else if (ep.water) bad.push('Wasser ohne GWS im Bereich');
     // Kräfteparallelogramme und E_ph / E_ah
     const waterE = ep.water ? ep.water.E : 0;
-    // Zerlegung je Teilschicht: E_v = Σ E_h,i · tan(r·φ_i − α), E = √(E_h² + E_v²) (E_h mit Wasser)
+    // Zerlegung je Teilschicht: E_v = Σ E_h,i · tan(r·φ_i − α), φ_i = 40° beim Mindesterddruck; dazu W·tan(−α) des Wassers auf die
+    // geneigte Wand; E = √(E_h² + E_v²) mit Wasser (Entscheide 26.12.2026)
     const polyCheck = (poly, s, r, alpha, wE, name) => {
       if (!s || !(s.Egross > 0 || s.E > 0 || wE > 0)) {
         if (poly) bad.push(`${name}: Parallelogramm ohne Kraft`);
@@ -545,11 +546,13 @@ function randomGroups() {
       }
       if (!poly) { bad.push(`${name}: Parallelogramm fehlt`); return; }
       const loaded = s.parts.filter((p) => p.E > 1e-9);
-      const Ev = loaded.reduce((sum, p) => sum + p.E * Math.tan(rad(r * p.phi - alpha)), 0);
+      const phiOf = (p) => (p.governs === 'min' ? 40 : p.phi);
+      const soilV = loaded.reduce((sum, p) => sum + p.E * Math.tan(rad(r * phiOf(p) - alpha)), 0);
+      const Ev = soilV + wE * Math.tan(rad(-alpha));
       const E = Math.hypot(s.E + wE, Ev);
-      const thetas = loaded.map((p) => r * p.phi - alpha);
+      const thetas = loaded.map((p) => r * phiOf(p) - alpha);
       const same = thetas.every((t) => Math.abs(t - thetas[0]) <= 1e-9);
-      const theta = !thetas.length ? r * s.phiMean - alpha : same ? thetas[0] : (Math.atan2(Ev, s.E) * 180) / Math.PI;
+      const theta = !thetas.length ? r * s.phiMean - alpha : same ? thetas[0] : (Math.atan2(soilV, s.E) * 180) / Math.PI;
       if (!near(poly.Eh, s.E + wE, 1e-9 * (1 + poly.Eh)) || !near(poly.theta, theta, 1e-9) || !near(poly.Ev, Ev, 1e-9 * (1 + Math.abs(Ev))) || !near(poly.E, E, 1e-9 * (1 + E))
         || poly.layered !== !same) bad.push(`${name}: Parallelogramm`);
     };
@@ -573,10 +576,125 @@ function randomGroups() {
   return [{ title: 'Erddruck: unabhängige Nachrechnung (300 Zufallsfälle)', checks }];
 }
 
-// ---------- 4. Randfälle ----------
+// ---------- 4. Entscheide vom 26.12.2026: Hüllkurve, Zerlegung, Hinweise zu α_p ----------
+
+// Mindesterddruck je Tiefe: Das Ergebnis hängt nicht davon ab, wie derselbe Boden in Schichten geteilt ist
+function envelopeGroup() {
+  const checks = [];
+  const soil = (id, h, more = {}) => ({ ...layer(id, 'active', h, 20, 25, 10), ...more });
+  const base = (layers, changes = {}) => run(makeModel({ H: 6, q: 0, delta: '2/3', minPressure: true, ...changes }, layers));
+  const one = base([soil(0, 6)]);
+  const [p1, p2] = one.active.parts;
+  // Handrechnung: e_c = 2·10·√0.346 = 11.764, σ_v,gleich = 11.764/(0.346 − 0.179) = 70.445 kN/m², z = 3.522 m
+  checks.push(check(one.active.parts.length === 2 && near(p1.bottom, 3.522, 0.001) && near(p1.E, 22.21, 0.01) && near(p2.E, 52.49, 0.01) && near(one.active.E, 74.69, 0.01) && near(one.active.z, 4.161, 0.001),
+    `H 6, γ 20, φ 25, c 10: Kreuzung z = ${f(p1.bottom, 3)} m, E_ah = ${f(p1.E, 2)} + ${f(p2.E, 2)} = ${f(one.active.E, 2)} kN/m`));
+  checks.push(check(p1.governs === 'min' && p2.governs === 'net' && p1.cutBelow === 'min' && p2.cutBelow === null && p1.piece === 1 && p2.piece === 2 && !p1.aboveGws && near(p1.pBottom, p2.pTop, 1e-9),
+    'Über der Kreuzung der Mindesterddruck, darunter der Erddruck mit Kohäsion; der Druck hat dort keinen Sprung'));
+  const same = (a, b) => near(a.active.E, b.active.E, 1e-9) && near(a.active.z, b.active.z, 1e-9) && near(a.polygon.active.Ev, b.polygon.active.Ev, 1e-9);
+  for (const [name, hs] of [['zwei Hälften', [3, 3]], ['drei Teile', [1, 3.3, 1.7]], ['zwölf Teile', Array(12).fill(0.5)], ['Grenze an der Kreuzung', [p1.bottom, 6 - p1.bottom]], ['Grenze 0.1 mm darüber', [p1.bottom - 1e-4, 6 - p1.bottom + 1e-4]]]) {
+    const cut = base(hs.map((h, i) => soil(i, h)));
+    const tol = name.startsWith('Grenze 0.1') ? 1e-4 : 1e-9;
+    checks.push(check(near(cut.active.E, one.active.E, tol) && near(cut.active.z, one.active.z, tol) && cut.active.parts.every((p) => p.h > 1e-5), `Derselbe Boden in Teilen (${name}): E_ah = ${f(cut.active.E, 3)}, gleich wie als eine Schicht`));
+  }
+  // Zufallsfälle: beliebig geteilt, mit Auflast, Grundwasser, Neigungen
+  const rnd = mulberry32(26122026);
+  const between = (lo, hi) => lo + rnd() * (hi - lo);
+  let bad = 0;
+  let crossed = 0;
+  for (let i = 0; i < 200; i++) {
+    const H = Math.round(between(3, 10) * 10) / 10;
+    const more = { gamma: Math.round(between(17, 22)), phi: Math.round(between(15, 38)), c: Math.round(between(1, 25)) };
+    const changes = { H, T: rnd() < 0.5 ? 0 : 2, q: Math.round(between(0, 25)), gws: rnd() < 0.5 ? null : Math.round(between(0, H) * 10) / 10, alpha: Math.round(between(-12, 12)), beta: Math.round(between(-10, 10)), delta: ['0', '1/3', '2/3'][Math.floor(rnd() * 3)] };
+    const whole = base([soil(0, H + 3, more)], changes);
+    const [a, b] = [between(0.1, 0.5), between(0.55, 0.95)].map((x) => x * (H + 3));
+    const split = base([soil(0, a, more), soil(1, b - a, more), soil(2, H + 3 - b, more)], changes);
+    if (whole.active.parts.some((p) => p.cutBelow === 'min')) crossed++;
+    if (!same(whole, split)) bad++;
+  }
+  checks.push(check(!bad && crossed > 50, `200 Zufallsfälle, dieselbe Schicht in drei Teilen: E_ah, z_ah und E_av gleich (${crossed} mit Kreuzung, ${bad} abweichend)`));
+  // Teilung am GWS und an der Kreuzung in derselben Schicht: 1.1, 1.2, 1.3 von oben
+  for (const [gws, at] of [[2, [2, null]], [5, [null, 5]]]) {
+    const wet = base([soil(0, 6)], { gws });
+    checks.push(check(wet.active.parts.length === 3 && wet.active.parts.map((p) => p.piece).join() === '1,2,3' && wet.active.parts.filter((p) => p.cutBelow === 'gws').length === 1 && wet.active.parts.filter((p) => p.cutBelow === 'min').length === 1
+      && wet.active.parts.every((p, i) => at[i] === undefined || at[i] === null || near(p.bottom, at[i], 1e-12)) && wet.active.parts.every((p) => p.aboveGws === p.bottom <= gws + 1e-9),
+    `GWS ${gws} m und Kreuzung ${f(wet.active.parts.find((p) => p.cutBelow === 'min').bottom, 3)} m in einer Schicht: drei Teile, richtig gezählt`));
+  }
+  // Ohne Kohäsion, ohne Mindesterddruck und bei φ ≥ 40° keine Teilung
+  for (const [name, ep] of [['c = 0', base([soil(0, 6, { c: 0 })])], ['Mindesterddruck aus', base([soil(0, 6)], { minPressure: false })], ['φ = 42°', base([soil(0, 6, { phi: 42 })])]]) {
+    checks.push(check(ep.active.parts.length === 1 && ep.active.parts[0].piece === 0 && ep.active.parts[0].cutBelow === null, `${name}: keine Teilung (E_ah = ${f(ep.active.E, 2)})`));
+  }
+  // Aktive Seite ohne Auflast (Stützmauer, Sohldruck ohne q) = Rechnung mit q = 0, die Kreuzung liegt tiefer
+  const loaded = base([soil(0, 6)], { q: 15, gws: 4 });
+  const free = base([soil(0, 6)], { q: 0, gws: 4 });
+  const without = activeWithoutLoad(loaded.active, 15);
+  checks.push(check(near(without.E, free.active.E, 1e-9) && near(without.z, free.active.z, 1e-9) && without.parts.length === free.active.parts.length && without.parts.every((p, i) => near(p.bottom, free.active.parts[i].bottom, 1e-9) && p.piece === free.active.parts[i].piece)
+    && without.parts[0].bottom > loaded.active.parts[0].bottom + 0.5, `Ohne Auflast neu geteilt: E = ${f(without.E, 3)} wie mit q = 0 gerechnet (${f(free.active.E, 3)})`));
+  return { title: 'Erddruck: Mindesterddruck in jeder Tiefe (Hüllkurve)', checks };
+}
+
+// Senkrechter Anteil des Wasserdrucks an der geneigten Wand; Mindesterddruck mit seinem eigenen δ_min
+function decompositionGroup() {
+  const checks = [];
+  const tan = (deg) => Math.tan(rad(deg));
+  const wall = (alpha, changes = {}, c = 0) => run(makeModel({ H: 5, q: 10, gws: 2, delta: '2/3', alpha, ...changes }, [layer(0, 'active', 9, 20, 30, c)]));
+  for (const alpha of [-10, 8]) {
+    const ep = wall(alpha);
+    const p = ep.polygon.active;
+    const soilV = ep.active.parts.reduce((sum, x) => sum + x.E * tan(20 - alpha), 0);
+    checks.push(check(near(p.EvWater, 45 * tan(-alpha), 1e-9) && near(p.Evw, soilV, 1e-9) && near(p.Ev, soilV + p.EvWater, 1e-9) && near(p.E, Math.hypot(ep.active.E + 45, p.Ev), 1e-9) && near(p.theta, 20 - alpha, 1e-9),
+      `α = ${alpha}°, W = 45 kN/m: W_v = W·tan(−α) = ${f(p.EvWater, 3)}, E_av,ges = ${f(p.Evw, 3)} + W_v = ${f(p.Ev, 3)}`));
+  }
+  const up = wall(0).polygon.active;
+  checks.push(check(Object.is(up.EvWater, 0) && near(up.Ev, up.Evw, 1e-12), 'Senkrechte Wand: W_v = 0, der Wasserdruck wirkt waagrecht'));
+  const dry = wall(-10, { gws: null }).polygon.active;
+  checks.push(check(Object.is(dry.EvWater, 0) && near(dry.Ev, dry.Evw, 1e-12), 'Geneigte Wand ohne Wasser: kein W_v'));
+  // Einbindung: Unter der Sohle zählt nur der Überdruck von hinten, W = 45 + 30·2 = 105 kN/m
+  const deep = wall(-10, { T: 2 }).polygon.active;
+  checks.push(check(near(deep.EvWater, 105 * tan(10), 1e-9), `Mit Einbindung: W_v aus dem ganzen W = 105 kN/m (${f(deep.EvWater, 3)})`));
+  // Mindesterddruck: E_av = E_ah · tan(δ_min − α), δ_min = 2/3 · 40°
+  const least = run(makeModel({ H: 5, q: 0, delta: '2/3', minPressure: true }, [layer(0, 'active', 5, 20, 26, 22)]));
+  const lp = least.polygon.active;
+  checks.push(check(least.active.parts.length === 1 && least.active.parts[0].governs === 'min' && near(lp.Ev, least.active.E * tan(80 / 3), 1e-9) && near(lp.theta, 80 / 3, 1e-9) && !lp.layered && lp.items[0].min,
+    `Nur Mindesterddruck: Neigung δ_min = 26.67° (E_av = ${f(lp.Ev, 3)}), nicht 2/3 · 26°`));
+  const mixed = run(makeModel({ H: 6, q: 0, delta: '2/3', minPressure: true, alpha: -5 }, [layer(0, 'active', 6, 20, 25, 10)]));
+  const [a, b] = mixed.active.parts;
+  checks.push(check(mixed.polygon.active.layered && near(mixed.polygon.active.Ev, a.E * tan(80 / 3 + 5) + b.E * tan(50 / 3 + 5), 1e-9), `Oben Mindesterddruck, unten Kohäsion: jeder Teil mit seinem δ (E_av = ${f(mixed.polygon.active.Ev, 3)})`));
+  // Der Nachweis E_ph/E_ah bleibt, wie er war: nur waagrechte Kräfte
+  const r = [0, -10].map((alphaWall) => run(makeModel({ H: 4, T: 3, q: 5, gws: 2, delta: '2/3', alpha: alphaWall, passiveFromActive: true }, [layer(0, 'active', 9, 20, 32)])));
+  checks.push(check(r.every((ep) => near(ep.ratio.value, ep.passive.E / (ep.active.E + ep.water.E), 1e-12)), 'E_ph/E_ah,ges rechnet weiter nur mit den waagrechten Kräften'));
+  return { title: 'Erddruck: Zerlegung mit Wasser an der geneigten Wand und mit δ_min', checks };
+}
+
+// Hinweise zur Wandneigung vor der Baugrube: ab α_p = +10° zu grosses K_ph, ab −10° mit Kohäsion zu grosser Kohäsionsanteil
+function passiveTiltGroup() {
+  const checks = [];
+  const at = (alphaP, c = 0, changes = {}) => run(makeModel({ H: 5, T: 2, alphaP, ...changes }, [layer(0, 'active', 5, 20, 30), layer(1, 'passive', 3, 20, 30, c)]));
+  const find = (ep, code) => ep.warnings.find((w) => w.code === code);
+  const texts = (item) => { const before = lang(); const out = ['de', 'en'].map((l) => { setLanguage(l, { store: false }); return message(item); }); setLanguage(before, { store: false }); return out; };
+  const steps = [[-20, 0], [-10, 0], [0, 0], [9.99, 0], [10, 1], [10.01, 1], [20, 1]];
+  checks.push(check(steps.every(([a, n]) => !!find(at(a), 'epPassiveTilt') === !!n), `Hinweis K_ph ab α_p = 10° (${steps.map(([a]) => `${a}°: ${find(at(a), 'epPassiveTilt') ? 'ja' : 'nein'}`).join(', ')})`));
+  const [de, en] = texts(find(at(10), 'epPassiveTilt') || { code: 'epPassiveTilt', params: {} });
+  const [K, K0] = [10, 0].map((a) => at(a).passive.parts[0].K);
+  const shown = (v) => String(Math.round(v * 1000) / 1000);
+  checks.push(check(de.includes(`K_ph = ${shown(K)} (bei senkrechter Wand ${shown(K0)})`) && /unsichere Seite/.test(de) && /α_p = 10°/.test(de) && en.includes(`K_ph = ${shown(K)} (vertical wall: ${shown(K0)})`), `Hinweis nennt K_ph und den Wert der senkrechten Wand (${de})`));
+  const low = [[-9.99, 5, 0], [-10, 5, 1], [-10.01, 5, 1], [-20, 5, 1], [-10, 0, 0], [-20, 0, 0], [0, 5, 0], [10, 5, 0]];
+  checks.push(check(low.every(([a, c, n]) => !!find(at(a, c), 'epPassiveTiltCohesion') === !!n), `Hinweis zur Kohäsion ab α_p = −10°, nur mit c > 0 (${low.map(([a, c]) => `${a}°/c ${c}: ${find(at(a, c), 'epPassiveTiltCohesion') ? 'ja' : 'nein'}`).join(', ')})`));
+  const [deC, enC] = texts(find(at(-20, 5), 'epPassiveTiltCohesion') || { code: 'epPassiveTiltCohesion', params: {} });
+  checks.push(check(/α_p = −20°/.test(deC) && /2·c·√K_ph zu gross \(unsichere Seite\)/.test(deC) && /too large \(unsafe side\)/.test(enC), `Text des Hinweises zur Kohäsion (${deC})`));
+  // Steigt das Gelände vor der Wand an, ist 2·√K_ph nicht mehr zu gross (Gleitkeil φ 30°, α_p −10°, β_p 10°): kein Hinweis
+  checks.push(check(!find(at(-10, 5, { betaP: 10 }), 'epPassiveTiltCohesion') && !!find(at(-20, 5, { betaP: -10 }), 'epPassiveTiltCohesion'), 'α_p = −10° mit steigendem Gelände: kein falscher Hinweis; fallendes Gelände: Hinweis'));
+  checks.push(check(near(cohesionCoefPassive({ alpha: 0, beta: 0, phi: 30, delta: 0 }), 2 * Math.sqrt(3), 1e-9), 'Kohäsionsbeiwert ohne Neigung und Reibung = 2·√K_ph = 2·tan(45° + φ/2)'));
+  checks.push(check(!at(0).warnings.some((w) => /^epPassiveTilt/.test(w.code)) && !run(makeModel({ mode: 'atRest', H: 5, alphaP: 20 }, [layer(0, 'active', 5, 20, 30)])).warnings.some((w) => /^epPassiveTilt/.test(w.code)), 'Senkrechte Wand und Ruhedruck: keine Hinweise zu α_p'));
+  return { title: 'Erddruck: Hinweise zur Wandneigung vor der Baugrube (α_p)', checks };
+}
+
+// ---------- 5. Randfälle ----------
 
 function edgeGroups() {
   const groups = [];
+  groups.push(envelopeGroup());
+  groups.push(decompositionGroup());
+  groups.push(passiveTiltGroup());
   {
     const checks = [];
     const two = (gws, extra = {}) => makeModel({ H: 5, q: 10, gws, ...extra }, [layer(0, 'active', 3, 20, 30), layer(1, 'active', 4, 19, 32)]);
@@ -591,6 +709,21 @@ function edgeGroups() {
     checks.push(check(gd.ok && gd.water === null && gd.active.parts.every((p) => !p.wet), 'GWS unter der Berechnungsunterkante: kein Wasser, alles trocken'));
     const gm = run(two(6, { T: 2 }));
     checks.push(check(gm.water && gm.water.E === 0 && gm.water.parts.length === 0 && gm.active.parts.some((p) => p.piece === 1) && gm.active.parts.some((p) => p.piece === 2 && near(p.top, 6)), 'GWS zwischen Sohle und Wandfuss: Teilung bei 6 m, Netto-Wasser 0'));
+    // GWS unter der Wand, aber noch in Schicht 2 (3 … 7 m): Im Rechenfenster teilt er nichts, die Zahlen bleiben wie ohne GWS
+    for (const [name, gws, extra] of [['GWS 6 m, Sohle 5 m', 6, {}], ['GWS genau an der Sohle', 5, {}], ['GWS 6.5 m, Wandfuss 6 m', 6.5, { T: 1 }], ['GWS 6 m, Ruhedruck', 6, { mode: 'atRest' }], ['GWS 6 m, Fortsetzen aus', 6, { continueLast: false }]]) {
+      const three = (level) => { const model = two(level, extra); model.layers.push(layer(2, 'active', 3, 21, 28)); return run(model); }; // darunter noch eine Schicht: sonst kürzt das Profil Schicht 2 schon selbst
+      const gu = three(gws);
+      const dry = three(null);
+      const side = gu.active || gu.atRest;
+      const same = side && side.parts.length === 2 && near(side.E, (dry.active || dry.atRest).E, 1e-12);
+      checks.push(check(gu.ok && same && side.parts.every((p) => p.piece === 0 && !p.wet), `${name}: keine Teilung der Schicht 2, E = ${f(side ? side.E : NaN)} kN/m wie ohne GWS`));
+    }
+    const go = run(makeModel({ H: 4, T: 2, q: 10, gws: 6.5 }, [layer(0, 'active', 6, 20, 30), layer(1, 'passive', 3, 19, 31), layer(2, 'passive', 2, 20, 33)]));
+    checks.push(check(go.ok && go.passive.parts.length === 1 && go.passive.parts[0].piece === 0 && go.passive.pieces.every((p) => p.piece === 0), 'GWS unter dem Wandfuss in der eigenen passiven Schicht: keine Teilung'));
+    // Stützmauer mit geneigter Sohle: vorn endet die Figur höher als hinten; ein GWS dazwischen teilt vorn nichts
+    const slanted = (level) => computeEarthPressure(makeModel({ mode: 'wall', H: 4.5, q: 8, gws: level, delta: '2/3', passiveFromActive: true }, [layer(0, 'active', 4, 19, 31), layer(1, 'active', 5, 20, 29)]), { T: 1.1, activeBottom: 6.05, passiveBottom: 5.6 });
+    const [ws, wd] = [slanted(5.8), slanted(null)];
+    checks.push(check(ws.ok && ws.passive.parts.every((p) => p.piece === 0 && !p.wet) && ws.active.parts.some((p) => p.piece === 2 && p.wet) && near(ws.passive.E, wd.passive.E, 1e-12), 'Stützmauer mit geneigter Sohle, GWS zwischen den Unterkanten 5.60 und 6.05 m: Teilung nur hinten'));
     const gs = run(two(5, { T: 2 }));
     checks.push(check(gs.water && gs.water.E === 0 && gs.water.hw === 0, 'GWS an der Sohle: Netto-Wasser 0'));
     const wet = run(makeModel({ H: 7, q: 10, beta: 10, gws: 3, delta: '2/3', betaAllLayers: false }, [layer(0, 'active', 5, 21, 25), layer(1, 'active', 2, 20, 32.5)]));
@@ -752,7 +885,7 @@ function edgeGroups() {
   return groups;
 }
 
-// ---------- 5. Meldungen ----------
+// ---------- 6. Meldungen ----------
 
 function messageGroups() {
   const checks = [];
@@ -764,6 +897,8 @@ function messageGroups() {
     epPolygonSingular: { side: 'active', value: 90 },
     epPassivePhiHigh: { layer: 1, phi: 37.5 },
     epPassiveSteep: { layer: 1, phi: 32.5, beta: 40, value: 156.888 },
+    epPassiveTilt: { layer: 1, phi: 30, alpha: 10, value: 5.398, upright: 4.08 },
+    epPassiveTiltCohesion: { layer: 1, alpha: -20, c: 5 },
     epMinPressureUndefined: { layer: 1, phi: 40 },
     epMinPressurePhiHigh: { layer: 1, phi: 45 },
   };
@@ -789,6 +924,15 @@ function messageGroups() {
   setLanguage('de', { store: false });
   const de = message({ code: 'epKUndefined', params: samples.epKUndefined });
   checks.push(check(de.includes('passiv') && de.includes('−30') && en.includes('passive') && en.includes('−30'), 'Meldung mit Parametern (Seite, negatives β mit echtem Minus)'));
+  const before = lang();
+  setLanguage('de', { store: false });
+  const front = message({ code: 'epKUndefined', params: { side: 'passive', layer: 1, phi: 45, alpha: 0, beta: 30 } });
+  setLanguage(before, { store: false });
+  checks.push(check(front.includes('Gelände vor der Wand zu steil für dieses φ') && !front.includes('steiler als φ'), 'Beiwert nicht definiert, vor der Wand: eigener Grund (φ = 45°, β_p = 30° ist nicht steiler als φ)'));
+  // φ + α ≥ 90°: kein Erdkeil mehr. Die Formel stiege wieder an (φ = 60°, α = 45°: 0.03 statt 0)
+  checks.push(check(near(coulombKah({ phi: 60, alpha: 29.9 }), 0, 1e-4) && [[60, 30], [60, 45], [50, 44], [45, 45]].every(([phi, alpha]) => Number.isNaN(coulombKah({ phi, alpha }))) && coulombKah({ phi: 30, alpha: 45 }) > 0, 'K_ah: ab φ + α = 90° nicht definiert, darunter läuft er gegen 0'));
+  const behind = message({ code: 'epKUndefined', params: { side: 'active', layer: 1, phi: 45, alpha: 45, beta: 0 } });
+  checks.push(check(behind.includes('Gelände steiler als φ oder Wand zu stark geneigt') && en.includes('ground in front of the wall too steep for this φ or wall too strongly inclined'), 'Beiwert nicht definiert: Die Meldung nennt beide Gründe (Gelände, Wandneigung)'));
   return [{ title: 'Erddruck: Meldungen DE/EN', checks }];
 }
 

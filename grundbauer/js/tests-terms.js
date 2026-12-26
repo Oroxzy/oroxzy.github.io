@@ -90,6 +90,9 @@ function listChecks() {
   checks.push(check(/Ankerkraft/.test(A('sheet').text.de) && /Betonfläche/.test(A('wall').text.de) && /Antrieb/.test(termForKey('A_25', termsFor('slope')).text.de),
     'A: Ankerkraft (Spundwand), Betonfläche (Stützmauer), A_i Antrieb der Lamelle (Böschung)'));
   const T = (area) => termForKey('T', termsFor(area));
+  // Der Index l (h_l, x_l) ist nicht die Länge l der tieferen Gleitfuge (Lesertest 26.12.2026)
+  const joint = (tex) => texTerms(tex, termsFor('wall')).some((t) => t.sym === 'ψ, l');
+  checks.push(check(!joint('h_l = 0.40') && !joint('x_{l} = 1.20') && !joint('e_{a,l} = 1') && joint('\\dfrac{c \\cdot l}{\\gamma_c}') && joint('l = \\sqrt{a_N^2 + 1}'), 'l im Index ist nicht die Länge der Gleitfuge'));
   // Ein Buchstabe im Index ist keine eigene Grösse: M_V erklärt nicht die Kraft V, σ_f,q nicht die Auflast q
   const boxOf = (area, tex) => texTerms(tex, termsFor(area)).map((t) => plain(t.sym));
   const indexOnly = [['wall', 'V', 'M_V = G \\cdot x_G', 'V = G + E_v'], ['footing', 'q', '\\sigma_{f,q} = N_q \\cdot \\Pi_q', 'f = q \\cdot N_q'], ['footing', 's', 'J_s = \\sum \\Delta J_{s,i}', 's = p \\cdot J_s'], ['earth', 'w, W', '\\gamma_{w} \\cdot h_{w}', 'W = w \\cdot h_{w}']];
@@ -102,6 +105,9 @@ function listChecks() {
   checks.push(check(termForKey('K_ah2,min', termsFor('earth')) === termForKey('K_ah', termsFor('earth')) && termForKey('K_ph1', termsFor('wall')).sym === 'K<sub>ph</sub>'
     && termForKey('e_ah2,obennetto', termsFor('earth')).sym === 'e<sub>ah</sub>' && termForKey('W_erf,S240', termsFor('sheet')).sym === 'W<sub>erf</sub>',
   'Zeichen mit Index in \\text{…}: K_ah2,min, K_ph1, e_ah2,oben mit „netto“, W_erf,S240 finden ihren Begriff'));
+  const symOf = (key) => (termForKey(key, termsFor('earth')) || {}).sym;
+  checks.push(check(symOf('E_av,ges') === 'E<sub>av,ges</sub>' && symOf('E_av,tot') === 'E<sub>av,ges</sub>' && symOf('E_av') === 'E<sub>a</sub>, E<sub>av</sub>' && symOf('E_a,ges') === 'E<sub>a,ges</sub>'
+    && symOf('W_v') === 'W<sub>v</sub>' && symOf('W') === 'w, W', 'Wasser an der geneigten Wand: W_v, E_av,ges, E_a,ges, E_av und W haben je ihren eigenen Begriff'));
   return { title: 'Erklärt: Liste der Begriffe (js/terms.js)', checks };
 }
 
@@ -182,7 +188,15 @@ function coverageChecks() {
         Object.assign(m.slope, { angle: 50, freeSurface: true, method });
         return m;
       });
-      for (const model of [...EXAMPLES.map(exampleModel), ...wet]) {
+      // Zeichen der Regeln vom 26.12.2026, die kein Beispiel zeigt: Wasser an der geneigten Wand (W_v, E_av,ges), Nocke mit Kohäsion
+      // und Mindesterddruck (Fuge auf der Höhe der Nocke), Berme mit Wasser nur im unteren Teil
+      const own = (id, change) => { const m = exampleModel(EXAMPLES.find((e) => e.id === id)); change(m); return sanitizeModel(m); };
+      const decided = [
+        own('wandneigung-gelaende', (m) => { m.gws = 2; }),
+        own('stuetzmauer-sohle-nocke', (m) => { m.minPressure = true; m.layers = m.layers.map((l) => ({ ...l, phi: 25, c: 10 })); }),
+        own('boeschung-berme', (m) => { m.gws = m.slope.berms[0].z + 1; }),
+      ];
+      for (const model of [...EXAMPLES.map(exampleModel), ...wet, ...decided]) {
         const list = termsFor(termArea(model));
         const html = withFakeKatex(() => solutionOf(model, 'explain'));
         for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
@@ -194,12 +208,46 @@ function coverageChecks() {
           }
         }
       }
-      checks.push(check(count > 1000 && !missing.size, `${language}: ${count} Formelzeichen in allen Beispielen und bei Wasser im Zugriss haben eine Erklärung${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
+      checks.push(check(count > 1000 && !missing.size, `${language}: ${count} Formelzeichen in allen Beispielen, bei Wasser im Zugriss und mit den Regeln vom 26.12.2026 haben eine Erklärung${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
     }
   } finally {
     setLanguage(before);
   }
   return { title: 'Erklärt: Formelzeichen aller Beispiele erklärt', checks };
+}
+
+// Erdwiderstand nur bis H_k = 0 (Entscheid 26.12.2026): Kein Beispiel zeigt E_ph,k und f_ph, darum ein eigener Fall mit wenig Erde
+// hinter der Mauer
+function limitedPassiveChecks() {
+  const checks = [];
+  const before = lang();
+  const terms = termsFor('wall');
+  const sym = (key) => (termForKey(key, terms) || {}).sym;
+  checks.push(check(sym('f_ph') === 'f<sub>ph</sub>' && sym('E_ph,k') === sym('E_ph') && Boolean(sym('E_ph')), 'f_ph hat einen eigenen Begriff, E_ph,k gehört zu E_ph'));
+  try {
+    for (const language of ['de', 'en']) {
+      setLanguage(language, { store: false });
+      const model = exampleModel(EXAMPLES.find((e) => e.id === 'stuetzmauer'));
+      const layer = (side, h, phi) => ({ ...model.layers[0], side, h, gamma: 19, phi, c: 0 });
+      Object.assign(model, { H: 1.5, q: 5, qCategory: 'Q1', gws: null, layers: [layer('active', 5, 30), layer('passive', 3, 34)] });
+      Object.assign(model.wall, { hW: 200, bW: 40, bWtop: 40, bL: 40, bR: 120, hFL: 50, hFM: 50, hFR: 50, soleAngle: 6 });
+      const html = withFakeKatex(() => solutionOf(sanitizeModel(model), 'explain'));
+      const missing = new Set();
+      const seen = new Set();
+      for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
+        const tex = decode(m[1]);
+        const found = texTerms(tex, terms);
+        for (const key of formulaKeys(tex)) {
+          seen.add(key);
+          if (!termForKey(key, found)) missing.add(key);
+        }
+      }
+      checks.push(check(seen.has('f_ph') && seen.has('E_ph,k') && !missing.size, `${language}: Formelzeichen mit begrenztem Erdwiderstand erklärt (${seen.size})${missing.size ? ` – fehlt: ${[...missing].join(' | ')}` : ''}`));
+    }
+  } finally {
+    setLanguage(before);
+  }
+  return { title: 'Erklärt: Erdwiderstand nur bis H_k = 0', checks };
 }
 
 function tipChecks() {
@@ -321,5 +369,5 @@ function originChecks() {
 }
 
 export function testGroups() {
-  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), wordingChecks(), lengthChecks(), originChecks()];
+  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), limitedPassiveChecks(), wordingChecks(), lengthChecks(), originChecks()];
 }

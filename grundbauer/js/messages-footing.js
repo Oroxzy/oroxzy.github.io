@@ -45,6 +45,16 @@ const LAYER_FIELDS = {
   ME: ['der Steifemodul M_E', 'the constrained modulus M_E', 'MN/m²', 'grösser als 0 (oder leer)', 'greater than 0 (or empty)'],
 };
 
+// Seitentausch: welche Neigungen damit in Richtung l wirken
+const swapNote = (p) => {
+  const names = [[p.inclined, 'Die Lastneigung δ_R', 'The load inclination δ_R', 'δ_R'], [p.alpha, 'Die Sohlneigung α', 'The base inclination α', 'α'], [p.beta, 'Die Geländeneigung β', 'The ground inclination β', 'β']].filter((x) => x[0]);
+  if (!names.length) return '';
+  if (names.length === 1) return L(` ${names[0][1]} wirkt damit in Richtung l; die Skizze zeigt sie im Schnitt b.`, ` ${names[0][2]} thus acts in direction l; the sketch shows it in section b.`);
+  const last = names.pop()[3];
+  const list = names.map((x) => x[3]).join(', ');
+  return L(` Die Neigungen ${list} und ${last} wirken damit in Richtung l; die Skizze zeigt sie im Schnitt b.`, ` The inclinations ${list} and ${last} thus act in direction l; the sketch shows them in section b.`);
+};
+
 export const MESSAGES = {
   // Eingabe
   ftNoLayer: () => L('Für das Fundament fehlt eine Bodenschicht.', 'The footing needs at least one soil layer.'),
@@ -72,18 +82,18 @@ export const MESSAGES = {
   ftComputeFailed: () => L('Das Fundament liess sich nicht berechnen (interner Fehler).', 'The footing could not be computed (internal error).'),
   // Hinweise
   ftSidesSwapped: (p) => L(
-    `Die Länge war kürzer als die Breite: gerechnet mit b = ${fmt(p.b)} m (kürzere Seite) und l = ${fmt(p.l)} m; die Ausmitten sind mitgetauscht.${p.inclined ? ' Die Lastneigung δ_R wirkt damit in Richtung l; die Skizze zeigt sie im Schnitt b.' : ''}`,
-    `The length was shorter than the width: computed with b = ${fmt(p.b)} m (shorter side) and l = ${fmt(p.l)} m; the eccentricities are swapped as well.${p.inclined ? ' The load inclination δ_R thus acts in direction l; the sketch shows it in section b.' : ''}`),
+    `Die Länge war kürzer als die Breite: gerechnet mit b = ${fmt(p.b)} m (kürzere Seite) und l = ${fmt(p.l)} m; die Ausmitten sind mitgetauscht.${swapNote(p)}`,
+    `The length was shorter than the width: computed with b = ${fmt(p.b)} m (shorter side) and l = ${fmt(p.l)} m; the eccentricities are swapped as well.${swapNote(p)}`),
   ftEffSwapped: (p) => L(
     `Die reduzierte Länge ist kürzer als die reduzierte Breite: Die Formel rechnet mit b′ = ${fmt(p.bEff)} m und l′ = ${fmt(p.lEff)} m.`,
     `The reduced length is shorter than the reduced width: the formula uses b′ = ${fmt(p.bEff)} m and l′ = ${fmt(p.lEff)} m.`),
   ftGapOverHalf: (p) => (p.strip || !(p.el > 0) || !(p.eb > 0)
     ? L(
-      'Die klaffende Fuge reicht über die halbe Fundamentbreite (Ausmitte grösser als ein Drittel der Seite).',
+      'Die Fuge klafft über mehr als die halbe Fundamentbreite (Ausmitte grösser als ein Drittel der Seite).',
       'The open joint extends beyond half the footing width (eccentricity larger than one third of the side).')
     : L(
-      'Die klaffende Fuge reicht über den Schwerpunkt der Sohlfläche: (e_b/b)² + (e_l/l)² > 1/9.',
-      'The open joint extends beyond the centroid of the base: (e_b/b)² + (e_l/l)² > 1/9.')),
+      'Die Fuge klafft bis über den Schwerpunkt der Sohle hinaus, also über mehr als die halbe Sohle: (e_b/b)² + (e_l/l)² > 1/9.',
+      'The open joint extends beyond the centroid of the base, i.e. over more than half of it: (e_b/b)² + (e_l/l)² > 1/9.')),
   ftLayerInZone: (p) => L(
     `Schicht ${fmt(p.layer, 0)} beginnt ${fmt(p.depth, 2)} m unter der Sohle, innerhalb des Bruchkörpers (Tiefe rund ${fmt(p.zone, 2)} m). Die Formel setzt einen Boden voraus; gerechnet ist mit Schicht ${fmt(p.base, 0)} an der Sohle.`,
     `Layer ${fmt(p.layer, 0)} starts ${fmt(p.depth, 2)} m below the base, within the failure zone (depth about ${fmt(p.zone, 2)} m). The formula assumes one soil; layer ${fmt(p.base, 0)} at the base is used.`),
@@ -113,9 +123,10 @@ export const MESSAGES = {
   ftNetZero: () => L(
     'Die Entlastung durch den Aushub ist mindestens so gross wie der Sohldruck: keine Setzung aus der Last.',
     'The excavation unloading is at least as large as the base pressure: no settlement from the load.'),
-  ftWaterAboveBase: () => L(
-    'Der Grundwasserspiegel liegt über der Sohle: Den Auftrieb des Fundaments in den Lasten V selbst abziehen (wirksame Last); die Aushubentlastung der Setzung rechnet dazu passend mit γ′ unter dem Wasserspiegel.',
-    'The groundwater level lies above the base: subtract the uplift on the footing from the loads V yourself (effective load); the excavation unloading for the settlement uses γ′ below the water level accordingly.'),
+  // net === false: keine Aushubentlastung gerechnet, der Satz dazu entfällt
+  ftWaterAboveBase: (p) => L(
+    `Der Grundwasserspiegel liegt über der Sohle: Den Auftrieb des Fundaments in den Lasten V selbst abziehen (wirksame Last)${p && p.net === false ? '' : '; die Aushubentlastung der Setzung rechnet dazu passend mit γ′ unter dem Wasserspiegel'}.`,
+    `The groundwater level lies above the base: subtract the uplift on the footing from the loads V yourself (effective load)${p && p.net === false ? '' : '; the excavation unloading for the settlement uses γ′ below the water level accordingly'}.`),
   ftSliding: (p) => {
     const unit = p.strip === true ? ' kN/m' : p.strip === false ? ' kN' : '';
     // so viele Stellen, dass die beiden Zahlen verschieden dastehen („417.2 kN, mehr als … 417.2 kN“)
@@ -123,20 +134,27 @@ export const MESSAGES = {
     const most = verdictDigits(load, p.R, false, 1, 'le');
     const d = fmt(load, most) === fmt(p.R, most) ? 1 : most; // auf sechs Stellen gleich: kurz bleiben
     // geneigte Sohle: verglichen wird in der Sohle; mit T_d < 0 gleitet es die Sohle hinunter
+    const h = p.H > 0; // ohne Lastneigung gibt es kein H_d
+    // ohne Last: Kräfte bei der Höchstlast
+    const free = Number.isFinite(p.atMax);
+    const lead = free ? L(`Ohne Last gerechnet mit der Höchstlast V_d = E_d,max = ${fmt(p.atMax, d)}${unit}${h ? ' und H_d = V_d·tan δ_R' : ''}. `, `Without load, calculated with the maximum load V_d = E_d,max = ${fmt(p.atMax, d)}${unit}${h ? ' and H_d = V_d·tan δ_R' : ''}. `) : '';
+    const pull = `V_d·sin α${h ? ' − H_d·cos α' : ''}`;
+    const press = `V_d·cos α${h ? ' + H_d·sin α' : ''}`;
+    const normal = p.undrained || !Number.isFinite(p.N) ? '' : L(` mit N_d = ${press} = ${fmt(p.N, d)}${unit}`, ` with N_d = ${press} = ${fmt(p.N, d)}${unit}`);
     if (p.T < 0) {
       const R = p.undrained ? 'A′·c_d' : 'N_d·tan φ_d + A′·c_d';
       return L(
-        `Die Vertikallast zieht das Fundament mit V_d·sin α − H_d·cos α = ${fmt(load, d)}${unit} die geneigte Sohle hinunter, mehr als der Widerstand gegen Gleiten ${R} = ${fmt(p.R, d)}${unit}: Das Fundament gleitet.`,
-        `The vertical load pulls the footing down the inclined base with V_d·sin α − H_d·cos α = ${fmt(load, d)}${unit}, more than the sliding resistance ${R} = ${fmt(p.R, d)}${unit}: the footing slides.`);
+        `${lead}Die Vertikallast zieht das Fundament mit ${pull} = ${fmt(load, d)}${unit} die geneigte Sohle hinunter, mehr als der Widerstand gegen Gleiten ${R} = ${fmt(p.R, d)}${unit}${normal}: Das Fundament gleitet.`,
+        `${lead}The vertical load pulls the footing down the inclined base with ${pull} = ${fmt(load, d)}${unit}, more than the sliding resistance ${R} = ${fmt(p.R, d)}${unit}${normal}: the footing slides.`);
     }
     if (p.alpha > 0) {
       return L(
-        `In der geneigten Sohle ist T_d = H_d·cos α − V_d·sin α = ${fmt(load, d)}${unit} grösser als der Widerstand gegen Gleiten N_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: Das Fundament gleitet.`,
-        `In the inclined base T_d = H_d·cos α − V_d·sin α = ${fmt(load, d)}${unit} exceeds the sliding resistance N_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: the footing slides.`);
+        `${lead}In der geneigten Sohle ist T_d = H_d·cos α − V_d·sin α = ${fmt(load, d)}${unit} grösser als der Widerstand gegen Gleiten N_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}${normal}: Das Fundament gleitet.`,
+        `${lead}In the inclined base T_d = H_d·cos α − V_d·sin α = ${fmt(load, d)}${unit} exceeds the sliding resistance N_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}${normal}: the footing slides.`);
     }
     return L(
-      `Die waagrechte Last H_d = ${fmt(load, d)}${unit} ist grösser als der Widerstand gegen Gleiten V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: Das Fundament gleitet.`,
-      `The horizontal load H_d = ${fmt(load, d)}${unit} exceeds the sliding resistance V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: the footing slides.`);
+      `${lead}Die waagrechte Last H_d = ${fmt(load, d)}${unit} ist grösser als der Widerstand gegen Gleiten V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: Das Fundament gleitet.`,
+      `${lead}The horizontal load H_d = ${fmt(load, d)}${unit} exceeds the sliding resistance V_d·tan φ_d + A′·c_d = ${fmt(p.R, d)}${unit}: the footing slides.`);
   },
   // leeres Feld zählt als 0: Ohne Eigengewicht stand „✓“ ohne Hinweis da (Prüfrunde 24.12.2026)
   ftNoPermanent: () => L('V_G,k = 0: Das Eigengewicht des Fundaments und die übrigen ständigen Lasten fehlen. Trag sie ein, sonst ist die Einwirkung zu klein.',
@@ -147,9 +165,9 @@ export const MESSAGES = {
   ftMELarge: (p) => L(
     `M_E = ${fmt(p.value)} MN/m² in Schicht ${fmt(p.layer, 0)} ist sehr gross (üblich sind etwa 1 bis 300 MN/m²); die Setzung wird dadurch fast 0. Ist der Wert in kN/m² gemeint, ${fmt(p.value / 1000)} eingeben.`,
     `M_E = ${fmt(p.value)} MN/m² in layer ${fmt(p.layer, 0)} is very large (usual values are about 1 to 300 MN/m²); this makes the settlement almost zero. If the value is meant in kN/m², enter ${fmt(p.value / 1000)}.`),
-  ftUndrainedSliding: () => L(
-    'Undrainiert (φ = 0): Die waagrechte Last H_d ist grösser als A′·c_d – das Fundament gleitet; gerechnet ist mit i_c = 0.',
-    'Undrained (φ = 0): the horizontal load H_d exceeds A′·c_d – the footing slides; i_c = 0 is used.'),
+  ftUndrainedSliding: (p) => L(
+    `Undrainiert (φ = 0)${Number.isFinite(p && p.atMax) ? ', ohne Last gerechnet mit der Höchstlast E_d,max' : ''}: Die waagrechte Last H_d ist grösser als A′·c_d – das Fundament gleitet; gerechnet ist mit i_c = 0.`,
+    `Undrained (φ = 0)${Number.isFinite(p && p.atMax) ? ', without load calculated with the maximum load E_d,max' : ''}: the horizontal load H_d exceeds A′·c_d – the footing slides; i_c = 0 is used.`),
 };
 
 addMessages('footing', MESSAGES);

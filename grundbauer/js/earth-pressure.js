@@ -11,33 +11,41 @@
 //   - Kern je Teilschicht (ErddruckTeilschicht.Berechne): e_oben = K·σ_v, e_unten = e_oben + K·γ_eff·h,
 //     Rechteck + Dreieck, E_c = 2·c·√K·h.
 //   - Aktive Kohäsion als Netto-Ordinate e − 2c√K, nur die positive Fläche zählt, Angriffspunkt der positiven Fläche
-//     (ErddruckBerechnung.NettoAktivOhneZug); Mindesterddruck je Teilschicht mit K(φ = 40°), massgebend die grössere
-//     Resultierende (AktiverDruckMitMindest). Passive Kohäsion wird addiert. Ruhedruck ohne Kohäsion.
+//     (ErddruckBerechnung.NettoAktivOhneZug); Mindesterddruck mit K(φ = 40°): In jeder Tiefe zählt der grössere Druck,
+//     die Schicht wird an der Kreuzung der beiden Linien geteilt. Passive Kohäsion wird addiert. Ruhedruck ohne Kohäsion.
 //   - Netto-Wasserdruck (WasserdruckWorkflow): Dreieck γ_w·(H − GWS) bis H, darunter Rechteck über T; Ruhedruck nur
 //     Dreieck bis H.
-//   - Kräfteparallelogramm (KraeftepolygonBerechnung, ErddruckAusgabe.Fuege…KraeftepolygonBloeckeHinzu): φ_m
-//     höhengewichtet, θ = δ − α, mit Wasser wird nur der Bodenanteil zerlegt.
+//   - Kräfteparallelogramm (KraeftepolygonBerechnung, ErddruckAusgabe.Fuege…KraeftepolygonBloeckeHinzu): θ = δ − α je
+//     Teilschicht; Wasser drückt rechtwinklig auf die Wandfläche, sein senkrechter Anteil ist W · tan(−α).
 //
 // Bewusste Abweichungen vom Desktop (docs/web/ARCHITEKTUR.md):
 //   - K kommt aus der Coulomb-Formel (wie der Formelcheck BlumFormelDaten, α gespiegelt) statt aus der Tabelle,
 //     gerechnet wird mit K auf 3 Stellen (roundK); φ ist frei.
 //   - β gilt für die ganze oberste aktive Bodenschicht, auch für ihren Teil unter dem GWS (Desktop: nur Teil 1).
 //   - Eine undefinierte Formel ist ein Fehler in errors, nie still 0.
-//   - Mindesterddruck nur mit model.minPressure (Desktop: immer).
+//   - Mindesterddruck nur mit model.minPressure (Desktop: immer), punktweise über die Tiefe statt je Teilschicht mit der
+//     grösseren Kraft (Entscheid des Nutzers 26.12.2026): Vorher hing E_ah davon ab, wie derselbe Boden in Schichten
+//     geteilt war (H 6, γ 20, φ 25, c 10, δ 2/3: 64.4 oder 74.2 kN/m). Wo er gilt, neigt δ_min = δ/φ · 40° die Kraft.
+//   - Der senkrechte Anteil des Wasserdrucks an der geneigten Wand zählt in E_v und in der Resultierenden (26.12.2026).
 //   - Warnung bei passivem φ > 35° (Coulomb überschätzt K_ph bei grossen Winkeln).
 //   - Kleine Rundungstoleranz (1e-9 m) beim Vergleich von Tiefen (GWS auf einer Schichtgrenze, Fortsetzung).
 //   - model.passiveFromActive gilt wie im Modell beschrieben nur ohne eigene passive Schichten (Desktop-Haken
 //     „Passivprofil aus Aktivprofil“ ignoriert dagegen eigene passive Zeilen); sonst Hinweis.
 //   - α, β, δ werden in keinem Modus überschrieben (Desktop setzt sie beim Ruhedruck und bei der Spundwand fest);
-//     beim Ruhedruck gehen α, β nicht in K0 ein (Hinweis), θ = −α wie Desktop.
+//     beim Ruhedruck gehen α, β nicht in K0 ein (Hinweis), gerechnet wird mit senkrechter Wand (θ = 0).
 //
 // Rückgabe: Schema EP in docs/web/ARCHITEKTUR.md. Zusätzliche Felder:
 //   EP:    q, pSole, deltaRatio (δ/φ aktiv als Zahl)
 //   Side:  top, bottom (Rechenfenster), hSum (Σ h der Teilschichten), source ('own' | 'active' | 'none', nur passiv)
 //   Part:  enteredBottom (eingegebene Unterkante der Bodenschicht; continued = Teil reicht darunter)
+//          piece 0 ungeteilt, sonst 1, 2, 3 … von oben; cutBelow: warum die Schicht an der Unterkante des Teils geteilt ist
+//          ('gws' Grundwasserspiegel | 'min' Kreuzung mit dem Mindesterddruck | null); aboveGws: trockener Teil einer
+//          am GWS geteilten Schicht
 //   Water: gammaW
-//   Poly:  Ehw = Bodenanteil von Eh ohne Wasser (wird mit θ zerlegt), Ereib = Ehw / cos θ (Resultierende des
-//          Bodenanteils); ohne Wasser ist Ehw = Eh und E = Ereib, mit Wasser E = √(Eh² + Ev²).
+//   Poly:  Ehw = Bodenanteil von Eh ohne Wasser (wird mit θ zerlegt), Evw sein senkrechter Anteil, Ereib = Ehw / cos θ
+//          (Resultierende des Bodenanteils); EvWater = Ewater · tan(−α) senkrechter Anteil des Wasserdrucks (0 bei
+//          senkrechter Wand); Ev = Evw + EvWater; ohne Wasser ist Ehw = Eh und E = Ereib, mit Wasser E = √(Eh² + Ev²).
+//          items[].min: Mindesterddruck massgebend, δ und φ sind dann δ_min und 40°
 // Passiv: Part.deltaRatio = −1/3 und Part.delta = −φ/3 (Vorzeichen δ_p); die Formel nutzt |δ_p|. Ausnahme: Bei der Wand mit
 //   mehreren Ankern (isBeamWall) reibt der Boden vorne nie mehr als hinten (passiveRatioOf): glatte Wand δ/φ = 0 → δ_p = 0.
 // Ruhedruck: Part.alpha/beta/deltaRatio/delta = null (K0 hängt von keinem Winkel ab).
@@ -53,6 +61,8 @@ const MIN_PHI = 40; // Mindesterddruck: Ersatzreibungswinkel φ = 40°
 // Gelände vor der Wand: ab β_p = φ/2 ein Hinweis mit K_ph bei ebenem Gelände (Entscheid des Nutzers vom 25.12.2026; vorher
 // erst ab β_p > φ, und φ = 32.5°, β_p = 32.5° stand grün mit dem 8.4-fachen Erdwiderstand)
 const passiveRises = (betaP, phi) => betaP > 1e-9 && betaP >= phi / 2 - 1e-9;
+const PASSIVE_TILT_WARN = 10; // |α_p| ab hier: Hinweise zur ebenen Gleitfläche (α_p > 0) und zur Kohäsion (α_p < 0), Entscheid 26.12.2026
+const MIN_PIECE = 5e-4; // m: Kreuzung näher an einer Teilgrenze teilt nicht (Fehler unter 1e-6 kN/m, „h = 0.00 m“ stünde sonst da)
 const PASSIVE_PHI_WARN = 35; // ab hier überschätzt die Coulomb-Formel K_ph deutlich (ohne Wandreibung nicht: dann ist sie genau)
 
 // ---------- Beiwerte ----------
@@ -78,10 +88,11 @@ export function jakyK0(phi) {
 // alpha: Wandneigung mit dem Vorzeichen der Eingabe (Tabellenachse); die Formel zählt den Wandwinkel umgekehrt und
 // rechnet deshalb mit −α (wie ErddruckAusgabe.BlumFormelDaten). Geometrisch: α > 0 heisst, der Wandkopf liegt zur
 // Erdseite hin (Wand überhängend), K_ah wird kleiner. beta: Geländeneigung (> 0 ansteigend). deltaRatio: δ/φ.
-// NaN, wenn die Formel nicht definiert ist (z. B. β > φ).
+// NaN, wenn die Formel nicht definiert ist (z. B. β > φ) oder φ + α ≥ 90°: Die Wand ist dann höchstens so
+// steil wie φ, es gibt keinen Erdkeil mehr; die Formel stiege wieder an (φ = 60°, α = 45°: 0.03 statt 0).
 export function coulombKah({ alpha = 0, beta = 0, phi, deltaRatio = 0 } = {}) {
   const ratio = ratioNumber(deltaRatio);
-  if (![alpha, beta, phi, ratio].every(Number.isFinite) || phi < 0) return NaN;
+  if (![alpha, beta, phi, ratio].every(Number.isFinite) || phi < 0 || phi + alpha >= 90 - 1e-9) return NaN;
   const p = rad(phi);
   const a = rad(-alpha);
   const b = rad(beta);
@@ -201,8 +212,11 @@ function stackProfile(layers, start, target, continueLast) {
   return { items, covered };
 }
 
-// Teilung am GWS (EingabeSchichten.FuegeSchichtNachGrundwasserHinzu); piece 0 ungeteilt, 1 trocken, 2 nass
-function splitAtGws(items, gws) {
+// Teilung am GWS (EingabeSchichten.FuegeSchichtNachGrundwasserHinzu); piece 0 ungeteilt, 1 trocken, 2 nass (sideParts zählt
+// neu, wenn auch der Mindesterddruck teilt).
+// target = Ende des Rechenfensters: Liegt der GWS erst dort oder darunter, teilt er im Fenster keine Schicht
+function splitAtGws(items, level, target) {
+  const gws = level !== null && level < target - EPS ? level : null;
   const pieces = [];
   for (const item of items) {
     const top = item.top;
@@ -225,6 +239,27 @@ function splitAtGws(items, gws) {
 const overlap = (top, bottom, from, to) => Math.max(0, Math.min(bottom, to) - Math.max(top, from));
 
 // ---------- Teilschichten rechnen ----------
+
+// Tiefe unter der Oberkante eines Stücks, in der Erddruck mit Kohäsion und Mindesterddruck gleich gross sind:
+// K·σ_v − 2·c·√K = K_min·σ_v → σ_v = 2·c·√K / (K − K_min). Darüber gilt der Mindesterddruck, darunter der Erddruck mit
+// Kohäsion. null: keine Kreuzung im Stück (bei φ ≥ 40° nie, dann ist K ≤ K_min)
+function minCrossing(K, Kmin, c, sv, gammaEff, h) {
+  if (!(K > Kmin && c > 0 && gammaEff > 0)) return null;
+  const y = ((2 * c * Math.sqrt(K)) / (K - Kmin) - sv) / gammaEff;
+  return y > MIN_PIECE && y < h - MIN_PIECE ? y : null;
+}
+
+// Kohäsionsbeiwert vor der Wand (Form nach DIN 4085, am Gleitkeil geprüft), mit den Vorzeichen der Eingabe und |δ_p|; ab 90°
+// kein Vergleich möglich. Nur für die Hinweise – gerechnet wird mit 2·√K_ph
+export function cohesionCoefPassive({ alpha, beta, phi, delta }) {
+  const [a, b, d] = [Number(alpha) || 0, Number(beta) || 0, Math.abs(Number(delta) || 0)];
+  if (phi + a + d + b >= 90 - EPS) return Infinity;
+  return (2 * Math.cos(rad(a + b)) * Math.cos(rad(phi)) * Math.cos(rad(a + d))) / ((1 - Math.sin(rad(phi + a + d + b))) * Math.cos(rad(a)));
+}
+// Hinweis bei α_p ≤ −10° und c > 0 (Entscheid 26.12.2026): nur wo 2·c·√K_ph den Erdwiderstand wirklich überschätzt – steigt das
+// Gelände vor der Wand an, kann der genaue Beiwert auch grösser sein (Gleitkeil φ = 30°, α_p = −10°, β_p = 10°: 4 % grösser)
+export const passiveTiltCohesion = ({ alpha, beta, phi, delta, c, K }) => Number(alpha) <= -PASSIVE_TILT_WARN + 1e-9 && Number(c) > 0 && K > 0
+  && cohesionCoefPassive({ alpha, beta, phi, delta }) < 2 * Math.sqrt(K);
 
 function finishSide(kind, parts, top, bottom) {
   let E = 0;
@@ -252,18 +287,84 @@ function finishSide(kind, parts, top, bottom) {
   };
 }
 
-// Eine Teilschicht: piece aus splitAtGws, Fenster [from, to], σ_v an der Oberkante, Beiwerte
-function makePart(kind, piece, from, to, sv, coef, model) {
-  const top = Math.max(piece.top, from);
-  const h = overlap(piece.top, piece.bottom, from, to);
+// Teilschichten einer Seite: Stücke aus splitAtGws im Fenster [from, to], σ_v beginnt mit load. Aktiv mit Kohäsion und
+// Mindesterddruck: an der Kreuzung der beiden Linien geteilt, in jeder Tiefe gilt so der grössere Druck.
+// coefOf(piece) → Beiwerte oder null (Beiwert nicht definiert: das Stück fehlt, seine Last zählt weiter)
+function sideParts(kind, pieces, from, to, load, coefOf) {
+  const parts = [];
+  const count = new Map(); // Teile je Bodenschicht, auch ausserhalb des Fensters
+  const next = (piece) => {
+    const n = (count.get(piece.nr) || 0) + 1;
+    count.set(piece.nr, n);
+    return n;
+  };
+  let sv = load;
+  for (const piece of pieces) {
+    const h = overlap(piece.top, piece.bottom, from, to);
+    if (!(h > EPS)) {
+      next(piece);
+      continue;
+    }
+    const top = Math.max(piece.top, from);
+    const coef = coefOf(piece);
+    const c = Math.max(0, Number(piece.layer.c) || 0);
+    const y = coef && kind === 'active' && coef.Kmin > 0 ? minCrossing(coef.K, coef.Kmin, c, sv, piece.gammaEff, h) : null;
+    const cuts = y === null ? [[top, top + h]] : [[top, top + y], [top + y, top + h]];
+    cuts.forEach(([a, b], i) => {
+      const n = next(piece);
+      if (!coef) return;
+      const part = makePart(kind, piece, a, b, sv + piece.gammaEff * (a - top), coef);
+      part.piece = n;
+      part.cutBelow = i < cuts.length - 1 ? 'min' : piece.piece === 1 && b >= piece.bottom - EPS ? 'gws' : null;
+      part.aboveGws = piece.piece === 1;
+      parts.push(part);
+    });
+    sv += piece.gammaEff * h;
+  }
+  for (const part of parts) if (count.get(part.nr) === 1) part.piece = 0;
+  return parts;
+}
+
+// Aktive Seite ohne die Auflast q (Stützmauer: Sohldruck ohne veränderliche Auflast): dieselben Schichten, σ_v um q
+// kleiner. Die Kreuzung mit dem Mindesterddruck liegt dann tiefer, die Teile sind darum andere als mit q.
+export function activeWithoutLoad(side, q) {
+  if (!side.parts.length) return side;
+  const pieces = [];
+  let coef = null;
+  const coefs = new Map();
+  let joined = false; // der vorige Teil endete nur an der Kreuzung
+  for (const p of side.parts) {
+    if (joined) {
+      pieces[pieces.length - 1].bottom = p.bottom;
+    } else {
+      coef = { K: p.K, Kexact: p.Kexact, Kmin: p.Kmin, alpha: p.alpha, beta: p.beta, deltaRatio: p.deltaRatio, delta: p.delta };
+      const piece = {
+        layer: { id: p.layerId, gamma: p.gamma, phi: p.phi, c: p.c }, nr: p.nr, enteredBottom: p.enteredBottom,
+        top: p.top, bottom: p.bottom, piece: p.aboveGws ? 1 : p.wet && p.piece > 1 ? 2 : 0, wet: p.wet, gammaEff: p.gammaEff,
+      };
+      // Der trockene Teil liegt über der Oberkante der Ebene (Stützmauer, β < 0): Der erste Teil heisst trotzdem 2.2
+      if (piece.piece === 2 && !pieces.some((o) => o.nr === p.nr)) pieces.push({ ...piece, piece: 1, top: p.top, bottom: p.top });
+      pieces.push(piece);
+      coefs.set(piece, coef);
+    }
+    joined = p.cutBelow === 'min';
+  }
+  const [top, bottom] = [side.parts[0].top, side.parts[side.parts.length - 1].bottom];
+  const load = side.parts[0].sv - q;
+  return finishSide(side.kind, sideParts('active', pieces, top, bottom, load, (piece) => coefs.get(piece)), top, bottom);
+}
+
+// Eine Teilschicht zwischen den Tiefen top und bottom: piece aus splitAtGws, σ_v an der Oberkante, Beiwerte
+function makePart(kind, piece, top, bottom, sv, coef) {
+  const h = bottom - top;
   const layer = piece.layer;
   const c = kind === 'atRest' ? 0 : Math.max(0, Number(layer.c) || 0);
   const K = coef.K;
   const kern = pressureKernel(K, piece.gammaEff, h, K * sv, c);
   const part = {
-    layerId: layer.id, nr: piece.nr, piece: piece.piece,
-    top, bottom: top + h, h,
-    continued: top + h > piece.enteredBottom + EPS,
+    layerId: layer.id, nr: piece.nr, piece: 0, cutBelow: null, aboveGws: false,
+    top, bottom, h,
+    continued: bottom > piece.enteredBottom + EPS,
     enteredBottom: piece.enteredBottom,
     gamma: layer.gamma, gammaEff: piece.gammaEff, wet: piece.wet,
     phi: layer.phi, c,
@@ -296,7 +397,8 @@ function makePart(kind, piece, from, to, sv, coef, model) {
     part.zRel = part.net.zRel;
     part.pTop = nTop;
     part.pBottom = nBottom;
-    if (model.minPressure && Number.isFinite(coef.Kmin) && coef.Kmin > 0 && K > 0) {
+    // Der Mindesterddruck gilt in der ganzen Teilschicht oder gar nicht: sideParts hat an der Kreuzung geteilt
+    if (Number.isFinite(coef.Kmin) && coef.Kmin > 0 && K > 0) {
       part.Kmin = coef.Kmin;
       const mTop = Math.max(0, (kern.eTop / K) * coef.Kmin);
       const mBottom = Math.max(0, (kern.eBottom / K) * coef.Kmin);
@@ -408,7 +510,7 @@ export function computeEarthPressure(model, options = {}) {
     errors.push({ code: 'epActiveProfileShort', params: { depth: bottomActive, value: act.covered } });
     return ep;
   }
-  const activePieces = splitAtGws(act.items, gws);
+  const activePieces = splitAtGws(act.items, gws, bottomActive);
 
   // Passives Profil: eigene Schichten ab der Sohle, sonst Aktivprofil (Spundwand bzw. passiveFromActive)
   const ownPassive = passiveLayers(model);
@@ -422,14 +524,13 @@ export function computeEarthPressure(model, options = {}) {
         errors.push({ code: 'epPassiveProfileShort', params: { depth: bottomPassive, value: pas.covered } });
         return ep;
       }
-      passivePieces = splitAtGws(pas.items, gws);
+      passivePieces = splitAtGws(pas.items, gws, bottomPassive);
       if (model.passiveFromActive) warnings.push({ code: 'epPassiveFromActiveIgnored', params: {} });
     } else if (mode === 'sheetPile' || model.passiveFromActive) {
       passiveSource = 'active';
-      // Schubnocke der Stützmauer: die passive Figur reicht tiefer als die aktive – das Profil bis dorthin stapeln
-      passivePieces = bottomPassive > bottomActive + EPS
-        ? splitAtGws(stackProfile(activeLayers(model), 0, bottomPassive, model.continueLast !== false).items, gws)
-        : activePieces.map((piece) => ({ ...piece }));
+      // Profil bis zur passiven Unterkante stapeln und dort teilen: Bei der Stützmauer reicht die passive Figur tiefer (Schubnocke)
+      // oder weniger tief (geneigte Sohle) als die aktive; mit den aktiven Teilen stünde vorn eine Teilung, die es dort nicht gibt
+      passivePieces = splitAtGws(stackProfile(activeLayers(model), 0, bottomPassive, model.continueLast !== false).items, gws, bottomPassive);
     } else {
       passivePieces = [];
       // Erddruck: Der Text sagt, was zu tun ist (Entscheid des Nutzers vom 25.12.2026). Die Stützmauer hat kein Feld T
@@ -477,6 +578,15 @@ export function computeEarthPressure(model, options = {}) {
     } else {
       const Kexact = coulombKph({ alpha: alphaP, beta: betaP, phi, deltaRatio: passiveRatio });
       coef = { K: roundK(Kexact), Kexact, alpha: alphaP, beta: betaP, deltaRatio: passiveSigned, delta: passiveSigned * phi, Kmin: null };
+      // Wand vor der Baugrube nach vorn geneigt: Die ebene Gleitfläche überschätzt K_ph (φ = 30°: 5.40 statt rund 4.9 bei α_p = 10°,
+      // 7.96 statt rund 6.3 bei 20°); der Text nennt den Wert der senkrechten Wand. Zurückgeneigt mit Kohäsion: 2·c·√K_ph ist zu gross
+      if (alphaP >= PASSIVE_TILT_WARN - 1e-9 && coef.K > 0) {
+        const upright = roundK(coulombKph({ alpha: 0, beta: betaP, phi, deltaRatio: passiveRatio }));
+        warnings.push({ code: 'epPassiveTilt', params: { layer: piece.nr, phi, alpha: alphaP, value: coef.K, upright } });
+      }
+      if (passiveTiltCohesion({ ...coef, phi, c: piece.layer.c })) {
+        warnings.push({ code: 'epPassiveTiltCohesion', params: { layer: piece.nr, alpha: alphaP, c: Number(piece.layer.c) } });
+      }
       if (phi > PASSIVE_PHI_WARN && passiveRatio > 0) warnings.push({ code: 'epPassivePhiHigh', params: { layer: piece.nr, phi } });
       // Gelände vor der Wand steigt mit φ/2 oder mehr: Die ebene Gleitfläche nach Coulomb überschätzt K_ph, der Text nennt den Wert
       // bei ebenem Gelände. Steiler als φ: Die Formel bleibt rechenbar, K_ph wächst aber ins Unsinnige (φ = 32.5°, β_p = 40°: 157).
@@ -503,17 +613,8 @@ export function computeEarthPressure(model, options = {}) {
   // Aktive Seite bzw. Ruhedruck
   {
     const kind = atRest ? 'atRest' : 'active';
-    const parts = [];
-    let sv = q;
-    for (const piece of activePieces) {
-      // Fenster ab der Oberkante (0, mit der Ebene durch das Fersenende activeTop); Boden über der Ebene belastet sie nicht
-      const h = overlap(piece.top, piece.bottom, activeTop, bottomActive);
-      if (h > EPS) {
-        const coef = coefFor(kind, piece);
-        if (coef) parts.push(makePart(kind, piece, activeTop, bottomActive, sv, coef, model));
-        sv += piece.gammaEff * h;
-      }
-    }
+    // Fenster ab der Oberkante (0, mit der Ebene durch das Fersenende activeTop); Boden über der Ebene belastet sie nicht
+    const parts = sideParts(kind, activePieces, activeTop, bottomActive, q, (piece) => coefFor(kind, piece));
     const side = finishSide(kind, parts, activeTop, bottomActive);
     if (atRest) ep.atRest = side;
     else ep.active = side;
@@ -521,17 +622,9 @@ export function computeEarthPressure(model, options = {}) {
 
   // Passive Seite (Vorlast ab der Sohle: p_Sohle + Σ γ·h im Fenster H … Oberkante)
   if (passiveUsed) {
-    const parts = [];
-    let sv = pSole;
-    for (const piece of passivePieces) {
-      const h = overlap(piece.top, piece.bottom, passiveTop, bottomPassive);
-      if (h > EPS) {
-        const coef = coefFor('passive', piece);
-        if (coef) parts.push(makePart('passive', piece, passiveTop, bottomPassive, sv, coef, model));
-        sv += piece.gammaEff * h;
-      }
-    }
+    const parts = sideParts('passive', passivePieces, passiveTop, bottomPassive, pSole, (piece) => coefFor('passive', piece));
     ep.passive = finishSide('passive', parts, passiveTop, bottomPassive);
+    if (mode === 'earth' && pSole > 0 && ep.passive.E > 0) warnings.push({ code: 'epSoleLoad', params: { value: pSole } });
     ep.passive.source = passiveSource;
     // Teilschichten ab H (ohne den Beginn passiveTop): Grundlage für das Erdgewicht über dem Sporn
     ep.passive.pieces = passivePieces
@@ -572,7 +665,8 @@ export function computeEarthPressure(model, options = {}) {
   }
 
   // Kräfteparallelogramme: Zerlegung je Teilschicht, E_v = Σ E_h,i · tan(δ_i − α) mit δ_i = δ/φ · φ_i der Schicht
-  // (Web; die Desktop-App zerlegt Σ E_h mit einem höhengewichteten φ_m). Wasser wirkt waagrecht und wird nicht zerlegt.
+  // (Web; die Desktop-App zerlegt Σ E_h mit einem höhengewichteten φ_m). Wo der Mindesterddruck gilt, ist δ_i = δ/φ · 40° wie im
+  // Beiwert. Wasser hat keine Reibung: Es drückt rechtwinklig auf die Wandfläche, sein senkrechter Anteil ist W · tan(−α).
   const waterE = ep.water ? ep.water.E : 0;
   const polygon = (sideName, side, ratio, alphaDeg, withWaterE) => {
     if (!side || !(side.Egross > 0 || side.E > 0 || withWaterE > 0)) return null;
@@ -580,33 +674,41 @@ export function computeEarthPressure(model, options = {}) {
     const withWater = Math.abs(withWaterE) > 1e-9;
     const Ehw = side.E;
     const items = [];
-    let Ev = 0;
+    let Evw = 0;
     for (const part of side.parts) {
       if (!(part.E > EPS)) continue;
-      const delta = ratio * part.phi;
+      const min = part.governs === 'min';
+      const phi = min ? MIN_PHI : part.phi;
+      const delta = ratio * phi;
       const theta = delta - alphaDeg;
       const split = decompose(part.E, theta);
       if (!split.ok) {
         errors.push({ code: 'epPolygonSingular', params: { side: sideName, value: theta } });
         return null;
       }
-      items.push({ nr: part.nr, piece: part.piece, layerId: part.layerId, Eh: part.E, phi: part.phi, delta, theta, Ev: split.Ev });
-      Ev += split.Ev;
+      items.push({ nr: part.nr, piece: part.piece, layerId: part.layerId, Eh: part.E, phi, min, delta, theta, Ev: split.Ev });
+      Evw += split.Ev;
     }
-    const uniform = items.every((item) => Math.abs(item.theta - (items[0] ? items[0].theta : 0)) <= 1e-9);
+    // ein Teil mit δ_min und ein anderer mit δ: je Teil zerlegt, auch wenn beide Winkel zufällig gleich sind
+    const mixed = Math.abs(ratio) > EPS && items.some((item) => item.min) && items.some((item) => !item.min);
+    const uniform = !mixed && items.every((item) => Math.abs(item.theta - (items[0] ? items[0].theta : 0)) <= 1e-9);
     let theta = ratio * side.phiMean - alphaDeg; // ohne Bodenkraft (nur Wasser): Richtung aus φ_m
     if (items.length && uniform) theta = items[0].theta;
-    else if (items.length) theta = (Math.atan2(Ev, Ehw) * 180) / Math.PI; // wirksame Neigung des Bodenanteils
+    else if (items.length) theta = (Math.atan2(Evw, Ehw) * 180) / Math.PI; // wirksame Neigung des Bodenanteils
     if (!items.length && !decompose(1, theta).ok) {
       errors.push({ code: 'epPolygonSingular', params: { side: sideName, value: theta } });
       return null;
     }
     const delta = theta + alphaDeg;
-    const Ereib = Math.sqrt(Ehw * Ehw + Ev * Ev);
+    const EvWater = withWater && alphaDeg ? withWaterE * Math.tan(rad(-alphaDeg)) : 0;
+    const Ev = Evw + EvWater;
+    const Ereib = Math.sqrt(Ehw * Ehw + Evw * Evw);
     const E = Math.sqrt(Eh * Eh + Ev * Ev);
+    // φ zur gemeinsamen Neigung (Tabelle): das der Teilkräfte, sonst höhengewichtet
+    const phiMean = items.length && uniform && Math.abs(ratio) > EPS ? items[0].phi : side.phiMean;
     return {
-      Eh, phiMean: side.phiMean, deltaRatio: ratio, delta, alpha: alphaDeg, theta,
-      Ev, E, withWater, Ehw, Ewater: withWaterE, Ereib, items, layered: !uniform,
+      Eh, phiMean, deltaRatio: ratio, delta, alpha: alphaDeg, theta,
+      Ev, E, withWater, Ehw, Evw, Ewater: withWaterE, EvWater, Ereib, items, layered: !uniform,
     };
   };
   if (ep.active) ep.polygon.active = polygon('active', ep.active, deltaRatio, alpha, waterE);

@@ -6,7 +6,7 @@
 // Beiwerte α, β, δ sind frei erfundene Zahlen (keine Tabellenwerte aus einer Unterlage).
 import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
-import { sanitizeModel, clone } from './model.js';
+import { sanitizeModel, clone, emptyModel, defaultWall } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
 import { KAP8 } from './kap8-table.js';
@@ -720,6 +720,8 @@ function wallValues(wall, d = 2) {
     const add = (label, lhs, value, digits = d, index = 0) => {
       if (typeof value === 'number' && Number.isFinite(value)) list.push([label, shownValues(html, lhs)[index], fixed(value, digits)]);
     };
+    // Flächen: so viele Stellen, wie das Gewicht braucht (m oder eine mehr)
+    const area = (label, lhs, value) => add(label, lhs, value, Math.max(m, (String(shownValues(html, lhs)[0]).split('.')[1] || '').length));
     const g = wall.geometry;
     add('b', 'b', g.b, m);
     add('D', 'D', g.D, m);
@@ -733,17 +735,17 @@ function wallValues(wall, d = 2) {
     }
     if (g.key) {
       if (Number.isFinite(g.H)) add('T_N', 'T_N', g.T + g.key.low, m3);
-      add('A_N', 'A_N', wall.bodies.key.A, m);
+      area('A_N', 'A_N', wall.bodies.key.A);
       add('x_N', 'x_N', wall.bodies.key.xs, m3);
       add('y_N', 'y_N', wall.bodies.key.ys, m3);
     }
     add('y_F', 'y_F', wall.bodies.footing.ys, m3);
     add('y_W', 'y_W', wall.bodies.wall.ys, m3);
-    add('A_F', 'A_F', wall.bodies.footing.A, m);
+    area('A_F', 'A_F', wall.bodies.footing.A);
     add('x_F', 'x_F', wall.bodies.footing.xs, m3);
-    add('A_W', 'A_W', wall.bodies.wall.A, m);
+    area('A_W', 'A_W', wall.bodies.wall.A);
     add('x_W', 'x_W', wall.bodies.wall.xs, m3);
-    add('A', 'A', wall.bodies.total.A, m);
+    area('A', 'A', wall.bodies.total.A);
     add('x_Mauer', 'x_{\\text{Mauer}}', wall.bodies.total.xs, m3);
     add('G_Mauer', 'G_{\\text{Mauer}}', wall.bodies.total.G, d);
     if (wall.earthLoads && wall.earthLoads.total) {
@@ -821,7 +823,7 @@ function wallValues(wall, d = 2) {
         add('T_d (Fuge)', 'T_d', k.Td, d, nx('T_d'));
         add('R_d (Fuge)', 'R_d', k.Rd, d, nx('R_d'));
         add('G_K', 'G_K', k.Gwedge, d);
-        add('l', 'l', k.l, m3);
+        if (k.Rcohesion > 0) add('l', 'l', k.l, m3); // nur mit Kohäsion gebraucht
       }
     }
     const top = wall.soilPressure;
@@ -1000,6 +1002,331 @@ function newShapeGroup(cases) {
   return { title: 'Lösungsweg Stützmauer: schräge Krone, geneigte Sohle, Schubnocke', checks };
 }
 
+// Rechenprüfung 26.12.2026: falsche Begründungen, fehlende Zwischenwerte und nicht nachrechenbare Zahlen im Lösungsweg
+function checkedTextGroup() {
+  const checks = [];
+  setLanguage('de', { store: false });
+  const text = (html) => unescape(html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<sub>([\s\S]*?)<\/sub>/g, '_$1').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ');
+  const page = (run, start = 1) => run.render('exam', start).html;
+  const RECT = { bL: 80, bW: 50, bWtop: 50, bR: 220, hFL: 60, hFM: 60, hFR: 60, hW: 400, crown: 0 };
+  const soils = (c = 0) => (layers) => { layers[0].h = 2; layers[1].c = c; layers[1].h = 6; };
+  const sticky = (layers) => { Object.assign(layers[0], { h: 2, gamma: 19, phi: 25, c: 12 }); Object.assign(layers[1], { h: 6, phi: 27.5, c: 8 }); }; // ohne q wird der Mindesterddruck massgebend
+  const plain = wallRun(wallModel());
+  const inclined = wallRun(wallModel({ ...RECT, bWtop: 30, hFR: 40 }, { alpha: 5, beta: 15 }, soils()));
+  const key = { keyX: 50, keyB: 40, keyT: 40 };
+
+  // Gewicht: Der Grund für den waagrechten Hebel ist die lotrechte Richtung, nicht die Lage der Achse in der Sohle
+  checks.push(check(text(page(plain)).includes('Das Gewicht wirkt lotrecht, darum zählt für sein Moment nur der waagrechte Abstand zur Kippachse') && !page(plain).includes('alle Kippachsen liegen in der Sohle, darum'),
+    'Eigengewicht: Hebel mit der lotrechten Richtung begründet'));
+
+  // Erdlast: A jedes Erdkörpers aus den gezeigten Massen nachrechnen (Rechteck, Dreieck, Trapez, Viereck, Vieleck)
+  {
+    const runs = [
+      ['Beispiel', plain], ['α 5°, β 15°, h_FR kleiner', inclined],
+      ['α −8°, β 12°', wallRun(wallModel({ ...RECT, bWtop: 30 }, { alpha: -8, beta: 12 }, soils()))],
+      ['α 6°, β −10°', wallRun(wallModel({ ...RECT, hFR: 35 }, { alpha: 6, beta: -10 }, soils()))],
+      ['Wandrücken, β −12°', wallRun(wallModel({ ...RECT, pressureOn: 'back' }, { beta: -12 }))],
+      ['Gelände vorn fällt über dem schrägen Sporn', wallRun(wallModel({ ...RECT, hFL: 20 }, { betaP: -10 }))],
+      ['ohne Sporn, Vorderseite geneigt', wallRun(wallModel({ ...RECT, bL: 0, bW: 170, bWtop: 50, hW: 420 }))],
+    ];
+    const wrong = [];
+    let bodies = 0;
+    let split = 0;
+    for (const [name, r] of runs) {
+      const html = page(r);
+      const table = html.slice(html.indexOf('Erdkörper (Masse in m)'));
+      const rows = [...table.slice(0, table.indexOf('</table>')).matchAll(/<tr[^>]*data-sk="part\d+"[^>]*>([\s\S]*?)<\/tr>/g)].map((x) => x[1].split('</td>').map((cell) => text(cell).trim()));
+      if (rows.length !== r.wall.earthLoads.faces.length) wrong.push(`${name}: ${rows.length} Zeilen`);
+      for (const cells of rows) {
+        const form = cells[0].match(/(?:Rechteck|Dreieck|Trapez|Viereck, lotrecht geteilt:|Vieleck, lotrecht geteilt:) ([\d.½ ·×+()]+)$/);
+        const expr = form ? form[1].replace(/½/g, '0.5').replace(/[·×]/g, '*') : '';
+        const A = /^[\d.\s*+()]+$/.test(expr) ? Function(`return ${expr}`)() : NaN; // nur Ziffern, Klammern und + *
+        bodies += 1;
+        if (/geteilt/.test(cells[0])) split += 1;
+        if (!(Math.abs(A - Number(cells[2])) <= 0.006)) wrong.push(`${name}: „${cells[0]}“ gibt ${A}, gezeigt ${cells[2]}`);
+      }
+    }
+    checks.push(check(bodies >= 12 && split >= 4 && !wrong.length, `Erdlast: A von ${bodies} Erdkörpern aus den gezeigten Massen nachrechenbar${wrong.length ? ` – ${wrong.slice(0, 3).join(' | ')}` : ''}`));
+    const t = text(page(inclined));
+    checks.push(check(!/Trapez/.test(t.slice(t.indexOf('Erdkörper (Masse in m)'), t.indexOf('G_{\\text{Erde}}'))) && t.includes('Beispiel Erdkörper'), 'Erdlast: Viereck ohne parallele Seiten heisst nicht „Trapez“, grösster Körper mit Schwerpunkt vorgerechnet'));
+    const noToe = text(page(runs[6][1]));
+    checks.push(check(noToe.includes('Vorderseite, passive Schicht') && !/Sporn, passive Schicht|Boden über dem Sporn/.test(noToe), 'Erdlast ohne Sporn: Boden auf der Vorderseite, nicht „über dem Sporn“'));
+  }
+
+  // Flächen mit genug Stellen: 25 · A gibt das gezeigte Gewicht
+  {
+    const wrong = [];
+    for (const hFR of [35, 40, 45, 55]) {
+      for (const bWtop of [25, 30, 35]) {
+        const html = page(wallRun(wallModel({ ...RECT, bWtop, hFR, hFL: 45 })));
+        const g = texLines(html).map((x) => x.match(/^G_\{\\text\{Mauer\}\} = .*= 25 \\cdot ([\d.]+) .*?\{([\d.]+)/)).find(Boolean);
+        if (!g || Math.abs(25 * Number(g[1]) - Number(g[2])) > 0.0126 + 0.005) wrong.push(`h_FR ${hFR}, b_Wo ${bWtop}: ${g ? `25·${g[1]} statt ${g[2]}` : 'Zeile fehlt'}`);
+      }
+    }
+    checks.push(check(!wrong.length, `Eigengewicht: 25 · A mit der gezeigten Fläche${wrong.length ? ` – ${wrong.slice(0, 2).join(' | ')}` : ''}`));
+  }
+
+  // geneigte Wand und geneigtes Gelände: b_β und die obere vordere Ecke hergeleitet; fallendes Gelände mit |β|, erste Schicht genannt
+  {
+    const eqs = texLines(page(inclined));
+    checks.push(check(eqs.some((x) => x.startsWith('b_{\\beta} = b_R - h_W \\cdot \\tan \\alpha')) && eqs.some((x) => x.startsWith('x = b_L + b_W + h_W \\cdot \\tan \\alpha - b_{\\text{Wo}}')), 'α ≠ 0: b_β und die obere vordere Ecke der Wand hergeleitet'));
+    const falling = page(wallRun(wallModel({ ...RECT, bR: 320 }, { beta: -10 }, (layers) => { layers[0].h = 0.5; layers[1].h = 8; })));
+    checks.push(check(texLines(falling).some((x) => x.startsWith('\\Delta h = b_{\\beta} \\cdot \\tan |\\beta|')) && text(falling).includes('beginnt der Boden mit Schicht 2 bei z = 0.564'),
+      'β < 0: Δh aus |β|; die Ebene beginnt in Schicht 2, wenn Schicht 1 vorher endet'));
+  }
+
+  // geneigter Wandrücken: Lage in der Höhe y (Ecken der Erdkörper), beide oberen Ecken der Wand
+  {
+    const eqs = texLines(page(inclined));
+    const g = inclined.wall.geometry;
+    const back = eqs.find((x) => x.startsWith('x = b_L + b_W + (y - h_{FM}) \\cdot \\tan \\alpha = '));
+    const nums = back && back.match(/= ([\d.]+) \+ \(y - ([\d.]+)\) \\cdot \\tan ([\d.]+)\^/);
+    const corner = nums ? Number(nums[1]) + (g.D - Number(nums[2])) * Math.tan((Number(nums[3]) * Math.PI) / 180) : NaN;
+    checks.push(check(Math.abs(corner - g.wallTop.right.x) < 1e-6 && eqs.some((x) => /^x = b_L \+ b_W \+ h_W \\cdot \\tan \\alpha = /.test(x)), 'α ≠ 0: Lage des Wandrückens in der Höhe y und die obere hintere Ecke angegeben'));
+    checks.push(check(!texLines(page(plain)).some((x) => x.startsWith('x = b_L + b_W + (y')), 'lotrechter Wandrücken: keine Formel für die Neigung'));
+  }
+
+  // Erdlast: Weichen Produkte mit den gezeigten Zahlen ab, sagt es ein Satz; „≈“ ist oben einmal erklärt; γ_W beim Gleiten gegen Kippen
+  {
+    const wrong = [];
+    let told = 0;
+    for (const r of [plain, inclined, wallRun(wallModel({ ...RECT, bWtop: 30 }, { alpha: -8, beta: 12 }, soils())), wallRun(wallModel({}, { beta: 17, q: 0 }))]) {
+      const html = page(r);
+      const from = html.slice(html.indexOf('Erdkörper (Masse in m)'));
+      const step = from.slice(0, from.indexOf('G_{\\text{Erde}}') < 0 ? undefined : from.indexOf('G_{\\text{Erde}}'));
+      const rows = [...step.slice(0, step.indexOf('</table>')).matchAll(/<tr[^>]*data-sk="part\d+"[^>]*>([\s\S]*?)<\/tr>/g)].map((x) => x[1].split('</td>').slice(1, 6).map((cell) => Number(text(cell).replace('−', '-'))));
+      const off = rows.some(([g, A, G, x, M]) => Math.abs(g * A - G) > 0.0151 || Math.abs(G * x - M) > 0.0151);
+      const says = text(step).includes('Gerechnet ist mit ungerundeten Werten');
+      const strips = step.includes('Beispiel Erdkörper'); // dort kann der Satz auch zu A · x gehören
+      if (says) told += 1;
+      if (!rows.length || (off && !says) || (says && !off && !strips)) wrong.push(`${rows.length} Zeilen, Abweichung ${off}, Satz ${says}`);
+    }
+    checks.push(check(!wrong.length && told > 0, `Erdlast: Satz zu ungerundeten Werten genau dort, wo ein Produkt abweicht${wrong.length ? ` – ${wrong[0]}` : ''}`));
+    checks.push(check(page(plain).split('sol-round-note').length === 2, '„≈“ ist im Lösungsweg einmal erklärt'));
+    checks.push(check(text(page(wallRun(wallModel({}, { gws: 2 })))).includes('Wasserdruck × γ_W = 1.2 (beim Kippen 1.05)'), 'Gleiten: γ_W mit dem anderen Wert vom Kippen genannt'));
+  }
+
+  // Mindesterddruck ohne q: Grund, Vergleich mit Zahlen, Auflast-Anteil aus K_min
+  {
+    const run = wallRun(wallModel({ ...RECT, bWtop: 30 }, {}, sticky));
+    const html = page(run);
+    const t = text(html);
+    checks.push(check(t.includes('weil ohne q die Zugzone tiefer reicht oder der Mindesterddruck bis in eine grössere Tiefe massgebend ist') && t.includes('Er ersetzt die Werte der Schichten, die unten stehen; in den übrigen fällt nur E_aq weg'),
+      'ohne q: Grund „Mindesterddruck“ genannt; gesagt, was ersetzt ist und was wegfällt'));
+    // Teilung ohne q (Entscheid 26.12.2026): Tiefe der Kreuzung vorgerechnet, tiefer als mit q; jede Kraft aus gezeigten Ordinaten
+    const free = html.slice(html.indexOf('Ohne die veränderliche Auflast q'));
+    const s0 = run.wall.soilPressure.cases.withoutQ;
+    const [up, low] = ((s0.active || {}).parts || []).filter((p) => p.nr === 2);
+    const zLine = texLines(free).map((x) => x.match(/^z_\{\\text\{gleich\}\} = .* = ([\d.]+) \+ \\dfrac\{([\d.]+) - \(([\d.]+) - (\d+)\)\}\{(\d+)\} (?:=|\\approx) ([\d.]+)/)).find(Boolean);
+    checks.push(check(up && low && up.governs === 'min' && low.governs === 'net' && zLine && Number(zLine[6]) === Number(up.bottom.toFixed(3)) && Math.abs(Number(zLine[1]) + (Number(zLine[2]) - (Number(zLine[3]) - Number(zLine[4]))) / Number(zLine[5]) - Number(zLine[6])) < 0.0011
+      && up.bottom > run.ep.active.parts.filter((p) => p.nr === 2)[0].bottom + 0.1, `ohne q: z_gleich = ${zLine ? zLine[6] : 'fehlt'} m vorgerechnet, tiefer als mit q`));
+    const areas = texLines(free).map((x) => x.match(/^E_\{\\text\{(ah2\.[12]),\\(square|triangle)\}\} = .*?= (?:\\dfrac\{([\d.]+) - ([\d.]+)\}\{2\}|([\d.]+)) \\cdot ([\d.]+) (?:=|\\approx) ([\d.]+)/) || x.match(/^E_\{\\text\{(ah2\.[12])\},\\(square|triangle)\} = .*?= (?:\\dfrac\{([\d.]+) - ([\d.]+)\}\{2\}|([\d.]+)) \\cdot ([\d.]+) (?:=|\\approx) ([\d.]+)/)).filter(Boolean);
+    checks.push(check(areas.length === 4 && areas.every((m) => Math.abs((m[5] ? Number(m[5]) : (Number(m[3]) - Number(m[4])) / 2) * Number(m[6]) - Number(m[7])) < 0.011),
+      `ohne q: Rechteck und Dreieck beider Teile aus gezeigten Ordinaten (${areas.length} Zeilen)`));
+    // Erdlast: 2.1 und 2.2 trennt nicht das Wasser, sondern der Erddruck – das steht dabei, sonst nicht
+    const same = 'Die Teilschichten sind die des Erddrucks (geteilt, wo dort der massgebende Druck wechselt); für das Gewicht ändert die Teilung nichts.';
+    const plainWall = page(wallRun(wallModel({ ...RECT, bWtop: 30 }, { q: 10, minPressure: false }, (layers) => { layers.forEach((l) => { l.c = 0; }); })));
+    checks.push(check(html.includes(same) && !plainWall.includes(same), 'Erdlast: Teilung durch den Erddruck erklärt, ohne solche Teilung kein Satz'));
+    checks.push(check(texLines(html).some((x) => x.startsWith('E_{\\text{aq1}} = K_{\\text{ah1},min} \\cdot q') || x.startsWith('E_{\\text{aq1}} = K_{\\text{ah1,min}} \\cdot q')) && !/ e_q \\cdot/.test(texLines(html).join('\n')), 'Mindesterddruck: Auflast-Anteil als K_ah,min · q · h, kein unerklärtes e_q'));
+  }
+
+  // geneigte Sohle mit Nocke: H_stb gebildet, l nur mit Kohäsion, Einleitung nennt H_d, Masse ab der Spornspitze
+  {
+    const without = page(wallRun(wallModel({ ...RECT, ...key, soleAngle: 5 })));
+    const withC = page(wallRun(wallModel({ ...RECT, ...key, soleAngle: 5, slidingCohesion: true }, { minPressure: false }, soils(10))));
+    const hold = texLines(withC).find((x) => x.startsWith('H_{\\text{stb}} = '));
+    checks.push(check(hold && hold.startsWith('H_{\\text{stb}} = E_{\\text{c}} + 0.7 \\cdot E_{\\text{ph}} = ') && texLines(without).some((x) => x.startsWith('H_{\\text{stb}} = 0.7 \\cdot E_{\\text{ph}} = ')), 'geneigte Sohle: H_stb aus E_c und 0.7·E_ph gebildet, bevor es in H_k steht'));
+    checks.push(check(!texLines(without).some((x) => x.startsWith('l = ')) && texLines(withC).some((x) => x.startsWith('l = ')), 'tiefere Fuge: Länge l nur, wo die Kohäsion sie braucht'));
+    checks.push(check(text(without).includes('N′ senkrecht zur Fuge (mit H_k ohne Faktoren) und T_d in der Fuge (mit H_d)') && text(without).includes('zählen ab der Waagrechten durch die Spornspitze'), 'geneigte Sohle: T_d mit H_d angekündigt, Höhen ab der Spornspitze'));
+    // Fall ohne q mit Kohäsion: Summen vorgerechnet
+    const changed = page(wallRun(wallModel({ ...RECT, bWtop: 30, ...key, soleAngle: 5, slidingCohesion: true }, {}, sticky)));
+    const part = changed.slice(changed.indexOf('Ohne die veränderliche Auflast q'));
+    checks.push(check(['dst', 'stb'].every((k) => texLines(part).some((x) => x.startsWith(`H_{\\text{${k}}} = `))) && texLines(part).some((x) => /^H_\{\\text\{dst\}\} = [\d.]+ \+ /.test(x)), 'ohne q: H_dst und H_stb als Summe der neuen Anteile'));
+  }
+
+  // Sohldruck: M_H nicht doppelt, Hinweis auf ungerundete Werte genau dann, wenn eine Zeile um mehr als eine Einheit abweicht
+  {
+    const twice = [];
+    for (const H of [4, 4.6]) {
+      for (const q of [0, 10]) {
+        const html = page(wallRun(wallModel(RECT, { H, q })));
+        texLines(html).filter((x) => x.startsWith('M_H = ')).forEach((x) => { const v = x.replace(/\\text\{[^}]*\}|\\[,;]|\s/g, '').match(/(-?[\d.]+)(?:=|\\approx)(-?[\d.]+)$/); if (v && v[1] === v[2]) twice.push(`H ${H}, q ${q}: ${x}`); });
+      }
+    }
+    checks.push(check(!twice.length, `M_H: kein Wert doppelt${twice.length ? ` – ${twice[0]}` : ''}`));
+    const told = 'Gerechnet ist mit den ungerundeten Werten von x und e';
+    const coarse = wallRun(wallModel());
+    const fine = wallRun(wallModel({ ...RECT, bL: 0, bR: 0, bW: 200, bWtop: 200 }, { q: 0, delta: '0' }), { decimals: 0 });
+    checks.push(check(text(page(coarse)).split(told).length === 2 && !text(page(fine)).includes(told), 'Sohldruck: ein Satz zu den ungerundeten Werten, wo die letzten Stellen abweichen'));
+  }
+
+  // Sohlkohäsion bei klaffender Fuge: e_G gegen den Kern, Fundstelle von M_V und M_H
+  {
+    const run = wallRun(wallModel({ ...RECT, bL: 40, bR: 130, slidingCohesion: true }, { q: 10 }, soils(10)));
+    const html = page(run);
+    checks.push(check(run.wall.sliding.cohesionWidth && !run.wall.sliding.cohesionWidth.full && texLines(html).some((x) => /^e_\{\\text\{G\}\} = [\d.]+ > \\dfrac\{b\}\{6\} = [\d.]+/.test(x))
+      && text(html).includes('M_V,G ist dort M_V im Fall ohne q, M_H steht beim Fall mit q'), 'Gleiten mit Kohäsion: „ausserhalb des Kerns“ mit Zahlen, Fundstelle von M_V und M_H'));
+  }
+
+  // Kohäsion nur unter der Kippachse: ΣM_c negativ, erklärt und in M_dst,d mit Klammer eingesetzt
+  {
+    const run = wallRun(wallModel({ ...RECT, soleAngle: 10 }, { minPressure: false }, (layers) => { layers[0].h = 4.7; layers[1].h = 5; layers[1].c = 6; }));
+    const html = page(run);
+    checks.push(check(run.wall.tipping.cohesionRaw < 0 && text(html).includes('ΣM_c ist negativ') && texLines(html).some((x) => /^M_\{\\text\{dst\},d\} = 1\.35 \\cdot \([\d.]+ - \(-[\d.]+\)\)/.test(x)),
+      'Kohäsion unter der Kippachse: negatives ΣM_c erklärt und eingesetzt'));
+  }
+
+  // Dreht der Erddruck im Ganzen zurück, steht ΣM_dst mit seinem Vorzeichen da, max(0, …) kommt erst nach der Kohäsion
+  {
+    const low = wallRun(wallModel({ ...RECT, bL: 50, bW: 30, bWtop: 30, bR: 400, hFL: 30, hFM: 30, hFR: 30, hW: 70, soleAngle: 20 }, { H: 0.8, q: 0, minPressure: false }, (layers) => { layers[0].h = 1; layers[1].h = 10; layers[1].c = 4; }));
+    const html = page(low);
+    checks.push(check(low.wall.tipping.driveRaw < 0 && low.wall.tipping.noDrive && texLines(html).some((x) => /^M_\{\\text\{dst\},d\} = 1\.35 \\cdot \\max\(0,\\ -[\d.]+ - \(-[\d.]+\)\) = 0\.00/.test(x)) && text(html).includes('Auch so dreht der Erddruck aus dem Boden die Mauer im Ganzen zurück') && !text(html).includes('Das kippende Moment wird dadurch grösser'),
+      'Erddruck im Ganzen unter der Kippachse: kein kippendes Moment aus dem negativen ΣM_c'));
+    const above = page(wallRun(wallModel(RECT, { minPressure: false }, (layers) => { layers[0].c = 4; })));
+    checks.push(check(texLines(above).some((x) => x.startsWith('\\Sigma M_{\\text{c}} = ')) && !text(above).includes('ΣM_c ist negativ'), 'Kohäsion über der Kippachse: ΣM_c ohne den Satz zum negativen Vorzeichen'));
+  }
+
+  // dasselbe mit Auflast: Die negative „Kohäsion“ mindert den Anteil der Auflast nicht, und kein Satz behauptet es
+  {
+    const run = wallRun(wallModel({ ...RECT, bL: 50, bW: 30, bWtop: 30, bR: 150, hFL: 30, hFM: 30, hFR: 30, hW: 70, soleAngle: 20 }, { H: 0.8, q: 10, minPressure: false }, (layers) => { layers[0].h = 1; layers[1].h = 10; layers[1].c = 3; }));
+    const html = page(run);
+    const t = run.wall.tipping;
+    checks.push(check(t.cohesionRaw < 0 && t.surchargeRaw > 0 && t.earthRaw < t.cohesionRaw && Math.abs(t.MdriveDesign - 1.5 * t.surchargeRaw) < 1e-9 && !text(html).includes('der Rest mindert den Anteil aus der Auflast'), 'negatives ΣM_c mit Auflast: Anteil der Auflast bleibt ganz, kein Satz zum Rest der Kohäsion'));
+  }
+
+  // Zugzone ohne q (ohne Mindesterddruck): t_0 und h_p aus den gezeigten Ordinaten; Satz zu den übrigen Schichten nur, wenn es sie gibt
+  {
+    const zone = page(wallRun(wallModel({ ...RECT, bWtop: 30 }, { q: 10, minPressure: false }, (layers) => { Object.assign(layers[0], { h: 1.2, gamma: 19, phi: 20, c: 4 }); Object.assign(layers[1], { h: 8, gamma: 20, phi: 20, c: 0 }); })));
+    const eqs = texLines(zone);
+    const last = (list) => list.filter(Boolean).at(-1);
+    const t0 = last(eqs.map((x) => x.match(/^t_0 = .*\\dfrac\{([\d.]+) - ([\d.]+)\}\{([\d.]+) \\cdot ([\d.]+)\} (?:=|\\approx) ([\d.]+)/)));
+    const hp = last(eqs.map((x) => x.match(/^h_p = h - t_0 = ([\d.]+) - ([\d.]+) (?:=|\\approx) ([\d.]+)/)));
+    checks.push(check(t0 && hp && Math.abs((t0[1] - t0[2]) / (t0[3] * t0[4]) - t0[5]) < 0.0011 && hp[2] === t0[5] && Math.abs(hp[1] - hp[2] - hp[3]) < 0.0011 && Number(t0[2]) === 0, `ohne q mit Zugzone: t_0 = ${t0 ? t0[5] : '–'} m und h_p = ${hp ? hp[3] : '–'} m gehen aus den gezeigten Zahlen auf`));
+    const one = text(page(wallRun(wallModel({ ...RECT, bWtop: 30 }, { q: 10 }, (layers) => { Object.assign(layers[0], { h: 1.2, gamma: 19, phi: 20, c: 4 }); Object.assign(layers[1], { h: 8, gamma: 20, phi: 20, c: 8 }); }))));
+    checks.push(check(text(zone).includes('in den übrigen fällt nur E_aq weg') && one.includes('Die Werte unten ersetzen die von oben') && !one.includes('in den übrigen fällt'), 'ohne q: „in den übrigen“ nur, wenn es übrige Schichten gibt'));
+  }
+
+  // Wandrücken vor der Spornspitze: x_tR negativ in Klammern; schräge Krone: Punkt auf dem Wandrücken in der Höhe der vorderen Ecke
+  {
+    const over = texLines(page(wallRun(wallModel({ ...RECT, bL: 10, bW: 60, bWtop: 60, bR: 200, hW: 450 }, { alpha: -12 }))));
+    checks.push(check(over.some((x) => /^b_q = b - x_\{tR\} = [\d.]+ - \(-[\d.]+\) = /.test(x)), 'x_tR < 0: b_q mit Klammer'));
+    const crown = wallRun(wallModel({ ...RECT, bWtop: 30, crownDrop: 20 }, { alpha: 5 }));
+    const g = crown.wall.geometry;
+    const line = texLines(page(crown)).find((x) => /^x = b_L \+ b_W \+ h \\cdot \\tan \\alpha = /.test(x));
+    checks.push(check(line && Math.abs(Number(line.match(/(?:=|\\approx) ([\d.]+)\\,/)[1]) - (g.wallTop.left.x + 0.3)) < 6e-4 && text(page(crown)).includes('Punkt auf dem Wandrücken in der Höhe der vorderen Ecke'), 'schräge Krone: Punkt auf dem Wandrücken hergeleitet'));
+  }
+
+  // Streifenbeispiel: jede Zeile aus den gezeigten Massen, Summe und Schwerpunkt aus der Tabelle; auch bei einem kleinen Körper
+  {
+    const wrong = [];
+    let rowsSeen = 0;
+    const small = wallRun(wallModel({ ...RECT, bL: 20, bR: 20, hFM: 90, bW: 100, bWtop: 40, hFL: 30, hFR: 40 }, { H: 4.2 }));
+    for (const r of [inclined, small, wallRun(wallModel({ ...RECT, bWtop: 30 }, { alpha: -8, beta: 12 }, soils())), wallRun(wallModel({ ...RECT, hFR: 35 }, { alpha: 6, beta: -10 }, soils()))]) {
+      const html = page(r);
+      const at = html.indexOf('Beispiel Erdkörper');
+      if (at < 0) continue;
+      const nr = Number(html.slice(at).match(/Beispiel Erdkörper (\d+)/)[1]);
+      const face = r.wall.earthLoads.faces[nr - 1];
+      const table = html.slice(at).slice(html.slice(at).indexOf('<table'), html.slice(at).indexOf('</table>'));
+      const rows = [...table.matchAll(/<tr[^>]*data-sk="part\d+"[^>]*>([\s\S]*?)<\/tr>/g)].map((x) => x[1].split('</td>').slice(0, 7).map((c) => Number(text(c).replace('−', '-')))).filter((c) => c.every((v) => Number.isFinite(v)) && c[1] > 0);
+      let [A, Ax] = [0, 0];
+      for (const [xl, b, hl, hr, a, x, ax] of rows) {
+        rowsSeen += 1;
+        const [area, xs] = [(b * (hl + hr)) / 2, xl + ((b / 3) * (hl + 2 * hr)) / (hl + hr)];
+        if (Math.abs(area - a) > 0.004 || Math.abs(xs - x) > 0.004 || Math.abs(a * x - ax) > 0.004) wrong.push(`Körper ${nr}: ${[xl, b, hl, hr, a, x, ax].join(' | ')}`);
+        A += a;
+        Ax += ax;
+      }
+      if (!(Math.abs(A - face.A) < 0.004) || !(Math.abs(Ax / A - face.xs) < 0.004)) wrong.push(`Körper ${nr}: ΣA ${A}, x ${Ax / A} statt ${face.xs}`);
+    }
+    checks.push(check(!wrong.length && rowsSeen >= 6, `Erdlast: Streifenbeispiel geht auf (${rowsSeen} Zeilen)${wrong.length ? ` – ${wrong[0]}` : ''}`));
+  }
+
+  // Wasser an der Nocke, nicht angesetzte lotrechte Anteile, Schicht der Sohle, Grund ohne Sohldruck
+  {
+    const wet = text(page(wallRun(wallModel({ ...RECT, ...key }, { gws: 2 }))));
+    checks.push(check(wet.includes('heben sich fast auf; der Rest ist nicht angesetzt') && !wet.includes('Seitenflächen heben sich auf'), 'Nocke im Wasser: Seitendrücke heben sich nur fast auf'));
+    const smooth = text(page(wallRun(wallModel({}, { delta: '0', q: 0 }))));
+    checks.push(check(text(page(plain)).includes('die lotrechten (E_av, E_pv) sind nicht angesetzt') && !smooth.includes('E_av, E_pv)'), 'lotrechte Erddruck-Anteile: als nicht angesetzt genannt, wo es sie gibt'));
+    checks.push(check(text(page(plain)).includes('Sohle in Schicht 2 (hinter der Mauer)'), 'Gleiten: Sohlschicht aus dem Profil hinter der Mauer'));
+    // Normalkraft ≤ 0: mit H_k ≥ 0 (Entscheid 26.12.2026) gibt es sie bei gültigen Eingaben nicht mehr; der Satz bleibt als
+    // Sicherung und ist hier am veränderten Ergebnis geprüft
+    const noForce = (q) => {
+      const model = wallModel(RECT, { q });
+      const ep = computeEarthPressure(model, wallEarthPressureOptions(model));
+      const wall = computeWall(model, ep);
+      const cut = ({ M, xR, e, sigmaMean, sigmaMax, sigmaMin, a, bContact, ...rest }) => ({ ...rest, N: -1, valid: false, inCore: false, gaping: false, ok: false });
+      const sp = wall.soilPressure;
+      const cases = sp.cases && { withQ: cut(sp.cases.withQ), withoutQ: cut(sp.cases.withoutQ) };
+      const changed = { ...wall, soilPressure: { ...cut(sp), ...(cases ? { cases, sigmaCase: null } : {}) } };
+      return { ep, wall: changed, render: (mode, start) => wallSolution(model, ep, changed, { mode, decimals: 2, start }) };
+    };
+    const [lift, both] = [noForce(0), noForce(1)];
+    checks.push(check(both.wall.soilPressure.cases && Object.values(both.wall.soilPressure.cases).every((c) => !(c.N > 0)) && text(page(both)).includes('in beiden Fällen bleibt keine Druckkraft auf die Sohle') && !text(page(both)).includes('in beiden Fällen liegt die Resultierende'), 'kein Sohldruck mit und ohne q: derselbe Grund auch beim massgebenden Fall'));
+    checks.push(check(lift.wall.soilPressure && !(lift.wall.soilPressure.N > 0) && text(page(lift)).includes('Senkrecht zur Sohle bleibt keine Druckkraft'), 'kein Sohldruck: Der Grund steht da (Normalkraft nicht grösser als 0)'));
+  }
+
+  // Erdwiderstand grösser als der Schub (Entscheid 26.12.2026): Es zählt E_ph,k = min(0.7·E_ph, H_dst − E_c), H_k = 0. Der Lösungsweg
+  // zeigt Vergleich, Anteil f_ph und M_H mit Zahlen, die sich nachrechnen lassen – in allen Stufen, Sprachen und Stellen
+  {
+    const small = { ...RECT, hW: 200, bW: 40, bWtop: 40, bL: 40, bR: 120, hFL: 50, hFM: 50, hFR: 50 };
+    const strong = (c = 0) => (layers) => { Object.assign(layers[0], { h: 1.5, gamma: 19, phi: 30, c }); Object.assign(layers[1], { h: 5, gamma: 20, phi: 32, c: c / 2 }); Object.assign(layers[2], { h: 4, gamma: 20, phi: 34, c: 0 }); };
+    const cuts = [
+      ['waagrecht', small, { H: 1.5, q: 5 }, strong(), [true, true]], ['mit Kohäsion', small, { H: 1.5, q: 5 }, strong(2), [true, true]],
+      ['geneigt', { ...small, soleAngle: 6 }, { H: 1.5, q: 5 }, strong(), [true, true]], ['geneigt, Kohäsion, Wasser, Nocke', { ...small, soleAngle: 4, keyX: 60, keyB: 30, keyT: 60 }, { H: 1.5, q: 5, gws: 1.8 }, strong(3), [true, true]],
+      ['nur ohne q', { ...small, hW: 220 }, { H: 1.8, q: 20 }, (layers) => { strong()(layers); layers[2].phi = 30; }, [false, true]], ['nicht begrenzt', RECT, { q: 10 }, null, [false, false]],
+    ];
+    const wrong = [];
+    let shownCuts = 0;
+    for (const [name, patch, model, layers, limited] of cuts) {
+      for (const lang of ['de', 'en']) {
+        for (const decimals of [0, 1, 2, 3]) {
+          setLanguage(lang, { store: false });
+          const run = wallRun(wallModel(patch, { delta: '2/3', ...model }, layers), { decimals });
+          const [withQ, withoutQ] = ['withQ', 'withoutQ'].map((k) => ({ passive: {}, ...run.wall.soilPressure.cases[k] })); // {}: rot statt Abbruch am alten Stand
+          const where = `${name}, ${lang}, ${decimals} Stellen`;
+          if (withQ.passive.limited !== limited[0] || withoutQ.passive.limited !== limited[1]) wrong.push(`${where}: begrenzt ${withQ.passive.limited}/${withoutQ.passive.limited}`);
+          for (const mode of ['overview', 'exam', 'explain']) {
+            const html = run.render(mode, 1).html;
+            const at = html.lastIndexOf(lang === 'de' ? '>Sohldruck<' : '>Base pressure<');
+            const split = html.indexOf(lang === 'de' ? 'Ohne die veränderliche Auflast q' : 'Without the variable surcharge q', at);
+            for (const [c, part] of [[withQ, html.slice(at, split)], [withoutQ, html.slice(split)]]) {
+              const lines = texLines(part, 'sol-eq').map((t) => t.replace(/\\(?:left|right|,)/g, ''));
+              const cap = lines.find((t) => t.startsWith('E_{\\text{ph,k}} = \\min('));
+              const share = lines.find((t) => t.startsWith('f_{\\text{ph}} = '));
+              const mh = lines.find((t) => t.startsWith('M_H = ')) || '';
+              if (!c.passive.limited) {
+                if (cap || share || !/= 0\.7 \\cdot/.test(mh)) wrong.push(`${where}, ${mode}: begrenzt gezeigt`);
+                continue;
+              }
+              const nums = cap && cap.match(/\\min\(0\.7 \\cdot ([\d.]+),\\? ([\d. -]+)\)/);
+              const thrust = nums ? nums[2].split(' - ').reduce((sum, v, i) => sum + (i ? -1 : 1) * Number(v), 0) : NaN;
+              const step = 2.1 * 10 ** -decimals;
+              const f = share && Number((share.match(/([\d.]+)\}*$/) || share.match(/([\d.]+)[^\d]*$/))[1]);
+              if (!nums || !(Math.abs(Math.min(0.7 * Number(nums[1]), thrust) - c.passive.used) < step) || !cap.includes(c.passive.used.toFixed(decimals)) || !(Math.abs(f - c.passiveFactor) < 6e-4) || !mh.includes(`${f.toFixed(Math.max(3, decimals + 2))} \\cdot`) || !mh.includes(Math.abs(c.Mh).toFixed(decimals))) wrong.push(`${where}, ${mode}: ${cap} | ${share} | ${mh}`);
+              const hk = lines.filter((t) => t.startsWith('H_k = '));
+              if (patch.soleAngle && !(hk.length === 1 && Number(hk[0].match(/([\d.]+)(?=[^\d]*$)/)[1]) === 0)) wrong.push(`${where}, ${mode}: ${hk.join(' | ')}`);
+              shownCuts += 1;
+            }
+            if (/H_k = [^<]*= -|\\underline\{-?0?\.?0*\}[^<]*H_k/.test(html)) wrong.push(`${where}, ${mode}: H_k negativ`);
+          }
+        }
+      }
+    }
+    setLanguage('de', { store: false });
+    checks.push(check(!wrong.length && shownCuts >= 200, `Erdwiderstand nur bis H_k = 0: E_ph,k, f_ph, M_H und H_k nachrechenbar (${shownCuts} Stellen)${wrong.length ? ` – ${wrong.length}: ${wrong.slice(0, 2).join(' || ')}` : ''}`));
+    const [cutText, freeText] = [text(page(wallRun(wallModel(small, { delta: '2/3', H: 1.5, q: 5 }, strong())))), text(page(wallRun(wallModel(RECT))))];
+    checks.push(check(cutText.includes('Vorn wirkt nicht mehr Widerstand, als hinten schiebt') && !freeText.includes('Vorn wirkt nicht mehr Widerstand') && freeText.includes('Er ist auch nie grösser als der Schub von hinten'), 'Erdwiderstand nur bis H_k = 0: Der Grund steht da, sonst nur der Vergleich'));
+  }
+
+  // Englisch: dieselben Stellen ohne deutsche Wörter
+  setLanguage('en', { store: false });
+  const en = text(page(wallRun(wallModel({ ...RECT, ...key, bWtop: 30, hFR: 40, soleAngle: 5 }, { alpha: 5, beta: 15 }, soils(10)))));
+  checks.push(check(['split vertically', 'the weight acts vertically', 'behind the wall', 'along the joint (with H_d)', 'are measured from the horizontal'].every((s) => en.includes(s)) && !/Viereck|Trapez|geteilt|Sohle in Schicht/.test(en), 'Englisch: neue Sätze übersetzt'));
+  setLanguage('de', { store: false });
+  return { title: 'Lösungsweg Stützmauer: Rechenprüfung 26.12.2026', checks };
+}
+
 function wallGroups() {
   const groups = [];
   const cases = [];
@@ -1017,7 +1344,7 @@ function wallGroups() {
   add('Resultierende ausserhalb', wallRun(wallModel({ bR: 20, bL: 20, bW: 60, bWtop: 40 })));
   add('Mindesterddruck massgebend', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 25; })));
   // Sohlkohäsion nur mit dem Haken „Kohäsion in der Sohle beim Gleiten ansetzen“ (Standard aus)
-  add('Kohäsion ohne Mindesterddruck', wallRun(wallModel({ slidingCohesion: true }, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
+  add('Kohäsion ohne Mindesterddruck', wallRun(wallModel({ slidingCohesion: true }, { minPressure: false }, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
   add('Kohäsion, Sohle nur Reibung', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
   add('Grundwasser', wallRun(wallModel({}, { gws: 2 })));
   // Entscheide vom 08.12.2026: Sohlwasserdruck U (auch Wasser vorn über der Sohle, Achse an der Ferse, 4 Dezimalen),
@@ -1028,12 +1355,24 @@ function wallGroups() {
     layers.splice(0, layers.length, { id: 0, side: 'active', h: 5, gamma: 20, phi: 30, c: 0, ME: 30 }, { id: 1, side: 'active', h: 0.05, gamma: 20, phi: 32.5, c: 0, ME: 40 },
       { id: 3, side: 'active', h: 10, gamma: 20, phi: 10, c: 0, ME: 40 }, ...passive);
   };
+  // weiche Lage nur zwischen Sohle und Nockenunterkante: Die tiefere Fuge liegt in ihr, die waagrechte im festen Sand darunter
+  const WEAK_BAND = (layers) => {
+    WEAK(layers);
+    const at = layers.findIndex((l) => l.id === 3);
+    layers.splice(at, 1, { ...layers[at], h: 0.2 }, { id: 4, side: 'active', h: 10, gamma: 20, phi: 35, c: 0, ME: 40 });
+  };
+  const WEAK_CLAY = (layers) => { WEAK(layers); Object.assign(layers.find((l) => l.id === 3), { phi: 22, c: 4 }); };
+  // fester Boden ab der Nockenunterkante: Die Sohle bleibt massgebend
+  const FIRM = (layers) => { WEAK(layers); Object.assign(layers.find((l) => l.id === 1), { h: 0.2, phi: 30 }); Object.assign(layers.find((l) => l.id === 3), { phi: 40 }); };
   add('Grundwasser vorn über der Sohle', wallRun(wallModel({}, { gws: 4.5 })));
   add('Grundwasser, Kippachse Ferse', wallRun(wallModel({ axis: 'heelR' }, { gws: 2 })));
   add('Grundwasser, 4 Dezimalstellen', wallRun(wallModel({ influenceDepth: 3, Js: 0.8 }, { gws: 2 }), { decimals: 4 }), { d: 4 });
   add('Sohldruck ohne q massgebend', wallRun(wallModel({ hW: 150, bL: 10, bR: 320 }, { H: 2 })));
   add('Sohlkohäsion, Fuge klafft', wallRun(wallModel({ slidingCohesion: true, bR: 100, bL: 40 }, {}, (layers) => { layers[1].c = 10; }), { options: { minPressure: false } }));
-  add('tiefere Fuge massgebend', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, {}, WEAK)));
+  add('tiefere Fuge massgebend', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, {}, WEAK_BAND)));
+  add('waagrechte Fuge massgebend', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, {}, WEAK)));
+  add('waagrechte Fuge mit Kohäsion', wallRun(wallModel({ keyX: 100, keyB: 40, keyT: 50, soleAngle: 4, slidingCohesion: true }, { q: 10 }, WEAK_CLAY)));
+  add('Sohle massgebend mit Nocke', wallRun(wallModel({ keyX: 40, keyB: 80, keyT: 50 }, {}, FIRM)));
   add('tiefere Fuge mit Wasser, 0 Dezimalstellen', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, { gws: 3 }, WEAK), { decimals: 0 }), { d: 0 });
   // Wahl „Erddruck auf: Wandrücken“ (wall.pressureOn = 'back'), auch mit geneigter Wand
   add('Wandrücken', wallRun(wallModel({ pressureOn: 'back' }, { beta: 12 })));
@@ -1104,7 +1443,8 @@ function wallGroups() {
         for (const decimals of [0, 1, 2, 3]) {
           const run = wallRun(wallModel({ soleAngle }, { q: 10 }, (layers) => { layers[0].c = c; }), { decimals });
           const s0 = run.wall.soilPressure.cases.withoutQ;
-          const total = (resisting) => run.wall.pressures.filter((p) => p.resisting === resisting && (resisting || p.type !== 'surcharge')).reduce((s, p) => s + Math.abs(p.F), 0);
+          // Erdwiderstand × 0.7 wie beim Gleiten (Entscheid 26.12.2026)
+          const total = (resisting) => run.wall.pressures.filter((p) => p.resisting === resisting && (resisting || p.type !== 'surcharge')).reduce((s, p) => s + Math.abs(p.F) * (p.side === 'passive' ? 0.7 : 1), 0);
           const differs = Math.abs(total(true) - s0.Hresisting) > 1e-6 || Math.abs(total(false) - s0.Hdriving) > 1e-6;
           const page = run.render('exam', 1).html;
           const part = page.slice(page.indexOf('Ohne die veränderliche Auflast q'));
@@ -1234,13 +1574,83 @@ function wallGroups() {
       const iK = st.findIndex((t) => t.startsWith('Gleiten in der tieferen Fuge'));
       const w = wallOf('tiefere Fuge massgebend');
       const eqs = tex('tiefere Fuge massgebend');
-      content.push(check(w.sliding.governing === 'deep' && iK === iG + 1 && eqs.some((t) => t.startsWith('\\psi = \\arctan')) && eqs.some((t) => t.startsWith('F_G = \\min(F_{G,\\text{Sohle}},\\ F_{G,N})'))
+      content.push(check(w.sliding.governing === 'deep' && iK === iG + 1 && eqs.some((t) => t.startsWith('\\psi = \\arctan')) && eqs.some((t) => t.startsWith('F_G = \\min(F_{G,\\text{Sohle}},\\ F_{G,N},\\ F_{G,\\text{UK}})'))
         && html('tiefere Fuge massgebend').includes('Massgebend ist die tiefere Fuge unter der Schubnocke') && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}"))
         && eqs.some((t) => t.startsWith(`V_d = \\gamma_{G,\\text{stb}} \\cdot V = 0.8 \\cdot ${fx(w.sliding.deep.V)}`)) && eqs.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi")),
       'tiefere Fuge: eigener Schritt nach dem Gleiten, ψ, V_d = γ_G·V, R_d ohne Faktor auf der Reibung, F_G = min(…), massgebend genannt'));
-      content.push(check(wallOf('Schubnocke').sliding.governing === 'sole' && html('Schubnocke').includes('Massgebend bleibt das Gleiten in der Sohle'), 'Schubnocke: Sohle bleibt massgebend (genannt)'));
+      content.push(check(wallOf('Sohle massgebend mit Nocke').sliding.governing === 'sole' && html('Sohle massgebend mit Nocke').includes('Massgebend bleibt das Gleiten in der Sohle'), 'Schubnocke: Sohle bleibt massgebend (genannt)'));
+      // waagrechte Fuge auf der Höhe der Nockenunterkante (Entscheid 26.12.2026): Schritt nach der tieferen Fuge, in jeder Stufe
+      // und Sprache mit denselben Zahlen; der Vergleich der drei Werte steht nur hier
+      const names = stepNames('waagrechte Fuge massgebend');
+      content.push(check(names.findIndex((t) => t.startsWith('Gleiten in der waagrechten Fuge')) === names.findIndex((t) => t.startsWith('Gleiten in der tieferen Fuge')) + 1
+        && wallOf('waagrechte Fuge massgebend').sliding.governing === 'level' && html('waagrechte Fuge massgebend').includes('Massgebend ist die waagrechte Fuge auf der Höhe der Nockenunterkante'),
+      'waagrechte Fuge: eigener Schritt nach der tieferen Fuge, massgebend genannt'));
+      for (const name of ['waagrechte Fuge massgebend', 'waagrechte Fuge mit Kohäsion', 'tiefere Fuge mit Wasser, 0 Dezimalstellen', 'Schubnocke vorn, H = 5', 'Sohle massgebend mit Nocke']) {
+        const s = wallOf(name).sliding;
+        const wrong = [];
+        for (const mode of MODES) {
+          for (const lang of LANGS) {
+            setLanguage(lang, { store: false });
+            const part = html(name, mode).split('<section class="sol-step">').find((x) => /waagrechten Fuge \(Unterkante Nocke\)|horizontal surface \(key underside\)/i.test(x)) || '';
+            const lines = texLines(part);
+            const f = lines.find((t) => t.startsWith('F_{G,\\text{UK}} = ')) || '';
+            const shown = !s.level ? 'fehlt' : s.level.F === Infinity ? '\\infty' : s.level.F.toFixed(2);
+            if (!part || /NaN|undefined/.test(part) || !f.includes(shown) || !lines.some((t) => /^F_G = \\min\(/.test(t))) wrong.push(`${mode} ${lang}: ${f}`);
+            if (!lines.some((t) => t.startsWith('G_B = ')) || !lines.some((t) => t.startsWith('H_d = ')) || !lines.some((t) => t.startsWith('R_d = '))) wrong.push(`${mode} ${lang}: Zeilen fehlen`);
+          }
+        }
+        setLanguage('de', { store: false });
+        content.push(check(!wrong.length, `${name}: F_G,UK, G_B, H_d, R_d und der Vergleich in allen Stufen, DE und EN${wrong.length ? ` – ${wrong.slice(0, 2).join(' | ')}` : ''}`));
+      }
+      content.push(check(tex('waagrechte Fuge mit Kohäsion').some((t) => t.includes('\\dfrac{c \\cdot b}{\\gamma_c}')) && !stepNames('Beispiel').some((t) => t.startsWith('Gleiten in der waagrechten')),
+        'waagrechte Fuge: Kohäsion auf der ganzen Breite; ohne Nocke kein Schritt'));
+      // Kohäsion und Mindesterddruck im Streifen zwischen Sohle und Fuge (gemeinsamer Stand 26.12.2026): Wechselt der massgebende
+      // Druck erst dort oder endet dort die Zugzone, steht die Rechnung dazu da; die Summen gehen aus den gezeigten Zeilen auf
+      {
+        const joint = (layers, minPressure, lang) => {
+          const m = { ...emptyModel(), mode: 'wall', H: 3, T: 0, q: 10, qCategory: 'Q1', gws: null, alpha: 0, beta: 0, delta: '2/3', minPressure,
+            wall: { ...defaultWall(3), crown: 0, keyX: 60, keyB: 40, keyT: 90 }, layers: layers.map((l, i) => ({ id: i, side: 'active', name: '', h: 14, gamma: 20, phi: 22, c: 0, ME: null, ...l })) };
+          const ep = computeEarthPressure(m, wallEarthPressureOptions(m));
+          const w = computeWall(m, ep, {});
+          setLanguage(lang, { store: false });
+          const text = wallSolution(m, ep, w, { mode: 'exam', decimals: 2 }).html;
+          setLanguage('de', { store: false });
+          const part = text.split('<section class="sol-step">').find((x) => /waagrechten Fuge \(Unterkante Nocke\)|horizontal surface \(key underside\)/i.test(x)) || '';
+          return { w, k: w.sliding.level, part, lines: texLines(part) };
+        };
+        const last = (t) => Number((/(-?\d+\.\d+)[^\d.]*$/.exec(t.replace(/\\,\\text\{[^{}]*\}(\^\{2\})?/g, '')) || [])[1]);
+        // je Summe: Wert bis zur Sohle + gezeigte ΔE = Wert bis zur Fuge
+        const adds = ({ w, k, lines }) => [['ah', w.sliding.EEarth, k.EEarth], ['aq', w.sliding.ESurcharge, k.ESurcharge], ['c', w.sliding.ECoh, k.ECoh]].every(([tag, from, to]) => {
+          const parts = lines.filter((t) => t.startsWith(`\\Delta E_{\\text{${tag}`)).map(last);
+          return Math.abs(from + parts.reduce((x, y) => x + y, 0) - to) < 0.006 * (parts.length + 1);
+        });
+        const [turnDe, turnEn] = LANGS.map((lang) => joint([{ phi: 25, c: 13 }], true, lang));
+        const cut = turnDe.k.ep.active.parts[0];
+        content.push(check(turnDe.w.pressures.every((p) => p.side !== 'active' || p.source === 'min') && cut.cutBelow === 'min' && cut.bottom > 3.8 && cut.bottom < turnDe.k.depth
+          && [turnDe, turnEn].every((x) => x.lines.some((t) => t.includes('\\dfrac{e_{\\text{c}}}{K_{\\text{ah1}} - K_{\\text{ah1,min}}} = \\dfrac{15.294}{0.346 - 0.179}') && t.includes('91.579')) && x.lines.some((t) => t.startsWith('h = \\dfrac{\\sigma_') && t.includes('0.329')) && adds(x))
+          && turnDe.part.includes('Mindesterddruck und Erddruck mit Kohäsion gleich gross') && turnEn.part.includes('the minimum earth pressure and the earth pressure with cohesion are equal'),
+        'waagrechte Fuge: Der massgebende Druck wechselt erst zwischen Sohle und Fuge – σ_v und Höhe gerechnet, Summen gehen auf (DE, EN)'));
+        const [zoneDe, zoneEn] = LANGS.map((lang) => joint([{ h: 3.6, phi: 30, gamma: 18 }, { c: 27 }], false, lang));
+        content.push(check(!zoneDe.w.pressures.some((p) => p.side === 'active' && p.nr === 2) && zoneDe.k.pressures.some((p) => p.nr === 2 && p.tStart > 0)
+          && [zoneDe, zoneEn].every((x) => x.lines.some((t) => t.startsWith('t_0 = \\dfrac{e_{\\text{c}} - ') && t.includes('\\dfrac{33.809 - 29.322}{20 \\cdot 0.392} = 0.572')) && x.lines.some((t) => t.startsWith('h_p = h - t_0 = 1.050 - 0.572')) && adds(x))
+          && zoneDe.part.includes('er beginnt erst unter der Sohle') && zoneEn.part.includes('it only begins below the base') && !/wechselt der massgebende Ansatz|changes the governing assumption/.test(zoneDe.part + zoneEn.part),
+        'waagrechte Fuge: Zugzone endet unter der Sohle – t_0 und h_p gerechnet, richtiger Grund, Summen gehen auf (DE, EN)'));
+        // Zeichen und Sätze (Lesertest 26.12.2026): jede Summe mit eigenem ΣΔE, der Mindesterddruck heisst wie in den Schritten vorher
+        const sums = (x) => x.lines.map((t) => /\\Sigma \\Delta E_\{\\text\{(\w+)\}\}/.exec(t)).filter(Boolean).map((t) => t[1]);
+        content.push(check([turnDe, turnEn].every((x) => sums(x).length > 1 && new Set(sums(x)).size === sums(x).length && !x.lines.some((t) => /\\Sigma \\Delta E(?!_)/.test(t) || /e_\{\\text\{min/.test(t)) && x.lines.some((t) => /e_\{\\text\{ah[\d.]+,min,/.test(t))),
+          `waagrechte Fuge: eigene Zeichen der Streifen (${sums(turnDe).join(', ')}), e_ah,min wie im Erddruck`));
+        const none = joint([{ h: 3.6, phi: 30, gamma: 18 }, { c: 40 }], false, 'de');
+        content.push(check(none.part.includes('Hier gibt es keinen Erddruck') && !none.lines.some((t) => t.startsWith('\\Delta E_{\\text{ah2}}')) && !none.part.includes('reichen Erddruck und Erdwiderstand schon beim Gleiten'), 'waagrechte Fuge: Schicht 2 bleibt ganz in der Zugzone, ein Satz'));
+        // neue Schicht unter der Sohle: beide Beiwerte hergeleitet, Vergleich der zwei Drücke
+        for (const [c, words] of [[15, 'gleich gross; darunter'], [3, 'Er ist in dieser Schicht massgebend'], [30, 'Der Mindesterddruck bleibt massgebend']]) {
+          const x = joint([{ h: 3.8, phi: 30, gamma: 18 }, { c }], true, 'de');
+          const count = (name) => x.lines.filter((t) => t.startsWith(`K_{\\text{${name}}} = \\dfrac`)).length;
+          content.push(check(x.part.includes(words) && count('ah2') === count('ah2,min') && count('ah2') > 0 && x.lines.filter((t) => t.startsWith('e_{\\text{c}} = 2')).length === 1 && adds(x),
+            `waagrechte Fuge: neue Schicht unter der Sohle mit c = ${c} – K_ah und K_ah,min hergeleitet, Vergleich genannt, Summen gehen auf`));
+        }
+      }
       const toe = html('Schubnocke vorn, H = 5');
-      content.push(check(wallOf('Schubnocke vorn, H = 5').sliding.deep.skipped && toe.includes('es gibt keine tiefere Fuge, der Nachweis entfällt') && !texLines(toe).some((t) => t.startsWith('\\psi =')),
+      content.push(check(wallOf('Schubnocke vorn, H = 5').sliding.deep.skipped && toe.includes('diese Fuge entfällt') && !texLines(toe).some((t) => t.startsWith('\\psi =')),
         'Nocke an der Spornspitze: ein Satz, kein Nachweis'));
       const wet = tex('tiefere Fuge mit Wasser, 0 Dezimalstellen');
       content.push(check(wet.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith("G_K = \\gamma' \\cdot A_K")),
@@ -1347,6 +1757,7 @@ function wallGroups() {
   }
   groups.push({ title: 'Lösungsweg Stützmauer: Inhalt', checks: content });
   groups.push(newShapeGroup(cases));
+  groups.push(checkedTextGroup());
   return groups;
 }
 

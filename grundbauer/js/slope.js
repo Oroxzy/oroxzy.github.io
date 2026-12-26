@@ -1444,64 +1444,74 @@ export function searchThinLayers(geo, main, Finf = null, options = {}) {
 // 1.38). Massgebend ist die kleinste Zeile. Die übrigen Böden rechnen bei Hangwasser mit F_w (Wasser bis OK Gelände),
 // auch mit Flurabstand: Eine Dicke je Schicht (A32R2) machte F∞ ebenso von der Teilung abhängig (A33R, unsichere Seite).
 // Waagrechter Spiegel: Wasser zählt für eine Schicht, wenn er den Teil der Böschungsfläche erreicht, den ihr Boden einnimmt
-// (y_w > Unterkante des Bodens; beim untersten: y_w > 0 wie im Schema). Mit Bermen gilt je Schicht der steilste Böschungsteil,
-// den ihr Boden schneidet (row.beta); Inf.beta ist der steilste Teil. Boden: gleicher Boden in aufeinanderliegenden Schichten (soilBands).
+// (y_w > Unterkante des Bodens; beim untersten: y_w > 0 wie im Schema). Boden: gleicher Boden in aufeinanderliegenden Schichten (soilBands).
+// Mit Bermen zählt jeder Böschungsteil für sich, mit seiner Neigung und seinem Wasser (Entscheid des Nutzers vom 26.12.2026; vorher
+// zusammen die steilste Neigung und Wasser, sobald es den Boden irgendwo erreichte: unten 14° nass, oben 23.5° trocken gab 0.87 statt
+// 1.51): row.parts nennt je Teil, in dem die Schicht ansteht, Neigung, Wasser und F; die Zeile selbst trägt den Teil mit dem kleinsten
+// F (row.part, gleich → der unterste). governing.parts: die Teile mit diesem kleinsten F; null, wenn es in allen Teilen der Böschung gleich
+// ist. Inf.beta ist der steilste Teil.
 // Schichten ohne Kohäsion (c = 0) zählen zum Urteil (Entscheid vom 21.12.2026, Frage 9 der Prüfrunde 26-12): Eine
 // solche Schicht kann dicht unter der Oberfläche abrutschen, die Kreissuche beginnt aber erst bei b_min. Ihre Zeilen
 // tragen counts = true; massgebend (governing) ist dann die kleinste dieser Zeilen (governing.counts = true). Ohne
 // solche Schicht bleibt F∞ ein Überschlag (die kleinste Zeile mit Kohäsion, counts = false, nicht im Urteil).
 // Kohäsion (Entscheid vom 21.12.2026, N1): Gleitfläche parallel zur Böschung in der Tiefe z, F∞ = F(ohne c) + dFc mit
-// dFc = c / (γ·z·sin β·cos β) – row.F bleibt ohne c, row.Fc ist mit c. z ist die Höhe, die die Schicht im Böschungsteil einnimmt
+// dFc = c / (γ·z·sin β·cos β) – row.F bleibt ohne c, row.Fc ist mit c. z ist die Höhe, die der Boden im Böschungsteil einnimmt
 // (Gleitfläche an ihrer Unterkante, unter dem Fuss endet sie am Fuss); mit m ist z = h₁ wie dort. Er zählt nicht zum Urteil:
 // Eine waagrechte Schicht ist in der Böschung nur rund doppelt so lang wie dick, die Formel lässt den Halt an den Enden weg
 // und liegt darum weit zu tief (Beispiel Lehm 0.93, Kreis 1.59). Für das Urteil sorgen die schmalen Kreise (searchThinLayers).
 export function infiniteSlope(geo) {
   if (!geo || !isNum(geo.beta) || !isNum(geo.H) || !Array.isArray(geo.layers)) return null;
   const parts = Array.isArray(geo.parts) && geo.parts.length ? geo.parts : [{ y0: 0, y1: geo.H, beta: geo.beta }];
-  const steepest = (lo, hi) => {
-    let b = null;
-    for (const p of parts) if (p.y0 < hi - 1e-9 && p.y1 > lo + 1e-9 && (b === null || p.beta > b)) b = p.beta;
-    return b === null ? geo.beta : b;
-  };
-  // grösste Höhe, die der Boden der Schicht l in einem Böschungsteil mit der Neigung beta einnimmt
+  const berms = parts.length > 1;
   const bands = soilBands(geo.layers);
-  const height = (l, beta) => {
-    const s = bands.find((b) => l.nr >= b.from && l.nr <= b.to);
-    let h = 0;
-    for (const p of parts) if (p.beta === beta) h = Math.max(h, Math.min(p.y1, s === bands[0] ? Infinity : s.yTop) - Math.max(p.y0, s.yBottom === null ? -Infinity : s.yBottom));
-    return h > 0 ? h : geo.H;
-  };
+  const under = (y) => (y === null ? -Infinity : y);
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
   const water = geo.water || null;
   const kind = water ? water.kind : null;
   const yw = kind === 'level' && isNum(water.depth) ? geo.H - water.depth : null;
   const rows = [];
-  // Gleicher Boden in mehreren aufeinanderliegenden Schichten zählt als eine (Prüfung vom 21.12.2026): Neigung, Wasser und m
-  // gelten für den ganzen Boden (band) – sonst hing F∞ mit Bermen verschiedener Neigung von der Teilung ab (H 6, unten 1 : 3,
-  // oben 35°, waagrechter Spiegel 3 m über dem Fuss: 12 m F 0.60, 1 + 11 m F 1.12)
+  // F des Bodens band (Werte der Schicht l) in einem Böschungsteil p
+  const inPart = (l, band, p) => {
+    const y0 = Math.max(p.y0, under(band.yBottom));
+    const y1 = Math.min(p.y1, band === bands[0] ? Infinity : band.yTop);
+    const beta = p.beta;
+    const base = Math.tan(l.phi * DEG) / Math.tan(beta * DEG);
+    // γ < γ_w (leichter als Wasser): keine wirksame Normalspannung, F = 0 statt negativ
+    const s = { beta, Fdry: base, Fwet: Math.max(0, 1 - gw / l.gamma) * base, m: null, Fm: null };
+    const h1 = band === bands[0] && band.yBottom !== null && band.yBottom > 1e-9 ? band.yTop - band.yBottom : null;
+    if (kind === 'parallel' && h1 !== null && isNum(water.depth)) {
+      s.m = Math.max(0, Math.min(1, (h1 - water.depth) / h1));
+      s.Fm = Math.max(0, 1 - (s.m * gw) / l.gamma) * base;
+    }
+    let use = 'dry';
+    if (kind === 'parallel') use = s.m !== null ? 'm' : 'wet';
+    // Spiegel genau an der Unterkante des Bodens: trocken. Die Höhen sind Summen gerundeter Zahlen: Ohne die Toleranz galt 1.1 + 2.2 m
+    // Sand mit Spiegel in 3.3 m Tiefe als nass, 3.3 m Sand als trocken
+    else if (kind === 'level' && yw !== null && yw > Math.max(0, y0) + 1e-9) use = 'wet';
+    s.case = use;
+    s.F = use === 'm' ? s.Fm : use === 'wet' ? s.Fwet : s.Fdry;
+    s.counts = !(l.c > 0);
+    s.z = s.m !== null ? h1 : y1 - y0 > 0 ? y1 - y0 : geo.H;
+    s.dFc = l.c > 0 ? l.c / (l.gamma * s.z * Math.sin(beta * DEG) * Math.cos(beta * DEG)) : 0;
+    s.Fc = s.F + s.dFc;
+    return { values: s, y0, y1 };
+  };
+  // Gleicher Boden in mehreren aufeinanderliegenden Schichten zählt als eine (Prüfung vom 21.12.2026): Wasser, m und z gelten für den
+  // ganzen Boden (band) im Böschungsteil – sonst hinge F∞ davon ab, wie derselbe Boden geteilt ist. Jede Schicht trägt die Teile, in
+  // denen sie selbst ansteht; zusammen sind das alle Teile des Bodens
   geo.layers.forEach((l, i) => {
     if (!(i === 0 || l.yTop > 0)) return;
     if (l.yBottom !== null && l.yBottom >= geo.H) return;
     const band = bands.find((b) => l.nr >= b.from && l.nr <= b.to);
-    const bBottom = band.yBottom;
-    const beta = steepest(Math.max(0, bBottom === null ? 0 : bBottom), band === bands[0] ? geo.H : Math.min(geo.H, band.yTop));
-    const base = Math.tan(l.phi * DEG) / Math.tan(beta * DEG);
-    // γ < γ_w (leichter als Wasser): keine wirksame Normalspannung, F = 0 statt negativ
-    const row = { id: l.id, nr: l.nr, phi: l.phi, gamma: l.gamma, c: l.c, beta, Fdry: base, Fwet: Math.max(0, 1 - gw / l.gamma) * base, m: null, Fm: null };
-    const h1 = band === bands[0] && bBottom !== null && bBottom > 1e-9 ? band.yTop - bBottom : null;
-    if (kind === 'parallel' && h1 !== null && isNum(water.depth)) {
-      row.m = Math.max(0, Math.min(1, (h1 - water.depth) / h1));
-      row.Fm = Math.max(0, 1 - (row.m * gw) / l.gamma) * base;
-    }
-    let use = 'dry';
-    if (kind === 'parallel') use = row.m !== null ? 'm' : 'wet';
-    else if (kind === 'level' && yw !== null && yw > Math.max(0, bBottom === null ? 0 : bBottom)) use = 'wet';
-    row.case = use;
-    row.F = use === 'm' ? row.Fm : use === 'wet' ? row.Fwet : row.Fdry;
-    row.counts = !(l.c > 0);
-    row.z = row.m !== null ? h1 : height(l, beta);
-    row.dFc = l.c > 0 ? l.c / (l.gamma * row.z * Math.sin(beta * DEG) * Math.cos(beta * DEG)) : 0;
-    row.Fc = row.F + row.dFc;
+    const meets = (o, top) => (p) => Math.min(p.y1, top) - Math.max(p.y0, under(o.yBottom)) > 1e-9;
+    let at = berms ? parts.filter(meets(l, i === 0 ? Infinity : l.yTop)) : parts;
+    if (!at.length) at = parts.filter(meets(band, band === bands[0] ? Infinity : band.yTop));
+    if (!at.length) at = [parts.find((p) => l.yTop > p.y0 && l.yTop <= p.y1 + 1e-9) || parts[parts.length - 1]];
+    const list = at.map((p) => ({ part: isNum(p.nr) ? p.nr : parts.indexOf(p) + 1, ...inPart(l, band, p) }));
+    let best = list[0];
+    for (const s of list) if (s.values.Fc < best.values.Fc - 1e-12) best = s;
+    const row = { id: l.id, nr: l.nr, phi: l.phi, gamma: l.gamma, c: l.c, ...best.values };
+    if (berms) Object.assign(row, { part: best.part, parts: list.map((s) => ({ part: s.part, y0: s.y0, y1: s.y1, ...s.values })) });
     rows.push(row);
   });
   // massgebend: kleinste Zeile ohne Kohäsion; gibt es keine, die kleinste überhaupt, mit c (gleich → die obere Schicht)
@@ -1509,6 +1519,10 @@ export function infiniteSlope(geo) {
   let governing = null;
   for (const row of pool) {
     if (!governing || row.Fc < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: row.case, F: row.Fc, counts: row.counts };
+  }
+  if (governing && berms) {
+    const same = rows.find((row) => row.nr === governing.nr).parts.filter((s) => s.Fc <= governing.F * (1 + 1e-9) + 1e-12);
+    governing.parts = same.length === parts.length ? null : same.map((s) => s.part);
   }
   return { rows, beta: Math.max(...parts.map((p) => p.beta)), governing };
 }
@@ -3931,7 +3945,7 @@ export function computeSlope(model, options = {}) {
     if (rows.some((r) => r.c > 0)) warn('slInfiniteNoCohesion');
     // Hangwasser: die Lamellen setzen u mit der lotrechten Wasserhöhe an (sichere Seite), flache Kreise gehen darum unter
     // den Überschlag F∞ mit γ′/γ (Prüfrunde 10.12.2026) – der Hinweis sagt das
-    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth, parallel: Boolean(geo.water && geo.water.kind === 'parallel'), thin: Boolean(found.circle && isNum(found.circle.search.thinTested)) });
+    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth, parallel: Boolean(geo.water && geo.water.kind === 'parallel'), depth: geo.water && geo.water.kind === 'parallel' ? geo.water.depth : null, wet: rows.some((r) => r.c === 0 && r.phi > 0 && (r.parts || [r]).some((s) => s.case === 'wet')), thin: Boolean(found.circle && isNum(found.circle.search.thinTested)) });
     if (found.edge) warn('slSearchEdge', { bottom: found.edge.bottom, yMin: geo.yMin });
 
     // Freie Gleitfläche nach Spencer (nur eingeschaltet, nur mit gesuchtem Kreis): massgebend ist das kleinere F von
@@ -4000,6 +4014,14 @@ export function computeSlope(model, options = {}) {
     } else {
       if (F < 1) warn('slFBelowOne', { F });
       if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
+    }
+    // Ebene Gleitfuge unter der Grenze, Urteil erfüllt (Entscheid des Nutzers vom 26.12.2026: Warnung, das Urteil bleibt): Gemeint sind sehr
+    // niedrige, steile Böschungen, deren Keil schmaler ist als b_min (H 0.5 m, 80°: Kreis 1.69, Fuge 0.97). Schwelle F_Keil < F_erf ≤ F: Erst
+    // dann gäbe die Fuge ein anderes Urteil. Liegt das Minimum am Rand θ → β, ist es eine dünne Scheibe an der Oberfläche; die deckt F∞ ab
+    const w = result.wedge;
+    if (result.verdict.ok && w && !w.atLimit && isNum(w.F) && w.F < input.Freq) {
+      const width = w.exit.x + geo.L;
+      warn('slWedgeLower', { F, Fwedge: w.F, Freq: input.Freq, governs, design, width, minWidth: geo.minWidth, narrow: width < geo.minWidth - 1e-9 });
     }
     // Urteil, F_min und Kopfzeile bleiben beim massgebenden F (Kreis, mit Umschalter auch die freie Fläche, oder F∞ einer
     // Schicht ohne Kohäsion); der eigene Kreis ist eine Kontrolle daneben

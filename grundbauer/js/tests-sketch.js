@@ -724,10 +724,12 @@ export function testGroups() {
       // ohne Ferse: Boden hinter der Wand (beide aktiven Schichten bis unter die Sohle sichtbar)
       const noHeel = ['dimensions', 'moments', 'tipping', 'sliding'].map((k) => figOf('ohne Ferse', k));
       checks.push(check(noHeel.every((f) => f && /--gb-layer-1,/.test(f.svg) && /--gb-layer-2,/.test(f.svg)), 'ohne Ferse: Hinterfüllung in Abmessungen, Momente, Kippen und Gleiten gezeichnet'));
-      // Erdlast: Nummern der Teilschichten wie in den Erddruck-Schritten (1.1, 1.2), nie 1.3
+      // Erdlast: Nummern der Teilschichten wie in den Erddruck-Schritten (1.1, 1.2, …), keine anderen
       const soilGw = figOf('Grundwasser, Kohäsion, Gelände 10°', 'soilLoad');
       const pieces = runs['Grundwasser, Kohäsion, Gelände 10°'].wall.earthLoads.faces.filter((f) => f.piece > 0).map((f) => f.nr + '.' + f.piece);
-      checks.push(check(soilGw && pieces.length >= 2 && pieces.every((p) => ariaOf(soilGw.svg).includes('Schicht ' + p)) && !ariaOf(soilGw.svg).includes('Schicht 1.3'), 'Erdlast: Teilschichten ' + pieces.join(', ') + ' in der Beschreibung'));
+      const earthPieces = runs['Grundwasser, Kohäsion, Gelände 10°'].ep.active.parts.map((p) => p.nr + (p.piece ? '.' + p.piece : ''));
+      const named = soilGw ? [...ariaOf(soilGw.svg).matchAll(/(?<!passive )Schicht (\d+(?:\.\d+)?)/g)].map((m) => m[1]) : [];
+      checks.push(check(soilGw && pieces.length >= 2 && pieces.every((p) => ariaOf(soilGw.svg).includes('Schicht ' + p)) && named.every((p) => earthPieces.includes(p)), 'Erdlast: Teilschichten ' + pieces.join(', ') + ' in der Beschreibung'));
       // ---- neue Formen: schräge Krone, geneigte Sohle, Schubnocke ----
       const textOf = (name, kind) => { const fg = figOf(name, kind); return fg ? svgText(fg.svg) : ''; };
       // h_FL und h_FR stehen in der Skizze „Abmessungen“ (fielen früher still weg, wenn neben der Kante kein Platz war)
@@ -808,10 +810,20 @@ export function testGroups() {
       }
       {
         const weak = runs['Schubnocke, tiefere Fuge massgebend'].wall.sliding;
-        checks.push(check(weak.governing === 'deep' && weak.deep.F < weak.F && svgText(figOf('Schubnocke, tiefere Fuge massgebend', 'deepSliding').svg).includes(weak.deep.F.toFixed(2) + ' ≥ 1.0 ✓'),
-          `tiefere Fuge massgebend (F_G,N = ${weak.deep.F.toFixed(2)} < Sohle ${weak.F.toFixed(2)}): Urteil im Bild`));
+        checks.push(check(weak.deep.F < weak.F && svgText(figOf('Schubnocke, tiefere Fuge massgebend', 'deepSliding').svg).includes(weak.deep.F.toFixed(2) + ' ≥ 1.0 ✓'),
+          `tiefere Fuge ungünstiger als die Sohle (F_G,N = ${weak.deep.F.toFixed(2)} < Sohle ${weak.F.toFixed(2)}): Urteil im Bild`));
       }
       checks.push(check(!figOf('Schubnocke', 'deepSliding'), 'Nocke an der Spornspitze: kein Bild zur tieferen Fuge'));
+      // waagrechte Fuge auf der Höhe der Nockenunterkante (Entscheid 26.12.2026), auch mit der Nocke an der Spornspitze
+      for (const name of ['Schubnocke', 'Schubnocke, tiefere Fuge massgebend', 'Schubnocke, geneigte Sohle und Grundwasser']) {
+        const k = runs[name].wall.sliding.level;
+        const fg = figOf(name, 'levelSliding');
+        const text = fg ? svgText(fg.svg) : '';
+        checks.push(check(k && fg && text.includes((k.U > 0 ? 'N′ = ' : 'Vd = ') + k.N.toFixed(2)) && text.includes('Hd = ' + k.Td.toFixed(2)) && text.includes('Rd = ' + k.Rd.toFixed(2)) && text.includes('zUK = ' + k.depth.toFixed(3))
+          && /FG,UK = /.test(text) && (k.trivial || text.includes(k.F.toFixed(2))) && ['level', 'F_G'].every((id) => skIds(fg.svg).includes(id)),
+        name + ': Bild der waagrechten Fuge mit z_UK, V_d bzw. N′, H_d, R_d und F_G,UK'));
+      }
+      checks.push(check(!figOf('Beispiel', 'levelSliding'), 'ohne Nocke: kein Bild zur waagrechten Fuge'));
       // alle Skizzen der neuen Formen: ohne NaN, Beschriftungen im Bild und ohne Überdeckung, in allen Stilen und auf Englisch ohne deutsche Wörter
       {
         const bad = [];
@@ -1035,10 +1047,18 @@ export function testGroups() {
         const ok = nets.length && nets.every((f) => {
           const shown = svgText(withoutDetails(f.svg));
           const ghostE = /<g class="sk-detail" data-sk="e">/.test(f.svg);
-          const ghostMin = !/<g data-sk="min">/.test(f.svg) || /<g class="sk-detail" data-sk="min">/.test(f.svg);
-          return ghostE && ghostMin && /netto/.test(shown) && /E(?:ah|ph|0,)[\d.]+ = \d/.test(shown) && (shown.match(/\d+\.\d\d/g) || []).length >= 4;
+          // zählt der Mindesterddruck („min“), gehört das Hervorheben der Netto-Linie, sonst der min-Linie
+          const least = /(^| )min( |$)/.test(shown);
+          const other = least ? 'net' : 'min';
+          const ghostMin = !new RegExp(`<g data-sk="${other}">`).test(f.svg) || new RegExp(`<g class="sk-detail" data-sk="${other}">`).test(f.svg);
+          return ghostE && ghostMin && (least || /netto/.test(shown)) && /E(?:ah|ph|0,)[\d.]+ = \d/.test(shown) && (shown.match(/\d+\.\d\d/g) || []).length >= 4;
         });
-        checks.push(check(ok, `${id}: Schichtskizze mit Kohäsion – Ordinaten von brutto/min nur beim Hervorheben, „netto“ und E sichtbar (${nets.length} Skizzen)`));
+        checks.push(check(ok, `${id}: Schichtskizze mit Kohäsion – Ordinaten von brutto/min nur beim Hervorheben, „netto“ bzw. „min“ und E sichtbar (${nets.length} Skizzen)`));
+        // Startbeispiel: Schicht 2 ist an der Kreuzung geteilt – oben zählt der Mindesterddruck, darunter der Druck mit Kohäsion
+        if (id === 'start') {
+          const tags = nets.map((f) => (svgText(withoutDetails(f.svg)).match(/netto|(?:^| )min(?= |$)/) || [''])[0].trim()).join(', ');
+          checks.push(check(tags === 'min, netto', `start: Teilschicht 2.1 mit „min“, 2.2 mit „netto“ (${tags})`));
+        }
       }
       groups.push({ title: 'Lösungsskizze: Ergebnis des Schritts steht im Bild', checks });
     }

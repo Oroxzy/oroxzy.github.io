@@ -15,6 +15,11 @@ import { MESSAGES } from './messages-sheet.js';
 import { message } from './messages.js';
 import { setLanguage } from './i18n.js';
 import { betweenText } from './verdict.js';
+import { sheetSolution } from './solution-sheet.js';
+import { finalTex } from './solution-base.js';
+import { computeEarthPressure } from './earth-pressure.js';
+import { sheetHtml } from './app.js';
+import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-4) => typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
@@ -573,8 +578,168 @@ function hintGroup() {
   return { title: 'Spundwand: Hinweise zum Anwendungsbereich und zu eingegebenen Beiwerten', checks };
 }
 
+// Rechenprüfung 26.12.2026: Meldungen zu eingegebenen Beiwerten, die nur im Normalfall stimmten, und was im Lösungsweg
+// fehlte. visible: der Lösungsweg der Stufe Prüfung ohne die dort ausgeblendeten Sätze
+function followGroup() {
+  const checks = [];
+  const plain = (html) => html.replace(/<p class="sol-note">[\s\S]*?<\/p>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/\s+/g, ' ');
+  const html = (m, decimals = 2) => sheetSolution(m, null, computeSheetPile(m), { mode: 'exam', decimals }).html.replace(/&amp;/g, '&').replace(/&#39;/g, "'");
+  const visible = (m, decimals) => plain(html(m, decimals));
+  const say = (r, code) => { const item = (r.warnings || []).find((w) => w.code === code); return item ? message(item) : ''; };
+  const both = (fn) => ['de', 'en'].map((code) => { setLanguage(code); return fn(); });
+  try {
+    setLanguage('de');
+    // φ keine Tabellenzeile, alle Beiwerte eingegeben: nicht mehr zum Eingeben auffordern
+    const full = withCoef(sheetModel(), 2, 0.25);
+    const [fullDe, fullEn] = both(() => say(run(full), 'spCoefNotInTable'));
+    checks.push(check(/Gerechnet ist mit den eingegebenen Beiwerten\.$/.test(fullDe) && !/gib die Beiwerte/.test(fullDe) && /The entered coefficients are used\.$/.test(fullEn), `Beiwerte da: Die Meldung sagt, womit gerechnet ist (${fullDe})`));
+    setLanguage('de');
+    checks.push(check(/gib die Beiwerte selbst ein\.$/.test(say(run(sheetModel()), 'spCoefNotInTable')) && /gerechnet ist mit den eingegebenen\.$/.test(say(run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, 20, 43)]), 1.4, 0.1)), 'spCoefNotInTable')), 'Fehlen sie, bleibt die Aufforderung; auch ausserhalb der Tabelle passt der Satz'));
+    // was ohne α, β, δ fehlt
+    const lack = (alpha, beta, delta, anchored = false) => { const m = withCoef(sheetModel({}, { anchored }), alpha, beta, delta); const r = run(m); return [r, say(r, 'spCoefMissing')]; };
+    const [noAlpha, noAlphaText] = lack(null, 0.25);
+    checks.push(check(Number.isFinite(noAlpha.M) && !Number.isFinite(noAlpha.L) && /Bis dahin fehlen Länge und Einbindetiefe\.$/.test(noAlphaText), `Nur α fehlt: Moment ist gerechnet, die Länge fehlt (${noAlphaText})`));
+    checks.push(check(/fehlen Länge und Einbindetiefe, dazu Moment und Profil\.$/.test(lack(null, null, 120, true)[1]) && /fehlen Moment und Profil, dazu die Ankerkraft\.$/.test(lack(1.6, null, null, true)[1]) && /rechnet nur der hydraulische Grundbruch\.$/.test(lack(null, null)[1]), 'Fehlen mehrere, nennt die Meldung alles, was davon abhängt'));
+    // „Mit α < 1 wäre die Wand kürzer …“ nur, wenn es so ist
+    const low = (gammaG) => { const r = run(withCoef(sheetModel({}, { gammaG }), 0.85, 0.25)); return [r, (r.warnings || []).filter((w) => w.code === 'spCoefImplausible').map((w) => message(w)).join(' ')]; };
+    const [shortWall, shortText] = low(1);
+    const [longWall, longText] = low(1.35);
+    checks.push(check(shortWall.L < 3.6 && /α < 1/.test(shortText) && longWall.L > 3.6 && longText && !/α < 1/.test(longText), `α = 0.85: „kürzer als die Baugrube“ nur bei L = ${f(shortWall.L, 2)} m, nicht bei ${f(longWall.L, 2)} m`));
+
+    // Auflast ≠ 10: Herkunft der 0.5 m in jeder Stufe, bei q = 10 kein „wie in Kap. 8“
+    const sand = [layer(0, 'active', 20, 20, 32.5)];
+    const [qDe, qEn] = both(() => visible(sheetModel({ q: 6 }, {}, sand)));
+    checks.push(check(/enthalten schon eine Auflast von 10 kN\/m², das sind rund 0\.5 m Boden: Darum − 0\.5 m/.test(qDe) && /already include a surcharge of 10 kN\/m²/.test(qEn) && !/Auflast wie in Kap/.test(qDe), 'q = 6: Woher die 0.5 m kommen, steht in jeder Stufe'));
+    setLanguage('de');
+    // Profil: Regel und Quelle in jeder Stufe, σ mit ungerundetem Moment nur, wenn es sonst nicht aufgeht
+    const std = visible(sheetModel({}, {}, sand));
+    checks.push(check(/Profil mit dem kleinsten Widerstandsmoment, das noch reicht: W ≥ W ?erf \(W je Meter Wand aus den Herstellerkatalogen\)/.test(std), 'Profilwahl: Regel und Quelle der W-Werte in jeder Stufe'));
+    // Grundbruch: Quelle von F_min, nicht beim eigenen Wert
+    const wet = (sheet = {}, changes = {}) => sheetModel({ H: 4, gws: 3, T: 7, ...changes }, sheet, sand);
+    const [fDe, fEn] = both(() => visible(wet()));
+    checks.push(check(/F ?min = 1\.78 \(Skript Kap\. 7\)/.test(fDe) && /F ?min = 1\.78 \(course notes, chapter 7\)/.test(fEn) && !/\(Skript Kap\. 7\)/.test((setLanguage('de'), visible(wet({ soil: 'custom', Fmin: 1.6 })))), 'Grundbruch: F_min mit Quelle, ein eigener Wert ohne'));
+    setLanguage('de');
+
+    // Beim Übernehmen gilt ein anderer Fall: Beiwerte und Rechnung dazu, und die nötige Tiefe schon beim ersten Hinweis
+    const jump = sheetModel({ H: 4.4, T: 1, gws: 6.2 }, {}, sand);
+    const r = run(jump);
+    const row = KAP8.phi.indexOf(32.5);
+    const [alpha, beta] = [KAP8.cantilever.alpha[row][1], KAP8.cantilever.beta[row][1]]; // Spalte Fall 2
+    const now = r.adopted;
+    checks.push(check(r.caseOutdated && now && now.case === 2 && now.table && now.table.alpha === alpha && now.table.beta === beta && near(now.L, alpha * 4.4, 1e-9) && near(now.M, (beta * 20 * 4.4 ** 3) / 6, 1e-6),
+      'Fallwechsel: Das Ergebnis nach dem Übernehmen trägt die Beiwerte seines Falls'));
+    const tex = html(jump);
+    checks.push(check(now && tex.includes(`\\alpha = ${alpha}`) && new RegExp(`${String(alpha).replace('.', '\\.')}0* \\\\cdot 4\\.40\\}? = ${fixed(now.L, 2).replace('.', '\\.')}`).test(tex) && /mit den Beiwerten der Tabelle Kap\. 8 für Fall 2/.test(visible(jump)), 'Fallwechsel: Lösungsweg mit den Beiwerten und eingesetzten Zahlen'));
+    checks.push(check(new RegExp(`Sie reicht nicht \\(T ?erf = ${fixed(Math.ceil(r.Tgov * 100 - 1e-9) / 100, 2).replace('.', '\\.')} m, Schritt „Länge und Einbindetiefe“\\)`).test(visible(jump)), 'Fallwechsel: Der erste Hinweis nennt die nötige Tiefe und ihren Schritt'));
+    checks.push(check(/tiefer gilt Fall 2, weil die Wand dann bis ins Grundwasser reicht \(H \+ T ?erf ≥ z ?GWS = 6\.20 m\)/.test(visible(jump)), 'Fallwechsel: Der Grund für Fall 2 steht dabei'));
+    // T_erf steht in diesem Satz und im Schritt „Länge und Einbindetiefe“ gleich da
+    const twice = visible(jump).match(/Sie reicht nicht \(T ?erf = ([\d.]+) m/);
+    checks.push(check(twice && (visible(jump).match(/T ?erf ?= ?[\d.]+ m|H \+ [\d.]+ m = /g) || []).every((x) => !/^H/.test(x)) && twice[1] === fixed(r.Tgov, 2), 'Fallwechsel: Eine einzige Zahl für T_erf im Hinweis'));
+
+    // 0 Stellen: L_hyd ist die Summe der gezeigten Zahlen, W_erf und σ passen zum ✓
+    const bad = [];
+    const tight = [];
+    // σ_zul so gewählt, dass ein Profil mit W auf Zehntel gerade noch reicht: gerundet stünde W_erf über W
+    const edge = wet();
+    const p = PROFILES.find((item) => item.W - Math.floor(item.W) > 0.55 && item.W < 1000);
+    edge.sheetPile.sigma = { ...edge.sheetPile.sigma, S355: (computeSheetPile(edge).M * 1000) / (p.W - 0.02) };
+    const profileRows = (code) => {
+      // Stahl, Profil, Reihe, W_erf, W, σ, σ_zul, Zeichen
+      const rows = [...(code.split('gb-sol-profile')[1] || '').split('</table>')[0].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((t) => [...t[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].replace(/<[^>]+>/g, '')));
+      return rows.filter((c) => c.length === 8);
+    };
+    const edgeRows = profileRows(html(edge, 0));
+    const wrong = edgeRows.filter((c) => Number(c[3]) > Number(c[4]) || Number(c[5]) > Number(c[6]));
+    checks.push(check(edgeRows.length === 3 && Number(edgeRows[2][4]) === p.W && !wrong.length, `0 Stellen: In der Profiltabelle passen W_erf ≤ W und σ ≤ σ_zul zum Zeichen (${(wrong[0] || edgeRows[2] || []).slice(3, 7).join(' | ')})`));
+    for (let i = 0; i < 40; i++) {
+      const H = 3.3 + i * 0.05;
+      const code = html(wet({}, { H, gws: H - 1.4 }), 0);
+      for (const [, sum, sign, shown] of code.matchAll(/L_\{\\text\{hyd\}\} = H \+ t_\{\\text\{hyd\}\} = \{?(?:\\[a-z]+\{)?([\d.+ ]+)\}? (=|\\approx) ([\d.]+)/g)) {
+        const calc = sum.split('+').reduce((s, v) => s + Number(v), 0);
+        if (Math.abs(calc - Number(shown)) > 0.011) bad.push(`${f(H, 2)}: ${sum} ${sign} ${shown}`);
+      }
+      for (const c of profileRows(code)) if (Number(c[3]) > Number(c[4]) || Number(c[5]) > Number(c[6])) tight.push(`${f(H, 2)}: ${c.slice(3, 7).join(' | ')}`);
+    }
+    checks.push(check(!bad.length && /L_\{\\text\{hyd\}\}/.test(html(wet(), 0)), `0 Stellen: L_hyd geht mit den gezeigten Zahlen auf${bad.length ? ` – ${bad[0]}` : ''}`));
+    checks.push(check(!tight.length, `Profiltabelle ebenso für 40 Wandhöhen${tight.length ? ` – ${tight[0]}` : ''}`));
+  } catch (error) {
+    checks.push(check(false, `bricht ab: ${error.message}`));
+  } finally {
+    setLanguage('de');
+  }
+  return { title: 'Spundwand: Meldungen und Lösungsweg nachvollziehbar (Rechenprüfung 26.12.2026)', checks };
+}
+
+// Entscheide des Nutzers vom 26.12.2026 nach der Rechenprüfung: Hinweise und Sätze, keine Zahl ändert sich
+function noteGroup() {
+  const checks = [];
+  const find = (r, code) => (r.warnings || []).find((w) => w.code === code);
+  const both = (item, decimals = 2) => ['de', 'en'].map((code) => { setLanguage(code); const out = item ? message(item, { decimals }) : ''; setLanguage('de'); return out; });
+  const sand = (phi = 32.5) => [layer(0, 'active', 40, 20, phi)];
+  try {
+    setLanguage('de');
+    // 6. kleine Wand mit Auflast unter 10 kN/m²
+    const low = (H, q, sheet = {}) => run(sheetModel({ H, q, T: 3 }, sheet, sand()));
+    const says = (r) => /Bei Wänden unter 3 m können .* so zu klein sein; sicherer ist q = 10 kN\/m²\./.test(both(find(r, 'spQNotStandard'))[0]);
+    checks.push(check(says(low(2.99, 0)) && says(low(2.4, 9.9)) && !says(low(3, 0)) && !says(low(2.4, 10)) && !says(low(2.4, 10.1)) && !says(low(3.4, 4)), 'Auflast unter 10 kN/m²: „kann zu klein sein“ nur bei H unter 3 m'));
+    checks.push(check(/Länge und Moment so/.test(both(find(low(2.4, 0), 'spQNotStandard'))[0]) && /Länge, Moment und Ankerkraft so/.test(both(find(low(2.4, 0, { anchored: true }), 'spQNotStandard'))[0]) && /can come out too small/.test(both(find(low(2.4, 0), 'spQNotStandard'))[1]) && !says(low(0.8, 0)), 'Mit Anker nennt der Satz auch die Ankerkraft; ohne Bemessung fehlt er'));
+    checks.push(check(low(2.4, 10).M > low(2.4, 0).M && low(2.4, 10).L > low(2.4, 0).L, 'q = 10 kN/m² ist dort wirklich sicherer: Länge und Moment sind grösser'));
+
+    // 7. zwei stimmige Einbindetiefen im Tabellenverfahren
+    const H = 4.4;
+    const alpha = (kase, phi) => KAP8.cantilever.alpha[KAP8.phi.indexOf(phi)][kase - 1];
+    const [T1, T2] = [1, 2].map((kase) => (alpha(kase, 32.5) - 1) * H);
+    const deep = (T, gws, sheet = {}, layers = sand()) => run(sheetModel({ H, T, gws, continueLast: false }, { gammaG: 1, ...sheet }, layers));
+    const mid = H + (T1 + T2) / 2;
+    const two = (r) => find(r, 'spTwoDepths') || ((find(r, 'spTBelowGov') || { params: {} }).params.two ? find(r, 'spTBelowGov') : null);
+    const cases = [T1 - 0.3, T1 + 0.05, (T1 + T2) / 2 + 0.05, T2 - 0.05].map((T) => two(deep(T, mid)));
+    checks.push(check(T2 > T1 + 0.3 && cases.every(Boolean) && cases.map((w) => w.code).join() === 'spTBelowGov,spTwoDepths,spTBelowGov,spTBelowGov' && !two(deep(T2 + 0.01, mid)), `Zwei stimmige Tiefen (${f(T1, 2)} und ${f(T2, 2)} m): ein Satz dazu, bis T die grössere erreicht`));
+    checks.push(check(!two(deep(T1 + 0.05, H + T2 + 0.02)) && two(deep(T1 + 0.05, H + T2 - 0.02)) && !two(deep(T1 - 0.3, H + T1 - 0.02)) && !two(deep(T1 - 0.3, null)) && !two(deep(1, H - 0.5)), 'Der Satz steht nur, wenn das Grundwasser zwischen den beiden Wandfüssen liegt'));
+    const [twoDe, twoEn] = both(cases[2]);
+    const up = (t) => fixed(Math.ceil(t * 100 - 1e-9) / 100, 2);
+    checks.push(check(twoDe.includes(`${up(T1)} m mit Fall 1 (Wandfuss über dem Grundwasser) und ${up(T2)} m mit Fall 2`) && /sicherer ist die grössere\.$/.test(twoDe) && /two embedment depths are consistent/.test(twoEn), `Der Satz nennt beide Tiefen mit ihrem Fall (${twoDe.slice(-120)})`));
+    checks.push(check([[T1 + 0.05, 1, T1], [T2 + 0.05, 2, T2]].every(([T, kase, need]) => { const r = deep(T, mid); return r.ok && r.case === kase && near(r.Treq, need, 1e-9) && r.caseAtTgov === kase; }), 'Beide Tiefen bestehen die Rechnung mit ihrem eigenen Fall'));
+    checks.push(check(!two(deep(T1 + 0.05, mid, {}, [layer(0, 'active', H + T2 - 0.1, 20, 32.5)])), 'Reicht der Boden nicht bis zur grösseren Tiefe, fehlt der Satz'));
+
+    // 2. sehr kleine Einbindetiefe auch im Tabellenverfahren; genau auf der Schwelle kein Hinweis
+    const tiny = (Treq) => run(withCoef(sheetModel({ H: 2, T: 1 }, { anchored: true }), 1 + Treq / 2, 0.3, 120));
+    checks.push(check(find(tiny(0.49), 'spDepthSmall') && !find(tiny(0.5), 'spDepthSmall') && !find(tiny(0.51), 'spDepthSmall') && near(tiny(0.5).Tgov, 0.5, 1e-9), 'Tabelle: Hinweis unter T = 0.5 m, nicht bei genau 0.5 m'));
+    const tenth = (Treq) => run(withCoef(sheetModel({ H: 7, T: 1 }, { anchored: true }), 1 + Treq / 7, 0.3, 120));
+    checks.push(check(/unter 0\.10 · H = 0\.7 m/.test(both(find(tenth(0.69), 'spDepthSmall'))[0]) && !find(tenth(0.7), 'spDepthSmall') && !find(tenth(0.71), 'spDepthSmall'), 'H 7 m: Hinweis unter 0.10 · H = 0.70 m, nicht genau darauf'));
+    checks.push(check([0, 1, 2, 3, 4].every((d) => Number(both(find(tiny(0.4983), 'spDepthSmall'), d)[0].match(/von ([\d.]+) m/)[1]) < 0.5), 'Die gezeigte Tiefe liegt mit jeder Stellenzahl unter der Schwelle'));
+
+    // 8. Auflast auf der Sohle: in der Tabelle ohne Wirkung, im Modus Erddruck erhöht sie E_ph
+    const sole = (pSole) => run(sheetModel({ pSole }, {}, sand()));
+    checks.push(check(/in die Bemessung der Wand geht sie nicht ein\. Nur ansetzen, wenn sie dauernd da ist\.$/.test(both(find(sole(15), 'spSoleLoad'))[0]) && !find(sole(0), 'spSoleLoad') && sole(15).M === sole(0).M && sole(15).L === sole(0).L, 'Tabelle: Der Hinweis sagt, dass die Auflast auf der Sohle nicht in die Bemessung eingeht (und sie tut es nicht)'));
+    const earth = (pSole, T = 2) => computeEarthPressure({ ...sheetModel({ pSole, T, passiveFromActive: true }, {}, sand()), mode: 'earth' });
+    const [earthDe, earthEn] = both(find(earth(15), 'epSoleLoad'));
+    checks.push(check(/Auflast auf der Sohle \(15 kN\/m²\) erhöht den Erdwiderstand E_ph\. Nur ansetzen, wenn sie dauernd da ist\./.test(earthDe) && /only use it if it is always there/i.test(earthEn) && earth(15).passive.E > earth(0).passive.E && !find(earth(0), 'epSoleLoad') && !find(earth(15, 0), 'epSoleLoad'), 'Erddruck: derselbe Hinweis, nur mit Auflast und passiver Seite'));
+    checks.push(check(!find(computeEarthPressure(sheetModel({ pSole: 15 }, {}, sand())), 'epSoleLoad'), 'Spundwand: kein zweiter Hinweis aus dem Erddruck'));
+
+    // eigene Schichten vor der Wand, Boden dahinter zu wenig tief: Hinweis und Karte sagen es vor dem Übernehmen
+    const front = (deepBehind, changes = {}) => sheetModel({ H, T: 2, continueLast: false, ...changes }, { gammaG: 1 }, [layer(0, 'active', deepBehind, 20, 32.5), layer(1, 'passive', 30, 20, 32.5)]);
+    const need = run(front(30));
+    const lacking = run(front(H + 2.4));
+    const card = (r) => sheetHtml(r, { decimals: 2, T: 2 });
+    checks.push(check(find(lacking, 'spSoilBehindShort') && near(lacking.Tgov, need.Tgov, 1e-12) && near(lacking.M, need.M, 1e-12) && card(lacking).includes(`nur bis ${fixed(H + 2.4, 2)} m eingegeben`), 'Boden hinter der Wand zu kurz: Hinweis und Karte, die Bemessung bleibt'));
+    checks.push(check(!find(need, 'spSoilBehindShort') && !card(need).includes('hinter der Wand ist aber nur') && !find(run(front(H + 2.4, { continueLast: true })), 'spSoilBehindShort') && !find(run(front(H + need.Tgov)), 'spSoilBehindShort') && find(run(front(H + need.Tgov - 0.02)), 'spSoilBehindShort'), 'Reicht der Boden dahinter genau bis zum Fuss oder wird er fortgesetzt, fehlt der Hinweis'));
+
+    // „(aufgerundet)“ nur, wenn der Wert davor mehr Stellen zeigt
+    const ctx = (d) => ({ d });
+    const line = (value, d) => finalTex(ctx(d), 'T', '', value, 'm', undefined, { up: true });
+    checks.push(check(/3\.4422.*Rightarrow.*3\.45.*aufgerundet/.test(line(3.44217, 2)) && /3\.4461.*Rightarrow.*3\.4462/.test(line(3.44612, 4)) && !/aufgerundet/.test(line(3.44612, 4)), 'Mit 4 Stellen steht „⇒ 3.4462 m“ ohne „(aufgerundet)“, mit 2 Stellen bleibt es'));
+  } catch (error) {
+    checks.push(check(false, `bricht ab: ${error.message}`));
+  } finally {
+    setLanguage('de');
+  }
+  return { title: 'Spundwand: Hinweise nach den Entscheiden vom 26.12.2026', checks };
+}
+
 export function testGroups() {
   const groups = [caseGroup(), cantileverGroup(), embedmentGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup()];
+  groups.push(followGroup());
+  groups.push(noteGroup());
   groups.push(messageGroup());
   return groups;
 }
