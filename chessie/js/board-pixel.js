@@ -13,6 +13,8 @@ import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, u
 
 export const pixelPiece = (color, type) => `pixel/${WOOD ? 'holz-' : BAYERN ? 'bayern-' : XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
 // die Zahl der Spalten in der Adresse: Ein Blatt aus dem Zwischenspeicher, das noch weniger hat, passt nicht zu diesem Code
+// gedrechselte Figuren stehen in Ruhe ganz still, alle wie der Turm
+const restType = (type) => (WOOD ? 'r' : type);
 const UNITS = `pixel/${WOOD ? 'units-holz' : BAYERN ? 'units-bayern' : XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
 // Böller, nur im bayrischen Aussehen: Glanz, Feuer und Rauch beim Schuss in die Luft; der zielende Bauer mit Feuer und Dampf
 const SMOKE = { ...FX, href: `pixel/salute.png?v=${FX.frames}`, columns: FX.frames, rows: 1 };
@@ -234,7 +236,8 @@ export class PixelBoard extends Board {
     this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
   }
 
-  // Ruhe: jede Figur ausser dem Turm wechselt zeitversetzt zwischen zwei Bildern; die gewählte atmet lebhafter. Der
+  // Ruhe: jede Figur ausser dem Turm wechselt zeitversetzt zwischen zwei Bildern; die gewählte atmet lebhafter. Holzfiguren
+  // stehen still (restType), sie kommen hier nur dran, wenn eine noch nicht im Ruhebild steht, zum Beispiel nach dem Tanz. Der
   // Wechsel ist weich: Das Brett schaut IDLE_PARTS-mal je Tick nach, und die Figur geht über Zwischenhaltungen ins neue Bild
   // (units.js idleShare, breathFrame). tick zählt darum in Bruchteilen; wer nur das Ziel braucht, nimmt wie bisher idleFrame.
   // Ob das Brett zu sehen ist, fragt es nur bei jedem vollen Tick (4-mal je Sekunde, wie vor dem weichen Wechsel): Die
@@ -245,7 +248,7 @@ export class PixelBoard extends Board {
     const still = calm(), idle = [];
     for (const image of this.layers.pieces.children) {
       const unit = image.unit;
-      if (unit && !unit.busy && (!still || ANIM.breath.includes(unit.frame))) idle.push(image);
+      if (unit && !unit.busy && (still ? ANIM.breath.includes(unit.frame) : !WOOD || unit.frame !== ANIM.idle[0])) idle.push(image);
     }
     if (!idle.length) return;
     if (this.parts++ % IDLE_PARTS === 0) this.seen = this.svg.getClientRects().length > 0;
@@ -257,7 +260,7 @@ export class PixelBoard extends Board {
   // Ruhebild einer Einheit: mit Bewegung weich (Zwischenhaltung aus idleShare), ohne Bewegung immer aus- oder eingeatmet –
   // auch wenn die Bewegung mitten in einem Wechsel ausgeschaltet wird
   rest(unit, square) {
-    const lively = square === this.selected, type = unit.piece.type;
+    const lively = square === this.selected, type = restType(unit.piece.type);
     unit.show(calm() ? idleFrame(this.tick, unit.seed, lively, type) : breathFrame(idleShare(this.tick, unit.seed, lively, type)));
   }
 
@@ -381,7 +384,7 @@ export class PixelBoard extends Board {
     unit.busy = true;
     unit.show(FLINCH);
     play(image, [{ transform: 'translate(-4px, 0px)' }, { transform: 'translate(4px, 0px)' }, { transform: 'translate(-2px, 0px)' }, { transform: 'translate(0px, 0px)' }], { duration: 260, easing: 'steps(4, end)' });
-    setTimeout(() => { unit.busy = false; if (image.isConnected) unit.show(idleFrame(this.tick, unit.seed, false, unit.piece.type)); }, 320);
+    setTimeout(() => { unit.busy = false; if (image.isConnected) unit.show(idleFrame(this.tick, unit.seed, false, restType(unit.piece.type))); }, 320);
   }
 
   // ---------- Tanz ----------
@@ -518,7 +521,7 @@ export class PixelBoard extends Board {
     const figure = unit.image.unit, lift = pose ? snap(pose.lift * 100) : 0;
     figure.busy = Boolean(pose);
     if (unit.lift !== lift) { unit.lift = lift; figure.lift(lift); }
-    figure.show(pose?.frame ?? idleFrame(this.tick, figure.seed, false, unit.type));
+    figure.show(pose?.frame ?? idleFrame(this.tick, figure.seed, false, restType(unit.type)));
   }
 
   // weinende Einheit: Bild aus ANIM.weep (der matte König liegt: ANIM.sob), darunter eine kleine Pfütze; ohne frame steht
@@ -526,7 +529,7 @@ export class PixelBoard extends Board {
   weepPose(unit, frame, puddle = -1) {
     const figure = unit.image.unit;
     if (!unit.down) figure.busy = frame !== null;
-    figure.show(frame ?? (unit.down ? DOWN : idleFrame(this.tick, figure.seed, false, unit.type)));
+    figure.show(frame ?? (unit.down ? DOWN : idleFrame(this.tick, figure.seed, false, restType(unit.type))));
     figure.puddle(frame === null ? -1 : puddle);
   }
 
