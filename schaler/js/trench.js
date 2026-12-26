@@ -8,22 +8,26 @@
 //   2. Wand        Durchlaufträger über die Lagen der Longarinen (Lagen ab Gelände, auch darüber am Wandkopf), Last
 //                  e_ah · b_w ab Gelände bis zur Sohle (b_w = 1 m bei Dielen und Spundwand, Trägerabstand bei der
 //                  Rühlwand). Fuss an der Sohle frei (Kragarm), gelenkig gestützt oder
-//                  eingespannt (Rühlwandträger). Lagerkräfte R je m Wand bzw. je Träger.
+//                  eingespannt (Rühlwandträger). Lagerkräfte R je m Wand bzw. je Träger. Lagen nur auf Druck: eine
+//                  Lage mit Zug fällt aus, neu gerechnet (compressionOnly, Entscheid 26.12.2026; Warnung „levelOut“).
+//                  Fuss frei: Hülle aus Rechteck und nicht umgelagertem Erddruck (Opus-Prüfung 26.12., F7).
 //   3. Bemessung   M_d = γ_F · M, W_erf = γ_M · M_d / f_y (elastisch), Nachweis W_erf ≤ W des gewählten Profils.
 //   4. Longarine   je Lage ein Durchlaufträger über die Spriesse (n Felder à a, Kragarme c_l, c_r), Last = Lagerkraft
 //                  der Wand: bei Dielen als Streckenlast q = R, bei der Rühlwand als Einzellasten F = R je Träger im
-//                  Trägerabstand, in der ungünstigsten Lage der Träger zu den Spriessen (walerUnitTrain).
+//                  Trägerabstand, in der ungünstigsten Lage der Träger zu den Spriessen (unitTrainPush). Spriesse nur
+//                  auf Druck: einer mit Zug fällt aus, neu gerechnet (Warnung „strutOut“).
 //   5. Spriess     N = grösste positive Lagerkraft der Longarine / cos α (α: Neigung des Spriesses), N_d = γ_F · N,
-//                  Knicken nach SIA 263 (web/shared/steel-buckling.js) mit l_K (leer: lichte Grabenbreite / cos α).
-//                  Negative Lagerkraft (Spriess auf Zug, hebt ab): Warnung „strutLift“. Geneigt: senkrechte
+//                  Knicken nach SIA 263 (web/shared/steel-buckling.js) mit l_K (leer: Spriesslänge zwischen den Longarinen (b − 2 · h_L) / cos α).
+//                  Eigengewicht als Biegung mit Druck (strutBending, EN 1993-1-1 Anhang B bzw. EN 1995-1-1, 6.3.2).
+//                  Geneigt: senkrechte
 //                  Komponente V = R · tan α nur ausgewiesen. Rechenrunde 24.12. (2), Punkt 1: An der Gegenwand
 //                  liegen die Lagen um Δz = (b − 2 · h_Longarine) · tan α tiefer; sie wird mit diesen Lagen mitgerechnet
 //                  (oppositeDrop). Wand: Grösstwert beider Wände; Longarine und Spriess je Lage mit der grösseren
-//                  Lagerkraft beider Wände; Zug an einer Lage der Gegenwand: Warnung „tension“ (✕). Zwei Wände mit
+//                  Lagerkraft beider Wände; Zug an einer Lage einer der beiden Wände: die Lage fällt an beiden aus. Zwei Wände mit
 //                  parallelen Pendelspriessen sind verschieblich (Parallelogramm): Erddruckumlagerung und Querkraft
 //                  V = H · tan α am Spriessende nicht nachgewiesen (Warnung „inclined“, Urteil höchstens „!“).
 //                  Kanalstrebe nur waagrecht (Punkt 2): Schake, Aufbau- und Verwendungsanleitung 13.05.2020, Nr. 4
-//                  (Auflageplatten satt anliegend), Nr. 6 (nur Druck), Nr. 10 (zentrisch).
+//                  (Auflageplatten satt anliegend), Nr. 6 (nur Druck), Nr. 9 und 10 (Spindelköpfe bzw. Gurte zentrisch).
 //                  Kanalstrebe (Reihe KS, trench-struts.js): Last aus der Typprüfung statt Profilwerten, Länge von
 //                  Anlagefläche zu Anlagefläche L = (b − 2 · h_Longarine) / cos α muss im Bereich der Grösse liegen,
 //                  Nachweis N ≤ F_zul (Gebrauchslast, DIN 4124:1981, 9.4.4), η = N / F_zul. Deckenstütze (Reihe PROP,
@@ -58,7 +62,7 @@ import { bucklingResistance } from '../shared/steel-buckling.js';
 import { lang as sharedLang } from '../shared/i18n.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { BOXES, boxLength, boxBase, boxRk, boxStrutsFor, boxStrutRanges } from './trench-boxes.js';
-import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, channelStrut, channelFits, channelsFor, channelRangeText, slabProp, TIMBER_STRUTS, timberStrut, timberResistance } from './trench-struts.js';
+import { CHANNEL_STRUTS, CHANNEL_RANGE, SLAB_PROPS, channelStrut, channelFits, channelsFor, channelRangeText, slabProp, TIMBER, TIMBER_STRUTS, timberStrut, timberResistance } from './trench-struts.js';
 
 // Abmessungen und Querschnittswerte je Profilname gemerkt (shared/steel-sections.js baut den Datensatz bei jedem
 // Aufruf neu auf; „leichtestes Profil“ fragt bei jeder Rechnung ganze Reihen ab). Zurück kommt eine eigene Kopie.
@@ -115,7 +119,7 @@ export function defaultTrench() {
     wall: 'sheet', // 'sheet' Kanaldielen oder Spundwand, 'soldier' Rühlwand, 'box' Verbaubox (trench-boxes.js)
     h: 4.2, // Grabentiefe ab Gelände [m]
     top: 0.1, // Überstand der Wand über Gelände [m]
-    width: 1.8, // lichte Grabenbreite [m] = Länge der Spriesse
+    width: 1.8, // lichte Grabenbreite [m]; Spriess = b − 2 · h_L zwischen den Longarinen
     gamma: 20,
     kMode: 'phi',
     phi: 32,
@@ -213,7 +217,17 @@ export function normalizeTrench(t) {
 }
 
 // Eingaben prüfen: need(ok, path, de, en) wie in model.js
-export function validateTrench(t, need) {
+export function validateTrench(t, needAll) {
+  // je Feld nur die erste Meldung (Opus-Prüfung 26.12.2026): Die Grundprüfung des Feldes (Bereich) steht vorne;
+  // Folgeprüfungen mit dem ungültigen Wert („Einbautiefe höchstens 4.00 m (h = 1000000.00 m)“) entfallen
+  const seen = new Set();
+  const need = (ok, path, de, en) => {
+    if (ok || seen.has(path)) return;
+    seen.add(path);
+    // Minuszeichen statt Bindestrich vor Zahlen („Lage höchstens −0.10 m tief“), wie in den Meldungen (U7)
+    const mi = (x) => String(x).replace(/(^|[\s=(>])-(?=\.?\d)/g, '$1−');
+    needAll(false, path, mi(de), mi(en));
+  };
   const pos = (v) => Number.isFinite(v) && v > 0;
   const nonneg = (v) => Number.isFinite(v) && v >= 0;
   const upTo = (v, max) => Number.isFinite(v) && v <= max;
@@ -229,10 +243,12 @@ export function validateTrench(t, need) {
   if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel über 0° und unter 60° eingeben', 'Enter a friction angle above 0° and below 60°');
   // RB3: Untergrenze wie über φ < 60° (K_ah = tan²(45° − φ/2) ≥ 0.07), fängt Tippfehler wie 0.003 ab
   else need(Number.isFinite(t.kah) && t.kah >= 0.07 - 1e-9 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert 0.07 bis 1 eingeben (kleiner entspräche φ über 60°)', 'Enter an earth pressure coefficient from 0.07 to 1 (smaller would mean φ above 60°)');
-  need(nonneg(t.p), 'trench.p', 'Auflast ≥ 0 eingeben', 'Enter a surcharge ≥ 0');
+  // Obergrenzen gegen Tippfehler (Opus-Prüfung 26.12.2026: p = 1500 statt 15 ging still durch): Auflast und Last auf der
+  // Sohle bis 500 kN/m² (rund 25 m Boden), Teilbeiwerte 1 bis 3, geforderte Sicherheit 1 bis 5
+  need(nonneg(t.p) && t.p <= 500, 'trench.p', 'Auflast 0 bis 500 kN/m² eingeben', 'Enter a surcharge from 0 to 500 kN/m²');
   if (t.wall === 'box') {
     validateBox(t, need);
-    need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
+    need(Number.isFinite(t.gammaF) && t.gammaF >= 1 && t.gammaF <= 3, 'trench.gammaF', 'Lastbeiwert 1 bis 3 eingeben', 'Enter a load factor from 1 to 3');
     validateHeave(t, need);
     return;
   }
@@ -285,16 +301,26 @@ export function validateTrench(t, need) {
   // Geneigter Spriess: oberes Ende an der Lage z (z ≥ Wandkopf, oben geprüft), unteres Ende an der Gegenwand um
   // b · tan α tiefer – es muss noch an der Wand liegen, also nicht unter der Sohle
   const zs = t.levels.filter(Number.isFinite);
-  if (alphaOk && t.strut.alpha > 0 && zs.length && pos(t.width) && pos(t.h) && upTo(t.h, 30)) {
-    const drop = t.width * Math.tan(t.strut.alpha * RAD);
+  if (alphaOk && t.strut.alpha > 0 && zs.length && t.width >= 0.3 && upTo(t.width, 30) && pos(t.h) && upTo(t.h, 30)) {
+    // Δz wie in der Rechnung (oppositeDrop): Spriesslänge · sin α = (b − 2 · h_L) · tan α; ohne gültige Longarine b · tan α
+    const drop = profileRecord(t.waler.profile) ? Math.max(0, oppositeDrop(t)) : t.width * Math.tan(t.strut.alpha * RAD);
     const zLow = Math.max(...zs);
     const name = levelName([...zs].sort((a, b) => a - b).indexOf(zLow));
     const low = (zLow + drop).toFixed(2);
     const below = zLow + drop <= t.h + 1e-9;
-    need(below, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + b · tan α = ${low} m > h = ${t.h.toFixed(2)} m). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + b · tan α = ${low} m > h = ${t.h.toFixed(2)} m). Reduce the inclination or move the level up`);
+    need(below, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + Δz = ${low} m > h = ${t.h.toFixed(2)} m, Δz = (b − 2 · h_L) · tan α). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + Δz = ${low} m > h = ${t.h.toFixed(2)} m, Δz = (b − 2 · h_L) · tan α). Reduce the inclination or move the level up`);
     // Fuss gestützt oder eingespannt: Die Lage an der Gegenwand (oppositeDrop) braucht wie jede Lage 0.1 m Abstand zum Fuss
     const zOpp = zLow + oppositeDrop(t);
     if (below && t.foot !== 'free') need(zOpp <= t.h - 0.1 + 1e-9, 'trench.strut.alpha', `Geneigter Spriess: Lage ${name} liegt an der Gegenwand ${zOpp.toFixed(2)} m tief, weniger als 0.1 m über dem gestützten Fuss. Neigung kleiner, Lage höher setzen oder den Fuss frei wählen`, `Inclined strut: on the opposite wall level ${name} lies ${zOpp.toFixed(2)} m deep, less than 0.1 m above the supported toe. Reduce the inclination, move the level up or choose a free toe`);
+  }
+  // Platz für den Spriess (Opus-Prüfung 26.12., F2): Die Longarinen beider Wände dürfen die Grabenbreite nicht füllen –
+  // vorher nur bei der Kanalstrebe geprüft; bei Rohr, Walzprofil und Holz rechnete die App mit Longarinen breiter als
+  // der Graben, und „Alles passend machen“ wählte solche sogar. Mindestens 0.1 m Spriess zwischen den Longarinen.
+  const roomOk = alphaOk && pos(t.width) && t.width >= 0.3 && !!profileRecord(t.waler.profile) && t.wall !== 'box';
+  const room = roomOk ? strutLength(t) : NaN;
+  if (roomOk) {
+    const fxr = (v) => v.toFixed(2).replace(/^-/, '−');
+    need(room >= 0.1 - 1e-9, 'trench.width', `Kein Platz für den Spriess: Die Longarinen füllen die Grabenbreite (${t.strut.alpha > 0 ? '(b − 2 · h_L) / cos α' : 'b − 2 · h_L'} = ${fxr(room)} m, mindestens 0.10 m; h_L = Profilhöhe der Longarine). Breite grösser oder Longarine kleiner wählen`, `No room for the strut: the walers fill the trench width (${t.strut.alpha > 0 ? '(b − 2 · h_L) / cos α' : 'b − 2 · h_L'} = ${fxr(room)} m, at least 0.10 m; h_L = depth of the waler section). Choose a larger width or a smaller waler`);
   }
   // Kanalstrebe nur waagrecht: Die Gebrauchslast gilt für zentrischen Druck bei satt anliegenden Auflageplatten
   if (sKind === 'channel' && alphaOk) need(t.strut.alpha === 0, 'trench.strut.alpha', 'Kanalstrebe nur waagrecht (α = 0): Die Gebrauchslast gilt für zentrischen Druck bei satt anliegenden Auflageplatten (Schake, Anleitung 13.05.2020, Nr. 4, 6, 10). Geneigt: Rohr oder Walzprofil wählen', 'Trench strut horizontal only (α = 0): the working load applies to centric compression with the bearing plates in full contact (Schake, instructions 13.05.2020, nos. 4, 6, 10). Inclined: choose a tube or a rolled section');
@@ -307,14 +333,13 @@ export function validateTrench(t, need) {
     const list = fit.map((x) => `${x.name} (${channelRangeText(x)})`).join(', ');
     const how = t.strut.alpha > 0 ? '(b − 2 · h_L) / cos α' : 'b − 2 · h_L';
     const howEn = how;
-    if (!(Ls > 0)) need(false, 'trench.width', `Kein Platz für den Spriess: Die Longarinen füllen die Grabenbreite (b − 2 · h_L = ${fx(Ls)} m, h_L = Profilhöhe der Longarine). Breite grösser oder Longarine kleiner wählen`, `No room for the strut: the walers fill the trench width (b − 2 · h_L = ${fx(Ls)} m, h_L = depth of the waler section). Choose a larger width or a smaller waler`);
-    else if (fit.length) need(channelFits(cs, Ls), 'trench.strut.profile', `Kanalstrebe ${cs.name} passt nicht: L = ${how} = ${fx(Ls)} m liegt ausserhalb ${channelRangeText(cs)}. Passend: ${list}`, `Trench strut ${cs.name} does not fit: L = ${howEn} = ${fx(Ls)} m lies outside ${channelRangeText(cs)}. Fits: ${list}`);
+    if (!(Ls >= 0.1 - 1e-9)) { /* oben gemeldet: kein Platz */ } else if (fit.length) need(channelFits(cs, Ls), 'trench.strut.profile', `Kanalstrebe ${cs.name} passt nicht: L = ${how} = ${fx(Ls)} m liegt ausserhalb ${channelRangeText(cs)}. Passend: ${list}`, `Trench strut ${cs.name} does not fit: L = ${howEn} = ${fx(Ls)} m lies outside ${channelRangeText(cs)}. Fits: ${list}`);
     else need(false, 'trench.strut.profile', `Keine Kanalstrebe passt: L = ${how} = ${fx(Ls)} m, Schake Perfekt gibt es von ${fx(CHANNEL_RANGE[0])} bis ${fx(CHANNEL_RANGE[1])} m. Rohr oder Walzprofil wählen`, `No trench strut fits: L = ${howEn} = ${fx(Ls)} m, Schake Perfekt comes from ${fx(CHANNEL_RANGE[0])} to ${fx(CHANNEL_RANGE[1])} m. Choose a tube or a rolled section`);
   }
   // nur mit Knicknachweis: sonst ist das Feld verborgen und l_K wird nicht gebraucht
-  if (((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null) need(pos(t.strut.lk) && t.strut.lk >= 0.1 - 1e-9 && upTo(t.strut.lk, 50), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge 0.1 bis 50 m eingeben (leer = Steifenlänge)' : 'Knicklänge 0.1 bis 50 m eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length from 0.1 to 50 m (empty = raker length)' : 'Enter a buckling length from 0.1 to 50 m (empty = b / cos α)');
-  need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
-  need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
+  if (((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null) need(pos(t.strut.lk) && t.strut.lk >= 0.1 - 1e-9 && upTo(t.strut.lk, 50), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge 0.1 bis 50 m eingeben (leer = Steifenlänge)' : 'Knicklänge 0.1 bis 50 m eingeben (leer = (b − 2 · h_L) / cos α)', t.layout === 'pit' ? 'Enter a buckling length from 0.1 to 50 m (empty = raker length)' : 'Enter a buckling length from 0.1 to 50 m (empty = (b − 2 · h_L) / cos α)');
+  need(Number.isFinite(t.gammaF) && t.gammaF >= 1 && t.gammaF <= 3, 'trench.gammaF', 'Lastbeiwert 1 bis 3 eingeben', 'Enter a load factor from 1 to 3');
+  need(Number.isFinite(t.gammaM) && t.gammaM >= 1 && t.gammaM <= 3, 'trench.gammaM', 'Widerstandsbeiwert 1 bis 3 eingeben', 'Enter a resistance factor from 1 to 3');
   validateHeave(t, need);
 }
 
@@ -333,10 +358,10 @@ function validatePit(t, need) {
   // Vergleich mit d_F nur, wenn d_F gültig ist (Rechenrunde 24.12., L-3: d_F = 0 meldete auch an der Einbindung)
   const dOk = ok(a.d, 0, 5);
   need(Number.isFinite(a.emb) && a.emb >= 0 && (!dOk || a.emb <= a.d + 1e-9), 'trench.abut.emb', `Einbindung unter die Sohle 0 bis zur Höhe des Fundaments eingeben${dOk ? ` (${fx(a.d)} m)` : ''}`, `Enter an embedment below the base from 0 up to the footing height${dOk ? ` (${fx(a.d)} m)` : ''}`);
-  need(ok(a.gc, 0, 30), 'trench.abut.gc', 'Wichte des Betons über 0 bis 30 kN/m³ eingeben', 'Enter a concrete unit weight above 0 up to 30 kN/m³');
+  need(Number.isFinite(a.gc) && a.gc >= 10 && a.gc <= 30, 'trench.abut.gc', 'Wichte des Betons 10 bis 30 kN/m³ eingeben', 'Enter a concrete unit weight from 10 to 30 kN/m³');
   if (a.deltaMode === 'phi') need(t.kMode === 'phi', 'trench.abut.deltaMode', 'Sohlreibung aus φ: Der Erddruckbeiwert ist direkt eingegeben, φ fehlt – δ eingeben', 'Base friction from φ: the earth pressure coefficient is entered directly, φ is missing – enter δ');
   else need(Number.isFinite(a.delta) && a.delta > 0 && a.delta <= 45, 'trench.abut.delta', 'Reibungswinkel der Sohlfuge über 0° bis 45° eingeben', 'Enter a base friction angle above 0° up to 45°');
-  need(Number.isFinite(a.sigR) && a.sigR > 0 && a.sigR <= 5000, 'trench.abut.sigR', 'Sohlwiderstand über 0 bis 5000 kN/m² eingeben', 'Enter a bearing resistance above 0 up to 5000 kN/m²');
+  need(Number.isFinite(a.sigR) && a.sigR >= 10 && a.sigR <= 5000, 'trench.abut.sigR', 'Sohlwiderstand 10 bis 5000 kN/m² eingeben', 'Enter a bearing resistance from 10 to 5000 kN/m²');
   need(Number.isFinite(a.gRh) && a.gRh >= 1 && a.gRh <= 3, 'trench.abut.gRh', 'Teilbeiwert Gleiten 1 bis 3 eingeben', 'Enter a sliding resistance factor from 1 to 3');
   if (a.passive) {
     need(t.kMode === 'phi', 'trench.abut.passive', 'Erdwiderstand vor dem Fundament braucht φ: Erddruckbeiwert aus dem Reibungswinkel wählen', 'Passive resistance in front of the footing needs φ: choose the earth pressure coefficient from the friction angle');
@@ -369,12 +394,21 @@ function validatePit(t, need) {
   // Fundamente hintereinander: nicht überlappen, die obere Steife geht mit halber Profilhöhe über das untere Fundament
   const byC = [...g.list].sort((p, q) => q.c - p.c);
   const ta = Math.tan(g.alpha * RAD);
+  // alle Paare in einer Meldung (Opus-Prüfung 26.12.2026: bei 20 Lagen standen 19 gleiche Meldungen am selben Feld)
+  const close = [];
   for (let i = 0; i + 1 < byC.length; i++) {
     const up = byC[i];
     const lo = byC[i + 1];
     const gap = up.c - lo.c - a.l;
     const clear = g.yP + (up.xP - lo.c - a.l) * ta - hs - g.hp / (2 * ca);
-    need(gap >= -1e-9 && clear >= -1e-9, path, `Die Fundamente der Lagen ${nameOf(up.z)} und ${nameOf(lo.z)} liegen zu nah hintereinander (${gap < -1e-9 ? `sie überlappen um ${fx(-gap)} m` : `die Steife ${nameOf(up.z)} streift das Fundament ${nameOf(lo.z)}`}). Fundamente kürzer, Steifen flacher oder die Lagen weiter auseinander`, `The footings of levels ${nameOf(up.z)} and ${nameOf(lo.z)} are too close behind each other (${gap < -1e-9 ? `they overlap by ${fx(-gap)} m` : `the raker ${nameOf(up.z)} touches footing ${nameOf(lo.z)}`}). Make the footings shorter, the rakers flatter or move the levels further apart`);
+    if (gap < -1e-9 || clear < -1e-9) close.push({ up: nameOf(up.z), lo: nameOf(lo.z), gap });
+  }
+  if (close.length === 1) {
+    const { up, lo, gap } = close[0];
+    need(false, path, `Die Fundamente der Lagen ${up} und ${lo} liegen zu nah hintereinander (${gap < -1e-9 ? `sie überlappen um ${fx(-gap)} m` : `die Steife ${up} streift das Fundament ${lo}`}). Fundamente kürzer, Steifen flacher oder die Lagen weiter auseinander`, `The footings of levels ${up} and ${lo} are too close behind each other (${gap < -1e-9 ? `they overlap by ${fx(-gap)} m` : `the raker ${up} touches footing ${lo}`}). Make the footings shorter, the rakers flatter or move the levels further apart`);
+  } else if (close.length) {
+    const pairs = close.map((x) => `${x.up}/${x.lo}`).join(', ');
+    need(false, path, `Die Fundamente liegen zu nah hintereinander (überlappen, oder die obere Steife streift das untere Fundament) bei den Lagen ${pairs}. Fundamente kürzer, Steifen flacher oder die Lagen weiter auseinander`, `The footings are too close behind each other (they overlap, or the upper raker touches the lower footing) at levels ${pairs}. Make the footings shorter, the rakers flatter or move the levels further apart`);
   }
   if (Number.isFinite(t.width) && t.width >= 0.3) need(g.cMax + a.l <= t.width + 1e-9, 'trench.width', `Das Fundament passt nicht in die Baugrube: c + l_F = ${fx(g.cMax)} + ${fx(a.l)} = ${fx(g.cMax + a.l)} m > B = ${fx(t.width)} m`, `The footing does not fit into the pit: c + l_F = ${fx(g.cMax)} + ${fx(a.l)} = ${fx(g.cMax + a.l)} m > B = ${fx(t.width)} m`);
   if (ok(a.b, 0, 10) && Number.isFinite(t.waler.a) && t.waler.a >= 0.3) need(a.b <= t.waler.a + 1e-9, 'trench.abut.b', `Fundament breiter als der Steifenabstand (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): Die Fundamente überlappen. Schmaler wählen oder die Steifen weiter auseinander setzen`, `Footing wider than the raker spacing (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): the footings overlap. Choose a narrower one or space the rakers further apart`);
@@ -518,8 +552,8 @@ function validateHeave(t, need) {
   if (!hv.on) return;
   // RB3: Obergrenze 1000 kN/m² (ISO 14688-2: „äusserst fest“ ab 300 kN/m²; darüber ist es kein bindiger Boden mehr)
   need(Number.isFinite(hv.c) && hv.c > 0 && hv.c <= 1000, 'trench.heave.c', 'Scherfestigkeit c über 0 bis 1000 kN/m² eingeben', 'Enter a shear strength c above 0 up to 1000 kN/m²');
-  need(Number.isFinite(hv.q) && hv.q >= 0, 'trench.heave.q', 'Last auf der Sohle ≥ 0 eingeben', 'Enter a load on the base ≥ 0');
-  need(Number.isFinite(hv.Freq) && hv.Freq >= 1, 'trench.heave.Freq', 'Geforderte Sicherheit ≥ 1 eingeben (darunter nicht plausibel)', 'Enter a required safety factor ≥ 1 (below is not plausible)');
+  need(Number.isFinite(hv.q) && hv.q >= 0 && hv.q <= 500, 'trench.heave.q', 'Last auf der Sohle 0 bis 500 kN/m² eingeben', 'Enter a load on the base from 0 to 500 kN/m²');
+  need(Number.isFinite(hv.Freq) && hv.Freq >= 1 && hv.Freq <= 5, 'trench.heave.Freq', 'Geforderte Sicherheit 1 bis 5 eingeben (darunter nicht plausibel)', 'Enter a required safety factor from 1 to 5 (below is not plausible)');
   // RB3: N_c nach Skempton höchstens 7.5, nach Prandtl 5.14 – über 10 ist ein Tippfehler
   if (hv.ncMode === 'input') need(Number.isFinite(hv.nc) && hv.nc > 0 && hv.nc <= 10, 'trench.heave.nc', 'Tragfähigkeitsbeiwert N_c über 0 bis 10 eingeben', 'Enter a bearing capacity factor N_c above 0 up to 10');
 }
@@ -581,37 +615,53 @@ function lightest(names, test) {
 // das grösste |M| an Spriessen und Lasten (dazwischen ist M linear). Exakt und gut konditioniert, auch wenn ein Träger
 // knapp neben einem Spriess steht (in beam.js gäbe das ein winziges Element). Liefert { R: [n + 1], M }.
 export function walerUnitTrain(ps, { cL, n, a }) {
-  const x0 = cL;
-  const xn = cL + n * a;
+  return unitTrainOn(ps, Array.from({ length: n + 1 }, (_, j) => cL + j * a));
+}
+// Dasselbe für beliebige Spriessstellen xs (aufsteigend, mindestens zwei; ungleiche Felder, z. B. nach dem Ausfall eines
+// Spriesses): M_{j−1} · L_j + 2 · M_j · (L_j + L_{j+1}) + M_{j+1} · L_{j+1} = −Σ u · (L_j² − u²) / L_j (Feld j, u ab
+// Spriess j − 1) − Σ v · (L_{j+1}² − v²) / L_{j+1} (Feld j + 1, v ab Spriess j + 1)
+export function unitTrainOn(ps, xs) {
+  const n = xs.length - 1;
+  const x0 = xs[0];
+  const xn = xs[n];
+  const span = (j) => xs[j] - xs[j - 1];
   const left = ps.filter((p) => p < x0 - 1e-12);
   const right = ps.filter((p) => p > xn + 1e-12);
   const inSpan = Array.from({ length: n + 1 }, () => []); // inSpan[j]: Abstand u vom Spriess j − 1 (j = 1 … n)
   for (const p of ps) {
     if (p < x0 - 1e-12 || p > xn + 1e-12) continue;
-    const j = Math.min(n, Math.max(1, Math.ceil((p - x0) / a - 1e-12)));
-    inSpan[j].push(Math.min(a, Math.max(0, p - x0 - (j - 1) * a)));
+    let j = 1;
+    while (j < n && p > xs[j] + 1e-12) j++;
+    inSpan[j].push(Math.min(span(j), Math.max(0, p - xs[j - 1])));
   }
   const M = new Array(n + 1).fill(0);
   M[0] = -left.reduce((s, p) => s + (x0 - p), 0);
   M[n] = -right.reduce((s, p) => s + (p - xn), 0);
   if (n > 1) {
-    // M_{j−1} + 4 M_j + M_{j+1} = −Σ u (a² − u²) / a² (Feld j, u ab Spriess j − 1) − Σ v (a² − v²) / a² (Feld j + 1,
-    // v ab Spriess j + 1); Thomas-Algorithmus (tridiagonal, diagonaldominant)
-    const term = (u) => (u * (a * a - u * u)) / (a * a);
+    // Thomas-Algorithmus (tridiagonal, diagonaldominant)
+    const term = (u, l) => (u * (l * l - u * u)) / l;
     const m = n - 1;
-    const rhs = Array.from({ length: m }, (_, i) => {
+    const lo = new Array(m).fill(0);
+    const di = new Array(m).fill(0);
+    const up = new Array(m).fill(0);
+    const rhs = new Array(m).fill(0);
+    for (let i = 0; i < m; i++) {
       const j = i + 1;
-      let v = -inSpan[j].reduce((s, u) => s + term(u), 0) - inSpan[j + 1].reduce((s, u) => s + term(a - u), 0);
-      if (j === 1) v -= M[0];
-      if (j === n - 1) v -= M[n];
-      return v;
-    });
+      const lj = span(j);
+      const lk = span(j + 1);
+      lo[i] = lj;
+      di[i] = 2 * (lj + lk);
+      up[i] = lk;
+      rhs[i] = -inSpan[j].reduce((s, u) => s + term(u, lj), 0) - inSpan[j + 1].reduce((s, u) => s + term(lk - u, lk), 0);
+      if (j === 1) rhs[i] -= lj * M[0];
+      if (j === n - 1) rhs[i] -= lk * M[n];
+    }
     const c = new Array(m).fill(0);
     const d = new Array(m).fill(0);
     for (let i = 0; i < m; i++) {
-      const den = 4 - (i > 0 ? c[i - 1] : 0);
-      c[i] = 1 / den;
-      d[i] = (rhs[i] - (i > 0 ? d[i - 1] : 0)) / den;
+      const den = di[i] - (i > 0 ? lo[i] * c[i - 1] : 0);
+      c[i] = up[i] / den;
+      d[i] = (rhs[i] - (i > 0 ? lo[i] * d[i - 1] : 0)) / den;
     }
     for (let i = m - 1; i >= 0; i--) M[i + 1] = d[i] - (i < m - 1 ? c[i] * M[i + 2] : 0);
   }
@@ -620,8 +670,9 @@ export function walerUnitTrain(ps, { cL, n, a }) {
   R[n] += right.length;
   let Mabs = Math.max(...M.map(Math.abs));
   for (let j = 1; j <= n; j++) {
+    const l = span(j);
     const us = [...inSpan[j]].sort((x, y) => x - y);
-    const RL = (M[j] - M[j - 1] + us.reduce((s, u) => s + (a - u), 0)) / a; // Querkraft rechts vom Spriess j − 1
+    const RL = (M[j] - M[j - 1] + us.reduce((s, u) => s + (l - u), 0)) / l; // Querkraft rechts vom Spriess j − 1
     R[j - 1] += RL;
     R[j] += us.length - RL;
     us.forEach((u) => { Mabs = Math.max(Mabs, Math.abs(M[j - 1] + RL * u - us.reduce((s, w) => s + (w < u ? u - w : 0), 0))); });
@@ -629,6 +680,127 @@ export function walerUnitTrain(ps, { cL, n, a }) {
   left.forEach((p) => { Mabs = Math.max(Mabs, left.reduce((s, q) => s + (q < p ? p - q : 0), 0)); });
   right.forEach((p) => { Mabs = Math.max(Mabs, right.reduce((s, q) => s + (q > p ? q - p : 0), 0)); });
   return { R, M: Mabs };
+}
+// Einzellasten F = 1 auf Spriessen nur auf Druck (Entscheid 26.12.2026): Der Spriess mit der grössten Zugkraft fällt aus,
+// neu gerechnet, bis keiner mehr Zug bekommt (schnell, für die Suche nach der ungünstigsten Trägerlage; die endgültige
+// Rechnung je Lage macht compressionOnly mit Rückkehr). Weniger als zwei tragende Spriesse: unstable.
+// Liefert { R: [je Spriess, ausgefallene 0], M, out: [Index → Lagerkraft beim Ausfall], unstable }
+export function unitTrainPush(ps, xs) {
+  const act = xs.map(() => true);
+  const out = {};
+  for (let pass = 0; pass <= xs.length; pass++) {
+    const idx = xs.map((_, i) => i).filter((i) => act[i]);
+    if (idx.length < 2) return { R: xs.map(() => 0), M: Infinity, out, unstable: true };
+    const u = unitTrainOn(ps, idx.map((i) => xs[i]));
+    const eps = Math.max(PUSH_EPS, 1e-9 * Math.max(...u.R.map(Math.abs)));
+    let worst = -1;
+    u.R.forEach((R, k) => { if (R < -eps && (worst < 0 || R < u.R[worst])) worst = k; });
+    if (worst < 0) {
+      const R = xs.map(() => 0);
+      idx.forEach((i, k) => { R[i] = u.R[k]; });
+      return { R, M: u.M, out, unstable: false };
+    }
+    out[idx[worst]] = u.R[worst];
+    act[idx[worst]] = false;
+  }
+  return { R: xs.map(() => 0), M: Infinity, out, unstable: true };
+}
+
+// Spriesse und Steifen nehmen nur Druck auf (Entscheid des Nutzers 26.12.2026, wie die Anker der Schalung nur Zug,
+// formwork.js tensionOnly): Ein Lager mit Zug (R < 0: das Bauteil will dort vom Spriess weg) fällt aus, gerechnet wird
+// ohne es, so lange neu, bis keines mehr Zug bekommt; ein ausgefallenes kommt zurück, wenn sich das Bauteil dort in den
+// Spriess hinein biegt (w > 0 in Lastrichtung). Vorher war jeder Zug ✕ „Lager nur auf Druck“, auch R = −0.20 kN bei
+// 110 kN Spriesskraft (trench-soldier mit a = 1.99 m). n Lager; beams: ein oder zwei Stäbe (geneigter Spriess: Wand und
+// Gegenwand – ein Spriess ist da oder nicht, er fällt an beiden aus), je { length, pos: [s je Lager], extra: [feste
+// Lager], load, points, fixedEnd }. Liefert { sols, active, drop: [R beim Ausfall oder null], unstable }.
+const PUSH_EPS = 1e-6;
+const pushRun = (beams, a) => beams.map((b) => {
+  const probes = b.pos.filter((_, i) => !a[i]);
+  return solveBeam({ length: b.length, supports: [...b.extra, ...b.pos.filter((_, i) => a[i])].sort((x, y) => x - y), load: b.load || [], points: b.points || [], fixedEnd: !!b.fixedEnd, ...(probes.length ? { probes } : {}) });
+});
+const pushR = (beams, sols, k, i) => sols[k].reactions.find((r) => Math.abs(r.s - beams[k].pos[i]) < 1e-6).R;
+// Zwei Stäbe (geneigter Spriess): Die Iteration nimmt alle Lagen mit Zug auf einmal heraus und kann so in einen
+// Mechanismus laufen, obwohl ein stabiler Satz besteht (Änderungsprüfung 26.12.: Fuss gestützt, α = 35°, Lagen 0.5 /
+// 0.9 m – mit A allein tragend ist alles auf Druck). Dann alle Sätze prüfen: tragende Lagen ohne Zug an beiden Wänden,
+// keine ausgefallene, in die sich beide Wände hineinbiegen (dieselbe Regel wie unten). Mehr tragende Lagen zuerst, bei
+// gleich vielen die oberen. drop: Lagerkraft, wenn die Lage dazukäme (die kleinere beider Wände).
+function pushSearch(n, beams) {
+  const sets = [];
+  for (let m = (1 << n) - 1; m > 0; m--) sets.push(Array.from({ length: n }, (_, i) => !!(m & (1 << i))));
+  const count = (a) => a.filter(Boolean).length;
+  sets.sort((a, b) => {
+    const d = count(b) - count(a);
+    if (d) return d;
+    const i = a.findIndex((v, j) => v !== b[j]);
+    return a[i] ? -1 : 1;
+  });
+  for (const act of sets) {
+    const sols = pushRun(beams, act);
+    if (sols.some((x) => !x.ok)) continue;
+    const big = Math.max(0, ...sols.flatMap((x) => x.reactions.map((r) => Math.abs(r.R))));
+    const eps = Math.max(PUSH_EPS, 1e-9 * big);
+    if (act.some((a, i) => a && beams.some((_, k) => pushR(beams, sols, k, i) < -eps))) continue;
+    const off = act.map((a, i) => (a ? -1 : i)).filter((i) => i >= 0);
+    const pushes = off.some((i, k0) => sols.every((x) => x.probes[k0].w > 1e-9 * x.nodes.reduce((m, p) => Math.max(m, Math.abs(p.w)), 0)));
+    if (pushes) continue;
+    const drop = act.map((a, i) => {
+      if (a) return null;
+      const with1 = act.map((v, j) => v || j === i);
+      const s1 = pushRun(beams, with1);
+      return s1.every((x) => x.ok) ? Math.min(...beams.map((_, k) => pushR(beams, s1, k, i))) : 0;
+    });
+    return { sols, active: act, drop, unstable: false };
+  }
+  return null;
+}
+export function compressionOnly(n, beams) {
+  const res = compressionIter(n, beams);
+  if (!res.unstable || beams.length < 2 || n > 10) return res;
+  return pushSearch(n, beams) || res;
+}
+function compressionIter(n, beams) {
+  const act = new Array(n).fill(true);
+  const drop = new Array(n).fill(null);
+  const run = (a) => pushRun(beams, a);
+  const seen = new Set();
+  let single = false;
+  for (let pass = 0; pass < 8 * n + 16; pass++) {
+    const key = act.map(Number).join('');
+    if (seen.has(key)) {
+      if (single) return { sols: run(act), active: act, drop, unstable: true };
+      single = true;
+      seen.clear();
+    }
+    seen.add(key);
+    const sols = run(act);
+    if (sols.some((s) => !s.ok)) return { sols, active: act, drop, unstable: true };
+    const Rof = (k, i) => sols[k].reactions.find((r) => Math.abs(r.s - beams[k].pos[i]) < 1e-6).R;
+    const all = sols.flatMap((s) => s.reactions.map((r) => Math.abs(r.R)));
+    const eps = Math.max(PUSH_EPS, 1e-9 * Math.max(0, ...all));
+    const on = [];
+    const off = [];
+    act.forEach((a, i) => (a ? on : off).push(i));
+    const neg = on.map((i) => ({ i, R: Math.min(...beams.map((_, k) => Rof(k, i))) })).filter((x) => x.R < -eps);
+    // zurück nur, wenn sich jeder Stab (beide Wände beim geneigten Spriess) dort in den Spriess hinein biegt – sonst
+    // pendelte ein Spriess, den die eine Wand drückt und die andere zieht, zwischen drin und draussen
+    const back = neg.length && !single ? [] : off.map((i) => {
+      const k0 = off.indexOf(i);
+      let w = Infinity;
+      sols.forEach((s) => {
+        const tol = 1e-9 * s.nodes.reduce((m, p) => Math.max(m, Math.abs(p.w)), 0);
+        w = s.probes[k0].w > tol ? Math.min(w, s.probes[k0].w) : -Infinity;
+      });
+      return { i, w };
+    }).filter((x) => x.w > -Infinity && Number.isFinite(x.w));
+    if (!neg.length && !back.length) return { sols, active: act, drop, unstable: false };
+    if (single) {
+      const first = Math.min(...neg.map((x) => x.i), ...back.map((x) => x.i));
+      const ng = neg.find((x) => x.i === first);
+      if (ng) { act[first] = false; drop[first] = ng.R; } else { act[first] = true; drop[first] = null; }
+    } else if (neg.length) neg.forEach((x) => { act[x.i] = false; drop[x.i] = x.R; });
+    else { const b = back.reduce((g, x) => (x.w > g.w ? x : g)); act[b.i] = true; drop[b.i] = null; }
+  }
+  return { sols: run(act), active: act, drop, unstable: true };
 }
 
 // Druckwiderstand des Spriesses (mit oder ohne Knicken). Je Eingabe gemerkt: „leichtestes Profil“ und die Suche nach
@@ -672,6 +844,99 @@ function computeStrutResistance(name, { grade, Lk, gammaM, buckling }) {
   return { name, A: rec.A, fy: b.fy, g: rec.g, i: b.i, lambdaK: b.lambdaK, lambdaE: b.lambdaE, lambdaBar: b.lambdaBar, curve: b.curve, alpha: b.alpha, phi: b.phi, chi: b.chi, cls: b.cls, Aeff: b.Aeff, NplRd: (rec.A * b.fy) / gammaM / 1000, NRd: b.NRd, unsupported };
 }
 
+// ---- Eigengewicht des Spriesses als Biegung (Opus-Prüfung 26.12.2026, F4) ----
+// Ein langer Spriess biegt sich unter seinem Eigengewicht durch; die Druckkraft verstärkt das. Vorher stand das nur unter
+// „nicht nachgewiesen“ – bei 12 m breitem Graben mit ROR 219.1x5 waren das 97.9 % ✓ statt 111.7 % ✕.
+//   M_Ed = γ_G · g · cos α · L² / 8 (gelenkig von Longarine zu Longarine bzw. Steife von Kopf zu Fuss), γ_G = 1.35
+//   (ständige Einwirkung, EN 1990 Tab. A1.2(B)); N_Ed = N_d.
+// Stahl: Druck und Biegung nach EN 1993-1-1, 6.3.3, Gl. 6.61/6.62, Beiwerte nach Anhang B (Methode 2), C_m = C_mLT = 0.95
+// (Gleichstreckenlast, gelenkig, Tab. B.3 mit α_h = 0). Rundrohr: Tab. B.1 (Hohlprofil, nicht verdrehweich), eine Achse.
+// Walzprofil: Die Einbaulage ist offen, darum beide und die ungünstigere –
+//   Steg senkrecht: Biegung um y mit Biegedrillknicken χ_LT (6.3.2.2, allgemeiner Fall, Kurve a für h/b ≤ 2, sonst b;
+//   M_cr mit C₁ = 1.13, I_t ≈ (2 · b · t_f³ + (h − 2 · t_f) · t_w³) / 3 ohne Ausrundung, I_w = I_z · (h − t_f)² / 4),
+//   k_yy und k_zy nach Tab. B.2 (verdrehweich);
+//   Steg waagrecht: Biegung um z, kein Biegedrillknicken, k_yz und k_zz nach Tab. B.1.
+// Querschnittsklasse 1 und 2 mit W_pl, 3 mit W_el, 4 mit W_el · A_eff / A (Näherung der App für W_eff).
+// Ohne Knicknachweis (abgeschaltet): Querschnitt N/N_Rd + M/M_Rd ≤ 1 (EN 1993-1-1, 6.2.1 (7), linear).
+// Holz: EN 1995-1-1, 6.3.2, Gl. 6.23: σ_c,0,d / (k_c · f_c,0,d) + σ_m,d / f_m,d ≤ 1 mit f_m,k = 24 N/mm² (C24, EN 338),
+// ohne Höhenbeiwert k_h (sichere Seite).
+export const SELF_GAMMA_G = 1.35;
+const C_M = 0.95;
+const C_MLT = 0.95;
+// res: Widerstand aus strutResistance bzw. timberResistance; L: Stablänge [m]; cosA: Neigung; Nd [kN]
+export function strutBending(name, kind, res, { L, Lk, cosA = 1, Nd, grade, gammaM, buckling }) {
+  if (!res || !(L > 0) || !(Nd >= 0)) return null;
+  if (kind === 'timber') {
+    const s = res.s;
+    const g = (s.g * 9.81) / 1000; // kN/m
+    const Md = (SELF_GAMMA_G * g * cosA * L * L) / 8;
+    const W = s.shape === 'round' ? (Math.PI * s.d ** 3) / 32 : s.b ** 3 / 6; // mm³
+    const fmd = (TIMBER.kmod * TIMBER.fmk) / TIMBER.gammaM;
+    const sc = (Nd * 1000) / s.A;
+    const sm = (Md * 1e6) / W;
+    const eta = sc / (res.kc * res.fc0d) + sm / fmd;
+    return { kind, g, Md, W, fmd, sc, sm, eta };
+  }
+  if (kind !== 'rolled' || res.unsupported || !Number.isFinite(res.NRd)) return null;
+  const rec = profileRecord(name);
+  if (!rec) return null;
+  const fy = res.fy;
+  const g = (rec.g * 9.81) / 1000;
+  const Md = (SELF_GAMMA_G * g * cosA * L * L) / 8;
+  const cls = res.cls;
+  const aeff = cls === 4 && Number.isFinite(res.Aeff) ? res.Aeff / rec.A : 1;
+  const W = (pl, el) => (cls <= 2 ? pl : el * aeff);
+  const NRk = (cls === 4 && Number.isFinite(res.Aeff) ? res.Aeff : rec.A) * fy / 1000; // kN
+  const hollow = !Number.isFinite(rec.tw);
+  const MyRk = (W(rec.Wply, rec.Wy) * fy) / 1e6; // kNm
+  const MzRk = (W(rec.Wplz, rec.Wz) * fy) / 1e6;
+  if (!buckling) {
+    const eta = Nd / (NRk / gammaM) + Md / (Math.min(MyRk, hollow ? MyRk : MzRk) / gammaM);
+    return { kind, g, Md, cls, NRk, MRk: hollow ? MyRk : Math.min(MyRk, MzRk), axis: hollow ? 'y' : 'z', eta, cross: true };
+  }
+  const by = bucklingResistance(name, { grade, axis: 'y', Lk, gammaM1: gammaM, section: { A: rec.A, Iy: rec.Iy, Iz: rec.Iz } });
+  const chiY = hollow ? res.chi : by.chi;
+  const chiZ = res.chi;
+  const lamY = hollow ? res.lambdaBar : by.lambdaBar;
+  const lamZ = res.lambdaBar;
+  const ny = Nd / ((chiY * NRk) / gammaM);
+  const nz = Nd / ((chiZ * NRk) / gammaM);
+  const c12 = cls <= 2;
+  const kyy = c12 ? C_M * Math.min(1 + (lamY - 0.2) * ny, 1 + 0.8 * ny) : C_M * Math.min(1 + 0.6 * lamY * ny, 1 + 0.6 * ny);
+  if (hollow) {
+    // Rundrohr: χ_y = χ_z, Gl. 6.61 massgebend (k_zy = 0.6 · k_yy ≤ k_yy)
+    const eta = ny + (kyy * Md) / (MyRk / gammaM);
+    return { kind, g, Md, cls, NRk, chi: chiY, lam: lamY, n: ny, k: kyy, MRk: MyRk, axis: 'y', eta };
+  }
+  // Steg senkrecht: Biegung um y mit χ_LT
+  const E = 210000;
+  const G = 81000;
+  const It = (2 * rec.b * rec.tf ** 3 + (rec.h - 2 * rec.tf) * rec.tw ** 3) / 3;
+  const Iw = (rec.Iz * (rec.h - rec.tf) ** 2) / 4;
+  const Lmm = L * 1000;
+  const Mcr = (1.13 * Math.PI ** 2 * E * rec.Iz) / Lmm ** 2 * Math.sqrt(Iw / rec.Iz + (Lmm ** 2 * G * It) / (Math.PI ** 2 * E * rec.Iz)) / 1e6; // kNm
+  const lamLT = Math.sqrt(MyRk / Mcr);
+  const aLT = rec.h / rec.b <= 2 ? 0.21 : 0.34;
+  const phiLT = 0.5 * (1 + aLT * (lamLT - 0.2) + lamLT ** 2);
+  const chiLT = lamLT <= 0.2 ? 1 : Math.min(1, 1 / (phiLT + Math.sqrt(phiLT ** 2 - lamLT ** 2)));
+  const kzy = c12
+    ? (lamZ < 0.4 ? Math.min(0.6 + lamZ, 1 - (0.1 * lamZ * nz) / (C_MLT - 0.25)) : Math.max(1 - (0.1 * lamZ * nz) / (C_MLT - 0.25), 1 - (0.1 * nz) / (C_MLT - 0.25)))
+    : Math.max(1 - (0.05 * lamZ * nz) / (C_MLT - 0.25), 1 - (0.05 * nz) / (C_MLT - 0.25));
+  const up = { axis: 'y', chiLT, lamLT, Mcr, MRk: MyRk, k1: kyy, k2: kzy };
+  up.e61 = ny + (kyy * Md) / ((chiLT * MyRk) / gammaM);
+  up.e62 = nz + (kzy * Md) / ((chiLT * MyRk) / gammaM);
+  up.eta = Math.max(up.e61, up.e62);
+  // Steg waagrecht: Biegung um z
+  const kzz = c12 ? C_M * Math.min(1 + (2 * lamZ - 0.6) * nz, 1 + 1.4 * nz) : C_M * Math.min(1 + 0.6 * lamZ * nz, 1 + 0.6 * nz);
+  const kyz = c12 ? 0.6 * kzz : kzz;
+  const flat = { axis: 'z', MRk: MzRk, k1: kyz, k2: kzz };
+  flat.e61 = ny + (kyz * Md) / (MzRk / gammaM);
+  flat.e62 = nz + (kzz * Md) / (MzRk / gammaM);
+  flat.eta = Math.max(flat.e61, flat.e62);
+  const gov = up.eta >= flat.eta ? up : flat;
+  return { kind, g, Md, cls, NRk, chiY, chiZ, lamY, lamZ, ny, nz, up, flat, gov, axis: gov.axis, eta: gov.eta };
+}
+
 export function computeTrench(t) {
   if (t.wall === 'box') return computeBox(t);
   const Kah = t.kMode === 'phi' ? kahOf(t.phi) : t.kah;
@@ -682,37 +947,72 @@ export function computeTrench(t) {
   const warnings = [];
 
   // ---- Wand: Durchlaufträger von oben (s = 0 am Wandkopf), Gelände bei s = top, Sohle bei s = top + h ----
+  // Lagen nur auf Druck (compressionOnly, Entscheid 26.12.2026). Fuss frei (Opus-Prüfung 26.12., F7, „unsicher“, nicht
+  // übernommen): Vorgeschlagen war eine Hülle aus Rechteck und nicht umgelagertem Dreieck für den Kragarm unter der
+  // untersten Lage. Das freigegebene Verfahren (Lehmann, Rechteck von Gelände bis Sohle, Vorgabe „Fuss frei“) rechnet das
+  // Rechteck bis zur Sohle, die Kursfälle bestätigen es; die Umlagerung entlastet gerade die nachgiebigen Teile der Wand,
+  // also auch den auskragenden Fuss, und das Rechteck trägt schon 1.3-mal die klassische Resultierende. Keine freie
+  // Quelle verlangt dort das Dreieck – so gelassen, mit Hinweis im Lösungsweg. caseDefs bleibt eine Liste (ein Fall).
   const L = t.top + t.h;
   const levels = [...t.levels].sort((a, b) => a - b).map((z, i) => ({ name: levelName(i), z, s: t.top + z }));
   const supports = levels.map((x) => x.s);
   if (t.foot === 'pinned') supports.push(L);
-  const load = t.top > EPS ? [{ s: 0, q: 0 }, { s: t.top, q: 0 }, { s: t.top, q }, { s: L, q }] : [{ s: 0, q }, { s: L, q }];
-  const sol = solveBeam({ length: L, supports, load, fixedEnd: t.foot === 'fixed' });
-  if (!sol.ok) return { ok: false, error: sol.error };
-  const reactionAt = (s) => sol.reactions.find((r) => Math.abs(r.s - s) < 1e-6).R;
-  levels.forEach((x) => { x.R = reactionAt(x.s); });
-  const foot = t.foot === 'free' ? null : { R: reactionAt(L), M: t.foot === 'fixed' ? sol.at(L, 'left').M : 0 };
-  const Mown = maxAbsMoment(sol);
-  const MatOwn = governingMoment(sol).s;
+  const band = (qTop, qBot) => (t.top > EPS ? [{ s: 0, q: 0 }, { s: t.top, q: 0 }, { s: t.top, q: qTop }, { s: L, q: qBot }] : [{ s: 0, q: qTop }, { s: L, q: qBot }]);
+  const caseDefs = [{ key: 'rect', load: band(q, q) }];
   // Geneigter Spriess (Graben): Gegenwand mit den um Δz tieferen Lagen, gleicher Erddruck (siehe Kopf, 5.)
+  const inclined = t.layout !== 'pit' && t.strut.alpha > 0;
+  const dz = inclined ? oppositeDrop(t) : 0;
+  const extra = t.foot === 'pinned' ? [L] : [];
+  const fixedEnd = t.foot === 'fixed';
+  const cases = [];
+  for (const c of caseDefs) {
+    const beams = [{ length: L, pos: levels.map((x) => x.s), extra, load: c.load, fixedEnd }];
+    if (inclined) beams.push({ length: L, pos: levels.map((x) => x.s + dz), extra, load: c.load, fixedEnd });
+    const co = compressionOnly(levels.length, beams);
+    // Ohne die Lagen mit Zug ist die Wand nicht mehr stabil gelagert (z. B. Fuss frei mit nur einer tragenden Lage)
+    if (co.unstable) return { ok: false, error: 'unstable', path: inclined ? 'trench.strut.alpha' : 'trench.levels', out: levels.filter((_, i) => co.drop[i] !== null).map((x) => x.name), case: c.key };
+    const [cSol, oSol] = co.sols;
+    const at = (b, s) => b.reactions.find((r) => Math.abs(r.s - s) < 1e-6).R;
+    const own = maxAbsMoment(cSol);
+    const oM = inclined ? maxAbsMoment(oSol) : 0;
+    cases.push({
+      key: c.key, load: c.load, sol: cSol, oSol, active: co.active, drop: co.drop,
+      R: levels.map((x, i) => (co.active[i] ? at(cSol, x.s) : 0)),
+      Ro: inclined ? levels.map((x, i) => (co.active[i] ? at(oSol, x.s + dz) : 0)) : null,
+      foot: t.foot === 'free' ? null : { R: at(cSol, L), M: fixedEnd ? cSol.at(L, 'left').M : 0 },
+      oFoot: inclined && t.foot !== 'free' ? { R: at(oSol, L), M: fixedEnd ? oSol.at(L, 'left').M : 0 } : null,
+      Mown: own, Mat: governingMoment(cSol).s, Vown: cSol.Vmax.value,
+      oM, oMat: inclined ? governingMoment(oSol).s : 0, oV: inclined ? oSol.Vmax.value : 0,
+      M: Math.max(own, oM),
+    });
+  }
+  // massgebender Fall: grösstes Moment (bei gleichem das Rechteck)
+  const gc = cases.reduce((a, b) => (b.M > a.M + 1e-9 ? b : a));
+  const govOwn = cases.reduce((a, b) => (b.Mown > a.Mown + 1e-9 ? b : a));
+  const { sol, load, foot } = gc;
+  levels.forEach((x, i) => {
+    x.R = Math.max(...cases.map((c) => c.R[i]));
+    x.out = cases.every((c) => !c.active[i]);
+    const d = cases.filter((c) => c.drop[i] !== null);
+    if (d.length) x.drop = d.map((c) => ({ key: c.key, R: c.drop[i] }));
+    if (cases.length > 1) x.Rcase = cases.map((c) => c.R[i]);
+  });
+  const Mown = govOwn.Mown;
+  const MatOwn = govOwn.Mat;
+  const Vown = Math.max(...cases.map((c) => c.Vown));
   let opp = null;
-  if (t.layout !== 'pit' && t.strut.alpha > 0) {
-    const drop = oppositeDrop(t);
-    const oSupports = levels.map((x) => x.s + drop);
-    if (t.foot === 'pinned') oSupports.push(L);
-    const oSol = solveBeam({ length: L, supports: oSupports, load, fixedEnd: t.foot === 'fixed' });
-    if (!oSol.ok) return { ok: false, error: oSol.error, path: 'trench.strut.alpha' };
-    const oAt = (s) => oSol.reactions.find((r) => Math.abs(r.s - s) < 1e-6).R;
-    const oM = maxAbsMoment(oSol);
+  if (inclined) {
+    const govOpp = cases.reduce((a, b) => (b.oM > a.oM + 1e-9 ? b : a));
     opp = {
-      drop, sol: oSol, supports: oSupports, M: oM, Mat: governingMoment(oSol).s, Vmax: oSol.Vmax.value,
-      levels: levels.map((x) => ({ name: x.name, z: x.z + drop, s: x.s + drop, R: oAt(x.s + drop) })),
-      foot: t.foot === 'free' ? null : { R: oAt(L), M: t.foot === 'fixed' ? oSol.at(L, 'left').M : 0 },
+      drop: dz, sol: govOpp.oSol, supports: [...levels.map((x) => x.s + dz), ...extra], M: govOpp.oM, Mat: govOpp.oMat, Vmax: Math.max(...cases.map((c) => c.oV)),
+      levels: levels.map((x, i) => ({ name: x.name, z: x.z + dz, s: x.s + dz, R: Math.max(...cases.map((c) => c.Ro[i])) })),
+      foot: gc.oFoot,
     };
     opp.governs = opp.M > Mown + 1e-9;
     // Longarine und Spriess: je Lage die grössere Lagerkraft beider Wände
     levels.forEach((x, i) => { x.Ropp = opp.levels[i].R; x.Rw = Math.max(x.R, x.Ropp); });
   }
+  for (const x of levels) if (x.drop) warnings.push({ kind: 'levelOut', level: x.name, z: x.z, R: Math.min(...x.drop.map((d) => d.R)), keys: x.drop.map((d) => d.key), out: x.out });
   const Mwall = opp ? Math.max(Mown, opp.M) : Mown;
   const Mat = opp && opp.governs ? opp.Mat : MatOwn;
   let wall;
@@ -735,8 +1035,8 @@ export function computeTrench(t) {
     wall.best = lightest(familyNames('sheet', t.sheet.family), test);
     wall.bestAll = lightest(WALL_PROFILES.map((p) => p.n), test);
   }
-  Object.assign(wall, { L, supports, load, sol, levels, foot, Mat, Vmax: opp ? Math.max(sol.Vmax.value, opp.Vmax) : sol.Vmax.value, q, bw });
-  if (opp) Object.assign(wall, { opp, own: { M: Mown, Mat: MatOwn, Vmax: sol.Vmax.value } });
+  Object.assign(wall, { L, supports, load, sol, levels, foot, Mat, Vmax: opp ? Math.max(Vown, opp.Vmax) : Vown, q, bw, gov: gc.key, cases });
+  if (opp) Object.assign(wall, { opp, own: { M: Mown, Mat: MatOwn, Vmax: Vown } });
 
   // ---- Longarinen je Lage und Spriesse ----
   const w = t.waler;
@@ -760,49 +1060,85 @@ export function computeTrench(t) {
   let posts = [];
   let offsetM = 0;
   let offsetR = 0;
-  let liftUnit = null; // kleinste Lagerkraft je Last F = 1 über alle Versätze: { R, j, d }
+  let liftUnit = null; // grösste Zugkraft vor dem Ausfall je Last F = 1 über alle Versätze: { R, j, d }
+  let soldierUnstable = null; // Versatz, bei dem die Longarine nur noch einen Spriess hätte
+  let postsOf = postsAt;
+  let edgeOf = () => false;
   if (soldier) {
     const bT = t.post.spacing;
     const steps = 48;
-    // Last F = 1 je Träger, erster Träger bei d: grösstes |M|, grösste Lagerkraft r und kleinste (lo = −R, gesucht
-    // wird das grösste lo), exakt mit walerUnitTrain
+    // Last F = 1 je Träger, erster Träger bei d: grösstes |M| und grösste Lagerkraft r, exakt mit unitTrainPush
+    // (Spriesse nur auf Druck: einer mit Zug fällt aus, neu gerechnet). lo = Lagerkraft, die ein Spriess vor seinem
+    // Ausfall hätte (−R, gesucht das grösste); nur für die Anzeige „fällt aus“ in der Rechnung.
     const unit = (d) => {
       const ps = postsAt(d);
       if (!ps.length) return null;
-      const u1 = walerUnitTrain(ps, w);
-      const reactions = u1.R.map((R) => ({ R }));
-      const jLo = idxBy(reactions, (a, b, tol) => a < b - tol);
-      return { d, m: u1.M, r: Math.max(...u1.R), lo: -u1.R[jLo], j: jLo };
+      const u1 = unitTrainPush(ps, wSupports);
+      if (u1.unstable) return { d, m: Infinity, r: Infinity, lo: Infinity, j: 0, unstable: true };
+      const outs = Object.entries(u1.out);
+      const jLo = outs.length ? Number(outs.reduce((a, b) => (b[1] < a[1] ? b : a))[0]) : idxBy(u1.R.map((R) => ({ R })), (a, b, tol) => a < b - tol);
+      return { d, m: u1.M, r: Math.max(...u1.R), lo: outs.length ? -u1.out[jLo] : -u1.R[jLo], j: jLo, out: u1.out };
     };
     const wrap = (x) => { const v = x - bT * Math.floor(x / bT); return v < 1e-9 || v > bT - 1e-9 ? 0 : v; };
+    // Opus-Prüfung 26.12., F1: An einem Spriess, einer Feldmitte oder am Ende springt M bzw. R, wenn ein Träger darüber
+    // wandert; der grösste Wert liegt oft knapp daneben (trench-soldier mit a = 4.59 m: R 300.37 statt 335.37 kN, weil nur
+    // genau auf der Stelle gesucht wurde). Darum je Stelle auch knapp davor und danach (ε = 10⁻⁶ · b_T), ohne Rückfall
+    // auf 0 wie bei wrap.
+    const near = (x) => x - bT * Math.floor(x / bT);
+    const epsC = 1e-6 * bT;
     const cands = Array.from({ length: steps }, (_, k) => (k * bT) / steps);
-    for (const s of [Lw, ...wSupports, ...wSupports.slice(1).map((x) => x - w.a / 2)]) cands.push(wrap(s));
+    for (const s of [0, Lw, ...wSupports, ...wSupports.slice(1).map((x) => x - w.a / 2)]) {
+      cands.push(wrap(s));
+      for (const v of [near(s - epsC), near(s + epsC)]) if (v >= 0 && v < bT) cands.push(v);
+    }
     const best = { m: null, r: null, lo: null };
     const better = (key, u) => u && (!best[key] || u[key] > best[key][key] + 1e-9);
+    const top = { m: [], r: [], lo: [] };
+    let unstableAt = null;
     for (const d of cands) {
       const u = unit(d);
+      if (u && u.unstable) { unstableAt = unstableAt ?? d; continue; }
       for (const key of ['m', 'r', 'lo']) if (better(key, u)) best[key] = u;
+      if (u) for (const key of ['m', 'r', 'lo']) top[key].push(u);
     }
-    // fein nachsuchen: Schritt halbieren, nur Verbesserungen übernehmen
+    // fein nachsuchen: um die fünf besten Kandidaten je Grösse (nicht nur den besten – bei mehreren fast gleichen
+    // Spitzen lag die wahre manchmal neben dem zweitbesten Gitterpunkt) Schritt halbieren, nur Verbesserungen übernehmen
     for (const key of ['m', 'r', 'lo']) {
-      for (let hs = bT / steps / 2; best[key] && hs > bT * 1e-7; hs /= 2) {
-        const c = best[key].d;
-        for (const d of [c - hs, c + hs]) if (d >= 0 && d < bT) { const u = unit(d); if (better(key, u)) best[key] = u; }
+      const starts = top[key].sort((a, b) => b[key] - a[key]).slice(0, 5).map((u) => u.d);
+      for (const c0 of starts) {
+        let c = c0;
+        let cv = unit(c)[key];
+        for (let hs = bT / steps / 2; hs > bT * 1e-7; hs /= 2) {
+          for (const d of [c - hs, c + hs]) {
+            if (d < 0 || d >= bT) continue;
+            const u = unit(d);
+            if (!u || u.unstable) continue;
+            if (u[key] > cv + 1e-12) { c = d; cv = u[key]; }
+            if (better(key, u)) best[key] = u;
+          }
+        }
       }
     }
+    if (unstableAt !== null) soldierUnstable = unstableAt;
     // Träger knapp (unter 0.1 mm) neben einem Spriess oder einem Ende: genau darauf setzen, sonst bekäme die
-    // Longarine je Lage (beam.js, auch für die Skizze) ein winziges Element und damit Rundungsfehler
-    const snap = (d) => {
-      for (const p of postsAt(d)) {
-        for (const s of [0, Lw, ...wSupports]) if (Math.abs(s - p) > 1e-12 && Math.abs(s - p) < 1e-4) return wrap(d + s - p);
-      }
-      return d;
-    };
-    if (best.m) offsetM = snap(best.m.d);
-    if (best.r) offsetR = snap(best.r.d);
-    const lo = best.lo && unit(snap(best.lo.d));
+    // Longarine je Lage (beam.js, auch für die Skizze) ein winziges Element und damit Rundungsfehler. Je Träger, nicht
+    // die ganze Reihe verschieben: Die Zahl der Träger bleibt die des gefundenen Versatzes (F1: knapp neben dem Ende
+    // fehlt der Träger dort – beim Verschieben der Reihe auf δ = 0 kam er zurück, R 300.37 statt 335.37 kN)
+    postsOf = (d) => postsAt(d).map((p) => {
+      for (const s of [0, Lw, ...wSupports]) if (Math.abs(s - p) < 1e-4) return s;
+      return p;
+    });
+    if (best.m) offsetM = best.m.d;
+    if (best.r) offsetR = best.r.d;
+    const lo = best.lo && unit(best.lo.d);
     if (lo) liftUnit = { R: -lo.lo, j: lo.j, d: lo.d };
-    posts = postsAt(offsetM);
+    posts = postsOf(offsetM);
+    // Ein Träger stünde (bis 0.1 mm) genau an einem Ende der Longarine, ungünstiger ist er knapp daneben (nicht drauf)
+    edgeOf = (d) => {
+      const ps = postsAt(d);
+      const next = ps.length ? ps[ps.length - 1] + bT : Infinity;
+      return (next > Lw + 1e-12 && next - Lw < 1e-4) || d > bT - 1e-4;
+    };
   }
   const wRec = profileRecord(w.profile);
   const fy = STEEL_GRADES[t.grade];
@@ -811,8 +1147,9 @@ export function computeTrench(t) {
   // ohne Knicknachweis zählt eine (verborgene) eingegebene Knicklänge nicht
   const sKind = strutKind(t.strut.family);
   // Holz: Knicknachweis immer
-  const Lk = ((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null ? t.strut.lk : t.width / cosA;
+  // leer: Knicklänge = Stablänge zwischen den Longarinen (b − 2 · h_L) / cos α (Entscheid 26.12.2026; vorher b / cos α)
   const Lstrut = strutLength(t);
+  const Lk = ((sKind === 'rolled' && t.strut.buckling) || sKind === 'timber') && t.strut.lk !== null ? t.strut.lk : Lstrut;
   const strutRes = sKind === 'channel' ? channelResistance(t.strut.profile, Lstrut)
     : sKind === 'prop' ? propResistance(t.strut.profile)
     : sKind === 'timber' ? timberResistance(t.strut.profile, Lk)
@@ -822,19 +1159,27 @@ export function computeTrench(t) {
   const geo = pit ? rakerGeometry(t, levels.map((x) => x.z)) : null;
   const lkOf = (g) => (t.strut.buckling && t.strut.lk !== null ? t.strut.lk : g.L);
   if (pit) levels.forEach((lv, i) => { const g = geo.list[i]; lv.rake = { ...g, Lk: lkOf(g), res: strutResistance(t.strut.profile, { grade: t.grade, Lk: lkOf(g), gammaM: t.gammaM, buckling: t.strut.buckling }) }; });
+  // Rühlwand: Bei einer Trägerlage trug die Longarine nur noch einen Spriess (die anderen bekämen Zug) – sie kippt
+  if (soldier && soldierUnstable !== null) return { ok: false, error: 'unstable', path: 'trench.waler.a', waler: true, offset: soldierUnstable };
   for (const lv of levels) {
     const R = walerLoad(lv);
-    const ws = soldier
-      ? solveBeam({ length: Lw, supports: wSupports, load: [], points: posts.map((s) => ({ s, P: R })) })
-      : solveBeam({ length: Lw, supports: wSupports, load: [{ s: 0, q: R }, { s: Lw, q: R }] });
-    const wsR = soldier && Math.abs(offsetR - offsetM) > 1e-9 ? solveBeam({ length: Lw, supports: wSupports, load: [], points: postsAt(offsetR).map((s) => ({ s, P: R })) }) : ws;
-    // keine Lösung (z. B. winziger Spriessabstand, in validateTrench abgefangen): Fehler melden statt abstürzen
-    if (!ws.ok || !wsR.ok) return { ok: false, error: (ws.ok ? wsR : ws).error, path: 'trench.waler.a' };
+    // Longarine: Spriesse nur auf Druck (compressionOnly), wie die Lagen der Wand
+    const walerOn = (pts) => {
+      const co = compressionOnly(wSupports.length, [{ length: Lw, pos: wSupports, extra: [], load: pts ? [] : [{ s: 0, q: R }, { s: Lw, q: R }], points: pts ? pts.map((s) => ({ s, P: R })) : [] }]);
+      return co;
+    };
+    const coM = walerOn(soldier ? posts : null);
+    const coR = soldier && Math.abs(offsetR - offsetM) > 1e-9 ? walerOn(postsOf(offsetR)) : coM;
+    // keine Lösung: Longarine kippt (nur noch ein Spriess auf Druck) oder winziger Spriessabstand (validateTrench)
+    if (coM.unstable || coR.unstable) return { ok: false, error: 'unstable', path: 'trench.waler.a', waler: true, level: lv.name };
+    const ws = coM.sols[0];
+    const wsR = coR.sols[0];
     const M = maxAbsMoment(ws);
-    // Spriess auf Druck: grösste positive Lagerkraft der Longarine (eine negative ist Zug, siehe lift)
+    // Spriess auf Druck: grösste Lagerkraft der Longarine
     const jMax = idxBy(wsR.reactions, (a, b, tol) => a > b + tol);
     const Rmax = wsR.reactions[jMax];
-    lv.waler = { sol: ws, M, Rmax: Rmax.R, RmaxAt: Rmax.s, RmaxIdx: jMax, ...bending(M, t.gammaF, t.gammaM, fy, w.count * wRec.Wy) };
+    const RmaxIdx = wSupports.findIndex((s) => Math.abs(s - Rmax.s) < 1e-6);
+    lv.waler = { sol: ws, M, Rmax: Rmax.R, RmaxAt: Rmax.s, RmaxIdx, active: coM.active, ...bending(M, t.gammaF, t.gammaM, fy, w.count * wRec.Wy) };
     const cA = pit ? Math.cos(lv.rake.alpha * RAD) : cosA;
     const tA = pit ? Math.tan(lv.rake.alpha * RAD) : tanA;
     const res = pit ? lv.rake.res : strutRes;
@@ -845,22 +1190,27 @@ export function computeTrench(t) {
     const eta = res.kind === 'channel' ? (N > 0 ? N / res.Fzul : 0)
       : res.kind === 'prop' ? Infinity
       : Nd > 0 ? (Number.isFinite(res.NRd) && res.NRd > 0 ? Nd / res.NRd : Infinity) : 0;
-    lv.strut = { N, Nd, V: Rmax.R * tA, NRd: res.NRd, eta };
-    // Zug in einem Spriess (Lagerkraft der Longarine < 0), nur wenn die Lage selbst Druck bekommt (sonst Warnung „tension“);
-    // Rühlwand: kleinste Lagerkraft über alle Versätze der Träger
+    // Eigengewicht als Biegung (F4): Ausnutzung aus Druck und Biegung, nie kleiner als die aus Druck allein
+    // Art aus der Eingabe (strutResistance trägt kein kind; Schrägsteifen der Baugrube sind Walzprofile)
+    const bKind = pit ? 'rolled' : sKind;
+    const bend = bKind === 'rolled' || bKind === 'timber'
+      ? strutBending(t.strut.profile, bKind, res, { L: pit ? lv.rake.L : Lstrut, Lk: pit ? lv.rake.Lk : Lk, cosA: cA, Nd: Math.max(0, Nd), grade: t.grade, gammaM: t.gammaM, buckling: bKind === 'timber' || t.strut.buckling })
+      : null;
+    lv.strut = { N, Nd, V: Rmax.R * tA, NRd: res.NRd, etaN: eta, bend, eta: bend && Number.isFinite(eta) ? Math.max(eta, bend.eta) : eta };
+    // Spriess fällt aus (bekäme Zug: Die Longarine zieht dort am Spriess, Entscheid 26.12.2026): gerechnet ist ohne ihn.
+    // Kanaldielen: aus der Rechnung der Longarine; Rühlwand: bei der ungünstigsten Trägerlage (grösste Zugkraft vor dem
+    // Ausfall, über alle Versätze). lift heisst das Feld weiter (Skizze, Rechenweg).
     let lift = null;
     if (R > 1e-6) {
       if (soldier) {
         if (liftUnit && liftUnit.R * R < -1e-6) lift = { R: liftUnit.R * R, j: liftUnit.j, s: wSupports[liftUnit.j], offset: liftUnit.d };
       } else {
-        const jLo = idxBy(ws.reactions, (a, b, tol) => a < b - tol);
-        if (ws.reactions[jLo].R < -1e-6) lift = { R: ws.reactions[jLo].R, j: jLo, s: ws.reactions[jLo].s };
+        const d = coM.drop.map((x, j) => ({ R: x, j })).filter((x) => x.R !== null);
+        if (d.length) { const lo = d.reduce((a, b) => (b.R < a.R ? b : a)); lift = { R: lo.R, j: lo.j, s: wSupports[lo.j], all: d.map((x) => x.j) }; }
       }
     }
     lv.strut.lift = lift;
-    if (lift) warnings.push({ kind: 'strutLift', level: lv.name, z: lv.z, strut: lift.j + 1, R: lift.R });
-    if (lv.R < -1e-6) warnings.push({ kind: 'tension', level: lv.name, z: lv.z, R: lv.R });
-    if (opp && lv.Ropp < -1e-6) warnings.push({ kind: 'tension', level: lv.name, z: lv.z + opp.drop, R: lv.Ropp, opp: true });
+    if (lift) warnings.push({ kind: 'strutOut', level: lv.name, z: lv.z, strut: lift.j + 1, struts: lift.all ? lift.all.map((j) => j + 1) : [lift.j + 1], R: lift.R, soldier });
   }
   const govWaler = levels.reduce((m, x) => (x.waler.M > m.waler.M ? x : m), levels[0]);
   // Baugrube: Die Steifen sind verschieden lang, massgebend ist die grösste Ausnutzung (bei gleicher die grössere Kraft)
@@ -873,7 +1223,7 @@ export function computeTrench(t) {
   if (opp) warnings.push({ kind: 'inclined', alpha: t.strut.alpha, drop: opp.drop });
   if (govRes.unsupported) warnings.push({ kind: 'strutUnsupported', name: t.strut.profile, text: govRes.unsupported });
   const waler = {
-    L: Lw, supports: wSupports, posts, offsetM, offsetR, rec: wRec, count: w.count, fy, gov: govWaler,
+    L: Lw, supports: wSupports, posts, offsetM, offsetR, edgeM: soldier && edgeOf(offsetM), edgeR: soldier && edgeOf(offsetR), rec: wRec, count: w.count, fy, gov: govWaler,
     best: lightest(familyNames('rolled', w.family), (n) => {
       const r = profileRecord(n);
       return r && { ok: w.count * r.Wy >= govWaler.waler.Wreq - 1e-6, g: w.count * r.g, W: w.count * r.Wy };
@@ -881,23 +1231,26 @@ export function computeTrench(t) {
   };
   const strut = {
     kind: sKind, L: pit ? govStrut.rake.L : Lstrut,
-    name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: sKind === 'timber' || t.strut.buckling,
+    name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, etaN: govStrut.strut.etaN, bend: govStrut.strut.bend, buckling: sKind === 'timber' || t.strut.buckling,
     // leichtestes Profil: alle Lagen (Baugrube: jede mit ihrer Knicklänge)
     // Holz: nur Querschnitte gleicher Form (Rundholz bzw. Kantholz)
     best: sKind === 'prop' ? null : sKind === 'timber' ? (govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', 'HOLZ').filter((n) => timberStrut(n).shape === timberStrut(t.strut.profile).shape), (n) => {
       const x = timberResistance(n, Lk);
-      return { ok: x.NRd >= govStrut.strut.Nd - 1e-6, g: x.g, NRd: x.NRd };
+      const bd = strutBending(n, 'timber', x, { L: Lstrut, cosA, Nd: govStrut.strut.Nd });
+      return { ok: x.NRd >= govStrut.strut.Nd - 1e-6 && (!bd || bd.eta <= 1 + 1e-9), g: x.g, NRd: x.NRd };
     }) : null) : sKind === 'channel' ? (govStrut.strut.N > 0 ? lightest(familyNames('rolled', 'KS'), (n) => {
       const x = channelStrut(n);
       return { ok: channelFits(x, Lstrut) && x.Fzul >= govStrut.strut.N - 1e-6, g: x.g, Fzul: x.Fzul, s: x };
     }) : null) : govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', t.strut.family), (n) => {
-      const cases = pit ? levels.map((lv) => ({ Lk: lv.rake.Lk, Nd: lv.strut.Nd })) : [{ Lk, Nd: govStrut.strut.Nd }];
+      const cases = pit ? levels.map((lv) => ({ Lk: lv.rake.Lk, Nd: lv.strut.Nd, L: lv.rake.L, cosA: Math.cos(lv.rake.alpha * RAD) })) : [{ Lk, Nd: govStrut.strut.Nd, L: Lstrut, cosA }];
       let r = null;
       let ok = true;
       for (const c of cases) {
         const x = strutResistance(n, { grade: t.grade, Lk: c.Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
         if (!x) return null;
         if (!(Number.isFinite(x.NRd) && x.NRd >= c.Nd - 1e-6)) ok = false;
+        const bd = ok && strutBending(n, 'rolled', x, { L: c.L, Lk: c.Lk, cosA: c.cosA, Nd: Math.max(0, c.Nd), grade: t.grade, gammaM: t.gammaM, buckling: t.strut.buckling });
+        if (bd && bd.eta > 1 + 1e-9) ok = false;
         if (!r || x.NRd / Math.max(c.Nd, 1e-9) < r.NRd / Math.max(r.Nd, 1e-9)) r = { ...x, Nd: c.Nd };
       }
       return { ok, g: r.g, NRd: r.NRd };

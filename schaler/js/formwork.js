@@ -23,6 +23,7 @@ const AUTO_STEP = 0.05; // m: Raster der automatischen Gurtlage
 const BEAM_SPACING_DEFAULT = 0.4; // m: Trägerabstand in der Ansicht, wenn keiner eingegeben ist
 
 const roundDown = (value, step) => Math.round(Math.floor(value / step + 1e-9) * step * 1e6) / 1e6;
+const roundUp = (value, step) => Math.round(Math.ceil(value / step - 1e-9) * step * 1e6) / 1e6;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
 // Grundriss für die Steiggeschwindigkeit: Wand L × d oder Stütze a × b
@@ -39,8 +40,17 @@ export const COLUMN_TIE_CLEAR = 0.2;
 
 // Stellen gleichmässig über eine Länge L verteilen (Anker je Gurt, Stützböcke, Träger), jede Stelle mit höchstens
 // amax Einflussbreite: n = ⌈L/amax⌉ Stellen im Abstand s, Randabstand r = (L − (n − 1)·s)/2 auf beiden Seiten.
-// s = L/n auf 5 cm abgerundet; wird dadurch der Rand zu breit (r + s/2 > amax), auf 1 cm, sonst genau L/n.
-// Einflussbreite: innen s, am Rand r + s/2 (beides ≤ amax).
+// s = L/n auf 5 cm gerundet, ab- oder aufgerundet: Gültig ist eine Variante mit s ≤ amax, Rand r ≥ 0 und
+// Einflussbreite am Rand r + s/2 ≤ amax; von zwei gültigen gilt die mit dem kleineren Rand r (also die aufgerundete),
+// solange dabei der Rand mindestens s/4 bleibt (Änderungsprüfung 26.12.: L = 19.01 m, a = 1.00 m gab aufgerundet
+// s = 1.00, r = 0.005 m – ein Anker im Stirnbrett; abgerundet s = 0.95, r = 0.48 m). Abgerundet ist r stets ≥ s/2.
+// Ist auf 5 cm keine gültig, dasselbe auf 1 cm, sonst genau L/n. Einflussbreite: innen s, am Rand r + s/2 (≤ amax).
+// Opus-Prüfung 26.12., F2 (Entscheid des Nutzers „Anker gleichmässiger verteilen“): Bis dahin nur abgerundet, der
+// Rest ging an die Ränder. wall-members (L = 12 m) mit a = 1.45 m gab s = 1.30, r = 0.80 m: Der Kragarm am Gurtende
+// bestimmte Gurt (101 %) und Ebenheit (141 %), schlechter als mit a = 1.50 m (92 % / 112 %) – ein kleinerer Abstand
+// machte das Ergebnis schlechter. Aufgerundet: dieselben neun Anker mit s = 1.35, r = 0.60 m.
+// round: 'down' | 'up' | 'exact' (L/n liegt im Raster bzw. step 0), upWhy: warum aufgerundet nicht ging ('a': s > amax,
+// 'r': letzte Stelle ausserhalb der Wand, 'e': Rand unter s/4) – für den Lösungsweg.
 // minN: kleinste Anzahl (Anker je Gurt, Böcke je Wand: 2, sonst dreht die Schalung um die eine Stelle)
 export function spreadPoints(L, amax, minN = 1) {
   if (!(amax > 0) || !Number.isFinite(amax)) throw new RangeError(`spreadPoints: Einflussbreite ${amax}`);
@@ -54,18 +64,25 @@ export function spreadPoints(L, amax, minN = 1) {
   if (n === 1) return { n, s: 0, r: round6(L / 2), xs: [round6(L / 2)], edge: L, width: L, step: 0, L, amax };
   let s = L / n;
   let step = 0;
+  let round = 'exact';
+  let upWhy = null;
+  const valid = (sx) => sx <= amax + 1e-9 && (L - (n - 2) * sx) / 2 <= amax + 1e-9 && L - (n - 1) * sx >= -1e-9;
   for (const st of [0.05, 0.01]) {
-    const sx = roundDown(L / n, st);
-    if ((L - (n - 2) * sx) / 2 <= amax + 1e-9) {
-      s = sx;
-      step = st;
-      break;
-    }
+    const down = roundDown(L / n, st);
+    const up = roundUp(L / n, st);
+    const edgeOk = (sx) => (L - (n - 1) * sx) / 2 >= sx / 4 - 1e-9;
+    const pick = [up, down].find((sx) => valid(sx) && (sx !== up || Math.abs(up - down) < 1e-9 || edgeOk(sx)));
+    if (pick === undefined) continue;
+    s = pick;
+    step = st;
+    round = Math.abs(up - down) < 1e-9 ? 'exact' : pick === up ? 'up' : 'down';
+    if (round === 'down') upWhy = up > amax + 1e-9 ? 'a' : !valid(up) ? 'r' : 'e';
+    break;
   }
   const r = round6((L - (n - 1) * s) / 2);
   const xs = Array.from({ length: n }, (_, i) => round6(r + i * s));
   const edge = round6(r + s / 2);
-  return { n, s, r, xs, edge, width: Math.max(s, edge), step, L, amax };
+  return { n, s, r, xs, edge, width: Math.max(s, edge), step, round, upWhy, L, amax };
 }
 
 // Automatische Gurtlage: unterster Gurt in u über der Unterkante, oberster in o unter der Oberkante der Schalung.
@@ -320,15 +337,26 @@ function capSpacing(t, out) {
   for (const r of t.rows) if (!r.own) {
     r.a = t.a;
     r.Z = r.R * r.a;
-    r.eta = r.Z / t.F;
+    r.eta = (t.k * r.Z) / t.F;
   }
   t.etaMax = Math.max(...t.rows.map((r) => r.eta));
   return t;
 }
+// Bockabstand „berechnen“ ebenso höchstens L (Opus-Prüfung 26.12., F4, Entscheid des Nutzers „Bockabstand höchstens
+// Wandlänge“): e = Tragkraft / F_A war nur durch e_max der Belastungstabelle begrenzt, also nicht beim eigenen Bock und
+// bei Böcken ohne Tabelle (single-brace, eigener Bock, L = 1.25 m, H = 1.0 m: e = 10.15 m, Anker des Stützbocks
+// 99.7 % massgebend; mit e = L 12 %). Ab e ≥ L stehen ohnehin zwei Böcke an der Wand (spreadPoints, minN = 2);
+// gerechnet und gezeigt wird e = L, Kräfte je Bock und η mit e = L (sichere Seite, wirklich trägt jeder L/2).
+// eFree: der Abstand aus Anker und Tabelle allein (eCalc bzw. e_max), ohne die Begrenzung.
+function capBrace(b, out) {
+  if (b.mode !== 'calc' || !(b.e > out.length + 1e-9)) return b;
+  return { ...braceAt(b, out.length), eFree: b.e, capped: true };
+}
 // Abstand aus dem Anker allein, ohne die Begrenzung auf die Wandlänge: Daran misst sich „Anker zu schwach“ (unter
 // MIN_SPACING). Mit a = L meldete eine Wand mit L < 5 cm den Fehler, obwohl der Anker 1.27 m erlaubte
-// (Änderungsprüfung 5, Fund 1: wall-din mit L = 0.04 m).
+// (Änderungsprüfung 5, Fund 1: wall-din mit L = 0.04 m). Beim Bock ebenso (eFree).
 const rawSpacing = (t) => (t.capped ? t.aCalc : t.a);
+const rawBrace = (b) => (b.capped ? b.eFree : b.e);
 function tooClose(out, path, design) {
   out.tooClose = { path, design };
   return out;
@@ -344,7 +372,10 @@ export function computeFormwork(model, opt = {}) {
   const stack = panelData ? panelStack(panelData, model.system.panel.stack, H) : null;
   // H_S nur aus dem sichtbaren Feld (Frischbeton, Trägerschalung); Flüssigkeit: H ist die Schalungshöhe
   const top = stack ? stack.h : Math.max(H, (p.method !== 'liquid' && p.top) || H);
-  const out = { H, top, warnings: [] };
+  // Opus-Prüfung 26.12., F3: zulässige Herstellerwerte (Anker, Doka-Riegel, Stützbock, p_zul) enthalten γ_F = 1.5 –
+  // bei γ_F > 1.5 im Verhältnis γ_F/1.5 verschärft (wie der Katalogträger), darunter unverändert
+  const kZul = zulScale(model.members);
+  const out = { H, top, warnings: [], kZul };
   const needsRate = rateMethod(p.method);
   if (needsRate) {
     out.plan = { ...p.plan, A: planArea(p.plan) };
@@ -367,7 +398,15 @@ export function computeFormwork(model, opt = {}) {
     if (exact && pr.k1.how === 'above') out.warnings.push({ key: 'tEAbove', tE: pr.k1.tE });
     // σ = γ·H (über 7 m/h oder gekappt): das Druckbild ist schon ganz hydrostatisch, das Wandern ändert nichts (Ä-8)
     if (exact && pr.hE < H - 1e-9) out.warnings.push({ key: 'wander', hE: pr.hE });
-    if (pr.temp && pr.temp.capped) out.warnings.push({ key: 'tempCap', dT: pr.temp.dT });
+    // Opus-Prüfung 26.12., F1: Die Temperaturkorrektur der DIN 18218 gilt nur bis ΔT = 10 K (F1–F4) bzw. 5 K (F5, F6,
+    // SVB), sonst ist das Erstarrungsende neu zu bestimmen – DIN 18218:2010, S. 10, nach S. Bouvier, Kalkulation von
+    // Betonarbeiten, Masterarbeit TU Graz 2011, Abschn. 6.3.2, S. 88
+    // (https://diglib.tugraz.at/download.php?id=576a77e81033d&location=browse); ebenso die Hilfe des
+    // PERI-Schalungslastenrechners. Kälter (Zuschlag): Warnung mit „!“, der wirkliche Druck kann darüber liegen; gilt
+    // ohnehin γ·H (exact falsch), liegt das Ergebnis auf der sicheren Seite – dann wie wärmer (Abschlag) nur ein Hinweis
+    const tLim = isFlowing(pr.cls) ? 5 : 10;
+    if (pr.temp && !pr.temp.off && Math.abs(pr.temp.dT) > tLim + 1e-9) out.warnings.push({ key: 'tempRange', dT: pr.temp.dT, limit: tLim, colder: pr.temp.dT < 0, safe: !exact, capped: !!pr.temp.capped });
+    else if (pr.temp && pr.temp.capped) out.warnings.push({ key: 'tempCap', dT: pr.temp.dT });
   }
   if (p.method === 'es' && (pr.k.how === 'below' || pr.k.how === 'above')) out.warnings.push({ key: 'esTemp', temp: p.es.temp });
   if (pr.capped) out.warnings.push({ key: 'capped', raw: pr.raw, hydro: pr.hydro, outside: p.method === 'din' && ((!isFlowing(pr.cls) && H > DIN_H_MAX + 1e-9) || pr.k1.how === 'above') });
@@ -380,7 +419,7 @@ export function computeFormwork(model, opt = {}) {
   if (stack) {
     // Rahmenschalung: der Druck darf den zulässigen Frischbetondruck des Systems nicht überschreiten; das Element
     // trägt ihn zu den Ankerlagen (vereinfacht als Durchlaufträger über die Ankerlagen)
-    out.panel = { ...panelData, id: sys.panel.type, stack, auto: sys.panel.stack === 'auto', eta: out.pressure.sigma / panelData.pzul };
+    out.panel = { ...panelData, id: sys.panel.type, stack, auto: sys.panel.stack === 'auto', k: kZul, eta: (kZul * out.pressure.sigma) / panelData.pzul };
   }
   const load = out.profile.map((pt) => ({ s: pt.y, q: pt.p }));
   // Trägerschalung und Stütze mit Ankern (zweihäuptig, rückverankert): Anker als reine Zuglager (tensionOnly).
@@ -477,16 +516,16 @@ export function computeFormwork(model, opt = {}) {
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
-    out.ties = capSpacing(tieDesign(out.reactions, tieIn, out.back.F), out);
+    out.ties = capSpacing(tieDesign(out.reactions, tieIn, out.back.F, kZul), out);
     if (rawSpacing(out.ties) < MIN_SPACING) return tooClose(out, 'system.back.base', out.ties);
     out.tieRow = rowOf(out.ties.a);
     out.tieCount = tieCount(out, gurts);
   } else if (sys.kind === 'double') {
     if (out.column) {
-      out.ties = columnTieDesign(out.reactions, sys.tie, out.length);
+      out.ties = columnTieDesign(out.reactions, sys.tie, out.length, kZul);
       out.tieRow = { n: 2, xs: [-COLUMN_TIE_CLEAR, out.length + COLUMN_TIE_CLEAR], column: true, L: out.length };
     } else {
-      out.ties = capSpacing(tieDesign(out.reactions, tieIn), out);
+      out.ties = capSpacing(tieDesign(out.reactions, tieIn, null, kZul), out);
       if (rawSpacing(out.ties) < MIN_SPACING) return tooClose(out, sys.tie.type === 'custom' ? 'system.tie.F' : 'system.tie.type', out.ties);
       out.tieRow = rowOf(out.ties.a);
     }
@@ -494,19 +533,24 @@ export function computeFormwork(model, opt = {}) {
   } else {
     const brace = resolveBrace(sys.brace);
     // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
-    brace.emax = frameEmax(brace.frameData, H, out.pressure.sigma);
+    // emax, pmax: Grenzen mit dem Lastbeiwert (Tabellenwert · 1.5/γ_F bei γ_F > 1.5, Opus-Prüfung 26.12., F3);
+    // emaxTab, pmaxTab: die Werte der Tabelle
+    brace.k = kZul;
+    brace.emaxTab = frameEmax(brace.frameData, H, out.pressure.sigma);
+    brace.emax = brace.emaxTab ? brace.emaxTab / kZul : brace.emaxTab;
     brace.outside = !!brace.emax && !frameRow(brace.frameData, H, out.pressure.sigma);
-    brace.pmax = framePmax(brace.frameData, H); // p_max nach der Tabellenzeile der Höhe H (RA3)
-    out.brace = braceDesign(out.reactions, brace);
-    if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
+    brace.pmaxTab = framePmax(brace.frameData, H); // p_max nach der Tabellenzeile der Höhe H (RA3)
+    brace.pmax = brace.pmaxTab ? brace.pmaxTab / kZul : brace.pmaxTab;
+    out.brace = capBrace(braceDesign(out.reactions, brace), out);
+    if (rawBrace(out.brace) < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e, 2);
     // Grenzen des Herstellers als Nachweis, nicht nur als Hinweis (Prüfrunde 14.12.): Frischbetondruck bis p_max,
     // vorgegebener Bockabstand bis zur grössten Einflussbreite der Belastungstabelle
     const fd = out.brace.frame;
     const lim = [];
     const pLim = out.brace.pmax;
-    if (fd && pLim) lim.push({ kind: 'p', eta: out.pressure.sigma / pLim, value: out.pressure.sigma, max: pLim, byH: !!fd.pmax && pLim < fd.pmax - 1e-9, H });
-    if (out.brace.emax && out.brace.mode === 'given') lim.push({ kind: 'e', eta: out.brace.e / out.brace.emax, value: out.brace.e, max: out.brace.emax });
+    if (fd && pLim) lim.push({ kind: 'p', eta: out.pressure.sigma / pLim, value: out.pressure.sigma, max: pLim, tab: out.brace.pmaxTab, byH: !!fd.pmax && out.brace.pmaxTab < fd.pmax - 1e-9, H });
+    if (out.brace.emax && out.brace.mode === 'given') lim.push({ kind: 'e', eta: out.brace.e / out.brace.emax, value: out.brace.e, max: out.brace.emax, tab: out.brace.emaxTab });
     out.brace.limit = lim.length ? { parts: lim, eta: Math.max(...lim.map((x) => x.eta)) } : null;
   }
   // Ansicht: Träger im Abstand a_T bzw. Elementstösse der Rahmenschalung (Standardbreite, Rest am Ende)
@@ -584,7 +628,7 @@ function spacingByWaler(out, model, rowOf) {
   let a = null;
   // Suche höchstens ab A_SEARCH_MAX: bei sehr grosser Ankertragkraft (a0 = F/R) sonst zehntausende Schritte (RA-1)
   // auf die Wandlänge begrenzter Abstand (capSpacing): weiter im 5-cm-Raster suchen, wie ohne Begrenzung
-  const aTop = Math.min(tie && out.ties.capped ? roundDown(a0, SPACING_STEP) : a0, A_SEARCH_MAX);
+  const aTop = Math.min((tie ? out.ties.capped : out.brace.capped) ? roundDown(a0, SPACING_STEP) : a0, A_SEARCH_MAX);
   for (let k = aTop < a0 ? 0 : 1; aTop - SPACING_STEP * k >= WALER_A_MIN - 1e-9; k++) {
     const ak = round6(aTop - SPACING_STEP * k);
     const sk = state(trial(ak));
@@ -614,13 +658,13 @@ function spacingByWaler(out, model, rowOf) {
 
 // Anker bzw. Bock mit kleinerem Abstand: Kräfte je Stelle im Verhältnis (alle linear in a bzw. e)
 function tieAt(ties, a) {
-  const rows = ties.rows.map((r) => (r.own ? r : { ...r, a, Z: r.R * a, eta: (r.R * a) / ties.F }));
+  const rows = ties.rows.map((r) => (r.own ? r : { ...r, a, Z: r.R * a, eta: (ties.k * r.R * a) / ties.F }));
   return { ...ties, rows, a, etaMax: Math.max(...rows.map((r) => r.eta)) };
 }
 function braceAt(b, e) {
   const k = e / b.e;
   const per = Object.fromEntries(Object.entries(b.per).map(([key, v]) => [key, v * k]));
-  return { ...b, e, per, eta: per.FA / b.anchorF };
+  return { ...b, e, per, eta: (b.k * per.FA) / b.anchorF };
 }
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
@@ -757,10 +801,11 @@ export function resolveBrace(brace) {
 
 // Anker der zweihäuptigen Wand: Abstand aus der Tragkraft (Gebrauchslast, charakteristisch verglichen) oder Kräfte
 // bei vorgegebenem Abstand. tie: { type, F (eigene), spacingMode: 'calc' | 'given', spacing }
-export function tieDesign(reactions, tie, Fcap = null) {
+// k: Lastbeiwert für die zulässige Tragkraft, max(γ_F; 1.5)/1.5 (Opus-Prüfung 26.12., F3): η = k · Z / F, a_erf = F / (k · R)
+export function tieDesign(reactions, tie, Fcap = null, k = 1) {
   const F = Fcap !== null ? Fcap : tieBar(tie).F;
   const rows = reactions.map((r) => {
-    const aReq = r.R > 1e-9 ? F / r.R : Infinity;
+    const aReq = r.R > 1e-9 ? F / (k * r.R) : Infinity;
     return { name: r.name, R: r.R, aReq, ...(r.out ? { out: true } : {}) };
   });
   // Lagen mit eigenem Abstand (liegende Elemente der Rahmenschalung) für sich: a_L,erf gegen a_L
@@ -773,20 +818,20 @@ export function tieDesign(reactions, tie, Fcap = null) {
     r.own = own[i];
     r.a = own[i] ? tie.levelA[i] : aChosen;
     r.Z = r.R * r.a;
-    r.eta = r.Z / F;
+    r.eta = (k * r.Z) / F;
   });
   const lyRows = rows.filter((_, i) => own[i]);
   const lying = lyRows.length ? { governing: minA(lyRows), aReq: minA(lyRows).aReq, a: lyRows[0].a } : null;
-  return { F, rows, governing, aReq: governing.aReq, a: aChosen, lying, mode: tie.spacingMode, etaMax: Math.max(...rows.map((r) => r.eta)) };
+  return { F, k, rows, governing, aReq: governing.aReq, a: aChosen, lying, mode: tie.spacingMode, etaMax: Math.max(...rows.map((r) => r.eta)) };
 }
 
 // Anker einer Stützenschalung: je Gurt und Richtung zwei Anker aussen neben dem Beton; die Gurtkraft R (je m) wirkt
 // auf der Breite w der Stütze (breitere Seite), jeder Anker trägt die Hälfte: Z = R·w/2.
-export function columnTieDesign(reactions, tie, w) {
+export function columnTieDesign(reactions, tie, w, k = 1) {
   const F = tieBar(tie).F;
-  const rows = reactions.map((r) => ({ name: r.name, R: r.R, Z: (r.R * w) / 2, eta: (r.R * w) / 2 / F, ...(r.out ? { out: true } : {}) }));
+  const rows = reactions.map((r) => ({ name: r.name, R: r.R, Z: (r.R * w) / 2, eta: (k * r.R * w) / 2 / F, ...(r.out ? { out: true } : {}) }));
   const governing = rows.reduce((g, r) => (r.eta > g.eta ? r : g), rows[0]);
-  return { F, rows, governing, column: true, w, mode: 'column', etaMax: governing.eta };
+  return { F, k, rows, governing, column: true, w, mode: 'column', etaMax: governing.eta };
 }
 
 // Stützbock der einhäuptigen Wand: Pfosten mit den Gurtkräften, Strebe von der Höhe h_d zum Fusspunkt im
@@ -824,19 +869,26 @@ export function braceDesign(reactions, brace) {
     anchor.UV = anchor.U * Math.sin(rad(anchor.gamma));
     anchor.UH = anchor.U * Math.cos(rad(anchor.gamma));
   }
-  const eReq = anchor.FA > 1e-9 ? brace.anchorF / anchor.FA : Infinity;
+  // k: Lastbeiwert für die zulässige Ankerkraft (Opus-Prüfung 26.12., F3), emax bereits mit 1.5/γ_F
+  const k = Number.isFinite(brace.k) ? brace.k : 1;
+  const eReq = anchor.FA > 1e-9 ? brace.anchorF / (k * anchor.FA) : Infinity;
   const eCalc = roundDown(eReq, SPACING_STEP);
   const emax = brace.emax || null;
-  const e = brace.spacingMode === 'given' ? brace.spacing : emax ? Math.min(eCalc, emax) : eCalc;
+  // mit dem Lastbeiwert verschärfte Tabellengrenze (k > 1) für „berechnen“ ebenfalls auf 5 cm abgerundet
+  const eLim = emax && k > 1 + 1e-9 ? roundDown(emax, SPACING_STEP) : emax;
+  const e = brace.spacingMode === 'given' ? brace.spacing : eLim ? Math.min(eCalc, eLim) : eCalc;
   const per = { M: M * e, H: H * e, Sh: Sh * e, S: S * e, Z: Z * e, D: D * e, FA: anchor.FA * e };
   if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
   if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, pmax: brace.pmax || null, outside: !!brace.outside, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, k, eta: (k * per.FA) / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, eLim, pmax: brace.pmax || null, emaxTab: brace.emaxTab || null, pmaxTab: brace.pmaxTab || null, outside: !!brace.outside, limited: brace.spacingMode !== 'given' && !!eLim && eCalc > eLim + 1e-9 };
 }
 
 // Lastbeiwert für den Vergleich mit einem zulässigen Herstellerwert (R_d = 1.5 · zul): mindestens 1.5
 export const zulFactor = (gammaF) => Math.max(gammaF, DESIGN_FACTOR);
+// Verschärfung der zulässigen Herstellerwerte (Anker, Doka-Riegel, Stützbock, p_zul der Rahmenschalung) im Verhältnis
+// max(γ_F; 1.5)/1.5 (Opus-Prüfung 26.12., F3): Sie enthalten 1.5; γ_F ≤ 1.5 ändert nichts. Ohne Bauteileingabe 1.
+export const zulScale = (m) => (m && Number.isFinite(m.gammaF) ? zulFactor(m.gammaF) / DESIGN_FACTOR : 1);
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.
 // members: { gammaF, sheet: { t, fm, fv, E, spacing }, beam: { type: 'h20' | 'timber' | 'custom', … , spacing },
@@ -995,11 +1047,13 @@ export function walerCheck(fw, m) {
     // veröffentlicht, darum keine Durchbiegung des Riegels in Σ w
     // Ausgleich am Wandende (nicht in der Tabelle): nur wenn sein Moment je kN/m grösser ist, die Riegellast im
     // Verhältnis der Momente abgemindert
-    const eta0 = qk / we.qR;
+    // Lastbeiwert wie beim Katalogträger (Opus-Prüfung 26.12., F3): q_R,k ist zulässig, mit 1.5 ermittelt
+    const kW = zulScale(m);
+    const eta0 = (kW * qk) / we.qR;
     const ratio = we.last ? we.last.unit.M / we.unit.M : 0;
     const etaLast = ratio > 1 + 1e-9 ? eta0 * ratio : null;
     const eta = Math.max(eta0, etaLast || 0);
-    waler = { element: true, doka: true, l: we.len, len: we.len, layout: we.layout, n: we.n, xs: we.xs, last: we.last, qk, qR: we.qR, NR: we.NR, profile: wl.profile, eta0, ratio, etaLast, eta, etaM: eta, etaV: 0, etaVM: 0, w: 0 };
+    waler = { element: true, doka: true, l: we.len, len: we.len, layout: we.layout, n: we.n, xs: we.xs, last: we.last, qk, qR: we.qR, NR: we.NR, profile: wl.profile, k: kW, eta0, ratio, etaLast, eta, etaM: eta, etaV: 0, etaVM: 0, w: 0 };
   } else {
     const cross = walerCross(wl.profile, wl.count);
     waler = { l: we ? we.len : span, qk, qd: qdW, profile: wl.profile, n: cross.n, prof: cross.prof, maker: cross.maker, raised: !we && raised, pair: !we && pair };

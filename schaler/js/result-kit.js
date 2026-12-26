@@ -22,12 +22,12 @@ export const etaTone = (eta) => (!(eta <= LIMIT) ? 'bad' : eta > TIGHT ? 'tight'
 // Minuszeichen statt Bindestrich vor einer Zahl (TB11: „−150.27 kN/m“ wie in den Meldungen)
 const minus = (v) => String(v).replace(/(^|[\s=(>])-(?=\.?\d)/g, '$1−');
 const heroHtml = (h) => `<div class="schr-hero"><div class="schr-hero-name">${h.sym ? `<span class="schr-sym">${h.sym}</span>` : ''}${h.label ? `<span>${h.label}</span>` : ''}</div>`
-  + `<div class="schr-hero-val"><strong>${minus(h.value)}</strong>${h.unit ? `<span class="schr-unit">${h.unit}</span>` : ''}</div>${h.sub ? `<div class="schr-hero-sub">${h.sub}</div>` : ''}</div>`;
+  + `<div class="schr-hero-val"><strong>${minus(h.value)}</strong>${h.unit ? `<span class="schr-unit">${h.unit}</span>` : ''}</div>${h.sub ? `<div class="schr-hero-sub">${minus(h.sub)}</div>` : ''}</div>`;
 
 // Nebenwert: { name, value, sub }; { cap } ist eine Zwischenzeile („Lagerkräfte · je m Wand“)
 const rowHtml = (r) => (r.cap !== undefined
   ? `<div class="schr-row schr-row-cap"><dt>${r.cap}</dt></div>`
-  : `<div class="schr-row"><dt>${r.name}</dt><dd>${minus(r.value)}</dd>${r.sub ? `<dd class="schr-row-sub">${r.sub}</dd>` : ''}</div>`);
+  : `<div class="schr-row"><dt>${r.name}</dt><dd>${minus(r.value)}</dd>${r.sub ? `<dd class="schr-row-sub">${minus(r.sub)}</dd>` : ''}</div>`);
 
 // Gruppe: Titel, Hauptwert (oder keiner) und Nebenwerte. Ohne Inhalt entfällt sie.
 export function panel(title, { main = null, rows = [] } = {}) {
@@ -35,12 +35,18 @@ export function panel(title, { main = null, rows = [] } = {}) {
   return `<section class="schr-panel${main ? '' : ' schr-panel-plain'}"><h3 class="schr-over">${title}</h3>${main ? heroHtml(main) : ''}${rows.length ? `<dl class="schr-rows">${rows.map(rowHtml).join('')}</dl>` : ''}</section>`;
 }
 
+// Ausnutzung als Text: bei ✕ nie „100“ – percentText (shared) rundet η = 1 + 5·10⁻⁹ auf „100“; dann auf die gezeigte
+// Stelle aufgerundet, „100.01“ (Opus-Prüfung 26.12.2026). Gilt für Zeilen, Ring, Teile und Feldmarken.
+export const BAD_ETA_MIN = 1.0001;
+export const shownEta = (eta) => (eta > 1 + 1e-9 && eta < BAD_ETA_MIN ? BAD_ETA_MIN : eta);
+export const etaText = (eta) => percentText(shownEta(eta));
+
 // Ring mit der höchsten Ausnutzung (voll bei 100 %)
 function ringHtml(eta) {
   const tone = etaTone(eta);
   const C = 2 * Math.PI * 26;
   const part = Math.max(0, Math.min(1, eta)) * C;
-  const text = `${percentText(eta)} %`;
+  const text = `${etaText(eta)} %`;
   return `<div class="schr-ring ${tone}" role="img" aria-label="${L('Höchste Ausnutzung', 'Highest utilisation')} ${text}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="schr-ring-track" cx="32" cy="32" r="26"/><circle class="schr-ring-val" cx="32" cy="32" r="26" stroke-dasharray="${part.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 32 32)"/></svg><strong${text.length > 5 ? ' class="long"' : ''}>${text}</strong><span>${L('höchste Ausnutzung', 'highest utilisation')}</span></div>`;
 }
 
@@ -85,7 +91,7 @@ export function verdictHead(checks, { warnings = 0, title = '', sub = '', side =
 // Nachweiszeilen: eine je Nachweis, mit Überschrift
 export function checksHtml(checks) {
   if (!checks.length) return '';
-  return `<section class="schr-checks-box"><h3 class="schr-over">${L('Nachweise', 'Checks')}</h3><div class="schr-checks">${checks.map((c) => designHead(c)).join('')}</div></section>`;
+  return `<section class="schr-checks-box"><h3 class="schr-over">${L('Nachweise', 'Checks')}</h3><div class="schr-checks">${checks.map((c) => designHead({ ...c, eta: shownEta(c.eta) })).join('')}</div></section>`;
 }
 
 // Ganze Karte: Kopf, Gruppen, Nachweise

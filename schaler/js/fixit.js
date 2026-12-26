@@ -299,7 +299,8 @@ const strutSlot = {
   paths: ['trench.strut.profile', 'trench.strut.family'],
   keys: ['trench.strut.family', 'trench.strut.profile'],
   title: (m) => (m.trench.layout === 'pit' ? L('Steife', 'Raker') : L('Spriess', 'Strut')),
-  name: (m) => m.trench.strut.profile,
+  // Holz auf Englisch wie in Auswahl, Karte und Lösungsweg (timberName in trench-solution.js)
+  name: (m) => L(m.trench.strut.profile, m.trench.strut.profile.replace('Rundholz', 'Round timber').replace('Kantholz', 'Squared timber')),
   candidates(m, ev) {
     const t = m.trench;
     const r = ev.all.trench;
@@ -659,7 +660,8 @@ function* hintsForSteps(model, m, ev, st, left = []) {
     const rows = st.held.map((h) => h.row);
     if (rows.includes('panel') && ev.all.fw) {
       const pd = PANELS[m.system.panel.type];
-      const sigma = ev.all.fw.pressure.sigma;
+      // mit dem Lastbeiwert (γ_F > 1.5 verschärft p_zul im Verhältnis γ_F/1.5, Opus-Prüfung 26.12., F3)
+      const sigma = (ev.all.fw.kZul || 1) * ev.all.fw.pressure.sigma;
       const alt = Object.entries(PANELS).filter(([id, x]) => id !== m.system.panel.type && x.doc === pd.doc && x.pzul >= sigma - 1e-9).sort((a, b) => a[1].pzul - b[1].pzul)[0];
       if (alt) ways.push(L(`${nm(alt[1].name)} wählen (zulässig ${alt[1].pzul} kN/m²)`, `choose ${nm(alt[1].name)} (permissible ${alt[1].pzul} kN/m²)`));
     } else if (rows.some((r) => r !== 'panel')) ways.push(L('Trägerabstand verkleinern', 'reduce the beam spacing'));
@@ -675,7 +677,16 @@ function* hintsForSteps(model, m, ev, st, left = []) {
 
 // Fusslager (Rechenrunde 24.12. (6)): Das Urteil ist „!“ – die Erfolgsmeldung nennt die offene Fusskraft, statt nur
 // „Alles passt schon“ zu sagen
-const footOpen = (m, ev) => (ev.all && ev.all.fw && ev.all.fw.foot && ev.all.fw.foot.low ? footText(ev.all.fw, m.pressure.method === 'liquid') : '');
+// Grabenverbau (Opus-Prüfung 26.12.2026, U8): ebenso der offene Punkt der Box bzw. der geneigten Spriesse („Nicht
+// nachgewiesen: …“ aus dem Urteil), sonst meldete der Knopf Erfolg neben einem „!“ im Kopf
+const footOpen = (m, ev) => {
+  if (ev.all && ev.all.fw && ev.all.fw.foot && ev.all.fw.foot.low) return footText(ev.all.fw, m.pressure.method === 'liquid');
+  if (ev.all && ev.all.trench && !(ev.all.issues && ev.all.issues.length)) {
+    const v = verdict(m, ev.all);
+    return v.tone === 'warn' ? v.caution.replace(/^(Nicht nachgewiesen|Not checked):\s*/, '') : '';
+  }
+  return '';
+};
 function messageOf(model, changes, ok, st, hints, left = [], open = '') {
   const parts = [];
   if (changes.length) {

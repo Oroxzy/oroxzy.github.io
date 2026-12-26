@@ -343,7 +343,14 @@ export function trenchSectionFigure(model, r) {
 }
 
 // Zahlenschild an einer Kurve, nur wenn der Platz frei ist
-const numberPut = (K, placed) => (x, y, v, style, anchor = 'start', d = 2) => K.labelFree(placed, x, y, f(v, d).replace('-', '−'), { ...style, anchor, size: 10 }); // echtes Minus
+// echtes Minus; mit W bleibt die Zahl ganz in der Skizze (Opus-Prüfung 26.12.2026, U6: siebenstellige Momente ragten
+// rechts hinaus)
+const numberPut = (K, placed, W = Infinity) => (x, y, v, style, anchor = 'start', d = 2) => {
+  const txt = f(v, d).replace('-', '−');
+  const b = K.boxOf(x, y, txt, 10, anchor);
+  const dx = b[0] < 1 ? 1 - b[0] : b[0] + b[2] > W - 1 ? W - 1 - b[0] - b[2] : 0;
+  return K.labelFree(placed, x + dx, y, txt, { ...style, anchor, size: 10 });
+};
 
 // ---------- Wand: Querkraft und Moment ----------
 export function trenchWallFigure(model, r) {
@@ -362,7 +369,9 @@ export function trenchWallFigure(model, r) {
   const xd = 30;
   const xW = xd + 46; // Wand als Stab mit Lagern
   const X0 = xW + 44;
-  const supports = [...w.levels.map((lv) => ({ s: lv.s, name: lv.name })), ...(w.foot ? [{ s: w.L, name: 'F' }] : [])];
+  // Lager im massgebenden Fall; eine ausgefallene Lage (Zug) nur gestrichelt mit Namen (Änderungsprüfung 26.12.)
+  const gcase = (w.cases || []).find((c) => c.key === w.gov);
+  const supports = [...w.levels.map((lv, i) => ({ s: lv.s, name: lv.name, out: !!(gcase && gcase.active && !gcase.active[i]) })), ...(w.foot ? [{ s: w.L, name: 'F' }] : [])];
   const keys = [0, ...supports.map((x) => x.s), w.L].sort((a, b) => a - b).filter((v, i, a) => i === 0 || v - a[i - 1] > 1e-9);
   const panels = [
     { key: 'V', title: L(`Querkraft V, ${U.R}`, `Shear V, ${U.R}`), pts: sm.map((q) => ({ s: q.s, v: q.V })), kind: 'shear', cls: 'sk-shear' },
@@ -385,6 +394,10 @@ export function trenchWallFigure(model, r) {
   for (const sp of supports) {
     const y = Y(sp.s);
     s += K.line(xW + 4, y, W - 8, y, { color: pal.muted, cls: 'sk-level', dash: '2 3' });
+    if (sp.out) {
+      over += K.label(xW - 17, y + 4, `${sp.name} ${L('fällt aus', 'drops out')}`, { ...T.muted, anchor: 'end', size: 10 });
+      continue;
+    }
     if (sp.name === 'F' && t.foot === 'fixed') {
       let d = `M${r1(xW - 11)},${r1(y)} H${r1(xW + 11)}`;
       for (let x = xW - 9; x <= xW + 11; x += 5) d += `M${r1(x)},${r1(y + 1)} l-4,5`;
@@ -435,7 +448,7 @@ export function trenchWalerFigure(model, r) {
   let s = '';
   let over = '';
   const placed = [];
-  const put = numberPut(K, placed);
+  const put = numberPut(K, placed, W);
   // Grundriss: Boden, Verbau im waagrechten Schnitt, Longarine in Draufsicht, Spriesse abgebrochen
   const yTop = 30;
   const soilH = 30;
@@ -455,11 +468,16 @@ export function trenchWalerFigure(model, r) {
   over += K.txt(W - 46, yTop - 8, L('Grundriss', 'Plan'), { ...T.muted, anchor: 'end', size: 10 });
   // Lagerkräfte = Kräfte in den Spriessen (in der gezeichneten Lage der Träger)
   const yR = P.yEnd + 22;
-  sol.reactions.forEach((re, j) => {
-    const x = X(re.s);
-    s += K.arrow(x, P.yEnd + 9, x, P.yPlate + 5, pal.react, { width: 1.6, head: 6, cls: 'sk-react' });
-    over += K.label(x + 6, P.yEnd + 7, f(re.R, 1), { ...T.react, size: 10 });
-    over += K.txt(x, yR + 4, `S${j + 1}`, { ...T.brace, size: 10, anchor: 'middle', weight: '600' });
+  // Nummer unter allen Spriessen der Longarine wie in den Meldungen; ein ausgefallener (Zug) ohne Pfeil, „fällt aus“
+  // (Änderungsprüfung 26.12.: sonst rutschten die Nummern nach, S4 fehlte)
+  wl.supports.forEach((sx, j) => {
+    const x = X(sx);
+    const re = sol.reactions.find((q) => Math.abs(q.s - sx) < 1e-6);
+    if (re) {
+      s += K.arrow(x, P.yEnd + 9, x, P.yPlate + 5, pal.react, { width: 1.6, head: 6, cls: 'sk-react' });
+      over += K.label(x + 6, P.yEnd + 7, f(re.R, 1), { ...T.react, size: 10 });
+    } else over += K.label(x + 6, P.yEnd + 7, L('fällt aus', 'drops out'), { ...T.muted, size: 10 });
+    over += K.txt(x, yR + 4, `S${j + 1}`, { ...(re ? T.brace : T.muted), size: 10, anchor: 'middle', weight: '600' });
   });
   // Nachweis des Spriesses mit einer anderen Lage der Träger (Rühlwand: δ für die grösste Spriesskraft) oder aus einer
   // anderen Lage der Longarinen: massgebende Spriesskraft wie im Nachweis dazuschreiben

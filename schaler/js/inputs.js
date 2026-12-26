@@ -115,7 +115,8 @@ export function cardSpecs() {
       extra: 'items',
       after: [
         check('buoyancy.holder.on', L('Halterungen bemessen', 'Design hold-downs')),
-        num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per hold-down'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
+        // zulässige Last (Gebrauchslast), nicht Bruchlast: F_res mit γ_A, γ_G wird damit ohne γ_M verglichen (Opus-Prüfung 26.12., C8)
+        num('buoyancy.holder.F', L('Zulässige Last je Halterung (Gebrauchslast laut Hersteller, nicht Bruchlast)', 'Permissible load per hold-down (working load from the manufacturer, not breaking load)'), L('F<sub>zul</sub>', 'F<sub>lim</sub>'), 'kN', { show: (m) => m.buoyancy.holder.on }),
       ],
     },
     // Grabenverbau (trench-inputs.js)
@@ -209,6 +210,12 @@ export function cardsHtml(model, raw = {}) {
 // [data-result] nach jeder Rechnung). Selten Gebrauchtes steht zugeklappt unter „Weitere Werte“.
 const frameOf = (m) => BRACE_FRAMES[m.system.brace.frame] || null;
 const hidden = { hideLabel: true };
+// Lastbeiwert mit einer Zeile Hilfe (Opus-Prüfung 26.12., F3): Er gilt für alle Nachweise, auch für die zulässigen
+// Werte der Hersteller (Anker, Doka-Riegel, Stützbock, p_zul der Rahmenschalung)
+const gammaFFields = (key, show) => [
+  num('members.gammaF', L('Lastbeiwert (alle Nachweise)', 'Load factor (all checks)'), 'γ<sub>F</sub>', '', { ...(key ? { key } : {}), ...(show ? { show } : {}) }),
+  { type: 'note', key: `${key || 'flat-gammaF'}-help`, ...(show ? { show } : {}), text: () => L('Zulässige Herstellerwerte enthalten 1.5; darüber werden sie im Verhältnis γ_F/1.5 verschärft.', 'Permissible manufacturer values contain 1.5; above it they are reduced in the ratio γ_F/1.5.') },
+];
 
 export function partSpecs(model) {
   const m = model;
@@ -222,6 +229,8 @@ export function partSpecs(model) {
         sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).sort(([, p], [, q]) => nm(p.name).localeCompare(nm(q.name), 'de')).map(([id, x]) => [id, L(`${nm(x.name)} – zulässig ${x.pzul} kN/m²`, `${nm(x.name)} – permissible ${x.pzul} kN/m²`)]), hidden),
         sel('system.panel.stack', L('Aufbau', 'Arrangement'), [['auto', L('passend zu H', 'to suit H')], ...panelStacks(pd).map((st) => [st.id, stackText(st)])]),
       ],
+      // ohne Stützbock gibt es keine Zeile Riegel: Lastbeiwert hier (verschärft p_zul und die Anker, F3)
+      more: gammaFFields('panel-gammaF', (x) => !isBrace(x)),
     });
   } else rows.push({
     key: 'sheet',
@@ -280,7 +289,7 @@ export function partSpecs(model) {
     more: [
       num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (x) => !wDoka(x) }),
       num('members.waler.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor for steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
-      num('members.gammaF', L('Lastbeiwert', 'Load factor'), 'γ<sub>F</sub>', '', { show: usesPanel, key: 'waler-gammaF' }),
+      ...gammaFFields('waler-gammaF', usesPanel),
     ],
   });
   if (hasTies(m)) {
@@ -332,13 +341,14 @@ export function partSpecs(model) {
     key: 'flat',
     title: L('Ebenheit', 'Flatness'),
     main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), L('s<sub>zul</sub>', 's<sub>lim</sub>'), 'mm')],
-    more: [num('members.gammaF', L('Lastbeiwert (alle Nachweise)', 'Load factor (all checks)'), 'γ<sub>F</sub>', '')],
+    more: gammaFFields(null),
   });
   return rows;
 }
 
 // Feld in einer Zeile der Schalungsteile: Beschriftung über bzw. vor dem Wert, kompakt
 function partFieldHtml(field, model, raw) {
+  if (field.type === 'note') return `<p class="help sch-note sch-pf-note">${subs(escapeHtml(field.text(model)))}</p>`;
   const value = getPath(model, field.path);
   const id = `p-${(field.key || field.path).replace(/\./g, '-')}`;
   const lab = `${escapeHtml(field.label)}${field.sym ? ` <span class="sch-sym">${field.sym}</span>` : ''}`;

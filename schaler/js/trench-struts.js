@@ -17,7 +17,7 @@
 // Herstellerunterlagen mit Hersteller, Titel, Art, Stand (Ausgabe: docLabel in catalog.js); Normen, Buch und Online-Hilfe mit
 // Name und Stand: Zeichenkette oder [deutsch, englisch]; stand null, wenn das Datum schon im Namen steht (DIN 4124:1981-08)
 export const STRUT_DOCS = {
-  schake: { by: 'Schake GmbH', title: 'Kanalstreben „Perfekt“ Ø32, Ø48 und Ø60 (DIN 4124, Prüfzeichen TBG-4P)', kind: 'auv', stand: '13.05.2020', url: 'https://www.bobbie.de/media/uattachments/260/SCHA20211/SCHAaufbauanleitung_kanalstreben.pdf' },
+  schake: { by: 'Schake GmbH', title: 'Kanalstreben „Perfekt“ Ø32, Ø48 und Ø60 (DIN 4124, Prüfzeichen TBG-4P 48)', kind: 'auv', stand: '13.05.2020', url: 'https://www.bobbie.de/media/uattachments/260/SCHA20211/SCHAaufbauanleitung_kanalstreben.pdf' },
   din4124: { name: ['DIN 4124:1981-08 Baugruben und Gräben, Abschnitt 9.4.4 (zurückgezogen, frei lesbar bei umwelt-online)', 'DIN 4124:1981-08 Baugruben und Gräben, section 9.4.4 (withdrawn, freely readable at umwelt-online)'], stand: null, url: 'https://umwelt-online.de/recht/bau/din/4124b.htm' },
   dokaZ: { by: 'DIBt', title: 'Doka-Deckenstützen Eurex 20 top und Eurex 30 top', kind: 'approval', id: 'Z-8.311-905', stand: '2023', url: 'https://www.dibt.de/pdf_storage/2023/Z-8.311-905(1.8.311-48!22).pdf' },
   dokaAI: { by: 'Doka', title: 'Doka-Deckenstütze Eurex 20 top 700', kind: 'userInfo', id: '999800801', stand: '09/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999800801_2025_09_online.pdf' },
@@ -77,12 +77,13 @@ export const PROP_TUBE_D = 60;
 //   λ_rel = λ / π · √(f_c,0,k / E_0,05), k = 0.5 · (1 + β_c · (λ_rel − 0.3) + λ_rel²), k_c = 1 / (k + √(k² − λ_rel²)),
 //   β_c = 0.2 (Vollholz), N_Rd = k_c · f_c,0,d · A mit f_c,0,d = k_mod · f_c,0,k / γ_M.
 // Werte aus dem frei zugänglichen Lehrbuch Blaß/Sandhaas (KIT 2016), am Textauszug der PDF gegengelesen (14.12.2026):
-//   Tab. B6-2 (EN 338, Nadelholz C24): f_c,0,k = 21 N/mm², E_0,05 = 7.4 kN/mm², ρ_mean = 420 kg/m³
+//   Tab. B6-2 (EN 338, Nadelholz C24): f_c,0,k = 21 N/mm², f_m,k = 24 N/mm² (Biegung, Eigengewicht des Spriesses),
+//   E_0,05 = 7.4 kN/mm², ρ_mean = 420 kg/m³
 //   Tab. C1-3: γ_M = 1.3 (Holz); Tab. C1-4: k_mod = 0.65 für Vollholz in Nutzungsklasse 3 (im Graben feucht) und
 //   Lasteinwirkungsdauer „mittel“ (1 Woche bis 6 Monate); Abschnitt D2: β_c = 0.2 für Vollholz.
 //   Formeln λ_rel, k, k_c und β_c = 0.2 auch in der STAAD.Pro-Hilfe (EC5, D5.C.2.9).
 // Kontrolle: DIN 4124:1981, Tab. 3 (Normverbau), Rundholzsteifen Ø10 cm: Knicklänge s_k und zulässige Steifenkraft P.
-export const TIMBER = { grade: 'C24', fc0k: 21, E005: 7400, rhoMean: 420, kmod: 0.65, gammaM: 1.3, betaC: 0.2 };
+export const TIMBER = { grade: 'C24', fc0k: 21, fmk: 24, E005: 7400, rhoMean: 420, kmod: 0.65, gammaM: 1.3, betaC: 0.2 };
 const ROUND_CM = [10, 12, 14, 16, 18, 20];
 const SQUARE_CM = [10, 12, 14, 16, 20];
 // A [mm²], i [mm] (kleinster Trägheitsradius), g [kg/m] mit ρ_mean

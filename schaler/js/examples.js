@@ -95,7 +95,8 @@ export const EXAMPLES = [
     model: {
       mode: 'buoyancy',
       buoyancy: {
-        medium: 'concrete', gamma: 25, gammaA: 1.0, gammaG: 1.0,
+        // Vorgabe nach DIN 1054 (Aufschwimmen, Bauzustand): Frischbeton veränderlich 1.30, Eigengewicht 0.95 (model.js GAMMA_A_OF)
+        medium: 'concrete', gamma: 25, gammaA: 1.3, gammaG: 0.95,
         items: [
           { kind: 'pipe', name: 'Leerrohr', nameEn: 'Duct', n: 4, l: 1.0, D: 0.125, g: 1.8, gUnit: 'kg' },
           { kind: 'rect', name: 'Kasten', nameEn: 'Box', n: 1, l: 1.0, b: 0.4, h: 0.3, g: 0.08, gUnit: 'kN' },
@@ -111,7 +112,8 @@ export const EXAMPLES = [
     model: {
       mode: 'buoyancy',
       buoyancy: {
-        medium: 'water', gamma: 10, gammaA: 1.0, gammaG: 1.0,
+        // Wasser mit bekanntem Spiegel ständig: 1.05, Eigengewicht 0.95
+        medium: 'water', gamma: 10, gammaA: 1.05, gammaG: 0.95,
         items: [{ kind: 'pipe', name: 'Rohr DN 600', nameEn: 'Pipe DN 600', n: 1, l: 6.0, D: 0.6, g: 180, gUnit: 'kg' }],
         holder: { on: false, F: 10 },
       },
@@ -193,4 +195,14 @@ export function exampleModel(example, english = false) {
   // merge ersetzt Listen ganz; Teile der Auftriebsliste bekommen ihre Vorgaben in normalizeModel
   m.title = english ? example.titleEn : example.title;
   return m;
+}
+
+// Wechsel der Berechnung (app.js chooseMode): Das geladene Beispiel gilt nicht mehr. Steht noch sein Titel (DE oder EN)
+// da, wird er geleert, ein eigener Titel bleibt (Opus-Prüfung 26.12., C7: vorher hiess der Schalungsdruck nach dem
+// Wechsel weiter „Auftrieb: Leerrohre und Kasten im Frischbeton“, und die Auswahl zeigte dieses Beispiel).
+// Gibt die neue Nummer des Beispiels zurück: keine ('').
+export function leaveExample(model, exampleId) {
+  const ex = exampleById(exampleId);
+  if (ex && [ex.title, ex.titleEn].includes(model.title)) model.title = '';
+  return '';
 }

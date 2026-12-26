@@ -122,7 +122,7 @@ export function trenchCards() {
         { type: 'note', show: strutIs('prop'), text: () => L('Deckenstützen nach EN 1065 sind vom Hersteller nur lotrecht zugelassen. Als Spriess rechnet die App sie nicht – sie zeigt nur, warum.', 'Slab props to EN 1065 are approved by the manufacturer for vertical use only. The app does not calculate them as a strut – it only shows why.') },
         num('trench.strut.alpha', L('Neigung des Spriesses', 'Strut inclination'), 'α', '°', { show: (m) => !isPit(m) }),
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling'), { show: isRolledStrut }),
-        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => ((isRolledStrut(m) && m.trench.strut.buckling) || strutIs('timber')(m)) && !isPit(m) }),
+        num('trench.strut.lk', L('Knicklänge (leer = Spriesslänge zwischen den Longarinen)', 'Buckling length (empty = strut length between the walers)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: L('= Spriesslänge', '= strut length'), show: (m) => ((isRolledStrut(m) && m.trench.strut.buckling) || strutIs('timber')(m)) && !isPit(m) }),
         num('trench.strut.lk', L('Knicklänge (leer = Steifenlänge)', 'Buckling length (empty = raker length)'), 'l<sub>K</sub>', 'm', { key: 'trench.rakerLk', nullable: true, placeholder: L('= Länge', '= length'), show: (m) => m.trench.strut.buckling && isPit(m) }),
         // TB4: nur die Stahlteile nennen, für die die Sorte gilt (Kanaldielen haben ihr eigenes Feld; Holz, Kanalstrebe
         // und Deckenstütze rechnen nicht mit f_y)

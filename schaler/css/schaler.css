@@ -255,9 +255,7 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   /* … und ohne Höchsthöhe (560 bzw. 460 px): sonst wurde nur der Kasten breiter, die hohe Skizze blieb mit Rand links und
      rechts im alten Massstab (Graben-Ansicht 8.6 px; Änderungsprüfung 22.12., F-1) */
   .figure-box svg.sk, .figure-box svg.sk-front { max-height: none; }
-  /* Auftrieb: die Skizze steht ohne .sch-fig direkt in der .figure-box */
-  .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
-  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 1.1px); }
+  /* Auftrieb: steht seit der Opus-Prüfung 26.12. (C11) wie die übrigen Skizzen in .sch-fig, die Regeln oben gelten */
 }
 /* Tablet und kleiner Laptop (Prüfrunde 23.12., 9.7): Die Skizzenkarte ist hier nur 474–876 px breit, die Skizzen
    schrumpften bis auf 4.9 px Schrift (1000 px Fenster). Wie am Handy jede Skizze mindestens im Massstab 1 ihrer viewBox
@@ -267,8 +265,6 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; }
   .sch-fig svg.sk { min-width: calc(var(--sk-w, 620) * 1px); }
   .figure-box svg.sk, .figure-box svg.sk-front { max-height: none; }
-  .figure-box:has(> svg.sk-buoy) { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
-  .figure-box > svg.sk-buoy { min-width: calc(var(--sk-w, 640) * 1px); }
 } }
 /* Desktop (F-10, 23.12.): die Ansicht der Grabenwand ist hoch und schmal – die Höchsthöhe 560 px drückte sie auch bei
    1920 px auf Massstab 0.86 (Schrift 8.5 px). Hier ohne Höchsthöhe, dafür höchstens im Massstab 1.1 breit. */
@@ -290,7 +286,7 @@ html[lang="en"] #messages:not(:empty)::before { content: "Notes and warnings"; }
 @media print {
   .sch-fig { break-inside: avoid; overflow: visible; }
   .sch-fig-cell { flex-basis: 100% !important; min-width: 0 !important; max-width: none !important; }
-  .sch-fig svg.sk, .figure-box > svg.sk-buoy { min-width: 0 !important; }
+  .sch-fig svg.sk { min-width: 0 !important; }
   /* Schnitt und Querkraft/Moment sind zusammen höher als eine Seite: dann zwischen den Bildern umbrechen, nie in
      einem Bild, und die Unterschrift bleibt bei ihrem Bild */
   .sch-fig-cell, .figure-box svg.sk { break-inside: avoid; }

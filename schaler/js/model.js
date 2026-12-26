@@ -1,11 +1,30 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
+import { fixed } from '../shared/format.js';
+import { G_ACC, weightKn } from './buoyancy.js';
 import { DIN_CLASSES, ES_CONSISTENCY, rateMethod } from './pressure.js';
 import { defaultTrench, normalizeTrench, validateTrench } from './trench.js';
 import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement, lenText } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
-export const FILE_VERSION = 1;
+// 2: seit 26.12.2026 Vorgabe γ_A 1.30 / 1.05 und γ_G 0.95 beim Auftrieb (vorher 1.0 / 1.0, siehe migrateModel)
+export const FILE_VERSION = 2;
+
+// Auftrieb: Wichte und Vorgabe von γ_A je Medium. Lastbeiwerte für das Aufschwimmen (UPL) nach DIN 1054:2010-12,
+// Tab. A 2.1, Bauzustand BS-T: γ_Q,dst = 1.30 (veränderlich), γ_G,dst = 1.05 (ständig), γ_G,stb = 0.95. Frischbeton ist
+// im Bauzustand eine veränderliche Einwirkung (EN 1991-1-6; SCI Advisory Desk AD 346, NSC June 2010:
+// https://www.steelconstruction.info/images/8/88/AD-346.pdf), sein Auftrieb zählt darum mit 1.30; Wasser mit bekanntem
+// Spiegel ist ständig, 1.05. Das Eigengewicht hält das Teil (günstig): 0.95. Freie Quelle der Tabelle: M. Ziegler,
+// Geotechnische Nachweise nach EC 7 und DIN 1054, Leseprobe Wiley-VCH, Tab. 1-5:
+// https://application.wiley-vch.de/books/sample/343302975X_c01.pdf. Entscheid des Nutzers in der Opus-Prüfung 26.12.
+// (A1); vorher stand 1.0 / 1.0 im Feld, das zeigte bei F_A ≤ G < 1.105 · F_A „✓ hält“, obwohl das Teil aufschwimmt.
+export const MEDIA = { concrete: 25, water: 10 };
+export const GAMMA_A_OF = { concrete: 1.3, water: 1.05 };
+export const GAMMA_G_STB = 0.95;
+// Plausibilität der Teile (Opus-Prüfung 26.12.): kein Teil ist im Mittel schwerer als Vollstahl (Wichte 78.5 kN/m³,
+// EN 1991-1-1, Tab. A.4) – sonst sind kg und kN vertauscht (A2); D, b, h über 5 m: wohl mm statt m getippt (C9)
+export const STEEL_GAMMA = 78.5;
+export const PART_DIM_MAX = 5;
 
 export function defaultModel() {
   return {
@@ -51,8 +70,8 @@ export function defaultModel() {
     buoyancy: {
       medium: 'concrete',
       gamma: 25,
-      gammaA: 1.0,
-      gammaG: 1.0,
+      gammaA: GAMMA_A_OF.concrete, // Frischbeton: veränderliche Einwirkung, DIN 1054 UPL BS-T (siehe GAMMA_A_OF)
+      gammaG: GAMMA_G_STB,
       items: [{ kind: 'pipe', name: '', n: 1, l: 1.0, D: 0.16, b: 0.3, h: 0.3, V: 0.1, g: 3.0, gUnit: 'kg' }],
       holder: { on: false, F: 1.0 },
     },
@@ -60,7 +79,6 @@ export function defaultModel() {
   };
 }
 
-export const MEDIA = { concrete: 25, water: 10 };
 // Dübel für die Rückverankerung in Fels oder Bestand (Auswahl in inputs.js; ohne die Anker der Bodenplatte aus den
 // Stützbock-Tabellen)
 export const BACK_BASES = ['fels15', 'fels20', 'ig15', 'ed15', 'ba15', 'ba15gfk'];
@@ -104,6 +122,9 @@ export function normalizeModel(src) {
     return item;
   });
   oneOf(m.buoyancy, 'medium', ['concrete', 'water', 'custom'], 'custom'); // „eigene Wichte“: die geladene Wichte bleibt
+  // Medium ohne Wichte (Teilangabe): die Wichte des Mediums; Wasser mit γ = 25 aus Datei oder Link: „eigene Wichte“ (C11)
+  if (src && isObj(src.buoyancy) && src.buoyancy.gamma === undefined && MEDIA[m.buoyancy.medium] !== undefined) m.buoyancy.gamma = MEDIA[m.buoyancy.medium];
+  mediumOfGamma(m.buoyancy);
   oneOf(m.pressure.plan, 'kind', ['wall', 'column']);
   oneOf(m.pressure.rate, 'mode', ['output', 'direct', 'bucket']);
   oneOf(m.system.tie, 'spacingMode', ['calc', 'given']);
@@ -256,11 +277,23 @@ export function toFile(model, raw) {
   return JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model, ...withRaw(raw) }, null, 2);
 }
 
+// Stand vor FILE_VERSION 2 (Datei, Link, Browser-Speicher): Beim Auftrieb waren γ_A = γ_G = 1.0 die Vorgabe der App,
+// gespeichert auch, wer den Auftrieb nie öffnete. Genau dieses Paar gilt als alte Vorgabe und wird zur neuen (γ_A nach
+// dem Medium, γ_G 0.95, Entscheid des Nutzers 26.12.2026) – sonst rechneten alle, die schon gespeichert hatten, weiter
+// auf der unsicheren Seite (Änderungsprüfung 26.12.). Ein anderer Wert bleibt.
+export function migrateModel(src, version) {
+  if (!isObj(src) || Number(version) >= 2 || !isObj(src.buoyancy)) return src;
+  const b = src.buoyancy;
+  if (b.gammaA !== 1 || b.gammaG !== 1) return src;
+  const medium = GAMMA_A_OF[b.medium] !== undefined ? b.medium : 'concrete';
+  return { ...src, buoyancy: { ...b, gammaA: GAMMA_A_OF[medium], gammaG: GAMMA_G_STB } };
+}
+
 // Datei lesen: { model, raw } (raw siehe restoreRaw)
 export function readFile(text) {
   const data = JSON.parse(text);
   if (!data || data.kind !== FILE_KIND || !data.model) throw new Error(L('Keine Schaler-Datei', 'Not a Schaler file'));
-  return restoreRaw(data.model, data.raw);
+  return restoreRaw(migrateModel(data.model, data.version), data.raw);
 }
 
 export function fromFile(text) {
@@ -344,8 +377,10 @@ export function validate(model) {
     need(gammaOk(b.gamma), 'buoyancy.gamma', ...gammaText(['Wichte des Mediums', 'a unit weight of the medium'], ['Frischbeton 25, Wasser 10', 'fresh concrete 25, water 10']));
     // Der Auftrieb wirkt ungünstig, das Eigengewicht hält das Teil (günstig): γ_A unter 1 oder γ_G über 1 lag auf der
     // unsicheren Seite und zeigte trotzdem „✓ hält“ (RA5, Prüfrunde 22.12.). Aufschwimmen nach DIN 1054: 1.05 / 0.95.
-    need(Number.isFinite(b.gammaA) && b.gammaA >= 1 - 1e-9 && b.gammaA <= 2 + 1e-9, 'buoyancy.gammaA', 'Lastbeiwert Auftrieb γ_A von 1 bis 2 eingeben (der Auftrieb wirkt ungünstig; Aufschwimmen nach DIN 1054: 1.05)', 'Enter a load factor for uplift γ_A from 1 to 2 (uplift acts unfavourably; uplift to DIN 1054: 1.05)');
-    need(Number.isFinite(b.gammaG) && b.gammaG >= 0 && b.gammaG <= 1 + 1e-9, 'buoyancy.gammaG', 'Lastbeiwert Eigengewicht γ_G von 0 bis 1 eingeben (das Eigengewicht hält das Teil, wirkt also günstig; nach DIN 1054: 0.95)', 'Enter a load factor for self-weight γ_G from 0 to 1 (the self-weight holds the part down, so it acts favourably; to DIN 1054: 0.95)');
+    // Vorgaben im Text wie GAMMA_A_OF und GAMMA_G_STB (Opus-Prüfung 26.12., A1): Frischbeton ist im Bauzustand eine
+    // veränderliche Einwirkung (EN 1991-1-6, SCI AD 346), nach DIN 1054 Tab. A 2.1 (UPL, BS-T) also 1.30
+    need(Number.isFinite(b.gammaA) && b.gammaA >= 1 - 1e-9 && b.gammaA <= 2 + 1e-9, 'buoyancy.gammaA', 'Lastbeiwert Auftrieb γ_A von 1 bis 2 eingeben (der Auftrieb wirkt ungünstig; Aufschwimmen nach DIN 1054, Bauzustand: 1.30 im Frischbeton, der dann eine veränderliche Einwirkung ist, 1.05 im Wasser)', 'Enter a load factor for uplift γ_A from 1 to 2 (uplift acts unfavourably; uplift to DIN 1054, construction stage: 1.30 in fresh concrete, which is then a variable action, 1.05 in water)');
+    need(Number.isFinite(b.gammaG) && b.gammaG >= 0 && b.gammaG <= 1 + 1e-9, 'buoyancy.gammaG', 'Lastbeiwert Eigengewicht γ_G von 0 bis 1 eingeben (das Eigengewicht hält das Teil, wirkt also günstig; Aufschwimmen nach DIN 1054: 0.95)', 'Enter a load factor for self-weight γ_G from 0 to 1 (the self-weight holds the part down, so it acts favourably; uplift to DIN 1054: 0.95)');
     need(b.items.length > 0, 'buoyancy.items', 'Mindestens ein Teil eingeben', 'Enter at least one part');
     b.items.forEach((it, i) => {
       const p = `buoyancy.items.${i}`;
@@ -357,8 +392,22 @@ export function validate(model) {
       if (it.kind === 'volume') need(pos(it.V), `${p}.V`, 'Volumen > 0 eingeben', 'Enter a volume > 0');
       if (it.kind !== 'volume') need(pos(it.l), `${p}.l`, 'Länge > 0 eingeben', 'Enter a length > 0');
       need(Number.isFinite(it.g) && it.g >= 0, `${p}.g`, 'Eigengewicht ≥ 0 eingeben', 'Enter a self-weight ≥ 0');
+      // Im Mittel schwerer als Vollstahl (Opus-Prüfung 26.12., A2): Einheit kg/kN vertauscht. 1.8 kN/m statt 1.8 kg/m
+      // auf einem Rohr D 125 mm gab 146.7 kN/m³ und „✓ Eigengewicht hält“, richtig schwimmt das Rohr auf.
+      const cross = it.kind === 'pipe' ? (Math.PI * it.D * it.D) / 4 : it.kind === 'rect' ? it.b * it.h : it.kind === 'volume' ? it.V : NaN;
+      const limit = STEEL_GAMMA * cross; // kN/m bzw. kN je Stück
+      if (pos(cross) && Number.isFinite(it.g) && it.g >= 0 && ['kg', 'kN'].includes(it.gUnit)) {
+        const kg = it.gUnit === 'kg';
+        const unit = it.kind === 'volume' ? it.gUnit : `${it.gUnit}/m`;
+        const mean = weightKn(it) / cross;
+        const most = kg ? (limit * 1000) / G_ACC : limit;
+        const num = (v) => { for (let k = 1; k < 6; k++) if (Math.abs(Number(fixed(v, k)) - v) <= 1e-3 * Math.abs(v)) return fixed(v, k); return fixed(v, 6); };
+        need(weightKn(it) <= limit * (1 + 1e-9), `${p}.g`,
+          `Teil schwerer als Vollstahl – Einheit kg/kN prüfen: g = ${num(it.g)} ${unit} gäbe im Mittel ${fixed(mean, 1)} kN/m³, Vollstahl hat ${STEEL_GAMMA} kN/m³ (höchstens ${num(most)} ${unit})`,
+          `Part heavier than solid steel – check the unit kg/kN: g = ${num(it.g)} ${unit} would give a mean of ${fixed(mean, 1)} kN/m³, solid steel has ${STEEL_GAMMA} kN/m³ (at most ${num(most)} ${unit})`);
+      }
     });
-    if (b.holder.on) need(pos(b.holder.F), 'buoyancy.holder.F', 'Tragkraft je Halterung > 0 eingeben', 'Enter a capacity per hold-down > 0');
+    if (b.holder.on) need(pos(b.holder.F), 'buoyancy.holder.F', 'Zulässige Last je Halterung > 0 eingeben (Gebrauchslast laut Hersteller, nicht Bruchlast)', 'Enter a permissible load per hold-down > 0 (working load from the manufacturer, not breaking load)');
     return issues;
   }
   const p = model.pressure;
@@ -497,9 +546,10 @@ export function validate(model) {
   }
   // Schalungsteile (unter der Skizze): immer nachgewiesen
   const m = model.members;
+  // γ_F wirkt überall, auch an der zweihäuptigen Rahmenschalung (verschärft p_zul und die Anker, F3) – darum immer geprüft
+  need(Number.isFinite(m.gammaF) && m.gammaF >= 1, 'members.gammaF', 'Lastbeiwert γ_F mindestens 1 eingeben', 'Enter a load factor γ_F of at least 1');
   // Rahmenschalung mit Stützböcken: Riegel (Gurt) wie bei der Trägerschalung nachgewiesen, Schalhaut und Träger nicht
   if (!panel || s.kind === 'single') {
-    need(Number.isFinite(m.gammaF) && m.gammaF >= 1, 'members.gammaF', 'Lastbeiwert γ_F mindestens 1 eingeben', 'Enter a load factor γ_F of at least 1');
     if (!panel) {
       // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
       if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) memberNeed(need, m.sheet[key], `members.sheet.${key}`, key, MEMBER_MAX.sheet[key]);
@@ -543,4 +593,48 @@ export function setPath(obj, path, value) {
   let o = obj;
   for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
   o[keys[keys.length - 1]] = value;
+}
+
+// Medium des Auftriebs gewählt (prev: das bisherige): Wichte des Mediums; γ_A auf die Vorgabe des neuen Mediums, aber
+// nur, solange es noch die Vorgabe des alten ist – ein eigener Wert bleibt (Opus-Prüfung 26.12., A1). „Eigene Wichte“
+// hat keine eigene Vorgabe: Von dort zählt jede Vorgabe (1.30 oder 1.05) als Vorgabe, dorthin bleibt γ_A stehen.
+export function chooseMedium(b, medium, prev) {
+  if (MEDIA[medium] !== undefined) b.gamma = MEDIA[medium];
+  const was = GAMMA_A_OF[prev] !== undefined ? [GAMMA_A_OF[prev]] : Object.values(GAMMA_A_OF);
+  if (GAMMA_A_OF[medium] !== undefined && was.some((v) => Math.abs(b.gammaA - v) < 1e-9)) b.gammaA = GAMMA_A_OF[medium];
+}
+
+// Wichte von Hand getippt (app.js onFieldInput) oder aus Datei und Link: Weicht sie von der des gewählten Mediums ab,
+// gilt „eigene Wichte“ – sonst stand z. B. „Wasser γ = 25.0“ in der Skizze (Opus-Prüfung 26.12., C11). γ_A bleibt.
+// Gibt true zurück, wenn das Medium wechselte.
+// Beim Tippen der Wichte (app.js): from = Medium vor dem Tippen. Trifft γ wieder dessen Wichte (über „1“ zu „10“ bei
+// Wasser), gilt es wieder; sonst wie mediumOfGamma (Änderungsprüfung 26.12.: blieb sonst auf „eigene Wichte“).
+export function mediumWhileTyping(b, from) {
+  if (MEDIA[from] !== undefined && Number.isFinite(b.gamma) && Math.abs(b.gamma - MEDIA[from]) < 1e-9) {
+    const changed = b.medium !== from;
+    b.medium = from;
+    return changed;
+  }
+  return mediumOfGamma(b);
+}
+
+export function mediumOfGamma(b) {
+  if (MEDIA[b.medium] === undefined || !Number.isFinite(b.gamma) || Math.abs(b.gamma - MEDIA[b.medium]) < 1e-9) return false;
+  b.medium = 'custom';
+  return true;
+}
+
+// Auswahl oder Haken geändert (app.js onFieldChange): Wert setzen und abhängige Werte nachführen (Graben: Profil zur
+// Reihe; Auftrieb: Wichte und γ_A zum Medium; Katalog: Profil zur Reihe, Gewinde von Stab und Dübel, Bock: b, h_d,
+// Anzahl Anker). raw: Rohtexte ungültiger Felder – ein Wert, den die Auswahl eben gesetzt hat, ersetzt den Rohtext.
+// Die Liste der Rohtexte entsteht vor dem Medium: sonst blieb nach „2,5a“ im Feld γ und dem Wechsel auf „Wasser“ der
+// rote Text stehen, gerechnet wurde still mit 10 (Opus-Prüfung 26.12., C5).
+export function applyChoice(model, raw, path, value) {
+  const prevMedium = model.buoyancy.medium;
+  setPath(model, path, value);
+  if (path.startsWith('trench.')) normalizeTrench(model.trench);
+  const before = Object.keys(raw).map((p) => [p, getPath(model, p)]);
+  if (path === 'buoyancy.medium') chooseMedium(model.buoyancy, value, prevMedium);
+  syncCatalog(model, path);
+  for (const [p, v] of before) if (!Object.is(getPath(model, p), v)) delete raw[p];
 }

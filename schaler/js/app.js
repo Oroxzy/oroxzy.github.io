@@ -11,14 +11,14 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { toast, flash } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
 import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
-import { defaultModel, getPath, setPath, syncCatalog, toFile, readFile, toLink, readLink, restoreRaw, MEDIA } from './model.js';
-import { EXAMPLES, exampleById, exampleModel } from './examples.js';
+import { defaultModel, getPath, setPath, applyChoice, mediumWhileTyping, toFile, readFile, toLink, readLink, restoreRaw, migrateModel, FILE_VERSION } from './model.js';
+import { EXAMPLES, exampleById, exampleModel, leaveExample } from './examples.js';
 import { cardsHtml, partsHtml, newGurtHeight } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults, fieldMarks } from './results.js';
 import { fitState, fixSlotSteps, fitAllSteps, slowerFixSteps } from './fixit.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
-import { normalizeTrench, trenchAction, sheetWord } from './trench.js';
+import { trenchAction, sheetWord } from './trench.js';
 import { trenchSolution } from './trench-solution.js';
 import { initTermTips } from '../shared/term-tips.js';
 import { expandHatches } from './print-hatch.js';
@@ -135,7 +135,7 @@ function restore() {
   if (!s) return null;
   try {
     const data = JSON.parse(s.getItem(STORE_KEY) || 'null');
-    if (data && data.model) return { ...restoreRaw(data.model, data.raw), exampleId: data.exampleId || '' };
+    if (data && data.model) return { ...restoreRaw(migrateModel(data.model, data.version), data.raw), exampleId: data.exampleId || '' };
   } catch {
     // kaputt: Beispiel laden
   }
@@ -145,7 +145,7 @@ function restore() {
 // ---------- Rückgängig ----------
 
 // RB4: mit den ungültig getippten Texten (state.raw), sonst setzte ↶ bzw. Neu laden still die Vorgabe ein
-const snapshot = () => JSON.stringify({ model: state.model, exampleId: state.exampleId, ...(Object.keys(state.raw).length ? { raw: state.raw } : {}) });
+const snapshot = () => JSON.stringify({ version: FILE_VERSION, model: state.model, exampleId: state.exampleId, ...(Object.keys(state.raw).length ? { raw: state.raw } : {}) });
 
 function commit() {
   const now = snapshot();
@@ -263,6 +263,9 @@ function readField(el) {
   return { path, value, ok: Number.isFinite(value), text };
 }
 
+// Medium vor dem Tippen der Wichte ({ model, medium }); eine Auswahl im Feld „Medium“ setzt es zurück
+let gammaFrom = null;
+
 function onFieldInput(event) {
   const el = event.target;
   if (!el.dataset || !el.dataset.path || el.type === 'checkbox' || el.tagName === 'SELECT') return;
@@ -275,6 +278,16 @@ function onFieldInput(event) {
     delete state.raw[r.path];
     el.removeAttribute('aria-invalid');
   }
+  // eigene Wichte getippt: Auswahl „Medium“ springt auf „eigene Wichte“ (model.js mediumOfGamma, Opus-Prüfung 26.12., C11);
+  // zurück auf die Wichte des Mediums von vor dem Tippen: wieder dieses Medium (mediumWhileTyping)
+  if (r.path === 'buoyancy.gamma' && r.ok) {
+    const b = state.model.buoyancy;
+    if (!gammaFrom || gammaFrom.model !== state.model || b.medium !== 'custom') gammaFrom = { model: state.model, medium: b.medium };
+    if (mediumWhileTyping(b, gammaFrom.medium)) {
+      const sel = findField('buoyancy.medium');
+      if (sel) sel.value = b.medium;
+    }
+  }
   scheduleUpdate();
   commitSoon();
 }
@@ -284,13 +297,10 @@ function onFieldChange(event) {
   if (!el.dataset || !el.dataset.path) return;
   const r = readField(el);
   if (el.type === 'checkbox' || el.tagName === 'SELECT') {
-    setPath(state.model, r.path, r.value);
-    if (r.path === 'buoyancy.medium' && MEDIA[r.value]) state.model.buoyancy.gamma = MEDIA[r.value];
-    if (r.path.startsWith('trench.')) normalizeTrench(state.model.trench); // Profil zur gewählten Reihe
-    const before = Object.keys(state.raw).map((path) => [path, getPath(state.model, path)]);
-    syncCatalog(state.model, r.path); // Katalog: Profil zur Reihe, Gewinde von Stab und Dübel
-    // Werte, die der Katalog eben gesetzt hat (Bock: b, h_d, Anzahl Anker), ersetzen einen ungültigen Feldtext
-    for (const [path, value] of before) if (!Object.is(getPath(state.model, path), value)) delete state.raw[path];
+    // Wert setzen, Graben: Profil zur Reihe, Auftrieb: Wichte und γ_A zum Medium, Katalog: Profil zur Reihe, Gewinde
+    // von Stab und Dübel; Werte, die so eben gesetzt wurden, ersetzen einen ungültigen Feldtext (model.js)
+    applyChoice(state.model, state.raw, r.path, r.value);
+    if (r.path === 'buoyancy.medium') gammaFrom = null;
     // von „automatisch“ zurück auf „Höhen eingeben“: die zuletzt gelegten Gurte als Startwerte übernehmen
     if (r.path === 'system.gurtMode' && r.value === 'manual' && state.fw && state.fw.gurtAuto) state.model.system.gurts = [...state.fw.gurts];
     renderInputs();
@@ -683,12 +693,22 @@ function dropFitToast() {
   setTimeout(() => watch.disconnect(), 30000);
 }
 
+// „Rückgängig“ im Toast nimmt genau die Änderung des Knopfs zurück: nur, solange nichts anderes dazukam (Opus-Prüfung
+// 26.12.2026, U10: getippt in den 6 bzw. 9 s, nahm das allgemeine undo() das Tippen zurück statt der Änderung)
+function undoOf(after) {
+  return () => {
+    flushCommit();
+    if (state.last === after) undo();
+    else toast(L('Inzwischen weiter geändert – mit ↶ Schritt für Schritt zurück.', 'Changed again since – use ↶ to step back.'), { duration: 4000 });
+  };
+}
+
 function adoptFix(fix) {
   dropFitToast();
   const fields = adoptModel(fix.model, fix.changes);
   if (fields[0]) fields[0].focus({ preventScroll: true });
   const what = fix.changes.map((c) => `${c.title} → ${c.to}`).join('; ') || `${fix.title} → ${fix.name}`;
-  toast(L(`Geändert: ${what}.`, `Changed: ${what}.`), { duration: 6000, action: { label: L('Rückgängig', 'Undo'), run: undo } });
+  toast(L(`Geändert: ${what}.`, `Changed: ${what}.`), { duration: 6000, action: { label: L('Rückgängig', 'Undo'), run: undoOf(state.last) } });
 }
 
 // Klick auf „Lösung“ bzw. „Langsamer betonieren“: die Wahl, die der Knopf trägt – nur zur Eingabe, für die sie
@@ -738,14 +758,15 @@ function doFitAll(origin) {
       else if (fields[0]) fields[0].focus({ preventScroll: true });
     }
     if (res.ok) {
-      toast(res.message, { duration: 9000, action: res.changes.length ? { label: L('Rückgängig', 'Undo'), run: undo } : undefined });
+      toast(res.message, { duration: 9000, action: res.changes.length ? { label: L('Rückgängig', 'Undo'), run: undoOf(state.last) } : undefined });
       return res;
     }
     // keine vollständige Lösung: Meldung bleibt stehen (bis zur nächsten Rechnung); v ändert nur der eigene Knopf darin
     const ref = { key: fixKey(state.model), fix: slow };
     fixes.toastSeq++;
     fixes.toast = { key: ref.key, message: res.message, seq: fixes.toastSeq };
-    toast(res.message, { duration: 0, action: slow ? { label: slow.label, run: () => { fixes.toast = null; applyRef(ref); } } : undefined });
+    const back = res.changes.length ? { label: L('Rückgängig', 'Undo'), run: (() => { const run = undoOf(state.last); return () => { fixes.toast = null; run(); }; })() } : undefined;
+    toast(res.message, { duration: 0, action: slow ? { label: slow.label, run: () => { fixes.toast = null; applyRef(ref); } } : back });
     return res;
   })();
   return fixes.fitJob;
@@ -796,7 +817,8 @@ function showOutput() {
     : all.trench
     ? `<figure class="sch-fig"><figcaption>${escapeHtml(all.trench.pit ? L('Schnitt durch die Baugrube – Schrägsteifen, Fundament, Erddruck nach Lehmann und Lagerkräfte', 'Section through the pit – rakers, footing, earth pressure after Lehmann and reactions') : L('Schnitt quer zum Graben – Erddruck nach Lehmann und Lagerkräfte', 'Section across the trench – earth pressure after Lehmann and reactions'))} · ${escapeHtml(all.trench.soldier ? L('Rühlwandträger – Querkraft und Moment je Träger', 'Soldier pile – shear and moment per pile') : L(`${sheetWord(m.trench).de} – Querkraft und Moment je m Wand`, `${sheetWord(m.trench).en.replace(/^./, (c) => c.toUpperCase())} – shear and moment per m of wall`))} · ${dimM}</figcaption>${figRow([trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench)])}</figure>`
     : all.buoy
-    ? buoyancyFigure(m, all.buoy)
+    // in <figure> mit Unterschrift wie die übrigen Skizzen (Opus-Prüfung 26.12., C11); ohne Masse, darum ohne „Masse in m“
+    ? `<figure class="sch-fig"><figcaption>${escapeHtml(L('Querschnitt – Auftrieb und Eigengewicht der Teile (Teile im gleichen Massstab)', 'Cross-section – uplift and self-weight of the parts (parts to the same scale)'))}</figcaption>${buoyancyFigure(m, all.buoy)}</figure>`
     : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))} · ${dimM}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
   const front = all.trench && !all.trench.box ? trenchFrontFigure(m, all.trench) : '';
   $('figureMore').innerHTML = all.trench && all.trench.box
@@ -1062,6 +1084,8 @@ function start() {
     if (mode === state.model.mode) return;
     flushCommit();
     state.model.mode = mode;
+    // das Beispiel gilt nicht mehr: Auswahl leer, sein Titel (DE oder EN) weg, ein eigener Titel bleibt (Opus-Prüfung 26.12., C7)
+    state.exampleId = leaveExample(state.model, state.exampleId);
     renderAll();
     commit();
   };

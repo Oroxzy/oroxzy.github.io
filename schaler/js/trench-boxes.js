@@ -60,7 +60,11 @@ export const BOX_STRUTS = {
   gigantGiA: {
     name: ['Ischebeck Kanalstrebe Gi-A', 'Ischebeck trench strut Gi-A'],
     doc: 'gigant', page: 18,
-    list: [['Gi-A/60-81', 0.6, 0.81, [103.5, 56.4]], ['Gi-A/80-121', 0.8, 1.21, [98.9, 56.1]], ['Gi-A/129-218', 1.29, 2.18, [84.3, 44.2]]]
+    // Bereiche (Opus-Prüfung 26.12.2026, Q1): Das BPG-Datenblatt (S. 25) nennt 0.60–0.81 / 0.80–1.21 / 1.29–2.18 m
+    // „Arbeitsbreite“. Der Hersteller Ischebeck nennt dieselben Zahlen als Grabenbreite der Saumbohleneinheit ohne
+    // Kupplung (S. 5, 12, 18) und für die gekuppelten Verbaueinheiten 0.68–0.89 / 0.88–1.29 / 1.37–2.26 m Grabenbreite.
+    // Hersteller vor Händler: b_c = Grabenbreite − gb (0.10 m) = 0.58–0.79 / 0.78–1.19 / 1.27–2.16 m
+    list: [['Gi-A/60-81', 0.58, 0.79, [103.5, 56.4]], ['Gi-A/80-121', 0.78, 1.19, [98.9, 56.1]], ['Gi-A/129-218', 1.27, 2.16, [84.3, 44.2]]]
       .map(([n, lo, hi, F]) => ({ name: [n, n], bc: [lo, hi], F })),
   },
 };
@@ -127,7 +131,7 @@ export const BOXES = {
     top: [1.4],
     lengths: [[3.0, 2.6, 65.7], [3.5, 3.1, 56.3], [4.0, 3.6, 49.3]].map(([L, Lc, Rk]) => ({ L, Lc, Rk: { all: Rk } })),
     rkNote: ['Das Datenblatt nennt zwei Werte zu den Rohrdurchlasshöhen 1.30 / 1.50 m; die App nimmt h_c = 1.50 m mit dem kleineren Wert (*)', 'The data sheet gives two values for the pipe clearance heights 1.30 / 1.50 m; the app uses h_c = 1.50 m with the smaller value (*)'],
-    depth: depth('bpgList', null, 'Standardbox 600 | Grabentiefe max. 5,20 m (mit zwei Aufstockelementen)', 'standard box 600: trench depth max. 5.20 m (with two extension elements)'),
+    depth: depth('bpgList', null, 'Standardbox 600 | Grabentiefe max. 5,20 m', 'standard box 600: trench depth max. 5.20 m'),
   },
   'gigant-alu': {
     name: ['Ischebeck Alu-Leichtverbau GIGANT', 'Ischebeck aluminium light shoring GIGANT'],

@@ -222,9 +222,15 @@ export function trenchPitFigure(model, r, frame) {
   const walerName = `${count > 1 ? `${count} × ` : ''}${t.waler.profile}`;
   const sTxt = L(`Steife ${t.strut.profile}`, `Raker ${t.strut.profile}`);
   const wTxt = L(`Longarine ${walerName}, Knagge, Konsole`, `Waler ${walerName}, stop, bracket`);
+  // nur, was ganz in der Skizze steht (Opus-Prüfung 26.12.2026, U6: ab h ≈ 15 m begann der Text links ausserhalb)
+  const inside = (x, txt, anchor) => { const b = K.boxOf(x, 0, txt, 10, anchor); return b[0] >= 1 && b[0] + b[2] <= W - 1; };
   if (lvs.length) {
     const y1 = Y(lvs[0].s);
-    over += K.labelFree(placed, xIn - hw - 6, y1 - half - 8, wTxt, { ...T.muted, anchor: 'end', size: 10 }) || K.labelFree(placed, xIn - hw - 6, y1 - half - 8, L(`Longarine ${walerName}`, `Waler ${walerName}`), { ...T.muted, anchor: 'end', size: 10 });
+    const wShort = L(`Longarine ${walerName}`, `Waler ${walerName}`);
+    const wx = xIn - hw - 6;
+    over += (inside(wx, wTxt, 'end') && K.labelFree(placed, wx, y1 - half - 8, wTxt, { ...T.muted, anchor: 'end', size: 10 }))
+      || (inside(wx, wShort, 'end') && K.labelFree(placed, wx, y1 - half - 8, wShort, { ...T.muted, anchor: 'end', size: 10 }))
+      || (inside(xIn + hw + 6, wShort, 'start') && K.labelFree(placed, xIn + hw + 6, y1 - half - 8, wShort, { ...T.muted, size: 10 })) || '';
     const top = feet[0];
     const xs = (xa + top.xP) / 2;
     const ys = (y1 + top.yP) / 2;
@@ -322,8 +328,19 @@ export function trenchPitFigure(model, r, frame) {
     s += K.hChain(yb, xs, texts, yBot - 4);
   }
   const bTxt = L(`Baugrube B = ${f(t.width)} m, links abgebrochen · ${lvs.length > 1 ? `${lvs.length} Fundamente je` : 'Fundament'} ${f(a.l)} × ${f(a.b)} × ${f(a.d)} m`, `Pit B = ${f(t.width)} m, broken off on the left · ${lvs.length > 1 ? `${lvs.length} footings each` : 'footing'} ${f(a.l)} × ${f(a.b)} × ${f(a.d)} m`);
-  over += K.label(xP0, yb + 22, bTxt, { ...T.muted, size: 10 });
-  if (!bermLabel) over += K.label(xP0, yb + 36, L('gestrichelt: Berme im Bauzustand (gerechnet ist der Endzustand)', 'dashed: berm during construction (the final state is calculated)'), { ...T.muted, size: 10 });
+  // zu lang für die Breite: in zwei Zeilen (U6: bei B = 10 m ragte die Zeile rechts hinaus)
+  const bCut = bTxt.indexOf(' · ');
+  const bLines = inside(xP0, bTxt, 'start') || bCut < 0 ? [bTxt] : [bTxt.slice(0, bCut), bTxt.slice(bCut + 3)];
+  bLines.forEach((line, i) => { over += K.label(xP0, yb + 22 + 14 * i, line, { ...T.muted, size: 10 }); });
+  const yBerm = yb + 22 + 14 * bLines.length;
+  H += 14 * (bLines.length - 1);
+  if (!bermLabel) {
+    const berm = L('gestrichelt: Berme im Bauzustand (gerechnet ist der Endzustand)', 'dashed: berm during construction (the final state is calculated)');
+    const cut = berm.indexOf(' (');
+    const parts = inside(xP0, berm, 'start') || cut < 0 ? [berm] : [berm.slice(0, cut), berm.slice(cut + 1)];
+    parts.forEach((line, k) => { over += K.label(xP0, yBerm + 14 * k, line, { ...T.muted, size: 10 }); });
+    H += 14 * (parts.length - 1);
+  }
 
   const aria = L('Schnitt durch die einseitige Baugrube: Boden, Verbau mit Einbindung, Longarinen mit Konsole und Knagge, Schrägsteifen mit Keilplatte, je Steife ein Betonfundament mit Lagerfläche, Berme im Bauzustand, Erddruck nach Lehmann und Lagerkräfte', 'Section through the one-sided pit: soil, sheeting with embedment, walers with bracket and stop, rakers with wedge plate, one concrete footing per raker with bearing face, berm during construction, earth pressure after Lehmann and reactions');
   if (!bermLabel) H += 14;

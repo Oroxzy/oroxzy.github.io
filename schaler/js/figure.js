@@ -21,6 +21,7 @@ import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
 import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, wingNutSide, wingNutFront, beamCross, steelCross, shotcreteV, beamTone, beamColors } from './figure-parts.js';
 import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
 import { anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, anchorSeat } from './figure-brace.js';
+import { resText } from './solution.js';
 
 // Tiefe der Trägerschalung im Schnitt [px]: Schalhaut 4, Träger 22, Gurt 14
 const DEPTH = 40;
@@ -986,62 +987,101 @@ export function slabPlanFigure(model, r) {
   const aria = L('Grundriss der Bodenplatte mit Stützböcken und Ankern', 'Plan of the base slab with brace frames and anchors');
   return K.open('sk-front sk-plan sk-slabplan sk-hatched', W, yL + 26, aria) + K.close(s + lab);
 }
-
 // ---------- Auftrieb ----------
-// Querschnitt durch das Medium (Frischbeton im Schnitt bzw. Wasser) in der Schalung, darin die Teile: Rohre als Ring
-// mit Achsenkreuz, Aussparungen und Einbauteile als Körper mit Diagonalkreuz; Auftrieb und Eigengewicht als Pfeile.
+// Querschnitt durch das Medium (Frischbeton im Schnitt in der Schalung bzw. Wasser im Graben), darin die Teile: Rohre
+// als Ring mit Achsenkreuz, Aussparungen und Einbauteile als Körper mit Diagonalkreuz; Auftrieb und Eigengewicht als
+// Pfeile. Opus-Prüfung 26.12., C4 und C11:
+//   - Teile links (x 40 … 450), die Pfeile rechts in einem eigenen Bereich: Sie laufen nie durch ein Teil (vorher bei
+//     4, 6, 7 … Symbolen gleicher Grösse mitten durch das 2. und 3. Rohr).
+//   - Je Teil mindestens ein Symbol, darunter „× n“; höchstens 12 Symbole (je Teil höchstens 6) und 12 Teile, ein Satz
+//     nennt die nicht gezeichneten (vorher fehlten Teile wortlos, n = 50 zeigte 6 Kreise ohne „50“).
+//   - Massstab nur aus den gezeichneten Teilen, für alle gleich.
+//   - Wasser im Graben: seitlich und unten Boden statt Sperrholzschalung.
+export const BUOY_FIG = { W: 640, H: 300, partsX: [40, 450], arrowUp: 480, arrowDown: 595, maxSymbols: 12, maxPerPart: 6 };
 export function buoyancyFigure(model, r) {
   const K = drawKit('buo');
-  const { S, pal, w } = K;
+  const { S, pal, w, lw } = K;
   const b = model.buoyancy;
-  const W = 640;
-  const H = 300;
+  const { W, H } = BUOY_FIG;
   let s = '';
   let over = '';
   const water = b.medium === 'water';
   const [bx, by, bw, bh] = [20, 60, W - 40, H - 90];
   s += water ? S.area('water', { x: bx, y: by, w: bw, h: bh }, { cls: 'sk-water', width: 0, opacity: 0.14 }) : S.area('concrete', { x: bx, y: by, w: bw, h: bh }, { cls: 'sk-conc', width: 0 });
-  // Spiegel oben, Schalhaut seitlich und unten im Schnitt
+  // Spiegel oben; Frischbeton (und eigene Wichte): Schalhaut seitlich und unten im Schnitt; Wasser: Grabenwände und Sohle
   s += K.line(bx, by, bx + bw, by, water ? pal.water : pal.concreteLine, w.edge, { cls: 'sk-surface' }) + K.levelMark(bx + bw - 30, by, water ? pal.water : pal.muted);
-  for (const x of [bx - 5, bx + bw]) s += K.patRect(x, by - 8, 5, bh + 13, pal.plywood, S.hatch('plywood'), 'sk-wood') + K.rect(x, by - 8, 5, bh + 13, { fill: 'none', stroke: pal.woodLine, width: w.edge });
-  s += K.patRect(bx, by + bh, bw, 5, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(bx, by + bh, bw, 5, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+  if (water) {
+    s += K.groundV(bx, by - 8, by + bh) + K.ground(bx, bx + bw, by + bh);
+    let d = '';
+    for (let y = by - 4; y <= by + bh - 4; y += 9) d += `M${r1(bx + bw + 1)},${r1(y)} l5.5,5.5`;
+    s += K.line(bx + bw, by - 8, bx + bw, by + bh, pal.ground, w.ground, { cls: 'sk-ground' }) + K.path(d, { stroke: pal.ground, width: lw.hatch + 0.3, cls: 'sk-comb' });
+  } else {
+    for (const x of [bx - 5, bx + bw]) s += K.patRect(x, by - 8, 5, bh + 13, pal.plywood, S.hatch('plywood'), 'sk-wood') + K.rect(x, by - 8, 5, bh + 13, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+    s += K.patRect(bx, by + bh, bw, 5, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(bx, by + bh, bw, 5, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+  }
   over += K.txt(28, 50, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : b.medium === 'custom' ? L(`Medium γ = ${f(b.gamma, 1)} kN/m³`, `Medium γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: pal.muted, cls: 'sk-muted' });
-  // Teile nebeneinander (Querschnitt, höchstens 12 Symbole)
-  const shapes = [];
-  r.rows.forEach((row) => {
-    for (let k = 0; k < Math.min(row.item.n, 6); k++) shapes.push(row);
+  // Teile nebeneinander, je Teil eine Gruppe gleicher Symbole
+  const layout = buoyancyLayout(r.rows);
+  const cy = by + 90;
+  layout.groups.forEach((g) => {
+    const it = g.row.item;
+    g.xs.forEach((cx) => {
+      if (it.kind === 'pipe') {
+        const rr = Math.max((it.D * layout.scale) / 2, 2.5);
+        // Rohr: Wand im Schnitt, innen leer; Achsenkreuz
+        s += `<circle class="sk-part" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(rr)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
+        if (rr > 9) s += K.circle(cx, cy, rr - Math.max(2.2, rr * 0.1), { fill: 'none', stroke: pal.ink, width: w.thin + 0.2, cls: 'sk-part-line' });
+        s += K.axis(cx - rr - 6, cy, cx + rr + 6, cy) + K.axis(cx, cy - rr - 6, cx, cy + rr + 6);
+      } else {
+        const wd = Math.max((it.kind === 'rect' ? it.b : Math.cbrt(it.V)) * layout.scale, 4);
+        const h = Math.max((it.kind === 'rect' ? it.h : Math.cbrt(it.V)) * layout.scale, 4);
+        // Aussparung bzw. Einbauteil: Körper mit Diagonalkreuz
+        s += `<rect class="sk-part" x="${r1(cx - wd / 2)}" y="${r1(cy - h / 2)}" width="${r1(wd)}" height="${r1(h)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
+        s += K.path(`M${r1(cx - wd / 2)},${r1(cy - h / 2)} L${r1(cx + wd / 2)},${r1(cy + h / 2)} M${r1(cx + wd / 2)},${r1(cy - h / 2)} L${r1(cx - wd / 2)},${r1(cy + h / 2)}`, { stroke: pal.ink, width: w.thin, cls: 'sk-part-line' });
+      }
+    });
+    // Anzahl unter der Gruppe: bei mehreren Teilen immer, sonst wenn mehr als ein Stück
+    if (layout.groups.length > 1 || it.n > 1) over += K.label(g.mid, cy + g.half + (it.kind === 'pipe' ? 22 : 16), `× ${it.n}`, { anchor: 'middle', size: 11, color: pal.muted, cls: 'sk-muted sk-count', ital: false });
   });
-  const n = Math.min(shapes.length, 12);
-  const slot = (W - 80) / Math.max(n, 1);
-  const maxDim = Math.max(...r.rows.map((row) => (row.item.kind === 'pipe' ? row.item.D : row.item.kind === 'rect' ? Math.max(row.item.b, row.item.h) : Math.cbrt(row.item.V))), 1e-6);
-  const scale = Math.min(slot * 0.7, 110) / maxDim;
-  const cy = by + bh / 2;
-  shapes.slice(0, n).forEach((row, i) => {
-    const cx = 40 + slot * (i + 0.5);
-    const it = row.item;
-    if (it.kind === 'pipe') {
-      const rr = (it.D * scale) / 2;
-      // Rohr: Wand im Schnitt, innen leer; Achsenkreuz
-      s += `<circle class="sk-part" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(rr)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
-      if (rr > 9) s += K.circle(cx, cy, rr - Math.max(2.2, rr * 0.1), { fill: 'none', stroke: pal.ink, width: w.thin + 0.2, cls: 'sk-part-line' });
-      s += K.axis(cx - rr - 6, cy, cx + rr + 6, cy) + K.axis(cx, cy - rr - 6, cx, cy + rr + 6);
-    } else {
-      const wd = it.kind === 'rect' ? it.b * scale : Math.cbrt(it.V) * scale;
-      const h = it.kind === 'rect' ? it.h * scale : Math.cbrt(it.V) * scale;
-      // Aussparung bzw. Einbauteil: Körper mit Diagonalkreuz
-      s += `<rect class="sk-part" x="${r1(cx - wd / 2)}" y="${r1(cy - h / 2)}" width="${r1(wd)}" height="${r1(h)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
-      s += K.path(`M${r1(cx - wd / 2)},${r1(cy - h / 2)} L${r1(cx + wd / 2)},${r1(cy + h / 2)} M${r1(cx + wd / 2)},${r1(cy - h / 2)} L${r1(cx - wd / 2)},${r1(cy + h / 2)}`, { stroke: pal.ink, width: w.thin, cls: 'sk-part-line' });
-    }
-  });
-  // Kräfte
-  const xa = W / 2;
-  s += K.arrow(xa - 60, 250, xa - 60, 80, pal.up, { width: 2.4, head: 9, cls: 'sk-up' });
-  over += K.label(xa - 66, 96, `F_A = ${f(r.FA, 3)} kN`, { anchor: 'end', color: pal.up, cls: 'sk-up-text', weight: '600' });
-  s += K.arrow(xa + 60, 80, xa + 60, 250, pal.react, { width: 2.4, head: 9, cls: 'sk-react' });
-  over += K.label(xa + 66, 246, `G = ${f(r.G, 3)} kN`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
-  over += K.txt(W / 2, 22, r.floats ? L(`F_res = ${f(r.res, 3)} kN nach oben – halten`, `F_res = ${f(r.res, 3)} kN upwards – hold down`) : L(`F_res = ${f(r.res, 3)} kN – Eigengewicht hält`, `F_res = ${f(r.res, 3)} kN – self-weight holds`), { anchor: 'middle', size: 14, weight: '700', color: r.floats ? pal.react : pal.up, cls: r.floats ? 'sk-react-text' : 'sk-up-text' });
+  if (layout.missing) over += K.label(40, by + bh - 9, L(`+ ${layout.missing} weitere${layout.missing === 1 ? 's Teil' : ' Teile'} nicht gezeichnet (gerechnet mit allen)`, `+ ${layout.missing} more part${layout.missing === 1 ? '' : 's'} not drawn (all are in the calculation)`), { size: 11, color: pal.muted, cls: 'sk-muted sk-missing', ital: false });
+  // Kräfte im eigenen Bereich rechts: Auftrieb nach oben, Eigengewicht nach unten, versetzt, damit keine Beschriftung
+  // den anderen Pfeil kreuzt
+  const xu = BUOY_FIG.arrowUp;
+  const xd = BUOY_FIG.arrowDown;
+  s += K.arrow(xu, 200, xu, 80, pal.up, { width: 2.4, head: 9, cls: 'sk-up' });
+  over += K.label(xu + 7, 96, `F_A = ${f(r.FA, 3)} kN`, { color: pal.up, cls: 'sk-up-text', weight: '600' });
+  s += K.arrow(xd, 130, xd, 250, pal.react, { width: 2.4, head: 9, cls: 'sk-react' });
+  over += K.label(xd - 7, 246, `G = ${f(r.G, 3)} kN`, { anchor: 'end', color: pal.react, cls: 'sk-react-text', weight: '600' });
+  over += K.txt(W / 2, 22, r.floats ? L(`F_res = ${resText(r.res)} kN nach oben – halten`, `F_res = ${resText(r.res)} kN upwards – hold down`) : L(`F_res = ${resText(r.res)} kN – Eigengewicht hält`, `F_res = ${resText(r.res)} kN – self-weight holds`), { anchor: 'middle', size: 14, weight: '700', color: r.floats ? pal.react : pal.up, cls: r.floats ? 'sk-react-text' : 'sk-up-text' });
   const aria = L('Auftrieb und Eigengewicht', 'Uplift and self-weight');
-  return K.open('sk-buoy sk-hatched', W, H, aria) + K.close(s + over);
+  return K.open(`sk-buoy sk-hatched${water ? ' sk-buoy-water' : ''}`, W, H, aria) + K.close(s + over);
+}
+
+// Lage der Symbole im Bereich der Teile (für die Skizze und die Tests): groups [{ row, xs (Mitten), mid, half (halbe
+// Höhe in px) }], scale (px je m, aus den gezeichneten Teilen), missing (Zahl der nicht gezeichneten Teile)
+export function buoyancyLayout(rows) {
+  const { partsX: [x0, x1], maxSymbols, maxPerPart } = BUOY_FIG;
+  const shown = rows.slice(0, maxSymbols);
+  // je Teil so viele Symbole wie möglich: höchstens 6 und höchstens n, zusammen höchstens 12
+  let cap = maxPerPart;
+  while (cap > 1 && shown.reduce((sum, row) => sum + Math.min(row.item.n, cap), 0) > maxSymbols) cap--;
+  const counts = shown.map((row) => Math.max(1, Math.min(row.item.n, cap)));
+  const gap = 0.5; // Lücke zwischen den Gruppen in Feldbreiten
+  const units = counts.reduce((sum, c) => sum + c, 0) + gap * (counts.length - 1);
+  const slot = (x1 - x0) / Math.max(units, 1);
+  const dim = (it) => (it.kind === 'pipe' ? it.D : it.kind === 'rect' ? Math.max(it.b, it.h) : Math.cbrt(it.V));
+  const maxDim = Math.max(...shown.map((row) => dim(row.item)), 1e-6);
+  const scale = Math.min(slot * 0.7, 110) / maxDim;
+  let x = x0;
+  const groups = shown.map((row, i) => {
+    const xs = Array.from({ length: counts[i] }, (_, k) => x + slot * (k + 0.5));
+    const it = row.item;
+    const hm = it.kind === 'pipe' ? Math.max(it.D * scale, 5) : Math.max((it.kind === 'rect' ? it.h : Math.cbrt(it.V)) * scale, 4);
+    const g = { row, xs, mid: x + (slot * counts[i]) / 2, half: hm / 2 };
+    x += slot * (counts[i] + gap);
+    return g;
+  });
+  return { groups, scale, slot, missing: rows.length - shown.length };
 }
 
 // ---------- Querschnitte Träger und Gurt (Masse aus den Datenblättern) ----------
