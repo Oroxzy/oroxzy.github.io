@@ -7,8 +7,8 @@ import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { SNOW, BAYERN, initLooks, keepLook } from './look.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingSaid } from './openings.js';
-import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
-import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, keptGain, unanswered, stopsMate, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
+import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, queenFirst, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
+import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
 import { OTHERS, LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
@@ -549,8 +549,9 @@ function movePhrases(rank, { asked = true, after = false, warned = told(LEADS.th
   if (!line || chess.isGameOver()) return [];
   const fen = chess.fen(), uci = line.pv[0];
   const why = explainMove(fen, line, { best: linesNow()[0], last: lastMove });
-  const mate = threat?.mate ? [stopsMate(fen, uci, threat.uci) ? WHY.stopsMate : WHY.mateStays] : [], stays = warned && threat && !threat.mate && !isSharp(why) && threatStays(fen, uci, threat.uci) ? [WHY.threatStays] : [];
-  const leads = warned && threat && parries(fen, uci, threat.uci) ? 'against' : state.mode === 'analyse' ? chess.turn() : 'best';
+  const mate = threat?.mate ? [mateAnswer(fen, line, threat.uci)] : [], stays = warned && threat && !threat.mate && !isSharp(why) && threatStays(fen, uci, threat.uci) ? [WHY.threatStays] : [];
+  // („Das verhinderst du mit …“ passt nicht, wenn das Matt nur später kommt)
+  const leads = warned && threat && mate[0] !== WHY.delays && parries(fen, uci, threat.uci) ? 'against' : state.mode === 'analyse' ? chess.turn() : 'best';
   const worse = line.mate != null ? line.mate < 0 : line.cp <= -150;
   const [before, behind] = rank ? [[], []] : variety.frame(asked || after || isSharp(why), leads, worse ? TAILS : TAILS.filter((tail) => !GRIM_TAILS.has(tail)));
   return [...before, ...movePhrase(new Chess(fen).move(fromUci(uci))), ...(mate.length || stays.length || isSharp(why) ? [] : behind), ...mate, ...(brief && !isSharp(why) ? [] : variety.reasons(why, asked, mate[0])), ...stays];
@@ -1023,7 +1024,7 @@ async function analyse(index, movetime, current) {
   const fen = fens[index], known = analysis.get(fen);
   const legal = new Chess(fen).moves().length;
   if (known?.time >= movetime && known.length >= Math.min(5, legal)) return known;
-  const keep = (lines) => { if (lines.length && depthOf(lines) >= depthOf(analysis.get(fen))) analysis.set(fen, lines); };
+  const keep = (lines) => { if (lines.length && depthOf(lines) >= depthOf(analysis.get(fen))) analysis.set(fen, queenFirst(lines)); };
   const result = await engine.search({
     fen: state.startFen, moves: state.moves.slice(0, index), multipv: 5, moveCount: legal, movetime,
     onInfo: (lines) => { if (current()) keep(lines); },
@@ -1065,7 +1066,7 @@ async function gradeLastMove(current, aloud = false) {
   }
   const best = lines[0], mated = chess.isCheckmate(), isBest = best.pv[0] === uci || mated;
   const played = new Chess(before).move(fromUci(uci)), last = index ? new Chess(fens[index - 1]).move(fromUci(state.moves[index - 1])) : null;
-  const won = prizeOf(before, uci, reply, last), offer = prizeOf(before, best.pv[0], best.pv[1] && { pv: [best.pv[1]] }, last), cost = moveCost(before, uci, best, reply), judged = gradeMove(best, score, { isBest, earlier, level: state.level, won, offer, ...cost }), { loss, mate, free, behind, offered, gifted } = judged;
+  const won = prizeOf(before, uci, reply, last), offer = offerOf(before, uci, best, reply, last), cost = moveCost(before, uci, best, reply), judged = gradeMove(best, score, { isBest, earlier, level: state.level, won, offer, ...cost }), { loss, mate, free, behind, offered, gifted } = judged;
   const whyBest = explainMove(before, best, { best, last }).slice(0, 2);
   let reason = reply ? explainMistake(after, reply, played) : null, grade = tellable(judged.grade, { why: whyBest, reason, mate, loss, left: unanswered(uci, best, last), ...cost });
   // eigener Schritt, damit auf langsamen Handys nichts stockt
@@ -1451,7 +1452,7 @@ function drawExplain() {
     const line = lines[Math.min(focusRank, lines.length - 1)];
     const move = new Chess(chess.fen()).move(fromUci(line.pv[0]));
     title = `Warum ${germanSan(move.san)}?`;
-    if (threat?.mate) paragraphs.push(stopsMate(chess.fen(), line.pv[0], threat.uci) ? `Damit verhinderst du das drohende Matt mit ${threat.san}.` : `Vorsicht, das Matt mit ${threat.san} droht trotzdem weiter.`);
+    if (threat?.mate) paragraphs.push(mateAnswer(chess.fen(), line, threat.uci, threat.san));
     else if (threatShown() && threatStays(chess.fen(), line.pv[0], threat.uci) && !isSharp(explainMove(chess.fen(), line, { best: lines[0], last: lastMove }))) paragraphs.push(`Die Drohung mit ${threat.san} bleibt danach bestehen. Kümmere dich im nächsten Zug darum.`);
     paragraphs.push(...explainMove(chess.fen(), line, { best: lines[0], last: lastMove }).map((why) => why.text));
     if (line.pv.length > 1) paragraphs.push(`So könnte es weitergehen: ${lineText(chess.fen(), line.pv, 5)}`);

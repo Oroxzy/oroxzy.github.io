@@ -184,6 +184,21 @@ export function prizeOf(fen, uci, reply, last = null) {
   return VALUE[move.captured] - (reply?.pv[0].slice(2, 4) === move.to ? VALUE[move.promotion || move.piece] || 0 : 0) - (last?.captured ? VALUE[last.captured] : 0);
 }
 
+// Welche Figur hätte der bessere Zug umsonst geholt, in Bauern? 0, also nichts verpasst:
+// - wenn sie nach der Antwort des Gegners noch immer frei dasteht und man sie einen Zug später holt, ohne inzwischen etwas zu verlieren
+//   (nachgerechnet mit Tiefe 18: In 12 von 29 solchen Fällen war der gespielte Zug gleich gut, bei den übrigen in 6 von 104)
+// - wenn der gespielte Zug in seiner Variante selbst so viel gewinnt
+// - wenn der bessere Zug erst in vielen Zügen zum Matt führt und die Figur gedeckt ist: Dann ging es um das Matt und nicht um sie
+export function offerOf(fen, uci, best, reply, last = null) {
+  const offer = prizeOf(fen, best.pv[0], best.pv[1] && { pv: [best.pv[1]] }, last), to = best.pv[0].slice(2, 4), chess = new Chess(fen), color = chess.turn(), piece = chess.get(to);
+  if (offer < 3 || !piece) return offer;
+  if ((best.mate > 0 && captureGain(chess, to, color) < 3) || (reply && keptGain(fen, [uci, ...reply.pv]) >= offer)) return 0;
+  if (reply?.pv[1]?.slice(2, 4) !== to) return offer;
+  const mine = chess.move(toMove(uci)), answer = chess.move(toMove(reply.pv[0])), there = chess.get(to), worth = (type) => VALUE[type] || 0;
+  const still = answer.to !== to && there?.type === piece.type && there.color === piece.color && captureGain(chess, to, color) >= 3;
+  return still && worth(answer.captured) - worth(mine.captured) <= 1 ? 0 : offer;
+}
+
 // was die ziehende Seite in der Variante schlägt oder durch Umwandlung bekommt (taken: nur Geschlagenes)
 function winnings(fen, pv, taken) {
   const chess = new Chess(fen), color = chess.turn(), out = new Set();
@@ -555,16 +570,22 @@ const PRIZES = ['wins', 'fork', 'promotion', 'skewer', 'pin'];
 export function mainReason(fen, uci, best, reply, { last = null } = {}) {
   const found = reasons(fen, best.pv[0], { pv: best.pv, score: best, last }), pick = (...kinds) => found.find(({ kind }) => kinds.includes(kind));
   const plain = (kind, text) => ({ kind, text, say: [text] });
-  if (best.mate > 0) {
-    // ein fernes Matt hilft nicht weiter, wenn man gerade eine Figur einstellt: Dann zählt, dass man sie behält
-    const gone = best.mate > 3 && reply ? [...fallen(fen, [uci, ...reply.pv])].find(([from, { type, ply }]) => ply === 1 && VALUE[type] >= 3 && !fallen(fen, best.pv).has(from)) : null;
-    return gone ? { ...plain('keep', keepPhrase(gone[1].type)), square: gone[0] } : pick('mate', 'forced-mate');
-  }
+  // Fällt mit der Antwort des Gegners eine Figur (nicht bloss im Tausch), die der bessere Zug behält oder höchstens tauscht?
+  const gone = () => {
+    const line = [uci, ...reply.pv], stays = fallen(fen, best.pv), lost = swapped(fen, line), even = swapped(fen, best.pv);
+    const [from, one] = [...fallen(fen, line)].find(([home, piece]) => piece.ply === 1 && VALUE[piece.type] >= 3 && !lost(piece) && (!stays.has(home) || even(stays.get(home)))) || [];
+    return one ? { ...plain('keep', (stays.has(from) ? giftPhrase : keepPhrase)(one.type)), square: from } : null;
+  };
+  // ein fernes Matt hilft nicht weiter, wenn man gerade eine Figur einstellt: Dann zählt, dass man sie behält
+  if (best.mate > 0) return (best.mate > 3 && reply && gone()) || pick('mate', 'forced-mate');
   if (best.mate < 0) return plain('doomed', WHY.doomed);
   // in verlorener Stellung schiebt auch der beste Zug das Matt meist nur auf
   // (droht das Matt erst weit weg und gewinnt der bessere Zug eine Figur, sagt das einem Anfänger mehr)
   const far = reply?.mate >= 4 && materialGain(fen, best.pv) >= 3 && winChance(best) >= 25 && pick(...PRIZES);
   if (far) return far;
+  // Setzt der Gegner erst in vielen Zügen matt (mehr als 5: so weit nennt explainMistake es) und holt sich vorher eine Figur, geht es um sie
+  const loses = reply?.mate > 5 && gone();
+  if (loses) return loses;
   // (nachgerechnet mit Tiefe 18: ab 10 % kommt das Matt nach dem besseren Zug in 37 von 38 Stellungen nicht mehr, darunter oft doch)
   if (reply?.mate > 0) return winChance(best) >= 10 ? plain('stops-mate', WHY.stopsMate) : plain('delays', WHY.delays);
   if (best.pv[0].length > 4) return pick('promotion');
@@ -675,6 +696,14 @@ export function stopsMate(fen, uci, threatUci) {
   chess.move(toMove(uci));
   try { chess.move(toMove(threatUci)); } catch { return true; }
   return !chess.isCheckmate();
+}
+
+// Was sagt Chessie zu einem Zug, wenn ein Matt droht? line: seine Variante. Kommt darin trotzdem ein Matt, hat er es nur aufgeschoben.
+// san: der drohende Zug, für die Tafel; ohne ihn die Worte der Stimme
+export function mateAnswer(fen, line, threatUci, san = '') {
+  if (!stopsMate(fen, line.pv[0], threatUci)) return san ? `Vorsicht, das Matt mit ${san} droht trotzdem weiter.` : WHY.mateStays;
+  if (line.mate < 0) return WHY.delays;
+  return san ? `Damit verhinderst du das drohende Matt mit ${san}.` : WHY.stopsMate;
 }
 
 // Wehrt der Zug uci die Drohung threatUci ab? Nur wo es sich sicher sagen lässt: Matt, oder eine Figur ginge verloren.

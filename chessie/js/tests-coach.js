@@ -1,7 +1,7 @@
 // Tests zur Einstufung (judge.js), zu „Fehler erklären“ und zum Rückblick (coach.js); läuft in tests-core.js mit
 import { Chess } from '../vendor/chess.js/chess.js';
 import { findTypedMove, looksLikeMove, asksPromotion, gradeMove, tellable, explained, overlooked, stopsFor, keyMoments, GRADES, MEANS, NOTABLE } from './judge.js';
-import { explainMove, explainMistake, mainReason, settled, whatTurned, trapped, traps, severalGood, explainThreat, threatStays, harmless, moveCost, prizeOf, keptGain, unanswered, reasons, exchange, isHanging, lineMotif } from './explain.js';
+import { explainMove, explainMistake, mainReason, settled, whatTurned, trapped, traps, severalGood, explainThreat, threatStays, harmless, moveCost, prizeOf, offerOf, keptGain, unanswered, reasons, exchange, isHanging, lineMotif } from './explain.js';
 import { OTHERS, improvedWords, deedTexts, gradePhrases, gradeWords, moveWords, findSaidMove, movePhrase, inTheEnd, MORE, STILL, MISSED_MATE, REFUSE, refuseText, HOW_IT_MOVES } from './phrases.js';
 import { whyNot, whyIdle, guardOf } from './refuse.js';
 import { OPENINGS } from './openings.js';
@@ -40,6 +40,8 @@ export function coachTests(check, voiced) {
   check('Hauptgrund: Geschützt ist sie auch, wenn sie danach getauscht wird', main(D, 'h2h3', { cp: 1100, pv: ['c1d2', 'a2b1', 'd1b1', 'g7g6'] }, { cp: 500, pv: ['a2b1', 'e2c3', 'b1a1', 'd1e1'] }), ['defend', 'Damit schützt du deinen Turm auf b1.']);
   check('Hauptgrund: stehen gelassene Figur', main('4k3/8/8/8/8/1r6/PPP3PP/2KR3R w - - 2 2', 'h2h3', { cp: 1200, pv: ['a2b3', 'e8e7'] }, { cp: -700, pv: ['b3b6', 'h1e1'] }), ['wins', 'Dein Bauer schlägt den gegnerischen Turm. Niemand deckt ihn.']);
   check('Hauptgrund: Matt des Gegners geht vor', main('rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2', 'g2g4', { cp: -20, pv: ['e2e4', 'g8f6'] }, { mate: 1, pv: ['d8h4'] }), ['stops-mate', 'Damit verhinderst du das Matt.']);
+  const late = (mate, pv = 'e7d8 b1c2 f3f6') => main('8/4k3/1P6/8/8/5q2/1K6/1Q6 b - - 2 99', 'f3f1', { cp: 0, pv: pv.split(' ') }, { mate, pv: ['b1f1', 'e7d7', 'f1f7'] });
+  check('Hauptgrund: Fällt die Dame und kommt das Matt erst viel später, geht es um die Dame', [late(6), late(6, 'e7d6 b1c2 f3b7 c2c7 b7c7 b6c7 d6c7 b2c3'), late(4)], [['keep', 'Dann behältst du deine Dame.'], ['keep', 'Dann schenkst du deine Dame nicht her.'], ['stops-mate', 'Damit verhinderst du das Matt.']]);
   check('Hauptgrund: Erst ein Schach, dann fällt der Bauer', main('8/8/8/8/2k5/8/K6p/2R5 w - - 0 1', 'c1c4', { cp: 0, pv: ['c1c2', 'c4d3', 'c2h2', 'd3e3'] }, null), ['wins', 'Mit dieser Zugfolge gewinnst du einen Bauern.']);
   check('Hauptgrund: In verlorener Stellung verhindert auch der beste Zug das Matt nicht mehr', main('8/8/8/8/6k1/7r/5K2/8 w - - 26 117', 'f2g1', { cp: -700, pv: ['f2e2', 'g4f4'] }, { mate: 2, pv: ['g4f3', 'g1f1', 'h3h1'] }), ['delays', 'Damit hältst du länger durch.']);
   check('Hauptgrund: Was erst viel später fällt, wird nicht versprochen', main('4k3/8/8/8/8/8/PPPPPPPP/R3K2R w KQ - 0 1', 'a2a3', { cp: 500, pv: ['e2e4', 'e8e7'] }, null)[0], undefined);
@@ -190,6 +192,11 @@ export function coachTests(check, voiced) {
   check('Bloss angegriffen: Angriff und Schach sind gekennzeichnet, Schlagen nicht', [explainMistake('rnbqkb1r/pppp1ppp/5n2/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0 3', { cp: 900, pv: ['f6h5'] }).bare, explainMistake('rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0 3', { cp: 0, pv: ['g8f6', 'h5e5'] }).bare], [undefined, true]);
   const sighted = (before, after, more) => gradeMove({ pv: ['a1a2'], ...before }, { pv: [], ...after }, { offer: 5, level: 0, ...more }), brief = ({ grade, free }) => [grade, free];
   check('Übersehene Figur: auch mit einem fernen Matt in Sicht', [sighted({ mate: 12 }, { cp: 1100 }), sighted({ mate: 12 }, { mate: 14 }), sighted({ mate: 3 }, { cp: 1100 }), sighted({ mate: 12 }, { cp: 1100 }, { won: 3 }), sighted({ mate: 12 }, { cp: 1100 }, { offer: 1 })].map(brief), [['missed', true], ['good', false], ['inaccuracy', false], ['good', false], ['good', false]]);
+  const offers = (fen, uci, best, reply) => { const line = (text) => { const [score, ...pv] = text.split(' '); return { ...(score[0] === 'm' ? { mate: Number(score.slice(1)) } : { cp: Number(score) }), pv }; }; return offerOf(fen, uci, line(best), line(reply)); };
+  const knight = '1r2kb1r/p2n1pp1/8/1pppP2p/6nP/2N1PN1P/PPPPQ3/R1B1KBR1 w Qk - 1 13';
+  check('Übersehene Figur: nicht verpasst, wenn man sie einen Zug später noch holt oder dafür die Dame gewinnt', [offers(knight, 'e5e6', '2474 h3g4 f7f6 e5f6', '-1793 f7e6 h3g4 b5b4'), offers(knight, 'a2a3', '2474 h3g4 f7f6 e5f6', '-1300 g4e5 f3e5 d7e5'), offers('2R4r/4k3/nN3pp1/pq2p2p/1P5P/1P2PBP1/1B3P1K/2Q3NR w - - 3 33', 'b6d5', '7044 c8h8 a6c5 b4c5', '-3600 e7f7 c8h8 a6c5'), offers('2R4r/4k3/nN3pp1/pq2p2p/1P5P/1P2PBP1/1B3P1K/2Q3NR w - - 3 33', 'b6d5', '7044 c8h8 a6c5 b4c5', '-3400 b5d5 f3d5 h8d8 c8d8')], [0, 3, 0, 0]);
+  check('Übersehene Figur: doch verpasst, wenn der Gegner vorher selbst etwas holt', offers('r3k3/8/8/3n4/4P3/B7/8/4K3 w - - 0 1', 'e1e2', '300 e4d5 a8a3', '300 a8a3 e4d5'), 3);
+  check('Übersehene Figur: Bei einem fernen Matt zählt nur eine, die niemand deckt', offers('4kr2/3bn3/p4b2/p5Np/2p4B/1NP1Q1P1/5PB1/3R2K1 w - - 1 36', 'b3c5', 'm6 d1d7 f6g5 e3g5', '-3526 d7b5 c5e6 f6d4'), 0);
   const beaten = (cp, level, offer) => gradeMove({ cp, pv: ['a1a2'] }, { cp: cp - 300, pv: [] }, { offer, level }).free;
   check('Figur blieb stehen: nicht mehr, wenn alles verloren ist; Turm und Dame gegen eine schwache Stufe schon', [beaten(-500, 1, 3), beaten(-1200, 1, 3), beaten(-1200, 1, 5), beaten(-1200, 3, 9), beaten(1500, 3, 3)], [true, false, true, false, true]);
   // der Turm auf e2 deckt c2 nur zum Schein: Er ist an den König auf e1 gefesselt; im Schach zählt das nicht

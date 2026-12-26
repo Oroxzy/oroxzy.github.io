@@ -80,6 +80,17 @@ export function ratePromotions(scores, prefer = 'q') {
   return { best, words };
 }
 
+// Rangliste, in der die Dame vor Turm, Läufer und Springer steht, wenn sie gleich gut ist: Sonst rät Chessie einem Anfänger ohne Grund zum
+// Läufer. Ein nahes Matt (bis 3 Züge) und eines gegen einen selbst müssen dafür gleich weit weg sein
+export function queenFirst(lines) {
+  const [first] = lines, move = first?.pv[0] || '';
+  if (move.length < 5 || move[4] === 'q') return lines;
+  const queen = lines.find(({ pv }) => pv[0] === `${move.slice(0, 4)}q`);
+  if (!queen || winChance(first) - winChance(queen) >= 1) return lines;
+  if (first.mate !== queen.mate && (first.mate <= 3 || queen.mate < 0)) return lines;
+  return [queen, ...lines.filter((line) => line !== queen)];
+}
+
 // Warum diese Figur? Ein, zwei Sätze für das Umwandlungs-Fenster (nur Text). scores wie bei ratePromotions, je Figur
 // dazu check (gibt Schach), reply (beste Antwort des Gegners, deutsch), taken (die Antwort schlägt die neue Figur),
 // forks (vom neuen Springer angegriffene Figuren: [{ type, square }], wertvollste zuerst)
@@ -169,7 +180,7 @@ export const mateLimit = (level) => (level < 2 ? 2 : 3);
 
 // before: Bewertung des besten Zugs, after: nach dem gespielten Zug – beide aus Sicht des Spielers.
 // earlier: seine Gewinnchance vor dem letzten Zug des Gegners (null: unbekannt); daran sieht man, ob der etwas geschenkt hat.
-// lost, hit: moveCost(), won: prizeOf() aus explain.js, offer: dasselbe für den besten Zug; level: Spielstufe
+// lost, hit: moveCost(), won: prizeOf(), offer: offerOf() aus explain.js; level: Spielstufe
 // Ergebnis: grade; loss (Prozentpunkte); mate: Matt in 1 bis 3 Zügen, das man ausgelassen hat (sonst 0); free: verpasst nur,
 // weil eine Figur umsonst stehen blieb; gifted: Der Gegner hatte eben etwas geschenkt
 export function gradeMove(before, after, { isBest = false, earlier = null, lost = 0, hit = 0, won = 0, offer = 0, sure = false, level = 2 } = {}) {

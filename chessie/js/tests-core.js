@@ -1,10 +1,10 @@
 // Selbsttest der reinen Rechenteile (ohne Brett und Engine). Läuft in tests.html und mit node tools/run-tests.mjs.
 import { Chess } from '../vendor/chess.js/chess.js';
-import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, promotionReason, LEVELS, flip, forWhite, forSide } from './judge.js';
+import { germanSan, findTypedMove, winChance, scoreText, scoreWords, gradeMove, pickMove, ratePromotions, queenFirst, promotionReason, LEVELS, flip, forWhite, forSide } from './judge.js';
 import { allPhrases, movePhrase, gradePhrases, gainPhrase, attackPhrase, protectPhrase, LEADS, TAILS, OTHERS, WHY, THEIRS } from './phrases.js';
 import { Variety } from './variety.js';
 import { resultOf, eventOf } from './notice.js';
-import { reasons, stopsMate, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, varyStarts, explainThreat, explainMistake } from './explain.js';
+import { reasons, stopsMate, mateAnswer, parries, nullMoveFen, isHanging, captureGain, materialGain, lineText, explainMove, varyStarts, explainThreat, explainMistake } from './explain.js';
 import { parseInfo, finalLines, Engine } from './engine.js';
 import { measure, SOUNDS } from './sound.js';
 import { encodeGame, decodeGame, readPosition, cleanStart, START_FEN } from './game.js';
@@ -117,6 +117,9 @@ export async function runTests() {
   check('Drohung Matt', explainThreat(scholar, { cp: 0 }, { mate: 1, pv: ['h5f7'] })?.uci, 'h5f7');
   check('g6 verhindert das Matt', stopsMate(nullMoveFen(scholar), 'g7g6', 'h5f7'), true);
   check('Sf6 verhindert es nicht', stopsMate(nullMoveFen(scholar), 'g8f6', 'h5f7'), false);
+  // Ld6 hält Tb8 matt nur einen Zug auf: Lxb8, dann Td8 matt
+  const doomed = '4kb2/8/2N5/2P1N3/7p/2P1BpP1/PR3P1P/3R2K1 b - - 0 36', faced = (fen, uci, score, mate) => ['', 'X'].map((san) => mateAnswer(fen, { ...score, pv: [uci] }, mate, san));
+  check('Drohendes Matt: „verhinderst du“ nur, wenn es in der eigenen Variante ausbleibt', [faced(doomed, 'f8d6', { mate: -2 }, 'b2b8'), faced(nullMoveFen(scholar), 'g7g6', { cp: 20 }, 'h5f7'), faced(nullMoveFen(scholar), 'g8f6', { mate: -1 }, 'h5f7')], [['Damit hältst du länger durch.', 'Damit hältst du länger durch.'], ['Damit verhinderst du das Matt.', 'Damit verhinderst du das drohende Matt mit X.'], ['Vorsicht, das Matt droht trotzdem weiter.', 'Vorsicht, das Matt mit X droht trotzdem weiter.']]);
   check('keine Drohung ohne Unterschied', explainThreat(nullMoveFen(START), { cp: 30 }, { cp: 30, pv: ['e7e5'] }), null);
   check('Fällt ein Springer, nennt ihn auch die Stimme', (({ text, say }) => [text, say])(explainMistake('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 20', { cp: 300, pv: ['d1d5', 'e8e7'] })), ['Der gegnerische Turm schlägt deinen Springer. Niemand deckt ihn.', ['Das kann dich deinen Springer kosten.', 'Niemand deckt ihn.']]);
   check('Fehler erklärt', explainMistake('4k3/8/8/3r4/8/8/8/3RK3 w - - 0 20', { cp: 500, pv: ['d1d5', 'e8e7'] }).text, 'Der gegnerische Turm schlägt deinen Turm. Niemand deckt ihn.');
@@ -348,6 +351,9 @@ export async function runTests() {
   const flippedScene = planScene(motion(START, 'e4'), 'slow', (square) => [7 - screen(square)[0], 7 - screen(square)[1]], { flipped: true });
   check('Umwandlung: Dame bei Gleichstand', ratePromotions({ q: { mate: 9 }, r: { mate: 12 }, b: { cp: 20 }, n: { cp: 0 } }), { best: 'q', words: { q: 'Beste Wahl', r: 'Auch gut', b: 'Viel schwächer', n: 'Viel schwächer' } });
   check('Umwandlung: bei Gleichstand wie die Rangliste', ratePromotions({ q: { cp: 0 }, r: { cp: -300 }, b: { cp: -700 }, n: { cp: 0 } }, 'n').best, 'n');
+  const ranked = (...lines) => queenFirst(lines.map(([move, score]) => ({ pv: [move], ...score }))).map(({ pv }) => pv[0]).join(' ');
+  check('Umwandlung: Rat zur Dame, wenn sie gleich gut ist', [ranked(['d2c1b', { mate: 2 }], ['d2c1q', { mate: 2 }], ['f7a7', { mate: 2 }]), ranked(['b2b1n', { mate: -2 }], ['b2b1q', { mate: -2 }]), ranked(['g7g8r', { cp: 900 }], ['a1a2', { cp: 899 }], ['g7g8q', { cp: 890 }]), ranked(['g7g8r', { mate: 9 }], ['g7g8q', { mate: 11 }])], ['d2c1q d2c1b f7a7', 'b2b1q b2b1n', 'g7g8q g7g8r a1a2', 'g7g8q g7g8r']);
+  check('Umwandlung: Rat bleibt, wenn die Dame schwächer ist, anderswo steht oder früher matt wird', [ranked(['g7g8n', { mate: 1 }], ['g7g8q', { cp: 900 }]), ranked(['g7g8r', { mate: 2 }], ['g7g8q', { mate: 4 }]), ranked(['g7g8r', { cp: 600 }], ['g7g8q', { cp: 0 }]), ranked(['g7h8n', { cp: 900 }], ['g7g8q', { cp: 900 }]), ranked(['g7g8n', { mate: -5 }], ['g7g8q', { mate: -2 }]), ranked(['g7g8n', { cp: -2500 }], ['g7g8q', { mate: -2 }]), ranked(['e2e4', { cp: 30 }], ['d2d4', { cp: 30 }]), queenFirst([]).length], ['g7g8n g7g8q', 'g7g8r g7g8q', 'g7g8r g7g8q', 'g7h8n g7g8q', 'g7g8n g7g8q', 'g7g8n g7g8q', 'e2e4 d2d4', 0]);
   check('Umwandlung: Springer setzt sofort matt', ratePromotions({ q: { cp: 500 }, r: { cp: 100 }, b: { cp: 0 }, n: { mate: 1 } }).best, 'n');
   check('Umwandlung: Dame wäre patt', ratePromotions({ q: { cp: 0, stalemate: true }, r: { mate: 6 }, b: { cp: 40 }, n: { cp: 0 } }), { best: 'r', words: { r: 'Beste Wahl', b: 'Viel schwächer', q: 'Patt!', n: 'Viel schwächer' } });
   const reasonOf = (best, scores) => promotionReason(best, scores);
