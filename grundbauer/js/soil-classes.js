@@ -234,13 +234,14 @@ export function soilAssumption(layers) {
 // ---------- Plastizitätsdiagramm
 
 // Fliessgrenze w_L und Ausrollgrenze w_P in % → { ip, a, limit, above, key }. a ist die A-Linie 0.73 · (w_L − 20), die
-// links bei I_P = 4 waagrecht ausläuft (limit). Auf der Linie zählt der Punkt als darüber.
+// links bei I_P = 4 waagrecht ausläuft (limit). Auf der Linie zählt der Punkt als darüber. Grenzen nach SN 670 004-2b-NA:
+// CL-ML bei 4 ≤ I_P ≤ 7 und w_L < 30, mittelplastisch 30 ≤ w_L ≤ 50, hochplastisch erst w_L > 50.
 export const A_LINE_FLAT = 25.5; // bis zu diesem w_L liegt die Grenze waagrecht bei I_P = 4
 export function classifyPlasticity(wl, wp) {
   const ip = Math.round((wl - wp) * 1e6) / 1e6; // 27.3 − 20.3 soll 7 sein, nicht 6.999…
   const a = 0.73 * (wl - 20);
   const limit = wl <= A_LINE_FLAT ? 4 : a;
   const above = ip >= limit - 1e-9;
-  const clay = ip < 7 && wl < 30 ? 'CL-ML' : wl < 30 ? 'CL' : wl < 50 ? 'CM' : 'CH';
-  return { ip, a, limit, above, key: above ? clay : wl < 50 ? 'ML' : 'MH' };
+  const clay = ip <= 7 && wl < 30 ? 'CL-ML' : wl < 30 ? 'CL' : wl <= 50 ? 'CM' : 'CH';
+  return { ip, a, limit, above, key: above ? clay : wl <= 50 ? 'ML' : 'MH' };
 }

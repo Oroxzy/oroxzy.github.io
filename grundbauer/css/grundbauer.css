@@ -260,8 +260,10 @@
 .gb-soil-field { display: flex; align-items: center; gap: 6px; font-size: var(--fs-m); color: var(--text); }
 .gb-soil-in input[type="text"] { width: 84px; height: var(--ctl-h); text-align: right; font-variant-numeric: tabular-nums; }
 /* Platz für den Rechenweg schon vor der Eingabe: Das Fenster steht in der Mitte und spränge sonst beim Tippen */
-#soilOut { min-height: 134px; }
-@media (max-width: 520px) { #soilOut { min-height: 152px; } }
+#soilOut { min-height: 174px; }
+/* Handy: Auf niedrigen Bildschirmen füllt das Fenster die Höhe ohnehin aus, dort wäre mehr Platz nur eine Lücke */
+@media (max-width: 520px) { #soilOut { min-height: 182px; } }
+@media (max-width: 520px) and (min-height: 880px) { #soilOut { min-height: 236px; } }
 #soilOut p { margin: 6px 0 0; }
 #soilOut .help { margin: 6px 0 0; }
 #soilOut .gb-soil-res { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: var(--accent-soft); font-weight: 700; font-size: 15px; }
@@ -270,7 +272,11 @@
 .gb-soil-dialog .photo-actions { flex-wrap: wrap; }
 /* Höher als der Bildschirm (is-tall, soil-dialog.js): „übernehmen“ bleibt unten stehen, während das Diagramm rollt */
 .gb-soil-dialog.is-tall .photo-actions { position: sticky; bottom: -16px; margin: 14px -20px -16px; padding: 10px 20px 16px; background: var(--card); border-top: 1px solid var(--line); }
-.gb-chart { display: block; max-width: 100%; height: auto; fill: var(--text); font-family: inherit; }
+.gb-chart { display: block; max-width: 100%; height: auto; fill: var(--text); font-family: inherit; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+/* Klick ins Diagramm trägt w_L und w_P ein: Linien und Kürzel lassen ihn ins Feld durch, „CL-ML“ steht für sein Feld */
+.gb-chart polygon { cursor: crosshair; }
+.gb-chart :is(line, text, .dot) { pointer-events: none; }
+.gb-chart .h-out { pointer-events: auto; cursor: pointer; }
 /* Annahme mit Quelle über dem Lösungsweg */
 .gb-soil-source { margin: 0 0 10px; }
 @media screen {

@@ -5,7 +5,7 @@ import {
   SOIL_CLASSES, EST_FIELDS, PHI_TOLERANCE, A_LINE_FLAT, soilClass, soilName, classifyPlasticity, soilsFromText, isEstimated, chooseSoil,
   ownValue, refillEstimate, soilLayers, countedSoilLayers, prefillSoil, soilFieldText, soilHelp, soilNote, soilAssumption, soilPhotoNote,
 } from './soil-classes.js';
-import { plasticityChart, plasticityText, labProblem } from './soil-dialog.js';
+import { plasticityChart, plasticityPoint, plasticityText, labProblem } from './soil-dialog.js';
 import { emptyModel, sanitizeModel, inputIssues, LIMITS, MODES, clone } from './model.js';
 import { encodeLink, decodeLink, soilRowHtml } from './app.js';
 import { photoTaskModel } from './photo-task.js';
@@ -33,10 +33,11 @@ function chartGroup() {
   const checks = [];
   const cases = [
     [29, 12, 'CL'], [24, 18, 'CL-ML'], [38, 17, 'CM'], [71, 26, 'CH'], [44, 34, 'ML'], [66, 45, 'MH'], [18, 15, 'ML'],
-    [30, 15, 'CM'], [50, 20, 'CH'], [50, 40, 'MH'], [49.9, 40, 'ML'],
+    // Grenzen nach SN 670 004-2b-NA: 50 % gehört noch zu CM und ML, I_P = 7 noch zu CL-ML
+    [30, 15, 'CM'], [50, 20, 'CM'], [50, 40, 'ML'], [50.1, 20, 'CH'], [50.1, 40, 'MH'], [29.8, 22.8, 'ML'], [28, 21, 'CL-ML'], [28, 20.9, 'CL'], [23, 19, 'CL-ML'],
   ];
   for (const [wl, wp, key] of cases) checks.push(check(classifyPlasticity(wl, wp).key === key, `w_L ${wl}, w_P ${wp} → ${key} (${classifyPlasticity(wl, wp).key})`));
-  checks.push(check(classifyPlasticity(27.3, 20.3).key === 'CL' && classifyPlasticity(27.3, 20.3).ip === 7, 'I_P = 7 genau zählt als CL (27.3 − 20.3 ohne Rundungsrest)'));
+  checks.push(check(classifyPlasticity(22.1, 15.1).key === 'CL-ML' && classifyPlasticity(22.1, 15.1).ip === 7 && 22.1 - 15.1 > 7, 'I_P = 7 genau zählt als CL-ML, auch mit Rundungsrest (22.1 − 15.1 = 7.000…002)'));
   checks.push(check(classifyPlasticity(24, 20).key === 'CL-ML' && classifyPlasticity(24, 20.1).key === 'ML', 'Waagrechter Teil bei I_P = 4: darauf CL-ML, darunter ML'));
   // Genau auf der A-Linie zählt der Punkt als darüber
   checks.push(check([35, 60, 80].every((wl) => classifyPlasticity(wl, wl - 0.73 * (wl - 20)).above && !classifyPlasticity(wl, wl - 0.73 * (wl - 20) + 0.01).above), 'Auf der A-Linie: Ton, knapp darunter: Silt'));
@@ -48,6 +49,36 @@ function chartGroup() {
     const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
     checks.push(check(!/NaN|undefined|Infinity/.test(svg) && svg.includes('class="dot"') && Math.min(...sizes) >= 11, `Diagramm ${width} px: Punkt da, Schrift ab 11 px, keine kaputten Zahlen`));
   }
+  // Klick: der angeklickte Ort als ganze Laborwerte. Jeder ganze Punkt kommt genau zurück, jeder andere bleibt in seinem
+  // Feld (ganz schmale Zwickel ohne ganzen Punkt ausgenommen)
+  for (const width of [230, 299, 440, 560]) {
+    const sx = (width - 58) / 100;
+    const sy = Math.min(4, Math.max(3.1, sx));
+    const at = (wl, ip) => plasticityPoint(44 + wl * sx, 14 + (60 - ip) * sy, width);
+    let off = '';
+    let points = 0;
+    let other = 0;
+    for (let wl = 3; wl <= 100; wl += 1) for (let ip = 1; ip <= Math.min(60, wl - 2); ip += 1) {
+      points += 1;
+      if (!same(at(wl, ip), [wl, wl - ip])) off += ` ${wl}/${wl - ip}`;
+    }
+    for (let wl = 5.3; wl < 100; wl += 0.7) for (let ip = 1.2; ip < Math.min(60, wl - 2); ip += 0.7) {
+      const [l, p] = at(wl, ip);
+      if (labProblem(l, p, String(l), String(p)) || Math.abs(l - wl) >= 1 || Math.abs(l - p - ip) >= 1) off += ` ${wl.toFixed(1)}/${ip.toFixed(1)} → ${l}/${p}`;
+      if (classifyPlasticity(l, p).key !== classifyPlasticity(wl, wl - ip).key) other += 1;
+    }
+    checks.push(check(points > 4000 && !off && other < 5, `Klick bei ${width} px: ${points} ganze Punkte genau, andere höchstens 1 % daneben und im selben Feld (${other} Ausnahmen)${off.slice(0, 160)}`));
+    checks.push(check(at(20, 40) === null && at(120, 30) === null && at(60, 75) === null && at(60, -20) === null && same(at(101, 30), [100, 70]) && same(at(80, -1), [80, 79]) && same(at(10, 9.9), [10, 2]),
+      `Klick bei ${width} px: neben den Feldern nichts, knapp am Rand der Rand`));
+  }
+  // „CL-ML“ steht neben seinem Feld: Die waagrechte Hilfslinie läuft bei keiner Plastizitätszahl hindurch
+  let crossed = '';
+  for (const width of [230, 299, 440, 560]) for (let ip = 5; ip <= 60; ip += 0.5) {
+    const svg = plasticityChart(80, 80 - ip, { width });
+    const label = Number(svg.match(/<text class="h-out" x="[^"]+" y="([^"]+)"/)[1]) - 4.5;
+    if (Math.abs(label - Number(svg.match(/class="dot" cx="[^"]+" cy="([^"]+)"/)[1])) < 8) crossed += ` ${ip} bei ${width} px`;
+  }
+  checks.push(check(!crossed, `Keine Hilfslinie durch „CL-ML“${crossed.slice(0, 160)}`));
   // Kürzel eines Felds: Die Hilfslinien des Punkts laufen nicht hindurch, solange im Feld Platz ist
   for (const [wl, wp] of [[38, 28], [41, 30], [66, 20], [74, 60], [40, 15]]) {
     const s = plasticityChart(wl, wp, { width: 288 });
@@ -83,11 +114,17 @@ function chartGroup() {
     && labProblem(20, 20, '20', '20') && labProblem(41, 18, '41', '18') === '', 'Fehlende oder unmögliche Laborwerte: Meldung statt Klasse'));
   checks.push(check(/Prozent/.test(labProblem(0.6, 0.25, '0.6', '0.25')) && /Prozent/.test(labProblem(60, 0.25, '60', '0.25')), 'Laborwerte als Anteil (0.6 statt 60): Meldung statt „ML“ mit φ ≈ 30°'));
   checks.push(check(text(49.99, 20).includes('49.99 − 20 = <b>29.99 %</b>') && text(41, 18).includes('= <b>23 %</b>') && text(41.5, 18).includes('= <b>23.5 %</b>'), 'Differenz mit so vielen Stellen wie die Laborwerte (49.99 − 20 ist nicht 30)'));
-  checks.push(check(text(41, 18).includes('= <b>23 %</b>') && text(41, 18).includes('0.73 · (41 − 20) = 15.3 %') && plasticityText(41, 18).includes('CM · ') && text(41, 18).includes('30 bis unter 50 %'), 'Rechenweg mit I_P, A-Linie, Grenze und Klasse'));
+  checks.push(check(text(41, 18).includes('= <b>23 %</b>') && text(41, 18).includes('0.73 · (41 − 20) = 15.3 %') && plasticityText(41, 18).includes('CM · ') && text(41, 18).includes('von 30 bis 50 %'), 'Rechenweg mit I_P, A-Linie, Grenze und Klasse'));
   checks.push(check(text(40, 25.4).includes('Punkt auf der Linie: <b>Ton</b>') && text(41, 18).includes('Punkt darüber: <b>Ton</b>'), 'Punkt genau auf der A-Linie heisst nicht „darüber“'));
-  checks.push(check(!plasticityText(24, 18).includes('<b>Ton</b>') && text(24, 18).includes('&lt; 7 %'), 'CL-ML: nicht „Ton“, sondern Übergang mit I_P < 7 %'));
+  checks.push(check(!plasticityText(24, 18).includes('<b>Ton</b>') && text(24, 18).includes('≤ 7 %') && text(50, 20).includes('30 bis 50 %') && text(50, 40).includes('bis 50 %: nicht') && text(51, 20).includes('über 50 %'), 'CL-ML: nicht „Ton“, sondern Übergang mit I_P ≤ 7 %; 50 % ist noch nicht hochplastisch'));
   checks.push(check(text(31, 23).includes('= 8.03 %') && plasticityText(31, 23).includes('<b>Silt</b>') && text(25, 21.04).includes('3.96 %'), 'Knapp neben der A-Linie mehr Stellen statt „8 %“ unter „8 %“'));
-  checks.push(check(text(27.5, 20.55).includes('= <b>6.95 %</b>') && text(27, 20).includes('= <b>7 %</b>') && text(29.996, 12).includes('29.996 −'), 'Knapp unter 7 % und 30 %: mehr Stellen'));
+  checks.push(check(text(27.5, 20.55).includes('= <b>6.95 %</b>') && text(27.5, 20.46).includes('= <b>7.04 %</b>') && text(27, 20).includes('= <b>7 %</b>') && text(29.996, 12).includes('29.996 −'), 'Knapp neben 7 % und 30 %: mehr Stellen'));
+  // Was „übernehmen“ einsetzt, steht im Fenster: φ und γ der Klasse; dazu der Hinweis auf organische Böden im selben Feld
+  checks.push(check([[41, 18], [66, 44], [24, 18], [71, 26], [44, 34], [29, 12]].every(([wl, wp]) => {
+    const soil = soilClass(classifyPlasticity(wl, wp).key);
+    return text(wl, wp).includes(`φ ≈ ${soil.phi}° ± ${PHI_TOLERANCE}° · γ ≈ ${soil.gamma} kN/m³`);
+  }), 'Ergebnis nennt φ und γ, die übernommen werden'));
+  checks.push(check(text(50, 30).includes('organisch (OL)') && text(50.1, 30).includes('organisch (OH)') && text(24, 18).includes('organisch (OL)'), 'Hinweis auf organischen Boden: OL bis w_L = 50 %, darüber OH'));
   return { title: 'Bodenklassen: Plastizitätsdiagramm', checks };
 }
 
@@ -267,7 +304,8 @@ function textGroup() {
       checks.push(check(all.includes(`φ = ${CM.phi}° ± ${PHI_TOLERANCE}°`.replace(/ /g, '\u00a0')) && all.includes('SN 670 010b'), `${code}: φ mit Toleranz und Quelle`));
       const row = soilRowHtml(one, 7, code === 'de' ? 'Schicht 1' : 'layer 1');
       checks.push(check((row.match(/<option/g) || []).length === 15 && row.includes('value="CM" selected') && row.includes('data-action="soil-find"'), `${code}: Auswahl mit allen Klassen und Knopf`));
-      checks.push(check(!labProblem(41, 18, '41', '18') && plasticityText(41, 18).includes(soilName('CM')) && plasticityChart(41, 18).includes(code === 'de' ? 'Fliessgrenze' : 'Liquid limit'), `${code}: Diagramm und Rechenweg`));
+      checks.push(check(!labProblem(41, 18, '41', '18') && plasticityText(41, 18).includes(soilName('CM')) && plasticityChart(41, 18).includes(code === 'de' ? 'Fliessgrenze' : 'Liquid limit')
+        && plasticityText(41, 18).includes(code === 'de' ? 'wohl organisch (OL)' : 'probably organic (OL)'), `${code}: Diagramm und Rechenweg`));
     }
     setLanguage('de');
     checks.push(check(soilHelp({ ...one, est: ['phi'] }).startsWith('Schätzwert für') && soilHelp(two).startsWith('Schätzwerte für'), 'Zeile „Boden“: Einzahl und Mehrzahl'));
