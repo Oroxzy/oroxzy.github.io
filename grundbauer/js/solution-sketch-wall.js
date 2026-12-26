@@ -894,6 +894,9 @@ function tippingSketch(d) {
   const yb = F.yb;
   const forces = wallForces(wall);
   const yAx = num(shape.axisY); // Höhe der Kippachse (geneigte Sohle: unter der Spornspitze)
+  // Erdwiderstand höchstens der Schub von hinten (Entscheid 26.12.2026): Anteil f_ph mit den Stellen des Lösungswegs statt 0.7
+  const gPassive = t.passive && t.passive.limited ? fixed(t.gammaPassive, Math.max(3, dd + 2)) : '';
+  const fullPassive = Number.isInteger(t.gammaPassive) ? fixed(t.gammaPassive, 1) : plain(t.gammaPassive); // „1.0“ wie dort, wenn er kippt
   const yDrive = forces.drive ? F.Y(yAx + forces.drive.lever) : null;
   // Waage: zwei Drehpfeile um das Bild, Strichstärke nach der Grösse des Moments. Sie sind gesperrt, bevor die erste
   // Beschriftung ihren Platz sucht: Der grüne Pfeil lief durch „Ebene“, seine Spitze durch „Erddruck“ (Prüfrunde 19.12.2026)
@@ -965,7 +968,7 @@ function tippingSketch(d) {
     const x2 = F.X(0);
     lab.block(x2 - 26, y - 3, x2, y + 3);
     hold.svg += grab(lab, () => {
-      lab.put([{ x: x2 - 28, y: y + 3, anchor: 'end' }, { x: x2 - 2, y: y - 5, anchor: 'end' }, { x: x2 - 2, y: y + size + 3, anchor: 'end' }], `E_ph × ${ang(t.gammaPassive)}`, { size: size - 1, color: P.passive, weight: 600 });
+      lab.put([{ x: x2 - 28, y: y + 3, anchor: 'end' }, { x: x2 - 2, y: y - 5, anchor: 'end' }, { x: x2 - 2, y: y + size + 3, anchor: 'end' }], `E_ph × ${gPassive ? 'f_ph' : fullPassive}`, { size: size - 1, color: P.passive, weight: 600 });
       return arrow(x2 - 26, y, x2 - 1, y, P.passive, { w: 1.5, head: 6 });
     });
   }
@@ -986,8 +989,9 @@ function tippingSketch(d) {
   // Faktoren mit ihren eigenen Stellen (0.955, nicht „0.96“; Prüfrunde 26-12, A36R)
   const term = (f, v2) => `${plain(f)} · ${nf(v2, dd)}`;
   const stabParts = [term(t.gammaStab, num(t.stabRaw))];
+  const pShown = gPassive || fullPassive;
   // mit Schubnocke zählt ΣM_p vorzeichenrichtig, auch negativ (Entscheid vom 21.12.2026; vorher fehlte es dann, A33R)
-  if (num(t.passiveRaw) > EPS || (t.passiveSigned && num(t.passiveRaw) < -EPS)) stabParts.push(num(t.passiveRaw) < 0 ? `${plain(t.gammaPassive)} · (${nf(t.passiveRaw, dd)})` : term(t.gammaPassive, t.passiveRaw));
+  if (num(t.passiveRaw) > EPS || (t.passiveSigned && num(t.passiveRaw) < -EPS)) stabParts.push(`${pShown} · ${num(t.passiveRaw) < 0 ? `(${nf(t.passiveRaw, dd)})` : nf(t.passiveRaw, dd)}`);
   const driveParts = [];
   if (num(t.earthNetRaw) > EPS) driveParts.push(term(t.gammaE, t.earthNetRaw));
   if (num(t.surchargeNetRaw) > EPS) driveParts.push(term(t.gammaQ, t.surchargeNetRaw));
@@ -995,7 +999,7 @@ function tippingSketch(d) {
   // gerundete Teile ergeben die gerundete Summe nicht immer genau: dann „≈“ wie im Lösungsweg (A34R), gerechnet mit den
   // gezeigten Zahlen, auch beim Faktor
   const relOf = (pairs, total) => (fixed(pairs.reduce((s2, [f, x]) => s2 + Number(plain(num(f))) * Number(fixed(num(x), dd)), 0), dd) === fixed(num(total), dd) ? '=' : '≈');
-  const stabRel = relOf([[t.gammaStab, t.stabRaw], ...(stabParts.length > 1 ? [[t.gammaPassive, t.passiveRaw]] : [])], t.MstabDesign);
+  const stabRel = relOf([[t.gammaStab, t.stabRaw], ...(stabParts.length > 1 ? [[Number(pShown), t.passiveRaw]] : [])], t.MstabDesign);
   const driveRel = relOf([[t.gammaE, num(t.earthNetRaw) > EPS ? t.earthNetRaw : 0], [t.gammaQ, num(t.surchargeNetRaw) > EPS ? t.surchargeNetRaw : 0], [t.gammaW, num(t.waterNetRaw) > EPS ? t.waterNetRaw : 0]], t.MdriveDesign);
   // Passt die Reihe nicht ins Bild (schmales Handy, Faktor mit vielen Stellen), steht ihr letzter Teil auf einer zweiten
   // Zeile und das Urteil darunter entsprechend tiefer
@@ -1375,7 +1379,7 @@ function deepSlidingSketch(d) {
   return svgRoot(W, Math.max(yF + 12, lab.bottom + 3), body + lab.svg + over + verdict, aria);
 }
 
-// ---------------------------------------------------------------- Waagrechte Gleitfuge auf der Höhe der Nockenunterkante
+// ---------------------------------------------------------------- Waagrechte Gleitfuge auf der Höhe der Nocken- bzw. Fersenunterkante
 
 // Die Fuge zwischen den lotrechten Ebenen durch Spornspitze und Fersenende, darüber der mitgenommene Boden (getönt); V_d bzw.
 // N′ drückt auf die Fuge, H_d schiebt auf der Ebene des Erddrucks, 0.7 · E_ph und R_d halten (Entscheid 26.12.2026)
@@ -1449,7 +1453,7 @@ function levelSlidingSketch(d) {
   const wS = richWidth(sText, readable(size), 700) + 16;
   const verdict = skG('F_G', `<rect x="${r1(W / 2 - wS / 2)}" y="${r1(yV - 12)}" width="${r1(wS)}" height="18" rx="5" fill="${okColor}" fill-opacity="0.1" stroke="${okColor}" stroke-width="1.1"/>`
     + txt(W / 2, yV + 1, sText, { size: readable(size), color: okColor, anchor: 'middle', weight: 700, halo: false }));
-  const aria = `${L('Skizze zum Gleiten in der waagrechten Fuge auf der Höhe der Nockenunterkante', 'Sketch for sliding along the horizontal surface at the level of the key underside')} (z_UK = ${nf(k.depth, Math.max(3, dd))} m): `
+  const aria = `${k.atHeel ? L('Skizze zum Gleiten in der waagrechten Fuge auf der Höhe der Fersenunterkante', 'Sketch for sliding along the horizontal surface at the level of the heel underside') : L('Skizze zum Gleiten in der waagrechten Fuge auf der Höhe der Nockenunterkante', 'Sketch for sliding along the horizontal surface at the level of the key underside')} (z_UK = ${nf(k.depth, Math.max(3, dd))} m): `
     + `${L('Der Boden zwischen Sohle und Fuge geht mit der Mauer', 'the soil between the base and the joint moves with the wall')}; ${k.U > 0 ? 'N′' : 'V_d'} = ${nf(k.N, dd)} kN/m, H_d = ${nf(k.Td, dd)} kN/m${hPass !== null ? `, E_ph,UK = ${nf(k.EPass, dd)} kN/m` : ''}, R_d = ${nf(k.Rd, dd)} kN/m; ${sText.replace(/_/g, '')}.`;
   return svgRoot(W, Math.max(yV + 12, lab.bottom + 3), body + lab.svg + over + verdict, aria);
 }

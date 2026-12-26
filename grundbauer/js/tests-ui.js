@@ -880,6 +880,16 @@ function resultGroup() {
   checks.push(check(keyTip.includes('Erdwiderstand (über der Kippachse haltend, darunter kippend) ΣM p −4.30') && !keyTip.includes('Zusätzlich haltend')
     && keyTip.includes('hält über der Kippachse (+15.81 kNm/m) und kippt darunter (−20.11 kNm/m)') && keyTip.includes('F K enthält das (× 0.7)'),
   'Stützmauer-Karte, Schubnocke: ΣM_p negativ gezeigt, welcher Teil hält und welcher kippt, F_K enthält das'));
+  // Erdwiderstand höchstens der Schub von hinten (Entscheid 26.12.2026): Die Karte nennt den Anteil f_ph statt 0.7
+  const cutTip = { ok: true, S: 1.2, required: 1, stabRaw: 120, passiveRaw: 17.37, gammaPassive: 0.44608, passive: { limited: true, factor: 0.44608 }, driveRaw: 74 };
+  const cutCard = plainText(wallHtml({ ok: true, tipping: cutTip }, { decimals: 2 }));
+  const cutKey = plainText(wallHtml({ ok: true, tipping: { ...cutTip, passiveSigned: true, passiveRaw: -4.3, passiveAboveRaw: 15.81, passiveBelowRaw: -20.11 } }, { decimals: 2 }));
+  const freeCard = plainText(wallHtml({ ok: true, tipping: { ...cutTip, gammaPassive: 0.7, passive: { limited: false, factor: 0.7 } } }, { decimals: 2 }));
+  checks.push(check(cutCard.includes('Erdwiderstand (× f ph = 0.4461, nicht mehr als der Schub von hinten) ΣM p 17.37') && cutKey.includes('F K enthält das (× f ph = 0.4461, nicht mehr als der Schub von hinten)') && !/f ph/.test(freeCard),
+    'Stützmauer-Karte: begrenzter Erdwiderstand beim Kippen mit seinem Anteil f_ph'));
+  // kippt er im Ganzen (ΣM_p < 0), ist die Grenze der Schub mit Lastfaktoren (tipping.passive.design)
+  const designCard = plainText(wallHtml({ ok: true, tipping: { ...cutTip, passiveSigned: true, passiveRaw: -4.3, passiveAboveRaw: 15.81, passiveBelowRaw: -20.11, passive: { limited: true, factor: 0.44608, design: {} } } }, { decimals: 2 }));
+  checks.push(check(designCard.includes('F K enthält das (× f ph = 0.4461, nicht mehr als der Schub von hinten mit Lastfaktoren)') && !cutCard.includes('Lastfaktoren'), 'Stützmauer-Karte: kippender Erdwiderstand, Grenze mit Lastfaktoren genannt'));
   return { title: 'Oberfläche: Ergebnisse', checks };
 }
 

@@ -122,7 +122,7 @@ export const MESSAGES = {
   slWaterAboveToe: () => L(
     'Der Grundwasserspiegel liegt über dem Böschungsfuss: Das Wasser tritt an der Böschung aus. Freies Wasser vor dem Fuss und Strömungskräfte sind nicht berücksichtigt.',
     'The groundwater level lies above the toe: water seeps out of the slope face. Free water in front of the toe and seepage forces are not considered.'),
-  // Ebene Gleitfuge unter F_erf, Urteil mit dem massgebenden F erfüllt (Entscheid vom 26.12.2026)
+  // Ebene Gleitfuge unter F_erf, das massgebende F reicht: kein ✓ beim Urteil (Entscheide vom 26.12.2026)
   slWedgeLower: (p, opts) => {
     const from = {
       free: ['aus der freien Gleitfläche nach Spencer', 'from the free slip surface (Spencer)'],
@@ -135,8 +135,8 @@ export const MESSAGES = {
       ` Der Keil ist vom Fuss bis zum oberen Ende waagrecht nur ${fNum(p.width, 2)} m breit (Höhe / tan θ), schmaler als die Mindestbreite der Kreise b_min = ${fNum(p.minWidth, 2)} m; darum erfasst ihn die Suche nicht.`,
       ` From the toe to its upper end the wedge is only ${fNum(p.width, 2)} m wide horizontally (height / tan θ), narrower than the minimum width of the circles b_min = ${fNum(p.minWidth, 2)} m; the search therefore does not cover it.`) : '';
     return L(
-      `Die ebene Gleitfuge liegt unter der Grenze: F_Keil${d} = ${low} < ${p.design ? '' : 'F_erf = '}${req}.${why} Das Urteil bleibt bei F${p.design ? '_d' : '_min'} = ${F} ${from[0]}. Der Keil selbst hat die verlangte Sicherheit nicht: Böschung flacher ausführen oder sichern.`,
-      `The planar slip surface lies below the limit: F_wedge${d} = ${low} < ${p.design ? '' : 'F_req = '}${req}.${why} The verdict stays with F${p.design ? '_d' : '_min'} = ${F} ${from[1]}. The wedge itself does not have the required safety: make the slope flatter or secure it.`);
+      `Die ebene Gleitfuge liegt unter der Grenze: F_Keil${d} = ${low} < ${p.design ? '' : 'F_erf = '}${req}.${why} F${p.design ? '_d' : '_min'} = ${F} ${from[0]} reicht, gilt aber nicht für den Keil: Darum steht beim Urteil kein ✓. Böschung flacher ausführen oder sichern.`,
+      `The planar slip surface lies below the limit: F_wedge${d} = ${low} < ${p.design ? '' : 'F_req = '}${req}.${why} F${p.design ? '_d' : '_min'} = ${F} ${from[1]} is sufficient but does not apply to the wedge: the verdict therefore carries no ✓. Make the slope flatter or secure it.`);
   },
   slInfiniteNoCohesion: () => L(
     'Unendlich lange Böschung: Für Schichten mit Kohäsion ist F∞ nur ein Überschlag, meist deutlich zu klein, und zählt nicht zum Urteil.',

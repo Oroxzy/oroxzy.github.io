@@ -891,11 +891,12 @@ export async function testGroups() {
         `Gleiten mit Nocke: Reibung N·tan φ in der Sohle wie bisher, H_d = γ_E·E − 0.7·E_p, F_G = ${FGk.toFixed(3)} (ohne Nocke ${base.r.sliding.F.toFixed(3)})`));
       // Entscheid Prüfrunde 26-12: Der Erdwiderstand zählt beim Kippen mit seinem Vorzeichen, sobald die Nocke beim Gleiten
       // mitzählt. Hier liegt er ganz unter der Kippachse (Dreieck von z = 3.5 bis 4.0, Angriff in z = 3.5 + ⅔·0.5 =
-      // 3.833, Hebel D − z = −⅓ m): ΣM_p = −E_p/3, er kippt; × 0.7 von den haltenden Momenten ab.
-      const FKk = (0.9 * Mstk - 0.7 * (Ep / 3)) / (1.35 * E0 * 3.5 / 3);
+      // 3.833, Hebel D − z = −⅓ m): ΣM_p = −E_p/3, er kippt und geht ganz von den haltenden
+      // Momenten ab: ohne 0.7 (Entscheid 26.12.2026), denn E_p ist kleiner als der Schub 1.35·E_ah.
+      const FKk = (0.9 * Mstk - Ep / 3) / (1.35 * E0 * 3.5 / 3);
       checks.push(check(key.r.moments.signed && key.r.moments.passiveSigned && near(key.r.tipping.passiveRaw, -Ep / 3, 1e-6)
         && near(key.r.tipping.passiveAboveRaw, 0, 1e-9) && near(key.r.tipping.passiveBelowRaw, -Ep / 3, 1e-6) && near(key.r.tipping.S, FKk, 1e-6),
-      `Kippen mit Nocke: Erdwiderstand ganz unter der Kippachse kippt, ΣM_p = −E_p/3 = ${(-Ep / 3).toFixed(3)} kNm/m, F_K = (0.9·ΣM_stb + 0.7·ΣM_p)/M_dst,d = ${FKk.toFixed(3)}`));
+      `Kippen mit Nocke: Erdwiderstand ganz unter der Kippachse kippt, ΣM_p = −E_p/3 = ${(-Ep / 3).toFixed(3)} kNm/m, F_K = (0.9·ΣM_stb + 1.0·ΣM_p)/M_dst,d = ${FKk.toFixed(3)}`));
       const xRk = (Mstk - E0 * 3.5 / 3 - 0.7 * Ep / 3) / Vk; // Erdwiderstand × 0.7 wie beim Gleiten (Entscheid 26.12.2026)
       checks.push(check(near(key.r.soilPressure.b, 2.5, 1e-12) && near(key.r.soilPressure.N, Vk, 1e-6) && near(key.r.soilPressure.xR, xRk, 1e-6),
         'Sohldruck mit Nocke: in der Sohle ohne die Nocke (b unverändert), Momente um die Spornecke mit 0.7 · Erdwiderstand'));
@@ -1138,9 +1139,10 @@ export async function testGroups() {
       // mit Wasser: U auf der Fuge zerlegt (Winkel ψ − α_s), × 1.2
       const dw = wetKey.r.sliding.deep;
       const pr = dw.psi * Math.PI / 180;
-      checks.push(check(near(dw.U, uk.U, 1e-12) && near(dw.N, 0.8 * dw.V * Math.cos(pr) + dw.H * Math.sin(pr) - 1.2 * uk.U * Math.cos(pr), 1e-9)
-        && near(dw.Td, dw.Hd * Math.cos(pr) - 0.8 * dw.V * Math.sin(pr) + 1.2 * uk.U * Math.sin(pr), 1e-9) && near(dw.Gwedge, 0.2 * 10, 1e-9),
-      'tiefere Fuge mit Wasser: Keil mit γ′ (G_K = 0.2·10), V × 0.8 (γ_G), U × 1.2 normal und entlang der Fuge zerlegt'));
+      const Vdw = 0.8 * dw.V - 1.2 * 2; // Auftrieb des Keils 0.2·10 = 2 kN/m mit γ_U (Entscheid 26.12.2026)
+      checks.push(check(near(dw.U, uk.U, 1e-12) && near(dw.Vd, Vdw, 1e-9) && near(dw.N, Vdw * Math.cos(pr) + dw.H * Math.sin(pr) - 1.2 * uk.U * Math.cos(pr), 1e-9)
+        && near(dw.Td, dw.Hd * Math.cos(pr) - Vdw * Math.sin(pr) + 1.2 * uk.U * Math.sin(pr), 1e-9) && near(dw.Gwedge, 0.2 * 20, 1e-9) && near(dw.buoyancy, 2, 1e-9),
+      'tiefere Fuge mit Wasser: Keil G_K = 0.2·20 mit γ_G = 0.8, sein Auftrieb 0.2·10 und U mit γ_U = 1.2, normal und entlang der Fuge zerlegt'));
       // ohne Nocke: kein deep, kein governing
       checks.push(check(base.r.sliding.deep === undefined && base.r.sliding.governing === undefined, 'ohne Nocke: keine tiefere Fuge im Ergebnis'));
     }
@@ -1189,13 +1191,14 @@ export async function testGroups() {
     const soft = make(key, {}, [sand(3.6), sand(10, { id: 2, phi: 10 })]).sliding;
     checks.push(check(soft.soleOk && soft.level && !soft.level.ok && !soft.ok && soft.governing === 'level' && soft.Fgoverning < 1, 'Sohle erfüllt, waagrechte Fuge nicht: Gleiten nicht erfüllt'));
 
-    // 2 Wasser bis OK Gelände: G_B = 0.42·10 = 4.2 (γ′), V = 157.45, U = ½·35·2.5 + 0.8 = 44.55 → N′ = 125.96 − 1.2·44.55 = 72.5;
+    // 2 Wasser bis OK Gelände: G_B = 0.42·20 = 8.4, V = 161.65, Auftrieb U_B = 0.42·10 = 4.2, U = ½·35·2.5 + 0.8 = 44.55;
+    // V_d = 0.8·161.65 − 1.2·4.2 = 124.28 → N′ = 124.28 − 1.2·44.55 = 70.82 (Auftrieb als Wasserdruck, Entscheid 26.12.2026);
     // hinten E = K·½·10·3.7² = 68.45·K, Wasser netto ½·10·3.5² + 35·0.2 = 68.25; H_d = 1.35·E + 1.2·68.25 − 0.7·E_ph
     const w = make(key, { gws: 0 }).sliding;
     const Hw = 1.35 * 68.45 * K + 1.2 * 68.25 - 0.7 * w.EPass;
-    checks.push(check(w.level && near(w.level.block.G, 4.2, 1e-9) && near(w.level.V, 157.45, 1e-9) && near(w.level.U, 44.55, 1e-9) && near(w.level.N, 72.5, 1e-9) && near(w.level.EWater, 68.25, 1e-9)
-      && near(w.level.Hd, Hw, 1e-6) && near(w.level.F, Rf(72.5) / Hw, 1e-6),
-    `waagrechte Fuge mit Wasser: Boden mit γ′, N′ = 0.8·157.45 − 1.2·44.55 = 72.5, E_w = 61.25 + 7 = 68.25, F_G,UK = ${(Rf(72.5) / Hw).toFixed(3)}`));
+    checks.push(check(w.level && near(w.level.block.G, 8.4, 1e-9) && near(w.level.V, 161.65, 1e-9) && near(w.level.buoyancy, 4.2, 1e-9) && near(w.level.Nd, 124.28, 1e-9) && near(w.level.U, 44.55, 1e-9) && near(w.level.N, 70.82, 1e-9) && near(w.level.EWater, 68.25, 1e-9)
+      && near(w.level.Hd, Hw, 1e-6) && near(w.level.F, Rf(70.82) / Hw, 1e-6),
+    `waagrechte Fuge mit Wasser: N′ = 0.8·161.65 − 1.2·(4.2 + 44.55) = 70.82, E_w = 61.25 + 7 = 68.25, F_G,UK = ${(Rf(70.82) / Hw).toFixed(3)}`));
 
     // 3 Geneigte Sohle 5°, Nocke bei a_N = 1.0 m, 40 × 30 cm: Δz_UK = 1.4·tan 5° + 0.3; Boden = Rechteck b·Δz_UK − Sohlkeil
     // ½·b²·tan α_s − Nocke 0.4·0.3
@@ -1209,16 +1212,50 @@ export async function testGroups() {
     const low = make({ keyX: 0, keyB: 40, keyT: 10, soleAngle: 10 }).sliding.level;
     checks.push(check(low && low.atHeel && near(low.depth, 3.5 + 2.5 * Math.tan(10 * RAD), 1e-9), 'waagrechte Fuge: Reicht die Ferse tiefer als die Nocke, liegt die Fuge auf ihrer Höhe'));
 
-    // 4 Kohäsion der Schicht an der Fuge nur mit dem Haken, auf der ganzen Breite b
+    // Geneigte Sohle ohne Nocke (Entscheid 26.12.2026): Fuge auf der Höhe der Ferse, Δz = 2.5·tan α_s; Keil ½·2.5·Δz·20; Erddruck bis
+    // zur Ferse wie in der Sohle (E = 10·K·(3.5 + Δz)²), Erdwiderstand nur auf Δz; R_d = 0.8·(V + G_B)·tan φ/1.2
+    for (const deg of [3, 8]) {
+      const s = make({ soleAngle: deg }).sliding;
+      const z = 2.5 * Math.tan(deg * RAD);
+      const Gb = 25 * z;
+      const Hh = 1.35 * 10 * K * (3.5 + z) ** 2 - 0.7 * s.level.EPass;
+      checks.push(check(s.level.atHeel && s.deep === undefined && near(s.level.depth, 3.5 + z, 1e-9) && s.level.block.faces.length === 1 && s.level.block.faces[0].place === 'sole' && near(s.level.block.G, Gb, 1e-6)
+        && near(s.level.V, s.N + Gb, 1e-6) && near(s.level.EAct, s.EAct, 1e-9) && s.level.EPass > 0 && s.EPass === 0 && near(s.level.Hd, Hh, 1e-6) && near(s.level.F, Rf(0.8 * (s.N + Gb)) / Hh, 1e-6)
+        && s.governing === (s.level.F < s.F ? 'level' : 'sole') && near(s.Fgoverning, Math.min(s.F, s.level.F), 1e-12) && s.ok === (s.soleOk && s.level.ok),
+      `geneigte Sohle ${deg}° ohne Nocke: waagrechte Fuge an der Ferse, G_B = ${Gb.toFixed(2)}, F_G,UK = ${s.level.F.toFixed(3)} neben F_G,Sohle = ${s.F.toFixed(3)}`));
+    }
+
+    // 4 Kohäsion der Schicht an der Fuge nur mit dem Haken; ganz gedrückte Sohle: auf der ganzen Breite b
     const clay = [sand(3.6), sand(10, { id: 2, phi: 25, c: 6 })];
     const on = make({ ...key, slidingCohesion: true }, {}, clay).sliding.level;
     const off = make(key, {}, clay).sliding.level;
     checks.push(check(on && off && near(on.Rcohesion, (6 * 2.5) / 1.5, 1e-9) && off.Rcohesion === 0 && near(on.Rfriction, Rf(on.N, 25), 1e-9) && near(on.Rd, on.Rfriction + 10, 1e-9), 'waagrechte Fuge: φ und c der Schicht an der Fuge, c·b/γ_c nur mit dem Haken'));
 
+    // Klaffende Sohle: c nur auf der gedrückten Breite b_c wie in der Sohle, bei geneigter Sohle waagrecht gemessen (b_c·cos α_s)
+    for (const deg of [0, 4]) {
+      const s = make({ keyX: 40, keyB: 20, keyT: 20, bR: 20, soleAngle: deg, slidingCohesion: true }, {}, [sand(12, { c: 3, phi: 25 })]).sliding;
+      const bc = s.cohesionWidth.L * Math.cos(deg * RAD);
+      checks.push(check(!s.cohesionWidth.full && bc > 0 && bc < 1.1 && near(s.level.bc, bc, 1e-12) && near(s.level.Rcohesion, (3 * bc) / 1.5, 1e-9),
+        `waagrechte Fuge, klaffende Sohle ${deg}°: c nur auf b_c = ${bc.toFixed(3)} m statt 1.20 m`));
+    }
+
+    // Schichtgrenze genau auf der Höhe der Fuge (Gegenprüfung 26.12.2026): Es gleitet in der schwächeren Schicht, ob sie oben oder unten liegt
+    const zKey = make(key).sliding.level.depth;
+    const at = (h, up, down, wall = {}) => make({ ...key, ...wall }, {}, [sand(h, up), sand(10, { id: 2, ...down })]).sliding;
+    const [weakSoil, firmSoil] = [{ phi: 22 }, { phi: 35 }];
+    const [upper, lower, deeper] = [at(zKey, weakSoil, firmSoil), at(zKey, firmSoil, weakSoil), at(zKey + 0.01, weakSoil, firmSoil)];
+    checks.push(check(upper.level.layer.nr === 1 && upper.level.border.nr === 2 && near(upper.level.Rd, Rf(upper.level.N, 22), 1e-9) && near(upper.level.border.Rd, Rf(upper.level.N, 35), 1e-9) && near(upper.level.F, deeper.level.F, 1e-6) && deeper.level.border === undefined
+      && lower.level.layer.nr === 2 && lower.level.border.nr === 1 && near(lower.level.Rd, Rf(lower.level.N, 22), 1e-9),
+    `waagrechte Fuge auf der Schichtgrenze z = ${zKey.toFixed(2)} m: Die schwächere Schicht zählt, F_G,UK = ${upper.level.F.toFixed(3)} wie bei der Grenze 1 cm tiefer`));
+    const cohesive = at(zKey, { phi: 20, c: 30 }, { phi: 30 }, { slidingCohesion: true });
+    const frictionOnly = at(zKey, { phi: 20, c: 30 }, { phi: 30 });
+    checks.push(check(near(cohesive.level.Rd, Math.min(Rf(cohesive.level.N, 20) + (30 / 1.5) * cohesive.level.bc, Rf(cohesive.level.N, 30)), 1e-9) && frictionOnly.level.layer.nr === 1 && at(zKey, weakSoil, weakSoil).level.border === undefined,
+      'Schichtgrenze in der Fuge: verglichen wird der ganze Widerstand (Reibung und Kohäsion mit dem Haken); gleiche Schichten: kein Hinweis'));
+
     // 5 Schichten reichen nur bis zur Sohle und die unterste läuft nicht weiter: dieselbe Meldung wie am Wandfuss
     const short = make(key, { continueLast: false }, [sand(3.5)]);
     checks.push(check(!short.ok && short.errors.some((item) => /ProfileShort$/.test(item.code)), 'waagrechte Fuge: zu kurzes Schichtprofil gibt die Meldung vom Wandfuss'));
-    checks.push(check(plain.sliding.level === undefined && plain.sliding.governing === undefined, 'ohne Nocke: keine waagrechte Fuge im Ergebnis'));
+    checks.push(check(plain.sliding.level === undefined && plain.sliding.governing === undefined, 'ohne Nocke, ebene Sohle: keine waagrechte Fuge im Ergebnis'));
 
     // 6 Sohldruck: Erdwiderstand × 0.7. Mauer 1.0 m eingebunden (H = 2.50, D = 3.50), E_ph = K_p·½·20·1.0² mit Hebel ⅓ m;
     // M um die Spornspitze = 220.5625 − 122.5·K·3.5/3 + 0.7·E_ph/3, N = 151.25 (Boden auf dem Sporn: keiner)
@@ -1245,7 +1282,55 @@ export async function testGroups() {
     checks.push(check(0.7 * cs.EPass > Ea * 1.2 && limits(cp).limited && near(limits(cp).used, Ea, 1e-6) && near(cp.passiveFactor, Ea / cs.EPass, 1e-9) && cp.H === 0 && cs.Hk === 0 && near(cp.Mh, (Ea * (2 - 3.5)) / 3, 1e-6) && near(cp.xR, xCut, 1e-6),
       `Sohldruck: E_ph nur bis H_k = 0 (0.7·E_ph = ${(0.7 * cs.EPass).toFixed(1)}, E_ah = ${Ea.toFixed(1)} kN/m), x_R = ${xCut.toFixed(3)} m`));
     const full = cp.Mv.total - (Ea * 3.5) / 3 + (0.7 * cs.EPass * 2) / 3; // Moment mit 0.7·E_ph, wie es vorher stand
-    checks.push(check(near(cs.Hd, 1.35 * Ea - 0.7 * cs.EPass, 1e-6) && near(cut.tipping.MstabDesign, 0.9 * cut.tipping.stabRaw + 0.7 * cut.tipping.passiveRaw, 1e-6) && Math.abs(full / cp.N - cp.xR) > 0.05, 'Kippen und H_d rechnen weiter mit 0.7·E_ph'));
+    checks.push(check(near(cs.Hd, 1.35 * Ea - 0.7 * cs.EPass, 1e-6) && Math.abs(full / cp.N - cp.xR) > 0.05, 'H_d rechnet weiter mit 0.7·E_ph'));
+    // 8 dieselbe Grenze beim Kippen (zweiter Entscheid vom 26.12.2026): E_ph,k = E_ah mit dem Hebel 2.0/3, haltend dazu
+    // 0.9·(220.5625 + 5.4), 5.4 = Boden auf dem Sporn 20·0.6·1.5·0.3 (1.0 m eingebunden: 20·0.6·0.5·0.3 = 1.8)
+    const [Mg, Mg1] = [220.5625 + 5.4, 220.5625 + 1.8];
+    const FK = (0.9 * Mg + (Ea * 2) / 3) / (1.35 * Ea * (3.5 / 3));
+    checks.push(check(near(cut.tipping.gammaPassive, Ea / cs.EPass, 1e-9) && near(cut.tipping.S, FK, 1e-6) && emb.tipping.gammaPassive === 0.7 && near(emb.tipping.MstabDesign, 0.9 * Mg1 + (0.7 * Ep) / 3, 1e-6),
+      `Kippen: E_ph nur bis zum Schub (F_K = ${FK.toFixed(3)}), nicht begrenzt weiter 0.7·E_ph`));
+    // mit q zählt der Schub mit q (E_aq = K·q·3.5 mit Hebel 1.75 und γ_Q = 1.5)
+    const Eq = K * 2 * 3.5;
+    const cutQ = make(deepWall, { H: 1.5, q: 2, qCategory: 'Q1' }).tipping;
+    checks.push(check(near(cutQ.S, (0.9 * Mg + ((Ea + Eq) * 2) / 3) / (1.35 * Ea * (3.5 / 3) + 1.5 * Eq * 1.75), 1e-6), 'Kippen: Grenze mit dem Schub aus Boden und Auflast'));
+    // tiefe Nocke (H = 3.0, 0.5 m eingebunden, Nocke 1.5 m): Der Erdwiderstand reicht 2.0 m tief, sein Hebel ist 0.5 − 2/3·2.0 =
+    // −0.833 m. Er kippt, darum zählt der Schub mit Lastfaktoren (dritter Entscheid vom 26.12.2026): E_ph,d = 1.35·E_ah; stärkerer
+    // Boden vorn ändert dann nichts mehr
+    const front = (phi) => ({ id: 2, side: 'passive', h: 8, gamma: 20, phi, c: 0, ME: null });
+    const [weak, stiff] = [30, 38].map((phi) => make({ ...deepWall, keyX: 60, keyB: 40, keyT: 150 }, { H: 3, passiveFromActive: false }, [sand(), front(phi)]).tipping);
+    const FKkey = (0.9 * weak.stabRaw + 1.35 * Ea * (0.5 - 4 / 3)) / (1.35 * Ea * (3.5 / 3));
+    checks.push(check(near(weak.S, FKkey, 1e-6) && FKkey > 1 && near(stiff.S, weak.S, 1e-9) && stiff.passiveRaw < 1.3 * weak.passiveRaw, `Kippen, tiefe Nocke: E_ph kippt höchstens mit dem Schub samt Lastfaktoren (F_K = ${FKkey.toFixed(3)}), stärkerer Boden vorn ändert nichts`));
+    // mit q und Kohäsion: H_d,dst = 1.35·(E_ah − E_c) + 1.5·E_aq mit E_ah = ½·K·20·3.5², E_aq = K·q·3.5, E_c aus den Druckanteilen;
+    // Sohldruck und H_k bleiben beim Schub ohne Lastfaktoren
+    const deepKey = { ...deepWall, keyX: 60, keyB: 40, keyT: 150 };
+    const all = make(deepKey, { H: 3, q: 10, qCategory: 'Q1', passiveFromActive: false }, [{ ...sand(), c: 2 }, front(38)]);
+    const forceOf = (test) => all.pressures.filter(test).reduce((sum, p) => sum + Math.abs(p.F), 0);
+    const [Eq10, Ec] = [forceOf((p) => p.type === 'surcharge' && !p.resisting), forceOf((p) => p.type === 'cohesion' && p.side === 'active')];
+    const Esoil = forceOf((p) => !p.resisting) - Eq10;
+    const HdDst = 1.35 * (Esoil - Ec) + 1.5 * Eq10;
+    const tAll = all.tipping;
+    checks.push(check(near(Eq10, K * 10 * 3.5, 1e-6) && Ec > 1 && near(tAll.passive.thrust, HdDst, 1e-6) && near(tAll.gammaPassive, HdDst / tAll.passive.EPass, 1e-9) && near(tAll.MstabDesign, 0.9 * tAll.stabRaw + (HdDst / tAll.passive.EPass) * tAll.passiveRaw, 1e-6)
+      && near(all.sliding.passiveK.used, Esoil + Eq10 - Ec, 1e-6) && !all.sliding.passiveK.design, `Kippen, tiefe Nocke mit q und c: E_ph,d = 1.35·(E_ah − E_c) + 1.5·E_aq = ${HdDst.toFixed(2)} kN/m, Sohldruck ohne Lastfaktoren`));
+    // kippt er, zählt er ohne 0.7 (vierter Entscheid vom 26.12.2026): ganz, solange E_ph ≤ H_d,dst; F_K springt bei ΣM_p = 0 nicht
+    let [whole, over] = [0, 0];
+    let badKey = 0;
+    let last = null;
+    for (let keyT = 0; keyT <= 150; keyT += 1) {
+      const w = make({ ...deepWall, keyX: 60, keyB: 40, keyT }, { H: 3, passiveFromActive: false }, [sand(), front(30)]);
+      const [t, p] = [w.tipping, w.tipping.passive];
+      const [soft, hard] = [w.sliding.passiveK.thrust, w.sliding.passiveK.thrust * 1.35];
+      const want = t.passiveRaw < 0 ? Math.min(1, hard / p.EPass) : Math.min(0.7, soft / p.EPass);
+      if (!near(t.gammaPassive, want, 1e-9) || Boolean(p.design) !== t.passiveRaw < 0) badKey += 1;
+      if (t.passiveRaw < 0 && p.EPass <= hard) whole += 1;
+      if (t.passiveRaw < 0 && p.EPass > hard) over += 1;
+      if (last !== null && keyT > 1 && Math.abs(t.S - last) > 0.06) badKey += 1;
+      last = t.S;
+    }
+    checks.push(check(badKey === 0 && over > 10, `Kippen, Nocke 0 bis 1.5 m: ohne 0.7 und mit Lastfaktoren nur bei ΣM_p < 0, F_K ohne Sprung (${badKey} Fehler, ${whole} ganz, ${over} begrenzt)`));
+    // hohe Mauer, schwacher Boden vorn (φ = 15°): E_ph < H_d,dst, der kippende Erdwiderstand zählt ganz statt mit 0.7
+    const tall = make({ ...deepWall, hW: 450, keyX: 60, keyB: 40, keyT: 150 }, { H: 4.5, passiveFromActive: false }, [sand(), front(15)]).tipping;
+    checks.push(check(tall.passiveRaw < 0 && !tall.passive.limited && tall.gammaPassive === 1 && near(tall.MstabDesign, 0.9 * tall.stabRaw + tall.passiveRaw, 1e-6) && near(tall.passive.used, tall.passive.EPass, 1e-9),
+      `Kippen, hohe Mauer mit tiefer Nocke: M_stb,d = 0.9·ΣM_stb + 1.0·ΣM_p = ${tall.MstabDesign.toFixed(2)} kNm/m`));
     // ohne q ist der Schub kleiner: Dort greift die Grenze früher, je Fall mit seinem Anteil. E_aq = K·q·3.5, Hebel 1.75
     const both = make(deepWall, { H: 1.5, q: 2, qCategory: 'Q1' }).soilPressure.cases;
     const only = make(deepWall, { H: 2, q: 40, qCategory: 'Q1' }).soilPressure.cases; // 1.5 m eingebunden: mit q 0.7·E_ph, ohne q begrenzt
@@ -1260,10 +1345,10 @@ export async function testGroups() {
       const s = make(deepWall, { H }).soilPressure;
       const cutHere = Boolean(limits(s).limited);
       seen.add(cutHere);
-      if (s.H < 0 || (s.H > 1e-9) === cutHere || (!cutHere && s.passiveFactor !== 0.7) || (before !== null && Math.abs(s.xR - before) > 0.02)) bad += 1;
+      if (s.H < 0 || (s.H > 1e-9) === cutHere || (!cutHere && s.passiveFactor !== 0.7) || (before !== null && Math.abs(s.xR - before) > 0.02) || make(deepWall, { H }).tipping.gammaPassive !== s.passiveFactor) bad += 1;
       before = s.xR;
     }
-    checks.push(check(!bad && seen.size === 2, `H_k ≥ 0 bei jeder Einbindetiefe, x_R ohne Sprung (${bad} Fehler)`));
+    checks.push(check(!bad && seen.size === 2, `H_k ≥ 0 bei jeder Einbindetiefe, x_R ohne Sprung, Kippen mit demselben Anteil (${bad} Fehler)`));
     // tiefere Fuge unter der Nocke: H_k mit dem Erdwiderstand bis zur Spornspitze, auch nie unter 0
     const cutKey = make({ ...deepWall, keyX: 60, keyB: 40, keyT: 60 }, { H: 1.5 }).sliding;
     checks.push(check(cutKey.Hk === 0 && cutKey.deep.EPassToe > 0 && cutKey.EAct < 0.7 * cutKey.deep.EPassToe && cutKey.deep.H === 0 && near(cutKey.deep.Hd, cutKey.Hd + 0.7 * (cutKey.EPass - cutKey.deep.EPassToe), 1e-9), 'tiefere Fuge: H_k = max(0, …), H_d unverändert'));
@@ -1335,9 +1420,10 @@ export async function testGroups() {
       checks.push(check(key.r.ok && key.r.moments.passiveSigned && t.passiveSigned && near(key.r.sliding.EPass, Ep, 1e-6) && near(t.stabRaw, Mst, 1e-6)
         && near(t.passiveRaw, -Ep / 6, 1e-6) && near(t.passiveAboveRaw, Ep / 24, 1e-6) && near(t.passiveBelowRaw, (-5 * Ep) / 24, 1e-6),
       `Nocke, Kippen: ΣM_p = −E_p/6 = ${(-Ep / 6).toFixed(3)} kNm/m aus +E_p/24 = ${(Ep / 24).toFixed(3)} über und −5·E_p/24 = ${((-5 * Ep) / 24).toFixed(3)} unter der Kippachse`));
-      const FK = (0.9 * Mst - 0.7 * (Ep / 6)) / (1.35 * E * 3.5 / 3);
-      checks.push(check(near(t.MstabDesign, 0.9 * Mst - 0.7 * (Ep / 6), 1e-6) && near(t.S, FK, 1e-6) && t.S < (0.9 * Mst) / (1.35 * E * 3.5 / 3),
-        `Nocke, Kippen: negatives ΣM_p mindert die haltenden Momente (× 0.7), F_K = ${FK.toFixed(3)}`));
+      // Er kippt im Ganzen: ohne 0.7 (Entscheid 26.12.2026), E_p ist kleiner als der Schub 1.35·E_ah
+      const FK = (0.9 * Mst - Ep / 6) / (1.35 * E * 3.5 / 3);
+      checks.push(check(Ep < 1.35 * E && near(t.MstabDesign, 0.9 * Mst - Ep / 6, 1e-6) && near(t.S, FK, 1e-6) && t.S < (0.9 * Mst) / (1.35 * E * 3.5 / 3),
+        `Nocke, Kippen: negatives ΣM_p mindert die haltenden Momente (× 1.0), F_K = ${FK.toFixed(3)}`));
       // Ohne Nocke bleibt alles wie heute: Dreieck nur bis zur Sohle (z = 3.0 … 3.5), ganz über der Achse, ΣM_p = E_p′·⅙ > 0
       const plain = make();
       const Ep0 = 0.5 * Kp * 20 * 0.5 * 0.5;

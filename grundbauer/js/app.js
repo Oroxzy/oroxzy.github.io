@@ -1568,7 +1568,7 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
     // Fuge unter F_erf, obwohl das Urteil erfüllt ist (Entscheid vom 26.12.2026): gelbe Zeile hier, die ganze Meldung unter der Skizze
     const lowWedge = list(sl.warnings).find((item) => item && item.code === 'slWedgeLower');
     const lowText = lowWedge ? verdictShown(w.F, sl.Freq, false, { digits: d }) : null;
-    const wedgeLow = lowText ? `<p class="gb-verdict is-warn">F<sub>${esc(L('Keil', 'wedge'))}${di}</sub> = ${lowText.value} &lt; ${dsg ? '' : `F<sub>${esc(L('erf', 'req'))}</sub> = `}${lowText.limit}: ${esc(L('Der Keil hat die verlangte Sicherheit nicht. Er zählt nicht zum Urteil.', 'The wedge does not have the required safety. It does not count in the verdict.'))}</p>` : '';
+    const wedgeLow = lowText ? `<p class="gb-verdict is-warn">F<sub>${esc(L('Keil', 'wedge'))}${di}</sub> = ${lowText.value} &lt; ${dsg ? '' : `F<sub>${esc(L('erf', 'req'))}</sub> = `}${lowText.limit}: ${esc(L('Der Keil hat die verlangte Sicherheit nicht. Darum steht beim Urteil kein ✓.', 'The wedge does not have the required safety. The verdict therefore carries no ✓.'))}</p>` : '';
     parts.push(section(L('Ebene Gleitfuge durch den Fuss', 'Planar slip surface through the toe'), rows,
       wedgeLow + (w.atLimit ? `<p class="gb-muted">${esc(g && g.water
         ? L('Das Minimum liegt am Rand: Die Gleitfuge fällt mit der Böschung zusammen.', 'The minimum lies at the limit: the slip surface coincides with the slope face.')
@@ -1876,9 +1876,11 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
 function slopeVerdictHtml(sl, dsg) {
   if (!sl.verdict || !Number.isFinite(sl.verdict.F) || !Number.isFinite(sl.verdict.Freq)) return '';
   const shown = verdictShown(sl.verdict.F, sl.verdict.Freq, sl.verdict.ok);
+  // open: F reicht, aber die ebene Fuge liegt unter der Grenze (slWedgeLower) – kein ✓, gelb (Entscheid vom 26.12.2026)
+  const [look, mark] = sl.verdict.open ? ['is-warn', ''] : sl.verdict.ok ? ['is-ok', ' ✓'] : ['is-bad', ' ✗'];
   return dsg
-    ? `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} (SIA 267) ${sl.verdict.ok ? '✓' : '✗'}</p>`
-    : `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> ${sl.verdict.ok ? '✓' : '✗'}</p>`;
+    ? `<p class="gb-verdict ${look}">F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} (SIA 267)${mark}</p>`
+    : `<p class="gb-verdict ${look}">F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub>${mark}</p>`;
 }
 
 // Abschnitt „Freie Gleitfläche nach Spencer“ der Ergebniskarte (nur mit dem Umschalter slope.freeSurface; sl.free,
@@ -2205,9 +2207,14 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(tip.stabRaw)) rows.push(kvRow(`${esc(L('Haltende Momente', 'Stabilising moments'))} ΣM<sub>stb</sub>`, fx(tip.stabRaw, d), 'kNm/m'));
     // Schubnocke (Entscheid Prüfrunde 26-12): derselbe Erdwiderstand wie beim Gleiten, vorzeichenrichtig – über der
     // Kippachse haltend, darunter kippend; ΣM_p kann negativ sein und mindert dann M_stb,d
+    // Erdwiderstand höchstens der Schub von hinten (Entscheid 26.12.2026): Anteil f_ph statt 0.7, wie im Lösungsweg
+    const pCut = Boolean(tip.passive && tip.passive.limited);
+    const pFactor = pCut ? fx(tip.gammaPassive, Math.max(3, d + 2)) : fx(tip.gammaPassive, 1);
+    const pDesign = Boolean(tip.passive && tip.passive.design); // kippt der Erdwiderstand, zählt der Schub mit Lastfaktoren
+    const pUsed = pCut ? L(`f_ph = ${pFactor}, nicht mehr als der Schub von hinten${pDesign ? ' mit Lastfaktoren' : ''}`, `f_ph = ${pFactor}, not more than the thrust from behind${pDesign ? ' with load factors' : ''}`) : pFactor;
     const pSplit = Boolean(tip.passiveSigned) && has(tip.passiveRaw) && has(tip.passiveBelowRaw) && tip.passiveBelowRaw < -1e-9;
     if (pSplit) rows.push(kvRow(`${esc(L('Erdwiderstand (über der Kippachse haltend, darunter kippend)', 'Passive resistance (stabilising above the overturning axis, overturning below it)'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
-    else if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('Zusätzlich haltend: Erdwiderstand', 'Also stabilising: passive resistance'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
+    else if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${escSub(L('Zusätzlich haltend: Erdwiderstand', 'Also stabilising: passive resistance') + (pCut ? ` (× ${pUsed})` : ''))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
     const driveRaw = has(tip.driveRaw) ? tip.driveRaw : tip.driveNetRaw;
     if (has(driveRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(driveRaw, d), 'kNm/m'));
     // Anteile mit eigenem Faktor: Erddruck aus der Auflast (γ_Q bzw. γ_G) und Wasser (γ_W)
@@ -2231,13 +2238,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // ganz unter der Achse: kein „hält über der Kippachse (+0.00)“ (A32R1)
     const allBelow = !(tip.passiveAboveRaw > 1e-9);
     const pNote = !pSplit ? '' : `<p class="gb-muted">${escSub(allBelow
-      ? L(`Schubnocke: Der Erdwiderstand greift ganz unter der Kippachse an und kippt (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${fx(tip.gammaPassive, 1)}).`,
-        `Shear key: the passive resistance acts entirely below the overturning axis and overturns (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${fx(tip.gammaPassive, 1)}).`)
+      ? L(`Schubnocke: Der Erdwiderstand greift ganz unter der Kippachse an und kippt (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${pUsed}).`,
+        `Shear key: the passive resistance acts entirely below the overturning axis and overturns (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${pUsed}).`)
       : tip.passiveRaw < 0
-      ? L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${fx(tip.gammaPassive, 1)}).`,
-        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${fx(tip.gammaPassive, 1)}).`)
-      : L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m); F_K rechnet mit der Summe ΣM_p.`,
-        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m); F_K uses the sum ΣM_p.`))}</p>`;
+      ? L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p ist negativ und mindert die haltenden Momente; F_K enthält das (× ${pUsed}).`,
+        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m). ΣM_p is negative and reduces the stabilising moments; F_K includes this (× ${pUsed}).`)
+      : L(`Schubnocke: Der Erdwiderstand hält über der Kippachse (${sg(tip.passiveAboveRaw)} kNm/m) und kippt darunter (${sg(tip.passiveBelowRaw)} kNm/m); F_K rechnet mit der Summe ΣM_p${pCut ? ` (× ${pUsed})` : ''}.`,
+        `Shear key: the passive resistance holds above the overturning axis (${sg(tip.passiveAboveRaw)} kNm/m) and overturns below it (${sg(tip.passiveBelowRaw)} kNm/m); F_K uses the sum ΣM_p${pCut ? ` (× ${pUsed})` : ''}.`))}</p>`;
     parts.push(section(L('Kippen', 'Overturning'), rows, verdict(tip.ok, text) + pNote));
   }
 
@@ -2287,8 +2294,8 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (sl.cohesionUsed === false && sl.sole && sl.sole.c > 0) {
       slNote += `<p class="gb-muted">${esc(L('Kohäsion in der Sohle nicht angesetzt: Widerstand nur aus der Reibung.', 'Cohesion in the base not used: resistance from friction only.'))}</p>`;
     }
-    // Schubnocke: tiefere Fuge von der Spornspitze zur Nockenunterkante und waagrechte Fuge auf ihrer Höhe (Entscheid
-    // 26.12.2026); der kleinste F_G zählt (sliding.governing, Fgoverning)
+    // Schubnocke: tiefere Fuge von der Spornspitze zur Nockenunterkante und waagrechte Fuge auf ihrer Höhe, bei geneigter Sohle
+    // ohne Nocke auf der Höhe der Ferse (Entscheide 26.12.2026); der kleinste F_G zählt (sliding.governing, Fgoverning)
     const deep = sl.deep;
     if (deep && deep.skipped) {
       slNote += `<p class="gb-muted">${escSub(L('Schubnocke an der Spornspitze (a_N = 0): keine Fuge von der Spornspitze zur Nocke.', 'Shear key at the toe tip (a_N = 0): no surface from the toe tip to the key.'))}</p>`;
@@ -2300,7 +2307,7 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     }
     const flat = sl.level;
     if (flat) {
-      rows.push(kvRow(`${esc(L('Waagrechte Fuge (Unterkante Nocke): Tiefe', 'Horizontal surface (key underside): depth'))} z<sub>UK</sub>`, fx(flat.depth, d), 'm'));
+      rows.push(kvRow(`${esc(flat.atHeel ? L('Waagrechte Fuge (Unterkante Ferse): Tiefe', 'Horizontal surface (heel underside): depth') : L('Waagrechte Fuge (Unterkante Nocke): Tiefe', 'Horizontal surface (key underside): depth'))} z<sub>UK</sub>`, fx(flat.depth, d), 'm'));
       if (has(flat.N)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Normalkraft', 'Horizontal surface: normal force'))} ${flat.U > 0 ? 'N′' : 'V<sub>d</sub>'}`, fx(flat.N, d), 'kN/m'));
       if (has(flat.Rd)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Widerstand', 'Horizontal surface: resistance'))} R<sub>d</sub>`, fx(flat.Rd, d), 'kN/m'));
       if (has(flat.Td)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Schub', 'Horizontal surface: thrust'))} H<sub>d</sub>`, fx(flat.Td, d), 'kN/m'));

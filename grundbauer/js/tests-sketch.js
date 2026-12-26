@@ -665,6 +665,36 @@ export function testGroups() {
         });
         checks.push(check(parts.every((p) => p.ok) && ariaOf(svg).includes(`(${stab}`) && ariaOf(svg).includes(`(${drive}`), `Kippen, Faktoren ${JSON.stringify(wallPatch)}, ${decimals} Stellen: ${parts.map((p) => p.text).join(' | ')}`));
       }
+      // Erdwiderstand höchstens der Schub von hinten (Entscheid 26.12.2026): f_ph statt 0.7, mit den Stellen des Lösungswegs
+      for (const decimals of [0, 2, 3]) {
+        const model = exampleModel('stuetzmauer');
+        const layer = (side, h, phi) => ({ ...model.layers[0], side, h, gamma: 19, phi, c: 0 });
+        Object.assign(model, { H: 1.5, q: 5, qCategory: 'Q1', gws: null, layers: [layer('active', 5, 30), layer('passive', 3, 34)] });
+        Object.assign(model.wall, { hW: 200, bW: 40, bWtop: 40, bL: 40, bR: 120, hFL: 50, hFM: 50, hFR: 50 });
+        const wall = solve(model, { mode: 'explain' }).wall;
+        const svg = drawSketch('tipping', { wall, model, decimals });
+        const f = (wall.sliding.passiveK || { factor: 0 }).factor.toFixed(Math.max(3, decimals + 2));
+        const text = svgText(detailOf(svg, 'M_stb'));
+        checks.push(check(Number(f) < 0.7 && text.includes(`+ ${f} · `) && !text.includes('0.7 ·') && svgText(svg).includes('Eph × fph') && ariaOf(svg).includes(`${f} · `), `Kippen, Erdwiderstand begrenzt, ${decimals} Stellen: ${text}`));
+      }
+      // tiefe Nocke, ΣM_p < 0: f_ph aus dem Schub mit Lastfaktoren, dieselbe Zahl wie im Lösungsweg (dritter Entscheid 26.12.2026)
+      {
+        const model = exampleModel('stuetzmauer');
+        const layer = (side, h, phi) => ({ ...model.layers[0], side, h, gamma: 20, phi, c: 0 });
+        Object.assign(model, { H: 3, q: 0, gws: null, layers: [layer('active', 8, 30), layer('passive', 6, 34)] });
+        Object.assign(model.wall, { hW: 300, bW: 50, bWtop: 50, bL: 60, bR: 140, hFL: 50, hFM: 50, hFR: 50, keyX: 60, keyB: 40, keyT: 150 });
+        const wall = solve(model, { mode: 'explain' }).wall;
+        const [t, soft] = [wall.tipping, wall.sliding.passiveK.factor];
+        const text = svgText(detailOf(drawSketch('tipping', { wall, model, decimals: 2 }), 'M_stb'));
+        checks.push(check(t.passiveRaw < 0 && Math.abs(t.gammaPassive / soft - 1.35) < 1e-9 && text.includes(`+ ${t.gammaPassive.toFixed(4)} · (`), `Kippen, tiefe Nocke: f_ph mit Lastfaktoren: ${text}`));
+        // schwacher Boden vorn, hohe Mauer: Er zählt ganz, Faktor 1.0 wie im Lösungsweg statt 0.7 (vierter Entscheid)
+        Object.assign(model, { H: 4.5, layers: [layer('active', 9, 30), layer('passive', 7, 15)] });
+        model.wall.hW = 450;
+        const high = solve(model, { mode: 'explain' }).wall;
+        const svg = drawSketch('tipping', { wall: high, model, decimals: 2 });
+        const whole = svgText(detailOf(svg, 'M_stb'));
+        checks.push(check(high.tipping.passiveRaw < 0 && high.tipping.gammaPassive === 1 && whole.includes('+ 1.0 · (') && svgText(svg).includes('Eph × 1.0'), `Kippen, tiefe Nocke, hohe Mauer: Erdwiderstand ganz: ${whole}`));
+      }
       // schmales Handy und langer Faktor: Die Reihe steht ganz da, nötigenfalls auf zwei Zeilen, im Bild und frei vom Urteil
       for (const [gammaE, room, lines] of [[1.355, 278, 2], [1.355, 0, 1], [1.355555, 278, 2], [1.355555, 300, 2]]) {
         const model = exampleModel('stuetzmauer');
@@ -823,7 +853,7 @@ export function testGroups() {
           && /FG,UK = /.test(text) && (k.trivial || text.includes(k.F.toFixed(2))) && ['level', 'F_G'].every((id) => skIds(fg.svg).includes(id)),
         name + ': Bild der waagrechten Fuge mit z_UK, V_d bzw. N′, H_d, R_d und F_G,UK'));
       }
-      checks.push(check(!figOf('Beispiel', 'levelSliding'), 'ohne Nocke: kein Bild zur waagrechten Fuge'));
+      checks.push(check(!figOf('Beispiel', 'levelSliding'), 'ebene Sohle ohne Nocke: kein Bild zur waagrechten Fuge'));
       // alle Skizzen der neuen Formen: ohne NaN, Beschriftungen im Bild und ohne Überdeckung, in allen Stilen und auf Englisch ohne deutsche Wörter
       {
         const bad = [];

@@ -70,7 +70,7 @@ const htmlNum = (text) => String(text).replace(/^-/, '−');
 const par = (text) => (String(text).startsWith('-') ? `(${text})` : String(text));
 const sub = (html) => `<p class="sol-sub">${html}</p>`;
 // Zeile mit Urteil (Leiste und Ergebnisspalte, js/solution-ui.js)
-const verdictRow = (html, ok) => `<div data-verdict="${ok ? 'ok' : 'bad'}">${html}</div>`;
+const verdictRow = (html, v) => `<div${v.open ? '' : ` data-verdict="${v.ok ? 'ok' : 'bad'}"`}>${html}</div>`; // v = sl.verdict; open: kein Urteil in der Leiste
 // Ergebnis als Marke in der Textschrift (wie solution-sheet.js „Fall 3“), Bedeutung grau daneben
 const tagLine = (tag, what = '') => `<div class="sol-res gb-res-text"><b class="gb-case-tag">${escapeHtml(tag)}</b>${what ? ` <span class="gb-case-what">${escapeHtml(what)}</span>` : ''}</div>`;
 // Werte, die man abliest (Kreis, Mittelpunkt), als Ergebnis in Textfarbe
@@ -2731,10 +2731,11 @@ function proofStep(ctx, sl) {
   compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(Fc, iv.governs ? ctx.FdigitsCircle : ctx.Fdigits)}`);
   body += eq(compare.join(',\\qquad ')) + infinityAside(iv, v.F);
   const t = verdictTexts(v.F, v.Freq, ok, ctx.mid, 'ge', 'exact');
+  const mark = v.open ? '' : checkMark(ok); // open: ebene Fuge unter der Grenze (slWedgeLower), kein ✓ (Entscheid vom 26.12.2026)
   const govSym = iv.governs ? `F_{\\infty${S.fd}}` : `F_{\\text{${S.circle}}${S.fd}}`;
   body += design
-    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
-    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${mark}}`), v)
+    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${mark}}`), v);
   if (iv.counts) {
     const fd = design ? ',d' : '';
     body += iv.governs
@@ -2746,6 +2747,8 @@ function proofStep(ctx, sl) {
       'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. ' + remedies(ctx, iv && iv.governs).de,
       'F_d < 1.00: the check with design values to SIA 267 is not satisfied. ' + remedies(ctx, iv && iv.governs).en,
     ));
+  } else if (v.open) {
+    // kein „erfüllt“: Der Grund steht in der Meldung zur ebenen Fuge (wedgeAside)
   } else if (design) {
     body += note(tx('Der Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt.', 'The check with design values to SIA 267 is satisfied.'));
   } else if (v.F < 1) {
@@ -2860,10 +2863,11 @@ function freeProofStep(ctx, sl, title) {
   if (j) compare.push(`F_{\\text{Spencer}${S.fd}} = ${fixed(j.F, nLam)}`);
   body += eq(compare.join(',\\qquad ')) + infinityAside(iv, v.F);
   const t = verdictTexts(v.F, v.Freq, ok, ctx.mid, 'ge', 'exact');
+  const mark = v.open ? '' : checkMark(ok); // open: ebene Fuge unter der Grenze (slWedgeLower), kein ✓ (Entscheid vom 26.12.2026)
   const govSym = iv.governs ? `F_{\\infty${S.fd}}` : `F_{\\text{${governs ? 'Spencer' : S.circle}}${S.fd}}`;
   body += design
-    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
-    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+    ? verdictRow(res(`F_{d} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${mark}}`), v)
+    : verdictRow(res(`F_{\\min} = ${govSym} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${mark}}`), v);
   // Vorschlag 5 (Entscheid vom 21.12.2026): freie Fläche massgebend und weniger als 2 % über F_erf (sl.verdict.close)
   if (governs && v.close) {
     const text = message({ code: 'slFreeClose', params: {} }, { decimals: ctx.d });
@@ -2880,6 +2884,8 @@ function freeProofStep(ctx, sl, title) {
       'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. ' + remedies(ctx, iv && iv.governs).de,
       'F_d < 1.00: the check with design values to SIA 267 is not satisfied. ' + remedies(ctx, iv && iv.governs).en,
     ));
+  } else if (v.open) {
+    // kein „erfüllt“: Der Grund steht in der Meldung zur ebenen Fuge (wedgeAside)
   } else if (design) {
     body += note(tx('Der Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt.', 'The check with design values to SIA 267 is satisfied.'));
   } else if (v.F < 1) {

@@ -1617,7 +1617,14 @@ function traceGroup(core) {
     const head = (r, m) => statusOf(m, { slope: r.sl }, { slope: true });
     const lowModel = bermModel({ H: 0.5 }, [bermLayer(0, 8, 18, 29, 1)], { angle: 80 });
     const [cardLow, cardStrong] = [slopeHtml(low.sl, { decimals: 2 }), slopeHtml(strong.sl, { decimals: 2 })];
-    checks.push(check(/gb-verdict is-warn">F<sub>Keil<\/sub> = 1\.02 &lt; F<sub>erf<\/sub> = 1\.30/.test(cardLow) && /gb-verdict is-ok">F<sub>min/.test(cardLow) && !cardStrong.includes('is-warn') && head(low, lowModel).level === 'warn', 'Ebene Fuge unter F_erf: gelbe Zeile in der Karte, Kopfzeile gelb, Urteil bleibt ✓'));
+    // Entscheid vom 26.12.2026 (Alles einbauen): neben der gelben Warnung trägt das Urteil kein ✓ – in Karte und Lösungsweg
+    checks.push(check(/gb-verdict is-warn">F<sub>Keil<\/sub> = 1\.02 &lt; F<sub>erf<\/sub> = 1\.30/.test(cardLow) && /gb-verdict is-warn">F<sub>min<\/sub> = [\d.]+ ≥ 1\.30 = F<sub>erf<\/sub><\/p>/.test(cardLow) && !/is-ok/.test(cardLow)
+      && !cardStrong.includes('is-warn') && /gb-verdict is-ok">F<sub>min<\/sub> = [\d.]+ ≥ 1\.30 = F<sub>erf<\/sub> ✓/.test(cardStrong) && head(low, lowModel).level === 'warn', 'Ebene Fuge unter F_erf: gelbe Zeile in der Karte, Kopfzeile gelb, Urteil ohne ✓'));
+    const lowWays = [false, true].flatMap((freeSurface) => ['char', 'sia267'].map((method) => solve({ H: 0.5 }, [[8, 18, 29, 1]], { angle: 80, freeSurface, method })));
+    const proof = (r) => r.tex.filter((t) => /^F_\{?(?:\\min|d)\}? = F_/.test(t));
+    checks.push(check(lowWays.every((r) => proof(r).length === 1 && proof(r)[0].includes('\\checkmark') === !r.sl.verdict.open && /standsicher\.|ist erfüllt\./.test(r.text) === !r.sl.verdict.open
+      && (r.sl.verdict.open === true) === r.sl.warnings.some((x) => x.code === 'slWedgeLower')) && lowWays.filter((r) => r.sl.verdict.open).length >= 2 && proof(strong)[0].includes('\\checkmark'),
+    `Lösungsweg: ohne ✓ und ohne „standsicher“, wenn die ebene Fuge unter der Grenze liegt (${lowWays.filter((r) => r.sl.verdict.open).length} von 4 Fällen)`));
 
     // ---- Berme: steilster Teil im Trockenen, Wasser nur im flacheren Teil
     const bench = solve({ H: 7, gws: 4.5 }, [[14, 20, 36, 0]], { angle: 15, water: 'level', berms: [{ z: 3.5, b: 3, angle: 25 }] });

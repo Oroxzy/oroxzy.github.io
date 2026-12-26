@@ -224,6 +224,9 @@ function limitedPassiveChecks() {
   const terms = termsFor('wall');
   const sym = (key) => (termForKey(key, terms) || {}).sym;
   checks.push(check(sym('f_ph') === 'f<sub>ph</sub>' && sym('E_ph,k') === sym('E_ph') && Boolean(sym('E_ph')), 'f_ph hat einen eigenen Begriff, E_ph,k gehört zu E_ph'));
+  const share = termForKey('f_ph', terms);
+  checks.push(check(/Kippen und im Sohldruck/.test(share.text.de) && /overturning and base pressure/.test(share.text.en), 'f_ph gilt beim Kippen und im Sohldruck'));
+  checks.push(check(share.text.de.includes('E<sub>ph,d</sub>') && /mit Lastfaktoren/.test(share.text.de) && /with load factors/.test(share.text.en), 'f_ph: E_ph,d bei kippendem Erdwiderstand erklärt'));
   try {
     for (const language of ['de', 'en']) {
       setLanguage(language, { store: false });
@@ -232,6 +235,11 @@ function limitedPassiveChecks() {
       Object.assign(model, { H: 1.5, q: 5, qCategory: 'Q1', gws: null, layers: [layer('active', 5, 30), layer('passive', 3, 34)] });
       Object.assign(model.wall, { hW: 200, bW: 40, bWtop: 40, bL: 40, bR: 120, hFL: 50, hFM: 50, hFR: 50, soleAngle: 6 });
       const html = withFakeKatex(() => solutionOf(sanitizeModel(model), 'explain'));
+      // Schritt „Kippen“ mit begrenztem Erdwiderstand: höchstens 0.7 (darunter steht f_ph), und H_d gehört nicht zu seinen Begriffen
+      const from = html.lastIndexOf(language === 'de' ? '>Kippen<' : '>Overturning<');
+      const tip = html.slice(from, html.indexOf(language === 'de' ? '>Gleiten<' : '>Sliding<', from));
+      checks.push(check(from > 0 && tip.includes(language === 'de' ? 'Fest: höchstens 0.7 auf dem Erdwiderstand.' : 'Fixed: at most 0.7 on the passive resistance.'), `${language}: Kippen nennt 0.7 als Höchstwert`));
+      checks.push(check(tip.includes('H<sub>dst</sub>') && !tip.includes('H<sub>d</sub>'), `${language}: Begriffe im Kippen mit H_dst, ohne H_d`));
       const missing = new Set();
       const seen = new Set();
       for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {

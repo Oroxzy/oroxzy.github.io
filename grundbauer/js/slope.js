@@ -4015,13 +4015,16 @@ export function computeSlope(model, options = {}) {
       if (F < 1) warn('slFBelowOne', { F });
       if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
     }
-    // Ebene Gleitfuge unter der Grenze, Urteil erfüllt (Entscheid des Nutzers vom 26.12.2026: Warnung, das Urteil bleibt): Gemeint sind sehr
+    // Ebene Gleitfuge unter der Grenze, F ≥ F_erf (Entscheide des Nutzers vom 26.12.2026: Warnung, und das Urteil trägt kein ✓ – verdict.open;
+    // F, ok und governs bleiben): Gemeint sind sehr
     // niedrige, steile Böschungen, deren Keil schmaler ist als b_min (H 0.5 m, 80°: Kreis 1.69, Fuge 0.97). Schwelle F_Keil < F_erf ≤ F: Erst
     // dann gäbe die Fuge ein anderes Urteil. Liegt das Minimum am Rand θ → β, ist es eine dünne Scheibe an der Oberfläche; die deckt F∞ ab
     const w = result.wedge;
     if (result.verdict.ok && w && !w.atLimit && isNum(w.F) && w.F < input.Freq) {
       const width = w.exit.x + geo.L;
       warn('slWedgeLower', { F, Fwedge: w.F, Freq: input.Freq, governs, design, width, minWidth: geo.minWidth, narrow: width < geo.minWidth - 1e-9 });
+      result.verdict.open = true;
+      if (result.verdict.close) result.verdict.close = false; // „knapp erfüllt“ passt nicht daneben
     }
     // Urteil, F_min und Kopfzeile bleiben beim massgebenden F (Kreis, mit Umschalter auch die freie Fläche, oder F∞ einer
     // Schicht ohne Kohäsion); der eigene Kreis ist eine Kontrolle daneben

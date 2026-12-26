@@ -2183,10 +2183,10 @@ function partsGroup() {
   const low = (Freq, extra = {}) => computeSlope(slopeModel({ H: 0.5, layers: [layer(0, 8, 20, 30, 1)], slope: { angle: 80, Freq, ...extra } }));
   const warned = (s) => s.warnings.find((x) => x.code === 'slWedgeLower');
   const l = low(1.3);
-  checks.push(check(l.verdict.ok && l.governs === 'circle' && near(l.circle.F, 1.694, 1e-3) && near(l.wedge.F, 0.97309, 1e-4) && warned(l) && warned(l).params.narrow && near(warned(l).params.width, l.wedge.exit.x + l.geometry.L, 1e-12),
-    `H 0.5 m, 80°: Kreis ${f4(l.circle.F)} erfüllt, ebene Fuge ${f4(l.wedge.F)} < 1.3 → Warnung, Urteil bleibt`));
+  checks.push(check(l.verdict.ok && l.governs === 'circle' && near(l.circle.F, 1.694, 1e-3) && near(l.wedge.F, 0.97309, 1e-4) && l.verdict.open === true && warned(l) && warned(l).params.narrow && near(warned(l).params.width, l.wedge.exit.x + l.geometry.L, 1e-12),
+    `H 0.5 m, 80°: Kreis ${f4(l.circle.F)} erfüllt, ebene Fuge ${f4(l.wedge.F)} < 1.3 → Warnung, Urteil ohne ✓ (verdict.open)`));
   // Schwelle F_erf: genau F_Keil → keine, knapp darüber → Warnung; Urteil nicht erfüllt (F_erf knapp über F) → keine
-  checks.push(check(!warned(low(l.wedge.F)) && !warned(low(l.wedge.F - 1e-6)) && warned(low(l.wedge.F + 1e-6)) && warned(low(l.F)) && !warned(low(l.F + 1e-6)) && !low(l.F + 1e-6).verdict.ok,
+  checks.push(check(low(l.wedge.F).verdict.open === undefined && !warned(low(l.wedge.F)) && !warned(low(l.wedge.F - 1e-6)) && warned(low(l.wedge.F + 1e-6)) && warned(low(l.F)) && !warned(low(l.F + 1e-6)) && !low(l.F + 1e-6).verdict.ok,
     'Schwelle: nur F_Keil < F_erf ≤ F, genau auf F_Keil keine Warnung, bei nicht erfülltem Urteil keine'));
   const sia = low(1.3, { method: 'sia267' });
   checks.push(check(sia.verdict.ok ? Boolean(warned(sia)) === sia.wedge.F < 1 : !warned(sia), `SIA 267: Grenze 1.0 (F_Keil,d = ${f4(sia.wedge.F)}, F_d = ${f4(sia.F)})`));

@@ -52,10 +52,11 @@ function wallGroup() {
   const plates = EXAMPLES.filter((item) => item.model.mode === 'wall').map((item) => wallCase(item.id, {}));
   checks.push(check(plates.length >= 3 && plates.every((c) => c.r.soilPressure.ok === true && c.head.level === 'ok' && /Sohldruck/.test(c.head.html)),
     'Beispiele der Stützmauer: Sohldruck erfüllt und in der Kopfzeile genannt'));
-  // Fuge klafft über mehr als die halbe Sohle: Kippen und Gleiten gehen auf, der Sohldruck nicht. Beim Kippen und Gleiten hilft
-  // 0.7 · E_ph voll, im Sohldruck nur so viel, wie hinten schiebt (Entscheid 26.12.2026)
-  const gap = wallCase('stuetzmauer', { hW: 310, bW: 60, bWtop: 60, bL: 10, bR: 10, hFL: 40, hFM: 40, hFR: 40 }, { H: 2.5, q: 0, gws: null },
-    (x) => { x.gamma = 20; x.phi = x.side === 'passive' ? 30 : 35; x.c = x.side === 'passive' ? 20 : 0; });
+  // Fuge klafft über mehr als die halbe Sohle: Kippen und Gleiten gehen auf, der Sohldruck nicht. Das braucht eigene, kleinere
+  // Teilsicherheitsbeiwerte: Seit das Kippen denselben Erdwiderstand ansetzt wie der Sohldruck (Entscheid 26.12.2026), ist mit
+  // 0.9 und 1.35 bei F_K ≥ 1 meist auch die halbe Sohle gedrückt
+  const gap = wallCase('stuetzmauer', { hW: 390, bW: 40, bWtop: 30, bL: 100, bR: 10, hFL: 40, hFM: 60, hFR: 60, gammaStab: 1, gammaE: 1.1 }, { H: 3.5, q: 0, gws: null },
+    (x) => { x.gamma = 20; x.phi = x.side === 'passive' ? 30 : 34; x.c = 0; });
   const sp = gap.r.soilPressure;
   checks.push(check(gap.r.tipping.ok && gap.r.sliding.ok && sp && sp.ok === false && !(sp.valid && sp.bContact >= sp.b / 2), `klaffende Fuge: Kippen und Gleiten erfüllt, b_Druck ${sp && sp.bContact ? sp.bContact.toFixed(2) : '?'} m < b/2`));
   checks.push(check(gap.head.level === 'bad' && /Nicht erfüllt/.test(gap.head.html) && /Sohldruck/.test(gap.head.html), `klaffende Fuge: Kopfzeile ✕ (${plain(gap.head.html)})`));

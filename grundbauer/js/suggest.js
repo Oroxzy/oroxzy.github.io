@@ -57,7 +57,7 @@ function slopeCheck(computeSlope, model) {
     return null;
   }
   const v = sl && sl.ok ? sl.verdict : null;
-  return v && fin(v.F) && fin(v.Freq) ? { F: v.F, Freq: v.Freq, ok: !!v.ok } : null;
+  return v && fin(v.F) && fin(v.Freq) ? { F: v.F, Freq: v.Freq, ok: !!v.ok && !v.open } : null; // open: ebene Fuge unter der Grenze, kein ✓
 }
 
 // Neigungen der Böschungsteile von unten nach oben (Teil 1 = slope.angle, Teil k+1 über Berme k; null = wie β)

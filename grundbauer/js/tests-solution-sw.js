@@ -984,11 +984,13 @@ function newShapeGroup(cases) {
     const splitText = allTip.passiveAboveRaw > 1e-9 && allTip.passiveBelowRaw < -1e-9
       ? all.includes('Der Teil über der Achse hält (↻), der Teil darunter dreht die Mauer nach vorn (↺).')
       : allTip.passiveBelowRaw < -1e-9 && all.includes('Der Erdwiderstand greift ganz unter der Kippachse an');
+    // kippt er im Ganzen, ohne 0.7: ganz oder mit f_ph (Entscheid 26.12.2026)
+    const allFactor = allTip.passive.limited ? allTip.gammaPassive.toFixed(4) : allTip.passiveRaw < 0 ? '1.0' : '0.7';
     checks.push(check(allTip.passiveSigned && Math.abs(allTip.passiveRaw - (allTip.passiveAboveRaw + allTip.passiveBelowRaw)) < 1e-9 && allTip.passiveBelowRaw < 0
       && !eqsOf(all).some((t) => t.startsWith('\\Sigma M_{\\text{p}} = \\max(0,')) && !all.includes('Beim Kippen hält er nicht') && splitText
-      && (Math.abs(allTip.passiveRaw) < 1e-9 || mstb.includes(`0.7 \\cdot ${allTip.passiveRaw < 0 ? `(${pas})` : pas}`))
+      && (Math.abs(allTip.passiveRaw) < 1e-9 || mstb.includes(`${allFactor} \\cdot ${allTip.passiveRaw < 0 ? `(${pas})` : pas}`))
       && (allTip.passiveRaw >= 0 || all.includes('F<sub>K</sub> enthält das')),
-    `Schubnocke: ΣM_p = ${pas} vorzeichenrichtig (über der Achse ${fixed(allTip.passiveAboveRaw, 2)}, darunter ${fixed(allTip.passiveBelowRaw, 2)}), × 0.7 in M_stb,d`));
+    `Schubnocke: ΣM_p = ${pas} vorzeichenrichtig (über der Achse ${fixed(allTip.passiveAboveRaw, 2)}, darunter ${fixed(allTip.passiveBelowRaw, 2)}), × ${allFactor} in M_stb,d`));
     checks.push(check(!html('Beispiel').includes('unter der Kippachse') && html('Beispiel').includes('y = D − z mit D ='), 'gewöhnliche Form: Momententabelle und Hebeltext unverändert'));
   }
   {
@@ -1277,7 +1279,7 @@ function checkedTextGroup() {
       ['nur ohne q', { ...small, hW: 220 }, { H: 1.8, q: 20 }, (layers) => { strong()(layers); layers[2].phi = 30; }, [false, true]], ['nicht begrenzt', RECT, { q: 10 }, null, [false, false]],
     ];
     const wrong = [];
-    let shownCuts = 0;
+    let [shownCuts, tipSeen] = [0, 0];
     for (const [name, patch, model, layers, limited] of cuts) {
       for (const lang of ['de', 'en']) {
         for (const decimals of [0, 1, 2, 3]) {
@@ -1289,6 +1291,27 @@ function checkedTextGroup() {
           for (const mode of ['overview', 'exam', 'explain']) {
             const html = run.render(mode, 1).html;
             const at = html.lastIndexOf(lang === 'de' ? '>Sohldruck<' : '>Base pressure<');
+            // Kippen: dieselbe Grenze mit dem Schub mit q; M_stb,d aus den gezeigten Zahlen, im Text davor und in der Tabelle f_ph
+            const tip = run.wall.tipping;
+            const from = html.lastIndexOf(lang === 'de' ? '>Kippen<' : '>Overturning<');
+            const tipLines = texLines(html.slice(from, html.indexOf(lang === 'de' ? '>Gleiten<' : '>Sliding<', from)), 'sol-eq').map((t) => t.replace(/\\(?:left|right|,)/g, ''));
+            const row = tipLines.find((t) => t.startsWith('M_{\\text{stb},d} = ')) || '';
+            const numbers = row.match(/= ([\d.]+) \\cdot ([\d.]+) \+ ([\d.]+) \\cdot \(?(-?[\d.]+)\)? (?:=|\\approx) (-?[\d.]+)/);
+            const table = html.slice(0, from).replace(/<[^>]+>/g, '');
+            const fCells = (table.match(/ · fph/g) || []).length;
+            const cutTip = limited[0];
+            const shownF = numbers ? numbers[3] : '';
+            const share = tipLines.find((t) => t.startsWith('f_{\\text{ph}} = ')) || '';
+            // ΣM_p < 0 (Nocke): die Grenze trägt Lastfaktoren und heisst E_ph,d (dritter Entscheid vom 26.12.2026)
+            const tipCut = { factor: 0, used: 0, ...tip.passive };
+            const cap = tipLines.find((t) => t.startsWith(`E_{\\text{ph,${tip.passiveRaw < 0 ? 'd' : 'k'}}} = \\min(`)) || '';
+            const okTip = numbers && Math.abs(Number(numbers[1]) * Number(numbers[2]) + Number(shownF) * Number(numbers[4]) - Number(numbers[5])) < 1.2 * 10 ** -decimals
+              && numbers[5] === tip.MstabDesign.toFixed(decimals) && shownF === (cutTip ? tipCut.factor.toFixed(Math.max(3, decimals + 2)) : '0.7')
+              && (cutTip ? share.includes(shownF) && cap.includes(tipCut.used.toFixed(decimals)) && tipLines.some((t) => t.startsWith('H_{\\text{dst}} = ')) && tipLines.some((t) => t.startsWith('E_{\\text{ph}} = ')) && fCells > 0
+                : !share && !cap && fCells === 0 && tipLines.some((t) => t.startsWith('0.7 \\cdot E_{\\text{ph}} = ')))
+              && tipLines.some((t) => t.includes(`${cutTip ? 'f_{\\text{ph}}' : '0.7'} \\cdot \\Sigma M_{\\text{p}}`));
+            if (!okTip) wrong.push(`${where}, ${mode}, Kippen: ${row} | ${share} | ${cap} | ${fCells}`);
+            tipSeen += 1;
             const split = html.indexOf(lang === 'de' ? 'Ohne die veränderliche Auflast q' : 'Without the variable surcharge q', at);
             for (const [c, part] of [[withQ, html.slice(at, split)], [withoutQ, html.slice(split)]]) {
               const lines = texLines(part, 'sol-eq').map((t) => t.replace(/\\(?:left|right|,)/g, ''));
@@ -1314,9 +1337,59 @@ function checkedTextGroup() {
       }
     }
     setLanguage('de', { store: false });
-    checks.push(check(!wrong.length && shownCuts >= 200, `Erdwiderstand nur bis H_k = 0: E_ph,k, f_ph, M_H und H_k nachrechenbar (${shownCuts} Stellen)${wrong.length ? ` – ${wrong.length}: ${wrong.slice(0, 2).join(' || ')}` : ''}`));
+    checks.push(check(!wrong.length && shownCuts >= 200 && tipSeen >= 140, `Erdwiderstand nur bis H_k = 0: E_ph,k, f_ph, M_H, H_k und im Kippen M_stb,d nachrechenbar (${shownCuts} + ${tipSeen} Stellen)${wrong.length ? ` – ${wrong.length}: ${wrong.slice(0, 2).join(' || ')}` : ''}`));
     const [cutText, freeText] = [text(page(wallRun(wallModel(small, { delta: '2/3', H: 1.5, q: 5 }, strong())))), text(page(wallRun(wallModel(RECT))))];
     checks.push(check(cutText.includes('Vorn wirkt nicht mehr Widerstand, als hinten schiebt') && !freeText.includes('Vorn wirkt nicht mehr Widerstand') && freeText.includes('Er ist auch nie grösser als der Schub von hinten'), 'Erdwiderstand nur bis H_k = 0: Der Grund steht da, sonst nur der Vergleich'));
+  }
+
+  // Tiefe Nocke, ΣM_p < 0: Der Erdwiderstand kippt, die Grenze ist der Schub mit Lastfaktoren (dritter Entscheid vom 26.12.2026),
+  // ohne den Faktor 0.7 (vierter Entscheid): E_ph,d = min(E_ph, H_d,dst). H_d,dst, E_ph,d, f_ph und M_stb,d gehen mit den gezeigten Zahlen auf
+  {
+    const deep = { ...RECT, hW: 200, bW: 40, bWtop: 40, bL: 40, bR: 120, hFL: 50, hFM: 50, hFR: 50, keyX: 60, keyB: 40, keyT: 150 };
+    const soils = (phiP, c = 0) => (layers) => { Object.assign(layers[0], { h: 1.5, gamma: 19, phi: 30, c }); Object.assign(layers[1], { h: 6, gamma: 20, phi: 32, c: c / 2 }); Object.assign(layers[2], { h: 5, gamma: 20, phi: phiP, c: 0 }); };
+    const list = [
+      ['ohne q', deep, { H: 2, q: 0 }, soils(34), 'cut'], ['q veränderlich', deep, { H: 2, q: 5, qCategory: 'Q1' }, soils(34), 'cut'], ['q ständig, Kohäsion', deep, { H: 2, q: 5, qCategory: 'G' }, soils(34, 2), 'cut'],
+      ['Wasser', deep, { H: 2, q: 5, gws: 1.5 }, soils(34), 'cut'], ['früher mit 0.7', { ...deep, hW: 310, bR: 200, keyT: 90 }, { H: 3, q: 0 }, soils(20), 'cut'],
+      ['Schub grösser', { ...deep, hW: 360, bR: 200, keyT: 90 }, { H: 3.6, q: 5 }, soils(18), 'full'],
+    ];
+    const wrong = [];
+    let seen = 0;
+    const last = (line, decimals) => { const all = line.match(new RegExp(`-?\\d+${decimals ? `\\.\\d{${decimals}}` : ''}(?=[^\\d.]*$)`)); return all ? Number(all[0]) : NaN; };
+    // „1.35 · (a − b) + 1.5 · c“ mit den gezeigten Zahlen
+    const value = (tex) => tex.split(' + ').reduce((sum, part) => { const [f, rest] = part.split(' \\cdot '); return sum + Number(f) * rest.replace(/\\max\(0,|[()\s\\]/g, ' ').trim().split(/\s+-\s+/).reduce((acc, v, i) => (i ? acc - Number(v) : Number(v)), 0); }, 0);
+    for (const [name, patch, model, layers, kind] of list) {
+      for (const lang of ['de', 'en']) {
+        for (const decimals of [0, 2, 3]) {
+          setLanguage(lang, { store: false });
+          const run = wallRun(wallModel(patch, { delta: '2/3', ...model }, layers), { decimals });
+          const t = run.wall.tipping;
+          const p = { thrust: NaN, used: NaN, factor: NaN, ...t.passive };
+          const step = 2.2 * 10 ** -decimals;
+          for (const mode of ['overview', 'exam', 'explain']) {
+            const html = run.render(mode, 1).html;
+            const from = html.lastIndexOf(lang === 'de' ? '>Kippen<' : '>Overturning<');
+            const lines = texLines(html.slice(from, html.indexOf(lang === 'de' ? '>Gleiten<' : '>Sliding<', from)), 'sol-eq').map((x) => x.replace(/\\(?:left|right|,)/g, ''));
+            const find = (start) => lines.find((x) => x.startsWith(start)) || '';
+            const [drive, cap, share, soil] = [find('H_{d,\\text{dst}} = '), find('E_{\\text{ph,d}} = '), find('f_{\\text{ph}} = '), find('H_{\\text{E}} = ')];
+            const middle = (drive.match(/ = ((?:[\d.]+ \\cdot [^=]+?)) (?:=|\\approx) /) || [])[1];
+            const bad = [];
+            if (!(t.passiveRaw < 0)) bad.push('ΣM_p nicht negativ');
+            if (!middle || !(Math.abs(value(middle) - p.thrust) < step) || !(Math.abs(last(drive, decimals) - p.thrust) < step)) bad.push(`Schub ${drive}`);
+            if (Boolean(soil) !== Boolean(model.q || model.gws)) bad.push(`H_E ${soil}`);
+            const sum = find('M_{\\text{stb},d} = ');
+            const pair = (cap.match(/\\min\(([\d.]+),\\ ([\d.]+)\)/) || []).slice(1).map(Number);
+            const close = (x, y) => Math.abs(x - y) <= 0.5001 * 10 ** -decimals;
+            if (!(close(pair[0], p.EPass) && close(pair[1], p.thrust) && last(cap, decimals) === Math.min(...pair) && close(last(cap, decimals), p.used))) bad.push(`Grenze ${cap}`);
+            if (kind === 'cut' ? !(p.EPass > p.thrust && share.includes(p.factor.toFixed(Math.max(3, decimals + 2)))) : share || t.gammaPassive !== 1 || !sum.includes('+ 1.0 \\cdot (-')) bad.push(`Anteil ${share} | ${sum}`);
+            if (lines.some((x) => x.includes('0.7 \\cdot'))) bad.push('0.7 in der Rechnung');
+            if (bad.length) wrong.push(`${name}, ${lang}, ${decimals} Stellen, ${mode}: ${bad.join('; ')}`);
+            seen += 1;
+          }
+        }
+      }
+    }
+    setLanguage('de', { store: false });
+    checks.push(check(!wrong.length && seen === 108, `Kippen mit tiefer Nocke: H_d,dst, E_ph,d und f_ph nachrechenbar (${seen} Stellen)${wrong.length ? ` – ${wrong.length}: ${wrong.slice(0, 3).join(' || ')}` : ''}`));
   }
 
   // Englisch: dieselben Stellen ohne deutsche Wörter
@@ -1603,7 +1676,62 @@ function wallGroups() {
         content.push(check(!wrong.length, `${name}: F_G,UK, G_B, H_d, R_d und der Vergleich in allen Stufen, DE und EN${wrong.length ? ` – ${wrong.slice(0, 2).join(' | ')}` : ''}`));
       }
       content.push(check(tex('waagrechte Fuge mit Kohäsion').some((t) => t.includes('\\dfrac{c \\cdot b}{\\gamma_c}')) && !stepNames('Beispiel').some((t) => t.startsWith('Gleiten in der waagrechten')),
-        'waagrechte Fuge: Kohäsion auf der ganzen Breite; ohne Nocke kein Schritt'));
+        'waagrechte Fuge: Kohäsion auf der ganzen Breite; ebene Sohle ohne Nocke: kein Schritt'));
+      // Geneigte Sohle ohne Nocke und klaffende Sohle (Entscheide 26.12.2026): dieselben Zeilen in jeder Stufe, DE und EN; ohne Nocke
+      // steht nirgends „Nocke“, die gedrückte Breite b_c kommt aus dem Schritt der Sohle
+      {
+        const way = (wall, layer, mode, lang) => {
+          const m = { ...emptyModel(), mode: 'wall', H: 3, T: 0, q: 10, qCategory: 'Q1', gws: null, alpha: 0, beta: 0, delta: '2/3', minPressure: false,
+            wall: { ...defaultWall(3), crown: 0, ...wall }, layers: [].concat(layer).map((l, i) => ({ id: i, side: 'active', name: '', h: 14, gamma: 20, phi: 28, c: 0, ME: null, ...l })) };
+          const ep = computeEarthPressure(m, wallEarthPressureOptions(m));
+          const w = computeWall(m, ep, {});
+          setLanguage(lang, { store: false });
+          const text = wallSolution(m, ep, w, { mode, decimals: 2 }).html;
+          setLanguage('de', { store: false });
+          const parts = text.split('<section class="sol-step">');
+          return { w, sole: parts.find((x) => /R_d/.test(x) && !/waagrechten Fuge \(|horizontal surface \(/i.test(x) && /Weil die Sohle geneigt ist, folgt|Because the base is inclined, a second/.test(x)) || '', part: parts.find((x) => /waagrechten Fuge \(Unterkante|horizontal surface \((?:key|heel) underside/i.test(x)) || '', all: text };
+        };
+        const wrong = [];
+        for (const mode of MODES) {
+          for (const lang of LANGS) {
+            const x = way({ soleAngle: 4 }, {}, mode, lang);
+            const s = x.w.sliding;
+            const lines = texLines(x.part);
+            if (!s.level.atHeel || !/Unterkante Ferse|heel underside/.test(x.part) || /Nocke|shear key|key underside|NaN|undefined/.test(x.part) || !x.sole) wrong.push(`${mode} ${lang}: Wörter`);
+            if (!lines.some((t) => t.startsWith('F_{G,\\text{UK}} = ') && t.includes(s.level.F.toFixed(2))) || !lines.some((t) => /^F_G = \\min\(F_\{G,\\text\{(?:Sohle|base)\}\},\\ F_\{G,\\text\{UK\}\}\)/.test(t))) wrong.push(`${mode} ${lang}: Zeilen`);
+          }
+        }
+        content.push(check(!wrong.length, `geneigte Sohle ohne Nocke: Schritt „Unterkante Ferse“ mit F_G,UK und dem Vergleich in allen Stufen, DE und EN${wrong.length ? ` – ${wrong.slice(0, 2).join(' | ')}` : ''}`));
+        const narrow = { bL: 30, bR: 60, slidingCohesion: true };
+        const [flat, tilted] = [{ keyX: 40, keyB: 30, keyT: 40 }, { soleAngle: 4 }].map((form) => way({ ...narrow, ...form }, { c: 5 }, 'exam', 'de'));
+        const rd = (x) => texLines(x.part).find((t) => t.startsWith('R_d = ')) || '';
+        content.push(check(!flat.w.sliding.cohesionWidth.full && rd(flat).includes('\\dfrac{c \\cdot b_c}{\\gamma_c}') && rd(flat).includes(flat.w.sliding.cohesionWidth.L.toFixed(3)) && flat.part.includes('Die Sohle klafft')
+          && !tilted.w.sliding.cohesionWidth.full && rd(tilted).includes('\\dfrac{c \\cdot b_c \\cdot \\cos \\alpha_s}{\\gamma_c}'), 'waagrechte Fuge, klaffende Sohle: c nur auf b_c (geneigte Sohle: b_c·cos α_s)'));
+        // Gegenprüfung 26.12.2026: Schichtgrenze in der Fuge, Schlusssatz der Sohle, Ferse tiefer als die Nocke, Teilbreiten, a_N = 0
+        const off = [];
+        const words = (x) => x.replace(/<sub>/g, '_').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+        for (const lang of LANGS) {
+          const de = lang === 'de';
+          const see = (name, ok) => { if (!ok) off.push(`${name} ${lang}`); };
+          const edge = way({ keyX: 40, keyB: 30, keyT: 40 }, [{ h: 4.15, phi: 22 }, { phi: 35 }], 'exam', lang);
+          see('Grenze', edge.w.sliding.level.layer.nr === 1 && words(edge.part).includes(de ? 'genau auf der Grenze der Schichten 1 und 2' : 'exactly on the boundary of layers 1 and 2') && words(edge.part).includes(`${de ? 'wäre R_d =' : 'R_d would be'} ${edge.w.sliding.level.border.Rd.toFixed(2)} kN/m`) && rd(edge).includes('22^'));
+          const heel = way({ soleAngle: 15, keyX: 40, keyB: 20, keyT: 10 }, {}, 'explain', lang);
+          see('Ferse tiefer als Nocke', heel.w.sliding.level.atHeel && !/auf der Höhe der Nockenunterkante|at the level of the key underside|diese(?:r|n) grösseren Tiefe|greater depth/.test(words(heel.part)) && words(heel.part).includes(de ? 'Die Nocke hilft in dieser Fuge kaum' : 'The key hardly helps'));
+          const cut = way({ soleAngle: 10 }, [{ h: 3.85, phi: 30 }, { phi: 31 }], 'exam', lang);
+          const [c0] = cut.w.sliding.level.block.cuts;
+          see('Teilbreite', cut.w.sliding.level.block.cuts.length === 1 && Math.abs(c0.x - 0.1 / Math.tan((10 * Math.PI) / 180)) < 1e-6 && texLines(cut.part).some((t) => t.startsWith('x = \\dfrac{z - D}{\\tan \\alpha_s}') && t.includes(c0.x.toFixed(3))) && words(cut.part).includes(c0.x.toFixed(3)));
+          const front = way({ keyX: 0, keyB: 40, keyT: 30 }, {}, 'exam', lang);
+          see('a_N = 0', words(front.all).includes(de ? 'folgt noch eine zweite Fuge: waagrecht' : 'a second surface follows: horizontal') && !/zwei weitere Fugen|two more surfaces/.test(front.all));
+          const ends = [way({}, { phi: 38 }, 'exam', lang), way({ keyX: 40, keyB: 30, keyT: 40 }, { phi: 38 }, 'exam', lang), way({ soleAngle: 4 }, { phi: 38 }, 'exam', lang)];
+          see('Schlusssatz', ends.every((x) => (x.w.sliding.level ? x.w.sliding.soleOk : x.w.sliding.ok) && /Gleiten ist erfüllt|sliding is satisfied\./i.test(words(x.all).replace(/decides whether sliding is satisfied\./g, '')) === !x.w.sliding.level && /entscheidet der Vergleich aller Fugen|comparison of all surfaces decides/.test(words(x.all)) === Boolean(x.w.sliding.level)));
+          const deepMix = way({ keyX: 100, keyB: 30, keyT: 60 }, [{ h: 3.95 }, { phi: 33 }], 'exam', lang);
+          see('tiefere Fuge durch zwei Schichten', String(deepMix.w.sliding.deep.mixed) === '1,2' && words(deepMix.all).includes(de ? 'Die Fuge läuft durch die Schichten 1 und 2.' : 'The joint runs through layers 1 and 2.'));
+        }
+        content.push(check(!off.length, `Gleitfugen: Schichtgrenze, Schlusssatz der Sohle, Ferse tiefer als Nocke, Teilbreiten, a_N = 0, tiefere Fuge durch zwei Schichten (DE, EN)${off.length ? ` – ${off.join(', ')}` : ''}`));
+        // Sand in der Sohle, Lehm mit c an der Fuge: b_c steht trotzdem gerechnet beim Gleiten in der Sohle
+        const below = way({ ...narrow, keyX: 40, keyB: 30, keyT: 40 }, [{ h: 3.9 }, { c: 5 }], 'exam', 'de');
+        content.push(check(below.w.sliding.sole.c === 0 && below.w.sliding.level.layer.c === 5 && texLines(below.all).some((t) => t.startsWith('b_c = ')) && below.all.includes('Die Schicht in der Sohle hat keine Kohäsion'), 'waagrechte Fuge: b_c auch gerechnet, wenn nur der Boden an der Fuge Kohäsion hat'));
+      }
       // Kohäsion und Mindesterddruck im Streifen zwischen Sohle und Fuge (gemeinsamer Stand 26.12.2026): Wechselt der massgebende
       // Druck erst dort oder endet dort die Zugzone, steht die Rechnung dazu da; die Summen gehen aus den gezeigten Zeilen auf
       {
@@ -1653,8 +1781,9 @@ function wallGroups() {
       content.push(check(wallOf('Schubnocke vorn, H = 5').sliding.deep.skipped && toe.includes('diese Fuge entfällt') && !texLines(toe).some((t) => t.startsWith('\\psi =')),
         'Nocke an der Spornspitze: ein Satz, kein Nachweis'));
       const wet = tex('tiefere Fuge mit Wasser, 0 Dezimalstellen');
-      content.push(check(wet.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith("G_K = \\gamma' \\cdot A_K")),
-        'tiefere Fuge mit Wasser: U auf der Fuge und Keil mit γ′'));
+      content.push(check(wet.some((t) => t.startsWith("N' = V_d \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith('G_K = \\gamma \\cdot A_K')) && wet.some((t) => t.startsWith('U_K = \\gamma_w \\cdot A_'))
+        && wet.some((t) => t.startsWith('V_d = \\gamma_{G,\\text{stb}} \\cdot V - \\gamma_U \\cdot U_K')) && wet.some((t) => t.startsWith('U_B = \\gamma_w \\cdot A_w')) && wet.some((t) => t.startsWith('V_d = \\gamma_{G,\\text{stb}} \\cdot V - \\gamma_U \\cdot U_B')),
+        'Fugen mit Wasser: U auf der Fuge, Boden mit γ, sein Auftrieb U_K bzw. U_B mit γ_U'));
       // keine Nocke: kein Schritt
       content.push(check(!stepNames('Beispiel').some((t) => t.startsWith('Gleiten in der tieferen Fuge')), 'ohne Nocke: kein Schritt „tiefere Fuge“'));
     }
