@@ -2,18 +2,18 @@
 // Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel,
 // Weinen).
 // Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/; mit
-// --xmas dieselben mit Weihnachtsmützen und Schnee, mit --bayern die Figuren in Tracht. Welche gelten, sagt look.js.
+// --xmas dieselben mit Weihnachtsmützen und Schnee, mit --bayern die Figuren in Tracht, mit --holz klassische Holzfiguren. Welche gelten, sagt look.js.
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
 import { Board, el, calm, starsCalm, starPhase, play } from './board.js';
-import { XMAS, SNOW, BAYERN } from './look.js';
+import { XMAS, SNOW, BAYERN, WOOD } from './look.js';
 import { FX, SALUTE, SOLO, AIM, aimRow, aimAt, salutePlan, shooterAt, smokeAt, flashAt } from './salute.js';
 import { UNIT, SHEET, XMAS_OWN, SHADOW_ROW, PUDDLE, DOWN, FLINCH, ANIM, CHEER, unitRow, shadowColumn, squareSeed, idleFrame, idleShare, breathFrame, IDLE_PARTS, homeFacing, planScene, actorAt, victimAt, mateAt } from './units.js';
 
-export const pixelPiece = (color, type) => `pixel/${BAYERN ? 'bayern-' : XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
+export const pixelPiece = (color, type) => `pixel/${WOOD ? 'holz-' : BAYERN ? 'bayern-' : XMAS && XMAS_OWN.includes(type) ? 'xmas-' : ''}${color}${type.toUpperCase()}.png`;
 // die Zahl der Spalten in der Adresse: Ein Blatt aus dem Zwischenspeicher, das noch weniger hat, passt nicht zu diesem Code
-const UNITS = `pixel/${BAYERN ? 'units-bayern' : XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
+const UNITS = `pixel/${WOOD ? 'units-holz' : BAYERN ? 'units-bayern' : XMAS ? 'units-xmas' : 'units'}.png?v=${UNIT.frames}`;
 // Böller, nur im bayrischen Aussehen: Glanz, Feuer und Rauch beim Schuss in die Luft; der zielende Bauer mit Feuer und Dampf
 const SMOKE = { ...FX, href: `pixel/salute.png?v=${FX.frames}`, columns: FX.frames, rows: 1 };
 const GUN = { ...AIM, href: `pixel/aim.png?v=${AIM.columns}` };
@@ -275,7 +275,7 @@ export class PixelBoard extends Board {
   animate(plan, kind, onLand, onCue) {
     const { pieces, flash } = this.layers;
     if (calm() || typeof requestAnimationFrame !== 'function') { if (onLand) onLand(); return; }
-    const scene = planScene(plan, kind, (square) => this.xy(square).map((value) => value / 100), { flipped: this.flipped, mate: this.marks.mate, shot: BAYERN ? SHOT : null });
+    const scene = planScene(plan, kind, (square) => this.xy(square).map((value) => value / 100), { flipped: this.flipped, mate: this.marks.mate, shot: BAYERN ? SHOT : null, wood: WOOD });
     const find = (square) => pieces.querySelector(`.piece:not(.ghost)[data-square="${square}"]`);
     // geschlagene Figuren bleiben stehen, bis der Schlag ankommt
     const victims = scene.victims.map((victim) => {

@@ -27,7 +27,7 @@
     // Aussehen von Brett und Figuren (js/look.js): was im Fenster „Aussehen“ gewählt ist (chessie-look). Ohne Wahl im Dezember
     // Weihnachten (Mützen, Rentiere, etwas Schnee), sonst Klassisch; wer den früheren Haken „Weihnachten“ abgewählt hat
     // (chessie-xmas = „aus 2026“), behält für dieses Jahr Klassisch. Zum Ausprobieren ?aussehen=bayrisch, ?weihnachten=an|aus
-    var looks = /^(klassisch|weihnachten|bayrisch|bayrischschnee)$/, look = new Date().getMonth() === 11 ? 'weihnachten' : 'klassisch';
+    var looks = /^(klassisch|weihnachten|bayrisch|bayrischschnee|holz)$/, look = new Date().getMonth() === 11 ? 'weihnachten' : 'klassisch';
     try {
       if (localStorage.getItem('chessie-xmas') === 'aus ' + new Date().getFullYear()) look = 'klassisch';
       if (looks.test(localStorage.getItem('chessie-look'))) look = localStorage.getItem('chessie-look');

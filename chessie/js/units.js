@@ -83,12 +83,15 @@ export const STYLE = {
   b: { walk: 'walk', steps: 0.8, hop: 0, strike: 'magic', hit: 'zap' },
   q: { walk: 'walk', steps: 0.8, hop: 0, strike: 'magic', hit: 'zap' },
 };
+// Holzfiguren haben keinen Stab: Läufer und Dame zaubern nicht, sie stossen den Gegner um wie die andern
+const push = { strike: 'melee', hit: 'capture' };
+export const WOODEN = { ...STYLE, b: { ...STYLE.b, ...push }, q: { ...STYLE.q, ...push } };
 const SPEED = { slow: 1, fast: 0.66, drop: 0.66 };
 export const LIMIT = { slow: { move: 900, capture: 1400 }, fast: { move: 600, capture: 930 }, drop: { move: 0, capture: 600 } };
 
 // Szene zu einem Zug. plan: Ergebnis von planMotion (board.js); kind: 'slow' (Gegner), 'fast' (eigener Klick, Zurück/Vor),
 // 'drop' (gezogen: die Figur steht schon, sie schlägt nur noch zu). xy(feld) → Ort [x, y] in Feldern auf dem Schirm.
-// extra: { flipped, mate: Feld des mattgesetzten Königs, shot: Zeiten des Böllerschusses, mit dem ein Bauer schlägt (salute.js SOLO), aim: welches Bild er dabei zeigt (salute.js AIM, aimRow) }.
+// extra: { flipped, mate: Feld des mattgesetzten Königs, shot: Zeiten des Böllerschusses, mit dem ein Bauer schlägt (salute.js SOLO), aim: welches Bild er dabei zeigt (salute.js AIM, aimRow), wood: Holzfiguren (WOODEN) }.
 // Ergebnis: { delay, actors, victims, cues: [{ at, name, … }], hitAt, landAt, mate, total }
 //   actor:  { from, to, piece, was, style, face, segments: [{ t0, t1, anim, loops, a, b, hop, ease, face }], swapAt, end }
 //   victim: { square, piece, at: Zeit des Treffers, face, push: [x, y], until, strike }
@@ -106,7 +109,7 @@ export function planScene(plan, kind, xy, extra = {}) {
   const home = (color) => homeFacing(color, extra.flipped);
   // Rochade: der König geht voran
   [...plan.moves].sort((x, y) => (y.was.type === 'k') - (x.was.type === 'k')).forEach((move, index) => {
-    const style = STYLE[move.was.type], a = xy(move.from), b = xy(move.to);
+    const style = (extra.wood ? WOODEN : STYLE)[move.was.type], a = xy(move.from), b = xy(move.to);
     const dx = b[0] - a[0], distance = Math.hypot(dx, b[1] - a[1]);
     const actor = { from: move.from, to: move.to, piece: move.piece, was: move.was, style, face: facing(dx, home(move.was.color)), segments: [], swapAt: null, end: 0 };
     const victim = index === 0 ? plan.captured[0] : null, shot = victim && move.was.type === 'p' ? extra.shot : null;

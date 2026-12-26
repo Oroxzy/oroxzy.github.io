@@ -6,7 +6,7 @@
 // Beim Laden werden Stille am Anfang und Ende abgeschnitten und alle Klänge auf dieselbe Lautheit gebracht;
 // wie laut ein Klang dann im Spiel ist, steht in SOUNDS.
 
-import { XMAS, BAYERN } from './look.js';
+import { XMAS, BAYERN, WOOD } from './look.js';
 
 const STORE = 'chessie-sound';
 const FOLDER = 'sounds/';
@@ -22,18 +22,20 @@ const BANG_PITCH = [1, 0.95, 1.04, 0.98, 1.06, 0.93, 1.02, 0.96], BANG_LOUD = [1
 // schlucken sie. Die ganze Reihe des Saluts ist zusammen so laut wie ein solcher Schlag (−14 dB)
 const BANG_SOLO = 0.92, BANG_ROW = 0.5;
 
-// name → { files, gain }; mehrere Dateien wechseln sich ab
+// name → { files, gain }; mehrere Dateien wechseln sich ab. Die Holzfiguren haben eigene Klänge (tools/holz-klang.mjs) statt
+// Stiefeln, Schwertern und Blitzen
+const wood = (own, usual) => (WOOD ? own.map((file) => `holz_${file}.wav`) : usual);
 export const SOUNDS = {
   click: { files: ['click'], gain: 0.3 },
   select: { files: ['select_1', 'select_2'], gain: 0.4 },
-  move: { files: ['move_1', 'move_2', 'move_3'], gain: 0.75 },
-  capture: { files: ['capture_1', 'capture_2', 'capture_3'], gain: 0.9 },
-  crumble: { files: ['crumble_1', 'crumble_2'], gain: 0.7 },  // ein geschlagener Turm zerbröckelt
-  zap: { files: ['zap_1', 'zap_2'], gain: 0.8 },            // Schlag von Läufer und Dame
-  walk: { files: ['walk_1', 'walk_2'], gain: 0.35 },        // Schritte, starten mit der Bewegung
-  gallop: { files: XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
-  grind: { files: ['grind'], gain: 0.4 },
-  castle: { files: ['castle'], gain: 0.85 },
+  move: { files: wood(['zug_1', 'zug_2', 'zug_3'], ['move_1', 'move_2', 'move_3']), gain: 0.75 },
+  capture: { files: wood(['schlag_1', 'schlag_2'], ['capture_1', 'capture_2', 'capture_3']), gain: 0.9 },
+  crumble: { files: wood([], ['crumble_1', 'crumble_2']), gain: 0.7 },  // ein geschlagener Turm zerbröckelt
+  zap: { files: wood([], ['zap_1', 'zap_2']), gain: 0.8 },            // Schlag von Läufer und Dame
+  walk: { files: wood(['gleiten'], ['walk_1', 'walk_2']), gain: 0.35 },        // Schritte, starten mit der Bewegung
+  gallop: { files: WOOD ? ['holz_gleiten.wav'] : XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
+  grind: { files: wood(['gleiten'], ['grind']), gain: 0.4 },
+  castle: { files: wood(['rochade'], ['castle']), gain: 0.85 },
   promote: { files: ['promote'], gain: 0.75 },
   check: { files: ['check'], gain: 0.7 },
   threat: { files: ['threat'], gain: 0.6 },
@@ -93,7 +95,7 @@ async function loadClip(file) {
 
 function load() {
   if (!loading) {
-    loading = Promise.all(Object.values(SOUNDS).flatMap((s) => s.files).map((file) => loadClip(file)
+    loading = Promise.all([...new Set(Object.values(SOUNDS).flatMap((s) => s.files))].map((file) => loadClip(file)
       .catch((error) => console.warn('Klang fehlt:', error.message))));
   }
   return loading;
@@ -171,8 +173,8 @@ export function glowSound(still) {
 // nur einmal). after: danach, zum Beispiel für den Klang bei Schach. move: Zug von chess.js
 export function moveCues(move, after = () => {}) {
   const heard = {};
-  // ein Turm zerbröckelt gleich nach dem Schlag
-  const strike = (name, wait = 0) => { heard.hit = true; if (BAYERN && move.piece === 'p') shot(wait / 1000, { color: move.color, solo: true }); else sfx(name); if (move.captured === 'r') setTimeout(() => sfx('crumble'), 120 + wait); };
+  // ein Turm zerbröckelt gleich nach dem Schlag, ein hölzerner fällt nur um
+  const strike = (name, wait = 0) => { heard.hit = true; if (BAYERN && move.piece === 'p') shot(wait / 1000, { color: move.color, solo: true }); else sfx(name); if (move.captured === 'r' && !WOOD) setTimeout(() => sfx('crumble'), 120 + wait); };
   return (name, info) => {
     if (name === 'aim') { strike(info.sound, Math.max(0, info.wait)); return; }        // ein Böllerschuss: kurz vorher bestellt, damit er mit dem Feuer kommt
     if (name === 'spark') return;
