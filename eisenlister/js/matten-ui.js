@@ -18,8 +18,27 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const mText = mMass; // m mit 2 Stellen, mit Millimetern 3
-// eine ungültige Eingabe im Stk.-Feld (stkText) zählt als Änderung – nur dann angehängt (gleiche Vergleichsstände wie bisher)
-const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null, ...(typeof d.stkText === 'string' ? [d.stkText] : [])]);
+// Ungültige Eingaben der übrigen Mattenfelder (draft.roh: Feld → { t: Text, b: überdeckter Wert }), wie im Stäbe-Editor:
+// nach dem Neuzeichnen und Neuladen steht die Eingabe wieder rot mit Meldung da, statt still des letzten Zwischenstands
+// («4000» → 400 cm), und «Hinzufügen» bleibt gesperrt (Gesamtprüfung 26.12.2026, E-2/G-5). Ändert sich der Wert auf
+// anderem Weg (Katalog, Zuschnitt aus), gilt der Rohtext nicht mehr.
+const MAT_ROH = ['L', 'B', 'formatL', 'formatB', 'kgFormat', 'e:laengs', 'e:quer', 'pos'];
+const matRohBasis = (d, k) => (k.startsWith('e:') ? ((d[k.slice(2)] || {}).e ?? null) : (d[k] ?? null));
+const matRoh = (d, k) => { const e = d && d.roh && d.roh[k]; return e && typeof e.t === 'string' && e.b === JSON.stringify(matRohBasis(d, k)) ? e.t : null; };
+const matRohSetzen = (d, k, text) => { d.roh = { ...(d.roh && typeof d.roh === 'object' ? d.roh : {}), [k]: { t: String(text ?? '').slice(0, 40), b: JSON.stringify(matRohBasis(d, k)) } }; };
+const matRohWeg = (d, k) => { if (!d.roh || !(k in d.roh)) return; const r = { ...d.roh }; delete r[k]; if (Object.keys(r).length) d.roh = r; else delete d.roh; };
+const matRohAktiv = (d) => MAT_ROH.filter((k) => matRoh(d, k) !== null);
+const MAT_ROH_TEXT = { L: 'Länge', B: 'Breite', formatL: 'Format Länge', formatB: 'Format Breite' };
+function matRohMeldung(d, k) {
+  const text = matRoh(d, k) ?? '';
+  if (k === 'pos') return `Pos. «${text}»: eine ganze Zahl von 1 bis 99999 – leer lassen für die nächste Nummer.`;
+  if (k === 'kgFormat') return text.trim() ? `Gewicht «${text}»: in kg über 0 bis 5000.` : 'Gewicht der ganzen Matte fehlt.';
+  if (k.startsWith('e:')) return text.trim() ? `Abstand ${k === 'e:laengs' ? 'längs' : 'quer'} «${text}»: ganze mm von 20 bis 1000.` : 'Abstand fehlt.';
+  return text.trim() ? `${MAT_ROH_TEXT[k]} «${text}»: in cm über 0 bis 2000.` : `${MAT_ROH_TEXT[k]} fehlt.`;
+}
+// eine ungültige Eingabe im Stk.-Feld (stkText) bzw. in den übrigen Feldern (roh) zählt als Änderung – nur dann angehängt
+// (gleiche Vergleichsstände wie bisher)
+const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null, ...(typeof d.stkText === 'string' ? [d.stkText] : []), ...(matRohAktiv(d).length ? [matRohAktiv(d).map((k) => [k, matRoh(d, k)])] : [])]);
 
 // «gebogen 50/500/50 · 135°, 135°» für die Typspalte: bricht zuerst nach «gebogen», die Masse (eigener Block) erst nach
 // «/», wenn sie allein keine Zeile finden; «·» bleibt am Zeilenende (Ä2-7)
@@ -41,22 +60,43 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   const families = [...new Set(MATTEN_KATALOG.map((k) => k.familie))];
   const focused = (el) => document.activeElement === el;
   const setVal = (id, v) => { const el = $(id); if (!focused(el)) { el.value = v; el.classList.remove('invalid'); } };
+  // Feld mit möglichem Rohtext (draft.roh): ungültige Eingabe rot mit Meldung, sonst der Wert (E-2)
+  const setRoh = (id, k, v) => {
+    const el = $(id);
+    if (focused(el)) return;
+    const t = rohOffen()[k] ? matRoh(draft, k) : null; // gesperrtes Feld: gültiger Wert (A2, Ä2-5)
+    el.value = t ?? v;
+    el.classList.toggle('invalid', t !== null);
+    el.title = t !== null ? matRohMeldung(draft, k) : '';
+  };
 
   function fresh(from = draft) {
     // nächste Matte: Art, Typ, Format und Stäbe bleiben stehen, Pos.-Nr., Bemerkung und eine ungültige Stk.-Eingabe
     // nicht (sonst stünde nach «Abbrechen» bei «Neue Matte» weiter rot «4x» da und «Hinzufügen» ginge nicht, Ä2-3)
     draft = { ...clone(from), id: null, pos: null, bemerkung: '' };
     delete draft.stkText;
+    delete draft.roh;
     editingId = null;
     base = key(draft);
   }
 
+  // Rohtext eines gerade gesperrten oder versteckten Feldes ist keine Änderung (Änderungsprüfung 3, Ä3-2: sonst fragte der
+  // Editor bei sichtbar unverändertem Stand «Neue Matte zur Liste hinzufügen?» und warnte beim Speichern)
+  const ohneVersteckt = (d) => {
+    if (!d.roh) return d;
+    const offen = rohOffen();
+    const roh = Object.fromEntries(Object.entries(d.roh).filter(([k]) => offen[k]));
+    const c = { ...d };
+    if (Object.keys(roh).length) c.roh = roh; else delete c.roh;
+    return c;
+  };
   function dirty() {
     if (editingId) {
       const m = liste().matten.find((x) => x.id === editingId);
-      return !m || typeof draft.stkText === 'string' || key(sanitizeMatte(draft)) !== key(m);
+      return !m || typeof draft.stkText === 'string' || rohAktivOffen().length > 0 || key(sanitizeMatte(draft)) !== key(m);
     }
-    return key(draft) !== base;
+    // nach «Verwerfen» steht der versteckte Rohtext auch im Vergleichsstand: dann gilt der ganze Entwurf (Ä4-5)
+    return key(ohneVersteckt(draft)) !== base && key(draft) !== base;
   }
 
   async function confirmDraft() {
@@ -88,6 +128,18 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   }
 
   // ---------- Editor ----------
+  // Rohtext zählt nur in Feldern, die man gerade bearbeiten kann: ein gesperrtes oder verstecktes Feld zeigt seinen gültigen
+  // Wert und sperrt «Hinzufügen» nicht (Listenmatte → Länge leeren → Lagermatte; Änderungsprüfung 1, A2). Er bleibt aber im
+  // Entwurf und steht wieder rot da, sobald das Feld wieder offen ist (Änderungsprüfung 2, Ä2-5: sonst nähme «Hinzufügen»
+  // nach dem Hin- und Zurückschalten still den alten Wert)
+  function rohOffen() {
+    const lager = draft.art === 'lager';
+    const frei = lager && draft.katalog === 'frei';
+    const cut = lager && (!istGanz(draft) || cutOn);
+    return { L: !lager || cut, B: !lager || cut, formatL: frei, formatB: frei, kgFormat: frei, 'e:laengs': !lager, 'e:quer': !lager, pos: true };
+  }
+  const rohAktivOffen = () => { const offen = rohOffen(); return matRohAktiv(draft).filter((k) => offen[k]); };
+
   function renderEditor() {
     if (!ready) return;
     const lager = draft.art === 'lager';
@@ -106,25 +158,24 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
         : 'Typ, Format und Gewicht der ganzen Matte aus der Liste des Händlers.';
       if (frei) {
         setVal('matTyp', draft.typ || '');
-        setVal('matFormatL', draft.formatL ? cm(draft.formatL) : '');
-        setVal('matFormatB', draft.formatB ? cm(draft.formatB) : '');
-        setVal('matKg', draft.kgFormat ? String(draft.kgFormat) : '');
+        setRoh('matFormatL', 'formatL', draft.formatL ? cm(draft.formatL) : '');
+        setRoh('matFormatB', 'formatB', draft.formatB ? cm(draft.formatB) : '');
+        setRoh('matKg', 'kgFormat', draft.kgFormat ? String(draft.kgFormat) : '');
       }
     } else {
       if (!focused($('matDsL'))) $('matDsL').value = String(draft.laengs.ds);
       if (!focused($('matDsQ'))) $('matDsQ').value = String(draft.quer.ds);
-      setVal('matEL', String(draft.laengs.e));
-      setVal('matEQ', String(draft.quer.e));
+      setRoh('matEL', 'e:laengs', String(draft.laengs.e));
+      setRoh('matEQ', 'e:quer', String(draft.quer.e));
     }
     // Länge/Breite: Lagermatte ganz = Format (nur Anzeige), mit Zuschnitt oder Listenmatte frei
     const sizeFree = !lager || cut;
     $('matL').disabled = !sizeFree;
     $('matB').disabled = !sizeFree;
-    setVal('matL', cm(draft.L));
-    setVal('matB', cm(draft.B));
+    if (sizeFree) { setRoh('matL', 'L', cm(draft.L)); setRoh('matB', 'B', cm(draft.B)); } else { setVal('matL', cm(draft.L)); setVal('matB', cm(draft.B)); }
     $('matSizeHelp').textContent = lager ? (cut ? 'Zuschnitt aus der Lagermatte' : 'Format der ganzen Matte – für ein Stück «Zuschnitt» wählen') : `Stäbe mittig verteilt, Überstand mindestens ${UE_MIN} mm`;
     renderBend();
-    setVal('matPos', draft.pos ? String(draft.pos) : '');
+    setRoh('matPos', 'pos', draft.pos ? String(draft.pos) : '');
     if (!focused($('matStk'))) {
       const stk = stkFieldText(draft); // ungültige Eingabe bleibt rot mit ihrer Meldung, auch nach dem Umschalten (Ä-6)
       $('matStk').value = stk.text;
@@ -431,7 +482,8 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   }
 
   // Eingabe in cm (auch «2,5» oder «240.5») → mm; null = ungültig
-  const cmInput = (el) => { const v = parseNumber(el.value); return Number.isFinite(v) && v > 0 && v <= 2000 ? Math.round(v * 10) : null; };
+  // gerundet 0 mm («0.000001») ist ungültig, nicht still 0 (Gesamtprüfung 26.12.2026, E-3)
+  const cmInput = (el) => { const v = parseNumber(el.value); const mm = Math.round(v * 10); return Number.isFinite(v) && v > 0 && v <= 2000 && mm >= 1 ? mm : null; };
 
   function init() {
     $('matKatalog').innerHTML = families.map((fam) => `<optgroup label="${esc(fam)}">${MATTEN_KATALOG.filter((k) => k.familie === fam).map((k) => `<option value="${k.id}">${esc(k.typ)} · ${mText(k.formatL)} × ${mText(k.formatB)} m · ${fixed(k.kg, 1)} kg</option>`).join('')}</optgroup>`).join('')
@@ -468,15 +520,22 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       cutOn = $('matCut').checked;
       change((d) => { if (!cutOn) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); } }, true);
     });
+    // ungültig oder leer: Rohtext in den Entwurf, der Wert bleibt (E-2)
     const onSize = (id, keyName) => $(id).addEventListener('input', () => {
       const v = cmInput($(id));
       $(id).classList.toggle('invalid', v === null && $(id).value.trim() !== '');
-      if (v !== null) change((d) => { d[keyName] = v; });
+      change((d) => { if (v !== null) { matRohWeg(d, keyName); d[keyName] = v; } else matRohSetzen(d, keyName, $(id).value); });
+      $(id).title = v === null && $(id).value.trim() ? matRohMeldung(draft, keyName) : '';
     });
     onSize('matL', 'L');
     onSize('matB', 'B');
     const onFormat = (id, keyName) => {
-      $(id).addEventListener('input', () => { $(id).classList.toggle('invalid', cmInput($(id)) === null && $(id).value.trim() !== ''); });
+      $(id).addEventListener('input', () => {
+        const ok = cmInput($(id)) !== null;
+        $(id).classList.toggle('invalid', !ok && $(id).value.trim() !== '');
+        change((d) => { if (ok) matRohWeg(d, keyName); else matRohSetzen(d, keyName, $(id).value); }); // gültig: übernommen beim Verlassen
+        $(id).title = !ok && $(id).value.trim() ? matRohMeldung(draft, keyName) : '';
+      });
       $(id).addEventListener('change', () => {
         const v = cmInput($(id));
         if (v === null) return;
@@ -494,15 +553,21 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     $('matTyp').addEventListener('input', () => change((d) => { d.typ = $('matTyp').value.slice(0, 40); }));
     $('matKg').addEventListener('input', () => {
       const v = parseNumber($('matKg').value);
-      const ok = Number.isFinite(v) && v > 0 && v <= 5000; // mehr nähme die Datei nicht an
+      const ok = Number.isFinite(v) && v > 0 && v <= 5000 && Math.round(v * 100) >= 1; // mehr nähme die Datei nicht an; gerundet 0 kg ungültig (E-3)
       $('matKg').classList.toggle('invalid', !ok && $('matKg').value.trim() !== '');
-      if (ok) change((d) => { d.kgFormat = Math.round(v * 100) / 100; });
+      change((d) => { if (ok) { matRohWeg(d, 'kgFormat'); d.kgFormat = Math.round(v * 100) / 100; } else matRohSetzen(d, 'kgFormat', $('matKg').value); });
+      $('matKg').title = !ok && $('matKg').value.trim() ? matRohMeldung(draft, 'kgFormat') : '';
     });
     const onBars = (dir, field, id) => $(id).addEventListener(field === 'ds' ? 'change' : 'input', () => {
       const v = parseNumber($(id).value);
-      const ok = Number.isFinite(v) && v > 0 && (field === 'ds' || v <= 1000);
+      // Abstand in ganzen mm von 20 bis 1000 wie in der Datei (sanitizeMatte; darunter galten still 150 mm): «1,5» oder «0.4»
+      // nicht still gerundet (E-3)
+      const ok = Number.isFinite(v) && v > 0 && (field === 'ds' || (v >= 20 && v <= 1000 && Number.isInteger(v)));
       if (field === 'e') $(id).classList.toggle('invalid', !ok && $(id).value.trim() !== '');
-      if (ok) change((d) => { d[dir] = { ...d[dir], [field]: field === 'e' ? Math.round(v) : v }; });
+      if (field === 'e') {
+        change((d) => { if (ok) { matRohWeg(d, `e:${dir}`); d[dir] = { ...d[dir], e: v }; } else matRohSetzen(d, `e:${dir}`, $(id).value); });
+        $(id).title = !ok && $(id).value.trim() ? matRohMeldung(draft, `e:${dir}`) : '';
+      } else if (ok) change((d) => { d[dir] = { ...d[dir], [field]: v }; });
     });
     onBars('laengs', 'ds', 'matDsL');
     onBars('laengs', 'e', 'matEL');
@@ -511,9 +576,10 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     $('matPos').addEventListener('input', () => {
       const t = $('matPos').value.trim();
       const v = /^\d+$/.test(t) ? Number(t) : NaN;
-      const ok = !t || (v >= 1 && v <= 9999);
+      const ok = !t || (v >= 1 && v <= 99999); // bis 99999 wie in der Datei und im Stäbe-Editor (G-2)
       $('matPos').classList.toggle('invalid', !ok);
-      if (ok) change((d) => { d.pos = t ? v : null; });
+      change((d) => { if (ok) { matRohWeg(d, 'pos'); d.pos = t ? v : null; } else matRohSetzen(d, 'pos', $('matPos').value); });
+      $('matPos').title = ok ? '' : matRohMeldung(draft, 'pos');
     });
     // wie bei Stäben: keine ganze Zahl («2,5»), Tippfehler, negativ oder über der Höchstzahl → rot mit Meldung, nie still gerundet.
     // Die ungültige Eingabe kommt als stkText in den Entwurf: beim Umschalten und nach dem Neuladen steht sie wieder rot da.
@@ -562,6 +628,8 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       toast(bad.title && bad.title.includes('«') ? `Eingabe prüfen: ${bad.title}` : badFieldText(bad), 6000);
       return false;
     }
+    const roh = rohAktivOffen()[0]; // ungültige Eingabe, deren Feld gerade nicht zu sehen ist (E-2)
+    if (roh) { toast(`Eingabe prüfen: ${matRohMeldung(draft, roh)}`, 6000); renderEditor(); return false; }
     const errors = checkMatte(draft, { sorte: liste().sorte }).filter((m) => m.level === 'error');
     if (errors.length) { toast(errors[0].text, 6000); return false; }
     const l = liste();
@@ -788,6 +856,10 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const pos = w.draft.pos === null || w.draft.pos === undefined ? null : d.pos;
       draft = { ...d, id: editing, pos };
       if (typeof w.draft.stkText === 'string' && stkCheck(w.draft.stkText).error) draft.stkText = w.draft.stkText.slice(0, 40);
+      // ungültige Eingaben der übrigen Felder (E-2): nur bekannte Felder, Text gekürzt; ob sie noch gelten, sagt matRoh
+      const roh = {};
+      for (const k of MAT_ROH) { const e = w.draft.roh && w.draft.roh[k]; if (e && typeof e.t === 'string' && typeof e.b === 'string') roh[k] = { t: e.t.slice(0, 40), b: e.b.slice(0, 40) }; }
+      if (Object.keys(roh).length) draft.roh = roh;
       editingId = editing;
       base = !editing && typeof w.base === 'string' ? w.base : key(draft);
       cutOn = Boolean(w.cutOn) && draft.art === 'lager';

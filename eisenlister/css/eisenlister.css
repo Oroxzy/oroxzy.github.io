@@ -259,6 +259,8 @@ code { font-size: 12px; background: var(--soft); padding: 0 3px; border-radius: 
 .token-help summary { cursor: pointer; color: var(--accent); }
 .token-help p { margin: 4px 0; line-height: 1.7; }
 .choice-dialog { max-width: 440px; }
+/* lange Listen-Nr. oder Bauteil ohne Leerzeichen im Titel bzw. Text: umbrechen statt rechts abgeschnitten (Optik F4) */
+.choice-dialog :is(h2, p) { overflow-wrap: anywhere; }
 .choice-dialog p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
 
 /* ---------- Prüfrunde 30.11.: optische Korrekturen ---------- */

@@ -12,6 +12,7 @@
 // Leere Projekte kommen nicht hinein (sonst füllte jedes «Neu» die Bibliothek mit «Ohne Namen»).
 import { sanitizeModel, sanitizePosition, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
+import { rohAktiv, rohText } from './inputs.js';
 import { summarizeMatten, sanitizeMatte } from './matten.js';
 import { kvGet, kvList, kvSetMany, kvUpdate, storageOk } from './storage.js';
 
@@ -105,6 +106,8 @@ export const draftKey = (d) => {
   const p = sanitizePosition({ ...d, id: 'x', pos: d.pos || 1 });
   const key = [d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung];
   if (typeof d.stkText === 'string') key.push(d.stkText);
+  const roh = rohAktiv(d); // ungültige Eingaben der übrigen Felder (E-2) zählen ebenso
+  if (roh.length) key.push(roh.map((k) => [k, rohText(d, k)]));
   return JSON.stringify(key);
 };
 

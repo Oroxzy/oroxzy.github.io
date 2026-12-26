@@ -63,6 +63,50 @@ export function sanitizeProfile(raw) {
   return out;
 }
 
+// ---------- Profil in mehreren Tabs ----------
+// Gesamtprüfung 26.12.2026 (D-4): Jeder Tab schrieb das ganze Profil aus seinem Speicher und überschrieb so still, was
+// ein anderer Tab inzwischen eingetragen hatte (Firmenkopf, Kopf im Druck, Logo, Vorlagen). Jetzt schreibt ein Tab nur
+// die Felder, die er selbst geändert hat, auf den gespeicherten Stand, und übernimmt die Felder der anderen.
+// Felder: oberste Ebene, bei Objekten (Kopf, Standard) je Unterfeld; Wert als JSON-Text (gelesen = so hat der Tab das
+// Profil zuletzt gelesen bzw. geschrieben).
+export function profilFelder(profile) {
+  const out = {};
+  for (const [k, v] of Object.entries(sanitizeProfile(profile))) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) for (const [sub, w] of Object.entries(v)) out[`${k}.${sub}`] = JSON.stringify(w);
+    else out[k] = JSON.stringify(v);
+  }
+  return out;
+}
+function setzeFeld(p, feld, json) {
+  const [k, sub] = feld.split('.');
+  const v = json === undefined ? undefined : JSON.parse(json);
+  if (sub === undefined) p[k] = v;
+  else p[k] = { ...(p[k] && typeof p[k] === 'object' ? p[k] : {}), [sub]: v };
+}
+// Zum Schreiben: gespeicherter Stand + die Felder, die dieser Tab seit «gelesen» geändert hat → { profil, felder }
+export function profilZusammen(stored, mine, gelesen) {
+  const meine = profilFelder(mine);
+  const felder = Object.keys(meine).filter((f) => meine[f] !== gelesen[f]);
+  const p = sanitizeProfile(stored);
+  for (const f of felder) setzeFeld(p, f, meine[f]);
+  return { profil: sanitizeProfile(p), felder };
+}
+// Gespeicherten Stand (von einem anderen Tab) übernehmen – ausser Feldern, die dieser Tab seit «gelesen» selbst geändert
+// und noch nicht geschrieben hat → { profil, gelesen, neu } (neu: etwas übernommen)
+export function profilUebernehmen(jetzt, stored, gelesen) {
+  const hier = profilFelder(jetzt);
+  const dort = profilFelder(stored);
+  const p = sanitizeProfile(jetzt);
+  const g = { ...gelesen };
+  let neu = false;
+  for (const [f, json] of Object.entries(dort)) {
+    if (json === g[f] || hier[f] !== g[f]) continue;
+    if (json !== hier[f]) { setzeFeld(p, f, json); neu = true; }
+    g[f] = json;
+  }
+  return { profil: sanitizeProfile(p), gelesen: g, neu };
+}
+
 export function serializeProfile(profile) {
   return JSON.stringify(sanitizeProfile(profile));
 }

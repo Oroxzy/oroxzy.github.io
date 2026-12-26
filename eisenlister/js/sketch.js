@@ -8,7 +8,7 @@
 // compactSvg()  kleine Skizze für Liste, Druck, Excel und Formkacheln: feste Box, lange Schenkel gestaucht,
 //               Beschriftung in cm (nicht mm wie in BenderPro), jedes Mass nur einmal.
 // Farben stehen als Attribute im SVG (Export, Druck, Excel); Klassen erlauben Anpassungen im Dark Mode.
-import { cleanLegs, rollDiameter, legRoll, rollLabel, rollFormLabel, isCustomRoll } from './rebar-core.js';
+import { cleanLegs, rollDiameter, legRoll, rollLabel, rollFormLabel, isCustomRoll, rollNorm } from './rebar-core.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const DEG = Math.PI / 180;
@@ -1882,7 +1882,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     // Biegerollenradius in cm, «r = 6», RL 4.3.3)
     const rollMarks = [];
     for (const bend of g.bends) {
-      if (bend.roll === undefined || String(bend.roll) === String(rolle)) continue;
+      if (bend.roll === undefined || String(rollNorm(bend.roll, ds)) === String(rollNorm(rolle, ds))) continue;
       const c = toPx(view, bend.c);
       const m = toPx(view, bend.mid);
       const len = Math.hypot(c.x - m.x, c.y - m.y) || 1;
@@ -1944,7 +1944,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     }
     for (const q of angles) once(q.x, q.y, q.txt, { size: sA, color: COLORS.angle, cls: 'lbl angle' });
     for (const q of rollMarks) once(q.x, q.y, q.txt, { size: sA, color: COLORS.angle, cls: 'lbl roll' }); // so gross wie die Winkel
-    if (opts.rollLabel !== false && rolle && rolle !== 'd3' && g.bends.length) {
+    if (opts.rollLabel !== false && rolle && rollNorm(rolle, ds) !== 'd3' && g.bends.length) {
       const rt = rollFormLabel(rolle);
       const x = width - 4 - textW(rt, sR) / 2;
       const y = height - Math.max(10, sR * 0.6);

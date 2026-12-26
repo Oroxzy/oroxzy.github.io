@@ -12,7 +12,7 @@
 //                       SCHNITT_BILDSCHIRM (Schrift mindestens 11 px), im Druck ohne.
 //
 // Längen in mm. Ganze Matten (auch quer gelegte ganze Matte) brauchen keinen Schnitt und stehen nur in der Übersicht.
-import { katalogById } from './matten.js';
+import { katalogById, unterscheideTypen, mMass } from './matten.js';
 import { mattenLage } from './matten-svg.js';
 
 export const MAX_TEILE = 1500; // je Mattentyp; darüber keine Skizze (Rechenzeit), nur ein Hinweis
@@ -38,7 +38,11 @@ export function zuschnitte(liste) {
     g.n += m.stk; // ausgerollt höchstens bis über die Grenze (50 Pos. × 99 999 Stk. wären sonst Millionen Objekte)
     for (let i = 0; i < m.stk && g.teile.length <= MAX_TEILE; i++) g.teile.push({ pos: m.pos, id: m.id, L: m.L, B: m.B });
   }
-  return { gruppen: [...gruppen.values()], passtNicht };
+  // gleich lautende Typen unterscheidbar wie im Zusammenzug (Format, «eigener Typ», kg/Matte)
+  const liste2 = [...gruppen.values()];
+  const namen = unterscheideTypen(liste2.map((g) => ({ typ: g.typ, format: `${mMass(g.FL)} × ${mMass(g.FB)} m`, eigen: g.key.startsWith('frei|'), kgFormat: g.kgFormat })));
+  liste2.forEach((g, i) => { g.typ = namen[i].typ; });
+  return { gruppen: liste2, passtNicht };
 }
 
 // Lagen eines Stücks in der Matte (w längs FL, h längs FB): ungedreht, sonst gedreht, wenn erlaubt bzw. nötig

@@ -287,7 +287,7 @@ export function createStartUi(d) {
       if (!s) return true;
       const t = r.lib.geaendert || 0;
       if (!ids) return t > s.am; // Sicherung aus einer älteren Fassung (ohne Liste)
-      return !(r.id in ids) || t > ids[r.id];
+      return !Object.prototype.hasOwnProperty.call(ids, r.id) || t > ids[r.id]; // nicht «in»: «constructor» stünde immer drin (G-1)
     }).length;
   }
 

@@ -174,15 +174,20 @@ export function sanitizeMatte(raw, index = 0) {
   const len = (v, def) => Math.round(clamp(v, 1, 20000, def));
   const bars = (b) => ({ ds: clamp(b && b.ds, 3, 20, 8), e: Math.round(clamp(b && b.e, 20, 1000, 150)) });
   const k = art === 'lager' ? katalogById(src.katalog) : null;
+  // ohne Länge/Breite in der Datei: Lagermatte = ganze Matte im Format (Katalog bzw. eigenes Format), nicht still ein
+  // Zuschnitt 5.00 × 2.00 m mit falschem Gewicht (Gesamtprüfung 26.12.2026: HX 257.51 ohne L/B → 40.24 statt 43.1 kg)
+  const defL = k ? k.formatL : art === 'lager' ? len(src.formatL, 5000) : 5000;
+  const defB = k ? k.formatB : art === 'lager' ? len(src.formatB, 2000) : 2000;
   const out = {
-    id: typeof src.id === 'string' && /^[\w-]{1,40}$/.test(src.id) ? src.id : Math.random().toString(36).slice(2, 10),
+    // kein Name aus Object.prototype («constructor» …) als id, wie im Modell (Gesamtprüfung 26.12.2026, Sicherheit G-2)
+    id: typeof src.id === 'string' && /^[\w-]{1,40}$/.test(src.id) && !(src.id in Object.prototype) ? src.id : Math.random().toString(36).slice(2, 10),
     pos: Math.round(clamp(src.pos, 1, 99999, index + 1)),
     stk: Math.round(clamp(src.stk, 0, 99999, 1)),
     art,
     katalog: art === 'lager' ? (k ? k.id : 'frei') : null,
     typ: text(src.typ, 40),
-    L: len(src.L, 5000),
-    B: len(src.B, 2000),
+    L: len(src.L, defL),
+    B: len(src.B, defB),
     formatL: len(src.formatL, len(src.L, 5000)),
     formatB: len(src.formatB, len(src.B, 2000)),
     kgFormat: Math.round(clamp(src.kgFormat, 0, 5000, 0) * 100) / 100,
@@ -299,11 +304,35 @@ function checkBiegung(m, push) {
     const angenommen = lay.zmatte && ((b.stab === 'laengs') !== lay.gedreht);
     const r = rollDiameter(ds, 'd3') / 2 + ds;
     const hits = biegeStellen(b).map((s, i) => ({ s, i })).filter(({ s }) => bars.some((x) => Math.abs(x.p - s) < r + x.ds));
-    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt${angenommen ? ' (Lage der Querstäbe angenommen)' : ''}. Knick zwischen zwei Stäbe legen oder mit dem Mattenlieferanten klären.`);
+    // Zuschnitt: Die Lage der Stäbe zum Knick hängt davon ab, wo das Stück aus der Matte geschnitten wird – geprüft ist nur
+    // ein Stück an der Mattenecke (Gesamtprüfung 26.12.2026: die Schneideskizze legt gleiche Stücke anders, dort lag ein
+    // Querstab 5 mm neben dem Knick ohne Hinweis; umgekehrt kam der Hinweis, obwohl die Lage im Plan frei war)
+    const zuschnitt = !istGanz(m);
+    const name = b.stab === 'quer' ? 'Längsstab' : 'Querstab';
+    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${name} im Biegebereich – dort ist ein Schweisspunkt${angenommen ? ' (Lage der Querstäbe angenommen)' : ''}${zuschnitt ? ', wenn das Stück an der Mattenecke geschnitten wird' : ''}. Knick zwischen zwei Stäbe legen oder mit dem Mattenlieferanten klären.`);
+    else if (zuschnitt) push('hint', `Zuschnitt: Ob ein ${name} im Biegebereich liegt (Schweisspunkt), hängt davon ab, wo das Stück aus der Matte geschnitten wird – beim Schneiden die Knicke zwischen zwei Stäbe legen oder mit dem Mattenlieferanten klären.`);
   }
 }
 
 // Zusammenzug einer Mattenliste: je Lagermatten-Typ Stück, Fläche, Gewicht; Listenmatten zusammen; Totale
+// Gleich lautende Mattentypen unterscheidbar machen (Zusammenzug, Schneideskizze): zuerst das Format dazuschreiben, dann
+// «eigener Typ» neben einem Katalogtyp gleichen Namens, zuletzt das Gewicht der Matte – sonst sähe man beim Bestellen
+// zweimal dieselbe Zeile (Gesamtprüfung 26.12.2026: zwei eigene «Q 1» 5.00 × 2.00 m mit 30 und 31 kg).
+// rows: [{ typ, format, eigen, kgFormat }], typ wird angepasst. Die Doppelten je Stufe zuerst sammeln – in der Schleife
+// umbenannt, fände die zweite Zeile keinen Namensgleichen mehr.
+export function unterscheideTypen(rows) {
+  const stufe = (zusatz) => {
+    const doppelt = new Set(rows.filter((r) => rows.some((o) => o !== r && o.typ === r.typ)).map((r) => r.typ));
+    for (const r of rows) if (doppelt.has(r.typ)) r.typ = zusatz(r);
+  };
+  stufe((r) => `${r.typ} (${r.format})`);
+  // «eigener Typ» nur dort, wo ein Katalogtyp gleich heisst (zwei eigene Typen unterscheidet erst das Gewicht)
+  const mitKatalog = new Set(rows.filter((r) => !r.eigen).map((r) => r.typ));
+  stufe((r) => (r.eigen && mitKatalog.has(r.typ) ? r.typ.replace(/\)$/, ', eigener Typ)') : r.typ));
+  stufe((r) => r.typ.replace(/\)$/, `, ${(Math.round((Number(r.kgFormat) || 0) * 100) / 100).toFixed(2)} kg/Matte)`));
+  return rows;
+}
+
 export function summarizeMatten(liste) {
   const list = (liste && Array.isArray(liste.matten)) ? liste.matten : [];
   const byTyp = new Map();
@@ -316,17 +345,14 @@ export function summarizeMatten(liste) {
     if (m.art === 'liste') { listeKg = r2(listeKg + kg); listeM2 = r2(listeM2 + m2); listeStk += m.stk; continue; }
     // wie die Schneideskizze: Katalogtyp, sonst Name + Format + kg (zwei eigene Typen gleichen Namens bleiben getrennt)
     const key = m.katalog && m.katalog !== 'frei' ? m.katalog : `frei|${m.typ}|${m.formatL}|${m.formatB}|${m.kgFormat}`;
-    const row = byTyp.get(key) || { typ: m.typ || 'Lagermatte', format: `${mMass(m.formatL)} × ${mMass(m.formatB)} m`, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
+    const row = byTyp.get(key) || { typ: m.typ || 'Lagermatte', format: `${mMass(m.formatL)} × ${mMass(m.formatB)} m`, eigen: key.startsWith('frei|'), kgFormat: m.kgFormat, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
     row.stk += m.stk; row.m2 = r2(row.m2 + m2); row.kg = r2(row.kg + kg);
     if (f.cut) row.zuschnitt += m.stk; else row.ganz += m.stk;
     byTyp.set(key, row);
     lagerKg = r2(lagerKg + kg);
   }
-  const rows = [...byTyp.values()];
-  // gleicher Name, anderes Format: Format dazuschreiben, sonst sähe man beim Bestellen nur eine Zeile. Die doppelten
-  // Namen zuerst sammeln – in der Schleife umbenannt, fände die zweite Zeile keinen Namensgleichen mehr
-  const doppelt = new Set(rows.filter((r) => rows.some((o) => o !== r && o.typ === r.typ)).map((r) => r.typ));
-  for (const r of rows) if (doppelt.has(r.typ)) r.typ = `${r.typ} (${r.format})`;
+  const rows = unterscheideTypen([...byTyp.values()]);
+  for (const r of rows) { delete r.eigen; delete r.kgFormat; }
   const lager = rows.sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true }));
   return { lager, liste: { stk: listeStk, m2: listeM2, kg: listeKg }, lagerKg, listeKg, totalKg: r2(lagerKg + listeKg), anzahl: list.length };
 }

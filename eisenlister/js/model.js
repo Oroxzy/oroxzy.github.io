@@ -111,7 +111,12 @@ const num = (value, min, max, fallback) => {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
-const id = (value) => (typeof value === 'string' && /^[\w-]{1,40}$/.test(value) ? value : newId());
+// Kein Name aus Object.prototype als id («__proto__», «constructor», «toString» …): als Schlüssel eines gewöhnlichen
+// Objekts setzte «__proto__» den Prototyp («Anheften» ging still verloren, X-3), die anderen galten schon als vorhanden
+// (Warnband «in keiner Sicherung» übersah das Projekt, Wahl beim Zusammenführen übergangen; Gesamtprüfung 26.12.2026,
+// Sicherheit G-1/G-2) – newId erzeugt keinen davon
+export const eigeneId = (value) => typeof value === 'string' && /^[\w-]{1,40}$/.test(value) && !(value in Object.prototype);
+const id = (value) => (eigeneId(value) ? value : newId());
 
 function sanitizeSchenkel(list) {
   if (!Array.isArray(list)) return [];
@@ -287,7 +292,8 @@ function replacedEntries(raw, model) {
   const out = [];
   const listen = raw && raw.projekt && Array.isArray(raw.projekt.listen) ? raw.projekt.listen : [];
   const absent = (v) => v === undefined || v === null || v === '';
-  const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v) ?? String(v)).slice(0, 24).replace(/-/g, '−');
+  // 1e400 in der Datei liest JSON.parse als Infinity – JSON.stringify gäbe «null» (Gesamtprüfung 26.12.2026, E-1)
+  const show = (v) => (typeof v === 'string' ? v : typeof v === 'number' && !Number.isFinite(v) ? (v > 0 ? 'zu grosse Zahl' : 'zu grosse negative Zahl') : JSON.stringify(v) ?? String(v)).slice(0, 24).replace(/-/g, '−');
   const fmt = (v) => String(v).replace(/-/g, '−');
   // gleich, wenn die Datei eine Zahl hatte, die bis auf die Rundung (tol) dem bereinigten Wert entspricht
   const same = (v, now, tol) => {

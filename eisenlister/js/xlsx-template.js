@@ -42,10 +42,13 @@ const splitRef = (ref) => {
   return m ? { col: colToIndex(m[1]), row: Number(m[2]) } : null;
 };
 
-// Zahl als Text für Zellen mit weiterem Text («176.89 kg»): 2 Dezimalen, 3 wo nötig (Metergewicht 0.888 kg/m)
-export function numText(v) {
+// Zahl als Text für Zellen mit weiterem Text («176.89 kg»): 2 Dezimalen, 3 wo nötig (Metergewicht 0.888 kg/m). Ganze
+// Zahlen bleiben ganz (Stk., Pos.) – ausser Mengen in kg, m, m², m³ (Name …_KG…, …_M…): «0.00 kg» wie im Druck, nicht «0 kg»
+// (Gesamtprüfung 26.12.2026)
+const MENGE = /(^|_)(KG|M|M2|M3)(_|$)/;
+export function numText(v, name = '') {
   if (typeof v !== 'number') return v === null || v === undefined ? '' : String(v);
-  if (Number.isInteger(v)) return String(v);
+  if (Number.isInteger(v)) return MENGE.test(name) ? v.toFixed(2) : String(v);
   const r3 = Math.round(v * 1000) / 1000;
   return Math.abs(r3 * 100 - Math.round(r3 * 100)) > 1e-6 ? r3.toFixed(3) : r3.toFixed(2);
 }
@@ -259,7 +262,7 @@ function fillText(raw, lookup, unknown) {
     const name = n.toUpperCase();
     const v = lookup(name);
     if (v === undefined) { unknown.add(name); return ''; }
-    return numText(v);
+    return numText(v, name);
   }));
   return { value, changed: true };
 }

@@ -228,13 +228,24 @@ function missingFields(files, model) {
   const has = (re) => re.test(all);
   const p = model.projekt;
   const l = p.listen[0];
+  // Kopfangaben (RL 4.2.1) und Distanzkörbe/Zubehör (Bestellmenge) gehören dazu (Gesamtprüfung 26.12.2026)
   return [
+    p.verfasser && !has(/\{\{\s*(VERFASSER|VERFASSER_1)\s*\}\}/i) ? 'Projektverfasser' : '',
+    p.objekt && !has(/\{\{\s*(PROJEKT|PROJECT|BAUOBJEKT|OBJEKT)\s*\}\}/i) ? 'Objekt' : '',
+    l.bauteil && !has(/\{\{\s*BAUTEIL\s*\}\}/i) ? 'Bauteil' : '',
+    l.planNr && !has(/\{\{\s*(PLAN|PLAN_NR)\s*\}\}/i) ? 'Plan-Nr.' : '',
+    l.listeNr && !has(/\{\{\s*(LISTE_NR|LIST_NR)\s*\}\}/i) ? 'Listen-Nr.' : '',
+    l.datum && !has(/\{\{\s*(DATUM|DATE)\s*\}\}/i) ? 'Datum' : '',
+    l.gez && !has(/\{\{\s*(BEARBEITER|EDITOR|GEZ|INGENIEUR)\s*\}\}/i) ? 'gez.' : '',
+    l.gepr && !has(/\{\{\s*(GEPR|GEPRUEFT)\s*\}\}/i) ? 'gepr.' : '',
+    l.sorte && !has(/\{\{\s*(SORTE|STAHL)\s*\}\}/i) ? 'Stahlsorte' : '',
     p.unternehmer && !has(/\{\{\s*UNTERNEHMER\s*\}\}/i) ? 'Unternehmer' : '',
     p.adresse && !has(/\{\{\s*ADRESSE\s*\}\}/i) ? 'Adresse' : '',
     l.liefertermin && !has(/\{\{\s*LIEFERTERMIN\s*\}\}/i) ? 'Liefertermin' : '',
     l.bemerkung && !has(/\{\{\s*BEMERKUNG_LISTE\s*\}\}/i) ? 'Bemerkung zur Liste' : '',
     l.revisionen.length && !has(/\{\{\s*(#REVISION|REVISIONEN|REV_TEXT|REV_AENDERUNG)\s*\}\}/i) ? 'Revisionen' : '',
     l.beton && !has(/\{\{\s*(GEHALT|GEHALT_TEXT|BETON_M3)\s*\}\}/i) ? 'Bewehrungsgehalt' : '',
+    summarizeAccessories(l.zubehoer).length && !has(/\{\{\s*#DK\s*\}\}/i) ? 'Distanzkörbe und Zubehör' : '',
   ].filter(Boolean);
 }
 

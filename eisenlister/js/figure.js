@@ -9,7 +9,7 @@
 // zeichnerisch: 102 mit gleich langen Schenkeln, 103 mit ungleichen – wie 205/206 beim U (Fassungen 2014 und 2025
 // gleich; aus den Zeichnungen abgeleitet, nicht als Text belegt). Beide sind BG 1.
 import { templateById, matchTemplate, recognize } from './shapes.js';
-import { cleanLegs, legRoll, positionFigures, isCustomRoll, kgPerM, checkPosition } from './rebar-core.js';
+import { cleanLegs, legRoll, positionFigures, isCustomRoll, checkPosition, summarize, rollNorm } from './rebar-core.js';
 
 export const SSHV_SOURCE = 'Figurenliste SSHV (Richtlinie Betonstahlverarbeitung 2025, Anhang B)';
 export const BG_ORDER = ['Fix', '1', '2', 'S'];
@@ -71,8 +71,10 @@ function findTemplate(form, legs) {
 // { nr, bg, reasons, known } – nr null: Form nicht in der Palette (die Biegerei ordnet sie zu, sonst BG S);
 // reasons: warum BG S statt des BG der Figur
 export function sshvFigure(position) {
-  const legs = mergeStraight(cleanLegs(position && position.form ? position.form.schenkel : []));
-  const rolle = (position && position.rolle) || 'd3';
+  const ds = position && position.ds;
+  // eigene Rolle mit genau dem d3-Durchmesser gilt als d3 (rollNorm, RL 7.3)
+  const legs = mergeStraight(cleanLegs(position && position.form ? position.form.schenkel : [])).map((s) => (s.R !== undefined && s.R !== null ? { ...s, R: rollNorm(s.R, ds) } : s));
+  const rolle = rollNorm((position && position.rolle) || 'd3', ds);
   const bends = legs.slice(0, -1).filter((s) => Math.abs(s.A) >= 0.5);
   if (!bends.length) return { nr: 'Fix', bg: 'Fix', reasons: [], known: true };
   const found = findTemplate(position.form, legs);
@@ -100,21 +102,39 @@ export function figureText(fig) {
   return fig.known ? `SSHV ${fig.nr} · BG ${fig.bg}` : 'freie Form · BG S?';
 }
 
-// Gewicht je Bearbeitungsgrad (Fix, 1, 2, S) – zum Abschätzen der Kosten; freie Formen zählen zu S
+// Gewicht je Bearbeitungsgrad (Fix, 1, 2, S) – zum Abschätzen der Kosten; freie Formen zählen zu S, «frei» ist der Teil
+// von S aus freien Formen. Die Summen gehen genau auf: Je Ø wird das Gewicht des Zusammenzugs (Meter je Ø × kg/m, RL
+// Anhang A) nach den Metern auf die Bearbeitungsgrade verteilt, auf 0.01 kg genau (grösster Rest). So ergibt 1 + 2 + S genau
+// «Total bearbeitet» und Fix genau «Total Fix» (Gesamtprüfung 26.12.2026: vorher Summe der gerundeten Zeilen, bis 0.03 kg daneben).
 export function weightByBg(liste) {
-  // wie der Zusammenzug: Meter je Ø sammeln, dann mit dem Metergewicht – sonst wichen die Summen um Rappen ab
-  const meters = { Fix: new Map(), 1: new Map(), 2: new Map(), S: new Map() };
+  const sum = summarize(liste);
+  const cents = new Map(); // 'f'/'b' + Ø → { 1, 2, S, frei } in cm (Meter × 100, ganzzahlig)
   for (const p of (liste && liste.positionen) || []) {
     const f = positionFigures(p);
     if (!(f.ds > 0) || !(f.totalM > 0)) continue;
-    const m = meters[sshvFigure(p).bg];
-    m.set(f.ds, Math.round(((m.get(f.ds) || 0) + f.totalM) * 100) / 100);
+    const key = (f.fix ? 'f' : 'b') + f.ds;
+    if (!cents.has(key)) cents.set(key, { 1: 0, 2: 0, S: 0, frei: 0 });
+    const fig = f.fix ? null : sshvFigure(p);
+    const k = !fig ? 1 : !fig.known ? 'frei' : (fig.bg === 'Fix' ? 1 : fig.bg);
+    cents.get(key)[k] += Math.round(f.totalM * 100);
   }
-  const out = {};
-  for (const k of Object.keys(meters)) {
-    let kg = 0;
-    for (const [ds, len] of meters[k]) kg += Math.round(len * kgPerM(ds) * 100) / 100;
-    out[k] = Math.round(kg * 100) / 100;
-  }
+  const out = { Fix: 0, 1: 0, 2: 0, S: 0, frei: 0 };
+  const split = (row, fix) => {
+    const total = Math.round(row.kg * 100); // Gewicht der Zeile im Zusammenzug in 0.01 kg
+    if (fix) { out.Fix += total; return; }
+    const m = cents.get('b' + row.ds) || { 1: 0, 2: 0, S: 0, frei: 0 };
+    const keys = ['1', '2', 'S', 'frei'];
+    const mSum = keys.reduce((a, k) => a + m[k], 0);
+    if (!(mSum > 0)) { out.S += total; return; }
+    const parts = keys.map((k) => ({ k, exact: (total * m[k]) / mSum }));
+    parts.forEach((p) => { p.n = Math.floor(p.exact + 1e-9); });
+    let rest = total - parts.reduce((a, p) => a + p.n, 0);
+    [...parts].sort((a, b) => (b.exact - b.n) - (a.exact - a.n)).forEach((p) => { if (rest > 0 && m[p.k] > 0) { p.n += 1; rest -= 1; } });
+    parts.forEach((p) => { out[p.k] += p.n; });
+  };
+  for (const row of sum.fix) split(row, true);
+  for (const row of sum.bearb) split(row, false);
+  out.S += out.frei;
+  for (const k of Object.keys(out)) out[k] = out[k] / 100;
   return out;
 }

@@ -116,6 +116,32 @@ const listTitle = (l, i) => [l.listeNr || `Liste ${i + 1}`, l.bauteil].filter(Bo
 //   conflicts: [{ id, kind: 'beide' | 'geloescht-dort' | 'geloescht-hier', title }] (mit der Wahl aus choices)
 //   fromTheirs: Listen, die von dort übernommen wurden: [{ title, what: 'geaendert' | 'neu' | 'geloescht' }]
 //   headFromTheirs: Kopffelder, die von dort kommen; headKept: Kopffelder, bei denen beide geändert haben (hier gilt)
+// Listen, die ein Zusammenführen neu angelegt hat («… (Stand von …)»: weder hier noch in der Datei) – ids
+export function neueKopien(mine, fileJson, merged) {
+  const hier = new Set(sanitizeModel(mine).projekt.listen.map((l) => l.id));
+  let dort = new Set();
+  try { dort = new Set(sanitizeModel(JSON.parse(fileJson)).projekt.listen.map((l) => l.id)); } catch { /* keine Datei */ }
+  return sanitizeModel(merged).projekt.listen.map((l) => l.id).filter((x) => !hier.has(x) && !dort.has(x));
+}
+
+// Strg+Z über ein Zusammenführen ({ before, after, kopien } aus dem Verlauf): Basis zurück (shiftBasis) und – wenn von
+// dort etwas kam – ohne die Listen, die es als Kopie neu angelegt hat. So kommen sie beim nächsten Speichern aus der
+// Datei wieder dazu, statt als «hier gelöscht» still aus der Datei zu fallen (Gesamtprüfung 26.12.2026, D-1). Bei
+// before === after (Konfliktkopie zusammengeführt) gilt «zurückgenommen – auch in der Datei»: dort bleiben sie.
+export function basisZurueck(cur, entry) {
+  const b = shiftBasis(cur, entry.before, entry.after, 'before');
+  if (entry.before === entry.after || !entry.kopien || !entry.kopien.length) return b;
+  try {
+    const x = JSON.parse(b);
+    if (!x || !x.projekt || !Array.isArray(x.projekt.listen)) return b;
+    const weg = new Set(entry.kopien);
+    x.projekt.listen = x.projekt.listen.filter((l) => !weg.has(l && l.id));
+    return key(x);
+  } catch {
+    return b;
+  }
+}
+
 export function mergeProject(basis, mine, theirs, { choices = {}, von = '', herkunft = '' } = {}) {
   const b = basis ? sanitizeModel(basis) : null;
   const m = sanitizeModel(mine);
@@ -152,7 +178,7 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '', herk
         if (!tChanged) decided.set(id, [withStatus(lm)]);
         else if (!mChanged) { decided.set(id, [withStatus(lt)]); contentFrom = 'theirs'; fromTheirs.push({ title: titleOf(lt), what: 'geaendert' }); }
         else {
-          const choice = choices[id] || 'both';
+          const choice = (Object.prototype.hasOwnProperty.call(choices, id) && choices[id]) || 'both';
           conflicts.push({ id, kind: 'beide', title: titleOf(lm), choice });
           if (choice === 'mine') decided.set(id, [withStatus(lm)]);
           else if (choice === 'theirs') { decided.set(id, [withStatus(lt)]); contentFrom = 'theirs'; }
@@ -171,14 +197,14 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '', herk
       // dort fehlt sie: dort gelöscht (war in der Basis) oder hier neu
       if (!lb) { decided.set(id, [lm]); continue; }
       if (key(lm) === key(lb)) { decided.set(id, []); fromTheirs.push({ title: titleOf(lm), what: 'geloescht' }); continue; }
-      const choice = choices[id] || 'mine';
+      const choice = (Object.prototype.hasOwnProperty.call(choices, id) && choices[id]) || 'mine';
       conflicts.push({ id, kind: 'geloescht-dort', title: titleOf(lm), choice });
       decided.set(id, choice === 'theirs' ? [] : [lm]);
     } else {
       // hier fehlt sie: hier gelöscht (war in der Basis) oder dort neu
       if (!lb) { decided.set(id, [lt]); fromTheirs.push({ title: titleOf(lt), what: 'neu' }); continue; }
       if (key(lt) === key(lb)) { decided.set(id, []); continue; }
-      const choice = choices[id] || 'theirs';
+      const choice = (Object.prototype.hasOwnProperty.call(choices, id) && choices[id]) || 'theirs';
       conflicts.push({ id, kind: 'geloescht-hier', title: titleOf(lt), choice });
       decided.set(id, choice === 'mine' ? [] : [lt]);
     }

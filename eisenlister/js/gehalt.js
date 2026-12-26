@@ -13,11 +13,19 @@ export const BETON_MAX = 100000; // m³
 export const GEHALT_SPANNE = { min: 10, max: 600 };
 
 // Betonvolumen in m³: null = leer, NaN = keine gültige Zahl (auch ≤ 0 oder über BETON_MAX)
+// Tausendertrennung «100 000» bzw. «1’500» zwischen Dreiergruppen gilt (die Meldung schreibt selbst «100 000 m³»;
+// Gesamtprüfung 26.12.2026, G-3/E-5)
+// nur echte Tausendergruppen einer ganzen Zahl («100 000», «1’500.5»): «1.5 250» oder «0.25 120» (Tippfehler) bleiben
+// ungültig statt still 1.525 bzw. 0.2512 m³ (Änderungsprüfung 1, A4)
+const ohneTausender = (text) => String(text ?? '').replace(/(?<![\d.,])\d{1,3}(?:[\s\u00a0’']\d{3})+(?!\d)/g, (m) => m.replace(/[\s\u00a0’']/g, ''));
 export function betonM3(text) {
-  const v = evalExpr(text);
+  const v = evalExpr(ohneTausender(text));
   if (v === null) return null;
   return Number.isFinite(v) && v > 0 && v <= BETON_MAX ? v : NaN;
 }
+
+// Betonvolumen ungültig: eine Zahl ausserhalb der Spanne (true) oder gar keine Zahl/Rechnung (false)
+export const betonAusserhalb = (text) => Number.isFinite(evalExpr(ohneTausender(text)));
 
 export const listeKg = (l) => (l.art === 'matten' ? summarizeMatten(l) : summarize(l)).totalKg;
 

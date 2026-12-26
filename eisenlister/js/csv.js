@@ -11,8 +11,11 @@ import { fixed } from '../shared/format.js';
 // Text, der mit = + - @ beginnt, läse Excel als Formel (auch aus einer fremden Datei oder einem Link): mit ' einleiten
 const cell = (v) => {
   let s = v === null || v === undefined ? '' : String(v);
-  if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(?:[.,]\d+)?$/.test(s)) s = `'${s}`;
-  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  // auch vor «'=…»: das Einfügen in die App nimmt ein «'» vor = + - @ weg, die eigene Bemerkung «'-Haken» bliebe sonst nicht
+  // erhalten (Änderungsprüfung 1, A3)
+  if ((/^[=+\-@\t\r]/.test(s) || /^'+[=+\-@\t\r]/.test(s)) && !/^[-+]?\d+(?:[.,]\d+)?$/.test(s)) s = `'${s}`;
+  // Tab auch in Anführungszeichen: sonst nähme das Einfügen in die App den Tab als Trenner (Gesamtprüfung 26.12.2026)
+  return /[;"\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
 // Mattenliste: je Matte Art, Typ, Masse, Stäbe (Listenmatte) und Gewicht

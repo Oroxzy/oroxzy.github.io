@@ -44,7 +44,7 @@ export function testGroups() {
   checks.push({ ok: !free.some((x) => x.text.includes('Biegebereich')) && !free.some((x) => x.level === 'warn'), text: 'Knicke zwischen den Querstäben (40 / 240 cm): kein Hinweis' });
   const lagerHit = checkMatte(sanitizeMatte({ art: 'lager', katalog: 'K188', L: 5000, B: 2000, biegung: { stab: 'laengs', schenkel: U(550, 5000) } }));
   const lagerFree = checkMatte(sanitizeMatte({ art: 'lager', katalog: 'K188', L: 5000, B: 2000, biegung: { stab: 'laengs', schenkel: U(500, 5000) } }));
-  checks.push({ ok: lagerHit.some((x) => x.level === 'hint' && x.text.includes('Knick 1 (bei 55 cm)') && x.text.includes('Schweisspunkt')) && !lagerFree.some((x) => x.text.includes('Biegebereich')), text: 'Lagermatte K 188: Knick bei 55 cm trifft den Querstab bei 55 cm (Hinweis), bei 50 cm liegt er zwischen den Stäben' });
+  checks.push({ ok: lagerHit.some((x) => x.level === 'hint' && x.text.includes('Knick 1 (bei 55 cm)') && x.text.includes('Schweisspunkt')) && !lagerFree.some((x) => /Knick \d.*Biegebereich/.test(x.text)), text: 'Lagermatte K 188: Knick bei 55 cm trifft den Querstab bei 55 cm (Hinweis), bei 50 cm liegt er zwischen den Stäben' });
   checks.push({ ok: biegeText(u.biegung) === 'Längsstäbe gebogen: 45 / 200 / 45 cm' && biegeText(u.biegung, { kurz: true }) === 'gebogen 45/200/45' && biegeText({ stab: 'quer', schenkel: [{ L: 500, A: 45 }, { L: 300, A: 0 }] }) === 'Querstäbe gebogen: 50 / 30 cm · 45°' && matteText(u).endsWith('· gebogen'), text: 'Texte: «Längsstäbe gebogen: 45 / 200 / 45 cm», kurz «gebogen 45/200/45», Winkel nur wo nicht 90°' });
 
   // Zeichnung

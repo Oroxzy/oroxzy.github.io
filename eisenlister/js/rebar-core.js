@@ -86,6 +86,9 @@ export function cleanLegs(schenkel) {
 }
 
 // Rolle der Biegung nach Schenkel i: eigene Rolle der Biegung oder die der Position
+// eigener Rollendurchmesser, der genau d3 entspricht (4Ø bis Ø 16, 7Ø darüber, RL 3.1.2), gilt als d3: RL 7.3 nennt für
+// BG S «Biegerollendurchmesser, die nicht d3 entsprechen» – nicht BG S, kein Radius an der Form (Gesamtprüfung 26.12.2026, V2)
+export const rollNorm = (rolle, ds) => (isCustomRoll(rolle) && ds > 0 && rolle === rollDiameter(ds, 'd3') ? 'd3' : rolle);
 export const legRoll = (leg, rolle = 'd3') => (leg && leg.R !== undefined && leg.R !== null ? leg.R : rolle);
 // Rollen aller Biegungen (ohne Winkel unter 0.5° und ohne den letzten Schenkel), in der Reihenfolge der Schenkel
 export function bendRolls(schenkel, rolle = 'd3') {
@@ -126,9 +129,10 @@ export function axisLengthMm(schenkel, ds, rolle = 'd3') {
 // 'd1', 'Ø 120 mm' bzw. bei verschiedenen Rollen 'd3; Biegung 2 d1; Biegung 4 Ø 120 mm' (Biegungen gezählt in der
 // Reihenfolge der Schenkel, wie im Editor)
 export function rollText(position) {
-  const rolle = (position && position.rolle) || 'd3';
+  const ds = position && position.ds;
+  const rolle = rollNorm((position && position.rolle) || 'd3', ds);
   const legs = cleanLegs(position && position.form ? position.form.schenkel : []);
-  const rolls = legs.slice(0, -1).filter((s) => Math.abs(s.A) >= 0.5).map((s) => legRoll(s, rolle));
+  const rolls = legs.slice(0, -1).filter((s) => Math.abs(s.A) >= 0.5).map((s) => rollNorm(legRoll(s, rolle), ds));
   if (!rolls.length) return '';
   if (new Set(rolls.map(String)).size === 1) return rolls[0] === 'd3' ? '' : rollLabel(rolls[0]);
   const parts = [rollLabel(rolle)];
@@ -189,14 +193,17 @@ export function envelopeMm(schenkel) {
   return best;
 }
 
-// Passt die Form in irgendeiner Lage in ein Rechteck short × long [mm] (RL 3.3: 2.4 × 12 m)? Gedreht in 0.5°-Schritten.
+// Passt die Form in irgendeiner Lage in ein Rechteck short × long [mm] (RL 3.3: 2.4 × 12 m)? Gedreht zuerst in 0.5°-Schritten,
+// danach um jede Mulde des Überstands fein gesucht: Schräg gelegte Formen passen oft nur in einem Fenster von Zehntelgrad
+// (Gesamtprüfung 26.12.2026: 995/255 cm mit 30° passt bei 84.7–85.0°, die 0.5°-Schritte trafen es nicht → falsche Warnung).
 // Nicht die schmalste Lage allein: ein Winkel 11.95 × 1.50 m passt achsparallel, schräg gelegt wäre er länger als 12 m.
 export function fitsRectMm(schenkel, short = 2400, long = 12000) {
   const pts = outlinePoints(schenkel);
   if (pts.length < 2) return true;
-  for (let i = 0; i < 360; i++) {
-    const c = Math.cos((i * Math.PI) / 360);
-    const s = Math.sin((i * Math.PI) / 360);
+  // Überstand in der Lage t (Bogenmass): ≤ 0 heisst, die Form passt (in einer der beiden Richtungen des Rechtecks)
+  const over = (t) => {
+    const c = Math.cos(t);
+    const s = Math.sin(t);
     let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
     for (const p of pts) {
       const rx = p.x * c - p.y * s;
@@ -206,7 +213,32 @@ export function fitsRectMm(schenkel, short = 2400, long = 12000) {
     }
     const w = maxX - minX;
     const h = maxY - minY;
-    if (Math.min(w, h) <= short + 1e-6 && Math.max(w, h) <= long + 1e-6) return true;
+    return Math.min(Math.max(w - short, h - long), Math.max(h - short, w - long));
+  };
+  const N = 360;
+  const step = Math.PI / N;
+  const g = [];
+  for (let i = 0; i < N; i++) {
+    g.push(over(i * step));
+    if (g[i] <= 1e-6) return true;
+  }
+  // je Mulde (Wert nicht grösser als die Nachbarn) im Intervall der beiden Nachbarn fein suchen (Goldener Schnitt)
+  const phi = (Math.sqrt(5) - 1) / 2;
+  for (let i = 0; i < N; i++) {
+    const prev = g[(i + N - 1) % N];
+    const next = g[(i + 1) % N];
+    if (g[i] > prev || g[i] > next) continue;
+    let a = (i - 1) * step;
+    let b = (i + 1) * step;
+    let x1 = b - phi * (b - a);
+    let x2 = a + phi * (b - a);
+    let f1 = over(x1);
+    let f2 = over(x2);
+    for (let k = 0; k < 60 && b - a > 1e-9; k++) {
+      if (Math.min(f1, f2) <= 1e-6) return true;
+      if (f1 < f2) { b = x2; x2 = x1; f2 = f1; x1 = b - phi * (b - a); f1 = over(x1); } else { a = x1; x1 = x2; f1 = f2; x2 = a + phi * (b - a); f2 = over(x2); }
+    }
+    if (Math.min(f1, f2) <= 1e-6) return true;
   }
   return false;
 }
@@ -313,6 +345,16 @@ export function bendSpaceMm(legs, i, ds, rolle = 'd3') {
   return sum;
 }
 
+// Platz, den der Bogen der einen Biegung an einem Anfangs- oder Endschenkel braucht [mm] (Anschnitt mit der Rolle der
+// Biegung); null für Mittelschenkel oder ohne Biegung daneben. Ein kürzerer Endschenkel endet im Bogen.
+export function endBendSpaceMm(legs, i, ds, rolle = 'd3') {
+  if (!(ds > 0) || legs.length < 2 || (i !== 0 && i !== legs.length - 1)) return null;
+  const b = i === 0 ? 0 : legs.length - 2;
+  const A = Number(legs[b].A) || 0;
+  if (Math.abs(A) < 0.5) return null;
+  return setback(A, rollDiameter(ds, legRoll(legs[b], rolle)) / 2 + ds);
+}
+
 // Mindestschenkel für Schenkel i einer Position [mm], auf ganze cm aufgerundet; null, wo keiner gilt.
 // Für «Doppelklick auf den Griff = auf Mindestschenkel setzen».
 export function minLegFor(position, i) {
@@ -345,6 +387,9 @@ export function checkPosition(position, { fromPalette = false } = {}) {
   const stk = Math.round(Number(position && position.stk) || 0);
 
   if (!(ds > 0)) push('error', tr`Durchmesser fehlt.`);
+  // Ø ausserhalb der Reihe (kommt über Tabelle einfügen, Datei oder Link): Metergewicht nicht aus RL Anhang A
+  // (Gesamtprüfung 26.12.2026: vorher ohne Meldung, die Schnelleingabe lehnt dieselbe Zahl ab)
+  else if (!DIAMETERS.includes(ds)) push('warn', tr`Ø ${String(ds)} mm ist kein Stab-Ø nach RL Anhang A (${DIAMETERS.join(', ')} mm): Metergewicht ${kgPerM(ds).toFixed(3)} kg/m aus Querschnitt × Dichte gerechnet – Ø prüfen.`);
   if (!(stk > 0)) push('error', tr`Stückzahl fehlt oder ist 0 – mindestens 1 Stk. eingeben.`);
   raw.forEach((s, i) => {
     if (!(Number(s && s.L) > 0)) push('error', tr`Schenkel ${i + 1}: Länge fehlt.`); // nicht in der Skizze
@@ -384,6 +429,14 @@ export function checkPosition(position, { fromPalette = false } = {}) {
         push('error', tr`Schenkel ${n(i)} (${cm(s.L)} cm) ist kürzer als die Bögen der beiden Biegungen daneben (zusammen ${cm(space)} cm): Die Bögen überlappen, so lässt er sich nicht biegen. Schenkel verlängern oder eine kleinere Biegerolle wählen.${rl}`, i);
         return;
       }
+      // Anfangs- oder Endschenkel kürzer als der Bogen daneben: Er endet im Bogen, so lässt er sich nicht biegen – ein
+      // Fehler wie beim Mittelschenkel (Gesamtprüfung 26.12.2026: vorher nur die Warnung «kürzer als der Mindestschenkel»)
+      const endSpace = endBendSpaceMm(legs, i, ds, rolle);
+      if (endSpace !== null && s.L + 1e-6 < endSpace) {
+        const rl = m ? tr` Mindestschenkel nach RL 3.2: ${cm(m.need)} cm.` : '';
+        push('error', tr`Schenkel ${n(i)} (${cm(s.L)} cm) ist kürzer als der Bogen der Biegung daneben (${cm(endSpace)} cm): Er endet im Bogen, so lässt er sich nicht biegen. Schenkel verlängern oder eine kleinere Biegerolle wählen.${rl}`, i);
+        return;
+      }
       if (!m || s.L + 1e-6 >= m.need) return;
       if (m.kroepf) {
         push('warn', tr`Schenkel ${n(i)} (${cm(s.L)} cm) liegt zwischen zwei gegensinnigen d1-Biegungen (Kröpfung, Schräge): Das gerade Stück zwischen den Bögen ist ${cm(s.L - space)} cm, verlangt sind mindestens ${cm(m.straight)} cm (C_min 18Ø, RL 3.2, Tabelle 2 und Figur 2) – Schenkel auf mindestens ${cm(m.need)} cm verlängern.`, i);
@@ -402,7 +455,7 @@ export function checkPosition(position, { fromPalette = false } = {}) {
     });
   }
   // Biegerollen: Rolle jeder Biegung (eigene Rolle der Biegung oder die der Position)
-  const bentLegs = legs.slice(0, -1).map((s, i) => ({ i, A: s.A, roll: legRoll(s, rolle) })).filter((b) => Math.abs(b.A) >= 0.5);
+  const bentLegs = legs.slice(0, -1).map((s, i) => ({ i, A: s.A, roll: rollNorm(legRoll(s, rolle), ds) })).filter((b) => Math.abs(b.A) >= 0.5);
   const rolls = bentLegs.map((b) => b.roll);
   if (rolls.includes('d1') && ds > 0 && ds < 12) push('hint', tr`d1 bei Ø ${ds}: RL 3.2, Tabelle 2 beginnt erst bei Ø 12 – Mindestschenkel mit der Biegerei klären.`);
   const d1Hook = bentLegs.find((b) => b.roll === 'd1' && Math.abs(b.A) > 90 + 1e-6);

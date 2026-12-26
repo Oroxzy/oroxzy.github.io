@@ -7,29 +7,29 @@ import { initZoom, initJumpBar } from '../shared/ui-prefs.js';
 import { parseNumber, escapeHtml, fixed } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
 import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, newProjectId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS, MAX_LISTEN } from './model.js';
-import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, legMinDetail, minLegSource, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
+import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, legMinDetail, minLegSource, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll, ROLL_MM } from './rebar-core.js';
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg, LISTE_MINI } from './sketch.js';
 import { HistoryStack } from './history.js';
-import { kvGet, kvSet, kvList, kvSetMany, saveProject, storageOk, storageLost, requestPersist, prefGet, prefSet, sessionGet, sessionSet } from './storage.js';
-import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, getAnsicht, draftKey, pKey, iKey, dKey } from './library.js';
-import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE, KETTE_MAX, TEMPLATES_MAX } from './files.js';
+import { kvGet, kvSet, kvList, kvSetMany, kvUpdate, saveProject, storageOk, storageLost, requestPersist, prefGet, prefSet, sessionGet, sessionSet } from './storage.js';
+import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, getAnsicht, draftKey, pKey, iKey, dKey, draftPending } from './library.js';
+import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE, KETTE_MAX, TEMPLATES_MAX, profilFelder, profilZusammen, profilUebernehmen } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
 import { renderPrint, kopfVorschau, seitenPlan } from './print.js';
 import { sanitizeKopf, kopfGewaehlt, kontaktZeilen, fussZeile, KONTAKT_ZEILEN, KONTAKT_ZEILE_MAX, FUSS_ZEICHEN } from './kopf.js';
 import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, REV_MARK_PX, contentStamp, changedSinceIssue } from './revision.js';
 import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
-import { evalExpr, isExpression, stkCheck, stkFieldText, spacingFromFields, legLengthCheck, accessoryHeight, angleCheck, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
+import { evalExpr, isExpression, stkCheck, stkFieldText, spacingFromFields, legLengthCheck, accessoryHeight, angleCheck, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull, rohText, rohSetzen, rohWeg, rohAktiv } from './inputs.js';
 import { exampleModel } from './example.js';
-import { sshvFigure, figureText, checkWithFigure, SSHV_SOURCE } from './figure.js';
-import { summarizeMatten } from './matten.js';
-import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
+import { sshvFigure, figureText, checkWithFigure, SSHV_SOURCE, weightByBg } from './figure.js';
+import { summarizeMatten, checkMatte } from './matten.js';
+import { betonM3, betonAusserhalb, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
 import { createStartUi } from './start.js';
 import { shareLink, decodeShare, isShareHash } from './share.js';
 import { scanFolder, markConflictCopies, readLock, writeLock, removeLock, lockActive, resolvePath, LOCK_RENEW_MS } from './folder.js';
-import { mergeProject, withoutKept, standHash, shiftBasis } from './merge.js';
+import { mergeProject, withoutKept, standHash, shiftBasis, basisZurueck, neueKopien } from './merge.js';
 import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -573,6 +573,7 @@ function initTabs() {
     else if (msg.type === 'ansicht') startUi.reloadAnsicht();
     else if (msg.type === 'papierkorb') startUi.reloadTrash();
     else if (msg.type === 'sicherung') startUi.reloadSicherung();
+    else if (msg.type === 'profil') kvGet('profil').then((p) => { if (p) profilVonDort(p); });
   });
   // ältere Tabs sollen weiter merken, dass noch ein Tab offen ist (sie warnen dann selbst)
   send('hello');
@@ -667,15 +668,18 @@ function restoreMergeGen(mg) {
   if (mg < state.mergeGen) {
     let fremd = false;
     let written = false;
+    let verloren = false;
     for (let g = state.mergeGen - 1; g >= mg; g--) {
       const e = mergeLog[g];
       if (!e) continue;
       if (e.before !== e.after) fremd = true;
       if (e.written) written = true;
-      state.basis = shiftBasis(state.basis, e.before, e.after, 'before');
+      if (e.written && e.verworfen && e.before !== e.after) verloren = true;
+      state.basis = basisZurueck(state.basis, e);
     }
     state.saved = null;
-    if (fremd) toast('Zusammenführung zurückgenommen. Beim nächsten Speichern kommen die Änderungen von dort wieder dazu – was du hier zurückgenommen hast, bleibt zurückgenommen.', 9000);
+    if (verloren) toast('Zusammenführung zurückgenommen. Was du dabei mit «Meine» bzw. «Gelöscht lassen» verworfen hast, ist schon aus der Datei überschrieben und kommt nicht wieder; die übrigen Änderungen von dort kommen beim nächsten Speichern wieder dazu.', 12000);
+    else if (fremd) toast('Zusammenführung zurückgenommen. Beim nächsten Speichern kommen die Änderungen von dort wieder dazu – was du hier zurückgenommen hast, bleibt zurückgenommen.', 9000);
     else toast(written ? 'Zusammenführung zurückgenommen – beim nächsten Speichern auch in der Datei.' : 'Zusammenführung zurückgenommen.', 6000);
   } else {
     for (let g = state.mergeGen; g < mg; g++) {
@@ -903,6 +907,7 @@ async function askIssued(listId, basis, fromIssue, { sorteText = '', onlySorte =
 let offeredAt = 0;
 let printedStart = false; // Strg+P auf der Übersicht: gedruckt wurde die Projekttabelle, keine Liste
 let printedUnrevised = false; // Strg+P aus einer geänderten Zelle einer abgegebenen Liste (Frage kam erst danach)
+let printedFehler = 0; // Strg+P mit Fehlerpositionen (die Rückfrage vor dem Druck kommt nur beim Knopf «Drucken»)
 // l, stamp: die gedruckte bzw. exportierte Liste und ihr Stand (beim Start des Exports festgehalten)
 function offerIssue(l = liste(), stamp = contentStamp(l)) {
   if (l.status === 'abgegeben' || !(l.art === 'matten' ? l.matten.length : l.positionen.length)) return;
@@ -982,6 +987,20 @@ function dsOptions(selected) {
 // Felder des Entwurfs aus dem Zustand füllen (nach Kachelwahl, Laden, Ziehen, Rückgängig)
 // force: auch das Feld mit dem Fokus neu füllen (nach Hinzufügen, Verwerfen, Positionswechsel – sonst stünde dort der
 // alte Text, während der Entwurf schon leer ist)
+// Meldung zu einer ungültigen Eingabe im Entwurf (draft.roh, E-2/E-4): Feld, Wert, erlaubter Bereich
+function rohMeldung(d, key) {
+  const text = rohText(d, key) ?? '';
+  const [art, k] = key.split(':');
+  if (key === 'pos') return `Pos. «${text}»: eine ganze Zahl von 1 bis 99999 – leer lassen für die nächste Nummer.`;
+  if (key === 'rolleMm') return `Eigener Rollen-Ø «${text}»: in mm von ${ROLL_MM.min} bis ${ROLL_MM.max}.`;
+  if (art === 'leg') return legLengthCheck(text, Number(k) + 1).error || `Schenkel ${Number(k) + 1} «${text}» ist ungültig.`;
+  if (art === 'ang') return angleCheck(text, { label: `Winkel nach Schenkel ${Number(k) + 1}` }).error || `Winkel «${text}» ist ungültig.`;
+  const tpl = templateById(d.form.vorlage);
+  const def = tpl && tpl.params.find((p) => p.key === k);
+  if (def && def.kind === 'angle') return angleCheck(text, { label: def.label, min: def.min, max: def.max }).error || `${def.label} «${text}» ist ungültig.`;
+  return `${def ? def.label : 'Mass'} «${text}»: Länge in cm von 1 bis ${LIMITS.laenge / 10}.`;
+}
+
 function renderDraftFields({ force = false } = {}) {
   const d = state.draft;
   const typing = (el) => !force && document.activeElement === el;
@@ -994,7 +1013,14 @@ function renderDraftFields({ force = false } = {}) {
   $('saveAsNewButton').hidden = !editing;
   $('cancelEditButton').hidden = !editing;
   $('posCard').classList.toggle('editing', editing);
-  if (!typing($('posInput'))) { $('posInput').value = d.pos ?? ''; plain($('posInput')); }
+  // ungültige Eingabe (draft.roh, auch nach dem Neuladen) bleibt rot mit ihrer Meldung (E-2)
+  const rohFeld = (el, key, wert) => {
+    const t = rohText(d, key);
+    el.value = t ?? wert;
+    el.classList.toggle('invalid', t !== null);
+    el.title = t !== null ? rohMeldung(d, key) : '';
+  };
+  if (!typing($('posInput'))) rohFeld($('posInput'), 'pos', d.pos ?? '');
   if (!typing($('stkInput'))) {
     const stk = stkFieldText(d); // ungültige Eingabe (auch nach dem Neuladen) bleibt rot mit ihrer Meldung
     $('stkInput').value = stk.text;
@@ -1006,7 +1032,7 @@ function renderDraftFields({ force = false } = {}) {
   const customRoll = isCustomRoll(d.rolle);
   $('rolleSelect').value = customRoll ? 'eigen' : d.rolle;
   $('rolleMmLabel').hidden = !customRoll;
-  if (!typing($('rolleMm'))) { $('rolleMm').value = customRoll ? String(d.rolle) : ''; $('rolleMm').classList.remove('invalid'); }
+  if (!typing($('rolleMm'))) { if (customRoll) rohFeld($('rolleMm'), 'rolleMm', String(d.rolle)); else { $('rolleMm').value = ''; plain($('rolleMm')); } }
   renderBendRolls(true);
   if (!typing($('bemInput'))) $('bemInput').value = d.bemerkung || '';
   const tpl = templateById(d.form.vorlage);
@@ -1021,7 +1047,8 @@ function renderDraftFields({ force = false } = {}) {
       }
       const unit = p.kind === 'angle' ? '°' : 'cm';
       const shown = p.kind === 'angle' ? String(value) : cmText(value);
-      return `<label>${esc(p.label)} <small>${unit}</small><input type="text" inputmode="decimal" data-param="${p.key}" value="${esc(shown)}"></label>`;
+      const roh = rohText(d, `param:${p.key}`);
+      return `<label>${esc(p.label)} <small>${unit}</small><input type="text" inputmode="decimal" data-param="${p.key}" value="${esc(roh ?? shown)}"${roh !== null ? ` class="invalid" title="${esc(rohMeldung(d, `param:${p.key}`))}"` : ''}></label>`;
     }).join('');
   } else {
     $('paramFields').dataset.tpl = '';
@@ -1047,7 +1074,10 @@ function syncFormFieldValues() {
   $('paramFields').querySelectorAll('[data-param]').forEach((el) => {
     const p = tpl.params.find((x) => x.key === el.dataset.param);
     const value = d.form.params ? d.form.params[p.key] : p.def;
-    el.value = p.kind === 'angle' ? String(value) : cmText(value);
+    const roh = rohText(d, `param:${p.key}`);
+    el.value = roh ?? (p.kind === 'angle' ? String(value) : cmText(value));
+    el.classList.toggle('invalid', roh !== null);
+    el.title = roh !== null ? rohMeldung(d, `param:${p.key}`) : '';
   });
 }
 
@@ -1613,7 +1643,8 @@ function initPicking() {
     if (r.error) { $('quickHint').textContent = r.error.startsWith('Masse fehlen') ? 'Masse fehlen noch (z. B. 45-15-54-50)' : `⚠ ${r.error}`; return; }
     const p = r.position;
     const tpl = templateById(p.form.vorlage);
-    $('quickHint').textContent = `→ ${p.stk} Stk. · Ø ${p.ds}${p.rolle !== 'd3' ? ` · ${rollLabel(p.rolle)}` : ''} · ${tpl ? tpl.name : 'freie Form'} ${formTextFull(p.form.schenkel)}${p.bemerkung ? ` · «${p.bemerkung}»` : ''}`;
+    const fehler = checkPosition(p).find((m) => m.level === 'error');
+    $('quickHint').textContent = `→ ${p.stk} Stk. · Ø ${p.ds}${p.rolle !== 'd3' ? ` · ${rollLabel(p.rolle)}` : ''} · ${tpl ? tpl.name : 'freie Form'} ${formTextFull(p.form.schenkel)}${p.bemerkung ? ` · «${p.bemerkung}»` : ''}${fehler ? ` · ⚠ ${fehler.text}` : ''}`;
   };
   quick.addEventListener('input', hint);
   quick.addEventListener('keydown', (event) => {
@@ -1622,6 +1653,9 @@ function initPicking() {
     event.stopPropagation(); // Strg+Enter wie Enter: die getippte Zeile, nicht den Entwurf im Editor
     const r = parseQuickLine(quick.value, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
     if (r.error) { quick.classList.add('invalid'); toast(r.error, 6000); return; }
+    // Fehler (nicht herstellbar) wie im Editor: nicht anlegen (Gesamtprüfung 26.12.2026, G-6)
+    const fehler = checkPosition(r.position).find((m) => m.level === 'error');
+    if (fehler) { quick.classList.add('invalid'); toast(`Nicht angelegt: ${fehler.text}`, 8000); return; }
     const { n, cut } = appendPositions([r.position], { select: false });
     if (n) {
       quick.value = '';
@@ -1644,7 +1678,8 @@ function renderBetonOut() {
   out.title = '';
   if (v === null) { out.textContent = ''; return; }
   if (Number.isNaN(v)) {
-    out.textContent = 'ungültig: über 0 bis 100\u00a0000\u00a0m³'; // geschützt: «100 000 m³» bricht nicht um
+    // Zahl ausserhalb der Spanne oder gar keine Zahl («12a», «1 5»): verschiedene Meldungen (E-5)
+    out.textContent = betonAusserhalb(l.beton) ? 'ungültig: über 0 bis 100\u00a0000\u00a0m³' : 'ungültig: keine Zahl'; // geschützt: «100 000 m³» bricht nicht um
     out.title = `Betonvolumen «${l.beton}»: Zahl in m³ über 0 bis 100 000 oder Rechnung wie 12.5×8×0.25 eingeben.`;
     out.classList.add('warn');
     return;
@@ -1799,9 +1834,12 @@ function focusBendRoll(i) {
 }
 
 function renderLegsTable() {
-  const legs = state.draft.form.schenkel;
-  const rows = legs.map((s, i) => `<tr data-leg="${i}"><td class="label">${i + 1}</td><td><input type="text" inputmode="decimal" data-leg-l="${i}" value="${esc(cmText(s.L))}" aria-label="Schenkel ${i + 1} in cm"></td><td class="unit">cm</td>`
-    + `<td>${i < legs.length - 1 ? `<input type="text" inputmode="decimal" data-leg-a="${i}" value="${esc(String(s.A))}" aria-label="Winkel nach Schenkel ${i + 1}">` : ''}</td><td class="unit">${i < legs.length - 1 ? '°' : ''}</td>`
+  const d = state.draft;
+  const legs = d.form.schenkel;
+  // ungültige Eingabe (draft.roh) bleibt rot mit ihrer Meldung (E-2)
+  const feld = (key, wert) => { const t = rohText(d, key); return `value="${esc(t ?? wert)}"${t !== null ? ` class="invalid" title="${esc(rohMeldung(d, key))}"` : ''}`; };
+  const rows = legs.map((s, i) => `<tr data-leg="${i}"><td class="label">${i + 1}</td><td><input type="text" inputmode="decimal" data-leg-l="${i}" ${feld(`leg:${i}`, cmText(s.L))} aria-label="Schenkel ${i + 1} in cm"></td><td class="unit">cm</td>`
+    + `<td>${i < legs.length - 1 ? `<input type="text" inputmode="decimal" data-leg-a="${i}" ${feld(`ang:${i}`, String(s.A))} aria-label="Winkel nach Schenkel ${i + 1}">` : ''}</td><td class="unit">${i < legs.length - 1 ? '°' : ''}</td>`
     + `<td class="tools"><button type="button" class="icon" data-leg-del="${i}" title="Schenkel löschen" aria-label="Schenkel ${i + 1} löschen"${legs.length < 2 ? ' disabled' : ''}>✕</button></td></tr>`);
   $('legsTable').innerHTML = `<thead><tr><th></th><th>Länge</th><th></th><th>Winkel danach</th><th></th><th></th></tr></thead><tbody>${rows.join('')}</tbody>`;
 }
@@ -1820,9 +1858,12 @@ function initDraftFields() {
     changeDraft((d) => { d.rolle = v; }, { fields: true });
   });
   $('rolleMm').addEventListener('input', () => {
-    const r = sanitizeRoll($('rolleMm').value, null);
+    const text = $('rolleMm').value;
+    const r = sanitizeRoll(text, null);
+    // ungültig: Rohtext in den Entwurf, die Rolle bleibt (E-2)
+    changeDraft((d) => { if (r !== null) { rohWeg(d, 'rolleMm'); d.rolle = r; } else rohSetzen(d, 'rolleMm', text); }, { key: 'rolleMm' });
     $('rolleMm').classList.toggle('invalid', r === null);
-    if (r !== null) changeDraft((d) => { d.rolle = r; }, { key: 'rolleMm' });
+    $('rolleMm').title = r === null ? rohMeldung(state.draft, 'rolleMm') : '';
   });
   // Rolle einzelner Biegungen (R am Schenkel vor der Biegung)
   $('bendRollFields').addEventListener('change', (event) => {
@@ -1888,8 +1929,13 @@ function initDraftFields() {
   });
   $('posInput').addEventListener('input', () => {
     const v = parseNumber($('posInput').value);
-    $('posInput').classList.toggle('invalid', v !== null && !(Number.isFinite(v) && v > 0 && v <= 9999));
-    changeDraft((d) => { d.pos = Number.isFinite(v) && v > 0 ? Math.round(v) : null; }, { key: 'pos' });
+    // keine ganze Zahl («1,5») ist ungültig, nicht still gerundet (E-3); ungültig: Rohtext in den Entwurf, die Nummer bleibt
+    // (E-2). Bis 99999 wie in der Datei (G-2)
+    const text = $('posInput').value;
+    const ok = v === null || (Number.isInteger(v) && v > 0 && v <= 99999);
+    changeDraft((d) => { if (ok) { rohWeg(d, 'pos'); d.pos = v; } else rohSetzen(d, 'pos', text); }, { key: 'pos' });
+    $('posInput').classList.toggle('invalid', !ok);
+    $('posInput').title = ok ? '' : rohMeldung(state.draft, 'pos');
   });
   $('bemInput').addEventListener('input', () => changeDraft((d) => { d.bemerkung = $('bemInput').value; }, { key: 'bem' }));
   $('paramFields').addEventListener('input', (event) => {
@@ -1904,11 +1950,19 @@ function initDraftFields() {
     const tooLong = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 > LIMITS.laenge;
     // Winkel über 180° (oder ausserhalb der Grenzen der Vorlage): rot mit Wert und Grund, der Entwurf bleibt (nie still gekappt)
     const ang = def.kind === 'angle' ? angleCheck(el.value, { label: def.label, min: def.min, max: def.max }) : null;
-    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort || tooLong || Boolean(ang && ang.error));
-    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : (ang ? ang.error : '');
-    if (raw === null || Number.isNaN(raw) || (ang && ang.error)) return;
-    const value = ang ? ang.value : Math.min(LIMITS.laenge, Math.max(10, Math.round(raw * 10)));
+    const bad = raw === null || Number.isNaN(raw) || tooShort || tooLong || Boolean(ang && ang.error);
+    // ungültig: Rohtext in den Entwurf, der Wert bleibt – nie still auf 2000 cm bzw. 1 cm gekappt (E-2, G-1)
+    if (bad) {
+      changeDraft((d) => { rohSetzen(d, `param:${def.key}`, el.value); }, { key: `param:${def.key}` });
+      el.classList.add('invalid');
+      el.title = rohMeldung(state.draft, `param:${def.key}`);
+      return;
+    }
+    el.classList.remove('invalid');
+    el.title = '';
+    const value = ang ? ang.value : Math.round(raw * 10);
     changeDraft((d) => {
+      rohWeg(d, `param:${def.key}`);
       d.form.params = { ...(d.form.params || defaultParams(tpl)), [def.key]: value };
       d.form.schenkel = carryRolls(toSchenkel(tpl, d.form.params), d.form.schenkel);
     }, { key: `param:${def.key}` });
@@ -1938,8 +1992,8 @@ function initDraftFields() {
       const c = legLengthCheck(el.value, i + 1);
       el.classList.toggle('invalid', Boolean(c.error));
       el.title = c.error;
-      if (c.error) return;
-      changeDraft((d) => { d.form.schenkel[i].L = c.mm; }, { key: `leg:${i}` });
+      // ungültig: Rohtext in den Entwurf, die Länge bleibt (E-2)
+      changeDraft((d) => { if (c.error) rohSetzen(d, `leg:${i}`, el.value); else { rohWeg(d, `leg:${i}`); d.form.schenkel[i].L = c.mm; } }, { key: `leg:${i}` });
       return;
     }
     if (el.dataset.legA === undefined) return;
@@ -1948,8 +2002,7 @@ function initDraftFields() {
     const c = angleCheck(el.value, { label: `Winkel nach Schenkel ${i + 1}` });
     el.classList.toggle('invalid', Boolean(c.error));
     el.title = c.error;
-    if (c.error) return;
-    changeDraft((d) => { d.form.schenkel[i].A = c.value; }, { key: `ang:${i}` });
+    changeDraft((d) => { if (c.error) rohSetzen(d, `ang:${i}`, el.value); else { rohWeg(d, `ang:${i}`); d.form.schenkel[i].A = c.value; } }, { key: `ang:${i}` });
   });
   $('legsTable').addEventListener('focusin', (event) => {
     const row = event.target.closest('tr[data-leg]');
@@ -2038,6 +2091,12 @@ function addOrUpdate(asNew) {
   if (bad) {
     toast(bad.title && bad.title.includes('«') ? `Eingabe prüfen: ${bad.title}` : badFieldText(bad), 6000);
     bad.focus();
+    return false;
+  }
+  const roh = rohAktiv(d)[0]; // ungültige Eingabe im Entwurf, deren Feld gerade nicht zu sehen ist (E-2)
+  if (roh) {
+    toast(`Eingabe prüfen: ${rohMeldung(d, roh)}`, 6000);
+    renderDraftFields({ force: true });
     return false;
   }
   const errors = checkPosition(d).filter((m) => m.level === 'error');
@@ -2446,14 +2505,9 @@ function renderSummary() {
     + (rows.length ? rows.map((r) => `<tr><td>${r.ds}</td><td class="num">${fixed(r.m, 2)}</td><td class="num muted">${fixed(r.kgm, 3)}</td><td class="num">${fixed(r.kg, 2)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">–</td></tr>')
     + `</tbody><tfoot><tr><td>Total</td><td class="num">${fixed(totalM, 2)} m</td><td></td><td class="num">${fixed(totalKg, 2)} kg</td></tr></tfoot></table></div>`;
   // Gewicht je Bearbeitungsgrad (Figurenliste SSHV): danach verrechnet die Biegerei (RL 7) – nur zur Abschätzung
-  const bg = { 1: 0, 2: 0, S: 0 };
-  let unsure = 0;
-  for (const p of liste().positionen) {
-    const r = rowParts(p);
-    if (r.fig.bg === 'Fix') continue;
-    bg[r.fig.bg] += r.f.kgTotal;
-    if (!r.fig.known) unsure += r.f.kgTotal;
-  }
+  // je Ø aus dem Zusammenzug verteilt (weightByBg): 1 + 2 + S ergibt genau «Total bearbeitet»
+  const bg = weightByBg(liste());
+  const unsure = bg.frei;
   const bgLine = s.totalBearbKg > 0
     ? `<p class="sum-bg" title="${esc(`Bearbeitungsgrad je Position nach ${SSHV_SOURCE}. BG S: Biegerolle ≠ d3, geschlossene Bügel unter 21 cm und Formen ausserhalb der Figurenliste (RL 7.3–7.4). Freie Formen ordnet die Biegerei zu – hier unter S gezählt.`)}">Bearbeitet nach Bearbeitungsgrad: `
       + `<span>BG 1 <b>${fixed(bg[1], 2)} kg</b></span><span>BG 2 <b>${fixed(bg[2], 2)} kg</b></span><span>BG S <b>${fixed(bg.S, 2)} kg</b>${unsure > 0 ? ` <span class="muted">(davon freie Formen ${fixed(unsure, 2)} kg)</span>` : ''}</span></p>`
@@ -3320,7 +3374,7 @@ async function mergeIntoHere(cur, id = state.model.projekt.id) {
     toast(`Nicht gespeichert: Zusammen mit dem Stand von ${who} wären es ${r.overflow} Listen, ein Projekt hat höchstens ${MAX_LISTEN}. Bitte Listen in ein eigenes Projekt verschieben oder hier löschen und nochmals speichern – die Datei ist unverändert.`, 12000);
     return null;
   }
-  applyMerged(r.changed ? r.model : null, cur.json, fremd);
+  applyMerged(r.changed ? r.model : null, cur.json, fremd, r.conflicts);
   const parts = [];
   if (fremd && r.changed) parts.push(`Die Datei baut nicht auf deinem letzten Stand auf (${von ? `von ${von} ` : ''}aus einer anderen Fassung gespeichert) – zusammengeführt, ohne zu wissen, welche Seite neuer ist.`);
   const taken = [...r.fromTheirs.map((x) => `«${x.title}»${WHAT[x.what] || ''}`), ...r.headFromTheirs.map((f) => HEAD_LABELS[f] || f)];
@@ -3368,10 +3422,16 @@ function askConflict(c, von, fremd = false) {
 // danach das Schreiben, fragt das nächste Speichern nicht dieselben Konflikte nochmals (sonst zweite Kopie).
 // Ein eigener Schritt im Verlauf; Strg+Z darüber setzt auch die Basis zurück (restoreMergeGen).
 // fremd: die Datei baut nicht auf der Basis auf – Rückgängig führt danach ohne Basis zusammen.
-function applyMerged(model, fileJson, fremd = false) {
+// conflicts: die Entscheidungen (für Strg+Z: was mit «Meine»/«Gelöscht lassen» verworfen wurde, kommt nach dem Schreiben
+// nicht wieder). kopien: Listen, die das Zusammenführen als «… (Stand von …)» neu angelegt hat – Strg+Z nimmt sie auch aus
+// der Basis, damit sie beim nächsten Speichern aus der Datei wieder dazukommen, statt als «hier gelöscht» still aus der
+// Datei zu fallen (Gesamtprüfung 26.12.2026, D-1/D-5)
+function applyMerged(model, fileJson, fremd = false, conflicts = []) {
   if (!model) { setBasis(fileJson); return; }
+  const kopien = neueKopien(state.model, fileJson, model);
+  const verworfen = conflicts.some((c) => c.choice === 'mine' && (c.kind === 'beide' || c.kind === 'geloescht-hier'));
   mergeLog.length = state.mergeGen;
-  mergeLog.push({ before: fremd ? null : state.basis, after: fileJson });
+  mergeLog.push({ before: fremd ? null : state.basis, after: fileJson, kopien, verworfen });
   setBasis(fileJson);
   history.seal(); // die letzte eigene Änderung bleibt ein eigener Schritt
   const openId = liste().id;
@@ -4003,21 +4063,27 @@ async function chooseVersion(known, json, fileName, { team: inTeam = false, othe
       choices: [{ value: 'file', label: 'Dateistand öffnen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
     });
   }
-  const unsaved = !recordSaved(known);
+  // eine angefangene Position/Matte im Editor zählt wie eine ungesicherte Änderung (sie fiele sonst still weg:
+  // Gesamtprüfung 26.12.2026, D-2) – beim Dateistand bleibt der Stand aus dem Browser dann als Kopie
+  const entwurf = draftPending(known);
+  const unsaved = !recordSaved(known) || entwurf;
   // Team-Ordner: steht im Browser nichts über den zuletzt mit der Datei abgeglichenen Stand hinaus, gilt die Datei;
   // sonst eigenen Stand weiterführen (beim Speichern kommt dazu, was andere inzwischen in der Datei gespeichert haben)
   // oder den Dateistand öffnen. «Gesichert» genügt nicht: das kann ein Download sein, der nicht in der Datei steht.
-  if (inTeam && recordAtBasis(known)) return 'file';
+  const nurEntwurf = recordAtBasis(known);
+  if (inTeam && nurEntwurf && !entwurf) return 'file';
   if (inTeam) {
     return askChoice({
       title: 'Eigene Änderungen im Browser',
-      text: `Im Browser liegt ein Stand von «${projectTitle(kmodel, known.listIndex)}» (geändert ${ago(known.geaendert || Date.now())}), der nicht in «${fileName}» steht. Weiterführen: Beim Speichern kommen die Änderungen aus der Datei dazu. Dateistand: Der Stand aus dem Browser bleibt als Kopie.`,
+      text: nurEntwurf
+        ? `Im Browser liegt bei «${projectTitle(kmodel, known.listIndex)}» eine angefangene Eingabe im Editor (noch nicht hinzugefügt, geändert ${ago(known.geaendert || Date.now())}). Weiterführen: Sie bleibt im Editor, beim Speichern kommen die Änderungen aus der Datei dazu. Dateistand: Der Stand aus dem Browser bleibt mit ihr als Kopie.`
+        : `Im Browser liegt ein Stand von «${projectTitle(kmodel, known.listIndex)}» (geändert ${ago(known.geaendert || Date.now())}), der nicht in «${fileName}» steht. Weiterführen: Beim Speichern kommen die Änderungen aus der Datei dazu. Dateistand: Der Stand aus dem Browser bleibt als Kopie.`,
       choices: [{ value: 'mine', label: 'Meine weiterführen', primary: true }, { value: 'file', label: 'Dateistand öffnen' }, { value: 'cancel', label: 'Abbrechen' }],
     });
   }
   return askChoice({
     title: 'Dieses Projekt gibt es schon im Browser',
-    text: `«${fileName}» ist eine andere Fassung von «${projectTitle(kmodel, known.listIndex)}» (im Browser zuletzt geändert ${ago(known.geaendert || Date.now())}).${unsaved ? ' Der Stand im Browser ist nicht als Datei gespeichert – öffnest du die Datei, bleibt er als Kopie erhalten.' : ''}`,
+    text: `«${fileName}» ist eine andere Fassung von «${projectTitle(kmodel, known.listIndex)}» (im Browser zuletzt geändert ${ago(known.geaendert || Date.now())}).${entwurf && recordSaved(known) ? ' Im Editor steht eine angefangene Eingabe (noch nicht hinzugefügt) – öffnest du die Datei, bleibt der Stand aus dem Browser mit ihr als Kopie erhalten.' : unsaved ? ' Der Stand im Browser ist nicht als Datei gespeichert – öffnest du die Datei, bleibt er als Kopie erhalten.' : ''}`,
     choices: [{ value: 'file', label: 'Dateistand öffnen', primary: true }, { value: 'browser', label: 'Browser-Stand öffnen' }, { value: 'cancel', label: 'Abbrechen' }],
   });
 }
@@ -4066,7 +4132,9 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
     const json = JSON.stringify(opened);
     // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
     const linked = handle && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
-    // dasselbe Projekt liegt schon im Browser?
+    // dasselbe Projekt liegt schon im Browser? Ist es offen, zuerst den Stand nach der Frage zum Entwurf sichern – sonst
+    // läse die nächste Frage noch den verworfenen bzw. hinzugefügten Entwurf (Änderungsprüfung 1, A5)
+    if (id === state.model.projekt.id) await saveWorkNow();
     const known = await kvGet(pKey(id));
     if (known && known.model) {
       // gleiche Projekt-id, aber im Browser mit einer anderen Datei verknüpft (Variante, Konfliktkopie)?
@@ -4105,7 +4173,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       if (id === state.model.projekt.id) await saveWorkNow(); // offener Stand zuerst in den Browser, dann frisch lesen
       const fresh = (await kvGet(pKey(id))) || known;
       // Kopie, wenn der Browser-Stand in keiner Datei steht – im Team-Ordner auch, wenn er nicht der dieser Datei ist
-      const keep = !recordSaved(fresh) || (inTeam && !recordAtBasis(fresh));
+      const keep = !recordSaved(fresh) || (inTeam && !recordAtBasis(fresh)) || draftPending(fresh);
       if (keep && !(await keepAsCopy(fresh))) {
         if (id !== state.model.projekt.id) releaseLock(id);
         toast('Der Stand im Browser liess sich nicht als Kopie sichern (Speicher voll?). Die Datei wurde darum nicht geöffnet.', 9000);
@@ -4128,8 +4196,37 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
 }
 
 // ---------- Profil ----------
+// Mehrere Tabs teilen das Profil (files.js profilZusammen): geschrieben werden nur die hier geänderten Felder, in einer
+// Transaktion mit dem gespeicherten Stand; danach erfahren die anderen Tabs davon und übernehmen ihn (Gesamtprüfung
+// 26.12.2026, D-4)
+let profilGelesen = {};
+let profilKette = Promise.resolve();
 function saveProfile() {
-  kvSet('profil', sanitizeProfile(state.profile));
+  const mine = sanitizeProfile(state.profile);
+  profilKette = profilKette.then(() => {
+    const gelesen = profilGelesen;
+    let felder = [];
+    return kvUpdate('profil', (stored) => { const r = profilZusammen(stored, mine, gelesen); felder = r.felder; return r.profil; })
+      .then((saved) => {
+        if (saved === undefined) return;
+        const mf = profilFelder(mine);
+        for (const f of felder) profilGelesen[f] = mf[f];
+        profilVonDort(saved);
+        if (felder.length && tabs) { try { tabs.postMessage({ type: 'profil', tab: TAB_ID, v: 2 }); } catch { /* Kanal zu */ } }
+      });
+  });
+  return profilKette;
+}
+// gespeichertes Profil übernehmen (ein anderer Tab hat es geändert) und neu zeigen; den Profildialog nur, wenn darin
+// gerade nicht getippt wird
+function profilVonDort(stored) {
+  const r = profilUebernehmen(state.profile, stored, profilGelesen);
+  profilGelesen = r.gelesen;
+  if (!r.neu) return;
+  state.profile = r.profil;
+  renderPalette();
+  const dialog = $('profileDialog');
+  if (dialog.open && !dialog.contains(document.activeElement)) renderProfileDialog();
 }
 
 function renderProfileDialog() {
@@ -4438,11 +4535,36 @@ function initProfile() {
 }
 
 // ---------- Ausgaben (Module werden erst bei Bedarf geladen) ----------
+// Positionen bzw. Matten der Liste mit einem Fehler (in der Liste «!»; z. B. aus Schnelleingabe, Einfügen oder einer Datei):
+// vor dem Drucken und Exportieren nachfragen – sonst ginge eine nicht herstellbare Form still an die Biegerei
+// (Gesamtprüfung 26.12.2026, V1/G-8)
+function listenFehler(l) {
+  const out = [];
+  if (l.art === 'matten') {
+    for (const m of l.matten) { const e = checkMatte(m, { sorte: l.sorte }).find((x) => x.level === 'error'); if (e) out.push({ pos: m.pos, text: e.text }); }
+  } else {
+    for (const p of l.positionen) { const e = checkWithFigure(p).find((x) => x.level === 'error'); if (e) out.push({ pos: p.pos, text: e.text }); }
+  }
+  return out;
+}
+async function trotzFehlern(l) {
+  const f = listenFehler(l);
+  if (!f.length) return true;
+  const was = l.art === 'matten' ? (f.length === 1 ? 'Matte' : 'Matten') : (f.length === 1 ? 'Position' : 'Positionen');
+  const choice = await askChoice({
+    title: `${f.length} ${was} mit Fehler`,
+    text: `So lässt sich die Liste nicht herstellen (in der Liste mit «!» markiert): Pos. ${f[0].pos}: ${f[0].text}${f.length > 1 ? ` – dazu Pos. ${f.slice(1, 6).map((x) => x.pos).join(', ')}${f.length > 6 ? ' …' : ''}` : ''} Zuerst korrigieren oder trotzdem ausgeben?`,
+    choices: [{ value: 'cancel', label: 'Abbrechen', primary: true }, { value: 'go', label: 'Trotzdem ausgeben' }],
+  });
+  return choice === 'go';
+}
+
 async function runExport(kind) {
   $('exportMenu').open = false;
   if (!(await confirmDraft())) return; // geänderte Position im Editor: erst hinzufügen oder verwerfen
   const mat = isMatList();
   if (!(mat ? liste().matten.length : liste().positionen.length)) { toast('Die Liste hat noch keine Positionen.'); return; }
+  if (!(await trotzFehlern(liste()))) return;
   // Stand beim Start festhalten: wechselt während des Ladens die Liste, gilt der Export trotzdem dieser
   const model = outputModel();
   const base = fileBaseName(model);
@@ -4474,6 +4596,7 @@ async function runExport(kind) {
 
 async function printList() {
   if (!(await confirmDraft())) return;
+  if (!(await trotzFehlern(liste()))) return;
   await pruefeLogo();
   try {
     $('printArea').innerHTML = renderPrint(outputModel(), druckProfil());
@@ -4771,6 +4894,7 @@ async function init() {
 
   state.profile = sanitizeProfile(await kvGet('profil'));
   pruefeLogo().then((ok) => { if (!ok && $('profileDialog').open) renderProfileDialog(); });
+  profilGelesen = profilFelder(state.profile);
   // Bibliothek: was ältere Fassungen unter arbeit/zuletzt/dateien gesichert haben, übernehmen (auch von alten Tabs)
   let migrated = null;
   try { migrated = await migrate(); } catch (error) { console.warn(error); }
@@ -4779,7 +4903,9 @@ async function init() {
   // Link aus der Übersicht (Strg+Klick, neuer Tab): #p/<id> bzw. #f/<Ordner>/<Pfad> (öffnet, sobald der Ordner da ist).
   // Neuer Tab: das zuletzt geöffnete, das kein anderer Tab offen hat.
   const link = parseStartLink(location.hash);
-  if (link) window.history.replaceState(null, '', location.pathname + location.search);
+  // unbekannter Link (fremdes Präfix wie #e2. aus einer neueren Fassung, kaputte Kodierung): nicht still übergehen (X-4)
+  const fremderLink = !link && unbekannterLink(location.hash);
+  if (link || fremderLink) window.history.replaceState(null, '', location.pathname + location.search);
   if (link && link.f) pendingLink = link.f;
   // Nach der Übernahme aus einer älteren Fassung: deren offene Arbeit («arbeit»)
   let wanted = (link && link.id) || sessionGet('offen') || sessionGet('tab-projekt') || (migrated && migrated.offen) || null;
@@ -4814,6 +4940,7 @@ async function init() {
   // nimmt der Browser nichts mehr an und ist der Stand nicht als Datei gespeichert: vor dem Schliessen oder Neuladen
   // fragt der Browser nach (eigener Text ist dort nicht möglich)
   window.addEventListener('beforeunload', (event) => {
+    if (autosaveTimer) saveWorkNow(); // früher als pagehide: beim Neuladen kam die Sicherung aus pagehide nicht mehr an (D-3)
     if (!unsafeWork()) return;
     event.preventDefault();
     event.returnValue = '';
@@ -4961,6 +5088,7 @@ async function init() {
     // dabei an einer abgegebenen Liste geändert: die Frage «Revision anlegen?» kommt erst nach dem Druck (der Browser
     // lässt sich hier nicht aufhalten) – nach dem Druck sagen, was gedruckt wurde
     printedUnrevised = Boolean(pendingIssue && pendingIssue !== pending);
+    printedFehler = listenFehler(liste()).length; // Strg+P lässt sich nicht aufhalten: danach sagen (V1)
     try {
       $('printArea').innerHTML = renderPrint(outputModel(), druckProfil());
     } catch (error) {
@@ -4971,8 +5099,10 @@ async function init() {
     $('printArea').innerHTML = '';
     if (printedUnrevised) toast('Gedruckt wurde der eben geänderte Stand ohne Revisionsdreieck. Wer jetzt eine Revision anlegt, druckt danach nochmals.', 10000);
     else if (!printedStart && editorActive()) offerIssue();
+    if (printedFehler) toast(`Gedruckt mit ${printedFehler} ${isMatList() ? (printedFehler === 1 ? 'Matte' : 'Matten') : (printedFehler === 1 ? 'Position' : 'Positionen')} mit Fehler (in der Liste mit «!» markiert) – so lässt sich die Liste nicht herstellen.`, 10000);
     printedStart = false;
     printedUnrevised = false;
+    printedFehler = 0;
   });
 
   renderAll();
@@ -4986,11 +5116,23 @@ async function init() {
   watchSketchSize();
   watchListFit();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
-  window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });
+  window.addEventListener('hashchange', () => {
+    if (isShareHash(location.hash)) openShareHash();
+    else if (unbekannterLink(location.hash)) { window.history.replaceState(null, '', location.pathname + location.search); toast(LINK_UNBEKANNT, 9000); }
+  });
   if (rec && !startFirst) scheduleAutosave(); // geöffnet: für die Übersicht festhalten (nicht, solange nur die Übersicht offen ist)
   if (isShareHash(location.hash)) openShareHash();
   else if (blocked) reopenBlocked(blocked);
   else if (startFirst) startUi.show({ replace: true });
+  if (fremderLink) toast(LINK_UNBEKANNT, 9000);
+  else if (link && link.id && !(wantedRec && wantedRec.model)) toast('Das Projekt aus dem Link gibt es in diesem Browser nicht (mehr) – z. B. gelöscht oder in einem anderen Browser angelegt.', 9000);
+}
+
+const LINK_UNBEKANNT = 'Der Link lässt sich nicht öffnen: Der Teil nach «#» ist unbekannt oder beschädigt. Stammt er aus einer neueren Fassung von Eisenlister, hilft Neuladen der Seite.';
+// Teil nach «#», den die App nicht kennt: nicht leer, keine Übersicht, kein geteiltes Projekt, kein Link aus der Übersicht
+function unbekannterLink(hash) {
+  const h = String(hash || '');
+  return h !== '' && h !== '#' && h !== '#projekte' && !isShareHash(h) && !parseStartLink(h);
 }
 
 // Link aus der Übersicht: { id } für #p/<id>, { f: { key, path } } für #f/<Ordner>/<Pfad>; sonst null

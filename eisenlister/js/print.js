@@ -26,29 +26,43 @@ export function paginate(items, perPage = ROWS_PER_PAGE) {
 }
 
 const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-// lange Bemerkung (bis 200 Zeichen) in kleinerer Schrift, damit sie in die 21 mm hohe Zelle passt
-const bemClass = (n) => (n > 140 ? ' class="xs"' : n > 90 ? ' class="s"' : '');
-// Zeilen eines Textes bei höchstens n Zeichen je Zeile: Umbruch an Leerzeichen (nicht am geschützten), lange Wörter
-// irgendwo (print.css: overflow-wrap: anywhere)
-const wrapRows = (text, n) => lines(text).reduce((sum, line) => {
+// Zeichenbreiten in Arial/Helvetica (print.css), Tausendstel em – Liberation Sans hat dieselben Masse. Unbekannte Zeichen
+// zählen 1 em (lieber eine Zeile zu viel geschätzt).
+const AW = (() => {
+  const w = {};
+  const set = (chars, v) => { for (const ch of chars) w[ch] = v; };
+  set(' \u00a0!,./:;[\\]ftI', 278); set('ijl', 222); set("'", 191); set('"', 355); set('#$0123456789?_abdeghnopquäöüéèàâêëïîôû€–«»', 556);
+  set('%', 889); set('&ABEKPSVXYÄÉ', 667); set('()-`r²³', 333); set('*', 389); set('+<=>~×', 584); set('@', 1015);
+  set('CDHNRUwÜ', 722); set('FTZ', 611); set('GOQÖØ', 778); set('J', 500); set('L', 556); set('Mm', 833); set('W', 944);
+  set('^', 469); set('cksvxyzç', 500); set('{}', 334); set('|', 260); set('°', 400); set('ßø', 611); set('…—', 1000); set('‘’', 222); set('“”', 333);
+  return w;
+})();
+const charEm = (ch) => (AW[ch] ?? 1000) / 1000;
+// Zeilen eines Textes in einer Zeile von w em: Umbruch an Leerzeichen (nicht am geschützten), zu lange Wörter irgendwo
+// (print.css: overflow-wrap: anywhere) – wie der Browser, nach Breite statt nach Zeichenzahl
+const wrapRows = (text, w) => lines(text).reduce((sum, line) => {
   let rows = 0;
-  let used = n + 1;
+  let used = Infinity;
   for (const word of line.split(/ +/).filter(Boolean)) {
-    if (used + 1 + word.length <= n) { used += 1 + word.length; continue; }
-    const k = Math.ceil(word.length / n);
-    rows += k;
-    used = word.length - (k - 1) * n;
+    const ww = [...word].reduce((a, ch) => a + charEm(ch), 0);
+    if (used + charEm(' ') + ww <= w) { used += charEm(' ') + ww; continue; }
+    rows += 1;
+    used = 0;
+    if (ww <= w) { used = ww; continue; }
+    for (const ch of word) { if (used + charEm(ch) > w) { rows += 1; used = charEm(ch); } else used += charEm(ch); }
   }
   return sum + Math.max(1, rows);
 }, 0);
-// Bemerkung der Positionsliste (30 mm breit, 21 mm hoch): Biegerolle auf eigener Zeile, darunter der Text. Die Stufe
-// richtet sich nach den Zeilen, nicht nach den Zeichen – die Zeile der Biegerolle bricht für sich um. Zeichen je Zeile
-// und Zeilen je Stufe im Browser nachgemessen (8.5 pt: 5 Zeilen, s: 6, xs: 8; Arial, deutsche Bemerkungen).
-const BEM_STEPS = [['', 18, 5], [' class="s"', 21, 6]];
-export const posBemClass = (roll, bem) => {
+// Bemerkung in der 21 mm hohen Zelle (Positionen und gebogene Matten 30 mm breit, flache Matten 41 mm): Biegerolle auf
+// eigener Zeile, darunter der Text. Die Stufe richtet sich nach den Zeilen; Textbreite 26.4 mm bzw. 37.4 mm (gemessen
+// 26.75 mm in der 30-mm-Spalte, etwas Reserve). Stufen: Schrift pt, Zeilen in 21 mm (print.css, im Browser nachgemessen).
+// Gesamtprüfung 26.12.2026: vorher nach Zeichen geschätzt – Bemerkungen mit langen Wörtern wurden ab etwa 100 Zeichen
+// still abgeschnitten, 200 Zeichen immer; passt nicht einmal die kleinste Stufe, zeigt «…» das Ende an (print.css .voll).
+const BEM_STEPS = [['', 8.5, 5], [' class="s"', 7.4, 6], [' class="xs"', 6.4, 8], [' class="xxs"', 5.4, 10]];
+export const posBemClass = (roll, bem, textMm = 26.4) => {
   const text = String(bem || '').replace(/\s*\n\s*/g, ' ');
-  const step = BEM_STEPS.find(([, n, max]) => wrapRows(roll, n) + wrapRows(text, n) <= max);
-  return step ? step[0] : ' class="xs"';
+  const step = BEM_STEPS.find(([, pt, max]) => { const w = textMm / (pt * 0.352778); return wrapRows(roll, w) + wrapRows(text, w) <= max; });
+  return step ? step[0] : ' class="xxs voll"';
 };
 const br = (text) => lines(text).map(esc).join('<br>');
 
@@ -155,7 +169,18 @@ const stripFeld = (label, wert) => ({
   lo: Math.max(stueckMin(label, 7.5), stueckMin(wert, 12, true)) + STRIP_RAND,
   hi: Math.max(stueckMax(label, 7.5), stueckMax(wert, 12, true)) + STRIP_RAND,
 });
+// Passen die längsten untrennbaren Stücke beider Nr. nicht nebeneinander (Summe über 2 × 1fr, nach oben gerechnet), liefe
+// der Streifen über die Seite hinaus: Listen-Nr. abgeschnitten, «n/m» ausserhalb (Gesamtprüfung 26.12.2026, O-2). Dann
+// «pp-strip lang» (print.css): beide Felder gleich breit, eine Nr. bricht notfalls mitten im Wort um. Sonst bleibt alles wie bisher.
+export function stripLang(l) {
+  return stripFeld('Plan Nr.', l.planNr).hi + stripFeld(listLabel(l), l.listeNr).hi > 2 * STRIP_FR;
+}
 export function stripMm(l) {
+  if (stripLang(l)) {
+    const w = STRIP_FR - STRIP_RAND;
+    const rows = Math.max(zeilen(l.sorte, 30 - STRIP_RAND, 12, true), textZeilen(l.planNr, w, 12, true), textZeilen(l.listeNr, w, 12, true));
+    return K.strip + (rows - 1) * K.stripZeile;
+  }
   const plan = stripFeld('Plan Nr.', l.planNr);
   const liste = stripFeld(listLabel(l), l.listeNr);
   const breite = (a, b) => Math.max(a.lo, Math.min(STRIP_FR, 2 * STRIP_FR - b.hi)) - STRIP_RAND;
@@ -177,8 +202,11 @@ export function logoMass(profile, variante, logoMm) {
   const v = profile && profile.logo ? logoVerhaeltnis(profile.logo) : null;
   if (!v) return { h: logoMm, w: maxW, wMin: 0 };
   if (v.nurVerhaeltnis) {
-    const w = auf(Math.min(maxW, logoMm / v.r));
-    return { w, h: auf(w * v.r), wMin: w, fest: true };
+    // Breite und Höhe in derselben Einheit: Chrome zeichnet das Bild in deren Verhältnis (rBild) – ein Rahmen im viewBox-Verhältnis
+    // verkleinerte es mit object-fit: contain auf 1 × 2.6 mm (Änderungsprüfung 8, Ä8-1)
+    const r = v.rBild || v.r;
+    const w = auf(Math.min(maxW, logoMm / r));
+    return { w, h: auf(w * r), wMin: w, fest: true };
   }
   const fit = (w, h) => { const s = Math.min(1, maxW / w, logoMm / h); return { w: w * s, h: h * s }; };
   const a = fit(v.w * PX_MM, v.h * PX_MM);
@@ -231,12 +259,15 @@ function flexBreite(a, b, avail) {
   return Math.max(0, a.minLo, avail - b.max, Math.min(anteil, avail - b.min));
 }
 // Listen-/Plan-Nr. (print.css .pp-nr: Raster auto/auto, 4 mm Abstand): Beschriftungen 8.5 pt, Nummern 13 pt fett
-function nrMass(l) {
+// breitestes Zeichen: kleinste Breite eines Textes mit overflow-wrap: anywhere (Deckblatt «lang»)
+const zeichenMax = (texte, pt, fett = false, f = textMm) => Math.max(0, ...texte.flatMap((x) => [...String(x)].map((ch) => f(ch, pt, fett))));
+function nrMass(l, lang = false, nrMin = 0) {
   const labels = [listLabel(l), 'Zu Plan Nr.'];
   const nums = [l.listeNr || '', l.planNr || ''];
   const lab = breiten(labels, 8.5);
-  const num = breiten(nums, 13, true);
-  return { labels, nums, lab, num, box: { max: lab.max + 4 + num.max, maxLo: lab.maxLo + 4 + num.maxLo, min: lab.min + 4 + num.min, minLo: lab.minLo + 4 + num.minLo } };
+  const num0 = breiten(nums, 13, true);
+  const num = lang ? { ...num0, min: Math.max(nrMin, zeichenMax(nums, 13, true)), minLo: Math.max(nrMin, zeichenMax(nums, 13, true, textMmMin)) } : num0;
+  return { labels, nums, lab, num, lang, box: { max: lab.max + 4 + num.max, maxLo: lab.maxLo + 4 + num.maxLo, min: lab.min + 4 + num.min, minLo: lab.minLo + 4 + num.minLo } };
 }
 // Rasterspalten auto/auto in der Breite avail (CSS Grid): jede Spalte so breit wie ihr kleinstes Stück, der Rest zu gleichen
 // Teilen, bis eine ihren ganzen Text fasst; passen beide, wird der Rest geteilt. Gibt die Breite der Beschriftungen.
@@ -259,7 +290,7 @@ function nrHoehe(n, w) {
   const lw = labGanz ? Infinity : Math.max(0.1, rasterLinks(avail, L.minLo, L.maxLo, N.min, N.max));
   const nw = numGanz ? Infinity : Math.max(0.1, avail - rasterLinks(avail, L.min, L.max, N.minLo, N.maxLo));
   const row = (i) => (!n.nums[i] ? textZeilen(n.labels[i], lw, 8.5, false, 0, false) * K.nrLabel
-    : Math.max(textZeilen(n.labels[i], lw, 8.5, false, 0, false) * K.nrLabel + K.nrZeile - K.nrLabel, textZeilen(n.nums[i], nw, 13, true, 0, false) * K.nrZeile));
+    : Math.max(textZeilen(n.labels[i], lw, 8.5, false, 0, false) * K.nrLabel + K.nrZeile - K.nrLabel, textZeilen(n.nums[i], nw, 13, true, 0, Boolean(n.lang)) * K.nrZeile));
   return row(0) + row(1) + K.nrGap;
 }
 
@@ -268,12 +299,62 @@ function nrHoehe(n, w) {
 // gewählten Kopf hat ein SVG nur mit viewBox seine Grösse im Inline-Stil (logoImg). bisher: Kopf wie bis 83b16b9 ohne
 // Inline-Stil – dort zählt ein solches SVG für die Breite des Projektverfassers nicht mit und nimmt dann doch bis 45 mm
 // davon (der Text wird schmaler, oft nur ein Wort je Zeile).
+// Passen das längste untrennbare Stück des Projektverfassers (needV) und das der Nr. (needN; beide nach oben gerechnet)
+// nicht nebeneinander in den Platz R (ohne Logo vor dem Projektverfasser, Beschriftungen und Abstand der Nr.; bei Kopf B
+// höchstens bis zum Logo rechts), liefe sonst die Nr. über die Seite (O-3) oder der Projektverfasser würde verdeckt bzw.
+// abgeschnitten (F1, Kopf B). Dann bekommt jede Seite ihren Bedarf, aber nur bis zur Hälfte von R, mehr, soweit die andere
+// weniger braucht; Mindestbreiten (min-width) halten das fest, was darüber hinausgeht, bricht mitten im Wort um
+// (overflow-wrap: anywhere, print.css «lang»). 'nr': der Projektverfasser behält ganze Wörter, nur die Nr. bricht (Ä2-4: mit
+// breitem Logo sonst auf 4 mm gedrückt); 'beide': auch sein längstes Wort bricht (Ä3-1, Abnahme N3: ein langes Wort drückte
+// die Nr. sonst auf 12–55 mm, «5012 / 7- / 101.1», Kopf bis 117 mm). '' = alles wie bisher.
+// Kopf wie bisher (bisher) mit einem SVG nur mit viewBox vor dem Projektverfasser: das Logo hat dort keinen Inline-Stil (Druck
+// byteweise wie 83b16b9, Test K2-3), nimmt 45 mm, zählt für die Breite der Spalte aber nicht mit – eine Mindestbreite am Text
+// schob ihn über die Nr. (Ä4-1), ohne Mindestbreite wurde er auf 12–19 mm gedrückt (Ä5-1, live so). Dort gilt die Mindestbreite
+// darum für die ganze Spalte (spalte: Logo + 4 mm + Projektverfasser), nur wenn ohnehin etwas umbricht. Nicht bei einer Grösse in
+// ex/ch/vw … (groesseOffen): dort ist die Logobreite unbekannt (z. B. 15 mm statt 45, oder gar nicht sichtbar) – wie 4c4515d nur
+// die Nr. umbrechen, ohne Mindestbreiten (Änderungsprüfung 6, Ä6-2, Ä6-3)
+export function kopfBreiten(p, profile, kopf = sanitizeKopf(profile && profile.kopf), logoMm = kopf.logoHoehe, bisher = false) {
+  if (bisher && kopf.variante === 'A' && profile && profile.logo && logoMm === LOGO_HOEHE.standard && (logoVerhaeltnis(profile.logo) || {}).nurVerhaeltnis) {
+    const kb = kopfBreiten(p, profile, kopf, logoMm);
+    if (logoVerhaeltnis(profile.logo).groesseOffen) return { art: kb.art && 'nr', v: 0, n: 0 };
+    return kb.v ? { ...kb, spalte: Math.ceil((logoMass(profile, 'A', logoMm).w + 4 + kb.v) * 100) / 100 } : kb;
+  }
+  const zeilen = lines(p.verfasser).length ? lines(p.verfasser) : ['Projektverfasser'];
+  const t = breiten(zeilen, 9);
+  const n = nrMass(p.listen[0]);
+  const logo = Boolean(profile && profile.logo);
+  const avail = 188 - 6;
+  const logoB = kopf.variante === 'B' && logo ? logoMass(profile, 'B', logoMm).w : 0;
+  const vor = kopf.variante === 'A' && logo ? logoMass(profile, 'A', logoMm).w + 4 : 0;
+  if (t.min + vor + Math.max(logoB, n.box.min) <= avail) return { art: '', v: 0, n: 0 };
+  const ab = (x) => Math.max(0, Math.floor(x * 100) / 100);
+  // ganze Wörter im Projektverfasser, solange der Nr. ihr Mass nach unten gerechnet bleibt («M-50127-101.1» trennt der Browser
+  // nach «50127-») oder 80 % der Hälfte (Änderungsprüfung 4, Ä4-2: sonst brachen nahe der Grenze beide, ohne dass die Nr. ganz
+  // blieb) – zuerst mit ganzer Beschriftung («Betonstahlliste Nr.» einzeilig, Ä4-3), sonst darf sie umbrechen wie live
+  for (const lab of [n.lab.max, n.lab.min]) {
+    const Rl = avail - vor - lab - 4;
+    const raum = Rl - t.min; // Kopf B: das Logo steht nicht neben der Nr., es begrenzt nur den Projektverfasser
+    // v: Mindestbreite des Projektverfassers – sonst drückt eine lange Nr. (max-content) die Spalte unter das Wort, das dann
+    // rechts abgeschnitten wird (overflow: hidden)
+    if (t.min <= avail - vor - logoB && raum >= Math.min(n.num.minLo, 0.4 * Rl)) return { art: 'nr', v: Math.ceil(t.min * 100) / 100, n: ab(Math.min(n.num.min, raum, Rl / 2)) };
+  }
+  const R = avail - vor - n.lab.max - 4;
+  const halb = R / 2;
+  // sonst passt das Wort ohnehin nicht ganz neben die Nr.: es bekommt als Untergrenze nur die Hälfte, den Rest verteilt der
+  // Browser nach Breite (Änderungsprüfung 4, Ä4-4: sonst nahm es fast alles, blieb doch zweizeilig und drückte die Nr.)
+  const v = Math.min(t.min, avail - vor - logoB, halb);
+  return { art: 'beide', v: ab(v), n: ab(Math.min(n.num.min, R - v)) };
+}
+export const kopfLang = (...args) => kopfBreiten(...args).art;
 export function kopfTeile(p, profile, kopf = sanitizeKopf(profile && profile.kopf), logoMm = kopf.logoHoehe, kompakt = false, bisher = false) {
   const l = p.listen[0];
   const logo = Boolean(profile && profile.logo);
   const zeilen = lines(p.verfasser).length ? lines(p.verfasser) : ['Projektverfasser'];
-  const t = breiten(zeilen, 9);
-  const n = nrMass(l);
+  const kb = kopfBreiten(p, profile, kopf, logoMm, bisher);
+  const lang = kb.art;
+  const t0 = breiten(zeilen, 9);
+  const t = lang === 'beide' ? { ...t0, min: Math.max(kb.v, zeichenMax(zeilen, 9)), minLo: Math.max(kb.v, zeichenMax(zeilen, 9, false, textMmMin)) } : t0;
+  const n = nrMass(l, Boolean(lang), kb.n);
   const avail = 188 - 6;
   let col;
   let nrW;
@@ -281,28 +362,33 @@ export function kopfTeile(p, profile, kopf = sanitizeKopf(profile && profile.kop
   if (kopf.variante === 'B') {
     const box = logo ? logoMass(profile, 'B', logoMm) : { w: 0, h: 0, wMin: 0 };
     const rechts = { max: Math.max(box.w, n.box.max), maxLo: Math.max(box.wMin, n.box.maxLo), min: Math.max(box.w, n.box.min), minLo: Math.max(box.wMin, n.box.minLo) };
-    const v = { ...t, min: 0, minLo: 0 }; // Projektverfasser min-width: 0
+    const v = t; // Projektverfasser min-width: auto (print.css, Abnahme 2 N6) – schrumpft nicht unter sein längstes Wort
     col = flexBreite(v, rechts, avail);
     nrW = flexBreite(rechts, v, avail);
     logoH = logo ? box.h + RUNDUNG + 2 : 0;
   } else if (kopf.variante === 'A' && logo && bisher && (logoVerhaeltnis(profile.logo) || {}).nurVerhaeltnis) {
-    const { r, groesseOffen, eigeneGroesse } = logoVerhaeltnis(profile.logo);
+    const lv = logoVerhaeltnis(profile.logo);
+    const { r, groesseOffen, eigeneGroesse } = lv;
     const v = plus(t, 4);
-    const wLogo = Math.min(LOGO_W_MM.A, logoMm / r);
+    // Grösse in ex/ch/vw … (groesseOffen): ohne Inline-Stil hängt die Logobreite von Schrift bzw. Fenster ab – hier der ungünstigste
+    // Fall, bis 45 mm breit und 18 mm hoch (Ä7-1: mit 6 mm gerechnet, 45 mm gezeigt, Seite lief unten über); passt der alte Druck
+    // so nicht, teilt planCover knapp auf (Änderungsprüfung 8: nicht immer knapp – Ä8-2)
+    const wLogo = groesseOffen ? LOGO_W_MM.A : Math.min(LOGO_W_MM.A, logoMm / r);
     // schrumpft nichts, ist der Projektverfasser so breit wie sein Text – hier nach unten gerechnet: davon nimmt das Logo
-    const wv = v.max + n.box.max <= avail + EPS ? v.maxLo : flexBreite(v, n.box, avail);
+    const S = kb.spalte || 0; // Mindestbreite der ganzen Spalte (kopfBreiten, Ä5-1): Logo dann ganz, die Nr. bekommt den Rest
+    const wv = Math.max(S, v.max + n.box.max <= avail + EPS ? v.maxLo : flexBreite(v, n.box, avail));
     col = wv - 4 - wLogo;
-    nrW = flexBreite(n.box, v, avail);
-    logoH = Math.min(logoMm, LOGO_W_MM.A * r, v.max * r) + RUNDUNG;
+    nrW = S ? Math.min(flexBreite(n.box, v, avail), avail - S) : flexBreite(n.box, v, avail);
+    logoH = (S ? Math.min(logoMm, LOGO_W_MM.A * r) : Math.min(logoMm, LOGO_W_MM.A * r, v.max * r)) + RUNDUNG;
     if (groesseOffen) {
       // womöglich mit eigener Grösse (bis wLogo breit): zählt dann für die Breite des Projektverfassers mit – je Spalte der
       // ungünstigere Fall; nach der Schrift bemessen (eigeneGroesse) gibt es nur diesen Fall, am schmalsten mit wLogo
       const v2 = plus(t, 4 + wLogo);
-      const col2 = flexBreite(v2, n.box, avail) - 4 - wLogo;
-      const nr2 = flexBreite(n.box, v2, avail);
+      const col2 = Math.max(S, flexBreite(v2, n.box, avail)) - 4 - wLogo;
+      const nr2 = S ? Math.min(flexBreite(n.box, v2, avail), avail - S) : flexBreite(n.box, v2, avail);
       col = eigeneGroesse ? col2 : Math.min(col, col2);
       nrW = eigeneGroesse ? nr2 : Math.min(nrW, nr2);
-      logoH = Math.min(logoMm, LOGO_W_MM.A * r) + RUNDUNG;
+      logoH = logoMm + RUNDUNG;
     }
   } else {
     const box = kopf.variante === 'A' && logo ? logoMass(profile, 'A', logoMm) : null;
@@ -313,7 +399,7 @@ export function kopfTeile(p, profile, kopf = sanitizeKopf(profile && profile.kop
     logoH = box ? box.h + RUNDUNG : 0;
   }
   col = Math.max(0.1, col);
-  const rows = zeilen.reduce((sum, x) => sum + textZeilen(x, col, 9, false, 0, false), 0);
+  const rows = zeilen.reduce((sum, x) => sum + textZeilen(x, col, 9, false, 0, lang === 'beide'), 0);
   const text = Math.min(K.verfasserMax, rows * K.line9);
   const nr = nrHoehe(n, Math.min(nrW, 188));
   const band = kopf.variante === 'C' ? bandMm(kopf, profile, logoMm, kompakt) : 0;
@@ -569,7 +655,7 @@ const noteBlock = (list, label = 'Bemerkung:') => (list.length ? `<p class="pp-n
 // eine Zeile (7.5 pt auf 169 mm neben «Seite x/n», mit den Arial-Breiten nachgerechnet): nicht länger machen
 const FOOT_TEXT = 'SSHV-Richtlinie Betonstahlverarbeitung 2025: ohne Angabe Biegerolle d3 (RL 3.1.2) · abgew. Länge = Summe der Aussenmasse (RL 4.2.1)';
 const listLabel = (l) => (l.art === 'matten' ? 'Mattenliste Nr.' : 'Betonstahlliste Nr.');
-const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>${listLabel(l)}</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
+const strip = (l, pageNo, pages) => `<div class="pp-strip${stripLang(l) ? ' lang' : ''}"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>${listLabel(l)}</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
 
 // Fusszeile: links der Hinweis zur Richtlinie (Deckblatt und seine Folgeseiten), rechts «Seite x/n». Mit «Fusszeile mit
 // Kontakt» (Profil) darunter eine zweite Zeile: links Firma und Kontakt, rechts die Seitenzahl – auch auf den Positions-,
@@ -620,22 +706,26 @@ function coverHead(model, profile, nRev = REV_ON_COVER, logoMm = null, { revs = 
   const l = p.listen[0];
   const kopf = sanitizeKopf(profile && profile.kopf);
   const h = logoMm === null ? kopf.logoHoehe : logoMm;
-  const verfasser = `<div>${br(p.verfasser) || '<span class="pp-empty">Projektverfasser</span>'}</div>`;
-  const nr = `<div class="pp-nr"><span>${listLabel(l)}</span><strong>${esc(l.listeNr || '')}</strong><span>Zu Plan Nr.</span><strong>${esc(l.planNr || '')}</strong></div>`;
+  // lange Nr./Wörter: umbrechen statt über die Seite, mit Mindestbreiten (kopfBreiten; O-3, F1, Ä2-4, Ä3-1, N3)
+  const kb = kopfBreiten(p, profile, kopf, h, bisher);
+  const lang = { '': '', nr: ' lang', beide: ' lang lang-v' }[kb.art];
+  const verfasser = `<div${kb.v && !kb.spalte ? ` style="min-width: ${kb.v}mm"` : ''}>${br(p.verfasser) || '<span class="pp-empty">Projektverfasser</span>'}</div>`;
+  const st = kb.n ? ` style="min-width: ${kb.n}mm"` : '';
+  const nr = `<div class="pp-nr"><span>${listLabel(l)}</span><strong${st}>${esc(l.listeNr || '')}</strong><span>Zu Plan Nr.</span><strong${st}>${esc(l.planNr || '')}</strong></div>`;
   let head;
   if (kopf.variante === 'B') {
-    head = `<div class="pp-cover-head pp-kopf-b">
+    head = `<div class="pp-cover-head pp-kopf-b${lang}">
     <div class="pp-verfasser">${verfasser}</div>
     <div class="pp-kopf-r">${logoImg(profile, 'B', h)}${nr}</div>
   </div>`;
   } else if (kopf.variante === 'C') {
-    head = `${bandHtml(kopf, logoImg(profile, 'C', h), kompakt)}<div class="pp-cover-head pp-kopf-c">
+    head = `${bandHtml(kopf, logoImg(profile, 'C', h), kompakt)}<div class="pp-cover-head pp-kopf-c${lang}">
     <div class="pp-verfasser">${verfasser}</div>
     ${nr}
   </div>`;
   } else {
-    head = `<div class="pp-cover-head">
-    <div class="pp-verfasser">${logoImg(profile, 'A', h, bisher)}${verfasser}</div>
+    head = `<div class="pp-cover-head${lang}">
+    <div class="pp-verfasser"${kb.spalte ? ` style="min-width: ${kb.spalte}mm"` : ''}>${logoImg(profile, 'A', h, bisher)}${verfasser}</div>
     ${nr}
   </div>`;
   }
@@ -866,12 +956,13 @@ function matCover(model, profile, s, plan, pageNo, pages, tail = '', kopf = sani
 }
 
 function matTable(items, marks = new Map()) {
+  const flat = !items.some((m) => m.biegung); // Bemerkung 41 statt 30 mm breit (print.css .pp-flat)
   const rows = items.map((m) => {
     const f = matteFigures(m);
     const mark = marks.get(m.id);
     const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
     const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
-    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)} kg/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${bemClass(String(m.bemerkung || '').length)}>${esc(m.bemerkung)}</div></td></tr>`;
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)} kg/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${posBemClass('', m.bemerkung, flat ? 37.4 : 26.4)}>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<table class="pp-mat${items.some((m) => m.biegung) ? '' : ' pp-flat'}">
     <thead><tr><th>Position</th><th>Stk.</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>

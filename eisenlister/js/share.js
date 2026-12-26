@@ -62,6 +62,24 @@ export async function shareLink(model, base, opts = {}) {
   return { url, length: url.length, warn: url.length > LINK_WARN, tooLong: url.length > LINK_MAX };
 }
 
+// Mindestgrösse eines Eintrags nach dem Bereinigen (Position und Matte über 110 Zeichen JSON, Zubehör über 65): ein
+// Link aus encodeShare enthält das bereinigte JSON, also nie mehr Einträge, als in JSON_MAX passen. Ein gebauter Link
+// mit lauter «{}» ging sonst klein durch und wurde riesig (10 KB → 1.5 Mio. Positionen; Gesamtprüfung 26.12.2026, X-2)
+const EINTRAG_MIN = { positionen: 100, matten: 100, zubehoer: 60 };
+function eintraegeZuViel(raw) {
+  let summe = 0;
+  const zaehle = (o) => {
+    if (!o || typeof o !== 'object') return;
+    for (const [k, w] of Object.entries(EINTRAG_MIN)) if (Array.isArray(o[k])) summe += o[k].length * w;
+  };
+  const listen = raw && raw.projekt && Array.isArray(raw.projekt.listen) ? raw.projekt.listen : [];
+  for (const l of listen) {
+    zaehle(l);
+    if (l && Array.isArray(l.revisionen)) for (const r of l.revisionen) zaehle(r && r.basis);
+  }
+  return summe > JSON_MAX;
+}
+
 // Teil nach «#» → { model, offen, notes }; notes: ersetzte unsinnige Werte (wie beim Öffnen einer Datei); Fehler mit
 // verständlicher Meldung
 export async function decodeShare(hash) {
@@ -78,6 +96,7 @@ export async function decodeShare(hash) {
       : tr`Der Link ist unvollständig oder beschädigt – beim Kopieren ging vermutlich ein Teil verloren.`);
   }
   if (!looksLikeModel(raw)) throw new Error(tr`Der Link enthält keine Eisenliste.`);
+  if (eintraegeZuViel(raw)) throw new Error(tr`Der Link ist zu gross.`);
   const model = sanitizeModel(raw);
   const offen = Number.isInteger(raw.offen) && raw.offen > 0 && raw.offen < model.projekt.listen.length ? raw.offen : 0;
   const replaced = replacedNote(raw, model, 8, 'im Link');

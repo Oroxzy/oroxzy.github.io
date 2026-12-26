@@ -448,6 +448,51 @@ function nachExif(w, h, e) {
   if (e.unit === 2 && e.xres > 0 && e.yres > 0 && e.px && e.py && Math.round(w * 72 / e.xres) === e.px && Math.round(h * 72 / e.yres) === e.py) { W = e.px; H = e.py; }
   return e.orientation >= 5 && e.orientation <= 8 ? [H, W] : [W, H];
 }
+// SVG-Text ohne Kommentare: jedes «<!--» bis zum nächsten «-->»; fehlt das Ende, bleibt der Rest stehen (wie die Regex)
+function svgOhneKommentare(s) {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const a = s.indexOf('<!--', i);
+    if (a < 0) break;
+    const e = s.indexOf('-->', a + 4);
+    if (e < 0) break;
+    out += s.slice(i, a);
+    i = e + 3;
+  }
+  return out + s.slice(i);
+}
+
+// erstes «<!DOCTYPE …>» weg, mit internem Teil «[ … ]» (dessen ENTITY kann selbst «>» oder «<svg» enthalten)
+function svgOhneDoctype(s) {
+  const a = s.indexOf('<!DOCTYPE');
+  if (a < 0) return s;
+  let j = a + 9;
+  while (j < s.length && s[j] !== '[' && s[j] !== '>') j++;
+  if (s[j] === '[') {
+    const ende = /\]\s*>/g;
+    ende.lastIndex = j + 1;
+    const m = ende.exec(s);
+    if (m) return s.slice(0, a) + s.slice(m.index + m[0].length);
+  }
+  const e = s.indexOf('>', a + 9);
+  return e < 0 ? s : s.slice(0, a) + s.slice(e + 1);
+}
+
+// Starttag des Wurzelelements «<svg …>» (Wortgrenze nach svg), '' ohne
+function svgWurzel(s) {
+  let i = 0;
+  for (;;) {
+    const a = s.indexOf('<svg', i);
+    if (a < 0) return '';
+    if (!/\w/.test(s[a + 4] || '')) {
+      const e = s.indexOf('>', a + 4);
+      return e < 0 ? '' : s.slice(a, e + 1);
+    }
+    i = a + 4;
+  }
+}
+
 function readLogo(url) {
   const m = /^data:image\/(png|jpeg|svg\+xml);base64,/.exec(url);
   if (!m) return null;
@@ -493,8 +538,11 @@ function readLogo(url) {
   // SVG ist XML: Element- und Attributnamen wie im Browser genau so geschrieben (WIDTH, viewbox gelten nicht), das Wurzelelement
   // nach Kommentaren und DOCTYPE (dessen ENTITY kann selbst «<svg» enthalten); zwischen Zahl und Einheit kein Leerraum
   // («300 px» gilt im Browser nicht – das Bild hat dann keine eigene Breite)
-  const ohne = bin.replace(/<!--[\s\S]*?-->/g, '').replace(/<!DOCTYPE(?:[^[>]*\[[\s\S]*?\]\s*>|[^>]*>)/, '');
-  const tag = (/<svg\b[^>]*>/.exec(ohne) || [''])[0];
+  // linear gesucht (ohne Regex über die ganze Datei): ein Logo mit vielen «<!--» ohne Ende legte sonst den Tab für
+  // Sekunden lahm (Gesamtprüfung 26.12.2026, X-1) – gleiche Regeln wie /<!--[\s\S]*?-->/g, /<!DOCTYPE(?:[^[>]*\[[\s\S]*?\]\s*>|[^>]*>)/
+  // und /<svg\b[^>]*>/
+  const ohne = svgOhneDoctype(svgOhneKommentare(bin));
+  const tag = svgWurzel(ohne);
   const attr = (name) => {
     const a = new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag);
     return a ? a[1].trim() : '';
@@ -521,7 +569,15 @@ function readLogo(url) {
   const einheiten = [attr('width'), attr('height')].map((x) => /^([\d.]+(?:e[+-]?\d+)?)([a-z]+)$/i.exec(x)).filter(Boolean);
   if (!einheiten.length) return { r: v.r, nurVerhaeltnis: true };
   const eigen = einheiten.every((x) => Number(x[1]) > 0 && /^r?(?:ex|ch|lh|cap|ic)$/i.test(x[2]));
-  return { r: v.r, nurVerhaeltnis: true, groesseOffen: true, ...(eigen ? { eigeneGroesse: true } : {}) };
+  // Breite und Höhe in derselben Einheit: ohne Inline-Stil (Kopf wie bisher) zeichnet Chrome das Bild in deren Verhältnis, nicht in
+  // dem des viewBox – rBild (Höhe/Breite) für die Rechnung dort (Änderungsprüfung 7, Ä7-1: 100×300-viewBox mit 40ex×16ex war 45 statt 6 mm breit)
+  const [ew, eh] = [attr('width'), attr('height')].map((x) => /^([\d.]+(?:e[+-]?\d+)?)([a-z]+)$/i.exec(x));
+  // nur Einheiten, die Chrome kennt (sonst gilt das Attribut nicht und das viewBox-Verhältnis bleibt; Änderungsprüfung 8)
+  const einheit = (u) => u.toLowerCase().replace(/^(r?)(?:ex|ch)$/, '$1ex'); // ex und ch sind etwa gleich gross (Ä8-1: 40ex×8ch)
+  const css = (e) => /^(?:r?(?:ex|ch|lh|cap|ic)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))$/i.test(e[2]);
+  const rBild = ew && eh && css(ew) && einheit(ew[2]) === einheit(eh[2]) && Number(ew[1]) > 0 && Number(eh[1]) > 0 ? Number(eh[1]) / Number(ew[1]) : 0;
+  const rB = Number.isFinite(rBild) ? rBild : 0;
+  return { r: v.r, nurVerhaeltnis: true, groesseOffen: true, ...(eigen ? { eigeneGroesse: true } : {}), ...(rB ? { rBild: rB } : {}) };
 }
 
 // Schriftstufe des Firmennamens im Kopfband nach der Länge: [CSS-Klasse, Schrift in pt]

@@ -92,6 +92,38 @@ export function stkCheck(text, { label = 'Stk.', max = LIMITS.stk } = {}) {
   return { value: w, error: '' };
 }
 
+// Ungültige Eingaben der übrigen Felder des Entwurfs (draft.roh: Feld → { t: Text, b: überdeckter Wert }): nach dem
+// Neuzeichnen (Rolle, Kachel, Rückgängig) und Neuladen steht die Eingabe wieder rot mit Meldung im Feld, statt still eines
+// Zwischenstands («2500» → 250) oder eines gekappten Werts, den «Hinzufügen» sonst nähme (Gesamtprüfung 26.12.2026, E-2).
+// Ändert sich der überdeckte Wert auf anderem Weg (Ziehen in der Skizze, andere Kachel, Schenkel gelöscht), gilt der
+// Rohtext nicht mehr. Schlüssel: pos, rolleMm, param:<A…>, leg:<i>, ang:<i>
+function rohBasis(d, key) {
+  if (key === 'pos') return d.pos ?? null;
+  if (key === 'rolleMm') return d.rolle ?? null;
+  const [art, k] = key.split(':');
+  const form = d.form || {};
+  if (art === 'param') return [form.vorlage || null, form.params ? form.params[k] ?? null : null];
+  const s = Array.isArray(form.schenkel) ? form.schenkel[Number(k)] : undefined;
+  if (!s) return '–';
+  return [form.schenkel.length, art === 'leg' ? s.L : s.A];
+}
+export function rohText(d, key) {
+  const e = d && d.roh && d.roh[key];
+  return e && typeof e.t === 'string' && e.b === JSON.stringify(rohBasis(d, key)) ? e.t : null;
+}
+export function rohSetzen(d, key, text) {
+  d.roh = { ...(d.roh && typeof d.roh === 'object' ? d.roh : {}), [key]: { t: String(text ?? '').slice(0, 40), b: JSON.stringify(rohBasis(d, key)) } };
+}
+export function rohWeg(d, key) {
+  if (!d.roh || !(key in d.roh)) return;
+  const r = { ...d.roh };
+  delete r[key];
+  if (Object.keys(r).length) d.roh = r;
+  else delete d.roh;
+}
+// Felder mit gültigem Rohtext, in fester Reihenfolge
+export const rohAktiv = (d) => Object.keys((d && d.roh && typeof d.roh === 'object' && d.roh) || {}).sort().filter((k) => rohText(d, k) !== null);
+
 // Stk.-Feld des Entwurfs: eine ungültige Eingabe (draft.stkText) bleibt mit ihrer Meldung stehen, auch nach dem
 // Neuladen – sonst zeigte das Feld still den letzten gültigen Wert, und «Hinzufügen» nähme ihn
 export function stkFieldText(draft) {
@@ -345,6 +377,37 @@ export function parseQuickLine(text, defaults = {}) {
   const dsInBem = out.ds === null && afterForm && DS_WORD.test(afterForm) ? afterForm : undefined;
   if (dsInBem) return { error: `«${out.formText}» vor «${dsInBem}»: Stk. als ganze Zahl zuerst, dann Ø und Masse (z. B. «4 Ø12 300»).` };
   if (second && MULTI_LEG.test(second) && parseFormText(second)) return { error: `Zwei Massangaben («${out.formText}» und «${second}») – Ø als «Ø12» schreiben, Stk. zuerst.` };
+  // direkt nach den Massen nie still zur Bemerkung (Gesamtprüfung 26.12.2026, E-6): eine Einheit («2.5 m» gäbe 2.5 cm),
+  // ein Ø («120 Ø16») oder nur Zahlen («45 15 54 50» gäbe einen geraden Stab 45 cm); eine Biegerolle («300 d1») gilt wie vorne
+  // «m.» mit weiterem Text ist die Abkürzung «mit» («300 m. Anschluss»), keine Einheit (Änderungsprüfung 1, A1)
+  // «mm.», «cm.», «dm.» bleiben Einheiten (Änderungsprüfung 2, Ä2-2)
+  const einheit = /^(?:mm|cm|dm|m)$/i.test(afterForm || '') || /^(?:mm|cm|dm)\.$/i.test(afterForm || '') || (/^m\.$/i.test(afterForm || '') && out.bemerkung.length - (out.vorne || 0) === 1);
+  if (afterForm && einheit) return { error: `Einheit «${afterForm}» nach den Massen: Masse immer in cm ohne Einheit eingeben – «${out.formText}» wären ${out.formText} cm (z. B. 2.5 m als «250»).` };
+  if (afterForm && DS_WORD.test(afterForm) && !ROLL_WORD.test(afterForm)) return { error: `«${afterForm}» nach den Massen: Ø und eigene Biegerolle vor die Masse schreiben, z. B. «4 Ø12 ⌀48 300» (eine Bemerkung nicht mit Ø beginnen).` };
+  if (afterForm && ROLL_WORD.test(afterForm)) {
+    if (out.rolle !== null && String(out.rolle) !== afterForm.toLowerCase()) return { error: `Zwei Biegerollen («${out.rolle}» und «${afterForm}») – nur eine angeben.` };
+    out.rolle = afterForm.toLowerCase();
+    out.bemerkung.splice(out.vorne || 0, 1);
+  }
+  const nachMassen = out.bemerkung.slice(out.vorne || 0);
+  // zweite Position: Stk. wie vorne («2», «2x», «2×», «2 x», «2 Stk.»), Ø, allenfalls Biegerolle («d1», «⌀48») und gleich
+  // danach Masse («… 2x Ø16 ⌀48 400»; Änderungsprüfung 2, Ä2-1) – nicht jede Bemerkung mit Ø und einer Zahl («Zulage zu
+  // Ø16 alle 20», «Stoss mit Ø16 50 cm»; Änderungsprüfung 1, A1)
+  const stkVor = (i) => {
+    const w = nachMassen[i - 1] || '';
+    if (/^[\d+×xX*()]+(?:x|×|stk\.?)?$/i.test(w) && stkValue(w) !== null) return true;
+    return (/^[x×]$/i.test(w) || STK_WORD.test(w)) && /^\d+$/.test(nachMassen[i - 2] || '');
+  };
+  const massNach = (i) => {
+    const r = nachMassen[i + 1] || '';
+    const rd = DS_WORD.exec(r);
+    const rolle = ROLL_WORD.test(r) || (rd && sanitizeRoll(Number(rd[1].replace(',', '.')), null) !== null);
+    const w = nachMassen[rolle ? i + 2 : i + 1];
+    return Boolean(w) && NUM_LIKE.test(w) && Boolean(parseFormText(w));
+  };
+  const zweiteDs = nachMassen.findIndex((w, i) => i > 0 && DS_WORD.test(w) && !ROLL_WORD.test(w) && stkVor(i) && massNach(i));
+  if (zweiteDs >= 0) return { error: `Zwei Positionen in einer Zeile («${nachMassen.join(' ')}» nach den Massen) – eine Position pro Zeile, oder die Tabelle einfügen.` };
+  if (nachMassen.length && nachMassen.every((w) => /^\d+(?:[.,]\d+)?$/.test(w))) return { error: `Nach den Massen nur Zahlen («${nachMassen.join(' ')}»): mehrere Schenkel mit «-» trennen, z. B. «${[out.formText, ...nachMassen].join('-')}»; eine Bemerkung mit einem Wort beginnen.` };
   const form = applyFormText({ vorlage: null, params: null, schenkel: [] }, out.formText);
   return {
     position: {
@@ -361,8 +424,13 @@ export function parseQuickLine(text, defaults = {}) {
 // Tabulator-getrennt mit Kopfzeile: Pos. | Stk. | Ø | Form (cm, Winkel nach /) | Rolle | Bemerkung
 export const TSV_HEAD = ['Pos.', 'Stk.', 'Ø', 'Form (cm, Winkel nach /)', 'Rolle', 'Bemerkung'];
 const clean = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+// Bemerkung mit = + - @ am Anfang: «'» davor wie in der CSV (csv.js), sonst nähme Excel sie beim Einfügen als Formel
+// («=HYPERLINK(…)», «-2 Stk.»); tsvToPositions nimmt das «'» wieder weg (Gesamtprüfung 26.12.2026, Sicherheit G-5)
+// auch vor «'=…», sonst ginge beim Einfügen ein eigenes «'» verloren (A3)
+// beliebig viele «'» vor = + - @ («''-Haken»): genau die Umkehrung des Entfernens beim Einfügen (Änderungsprüfung 2, Ä2-3)
+const formelSchutz = (s) => ((/^[=+\-@]/.test(s) || /^'+[=+\-@]/.test(s)) && !/^[-+]?\d+(?:[.,]\d+)?$/.test(s) ? `'${s}` : s);
 export function positionsToTsv(positions) {
-  const rows = (positions || []).map((p) => [p.pos, p.stk, p.ds, formTextFull(p.form && p.form.schenkel), rollText(p) || rollLabel(p.rolle), p.bemerkung].map(clean).join('\t'));
+  const rows = (positions || []).map((p) => [p.pos, p.stk, p.ds, formTextFull(p.form && p.form.schenkel), rollText(p) || rollLabel(p.rolle), formelSchutz(clean(p.bemerkung))].map(clean).join('\t'));
   return [TSV_HEAD.join('\t'), ...rows].join('\r\n');
 }
 
@@ -519,7 +587,8 @@ export function tsvToPositions(text) {
     const bends = form.schenkel.map((s, i) => i).filter((i) => i < form.schenkel.length - 1 && Math.abs(form.schenkel[i].A) >= 0.5);
     for (const [k, r] of roll.perBend) if (bends[k - 1] !== undefined && String(r) !== String(roll.base)) form.schenkel[bends[k - 1]].R = r;
     if (parsed.length > 2 && parsed.slice(0, -1).every((p) => p.A === null)) warnings.push(`Zeile ${line}: «${formTxt}» ohne Winkel – alle Biegungen mit 90° angenommen`);
-    positions.push({ stk, ds, rolle: roll.base, form, bemerkung: get('bem') });
+    // Formel-Schutz der CSV («'» vor = + - @, siehe csv.js) beim Einfügen wieder weg (Gesamtprüfung 26.12.2026)
+    positions.push({ stk, ds, rolle: roll.base, form, bemerkung: get('bem').replace(/^'(?='*[=+\-@\t\r])/, '') }); // auch «'''-…» → «''-…» (A3, Ä2-3), Tab vorne aus der CSV (Abnahme N-1)
   }
   return { positions, errors, warnings };
 }

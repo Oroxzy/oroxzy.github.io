@@ -416,7 +416,9 @@ function pruefung3Group() {
   const fnv3 = (text) => { let h = 0x811c9dc5; for (let i = 0; i < text.length; i += 1) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
   const alt3 = liste(3);
   const h3 = renderPrint(alt3, {});
-  checks.push({ ok: fnv3(h3) === 'cca02d21' && h3.length === 20991 && sections(h3).length === 3 && h3 === renderPrint(alt3, { kopf: createKopf() }), text: 'K3-2 altes Profil, 10 Matten auf einer Seite, davon 3 gebogen mit langem Namen: Druck byteweise wie 83b16b9 (dort 2.4 mm frei gemessen)' });
+  // Gesamtprüfung 26.12.2026 (M-3): «Q188»/«Q257» sind keine Katalogtypen → eigene «K 188» neben der Katalog-K 188; der
+  // Zusammenzug unterscheidet sie seither mit «eigener Typ» (vorher zwei gleich lautende Zeilen). Sonst byteweise wie 83b16b9.
+  checks.push({ ok: fnv3(h3) === 'c19dc5ab' && h3.length === 21004 && sections(h3).length === 3 && h3 === renderPrint(alt3, { kopf: createKopf() }) && h3.includes('K 188 (5.00 × 2.00 m, eigener Typ)'), text: `K3-2 altes Profil, 10 Matten auf einer Seite, davon 3 gebogen mit langem Namen: Druck byteweise wie 83b16b9 (dort 2.4 mm frei gemessen), nur «eigener Typ» neu` });
   for (const [n, ueber] of [[4, 7.45], [5, 12.96]]) {
     const m = liste(n);
     const html = renderPrint(m, {});
