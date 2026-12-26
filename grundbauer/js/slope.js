@@ -1781,7 +1781,8 @@ export const CRACK = Object.freeze({ minDepth: 0.01, steps: 24, places: 6, tol: 
 // Flächen aus, in drei Gruppen je für sich (planeStarts, Neigung in Schritten von planeStep [°]), mit den Enden, deren F höchstens (1 + planeMargin)-mal so
 // gross ist wie das bisher kleinste. Zuletzt mit einer Auflast von Flächen mit einem Knick unter ihrem Rand aus (edgeStarts, mit
 // Zugriss nur bei F höchstens (1 + edgeCrack)-mal so gross wie die beste der Gruppe), deren F höchstens (1 + edgeMargin)-mal so
-// gross ist: zuerst von den edges besten mit zwei und den edgesBent besten mit vier Abschnitten, dann je Form die edgeKeep besten
+// gross ist: zuerst von den edges besten mit zwei Abschnitten, den edgesBent besten mit vier, den edgesCrest besten mit einem
+// Knick unter der Böschungskante und den edgesToe besten je Art vom Fuss des obersten Teils aus, dann je Form die edgeKeep besten
 // mit F höchstens (1 + edgeNear)-mal so gross halbiert, bis es edgeSegments Abschnitte sind. Schritte dabei bezogen auf edgeSize-mal
 // die Breite des Gleitkörpers statt auf D (wenn das kleiner ist), bis unter edgeTol, nach dem letzten Halbieren tol. Danach einmal
 // zwei Knoten umsetzen (remesh) und mit dem Schritt edgeStep weiter
@@ -1790,7 +1791,7 @@ export const FREE_SEARCH = Object.freeze({
   spencerCut: 0.02, singleKeep: 2, spencerKeep: 4, spencerMargin: 0.3, spencerTol: 0.004, jointFrom: 4, refineJoint: 1,
   minGain: 3e-5, refineStep: 0.005, tol: 1e-3, maxSweeps: 300, again: 2, againMargin: 0.02, againRough: 0.02, againStep: 0.1,
   planes: 6, planeStep: 2.5, planeMargin: 0.3,
-  edges: 6, edgesBent: 8, edgeMargin: 0.3, edgeKeep: 3, edgeNear: 0.3, edgeSegments: 8, edgeSize: 2, edgeTol: 0.008,
+  edges: 6, edgesBent: 8, edgesCrest: 4, edgesToe: 3, edgeMargin: 0.3, edgeKeep: 3, edgeNear: 0.3, edgeSegments: 8, edgeSize: 2, edgeTol: 0.008,
   edgeStep: 0.01, edgeCrack: 0.1,
 });
 // Grobbewertung nach Janbu (nur in der Suche): Iteration wie Bishop; b1 des Korrekturfaktors f0 (Janbu 1973)
@@ -1951,9 +1952,23 @@ function rankineOk(geo, nodes) {
   return true;
 }
 
+// Zahlenfelder für m Lamellen. sharedFields: immer dieselben, für Flächen, von denen nur F bleibt. Die Suche rechnet über
+// zehntausend Flächen, und neue Felder für jede kosteten ein Zehntel der Rechenzeit
+const sliceFields = (m) => ({
+  b: new Float64Array(m), V: new Float64Array(m), u: new Float64Array(m), num: new Float64Array(m),
+  sinA: new Float64Array(m), cosA: new Float64Array(m), tanP: new Float64Array(m), c: new Float64Array(m),
+  x: new Float64Array(m), y: new Float64Array(m),
+});
+let shared = null;
+const sharedFields = (m) => {
+  if (!shared || shared.b.length < m) shared = sliceFields(Math.max(64, 2 * m));
+  return shared;
+};
+
 // Lamellen unter dem Polygonzug (gleiche Regeln wie Bishop). → Daten für Janbu und Spencer oder null (why.reason wie
-// OWN_CIRCLE_REASONS). detail: zusätzlich die Zeilen für das Ergebnis.
-function polySlices(geo, nodes, n, detail, why = null) {
+// OWN_CIRCLE_REASONS). detail: zusätzlich die Zeilen für das Ergebnis. reuse: Die Daten gelten nur bis zum nächsten Aufruf
+// mit reuse (sharedFields).
+function polySlices(geo, nodes, n, detail, why = null, reuse = false) {
   const xs = polyBounds(geo, nodes, n);
   const m = xs.length - 1;
   if (m < 1) return fail(why, 'empty');
@@ -1972,9 +1987,7 @@ function polySlices(geo, nodes, n, detail, why = null) {
 
   const d = {
     count: 0,
-    b: new Float64Array(m), V: new Float64Array(m), u: new Float64Array(m), num: new Float64Array(m),
-    sinA: new Float64Array(m), cosA: new Float64Array(m), tanP: new Float64Array(m), c: new Float64Array(m),
-    x: new Float64Array(m), y: new Float64Array(m),
+    ...(reuse ? sharedFields(m) : sliceFields(m)),
     sumDrive: 0, sumW: 0, sumP: 0, sumU: 0, shear: false, hasC: false, hasPhi: false,
     rows: detail ? [] : null,
   };
@@ -2152,19 +2165,28 @@ function momentPoint(nodes) {
   return Math.hypot(x - a.x, y - a.y) > 10 * L ? above : { x, y };
 }
 
+// Zahlenfelder von spencerSolve. scratchFor: immer dieselben, wie sharedFields. Nicht für polyBody: Es rechnet mit A, D, C, T
+// und arm der Lösung weiter und löst dazwischen noch Flächen mit Zugriss
+const solveFields = (n) => Array.from({ length: 6 }, () => new Float64Array(n));
+let scratch = null;
+const scratchFor = (n) => {
+  if (!scratch || scratch[0].length < n) scratch = solveFields(Math.max(64, 2 * n));
+  return scratch;
+};
+
 // Spencer für die Lamellen d: Lösung (F, θ) mit F_f(θ) = F_m(θ) bis auf tolerance (relativ). guess: { F, theta [rad] }
 // als Start (Suche).
 // → { F, theta [rad], Ff, Fm, point, iterations: [{ theta [rad], Ff, Fm }] (in Rechenreihenfolge, die letzte Zeile ist
 // die Lösung), tension: { N, E, ok } } oder null (why.reason 'mAlpha' | 'iteration' | 'tension'). Gibt es mehrere
 // Lösungen, gilt die mit θ am nächsten beim Start (θ0 = 0 bzw. guess.theta). bounded: nur Lösungen auf dem oberen Ast mit
 // θ ≥ SPENCER.minTheta. check (Zug und m_θ, tensionAt): Verletzt die Lösung die Grenzen, gilt unter den übrigen die
-// zulässige mit dem kleinsten Zug, sonst keine ('tension').
-function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.tolerance, check = false, bounded = check) {
+// zulässige mit dem kleinsten Zug, sonst keine ('tension'). reuse: Die Felder der Lösung (A, D, C, T, arm) gelten nur bis zum
+// nächsten Aufruf mit reuse.
+function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.tolerance, check = false, bounded = check, reuse = false) {
   const n = d.count;
   const { sinA, cosA, tanP, b, V, u, c } = d;
   // Zähler ohne 1/F und Antrieb: A_i = c·l + (V·cos α − u·l)·tan φ, D_i = V·sin α (l = b / cos α)
-  const A = new Float64Array(n);
-  const D = new Float64Array(n);
+  const [A, D, C, T, G, arm] = reuse ? scratchFor(n) : solveFields(n);
   for (let i = 0; i < n; i++) {
     const l = b[i] / cosA[i];
     A[i] = c[i] * l + (V[i] * cosA[i] - u[i] * l) * tanP[i];
@@ -2181,13 +2203,12 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
   }
   const M0 = ext ? ext.H * (ext.yH - d.y[ext.i]) : 0;
   const point = momentPoint(nodes);
+  const { x: px, y: py } = point;
+  const { x: dX, y: dY } = d;
   const eps = SPENCER.minDen;
-  const C = new Float64Array(n);
-  const T = new Float64Array(n);
-  const arm = new Float64Array(n);
   let theta = NaN;
-  // Werte für θ: C = cos(α − θ), T = sin(α − θ)·tan φ, arm = (x − x_0)·sin θ − (y − y_0)·cos θ; zulässiger Bereich von
-  // r = 1/F, in dem alle m_θ = C + T·r > eps
+  // Werte für θ: C = cos(α − θ), T = sin(α − θ)·tan φ, G = A·C + D·T (für die Ableitung nach r), arm = (x − x_0)·sin θ −
+  // (y − y_0)·cos θ; zulässiger Bereich von r = 1/F, in dem alle m_θ = C + T·r > eps
   let rLo = 0;
   let rHi = Infinity;
   const setTheta = (th) => {
@@ -2197,17 +2218,20 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     rLo = 1e-4;
     rHi = 1e4;
     for (let i = 0; i < n; i++) {
-      const ci = cosA[i] * ct + sinA[i] * st;
-      const si = sinA[i] * ct - cosA[i] * st;
+      const ca = cosA[i];
+      const sa = sinA[i];
+      const ci = ca * ct + sa * st;
+      const ti = (sa * ct - ca * st) * tanP[i];
       C[i] = ci;
-      T[i] = si * tanP[i];
-      arm[i] = (d.x[i] - point.x) * st - (d.y[i] - point.y) * ct;
-      if (T[i] === 0) {
+      T[i] = ti;
+      G[i] = A[i] * ci + D[i] * ti;
+      arm[i] = (dX[i] - px) * st - (dY[i] - py) * ct;
+      if (ti === 0) {
         if (!(ci > eps)) return false;
-      } else if (T[i] > 0) {
-        if (!(ci > eps)) rLo = Math.max(rLo, (eps - ci) / T[i]);
+      } else if (ti > 0) {
+        if (!(ci > eps)) rLo = Math.max(rLo, (eps - ci) / ti);
       } else if (ci > eps) {
-        rHi = Math.min(rHi, (ci - eps) / -T[i]);
+        rHi = Math.min(rHi, (ci - eps) / -ti);
       } else {
         return false;
       }
@@ -2225,14 +2249,14 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
         const den = C[i] + T[i] * r;
         const w = arm[i];
         s += (w * (A[i] * r - D[i])) / den;
-        ds += (w * (A[i] * C[i] + D[i] * T[i])) / (den * den);
+        ds += (w * G[i]) / (den * den);
       }
       s += M0;
     } else {
       for (let i = 0; i < n; i++) {
         const den = C[i] + T[i] * r;
         s += (A[i] * r - D[i]) / den;
-        ds += (A[i] * C[i] + D[i] * T[i]) / (den * den);
+        ds += G[i] / (den * den);
       }
     }
     slopeAt = ds;
@@ -2591,21 +2615,21 @@ function tensionZone(geo, nodes) {
 }
 
 // Gleitkörper mit einem lotrechten Zugriss bei x (nodes: ganze Fläche bis zum Gelände), nach Spencer mit Prüfung.
-// → { d, nodes, sol, crack } oder null
-function crackAt(geo, nodes, x, n, detail, guess, tolerance) {
+// → { d, nodes, sol, crack } oder null. reuse: d und die Felder von sol gelten nur bis zum nächsten Aufruf mit reuse
+function crackAt(geo, nodes, x, n, detail, guess, tolerance, reuse = false) {
   const cut = cutNodes(nodes, x);
   if (!cut || !polyAdmissible(geo, cut, { ...searchRules(geo), crack: true })) return null;
   const bottom = cut[cut.length - 1].y;
   const top = groundY(geo.ground, x);
   if (!(top - bottom > CRACK.minDepth) || !crackInTension(geo, x, top, bottom)) return null;
-  const d = polySlices(geo, cut, n, detail);
+  const d = polySlices(geo, cut, n, detail, null, reuse);
   if (!d || !d.shear) return null;
   const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
   const yw = line ? lineY(line, x) : NaN;
   const hw = isNum(yw) ? Math.max(0, Math.min(yw, top) - bottom) : 0;
   const Pw = 0.5 * (isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W) * hw * hw;
   if (Pw > 0) d.ext = { i: d.count - 1, H: Pw, yH: bottom + hw / 3 };
-  const sol = spencerSolve(d, cut, guess, null, tolerance, true);
+  const sol = spencerSolve(d, cut, guess, null, tolerance, true, true, reuse);
   return sol ? { d, nodes: cut, sol, crack: { x, yTop: top, yBottom: bottom, depth: top - bottom, water: hw, Pw, yH: bottom + hw / 3 } } : null;
 }
 
@@ -2951,6 +2975,20 @@ function planeStarts(geo, startsOn, shape, step, keep) {
   });
 }
 
+// Untere konvexe Hülle von Punkten von links nach rechts: Die Neigung nimmt nach rechts nie ab
+function lowerHull(points) {
+  const out = [];
+  for (const p of points) {
+    while (out.length > 1) {
+      const [a, b] = out.slice(-2);
+      if ((b.y - a.y) * (p.x - b.x) <= (p.y - b.y) * (b.x - a.x)) break;
+      out.pop();
+    }
+    out.push(p);
+  }
+  return out;
+}
+
 // Aktiver Winkel 45° + φ/2 (°) für eine Gerade von der Tiefe y unter x bis zum Gelände, mit dem kleinsten φ dazwischen
 const activeAngle = (geo, x, y) => Math.min(80, 45 + phiRange(geo.layers, y, groundY(geo.ground, x))[0] / 2);
 
@@ -2959,12 +2997,28 @@ const activeAngle = (geo, x, y) => Math.min(80, 45 + phiRange(geo.layers, y, gro
 // die ungünstigste Fläche davor flach und dahinter etwa unter dem aktiven Winkel. Die übrige Suche verschiebt ihre Knoten in
 // festen Schritten und trifft den Rand nie genau (1.38 statt 1.28, Prüfrunde 24.12.2026). Tiefe unter dem Rand in Schritten von
 // Faktor 1.6 von 0.15·t_min bis H, dabei auch t_min selbst: Tritt die Fläche an der Böschungskante aus, ist sie unter dem Rand
-// am dicksten, sonst oft weiter vorne unter der Kante. Zwei Formen:
+// am dicksten, sonst oft weiter vorne unter der Kante. Die Reihe richtet sich nur nach t_min, nicht nach H: Mit einer Berme kommt
+// t_min vom niedrigsten Teil, und an einer hohen Böschung begann sie sonst zu tief (1.32 statt 1.02, Prüfrunde 25.12.2026). Fünf
+// Formen (form 0 bis 4):
 // - ein Abschnitt vorne (−15° bis 20°, dazu bis zur Böschungskante, durch den Punkt t_min unter ihr und so, dass die Breite
 //   b_min ist), hinten 45° + φ/2 und 0.8-mal so viel; je Tiefe die beste mit steigendem und die beste mit waagrechtem oder
 //   fallendem Teil
 // - vorne flach und schon vor dem Rand steiler (mid), hinten 45° + φ/2, bis Tiefe 2.6·t_min und mit 1-, 1.4- und 2-mal b_min
 //   Breite; je Tiefe und mid die beste. Sie fehlte bei schmalen Lasten nahe der Kante (1.30 statt 1.28, Prüfrunde 25.12.2026)
+// - Knick genau unter der Böschungskante in der Tiefe t_min, von dort in sechs Neigungen bis unter den Rand, hinten 45° + φ/2,
+//   gleiche Breiten; je Neigung die beste. Bei sehr schmalen Lasten kurz hinter der Kante fand die Suche von den anderen aus nicht
+//   dorthin (1.307 statt 1.293, Prüfrunde 25.12.2026). Nicht aus der Tiefenreihe: Nahe der Kante träfe sie die Neigung nur grob.
+//   Der Knick unter der Kante fällt weg, wo die Fläche davor schon steiler käme (lowerHull).
+//   Reicht sie bis vor den Fuss des obersten Teils (niedrig über einer Berme oder steil), geht sie so knapp unter ihm durch,
+//   wie es die Streifenregel erlaubt (0.76 statt 0.70, vierte Prüfrunde 25.12.2026). Dort fünf Breiten von 1- bis 2-mal b_min, der
+//   Austritt knapp vor jedem Geländeknick und die schmalste zulässige Breite, durch Halbieren gesucht: Das Minimum ist schmal und
+//   liegt oft genau an dieser Grenze (0.580 statt 0.569, fünfte Prüfrunde 25.12.2026). Mit der Last direkt an der Kante zählt nur
+//   dieser Fall, Knick dann t_min und 1.35·t_min tief, und jeder Austritt ist eine eigene Startfläche
+// - vom Fuss des obersten Teils mit 20°, 32° oder 44° bis unter den Rand (Formen 3 und 4), nur wo der Körper bis zu ihm reicht.
+//   Ist dieser Teil steiler als 45° + φ/2, sind die Knicke in der Tiefe t_min unzulässig, und in Boden mit etwas Kohäsion liegt die
+//   ungünstigste Fläche viel tiefer (1.32 statt 1.18, sechste Prüfrunde 26.12.2026). Form 3: hinten 45° + φ/2, Austritt vor dem
+//   Fuss wie oben. Form 4: Austritt genau am Fuss und 0.005- bis 0.55-mal b_min davor, hinten flacher, wenn der Körper sonst
+//   schmaler als b_min wäre. Je Form und Neigung die beste
 // Austritt höchstens an der Böschungskante: Eine Fläche, die auf der ebenen Krone austritt, ist ein Grundbruch unter der Last
 // und kein Böschungsbruch. Ein Zugriss vor dem Rand schneidet den Knick ab, solche Flächen zählen hier nicht
 // whole rechnet eine Fläche ohne Zugriss, startsOn auch mit (rund dreimal so lang): nur wenn F ohne Riss höchstens
@@ -2977,15 +3031,15 @@ function edgeStarts(geo, whole, startsOn, pin, limit, margin) {
   const face = Math.atan2(geo.H, geo.L) / DEG;
   const out = [];
   let order = 0;
-  const start = (nodes, than, bent = false) => {
+  const start = (nodes, than, form = 0) => {
     const w = whole(nodes, null);
     if (w && w.F > Math.min(than ? than.F : Infinity, limit) * (1 + margin)) return null;
     const c = startsOn(nodes).find((q) => !q.crack || q.crack.x > pin);
-    return c ? { ...c, kind: 'edge', order: order++, pin, bent } : null;
+    return c ? { ...c, kind: 'edge', order: order++, pin, form } : null;
   };
   const better = (c, d) => (c && (!d || c.F < d.F) ? c : d);
   // Faktor 1.0001 hier und unten: knapp zulässig trotz Rundung
-  for (let depth = Math.max((1.0001 * tMin) / 1.6 ** 4, 0.01 * geo.H); depth <= geo.H; depth *= 1.6) {
+  for (let depth = (1.0001 * tMin) / 1.6 ** 4; depth <= geo.H; depth *= 1.6) {
     const y = g - depth;
     if (y < geo.yMin) break;
     const k = layerAt(geo.layers, y + 1e-7, tab);
@@ -3023,12 +3077,93 @@ function edgeStarts(geo, whole, startsOn, pin, limit, margin) {
           const x = (y - v * pin - foot.y + u * x0) / (u - v);
           if (!(x > x0 + 1e-6 && x < pin - 1e-6)) continue;
           const h = foot.y + u * (x - x0);
-          best = better(start([foot, { x: (x0 + x) / 2, y: (foot.y + h) / 2 }, { x, y: h }, { x: pin, y }, top], best, true), best);
+          best = better(start([foot, { x: (x0 + x) / 2, y: (foot.y + h) / 2 }, { x, y: h }, { x: pin, y }, top], best, 1), best);
         }
       }
       if (best) bent.push(best);
     }
     for (const c of [rising, falling, ...bent]) if (c) out.push(c);
+  }
+  // Knick genau unter der Böschungskante; steepest: bis zum Gelände über dem Rand oder bis zum aktiven Winkel
+  const knee = { x: crest.x, y: crest.y - 1.0001 * tMin };
+  const run = pin - crest.x;
+  const behind = run > 1e-6;
+  const steepest = behind ? Math.min(activeAngle(geo, pin, knee.y), Math.atan((g - knee.y) / run) / DEG) : 0;
+  const corners = geo.ground.filter((p) => p.x < crest.x - 1e-6);
+  const levels = (behind ? [0, 0.15, 0.3, 0.45, 0.6, 0.8].map((part) => run * Math.tan(part * steepest * DEG)) : [0, -0.35 * tMin])
+    .map((dy) => ({ y: knee.y + dy, form: 2 }));
+  // Vom Fuss des obersten Teils in drei Neigungen bis unter den Rand, je mit beiden Arten von Austritten
+  const toe = corners[corners.length - 1];
+  for (const rise of toe ? [20, 32, 44] : []) {
+    const y = toe.y + (pin - toe.x) * Math.tan(rise * DEG);
+    if (y < g - 1.0001 * tMin) levels.push({ y, form: 3 }, { y, form: 4 });
+  }
+  for (const { y, form } of levels) {
+    const steep = rayToGround(geo, pin, y, Math.tan(activeAngle(geo, pin, y) * DEG), 1);
+    if (!steep) continue;
+    // Mit der Last an der Kante ist in Form 2 jeder Austritt eine eigene Startfläche, sonst zählt je Höhe die beste
+    const single = behind || form > 2;
+    const at = (wide) => steep.x - 1.0001 * wide * geo.minWidth;
+    // Formen 3 und 4 nur, wo der Körper bis zum Fuss des obersten Teils reicht (höchstens 2.5-mal b_min breit)
+    if (form > 2 && toe.x < at(2.5)) continue;
+    // Nur wo der Körper über einen Geländeknick reicht: weitere Breiten und der Austritt knapp vor jedem Knick
+    const more = [1.2, 1.7].map(at).concat(corners.map((p) => p.x - 0.005 * geo.minWidth).filter((x) => x > at(2.5) && x < at(1)));
+    const shape = (x0) => {
+      if (!(x0 < crest.x - 1e-6)) return null;
+      // Form 4: hinten flacher, wenn der Körper sonst schmaler als b_min würde
+      const far = x0 + 1.0001 * geo.minWidth;
+      const top = form === 4 && far > steep.x ? { x: far, y: groundY(geo.ground, far) } : steep;
+      // Geländeknicke vor der Kante: so knapp darunter, wie es die Streifenregel erlaubt (stripOk)
+      const passed = corners
+        .filter((p) => p.x > x0 + 1e-6)
+        .map((p) => ({ x: p.x, y: p.y - 1.01 * FREE_SURFACE.strip * Math.min(p.x - x0, top.x - p.x) }));
+      // Ohne Geländeknick darüber genügen drei Breiten, und der Knick unter der Kante ist schon in den Tiefen oben
+      if (!passed.length && (form === 3 || (form === 2 && (!behind || more.includes(x0))))) return null;
+      const nodes = lowerHull([{ x: x0, y: groundY(geo.ground, x0) }, ...passed, ...(behind ? [knee] : []), { x: pin, y }, top]);
+      if (nodes[nodes.length - 2].x !== pin) return null;
+      if (nodes.length < 5) {
+        // Zwischenknoten vor der Kante; vor dem Fuss des obersten Teils läge er für die Streifenregel zu flach.
+        // Tritt die Fläche knapp vor einem Geländeknick aus, gleich dahinter und 1 mm (b_min = 1 m) unter der Geraden
+        const k = nodes.findIndex((p) => p.x >= crest.x);
+        const [p, q] = [nodes[k - 1], nodes[k]];
+        const rim = p.x === x0 && passed.find((r) => r.x - x0 < 0.1 * geo.minWidth);
+        const x = rim ? Math.min(rim.x + 0.03 * geo.minWidth, (rim.x + q.x) / 2) : (p.x + q.x) / 2;
+        nodes.splice(k, 0, { x, y: p.y + ((q.y - p.y) * (x - p.x)) / (q.x - p.x) - (rim ? 0.001 * geo.minWidth : 0) });
+      }
+      return { nodes, over: passed.length > 0 };
+    };
+    const found = [];
+    const take = (nodes) => {
+      const c = start(nodes, single ? found[0] : null, form);
+      if (!c) return;
+      if (single) found[0] = better(c, found[0]);
+      else found.push(c);
+    };
+    // Über einem Geländeknick liegt das kleinste F oft genau dort, wo die Fläche gerade noch zulässig ist (Zug). Austritte von
+    // schmal nach breit: fits der erste zulässige, fails der letzte unzulässige davor; dazwischen siebenmal halbieren
+    let fits = null;
+    let fails = null;
+    const exits = form === 4 ? [0, 0.005, 0.1, 0.2, 0.35, 0.55].map((e) => toe.x - e * geo.minWidth)
+      : [1, 1.4, 2].map(at).concat(more).sort((p, q) => q - p);
+    for (const x0 of exits) {
+      const s = shape(x0);
+      if (!s) continue;
+      if (s.over && fits === null) {
+        if (whole(s.nodes, null)) fits = x0;
+        else fails = x0;
+      }
+      take(s.nodes);
+    }
+    if (fits !== null && fails !== null) {
+      for (let n = 0; n < 7; n++) {
+        const x0 = (fits + fails) / 2;
+        const s = shape(x0);
+        if (s && whole(s.nodes, null)) fits = x0;
+        else fails = x0;
+      }
+      take(shape(fits).nodes);
+    }
+    out.push(...found);
   }
   return out;
 }
@@ -3114,8 +3249,8 @@ export function searchFreeSurface(geo, options = {}) {
     const key = keyOf(nodes);
     if (wholes.has(key)) return wholes.get(key);
     count.spencerTested++;
-    const d = polyAdmissible(geo, nodes, rules) ? polySlices(geo, nodes, n, false) : null;
-    const sol = d && d.shear ? spencerSolve(d, nodes, guess, null, SPENCER.searchTolerance, true) : null;
+    const d = polyAdmissible(geo, nodes, rules) ? polySlices(geo, nodes, n, false, null, true) : null;
+    const sol = d && d.shear ? spencerSolve(d, nodes, guess, null, SPENCER.searchTolerance, true, true, true) : null;
     const r = sol ? { F: sol.F, theta: sol.theta, nodes, guess, crack: null } : null;
     wholes.set(key, r);
     return solved(r);
@@ -3151,7 +3286,7 @@ export function searchFreeSurface(geo, options = {}) {
       const id = `${key}|${Math.round(p.w / quantum)}`;
       if (!fine.has(id)) {
         count.spencerTested++;
-        fine.set(id, solved(cracked(crackAt(geo, nodes, entryX - p.w, n, false, guess, SPENCER.searchTolerance), guess, p.w, p.far, nodes)));
+        fine.set(id, solved(cracked(crackAt(geo, nodes, entryX - p.w, n, false, guess, SPENCER.searchTolerance, true), guess, p.w, p.far, nodes)));
       }
       const r = fine.get(id);
       if (r && (!c || r.F < c.F)) c = r;
@@ -3544,16 +3679,13 @@ export function searchFreeSurface(geo, options = {}) {
     // Mass der Schritte: D ist die Länge der ganzen Böschung und bei flachen viel grösser als der Körper an der Kante
     const size = (c) => Math.min(D, cfg.edgeSize * (c.nodes[c.nodes.length - 1].x - c.nodes[0].x));
     // Jede Form hat ihre eigenen Plätze, sonst verdrängt eine die andere
-    const first = (list, straight, bent) => {
-      const left = [Math.round(straight), Math.round(bent)];
-      return list.filter((c) => left[c.bent ? 1 : 0]-- > 0);
-    };
+    const first = (list, ...places) => list.filter((c) => places[c.form]-- > 0);
     const limit = best ? best.F * (1 + cfg.edgeMargin) : Infinity;
     const starts = edgeStarts(geo, whole, startsOn, pin, limit, cfg.edgeCrack).filter((c) => c.F <= limit);
-    let list = first(starts.sort(byF), cfg.edges, cfg.edgesBent);
+    let list = first(starts.sort(byF), cfg.edges, cfg.edgesBent, cfg.edgesCrest, cfg.edgesToe, cfg.edgesToe);
     candidates += list.length;
     list = list.map((c) => ({ ...c, ...descend(c, cfg.spencerStep * size(c), cfg.edgeTol * size(c), bySpencer, false) })).sort(byF);
-    list = first(list.filter(within(cfg.edgeNear)), cfg.edgeKeep, cfg.edgeKeep);
+    list = first(list.filter(within(cfg.edgeNear)), ...Array(5).fill(cfg.edgeKeep));
     for (const c of list) {
       let cur = c;
       for (let s = cfg.spencerCut; cur.nodes.length - 1 < cfg.edgeSegments; s /= 2) {

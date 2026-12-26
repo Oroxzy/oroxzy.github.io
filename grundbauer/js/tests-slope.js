@@ -1532,6 +1532,58 @@ function freeGroup() {
     checks.push(check(z.free.start === 'edge' && z.F <= known * 1.001, `${name}: F = ${f4(z.F)} ≤ ${f4(known * 1.001)} (vorher ${f4(old)})`));
     checks.push(...freeChecks(z.free, z.geometry, name));
   }
+  // Dritte Änderungsprüfung 25.12.2026. Hohe Böschung mit einem niedrigen Teil an einer Berme (Zeilen 1 bis 4): Die Starttiefen
+  // richteten sich nach H statt nach t_min und begannen zu tief. Sehr schmale Last kurz hinter der Kante (übrige Zeilen): Es fehlte
+  // die Startfläche mit einem Knick genau unter der Kante. Fünf Zeilen ab H = 50 m, vierte Änderungsprüfung: oberster Teil 0.15 bis
+  // 0.4 m hoch über einer Berme, Last (fast) an der Kante; es fehlte die Startfläche knapp unter dem Fuss dieses Teils durch, F war
+  // mit den neuen Starttiefen dort grösser als vorher (0.7615 statt 0.7047). Letzte drei Zeilen, fünfte Änderungsprüfung: Austritt
+  // knapp vor dem vorderen Rand der Berme bzw. kurz vor dem Fuss des obersten Teils; das kleinste F liegt dort genau an der
+  // Grenze der Zulässigkeit, und feste Breiten trafen sie nicht.
+  // Schranke: 0.2 % über dem F der unabhängigen Suche; ok: Urteil bei F_erf 1.3
+  for (const [H, angle, gamma, phi, q, qDist, qWidth, berm, known, old, ok] of [
+    [80, 18, 19, 38, 30, 0, 0.5, [79, 3], 1.0240, 1.3230, false],
+    [60, 15, 19, 35, 10, 1, null, [1, 2], 2.0360, 2.6132, true],
+    [51.18, 16.13, 19, 30.6, 24.1, 0.44, 0.03, [49.08, 3.97], 1.7284, 1.9367, true],
+    [71.96, 18, 19, 34, 20, 0.2, 0.1, [70, 2], 1.2145, 1.2665, false],
+    [6, 16, 19, 32, 100, 0.4, 0.2, null, 1.0065, 1.0308, false],
+    [4, 18, 19, 36, 60, 0.3, 0.1, null, 1.2917, 1.3070, false],
+    [4, 15, 19, 30, 120, 0.2, 0.05, null, 1.0732, 1.0889, false],
+    [8, 18.43, 19, 32, 800, 0.8, 0.05, null, 0.9042, 0.9264, false],
+    [5, 18, 19, 34, 100, 0.5, 0.1, null, 1.1884, 1.1984, false],
+    [5, 20, 19, 34, 150, 0.3, 0.1, null, 0.9522, 0.9600, false],
+    [6, 18, 19, 34, 100, 0.3, 0.1, null, 1.3268, 1.3555, true],
+    [3.54, 8.64, 19, 30.1, 6.7, 0.11, 0.18, null, 2.6153, 2.6807, true],
+    [50, 26, 19, 35, 20, 0, null, [49.6, 3, 40], 0.7020, 0.7047, false],
+    [20, 26, 19, 40, 20, 0, null, [19.6, 3, 40], 0.8419, 0.9203, false],
+    [20, 26, 19, 40, 20, 0, null, [19.6, 3, 30], 1.0109, 1.0277, false],
+    [20, 26, 19, 38, 20, 0, null, [19.7, 3, 40], 0.8032, 0.8237, false],
+    [99, 14, 19, 26, 7, 0.02, 2.2, [98.85, 1.5], 1.2183, 1.4555, false],
+    [12, 36, 20, 32, 33, 0, null, [11.8, 1.3, 45], 0.5687, 0.5833, false],
+    [7, 36, 19, 38, 25, 0, null, [6.3, 0.25, 43], 0.6971, 0.7013, false],
+    [8, 34, 19, 36, 20, 0, null, [7.2, 0.55, 43], 0.6732, 0.6832, false],
+  ]) {
+    const berms = berm ? [{ z: berm[0], b: berm[1], angle: berm[2] ?? null }] : [];
+    const z = computeSlope(withFree(slopeModel({ H, q, layers: [layer(0, 80, gamma, phi, 0)], slope: { angle, qDist, qWidth, berms, Freq: 1.3 } })));
+    const name = `${berm ? `Berme auf ${berm[0]} m, ` : ''}Last ${qWidth ? `${qWidth} m breit, ` : ''}${qDist} m hinter der Kante, H = ${H} m`;
+    checks.push(check(z.governs === 'free' && z.free.start === 'edge' && z.F <= known * 1.002 && z.verdict.ok === ok, `${name}: F = ${f4(z.F)} ≤ ${f4(known * 1.002)} (vorher ${f4(old)}), ${ok ? 'erfüllt' : 'nicht erfüllt'}`));
+    checks.push(...freeChecks(z.free, z.geometry, name));
+  }
+  // Sechste Änderungsprüfung 26.12.2026: oberster Teil über einer Berme steiler als 45° + φ/2, Boden mit etwas Kohäsion. Die Knicke in
+  // der Tiefe t_min sind dort unzulässig; es fehlten die Startflächen, die vom Fuss dieses Teils bis unter den Lastrand gehen.
+  // Schranke: 0.2 % über dem kleinsten bekannten F (unabhängige Suche); das Urteil bei F_erf 1.3 war in fünf Zeilen zu günstig
+  for (const [H, angle, gamma, phi, c, q, qDist, qWidth, [z0, b0, steep], known, old] of [
+    [5.47, 33.7, 20.8, 34.7, 2.7, 16.7, 0.05, 0.3, [4.643, 2.04, 73], 1.1788, 1.3192],
+    [3.4, 41.3, 21.8, 36.7, 3, 7.5, 0, null, [2.564, 3.84, 79.5], 1.2765, 1.3248],
+    [2.11, 37.8, 20.2, 33.2, 1.7, 17.9, 0.13, 0.06, [1.34, 4, 76.4], 1.1803, 1.3301],
+    [4.56, 31.9, 16.2, 39.2, 2, 10.8, 0.12, 4.26, [3.796, 2.99, 77.4], 1.2820, 1.3649],
+    [2, 30, 19, 35, 2.7, 10, 0.1, null, [1.25, 1.5, 80], 1.2678, 1.3181],
+    [2, 30, 19, 35, 1, 10, 0, null, [1.25, 1.5, 70], 0.9444, 1.0346],
+  ]) {
+    const z = computeSlope(withFree(slopeModel({ H, q, layers: [layer(0, 80, gamma, phi, c)], slope: { angle, qDist, qWidth, berms: [{ z: z0, b: b0, angle: steep }], Freq: 1.3 } })));
+    const name = `Steiler oberster Teil (${steep}°) über einer Berme, c = ${c}, H = ${H} m`;
+    checks.push(check(z.governs === 'free' && z.free.start === 'edge' && z.F <= known * 1.002 && !z.verdict.ok, `${name}: F = ${f4(z.F)} ≤ ${f4(known * 1.002)} (vorher ${f4(old)}), nicht erfüllt`));
+    checks.push(...freeChecks(z.free, z.geometry, name));
+  }
   // weit hinter der Kante wirkt die Last nicht mehr; ohne Last gibt es keine solchen Startflächen
   const far = computeSlope(withFree(sand(8)));
   const none = computeSlope(withFree(slopeModel({ H: 5, layers: [layer(0, 50, 19, 31.5, 0)], slope: { angle: 18.43 } })));
