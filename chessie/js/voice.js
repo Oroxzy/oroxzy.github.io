@@ -2,7 +2,7 @@
 // Datei zu welchem Satz gehört, steht im manifest.json der Stimme unter dem Text, wie er auf dem Bildschirm steht. Lange
 // Sätze sind in Teilen aufgenommen: „a.mp3 0.5 b.mp3“ heisst a, eine halbe Sekunde Pause, b. Gibt es zu einem Text keine
 // Aufnahme, bleibt es still. Nach aussen:
-//   initVoice(knopf, listen)   Knopf „Stimme an/aus“ und Auswahllisten (Victoria, Oswald, Stimme aus)
+//   initVoice(knopf, listen)   Knopf „Stimme an/aus“ und Auswahllisten (Magnus, Anna, Stimme aus)
 //   say(text | [texte], pause) liest vor und bricht ab, was vorher lief; pause = Sekunden, in denen zuerst ein Klang
 //   ausklingen darf; follow(…) ebenso, aber erst nach dem, was gerade läuft; prepare([texte]) lädt im Voraus;
 //   hush() ist sofort still, windDown() lässt nur den laufenden Satz ausreden; speaking(), isOn()
