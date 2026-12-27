@@ -37,8 +37,8 @@
 // so viel, wie hinten schiebt: H_k wird nie negativ (passiveShare, Entscheid des Nutzers vom selben Tag). Dieselbe Grenze gilt
 // beim Kippen (M_stb,d mit f_ph statt 0.7, tipping.passive). Kippt der Erdwiderstand im Ganzen (ΣM_p < 0, tiefe Nocke), zählt
 // er dort ohne den Faktor 0.7, höchstens bis zum Schub mit den Lastfaktoren des Kippens. Die waagrechte Gleitfuge gilt auch bei
-// geneigter Sohle ohne Nocke (auf der Höhe der Fersenunterkante); klafft die Sohle, zählt die Kohäsion auch in ihr nur auf der
-// gedrückten Breite; der Auftrieb des Bodens zwischen Sohle und Fuge (sliding.level und sliding.deep) ist Wasserdruck und trägt
+// geneigter Sohle ohne Nocke (auf der Höhe der Fersenunterkante); klafft die Sohle, zählt die Kohäsion auch in ihr und in der
+// tieferen Fuge nur unter der gedrückten Breite; der Auftrieb des Bodens zwischen Sohle und Fuge (sliding.level und sliding.deep) ist Wasserdruck und trägt
 // γ_U = 1.2 statt γ_G = 0.8 (dieser Boden zählt mit dem vollen γ).
 
 import { activeWithoutLoad } from './earth-pressure.js';
@@ -1060,10 +1060,11 @@ export function wallSlidingValues({
 // Bodenkeil, alles Eigenlast mit dem vollen γ) mit γ_G wie in der Sohle (Entscheid Prüfrunde 26-12), der Auftrieb des Keils
 // (buoyancy = γ_w·A_w) als Wasserdruck mit γ_U (Entscheid 26.12.2026): V_d = γ_G·V − γ_U·Auftrieb:
 //   N′ = V_d·cos ψ + H·sin ψ − γ_U·U·cos(ψ − α_s),  T_d = H_d·cos ψ − V_d·sin ψ + γ_U·U·sin(ψ − α_s),
-//   R_d = N′·tan φ/γ_φ (+ c·l/γ_c),  F = R_d / T_d (T_d ≤ 0: ∞).
+//   R_d = N′·tan φ/γ_φ (+ c·l_c/γ_c),  F = R_d / T_d (T_d ≤ 0: ∞).
+// lc: Länge der Fuge unter der gedrückten Sohle (Entscheid 26.12.2026), ohne Angabe die ganze Länge l.
 export function wallDeepSlidingValues({
   V, H, Hd, psi, l, phi, c = 0, cohesionUsed = false, gammaPhi = 1.2, gammaC = 1.5, U = 0, gammaU = WALL_GAMMA_UPLIFT_SLIDING, soleAngle = 0,
-  gammaG = WALL_GAMMA_G_SLIDING, buoyancy = 0,
+  gammaG = WALL_GAMMA_G_SLIDING, buoyancy = 0, lc = l,
 }) {
   const p = psi * RAD;
   const rel = (psi - (finite(soleAngle) ? soleAngle : 0)) * RAD;
@@ -1074,7 +1075,7 @@ export function wallDeepSlidingValues({
   const Td = Hd * Math.cos(p) - Vd * Math.sin(p) + Ud * Math.sin(rel);
   const tanPhi = Math.tan(phi * RAD);
   const Rfriction = WALL_DEEP_FRICTION_FACTOR * N * (tanPhi / gammaPhi);
-  const Rcohesion = cohesionUsed && c > 0 && gammaC > 0 ? (c * l) / gammaC : 0;
+  const Rcohesion = cohesionUsed && c > 0 && gammaC > 0 ? (c * lc) / gammaC : 0;
   const Rd = Rfriction + Rcohesion;
   const trivial = Td <= 0;
   return { gammaG, Vd, N, Td, tanPhi, Rfriction, Rcohesion, Rd, trivial, F: trivial ? WALL_NO_DRIVE : Rd / Td, U: Uk, Ud, gammaU, buoyancy };
@@ -1584,12 +1585,19 @@ export function computeWall(model, ep, options = {}) {
       const EPassToe = D > model.H ? passiveToDepth(ep, D) : 0;
       const HkDeep = Math.max(0, passiveK.thrust - WALL_GAMMA_E_INF * EPassToe);
       const HdDeep = sliding.Hd + WALL_GAMMA_E_INF * (EPass - EPassToe);
+      // Kohäsion nur, wo die Sohle lotrecht über der Fuge gedrückt ist (Entscheid 26.12.2026): Klafft sie, beginnt die gedrückte
+      // Breite b_c·cos α_s an der Spornspitze oder, mit der Resultierenden in der hinteren Hälfte (heelSide), am Fersenende
+      const gaping = Boolean(cohesionWidth && !cohesionWidth.full);
+      const heelSide = gaping && finite(cohesionWidth.xR) && cohesionWidth.xR > bS / 2;
+      const pressed = gaping ? cohesionWidth.L * cosS : b;
+      const xc = heelSide ? Math.max(0, x1 - (b - pressed)) : Math.min(x1, pressed);
+      const lc = xc < x1 ? (l * xc) / x1 : l;
       const values = wallDeepSlidingValues({
         V, H: HkDeep, Hd: HdDeep, psi, l, phi: layer.phi, c: Math.max(0, layer.c || 0), cohesionUsed, gammaPhi: w.gammaPhi, gammaC: w.gammaC,
-        U: Uk, soleAngle: g.soleAngle, buoyancy,
+        U: Uk, soleAngle: g.soleAngle, buoyancy, lc,
       });
       deep = {
-        skipped: false, x: x1, t, depth: low, psi, l,
+        skipped: false, x: x1, t, depth: low, psi, l, lc, heelSide,
         layer: { layerId: layer.layerId, nr: layer.nr, phi: layer.phi, c: Math.max(0, layer.c || 0), gamma: gammaSoil }, ...(mixed ? { mixed } : {}),
         wedge: { points: polyM(wedge), A, Awet, waterDepth, xs: (2 * x1) / 3 },
         Gwedge, V, EPassToe, EPassFactor: WALL_GAMMA_E_INF, H: HkDeep, Hd: HdDeep, friction: WALL_DEEP_FRICTION_FACTOR, cohesionUsed,

@@ -1883,11 +1883,15 @@ function slidingStep(ctx, wall, sym) {
   // Kohäsion nur auf der überdrückten Breite (Entscheid 08.12.2026): Lage der Resultierenden aus den Lasten des Gleitens
   const bSym = inclined ? "b'" : 'b';
   const cohesionBlock = () => {
-    // ohne Kohäsion in der Sohle nur, wenn die waagrechte Fuge darunter b_c braucht (Boden dort mit c, Sohle klafft)
-    const forLevel = !(s.sole.c > 0);
-    if (!cw || !s.cohesionUsed || (forLevel && !(s.level && s.level.layer.c > 0 && !cw.full))) return '';
+    // ohne Kohäsion in der Sohle nur, wenn eine Fuge darunter b_c braucht (Boden dort mit c, Sohle klafft)
+    const forJoint = !(s.sole.c > 0);
+    const inLevel = Boolean(s.level && s.level.layer.c > 0);
+    const inDeep = Boolean(s.deep && !s.deep.skipped && s.deep.layer.c > 0);
+    if (!cw || !s.cohesionUsed || (forJoint && (cw.full || !(inLevel || inDeep)))) return '';
     const m3 = ctx.m3;
-    let out = forLevel ? note(tx('Die Schicht in der Sohle hat keine Kohäsion. Die gedrückte Breite b_c braucht erst die waagrechte Fuge darunter.', 'The layer at the base has no cohesion. The compressed width b_c is only needed for the horizontal joint below.')) : '';
+    const [needDe, needEn] = inLevel && inDeep ? ['brauchen erst die beiden Fugen darunter', 'the two sliding surfaces below']
+      : inDeep ? ['braucht erst die tiefere Fuge darunter', 'the deeper sliding surface below'] : ['braucht erst die waagrechte Fuge darunter', 'the horizontal surface below'];
+    let out = forJoint ? note(tx(`Die Schicht in der Sohle hat keine Kohäsion. Die gedrückte Breite b_c ${needDe}.`, `The layer at the base has no cohesion. The compressed width b_c is only needed for ${needEn}.`)) : '';
     const half = fixed(cw.b / 2, m3);
     const xSym = inclined ? "x'_{R,\\text{G}}" : 'x_{R,\\text{G}}';
     const eSym = 'e_{\\text{G}}';
@@ -2142,6 +2146,33 @@ function toePassive(ctx, wall, ep, value) {
 
 // Tiefere Gleitfuge unter der Schubnocke (Entscheid 08.12.2026, retaining-wall.js wallDeepSlidingValues): Fuge von der
 // Spornspitze Sp zur Unterkante der Nocke an ihrer Vorderseite K, Boden auf Boden; verglichen wird in levelSlidingStep
+// Klaffende Sohle: Teil l_c der tieferen Fuge lotrecht unter der gedrückten Breite b_c. Vorn gedrückt reicht er von der Spornspitze
+// b_c weit, hinten gedrückt (Resultierende nahe der Ferse) bleibt nur, was a_N über die klaffende Breite b − b_c hinausgeht.
+function pressedJoint(ctx, wall, { inclined, aS, rad, aN, ps, p }) {
+  const s = wall.sliding;
+  const k = s.deep;
+  const m3 = ctx.m3;
+  const L0 = s.cohesionWidth.L;
+  const out = note(tx(
+    'Die Sohle klafft: Auch hier zählt die Kohäsion nur dort, wo die Sohle über der Fuge gedrückt ist (gedrückte Breite b_c aus dem Gleiten in der Sohle). Wo die Sohle klafft, drückt die Mauer nicht auf die Fuge.',
+    'The base opens: here too the cohesion counts only where the base above the joint is in compression (compressed width b_c from the sliding check in the base). Where the base opens, the wall does not press on the joint.',
+  ));
+  if (!(k.lc > EPS)) {
+    return out + given(L0 > EPS
+      ? tx('Die gedrückte Breite liegt an der Ferse und reicht nicht bis über diese Fuge: l_c = 0, die Kohäsion fällt hier weg.', 'The compressed width lies at the heel and does not reach above this joint: l_c = 0, there is no cohesion here.')
+      : tx('Es bleibt keine gedrückte Breite (b_c = 0): l_c = 0, die Kohäsion fällt hier weg.', 'No compressed width remains (b_c = 0): l_c = 0, there is no cohesion here.'));
+  }
+  const bc = fixed(L0, m3);
+  const b = fixed(wall.geometry.b, inputDigits([wall.geometry.b], ctx.mid));
+  const flat = Number(bc) * (inclined ? Math.cos(rad) : 1);
+  const sym = `b_c${inclined ? ' \\cdot \\cos \\alpha_s' : ''}`;
+  const num = `${bc}${inclined ? ` \\cdot \\cos ${aS}^{\\circ}` : ''}`;
+  const [top, topNum, topCalc] = k.heelSide ? [`a_N - (b - ${sym})`, `${aN} - (${b} - ${num})`, Number(aN) - (Number(b) - flat)] : [sym, num, flat];
+  return out + sk('deep', eq(plain(resultTex('l_c', `\\dfrac{${top}}{\\cos \\psi} = \\dfrac{${topNum}}{\\cos ${ps}^{\\circ}}`, k.lc, m3, 'm', topCalc / Math.cos(p)))))
+    + given(k.heelSide
+      ? tx(`l_c: Teil der Fuge lotrecht unter der gedrückten Sohle. Sie ist nur hinten gedrückt, vorn klafft sie auf der Breite b − b_c${inclined ? '·cos α_s' : ''}.`, `l_c: part of the joint vertically below the compressed base. The base is in compression only at the rear and opens at the front over the width b − b_c${inclined ? '·cos α_s' : ''}.`)
+      : tx('l_c: Teil der Fuge lotrecht unter der gedrückten Sohle, ab der Spornspitze.', 'l_c: part of the joint vertically below the compressed base, starting at the toe tip.'));
+}
 function deepSlidingStep(ctx, wall, ep) {
   const s = wall.sliding;
   const k = s.deep;
@@ -2180,7 +2211,11 @@ function deepSlidingStep(ctx, wall, ep) {
   const psiDigits = Math.max(1, Math.min(3, d));
   const psiTex = plain(resultTex('\\psi', `\\arctan \\dfrac{${dzSym}}{a_N} = \\arctan \\dfrac{${dzNum}}{${aN}}`, k.psi, psiDigits, '', (Math.atan(Number(dzNum) / Number(aN)) * 180) / Math.PI));
   body += sk('deep', eq(`${psiTex}^{\\circ}`));
-  if (k.Rcohesion > 0) body += sk('deep', eq(plain(resultTex('l', `\\sqrt{a_N^2 + ${dzSym}^2} = \\sqrt{${aN}^2 + ${dzNum}^2}`, k.l, m3, 'm', Math.hypot(Number(aN), Number(dzNum))))));
+  // klaffende Sohle: Kohäsion nur auf dem Teil l_c der Fuge unter der gedrückten Sohle (Entscheid 26.12.2026)
+  const cw = s.cohesionWidth;
+  const gaping = Boolean(k.cohesionUsed && k.layer.c > 0 && cw && !cw.full);
+  const part = gaping && k.lc < k.l - 1e-9;
+  if (k.Rcohesion > 0 && !part) body += sk('deep', eq(plain(resultTex('l', `\\sqrt{a_N^2 + ${dzSym}^2} = \\sqrt{${aN}^2 + ${dzNum}^2}`, k.l, m3, 'm', Math.hypot(Number(aN), Number(dzNum))))));
   // Bodenkeil zwischen Spornspitze, Sohle und K
   const A = fixed(k.wedge.A, am);
   body += sk('deep', eq(plain(resultTex('A_K', `\\dfrac{a_N \\cdot t_N}{2} = \\dfrac{${aN} \\cdot ${tN}}{2}`, k.wedge.A, am, 'm^2', (Number(aN) * Number(tN)) / 2))));
@@ -2273,16 +2308,20 @@ function deepSlidingStep(ctx, wall, ep) {
   let rSym = "N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}";
   let rNum = `${N} \\cdot \\dfrac{\\tan ${phi}^{\\circ}}{${factorText(s.gammaPhi)}}`;
   let rCalc = Number(N) * (Math.tan((k.layer.phi * Math.PI) / 180) / s.gammaPhi);
+  if (part) body += pressedJoint(ctx, wall, { inclined, aS, rad, aN, ps, p });
   if (k.Rcohesion > 0) {
-    const l = fixed(k.l, m3);
-    rSym += ' + \\dfrac{c \\cdot l}{\\gamma_c}';
+    const l = fixed(k.lc, m3);
+    rSym += ` + \\dfrac{c \\cdot ${part ? 'l_c' : 'l'}}{\\gamma_c}`;
     rNum += ` + \\dfrac{${plainNum(k.layer.c)} \\cdot ${l}}{${factorText(s.gammaC)}}`;
     rCalc += (k.layer.c * Number(l)) / s.gammaC;
   }
   body += sk('deep', eq(plain(resultTex('R_d', `${rSym} = ${rNum}`, k.Rd, d, 'kN/m', rCalc))));
+  const whole = !(k.Rcohesion > 0) || part ? ['', '']
+    : gaping ? [' Die Sohle klafft, aber nicht über dieser Fuge: Die Kohäsion wirkt auf der ganzen Fugenlänge l.', ' The base opens, but not above this joint: the cohesion acts along the whole joint length l.']
+      : [' Die ganze Sohle ist gedrückt: Die Kohäsion wirkt auf der ganzen Fugenlänge l.', ' The whole base is in compression: the cohesion acts along the whole joint length l.'];
   body += note(tx(
-    `In dieser Fuge reibt Boden auf Boden: volle Reibung tan φ / γ_φ; die Eigenlast zählt wie in der Sohle mit γ_G,stb = ${factorText(gG)} (in N′ und T_d).${k.Rcohesion > 0 ? ' Die Kohäsion wirkt auf der ganzen Fugenlänge l.' : ''}`,
-    `On this surface soil slides on soil: full friction tan φ / γ_φ; the self-weight counts with γ_G,stb = ${factorText(gG)} as in the base (in N′ and T_d).${k.Rcohesion > 0 ? ' The cohesion acts along the whole joint length l.' : ''}`,
+    `In dieser Fuge reibt Boden auf Boden: volle Reibung tan φ / γ_φ; die Eigenlast zählt wie in der Sohle mit γ_G,stb = ${factorText(gG)} (in N′ und T_d).${whole[0]}`,
+    `On this surface soil slides on soil: full friction tan φ / γ_φ; the self-weight counts with γ_G,stb = ${factorText(gG)} as in the base (in N′ and T_d).${whole[1]}`,
   ));
   if (k.trivial) {
     body += sk('deep', res(`F_{G,N} = ${underlined('\\infty')} \\ge ${factorText(WALL_REQUIRED)}${checkMark(true)}`), true);

@@ -1239,6 +1239,33 @@ export async function testGroups() {
         `waagrechte Fuge, klaffende Sohle ${deg}°: c nur auf b_c = ${bc.toFixed(3)} m statt 1.20 m`));
     }
 
+    // Tiefere Fuge bei klaffender Sohle: c nur auf dem Teil l_c unter der gedrückten Breite (Entscheid 26.12.2026)
+    for (const deg of [0, 4]) {
+      const s = make({ keyX: 80, keyB: 20, keyT: 30, bR: 20, soleAngle: deg, slidingCohesion: true }, {}, [sand(12, { c: 3, phi: 22 })]).sliding;
+      const [k, bc] = [s.deep, s.cohesionWidth.L * Math.cos(deg * RAD)];
+      const psi = Math.atan((0.8 * Math.tan(deg * RAD) + 0.3) / 0.8);
+      checks.push(check(!s.cohesionWidth.full && !k.heelSide && bc > 0.05 && bc < 0.8 && near(k.l, 0.8 / Math.cos(psi), 1e-9) && near(k.lc, bc / Math.cos(psi), 1e-9) && near(k.Rcohesion, (3 * bc) / Math.cos(psi) / 1.5, 1e-9) && near(k.Rd, k.Rfriction + k.Rcohesion, 1e-9),
+        `tiefere Fuge, klaffende Sohle ${deg}°: c nur auf l_c = b_c·cos α_s/cos ψ = ${k.lc.toFixed(3)} m statt l = ${k.l.toFixed(3)} m`));
+    }
+    {
+      // Nocke ganz unter der gedrückten Breite: ganze Länge l; ganz gedrückte Sohle ebenso
+      const near0 = make({ keyX: 15, keyB: 20, keyT: 30, bR: 20, slidingCohesion: true }, {}, [sand(12, { c: 3, phi: 25 })]).sliding;
+      const wide = make({ ...key, slidingCohesion: true }, {}, [sand(12, { c: 6, phi: 25 })]).sliding;
+      checks.push(check(!near0.cohesionWidth.full && near0.cohesionWidth.L > 0.15 && near0.deep.lc === near0.deep.l && near(near0.deep.Rcohesion, (3 * Math.hypot(0.15, 0.3)) / 1.5, 1e-9)
+        && wide.cohesionWidth.full && wide.deep.lc === wide.deep.l && near(wide.deep.Rcohesion, (6 * Math.hypot(2, 0.2)) / 1.5, 1e-9), 'tiefere Fuge: Ist die Sohle über ihr gedrückt, zählt c auf der ganzen Länge l'));
+      // Langer Sporn, bindiger Boden ohne Schub: Die Sohle ist hinten gedrückt, vorn klafft sie
+      const heel = (x, deg) => make({ bL: 220, bR: 0, hFL: 30, hFM: 30, hFR: 30, hW: 320, keyX: x, keyB: 20, keyT: 30, soleAngle: deg, slidingCohesion: true }, {}, [sand(12, { c: 40, phi: 20 })]).sliding;
+      const [h0, h4, off] = [heel(200, 0), heel(200, 4), heel(20, 0)];
+      const lh = (s, deg) => (2 - (2.6 - s.cohesionWidth.L * Math.cos(deg * RAD))) / Math.cos(s.deep.psi * RAD);
+      checks.push(check(!h0.cohesionWidth.full && h0.cohesionWidth.xR > 1.3 && h0.deep.heelSide && h0.deep.lc > 0.1 && h0.deep.lc < h0.deep.l && near(h0.deep.lc, lh(h0, 0), 1e-9) && near(h4.deep.lc, lh(h4, 4), 1e-9)
+        && near(h0.deep.Rcohesion, (40 * h0.deep.lc) / 1.5, 1e-9), `tiefere Fuge, Sohle nur hinten gedrückt (b_c = ${h0.cohesionWidth.L.toFixed(3)} m): l_c = (a_N − (b − b_c))/cos ψ = ${h0.deep.lc.toFixed(3)} m`));
+      checks.push(check(off.deep.heelSide && off.deep.lc === 0 && off.deep.Rcohesion === 0 && off.cohesionWidth.L > 0, 'tiefere Fuge ganz unter dem klaffenden Teil: l_c = 0, keine Kohäsion'));
+      // eigenes Beispiel, in dem das Urteil kippt: bindige Schicht nur unter der Sohle
+      const turn = make({ keyX: 120, keyB: 20, keyT: 40, bL: 110, bR: 0, slidingCohesion: true }, {}, [sand(3.5), sand(10, { id: 2, phi: 22, c: 25 })]).sliding;
+      const before = (turn.deep.Rfriction + (25 * turn.deep.l) / 1.5) / turn.deep.Td;
+      checks.push(check(turn.F > 1 && turn.level.F > 1 && before > 1 && turn.deep.F < 1 && turn.governing === 'deep' && !turn.ok, `tiefere Fuge in bindigem Boden: F_G,N = ${turn.deep.F.toFixed(2)} ✗ statt ${before.toFixed(2)} ✓ mit c auf der ganzen Länge l`));
+    }
+
     // Schichtgrenze genau auf der Höhe der Fuge (Gegenprüfung 26.12.2026): Es gleitet in der schwächeren Schicht, ob sie oben oder unten liegt
     const zKey = make(key).sliding.level.depth;
     const at = (h, up, down, wall = {}) => make({ ...key, ...wall }, {}, [sand(h, up), sand(10, { id: 2, ...down })]).sliding;

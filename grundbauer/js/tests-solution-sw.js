@@ -1707,6 +1707,36 @@ function wallGroups() {
         const rd = (x) => texLines(x.part).find((t) => t.startsWith('R_d = ')) || '';
         content.push(check(!flat.w.sliding.cohesionWidth.full && rd(flat).includes('\\dfrac{c \\cdot b_c}{\\gamma_c}') && rd(flat).includes(flat.w.sliding.cohesionWidth.L.toFixed(3)) && flat.part.includes('Die Sohle klafft')
           && !tilted.w.sliding.cohesionWidth.full && rd(tilted).includes('\\dfrac{c \\cdot b_c \\cdot \\cos \\alpha_s}{\\gamma_c}'), 'waagrechte Fuge, klaffende Sohle: c nur auf b_c (geneigte Sohle: b_c·cos α_s)'));
+        // Tiefere Fuge bei klaffender Sohle (Entscheid 26.12.2026): l_c gerechnet, vorn oder hinten gedrückt, sonst ein Satz
+        {
+          const gone = [];
+          const plainOf = (x) => x.replace(/<sub>/g, '_').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+          for (const mode of MODES) {
+            for (const lang of LANGS) {
+              const de = lang === 'de';
+              const see = (name, ok) => { if (!ok) gone.push(`${name} ${mode} ${lang}`); };
+              const deepOf = (wall, layer) => { const x = way(wall, layer, mode, lang); const p = x.all.split('<section class="sol-step">').find((t) => /tieferen Fuge \(|deeper sliding surface \(/.test(t.slice(0, 400))) || ''; return { s: x.w.sliding, all: x.all, lines: texLines(p), text: plainOf(p), html: p }; };
+              const lcLine = (x) => x.lines.find((t) => t.startsWith('l_c = ')) || '';
+              const rdLine = (x) => x.lines.find((t) => t.startsWith('R_d = ')) || '';
+              const front = deepOf({ ...narrow, bR: 30, keyX: 70, keyB: 30, keyT: 40, soleAngle: 4 }, { c: 4 });
+              see('vorn', !front.s.deep.heelSide && front.s.deep.lc < front.s.deep.l && lcLine(front).startsWith('l_c = \\dfrac{b_c \\cdot \\cos \\alpha_s}{\\cos \\psi}') && lcLine(front).includes(front.s.deep.lc.toFixed(3))
+                && rdLine(front).includes('\\dfrac{c \\cdot l_c}{\\gamma_c}') && !front.lines.some((t) => t.startsWith('l = ')) && front.text.includes(de ? 'Die Sohle klafft: Auch hier zählt' : 'The base opens: here too'));
+              const rear = deepOf({ bL: 220, bW: 40, bWtop: 40, bR: 0, hFL: 30, hFM: 30, hFR: 30, keyX: 200, keyB: 20, keyT: 30, slidingCohesion: true }, { c: 40, phi: 20 });
+              see('hinten', rear.s.deep.heelSide && rear.s.deep.lc > 0 && rear.s.deep.lc < rear.s.deep.l && lcLine(rear).startsWith('l_c = \\dfrac{a_N - (b - b_c)}{\\cos \\psi}') && lcLine(rear).includes(rear.s.deep.lc.toFixed(3)) && rear.text.includes(de ? 'nur hinten gedrückt' : 'only at the rear'));
+              const none = deepOf({ bL: 220, bW: 40, bWtop: 40, bR: 0, hFL: 30, hFM: 30, hFR: 30, keyX: 20, keyB: 20, keyT: 30, slidingCohesion: true }, { c: 40, phi: 20 });
+              see('ohne', none.s.deep.lc === 0 && !lcLine(none) && !rdLine(none).includes('\\gamma_c') && none.text.includes(de ? 'die Kohäsion fällt hier weg' : 'there is no cohesion here'));
+              const above = deepOf({ ...narrow, keyX: 10, keyB: 30, keyT: 40 }, { c: 5 });
+              see('darüber gedrückt', !above.s.cohesionWidth.full && above.s.deep.lc === above.s.deep.l && above.lines.some((t) => t.startsWith('l = ')) && above.text.includes(de ? 'aber nicht über dieser Fuge' : 'but not above this joint'));
+              const only = deepOf({ ...narrow, keyX: 90, keyB: 30, keyT: 40 }, [{ h: 3.85 }, { h: 0.3, c: 8 }, {}]);
+              see('nur tiefere Fuge', only.s.sole.c === 0 && only.s.level.layer.c === 0 && only.s.deep.layer.c === 8 && texLines(only.all).some((t) => t.startsWith('b_c = ')) && plainOf(only.all).includes(de ? 'braucht erst die tiefere Fuge darunter' : 'only needed for the deeper sliding surface below'));
+              // auch in der Stufe „Prüfung“ sichtbar: was l_c ist und warum die Kohäsion fehlt (sol-given)
+              see('sichtbar', [[front, /l_c: (?:Teil der Fuge|part of the joint)/], [rear, /l_c: (?:Teil der Fuge|part of the joint)/], [none, /l_c = 0/]].every(([x, re]) => (x.html.match(/<p class="[^"]*sol-given[^"]*">[\s\S]*?<\/p>/g) || []).some((t) => re.test(plainOf(t)))));
+              see('leere Werte', ![front, rear, none, above, only].some((x) => /NaN|undefined/.test(x.text)));
+            }
+          }
+          setLanguage('de', { store: false });
+          content.push(check(!gone.length, `tiefere Fuge, klaffende Sohle: l_c vorn und hinten gedrückt, l_c = 0, ganze Länge, b_c nur für sie (alle Stufen, DE und EN)${gone.length ? ` – ${gone.slice(0, 3).join(' | ')}` : ''}`));
+        }
         // Gegenprüfung 26.12.2026: Schichtgrenze in der Fuge, Schlusssatz der Sohle, Ferse tiefer als die Nocke, Teilbreiten, a_N = 0
         const off = [];
         const words = (x) => x.replace(/<sub>/g, '_').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
