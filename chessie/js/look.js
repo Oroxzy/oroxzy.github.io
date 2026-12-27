@@ -1,17 +1,18 @@
-// Aussehen von Brett und Figuren: fünf zur Auswahl. Gewählt wird im Fenster „Aussehen“ (index.html #looks, Knopf in der
+// Aussehen von Brett und Figuren: sechs zur Auswahl. Gewählt wird im Fenster „Aussehen“ (index.html #looks, Knopf in der
 // Kopfzeile) und gespeichert als chessie-look. Welches gilt, entscheidet index.html vor dem ersten Zeichnen (ohne Wahl: im
 // Dezember Weihnachten, sonst Klassisch) und schreibt es an <html>:
-//   data-look    klassisch | weihnachten | bayrisch | bayrischschnee | holz
+//   data-look    klassisch | weihnachten | bayrisch | bayrischschnee | holz | staunton
 //   data-season  xmas nur bei Weihnachten: Mützen, Rentiere, Schellen (board-pixel.js, sound.js)
 //   data-snow    on, wenn Schnee auf dem Brett liegt und Flocken fallen (snow.js): Weihnachten und Bayrisch im Schnee
 // Die Bilder werden beim Laden gewählt, darum lädt die Seite nach einer neuen Wahl neu.
 export const LOOK_STORE = 'chessie-look';
-export const LOOKS = [['klassisch', 'Klassisch'], ['weihnachten', 'Weihnachten'], ['bayrisch', 'Bayrisch'], ['bayrischschnee', 'Bayrisch im Schnee'], ['holz', 'Holzfiguren']];
+export const LOOKS = [['klassisch', 'Klassisch'], ['weihnachten', 'Weihnachten'], ['bayrisch', 'Bayrisch'], ['bayrischschnee', 'Bayrisch im Schnee'], ['holz', 'Holzfiguren'], ['staunton', 'Staunton']];
 const data = globalThis.document?.documentElement.dataset ?? {};
 export const XMAS = data.season === 'xmas';
 export const SNOW = data.snow === 'on';
 export const BAYERN = /^bayrisch/.test(data.look ?? '');      // die Figuren in Tracht; die Bauern haben Handböller (salute.js)
-export const WOOD = data.look === 'holz';      // gedrechselte Schachfiguren ohne Waffen und Zauber, mit Klängen aus Holz
+// gedrechselte Schachfiguren ohne Waffen und Zauber, mit Klängen aus Holz: 'holz' oder 'staunton' (so heissen auch ihre Bilder), sonst ''
+export const WOOD = ['holz', 'staunton'].find((id) => id === data.look) ?? '';
 
 // Knopf und Fenster. Ein Klick auf eine Karte wählt sofort und schliesst; ohne Wahl schliessen Esc, ein Klick daneben und der
 // Knopf „Schliessen“. Pfeiltasten wandern durch die Karten, Enter oder Leertaste wählt. picked(id): etwas Neues ist gewählt
