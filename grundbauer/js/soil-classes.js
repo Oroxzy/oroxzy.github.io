@@ -146,6 +146,15 @@ export function soilsFromText(text) {
   return [...new Set(found)].sort((a, b) => a.phi - b.phi || b.gamma - a.gamma);
 }
 
+// Bodenart für den hydraulischen Grundbruch (sheetPile.soil) aus der Klasse: Die höhere Sicherheit gilt nach SIA 267 für
+// siltige und feinsandige Böden, die tiefere für Kies und Grobsand. Es zählt also der Feinanteil, nicht die Gruppe
+// „grobkörnig“ der Klassifikation (SM und GM gehören dort dazu, sind aber siltig). SW und SP lassen offen, ob der Sand
+// fein oder grob ist: null.
+export function hydraulicKind(key) {
+  if (!soilClass(key) || key === 'SW' || key === 'SP') return null;
+  return key === 'GW' || key === 'GP' ? 'coarse' : 'fine';
+}
+
 // ---------- Texte
 
 // Schichten der Berechnung mit Nummer und Seite, wie in der Eingabe: [{ layer, nr, side }]. Ruhedruck, Böschung und

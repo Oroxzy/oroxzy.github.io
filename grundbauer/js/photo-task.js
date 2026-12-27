@@ -15,7 +15,7 @@
 import { L } from './i18n.js';
 import { emptyModel, wallSuggestion, suggestAnchors, clone, LIMITS, WALL_CM_FIELDS } from './model.js';
 import { wallDimSymbol } from './wall-editor.js';
-import { chooseSoil, soilsFromText, soilLayers, soilPhotoNote } from './soil-classes.js';
+import { chooseSoil, soilsFromText, soilLayers, soilPhotoNote, hydraulicKind } from './soil-classes.js';
 
 // Auftrag an den Worker
 export const PHOTO_APP = 'grundbauer';
@@ -162,6 +162,7 @@ export function photoTaskModel(task, base = null) {
   // Worker liefern das Feld nicht), füllt ihr Schätzwert, was fehlt; sonst bleibt das Feld leer und wird genannt.
   const several = new Map(); // Schicht → alle Klassen auf dem Blatt, wenn es mehr als eine ist
   const tied = new Map(); // Schicht → Klassen, zwischen denen der Nutzer wählen muss
+  const classes = new Map(); // Schicht → Klassen vom Blatt
   let layers = list(task.layers).map((item) => {
     const c = isNum(item.c) ? item.c : 0;
     const layer = {
@@ -171,6 +172,7 @@ export function photoTaskModel(task, base = null) {
       ME: isNum(item.ME) && item.ME > 0 ? item.ME : null,
     };
     const soils = soilsFromText(item.boden);
+    classes.set(layer, soils);
     // Gleiches kleinstes φ (SC / ML) und kein γ auf dem Blatt: Schwer gibt mehr Erddruck, leicht weniger Widerstand –
     // keine Wahl liegt immer auf der sicheren Seite. Die Klasse bleibt offen, der Nutzer entscheidet
     const equal = soils.filter((soil) => soil.phi === soils[0].phi);
@@ -266,7 +268,10 @@ export function photoTaskModel(task, base = null) {
   }
   if (mode === 'slope') slopeBerms(model, task, lost);
   if (mode === 'wall') wallDimensions(model, given, lost);
-  if (mode === 'sheetPile') sheetAnchors(model, task, given, lost);
+  if (mode === 'sheetPile') {
+    sheetAnchors(model, task, given, lost);
+    sheetSoil(model, classes, given, lost);
+  }
   if (mode === 'footing') footingShape(model, given, lost);
 
   // fehlende Hauptgrössen: Vorgabe der App, im Hinweis genannt
@@ -333,6 +338,36 @@ function sheetAnchors(model, task, given, lost) {
   const filled = anchors.map((z, i) => (sorted[i] === null ? `${L('Anker', 'anchor')} ${i + 1}: ${depth(z)}` : '')).filter(Boolean);
   if (filled.length) {
     lost.push(L(`Ankertiefe nicht auf dem Foto, gleichmässig verteilt: ${filled.join(', ')} – bitte prüfen.`, `Anchor depth not in the photo, evenly spaced: ${filled.join(', ')} – please check.`));
+  }
+}
+
+// Bodenart für den hydraulischen Grundbruch aus den Bodenklassen vom Blatt. Die KI nahm für SM (siltiger Sand)
+// „grobkörnig“, weil die Klassifikation ihn so einteilt; mit 1.56 statt 1.78 wird die Einbindetiefe zu klein (Fund des
+// Nutzers 28.12.2026). Es zählt der Boden unter der Sohle: die Schichten vor der Wand, sonst die der Erdseite, die tiefer
+// als H reichen. Ein siltiger oder toniger genügt für „feinkörnig“ (sichere Seite); „grobkörnig“ setzt die App selbst nur,
+// wenn die Antwort nichts sagt und alle Schichten sauberer Kies sind.
+function sheetSoil(model, classes, given, lost) {
+  let below = model.layers.filter((layer) => layer.side === 'passive');
+  if (!below.length) {
+    let bottom = 0;
+    below = model.layers.filter((layer, i, all) => {
+      bottom += isNum(layer.h) ? layer.h : 0;
+      return i === all.length - 1 || !(bottom <= model.H + 1e-9);
+    });
+  }
+  const kinds = below.map((layer) => (classes.get(layer) || []).map((soil) => ({ key: soil.key, kind: hydraulicKind(soil.key) })));
+  const fine = [...new Set(kinds.flat().filter((item) => item.kind === 'fine').map((item) => item.key))];
+  if (fine.length) {
+    const changed = model.sheetPile.soil === 'coarse';
+    model.sheetPile.soil = 'fine';
+    given.add('sheetPile.soil');
+    if (changed && isNum(model.gws) && model.gws < model.H) {
+      lost.push(L(`Bodenart für den hydraulischen Grundbruch: „feinkörnig“ gesetzt, weil der Boden unter der Baugrubensohle siltig oder tonig ist (${fine.join(', ')}).`,
+        `Soil type for hydraulic heave: set to “fine-grained” because the soil below the excavation level is silty or clayey (${fine.join(', ')}).`));
+    }
+  } else if (!given.has('sheetPile.soil') && kinds.length && kinds.every((list) => list.length && list.every((item) => item.kind === 'coarse'))) {
+    model.sheetPile.soil = 'coarse';
+    given.add('sheetPile.soil');
   }
 }
 

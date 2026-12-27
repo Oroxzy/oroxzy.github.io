@@ -253,6 +253,38 @@ function mappingGroup() {
   return { title: 'Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js)', checks };
 }
 
+// Bodenart für den hydraulischen Grundbruch aus der Bodenklasse (Fund des Nutzers 28.12.2026: SM wurde „grobkörnig“)
+function heaveGroup() {
+  const checks = [];
+  const soil = (seite, h, boden) => ({ ...layer(seite, h, 20, 31), boden });
+  const sheet = (layers, option, gws = 2) => run(answer('spundwand', { layers, werte: [w('H', 5), w('q', 10), ...(gws === null ? [] : [w('gws', gws)])], optionen: [w('sheetPile.anchored', 'nein'), ...(option ? [w('sheetPile.soil', option)] : [])] }));
+  const kind = (r) => r.model.sheetPile.soil;
+  const note = (r) => r.lost.filter((t) => t.includes('hydraulischen Grundbruch'));
+  const sm = sheet([soil('aktiv', 9, 'SM')], 'coarse');
+  checks.push(check(kind(sm) === 'fine' && note(sm).length === 1 && note(sm)[0].includes('„feinkörnig“') && note(sm)[0].includes('(SM)') && sm.given.includes('sheetPile.soil') && !sm.issues.length,
+    `SM (siltiger Sand) mit der Antwort „grobkörnig“: feinkörnig, mit Hinweis (${note(sm).join(' | ')})`));
+  const heave = computeSheetPile(sm.model).hydraulic;
+  checks.push(check(heave.Fmin === 1.78 && near(heave.treq, 1.78 * 10 * 3 / 10, 1e-6), `gerechnet mit F_min = 1.78: t_erf = 1.78 · 10 · 3 / 10 = 5.34 m (${heave.treq})`));
+  const same = sheet([soil('aktiv', 9, 'SM')], 'fine');
+  const none = sheet([soil('aktiv', 9, 'SM')]);
+  const dry = sheet([soil('aktiv', 9, 'SM')], 'coarse', null);
+  checks.push(check([same, none, dry].every((r) => kind(r) === 'fine' && !note(r).length), 'schon feinkörnig, ohne Antwort oder ohne Grundwasser: feinkörnig ohne Hinweis'));
+  const kinds = { GW: 'coarse', GP: 'coarse', GM: 'fine', GC: 'fine', SM: 'fine', SC: 'fine', ML: 'fine', 'CL-ML': 'fine', CL: 'fine', CM: 'fine', CH: 'fine', MH: 'fine', SW: 'coarse', SP: 'coarse', '': 'coarse' };
+  const wrong = Object.entries(kinds).filter(([key, want]) => kind(sheet([soil('aktiv', 9, key)], 'coarse')) !== want).map(([key]) => key || '–');
+  checks.push(check(!wrong.length, `Antwort „grobkörnig“: bleibt bei sauberem Kies, bei Sand ohne Feinanteil und ohne Klasse, sonst feinkörnig (falsch: ${wrong.join(', ') || 'keine'})`));
+  checks.push(check(kind(sheet([soil('aktiv', 9, 'GW')])) === 'coarse' && kind(sheet([soil('aktiv', 9, 'GW')], 'fine')) === 'fine' && kind(sheet([soil('aktiv', 9, 'SP')])) === 'fine' && kind(sheet([soil('aktiv', 9, '')])) === 'fine',
+    'GW ohne Antwort: grobkörnig; eine Antwort „feinkörnig“ bleibt; SP oder keine Klasse ohne Antwort: Vorgabe feinkörnig'));
+  // nur der Boden unter der Sohle (H = 5 m) zählt; vor der Wand angegebene Schichten gehen vor
+  const above = sheet([soil('aktiv', 5, 'SM'), soil('aktiv', 6, 'GP')], 'coarse');
+  const under = sheet([soil('aktiv', 3, 'GP'), soil('aktiv', 4, 'GP'), soil('aktiv', 3, 'SM / ML')], 'coarse');
+  const front = sheet([soil('aktiv', 9, 'SM'), soil('passiv', 6, 'GW')], 'coarse');
+  checks.push(check(kind(above) === 'coarse' && !note(above).length && kind(under) === 'fine' && note(under)[0].includes('ML') && kind(front) === 'coarse',
+    'Silt über der Sohle zählt nicht, darunter schon; Schichten vor der Wand gehen vor'));
+  const other = run(answer('stuetzmauer', { layers: [soil('aktiv', 6, 'SM')], werte: [w('H', 3), w('gws', 1)] }));
+  checks.push(check(!other.lost.some((t) => t.includes('hydraulisch')), 'andere Aufgaben: nichts zum hydraulischen Grundbruch'));
+  return { title: 'Foto-Import: Bodenart für den hydraulischen Grundbruch aus der Bodenklasse', checks };
+}
+
 function languageGroup() {
   const checks = [];
   const keep = lang();
@@ -263,7 +295,9 @@ function languageGroup() {
     const sheet = (anker) => run({ ...answer('spundwand', { layers: [layer('aktiv', 8, 19, 31)], werte: [w('H', 6), w('q', 10)] }), anker }).lost;
     const anchors = [sheet([3]), sheet([-1]), sheet([-1, -1]), sheet([1, 2, 3, 4, 5, 5.6]), run({ ...answer('erddruck', { layers: [layer('aktiv', 5, 19, 30)], werte: [w('H', 4)] }), anker: [1] }).lost];
     checks.push(check(anchors.every((lost) => lost.length === 1), `Englisch: je ein Hinweis zu den Ankern (${anchors.flat().join(' | ')})`));
-    const texts = [...fn.lost, ...wb.lost, ...anchors.flat(), fn.model.title];
+    const heave = run(answer('spundwand', { layers: [{ ...layer('aktiv', 8, 19, 31), boden: 'SM' }], werte: [w('H', 4), w('q', 10), w('gws', 1)], optionen: [w('sheetPile.soil', 'coarse')] })).lost;
+    checks.push(check(heave.length === 1 && heave[0].includes('fine-grained') && heave[0].includes('hydraulic heave'), `Englisch: Bodenart für den hydraulischen Grundbruch (${heave.join(' | ')})`));
+    const texts = [...fn.lost, ...wb.lost, ...anchors.flat(), ...heave, fn.model.title];
     let message = '';
     try {
       photoTaskModel(answer('keine'));
@@ -280,5 +314,5 @@ function languageGroup() {
 }
 
 export function testGroups() {
-  return [mappingGroup(), anchorGroup(), languageGroup()];
+  return [mappingGroup(), anchorGroup(), heaveGroup(), languageGroup()];
 }
