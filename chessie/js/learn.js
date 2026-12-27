@@ -131,8 +131,8 @@ export class Learn {
 
   // Jeder Schritt beginnt beim Brett (aus der Liste gewählt, steht man am Handy weiter unten)
   reveal() {
-    const place = (element) => element.getBoundingClientRect(), wrap = document.querySelector('.board-wrap'), card = $('lessonCard');
-    if (place(wrap).top < 0) window.scrollBy(0, place(wrap).top - 4);
+    const place = (element) => element.getBoundingClientRect(), rim = document.querySelector('.board-rim') || document.querySelector('.board-wrap'), card = $('lessonCard');
+    if (place(rim).top < 0) window.scrollBy(0, place(rim).top);
     if (place(card).top < 0) window.scrollBy(0, place(card).top - 6);
     this.uncover();
   }
@@ -144,12 +144,12 @@ export class Learn {
   uncover() {
     // beim Öffnen der Seite ist noch nicht alles an seinem Platz (app.js arrange)
     if (document.readyState !== 'complete') { window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => { if (this.active) this.uncover(); })), { once: true }); return; }
-    const place = (element) => element.getBoundingClientRect(), wrap = document.querySelector('.board-wrap'), top = place(wrap).top - 4;
+    const place = (element) => element.getBoundingClientRect(), wrap = document.querySelector('.board-wrap'), rim = document.querySelector('.board-rim') || wrap, top = place(rim).top;
     const under = () => Math.max(...['lessonText', 'lessonAsk', 'lessonChoices', 'lessonResult'].map((id) => place($(id)).bottom)) + 6 - place($('lessonNext')).top;
-    const end = place(document.querySelector('.board-rim') || wrap).bottom;
-    // Handy quer: Das Brett klebt 6 Punkte unter dem Rand, weiter hinauf geht es nicht
+    const end = place(rim).bottom;
+    // Handy quer: Der Rahmen klebt 2 Punkte unter dem Rand, weiter hinauf geht es nicht
     if (top > 4 && (under() > 0 || end + 4 > innerHeight || this.tight())) window.scrollBy(0, top);
-    const more = Math.min(under(), place(wrap).top - 4 + place(wrap).height * 0.4);
+    const more = Math.min(under(), place(rim).top + place(wrap).height * 0.4);
     if (more > 0 && place($('lessonCard')).top >= place(wrap).bottom) window.scrollBy(0, more);
   }
 

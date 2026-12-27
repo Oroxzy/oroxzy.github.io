@@ -2,7 +2,7 @@
 // Steinplatten als ein Bild, die Figuren als kleine Einheiten mit Bewegungsbildern (Ruhe, Gehen, Schlag, Fallen, Jubel,
 // Weinen).
 // Die Bilder erzeugen tools/make-pixel-art.mjs (Brett) und tools/make-pixel-units.mjs (Figuren) nach web/pixel/; mit
-// --xmas dieselben mit Weihnachtsmützen und Schnee, mit --bayern die Figuren in Tracht, mit --holz klassische Holzfiguren, mit --staunton Turnierfiguren. Welche gelten, sagt look.js.
+// --xmas dieselben mit Weihnachtsmützen und Schnee, mit --bayern die Figuren in Tracht, mit --holz klassische Holzfiguren, mit --staunton Turnierfiguren, mit --turnier dieselben schwarz-weiss und dazu ein grünes Brett. Welche gelten, sagt look.js.
 // Die Figuren stehen auf ihrem Feld und ragen in Ruhe oben höchstens 20 von 100 Einheiten ins Feld dahinter; Treffer und
 // Züge rechnet Board unverändert über die quadratischen Felder. Wie ein Zug abläuft, steht rein in units.js (planScene);
 // hier wird er nur abgespielt.
@@ -232,7 +232,7 @@ export class PixelBoard extends Board {
 
   drawSquares() {
     const { squares } = this.layers;
-    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: SNOW ? 'pixel/board-xmas.png' : 'pixel/board.png', class: 'pixel-art' }, squares);
+    if (!squares.firstChild) el('image', { x: 0, y: 0, width: 800, height: 800, href: `pixel/${SNOW ? 'board-xmas' : WOOD === 'turnier' ? 'board-turnier' : 'board'}.png`, class: 'pixel-art' }, squares);
     this.drawRim();     // Ziffern und Buchstaben stehen im Rahmen (board.js)
   }
 

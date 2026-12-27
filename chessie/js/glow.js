@@ -5,7 +5,8 @@
 //   coach   Hauptknopf der Erklärtafel, solange das Brett auf einen Knopf wartet
 //   invite  „Einladung senden“, bis das Gegenüber da ist
 //   fresh   „Neu“, wenn die Partie zu Ende und das Schlussfenster zu ist
-export const SPOTS = ['lesson', 'coach', 'invite', 'fresh'];
+//   opening Knopf zur Eröffnung (opening-field.js): zuhinterst, alles andere geht vor
+export const SPOTS = ['lesson', 'coach', 'invite', 'fresh', 'opening'];
 
 const wishes = new Map();     // Stelle → { spot, element, key, ready, used, since }
 let lit = null, shown = null; // Wunsch und Element, die gerade leuchten

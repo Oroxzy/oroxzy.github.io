@@ -29,17 +29,20 @@ html[data-theme="dark"] {
 html { scrollbar-gutter: stable; }
 /* das Brett passt mit Kopfzeile und Spielerzeilen ins Fenster; daneben Tafeln, Abstand (20), Ränder (40), Rollbalken (16) */
 .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - 182px)); min-width: 320px; }
-/* Rahmen ums Brett: links und unten breit (--rim, dort stehen Ziffern und Buchstaben), oben und rechts schmal (--rim-thin).
-   Der Rahmen (.board-rim, von board.js eingesetzt) liegt unter dem Brett und ragt aus .board-wrap heraus; .board-wrap selbst
-   bleibt genau so gross wie das Brett, damit Fenster im Brett, Klicks und Pfeile unverändert sitzen. */
-.board-row { display: flex; gap: 8px; --rim: 20px; --rim-foot: var(--rim); --rim-thin: 5px; --rim-font: 600 13px system-ui, sans-serif; }
-.board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: 16px; margin: var(--rim-thin) var(--rim-thin) var(--rim-foot) var(--rim); }
+/* Rahmen ums Brett: rundherum gleich dick (--rim), links stehen die Ziffern, unten die Buchstaben; oben bleibt er leer, dort
+   ragen die Figuren der hintersten Reihe hinein. Der Rahmen (.board-rim, von board.js eingesetzt) liegt unter dem Brett und
+   ragt aus .board-wrap heraus; .board-wrap selbst bleibt genau so gross wie das Brett, damit Fenster im Brett, Klicks und
+   Pfeile unverändert sitzen. --rim-out: so weit reicht der Rahmen über das Brett hinaus (im Pixel-Look samt Aussenkante) */
+.board-row { display: flex; gap: 8px; --rim: 20px; --rim-out: var(--rim); --rim-font: 600 13px system-ui, sans-serif; }
+.board-wrap { position: relative; flex: 1; min-width: 0; scroll-margin: calc(var(--rim-out) + 4px); margin: var(--rim); }
 .board { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 3px; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
-.board-rim { position: absolute; inset: calc(0px - var(--rim-thin)) calc(0px - var(--rim-thin)) calc(0px - var(--rim-foot)) calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
+.board-rim { position: absolute; inset: calc(0px - var(--rim)); border-radius: 7px; background: var(--coord-light); color: var(--coord-dark); font: var(--rim-font); line-height: 1; pointer-events: none; user-select: none; }
 .board-rim div { position: absolute; display: flex; }
 .board-rim span { flex: 1; display: grid; place-items: center; }
-.rim-ranks { left: 0; top: var(--rim-thin); bottom: var(--rim-foot); width: var(--rim); flex-direction: column; }
-.rim-files { left: var(--rim); right: var(--rim-thin); bottom: 0; height: var(--rim-foot); }
+.rim-ranks { left: 0; top: var(--rim); bottom: var(--rim); width: var(--rim); flex-direction: column; }
+.rim-files { left: var(--rim); right: var(--rim); bottom: 0; height: var(--rim); }
+/* flaches Brett: feine helle Linie zwischen Brett und Leiste, in der Farbe der Schrift */
+.flat-rim { box-shadow: inset 0 0 0 calc(var(--rim) - 2px) var(--coord-light), inset 0 0 0 calc(var(--rim) - 1px) color-mix(in srgb, var(--coord-dark) 55%, var(--coord-light)); }
 /* Figuren greifen und ziehen */
 .board .piece { cursor: grab; touch-action: none; }
 .board.dragging, .board.dragging .piece { cursor: grabbing; }
@@ -154,6 +157,7 @@ html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-x
 html[data-look^="bayrisch"] .welcome-piece { background-image: url(../pixel/units-bayern.png?v=30); }
 html[data-look="holz"] .welcome-piece { background-image: url(../pixel/units-holz.png?v=30); }
 html[data-look="staunton"] .welcome-piece { background-image: url(../pixel/units-staunton.png?v=30); }
+html[data-look="turnier"] .welcome-piece { background-image: url(../pixel/units-turnier.png?v=30); }
 /* Schneeflocken (snow.js): ein Canvas genau über den 8 × 8 Feldern, über Brett und Figuren, im Baum vor
    #promotion und den Einblendungen und darum darunter. Klicks gehen hindurch aufs Brett */
 .snow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
@@ -246,7 +250,7 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="d
 @container app (max-width: 900px) {
   .chess-layout { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 12px; }
   .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); min-width: 0; margin: 0 auto; }
-  .board-row { --rim: 14px; --rim-thin: 3px; --rim-font: 600 11px system-ui, sans-serif; }
+  .board-row { --rim: 14px; --rim-font: 600 11px system-ui, sans-serif; }
   .under-board { position: relative; }
   .eval-bar { position: absolute; left: 0; right: 0; bottom: -8px; height: 6px; } .eval-bar span { display: none; }
   /* Handy quer steht er bei den Spielerzeilen (arrange), nicht unter dem Brett */
@@ -395,28 +399,43 @@ html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius
 
 /* ---- Brett: füllt seinen schmalen Metallrahmen ganz aus ---- */
 /* so gross, wie Fensterhöhe und Spalte erlauben: Fenster minus Kopfzeile (--topbar-h + --topbar-hide aus shared/header.js),
-   Spielerzeilen, Rahmen und Abstände */
-html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 62px)); }
+   Rahmen und Abstände. 44px: 6 über dem Brett, 4 für den Schatten des Rahmens, 4 darunter, 30 für die Fusszeile */
+html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 44px)); }
 /* Vollbild mit Maus (unten, „Vollbild“): Die Kopfzeile ist weg, und auch der Platz der Fusszeile gehört dem Brett, soweit die
-   Breite reicht. Oben und unten bleiben 8 px, die Tafeln daneben behalten ihre Mindestbreite (--beside). Die Fusszeile rutscht
+   Breite reicht. Über und unter dem Rahmen bleiben 4 px, die Tafeln daneben behalten ihre Mindestbreite (--beside). Die Fusszeile rutscht
    unter den Rand und bleibt durch Rollen erreichbar. :where: gleiches Gewicht wie die Regel darüber, damit die Regeln für
    grosse Schrift und Handy quer weiter unten vorgehen */
 @media (hover: hover) and (pointer: fine) { @container app (min-width: 900.02px) {
-  html:where([data-full])[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - 16px)); }
+  html:where([data-full])[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - 8px)); }
   html[data-full] .chess-layout { padding-bottom: 8px; }
+  html[data-full][data-gfx="pixel"] .chess-layout { padding-top: 4px; }
 } }
-/* Stahlleiste mit Nieten in den Ecken; Ziffern und Buchstaben wie eingeschlagen (heller Grund, dunkle Kante darunter).
-   --rim-edge: dunkle Aussenkante, zählt zum Platz, den der Rahmen braucht */
-html[data-gfx="pixel"] .board-row { gap: 10px; --rim: 22px; --rim-thin: 8px; --rim-edge: 3px; --rim-font: 400 16px var(--px-font); }
-html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-thin) + var(--rim-edge)) calc(var(--rim-foot) + var(--rim-edge) + 4px) calc(var(--rim) + var(--rim-edge)); }
-.pixel-board { border-radius: 0; overflow: visible; box-shadow: 0 0 0 2px var(--hud-edge); }
+/* Rahmen als dunkle Tafel wie die Fenster der App, im Ton auf die Spielfläche abgestimmt, rundherum gleich dick: von innen nach
+   aussen dunkle Kante des Bretts, goldene Zierlinie (beide zeichnet .pixel-board als Schatten), Leiste mit Ziffern und
+   Buchstaben und einem goldenen Nagel in jeder Ecke, Fase, dunkle Aussenkante.
+   --rim: Leiste samt Kante des Bretts und Zierlinie; --rim-edge: dunkle Aussenkante, zählt zum Platz, den der Rahmen braucht;
+   --rim-px: Dicke von Kante, Zierlinie und Fase; --rim-drop: Platz für den Schlagschatten unten.
+   --rim-gap: Luft zwischen Zierlinie und Buchstaben.
+   26px: Kante 2, Zierlinie 2, Luft 2, Buchstaben 18 (b, d, f, h sind 14 hoch, das g reicht 4 tiefer), Fase 2 */
+html[data-gfx="pixel"] .board-row { gap: 10px; --rim: 26px; --rim-edge: 3px; --rim-px: 2px; --rim-drop: 4px; --rim-gap: 2px; --rim-out: calc(var(--rim) + var(--rim-edge)); --rim-font: 400 16px var(--px-font); }
+html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: var(--rim-out) var(--rim-out) calc(var(--rim-out) + var(--rim-drop)); }
+/* Farben des Rahmens je Spielfläche: Leiste, helle und dunkle Fase, Zierlinie samt Nägeln, Schrift. Stein, Stein im Schnee,
+   Turniergrün */
+html[data-gfx="pixel"] { --rim-face: #2c2720; --rim-hi: #514838; --rim-lo: #15110c; --rim-line: #dba526; --rim-text: #f4d98f; }
+html[data-gfx="pixel"][data-snow="on"] { --rim-face: #262b3a; --rim-hi: #4a546e; --rim-lo: #12151f; --rim-line: #f0c040; --rim-text: #f6e4a6; }
+html[data-gfx="pixel"][data-look="turnier"] { --rim-face: #1f2b25; --rim-hi: #3f5046; --rim-lo: #0e1511; --rim-line: #e2b63a; --rim-text: #f4e3a4; }
+.pixel-board { border-radius: 0; overflow: visible; box-shadow: 0 0 0 var(--rim-px, 2px) var(--hud-edge), 0 0 0 calc(2 * var(--rim-px, 2px)) var(--rim-line, transparent); }
 .pixel-rim {
-  border-radius: 0; color: #f5ebcd; text-shadow: 1px 1px 0 #10131c;
-  background:
-    linear-gradient(#aab6cc, #aab6cc) left 3px top 3px / 3px 3px no-repeat, linear-gradient(#aab6cc, #aab6cc) right 3px top 3px / 3px 3px no-repeat,
-    linear-gradient(#aab6cc, #aab6cc) left 3px bottom 3px / 3px 3px no-repeat, linear-gradient(#aab6cc, #aab6cc) right 3px bottom 3px / 3px 3px no-repeat, #3a4359;
-  box-shadow: inset 2px 2px 0 #7d8aa1, inset -2px -2px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge), 4px 7px 0 var(--rim-edge) rgba(0, 0, 0, 0.3);
+  inset: calc(0px - var(--rim)); border-radius: 0; color: var(--rim-text); text-shadow: 1px 1px 0 var(--rim-lo);
+  --nail: linear-gradient(var(--rim-line), var(--rim-line)); --at: calc(3 * var(--rim-px)); --size: calc(2 * var(--rim-px));
+  background: var(--nail) left var(--at) top var(--at) / var(--size) var(--size) no-repeat, var(--nail) right var(--at) top var(--at) / var(--size) var(--size) no-repeat,
+    var(--nail) left var(--at) bottom var(--at) / var(--size) var(--size) no-repeat, var(--nail) right var(--at) bottom var(--at) / var(--size) var(--size) no-repeat, var(--rim-face);
+  box-shadow: inset var(--rim-px) var(--rim-px) 0 var(--rim-hi), inset calc(0px - var(--rim-px)) calc(0px - var(--rim-px)) 0 var(--rim-lo), 0 0 0 var(--rim-edge) var(--hud-edge), 4px 7px 0 var(--rim-edge) rgba(0, 0, 0, 0.3);
 }
+/* die Ziffern stehen mitten zwischen Zierlinie und Fase; die Buchstaben beginnen --rim-gap unter der Zierlinie, der Schwanz des g endet über der Fase */
+.pixel-rim .rim-ranks { left: var(--rim-px); width: calc(var(--rim) - 3 * var(--rim-px)); }
+.pixel-rim .rim-files { top: auto; height: calc(var(--rim) - 2 * var(--rim-px)); align-items: flex-start; }
+.pixel-rim .rim-files span { place-items: start center; padding-top: var(--rim-gap); }
 .pixel-board :is(.layer-marks, .layer-dots, .layer-fx, .layer-flash) { shape-rendering: crispEdges; }
 .pixel-board .mark-last { fill: rgba(250, 204, 21, 0.42); stroke: #ffe14a; stroke-width: 6; stroke-dasharray: 0; paint-order: fill; }
 .pixel-board .mark-selected { fill: rgba(37, 99, 235, 0.42); }
@@ -449,6 +468,17 @@ html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: calc(var(--rim
 .pixel-board .select-ring { animation: px-ring 0.9s steps(2, jump-none) infinite; }
 .pixel-board .mark-hint { animation: px-hint 0.7s steps(2, jump-none) 3; }
 html[data-motion="off"] .pixel-board :is(.select-ring, .mark-hint) { animation: none; }
+
+/* Aussehen «Turnier schwarz-weiss» (data-look="turnier"): Markierungen auf dem Brett in Creme (#ecead0) und Grün (#6f8f58).
+   Nur was auf diesem Brett zu schwach war; alles andere (letzter Zug, Schach, goldene Klammern und Rauten, rote Klammern,
+   Pfeile, Sterne) trägt wie auf dem Steinbrett und bleibt, wie es ist.
+   Tipp: Das Grün des Tipps lag auf dem grünen Feld (Fläche 1,03 : 1, ausgeblinkt nicht mehr zu sehen). Darum helles Mintgrün
+   als Fläche und ein dunkelgrüner Rand, der auf Creme (8,6 : 1) und Grün (2,9 : 1) steht; das Blinken in denselben Farben. */
+html[data-look="turnier"] .pixel-board .mark-hint { fill: rgba(74, 222, 128, 0.6); stroke: #064a20; }
+@keyframes px-hint-turnier { 50% { fill: rgba(74, 222, 128, 0.25); } }
+html[data-look="turnier"]:not([data-motion="off"]) .pixel-board .mark-hint { animation-name: px-hint-turnier; }
+/* Feld unter der gezogenen Figur: der weisse Rahmen verschwand auf Creme (1,2 : 1); dunkel wie der Umriss der weissen Figuren */
+html[data-look="turnier"] .pixel-board .mark-drop { stroke: #2c2618; }
 
 /* gewählte Figur im Pixel-Brett: goldene Eckklammern wie in Warcraft 2, die stufig zugreifen; die Figur steht still.
    Ziele sind goldene Rauten, Schlagfelder rote Klammern (board.js brackets) */
@@ -535,12 +565,15 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   html[data-gfx="pixel"] .topbar .actions > button, html[data-gfx="pixel"] .topbar .segmented button { padding-left: 5px; padding-right: 5px; }
 }
 @container app (max-width: 900px) {
-  html[data-gfx="pixel"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 170px)); }
+  /* 167 statt 170 (unten 321 statt 324): Der gleich dicke Rahmen ist samt Brett 3px weniger hoch als früher */
+  html[data-gfx="pixel"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 167px)); }
   html[data-gfx="pixel"] .chess-layout { padding: 8px 4px; }
   html[data-gfx="pixel"] .eval-bar { height: 6px; border-width: 1px; box-shadow: none; }
-  /* unten 20px: In 15px fehlte b, d, f und h die oberste Pixelreihe, das f sah aus wie ein t */
-  html[data-gfx="pixel"] .board-row { gap: 5px; --rim: 15px; --rim-foot: 20px; --rim-thin: 4px; --rim-edge: 2px; --rim-font: 400 16px var(--px-font); }
-  html[data-gfx="pixel"] .pixel-rim { box-shadow: inset 1px 1px 0 #7d8aa1, inset -1px -1px 0 #232a3a, 0 0 0 var(--rim-edge) var(--hud-edge); background: #3a4359; }
+  /* rundherum 17 + 2: Die Schrift ist hier 12px gross (anderthalb Bildpunkte je Pixel der Schrift, am Handy scharf), so
+     stehen die Buchstaben unten mit 1px Luft unter der Zierlinie, und der Schwanz des g bleibt in der Leiste. In 16px
+     bräuchten sie 20, und das Brett würde kleiner. margin-inline: Der Rahmen reicht bis 1px an den Bildschirmrand */
+  html[data-gfx="pixel"] .board-row { gap: 5px; margin-inline: -3px; --rim: 17px; --rim-edge: 2px; --rim-px: 1px; --rim-drop: 0px; --rim-gap: 1px; --rim-font: 400 12px var(--px-font); }
+  html[data-gfx="pixel"] .pixel-rim { box-shadow: inset 1px 1px 0 var(--rim-hi), inset -1px -1px 0 var(--rim-lo), 0 0 0 var(--rim-edge) var(--hud-edge); }
   html[data-gfx="pixel"] .player-line { margin: 2px 2px 4px; padding: 4px 6px; gap: 2px; }
   html[data-gfx="pixel"] .player-line .captured img { width: 20px; height: 24px; }
   html[data-gfx="pixel"] .under-board { margin: 2px 2px 0; }
@@ -555,7 +588,13 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
    Tafeln neben dem Brett: schmal und flach, damit das Brett die Hauptsache bleibt. Am Handy und Tablet (Tafeln unter dem
    Brett) bleiben die grossen Tippflächen.
    ==================================================================================================================== */
-@container app (min-width: 900.02px) and (max-width: 1239.98px) { .chess-layout { --side-w: 312px; --beside: 382px; } }
+@container app (min-width: 900.02px) and (max-width: 1239.98px) {
+  .chess-layout { --side-w: 312px; --beside: 382px; }
+  /* bestimmt die Breite das Brett: Was der Rahmen links und rechts dicker wurde (22px), kommt aus den Rändern links und rechts
+     (11 statt 20) und dem Abstand zu den Tafeln (16 statt 20) */
+  html[data-gfx="pixel"] .chess-layout { --beside: 360px; padding-left: 11px; padding-right: 11px; column-gap: 16px; }
+}
+@container app (min-width: 1240px) { html[data-gfx="pixel"] .chess-layout { --beside: calc(var(--side-w) + 54px); padding-left: 11px; padding-right: 11px; column-gap: 16px; } }
 @container app (min-width: 900.02px) {
   .side { --fs-l: 14.5px; --fs-m: 13px; --fs-s: 12px; --fs-xs: 11px; gap: 10px; }
   .chess-layout { --wide: 1; padding-top: 8px; padding-bottom: 4px; }
@@ -571,6 +610,10 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   .side :is(#explain, #feedback) p { margin: 4px 0; line-height: 1.4; }
   .side .threat { margin-top: 6px; padding: 6px 9px; }
 
+  /* der Rahmen ums Brett ist rundherum gleich dick (oben und rechts 18px mehr, links und unten 4px); damit das Brett möglichst gross bleibt, sind
+     der Rand über dem Brett (6 statt 8) und der leere Platz über und unter der Fusszeile (6 statt 8, 6 statt 20) kleiner */
+  html[data-gfx="pixel"] .chess-layout { padding-top: 6px; }
+  html[data-gfx="pixel"] .chess-footer { padding-top: 6px; padding-bottom: 6px; }
   html[data-gfx="pixel"] .side { gap: 10px; }
   html[data-gfx="pixel"] .side .card { border-width: 2px; padding: 8px 10px; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); }
   html[data-gfx="pixel"] .side .card-head { margin: -6px -8px 6px; padding: 2px 8px 3px; }
@@ -588,7 +631,7 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
 
 /* Tablet hoch: in den Lektionen bleibt unter dem Brett Platz für zwei bis drei Zeilen Text über den Knöpfen */
 @container app (min-width: 640.02px) and (max-width: 900px) { @media (orientation: portrait) {
-  html[data-gfx="pixel"][data-view="learn"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 324px)); margin-inline: auto; }
+  html[data-gfx="pixel"][data-view="learn"] .board-column { width: min(100%, calc(100vh / var(--ui-zoom, 1) - 321px)); margin-inline: auto; }
 } }
 
 /* Spielerzeilen, Balken und Eingabe in einer Tafel an der Seite: So bekommt das Brett ihre Höhe */
@@ -614,6 +657,7 @@ html[data-gfx="pixel"] .players .type-form { margin: 0; padding: 0 2px; border: 
       --beside: 640px;
       grid-template-columns: minmax(272px, var(--side-w)) auto minmax(272px, var(--side-w)); grid-template-rows: auto auto 1fr; row-gap: 10px;   /* auto: zuerst bekommt das Brett seinen Platz */
     }
+    html[data-gfx="pixel"] .chess-layout { --beside: 614px; }   /* Ränder 11 statt 20, Abstände 16 statt 20, siehe oben */
     .side { display: contents; }
     .board-column { grid-column: 2; grid-row: 1 / span 3; }
     #playersCard { grid-column: 1; grid-row: 1; }
@@ -646,13 +690,13 @@ html[data-gfx="pixel"] .players .type-form { margin: 0; padding: 0 2px; border: 
 }
 
 /* Handy quer: Brett links, so hoch wie der Bildschirm, daneben die Tafeln, auch Spielerzeilen und Eingabe (--wide, app.js
-   arrange). Die Kopfzeile rollt weg, das Brett bleibt beim Blättern stehen. --over: Rahmen und Rand, die zur Breite dazukommen. Bei grosser Schrift ist die Spalte höher als der Bildschirm; dann bleibt ihr unterer Teil mit den eigenen
+   arrange). Die Kopfzeile rollt weg, das Brett bleibt beim Blättern stehen. --over: 6px, um die der Rahmen breiter ist als die Spalte, und 2px Luft. Bei grosser Schrift ist die Spalte höher als der Bildschirm; dann bleibt ihr unterer Teil mit den eigenen
    Figuren im Bild (top wird negativ). Dasselbe gilt am Rechner mit sehr grosser Schrift: Dort ist das Fenster in
    Schriftgrössen gemessen so klein wie ein Handy. overflow-anchor: Wächst eine Tafel, soll die Seite nicht mitrollen */
 @media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) {
   @container app (min-width: 480px) and (max-width: 980px) {
     html { overflow-anchor: none; }
-    html[data-gfx="pixel"] .chess-layout { --wide: 1; --over: 10px; --high: calc(100vh / var(--ui-zoom, 1) - var(--over)); grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+    html[data-gfx="pixel"] .chess-layout { --wide: 1; --over: 8px; --high: calc(100vh / var(--ui-zoom, 1) - var(--over)); grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
     .under-board { display: none !important; }
     html[data-gfx="pixel"] .board-column { width: min(56cqw, max(220px, var(--high))); min-width: 0; margin: 0; position: sticky; top: min(0px, calc(var(--high) - 220px)); z-index: 3; }
     html[data-gfx="pixel"] .player-line { overflow: hidden; }

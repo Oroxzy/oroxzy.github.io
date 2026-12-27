@@ -5,7 +5,8 @@
 //   initVoice(knopf, listen)   Knopf „Stimme an/aus“ und Auswahllisten (Magnus, Anna, Stimme aus)
 //   say(text | [texte], pause) liest vor und bricht ab, was vorher lief; pause = Sekunden, in denen zuerst ein Klang
 //   ausklingen darf; follow(…) ebenso, aber erst nach dem, was gerade läuft; prepare([texte]) lädt im Voraus;
-//   hush() ist sofort still, windDown() lässt nur den laufenden Satz ausreden; speaking(), isOn()
+//   hush() ist sofort still, windDown() lässt nur den laufenden Satz ausreden; speaking(), isOn();
+//   recite(text, pause) spricht ein Stück für sich und meldet, ob es zu Ende kam (Erzählung zur Eröffnung)
 import { measure, soften } from './sound.js';
 import { VOICES } from './voices.js';
 
@@ -26,6 +27,7 @@ let turn = 0;                 // jede neue Ansage macht die vorige ungültig
 let playing = [];             // [{ source, at, end, lead, text }], der Reihe nach: läuft oder ist eingeplant; lead: folgt auf einen Satzanfang
 let queue = Promise.resolve(); // Ansagen, die noch laden
 let until = 0;                // wann die letzte geplante Ansage endet (Zeit des AudioContext)
+let cuts = 0;                 // zählt jedes hush(): Was davor begann, ist abgebrochen
 const clips = new Map();      // Pfad der Datei → Versprechen auf { buffer, start, length, parts }
 
 // Die Stimmen werden innerhalb einer Aufnahme gern lauter. Darum bekommt jeder Satz (Stück zwischen zwei Pausen) seine eigene
@@ -171,6 +173,7 @@ export async function soundAllowed() {
 
 export function hush() {
   turn++;
+  cuts++;
   for (const { source } of playing) { try { source.stop(); } catch { /* schon zu Ende */ } }
   if (playing.length) soften(0);
   playing = [];
@@ -228,6 +231,40 @@ export function follow(texts, pause = 0.05, late = Infinity, dropped = () => {})
   return queue;
 }
 
+// Ein Stück für sich, nach dem, was gerade läuft: für die Erzählung zur Eröffnung (opening-field.js), die Abschnitt für Abschnitt
+// spricht. Ergebnis: true, wenn es zu Ende gesprochen ist; false, wenn es still blieb (stumm, keine Aufnahme, kein Netz, Ton noch
+// nicht erlaubt) oder abgebrochen wurde (hush). windDown() lässt ein laufendes Stück ausreden
+export async function recite(text, pause = 0.05) {
+  if (!on || document.hidden) return false;
+  const mine = cuts, since = performance.now(), [found] = await recordings(text);
+  if (mine !== cuts || !found?.length || !(await soundAllowed()) || mine !== cuts) return false;
+  const at = Math.max(context.currentTime + Math.max(0.05, pause - (performance.now() - since) / 1000), until && until + REST);
+  const source = plan(found, at, false);
+  if (context.state === 'running') soften((until - context.currentTime) * 1000);
+  return new Promise((resolve) => {
+    source.onended = () => { playing = playing.filter((other) => other.source !== source); resolve(mine === cuts && context.currentTime > at + found.length - 0.1); };
+  });
+}
+
+// eine Aufnahme ab dem Zeitpunkt at einplanen; lead: Sie folgt auf einen Satzanfang
+function plan({ text, buffer, start, length, parts }, at, lead) {
+  const source = context.createBufferSource(), volume = context.createGain();
+  source.buffer = buffer;
+  volume.gain.value = parts[0]?.gain ?? 1;
+  volume.gain.setValueAtTime(volume.gain.value, at);
+  // in der Pause vor dem nächsten Satz auf dessen Verstärkung übergehen
+  parts.slice(1).forEach(({ from, gain }, i) => {
+    volume.gain.setValueAtTime(parts[i].gain, at + Math.max(parts[i].to, from - 0.12) - start);
+    volume.gain.linearRampToValueAtTime(gain, at + from - start);
+  });
+  source.connect(volume).connect(context.destination);
+  source.start(at, start, length);
+  playing.push({ source, at, end: at + length, lead, text });
+  source.onended = () => { playing = playing.filter((other) => other.source !== source); };
+  until = at + length;
+  return source;
+}
+
 async function schedule(clips, pause, mine, since, late, dropped) {
   try {
     const list = await clips;
@@ -239,23 +276,10 @@ async function schedule(clips, pause, mine, since, late, dropped) {
     let at = Math.max(context.currentTime + Math.max(0.05, pause - (performance.now() - since) / 1000), until && until + REST);
     if (at - context.currentTime + (performance.now() - since) / 1000 > pause + late) { dropped(); return; }
     let lead = false;
-    for (const { text, buffer, start, length, parts } of list) {
-      const source = context.createBufferSource(), volume = context.createGain();
-      source.buffer = buffer;
-      volume.gain.value = parts[0]?.gain ?? 1;
-      volume.gain.setValueAtTime(volume.gain.value, at);
-      // in der Pause vor dem nächsten Satz auf dessen Verstärkung übergehen
-      parts.slice(1).forEach(({ from, gain }, i) => {
-        volume.gain.setValueAtTime(parts[i].gain, at + Math.max(parts[i].to, from - 0.12) - start);
-        volume.gain.linearRampToValueAtTime(gain, at + from - start);
-      });
-      source.connect(volume).connect(context.destination);
-      source.start(at, start, length);
-      playing.push({ source, at, end: at + length, lead, text });
-      lead = text.endsWith(':');
-      source.onended = () => { playing = playing.filter((other) => other.source !== source); };
-      until = at + length;
-      at = until + (text.endsWith(':') ? SEAM : GAP);
+    for (const clip of list) {
+      plan(clip, at, lead);
+      lead = clip.text.endsWith(':');
+      at = until + (lead ? SEAM : GAP);
     }
     if (context.state === 'running') soften((until - context.currentTime) * 1000);
   } catch (error) { console.warn('Stimme:', error); }

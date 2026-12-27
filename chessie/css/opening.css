@@ -1,0 +1,79 @@
+/* Info-Feld zur Eröffnung (js/opening-field.js): Knopf und Feld. Der Knopf steht als Erstes bei „was gerade hilft“ (.side-now).
+   Das Feld liegt ÜBER den Tafeln darunter: Nichts rückt, das Brett bleibt, wie es ist. Stehen die Tafeln unter dem Brett (Handy und
+   Tablet hoch), kommt es als Blatt von unten. Gestaltung aus der Skizze vom 27.12.2026. */
+.opening-slot { position: relative; min-width: 0; }
+.opening-knob { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; text-align: left; }
+.knob-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border: 2px solid currentColor; border-radius: 50%; font-size: 15px; font-weight: 700; line-height: 1; }
+.knob-words { display: grid; min-width: 0; }
+.knob-name { font-size: var(--fs-m); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.knob-ask { font-size: var(--fs-s); font-weight: 400; line-height: 1.3; color: var(--muted); }
+.knob-arrow { font-size: 12px; line-height: 1; }
+.opening-knob[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.opening-knob[aria-expanded="true"] .knob-arrow { transform: rotate(90deg); }
+/* leuchtend: die Schrift bleibt dunkel auf Gold (Pixel) */
+html[data-gfx="pixel"] .opening-knob.glow .knob-ask { color: inherit; }
+html[data-gfx="pixel"] .knob-mark { border-radius: 0; font-family: var(--px-font); font-weight: 400; font-size: 16px; }
+html[data-gfx="pixel"] .opening-knob[aria-expanded="true"] { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-hi), inset 0 0 0 4px var(--accent); }
+
+.opening-field { position: absolute; z-index: 4; left: 0; right: 0; top: calc(100% + 8px); display: flex; flex-direction: column; max-height: var(--field-max, 420px); padding: 0; overflow: hidden; color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.field-head { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
+.field-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-l); line-height: 1.25; overflow-wrap: anywhere; }
+.field-close { flex: none; display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; padding: 2px 7px; }
+.field-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 10px; overscroll-behavior: contain; }
+.field-part { margin: 0 0 6px; padding: 6px 8px 7px 10px; border-left: 4px solid transparent; }
+.field-part h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: var(--fs-s); font-weight: 700; color: var(--accent); }
+.field-part p { margin: 0; font-size: var(--fs-m); line-height: 1.45; }
+/* was gerade erzählt wird */
+.field-part.now, .field-head.now { background: var(--soft); }
+.field-part.now { border-left-color: #e8a91f; }
+.field-part h3 .ear { display: none; }
+.field-part.now h3 .ear { display: inline-flex; }
+.field-newer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 7px 14px; border-top: 1px solid var(--line); background: var(--soft); font-size: var(--fs-s); }
+.field-newer span { flex: 1 1 150px; min-width: 0; }
+.field-newer strong { display: block; font-size: var(--fs-m); overflow-wrap: anywhere; }
+.field-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--line); }
+.tell-state { flex: 1 1 110px; display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--fs-s); color: var(--muted); }
+.tell-button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: var(--ctl-h); }
+/* Zeichen „es wird erzählt“: drei Balken. Sie wippen nur, wenn Bewegung an ist; sonst stehen sie still */
+.ear { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.ear i { width: 3px; height: 100%; background: currentColor; transform-origin: bottom; }
+.ear i:nth-child(1) { height: 50%; } .ear i:nth-child(3) { height: 75%; }
+.tell-state:not(.is-telling) .ear { display: none; }
+@keyframes ear-wave { 50% { transform: scaleY(0.35); } }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]) .ear i { animation: ear-wave 0.9s steps(3, jump-none) infinite; }
+  html:not([data-motion="off"]) .ear i:nth-child(2) { animation-delay: -0.3s; } html:not([data-motion="off"]) .ear i:nth-child(3) { animation-delay: -0.6s; }
+}
+html[data-gfx="pixel"] .opening-field { padding: 0; box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 0 0 0 3px #c98a12, 6px 8px 0 3px rgba(0, 0, 0, 0.4); }
+html[data-gfx="pixel"] .field-head { margin: 0; padding: 5px 6px 5px 10px; background: var(--hud-title-bg); border-bottom: 2px solid var(--hud-edge); box-shadow: inset 0 -2px 0 var(--hud-lo); }
+html[data-gfx="pixel"] .field-head.now { background: var(--hud-title-bg); box-shadow: inset 0 -2px 0 var(--hud-lo), inset 6px 0 0 #e8a91f; }
+html[data-gfx="pixel"] .field-head h2 { text-transform: none; font-size: 18px; }
+html[data-gfx="pixel"] .field-part { border-left-width: 6px; }
+html[data-gfx="pixel"] .field-part h3 { font: 400 16px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); margin-bottom: 3px; }
+html[data-gfx="pixel"] .field-part.now { background: var(--soft); box-shadow: inset 0 0 0 2px var(--hud-edge); border-left-color: #c98a12; }
+html[data-gfx="pixel"] :is(.field-newer, .field-foot) { border-top: 2px solid var(--hud-edge); }
+
+/* Handy und Tablet hoch: Blatt am unteren Bildschirmrand. Es liegt in der obersten Ebene (popover), weil body ein
+   Container ist und „position: fixed“ darin am Seitenende statt am Bildschirmrand klebte. */
+.opening-field:popover-open {
+  position: fixed; inset: auto 0 0 0; top: auto; width: auto; max-width: none; margin: 0; max-height: var(--sheet-max, 45vh);
+  border-left: 0; border-right: 0; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.4);
+}
+html[data-gfx="pixel"] .opening-field:popover-open { padding: 0 0 env(safe-area-inset-bottom, 0px); border-radius: 0; border-top: 3px solid var(--hud-edge); box-shadow: inset 0 2px 0 var(--hud-hi), 0 -3px 0 #c98a12, 0 -6px 0 var(--hud-edge), 0 -14px 0 rgba(0, 0, 0, 0.3); }
+.opening-field:popover-open :is(.field-close, .tell-button, .field-newer button) { min-width: var(--ctl-h-touch); min-height: var(--ctl-h-touch); }
+/* im Blatt zählt jede Zeile: Name, Stimme (nur das Zeichen) und Schliessen stehen in einer Reihe, die Zeile mit dem Zustand entfällt */
+.opening-field:popover-open { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto minmax(0, 1fr) auto auto; align-items: center; }
+.opening-field:popover-open :is(.field-head, .field-foot) { display: contents; }
+.opening-field:popover-open .field-head h2 { grid-area: 1 / 1; align-self: stretch; display: flex; align-items: center; padding: 8px 6px 8px 14px; }
+.opening-field:popover-open .field-head.now h2 { box-shadow: inset 5px 0 0 #e8a91f; }
+.opening-field:popover-open .tell-button { grid-area: 1 / 2; justify-content: center; margin: 6px 3px; padding: 0; gap: 0; }
+.opening-field:popover-open .field-close { grid-area: 1 / 3; margin: 6px 8px 6px 3px; }
+.opening-field:popover-open .field-body { grid-area: 2 / 1 / 3 / 4; align-self: stretch; border-top: 1px solid var(--line); }
+html[data-gfx="pixel"] .opening-field:popover-open .field-body { border-top: 2px solid var(--hud-edge); }
+.opening-field:popover-open .field-newer { grid-area: 3 / 1 / 4 / 4; padding: 4px 8px 4px 14px; }
+.opening-field:popover-open :is(.tell-state, #tellLabel) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Handy hoch: Der Knopf steht gleich unter dem Brett, vor dem Tipp (chessie.css stellt dort #movesCard nach vorn); sonst sähe man
+   ihn erst nach dem Rollen leuchten */
+@container app (max-width: 900px) { @media (orientation: portrait) { .opening-slot { order: -2; } } }
+@container app (max-width: 900px) { .side .opening-knob { min-height: 48px; } }

@@ -10,17 +10,22 @@ let round = 0;                // zählt die Abschnitte; tell() für einen frühe
 let said = [];                // alles, was in diesem Abschnitt gesagt wurde (für „Nochmals hören“)
 let changed = () => {};
 const visit = new Set();      // in diesem Besuch schon erklärt
+let tale = null;              // { busy(), stop() }: die Erzählung zur Eröffnung, die nur auf Klick läuft (opening-field.js)
 
 export const onTalk = (listener) => { changed = listener; };
 export const talkRound = () => round;
 export const told = (texts) => texts.some((text) => said.includes(text));
 export const variety = new Variety();      // was in dieser Partie schon zu hören war
 export const anythingSaid = () => said.length > 0;
+// Die Erzählung redet nie über eine Ansage: quiet() und jede Ansage, die zählt, beenden sie; was verfallen darf (Lob, Name der
+// Eröffnung), bleibt weg, solange sie läuft
+export const onTale = (teller) => { tale = teller; };
 
 // gently: den laufenden Satz noch ausreden lassen
 export function quiet(gently = false) {
   round++;
   said = [];
+  tale?.stop();
   if (gently) windDown(); else hush();
   changed();
 }
@@ -33,6 +38,7 @@ export const hurry = (soon = 0) => windDown(soon);
 export function tell(texts, pause = 0.2, from = round, late = Infinity) {
   const list = [texts].flat().filter(Boolean);
   if (from !== round || !list.length || said.join('|').includes(list.join('|'))) return;
+  if (tale?.busy()) { if (late < Infinity) return; tale.stop(); }
   said.push(...list);
   changed();
   // vor dem ersten Klick in die Seite bleibt es still, statt dass später alles auf einmal losgeht
@@ -41,7 +47,7 @@ export function tell(texts, pause = 0.2, from = round, late = Infinity) {
   follow(list, pause, late, () => { if (from === round) { said = said.filter((text) => !list.includes(text)); changed(); } });
 }
 
-export const again = () => say(said);
+export const again = () => { tale?.stop(); say(said); };
 
 // Soll diese Erklärung jetzt ausführlich kommen? Einmal je Besuch und insgesamt höchstens OFTEN Mal
 export function isNew(text) {

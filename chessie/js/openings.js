@@ -128,6 +128,17 @@ export function openingTable() {
 export const openingSaid = (name) => `${name}.`;
 export const openingNames = () => [...new Set([...openingTable().map.values()].map(({ name }) => name))];
 
+// wie openingOf, dazu ply: mit welchem Zug sie erreicht war (für das Info-Feld, opening-field.js)
+export function openingAt(fens, upTo = fens.length - 1) {
+  if (!fens.length || key(fens[0]) !== key(DEFAULT_POSITION)) return null;
+  const { map } = openingTable();
+  for (let i = Math.min(upTo, fens.length - 1); i > 0; i--) {
+    const found = map.get(key(fens[i]));
+    if (found) return { ...found, ply: i };
+  }
+  return null;
+}
+
 // fens: Stellungen der Partie (fens[0] = Anfang); Eröffnung der Stellung upTo oder der letzten erkannten davor.
 // Nur für Partien aus der Grundstellung.
 export function openingOf(fens, upTo = fens.length - 1) {

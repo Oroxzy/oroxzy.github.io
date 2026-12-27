@@ -27,7 +27,7 @@
     // Aussehen von Brett und Figuren (js/look.js): was im Fenster „Aussehen“ gewählt ist (chessie-look). Ohne Wahl im Dezember
     // Weihnachten (Mützen, Rentiere, etwas Schnee), sonst Klassisch; wer den früheren Haken „Weihnachten“ abgewählt hat
     // (chessie-xmas = „aus 2026“), behält für dieses Jahr Klassisch. Zum Ausprobieren ?aussehen=bayrisch, ?weihnachten=an|aus
-    var looks = /^(klassisch|weihnachten|bayrisch|bayrischschnee|holz|staunton)$/, look = new Date().getMonth() === 11 ? 'weihnachten' : 'klassisch';
+    var looks = /^(klassisch|weihnachten|bayrisch|bayrischschnee|holz|staunton|turnier)$/, look = new Date().getMonth() === 11 ? 'weihnachten' : 'klassisch';
     try {
       if (localStorage.getItem('chessie-xmas') === 'aus ' + new Date().getFullYear()) look = 'klassisch';
       if (looks.test(localStorage.getItem('chessie-look'))) look = localStorage.getItem('chessie-look');
@@ -51,6 +51,7 @@
 <link rel="stylesheet" href="css/notice.css">
 <link rel="stylesheet" href="css/learn.css">
 <link rel="stylesheet" href="css/why.css">
+<link rel="stylesheet" href="css/opening.css">
 </head>
 <body>
 <header class="topbar" data-header>
@@ -144,6 +145,30 @@
 
     <!-- was gerade hilft -->
     <div class="side-now">
+      <!-- Knopf und Feld zur Eröffnung (js/opening-field.js): Erst ein Klick öffnet das Feld und erzählt -->
+      <div class="opening-slot only-game" id="openSlot" hidden>
+        <button type="button" id="openKnob" class="opening-knob" aria-expanded="false" aria-controls="openField">
+          <span class="knob-mark" aria-hidden="true">?</span>
+          <span class="knob-words"><span class="knob-name" id="knobName"></span><span class="knob-ask" id="knobAsk"></span></span>
+          <span class="knob-arrow" aria-hidden="true">▶</span>
+        </button>
+        <section id="openField" class="card opening-field" role="region" aria-labelledby="fieldName" hidden>
+          <div class="field-head" id="fieldHead">
+            <h2 id="fieldName"></h2>
+            <button type="button" id="fieldClose" class="field-close" aria-label="Feld schliessen" title="Schliessen (Esc)">✕</button>
+          </div>
+          <div class="field-body" id="fieldBody">
+            <section class="field-part" id="partWas"><h3>Was ist gemeint? <span class="ear" aria-hidden="true"><i></i><i></i><i></i></span></h3><p></p></section>
+            <section class="field-part" id="partWoher"><h3>Woher kommt es? <span class="ear" aria-hidden="true"><i></i><i></i><i></i></span></h3><p></p></section>
+            <section class="field-part" id="partTipp"><h3>Worauf achten? <span class="ear" aria-hidden="true"><i></i><i></i><i></i></span></h3><p></p></section>
+          </div>
+          <p class="field-newer" id="fieldNewer" hidden><span>Inzwischen auf dem Brett: <strong id="newerName"></strong></span><button type="button" id="newerButton">Dazu wechseln</button></p>
+          <div class="field-foot" id="fieldFoot" hidden>
+            <span class="tell-state" id="tellState" role="status"><span class="ear" aria-hidden="true"><i></i><i></i><i></i></span><span id="tellWords"></span></span>
+            <button type="button" id="tellButton" class="tell-button"><span id="tellIcon" aria-hidden="true">■</span><span id="tellLabel">Stimme stoppen</span></button>
+          </div>
+        </section>
+      </div>
       <section class="card only-learn lesson-card" id="lessonCard" tabindex="-1" aria-labelledby="lessonTitle">
         <div class="card-head"><h2 id="lessonTitle"></h2><span id="lessonStep" class="note"></span></div>
         <div class="lesson-body">

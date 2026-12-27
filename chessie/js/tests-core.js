@@ -16,6 +16,7 @@ import { coachTests } from './tests-coach.js';
 import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
 import { keysTests } from './tests-keys.js';
+import { openingTests } from './tests-opening.js';
 import { danceTests } from './tests-dance.js';
 import { SALUTE, SOLO, AIM, aimRow } from './salute.js';
 import { saluteTests } from './tests-salute.js';
@@ -449,6 +450,7 @@ export async function runTests() {
   lessonTests(check);
   await glowTests(check);
   keysTests(check);
+  await openingTests(check);
   danceTests(check);
   saluteTests(check);
   notebookTests(check);

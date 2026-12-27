@@ -6,7 +6,8 @@ import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { SNOW, BAYERN, initLooks, keepLook } from './look.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
-import { openingOf, openingSaid } from './openings.js';
+import { openingOf, openingAt, openingSaid } from './openings.js';
+import { OpeningField, infoOf, mountField } from './opening-field.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, queenFirst, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
 import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
 import { OTHERS, LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
@@ -18,8 +19,8 @@ import { TRACK, dancePlan } from './dance.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
 import { SAYINGS } from './lesson-rules.js';
-import { initVoice, voiceName, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken } from './voice.js';
-import { tell, quiet, hurry, again, told, isNew, talkRound, onTalk, anythingSaid, variety } from './talk.js';
+import { initVoice, voiceName, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken, recite } from './voice.js';
+import { tell, quiet, hurry, again, told, isNew, talkRound, onTalk, onTale, anythingSaid, variety } from './talk.js';
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
 import { WhyShow, Marks } from './why-show.js';
@@ -64,7 +65,7 @@ let chess = new Chess();
 let fens = [];                // Stellung vor Zug i (fens[0] = Anfang)
 let sans = [];
 let turnId = 0;
-let tipStage = 0;             // 0 nichts, 1 Figur genannt, 2 Zug gezeigt
+let tipStage = 0;             // 0 nichts, 1 Figur genannt, 2 Zug gezeigt (der Knopf zieht ihn dann)
 let focusRank = 0;            // gewählter Zug in der Rangliste
 let hoverRank = null;
 let threat = null;
@@ -719,6 +720,28 @@ function tipPhrases() {
 
 let opened = null;            // { round, text }: Name einer neuen Eröffnung, der noch auf die Warnung wartet
 
+// ---------- Info-Feld zur Eröffnung (opening-field.js) ----------
+// Der Knopf zeigt die Eröffnung der gezeigten Stellung, in „Spielen“ und „Analyse“. Erzählt wird nur auf Klick; quiet() und jede
+// Ansage, die zählt, beenden die Erzählung (talk.js onTale)
+let safeStore = null;
+try { safeStore = localStorage; } catch { /* ohne Speicher: Jede Eröffnung leuchtet nach dem Neuladen wieder */ }
+const field = new OpeningField({ voiced: () => isOn() && !$('gameSay').hidden, who: voiceName, said: openingSaid, speak: recite, ready: prepare, hush, store: safeStore, onChange: () => shine() });
+const fieldSeat = mountField(field, { board: () => board.svg });
+onTale({ busy: () => field.telling, stop: () => field.stop() });
+function drawOpening() {
+  const found = learning() ? null : openingAt(fens, state.cursor);
+  field.update(found && infoOf(found.name), found?.ply, state.cursor);
+}
+// Der Knopf steht zuoberst bei dem, was gerade hilft; solange das Schlussfenster dort steht, darunter (Schäfermatt, Narrenmatt).
+// Unter einer Erklärung ist das Feld zu
+function seatOpening() {
+  const { slot } = fieldSeat, end = !$('noticeResult').hidden && $('noticeResult').classList.contains('beside');
+  const home = document.querySelector(end ? '.explain-slot' : '.side-now');
+  if (coachShow.active || whyShow.active || slot.parentNode !== home) field.close();
+  if (end && home.lastElementChild !== slot) home.append(slot);
+  if (!end && home.firstElementChild !== slot) home.prepend(slot);
+}
+
 // Sobald Rangliste und Drohung stehen: von selbst nur, was „Hilfen: immer“ oder der Tipp-Knopf schon zeigt
 function advise() {
   if (help() === 'always' && puzzling()) return;
@@ -728,6 +751,8 @@ function advise() {
   const name = opened?.round === talkRound() && !warning.length ? [opened.text].flat() : [];
   opened = null;
   const near = remisNear()?.say || [];
+  // die Erzählung zur Eröffnung läuft: Nur eine Warnung geht vor, Name und bester Zug bleiben weg
+  if (field.telling && !warning.length && !near.length) return;
   let best = [];
   const line = linesNow()[0];
   if (line && revealed() && bestTold !== talkRound() && !chess.isGameOver()) {
@@ -1380,7 +1405,7 @@ function draw() {
   document.documentElement.dataset.view = state.mode;
   document.querySelectorAll('button[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
   drawOffer();
-  if (learning()) { verdict.clear(); learn.enter(); shine(); return; }
+  if (learning()) { verdict.clear(); learn.enter(); drawOpening(); shine(); return; }
   const last = state.cursor ? fromUci(state.moves[state.cursor - 1]) : null;
   const kings = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
   const mate = chess.isCheckmate() ? kings : null;
@@ -1394,6 +1419,7 @@ function draw() {
   drawExplain();
   drawFeedback();
   drawHistory();
+  drawOpening();
   drawArrows();
   drawVerdict();
   whyShow.redraw();
@@ -1410,6 +1436,9 @@ function shine() {
   const over = (endDue !== game && endOf()) || (friend() && ['full', 'gone'].includes(online.status));
   glow('invite', idle && friend() && online.ready && !together() ? $('friendLink') : null, { key: online.room?.code });
   glow('fresh', idle && over ? $('newButton') : null, { key: game });
+  seatOpening();
+  // solange die Figuren jubeln, bleibt es dunkel: Der Knopf leuchtet erst mit dem Schlussfenster (Schäfermatt)
+  glow('opening', field.wantsGlow && endDue !== game && fieldSeat.knob.getClientRects().length ? fieldSeat.knob : null, { key: field.glowKey });
 }
 
 function drawBoard(last, kings, mate) {
@@ -1532,9 +1561,11 @@ function drawMoves() {
   $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
   // ist Chessie am Zug, bleibt der Knopf blass stehen: Sonst hüpfen die Tafeln darunter bei jedem Zug
-  button.hidden = help() !== 'tip' || tipStage >= 2;
+  // Drei Stufen mit demselben Knopf (und der Leertaste): Tipp, Zug zeigen, Zug ziehen. Gezogen wird der in der Rangliste gewählte
+  // Zug (Wunsch des Nutzers, 27.12.2026)
+  button.hidden = help() !== 'tip';
   button.disabled = computerTurn() || thinking || !lines.length;
-  button.textContent = computerTurn() ? 'Chessie ist am Zug' : thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
+  button.textContent = computerTurn() ? 'Chessie ist am Zug' : thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage >= 2 ? (focusRank ? 'Diesen Zug ziehen' : 'Besten Zug ziehen') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
   if (!tip.hidden && lines.length) tip.textContent = tipPhrases().join(' ');
@@ -1807,11 +1838,13 @@ function floatMenu() {
 
 // Unterkante des Bretts samt Rahmen: Dort stehen die Buchstaben a bis h, und die Erklärung nennt Felder
 const boardEnd = () => (document.querySelector('.board-rim') || document.querySelector('.board-wrap')).getBoundingClientRect().bottom;
+// Oberkante des Rahmens: Er ist rundherum gleich dick, die Seite soll ihn oben nicht abschneiden
+const boardStart = () => (document.querySelector('.board-rim') || document.querySelector('.board-wrap')).getBoundingClientRect().top;
 
 // Rollt die Kopfzeile mit (Handy, grosse Schrift) und schneidet das Brett unten ab, beginnt die Seite beim Brett: beim Öffnen und
 // nach dem Drehen, nicht beim Ändern der Schriftgrösse, sonst liefen die Knöpfe dafür weg
 function frameBoard() {
-  const { top } = document.querySelector('.board-wrap').getBoundingClientRect(), bottom = boardEnd(), by = Math.min(top - 4, bottom + 4 - innerHeight);
+  const by = Math.min(boardStart(), boardEnd() + 4 - innerHeight);
   if (by > 0) window.scrollBy(0, by);
 }
 
@@ -1823,14 +1856,14 @@ function showBoard() {
 
 // Neben dem Brett genügt es, dass die Tafel zu sehen ist. Darunter Brett und Erklärung zusammen ins Bild holen; reicht die Höhe nicht, geht die Erklärung mit ihren Knöpfen vor
 function showCoach(strip = $('coach')) {
-  const { top, right } = document.querySelector('.board-wrap').getBoundingClientRect(), end = boardEnd(), slot = strip.getBoundingClientRect(), { bottom } = slot;
+  const { right } = document.querySelector('.board-wrap').getBoundingClientRect(), top = boardStart(), end = boardEnd(), slot = strip.getBoundingClientRect(), { bottom } = slot;
   if (slot.left >= right - 2) {
     // Handy quer: auch die unterste Reihe des Bretts, soweit oben nichts verschwindet
-    const free = Math.min(top, slot.top) - 4, by = slot.top < 0 || bottom > innerHeight ? free : Math.max(0, Math.min(free, end + 4 - innerHeight));
+    const free = Math.min(top, slot.top - 4), by = slot.top < 0 || bottom > innerHeight ? free : Math.max(0, Math.min(free, end + 4 - innerHeight));
     if (by) window.scrollBy({ top: by, behavior: state.motion ? 'smooth' : 'auto' });
     return;
   }
-  const below = bottom + 6 - innerHeight, by = below > 0 ? below : top < 0 ? Math.max(top - 6, below) : 0;
+  const below = bottom + 6 - innerHeight, by = below > 0 ? below : top < 0 ? Math.max(top - 2, below) : 0;
   if (by) window.scrollBy({ top: by, behavior: state.motion ? 'smooth' : 'auto' });
 }
 
@@ -1926,6 +1959,12 @@ function setUp() {
   $('motionSelect').onchange = (e) => { setMotion(e.target.value === 'on'); save(); };
   $('countSelect').onchange = (e) => { state.count = Number(e.target.value); focusRank = 0; save(); draw(); };
   $('tipButton').onclick = () => {
+    // dritte Stufe: den gezeigten Zug ziehen, wie ein Doppelklick in der Rangliste
+    if (tipStage >= 2) {
+      const lines = linesNow(), line = lines[Math.min(focusRank, lines.length - 1)];
+      if (line && !computerTurn() && !waitingOnline()) { soundAt = performance.now(); choose(line.pv[0]); }
+      return;
+    }
     sound('tip');
     jot((game) => { game.tips++; });
     tipStage++;
@@ -1943,6 +1982,8 @@ function setUp() {
   // war die Partie zu Ende, steht danach wieder das Schlussfenster da
   $('lessonReturn').onclick = () => { state.mode = 'play'; quiet(); refresh(); backToEnd(); };
   new MutationObserver(shine).observe($('noticeResult'), { attributes: true, attributeFilter: ['hidden'] });
+  // eine Erklärung beginnt oder endet (is-why): Das Feld zur Eröffnung geht zu (seatOpening)
+  new MutationObserver(shine).observe(document.querySelector('.chess-layout'), { attributes: true, attributeFilter: ['class'] });
   $('newButton').onclick = () => {
     leaveQuest();
     fanfare();
@@ -2044,6 +2085,7 @@ function setUp() {
     if (e.key === 'Escape' && !$('promotion').hidden) { closePromotion(); if (typedPromotion) $('typeInput').focus(); e.preventDefault(); return; }
     // vertippt: Esc leert das Eingabefeld, dann wirken dort auch die Tasten wieder
     if (e.key === 'Escape' && e.target.id === 'typeInput' && e.target.value) { e.target.value = ''; $('typeError').textContent = ''; e.preventDefault(); return; }
+    if (e.key === 'Escape' && field.open && !document.querySelector('dialog[open]')) { fieldSeat.close(true); e.preventDefault(); return; }
     // eine Erklärung läuft: Pfeiltasten blättern ihre Schritte, Esc beendet sie
     if (e.key === 'Escape' && !$('noticeResult').hidden) { hideResult($('noticeResult')); e.preventDefault(); return; }
     const show = coachShow.active ? coachShow : whyShow.active ? whyShow : null;
@@ -2102,13 +2144,14 @@ function setUp() {
   initFull({ button: $('fullButton'), bar: document.querySelector('.topbar'), onChange: (full) => { framed(); fullHint(full); } });
   initTheme($('themeButton'));
   initSound($('soundButton'));
-  onGlow((spot) => glowSound(() => glowing() === spot));
+  // der Knopf zur Eröffnung leuchtet still: Gleichzeitig sagt die Stimme ihren Namen
+  onGlow((spot) => { if (spot !== 'opening') glowSound(() => glowing() === spot); });
   // Aussehen von Brett und Figuren: gilt nach dem Neuladen, die Partie bleibt gespeichert
   initLooks($('lookButton'), $('looks'), (id) => { save(); keepLook(id); });
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
-  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], repeatable, noVoice).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = $('welcomeListen').hidden = !any; });
+  initVoice($('voiceTop'), [$('lessonVoice'), $('gameVoice')], () => { repeatable(); field.voiceChanged(); }, noVoice).then((any) => { $('lessonSay').hidden = $('gameSay').hidden = $('welcomeListen').hidden = !any; field.paint(); });
   // übrige Knöpfe und Auswahllisten: ein leiser Klick, wenn die Bedienung keinen eigenen Klang hatte
   const plain = (e) => { if (e.target.closest?.('button, select, summary') && !e.target.closest('#soundButton, #boardPixel, #board') && performance.now() - soundAt > 60) sfx('click'); };
   document.addEventListener('click', (e) => { if (!e.target.closest?.('select')) plain(e); });
