@@ -106,15 +106,17 @@ export function figureText(fig) {
 // von S aus freien Formen. Die Summen gehen genau auf: Je Ø wird das Gewicht des Zusammenzugs (Meter je Ø × kg/m, RL
 // Anhang A) nach den Metern auf die Bearbeitungsgrade verteilt, auf 0.01 kg genau (grösster Rest). So ergibt 1 + 2 + S genau
 // «Total bearbeitet» und Fix genau «Total Fix» (Gesamtprüfung 26.12.2026: vorher Summe der gerundeten Zeilen, bis 0.03 kg daneben).
-export function weightByBg(liste) {
-  const sum = summarize(liste);
+// sum/teile (frei): Zusammenzug bzw. Positionswerte schon gerechnet – die App gibt ihren Zeilen-Cache (rowParts), sonst rechnete
+// jeder Tab die ganze Liste neu (Bereich 8, L4: 999 Positionen, gedrosselt Tab 343 statt 280 ms wie live)
+export function weightByBg(liste, { sum = summarize(liste), teile = (p) => ({ f: positionFigures(p) }) } = {}) {
   const cents = new Map(); // 'f'/'b' + Ø → { 1, 2, S, frei } in cm (Meter × 100, ganzzahlig)
   for (const p of (liste && liste.positionen) || []) {
-    const f = positionFigures(p);
+    const t = teile(p);
+    const f = t.f;
     if (!(f.ds > 0) || !(f.totalM > 0)) continue;
     const key = (f.fix ? 'f' : 'b') + f.ds;
     if (!cents.has(key)) cents.set(key, { 1: 0, 2: 0, S: 0, frei: 0 });
-    const fig = f.fix ? null : sshvFigure(p);
+    const fig = f.fix ? null : (t.fig || sshvFigure(p));
     const k = !fig ? 1 : !fig.known ? 'frei' : (fig.bg === 'Fix' ? 1 : fig.bg);
     cents.get(key)[k] += Math.round(f.totalM * 100);
   }

@@ -64,7 +64,7 @@ export async function testGroups() {
     checks.push({ ok: bad === 0, text: `BG-Summe = Total bearbeitet in ${n - bad} von ${n} Zufallslisten${first}` });
     const app = await source('app.js');
     const fn = app.slice(app.indexOf('function renderSummary()'), app.indexOf('function renderSummary()') + 2500);
-    checks.push({ ok: /weightByBg\(liste\(\)\)/.test(fn) && !/bg\[r\.fig\.bg\] \+= r\.f\.kgTotal/.test(fn), text: 'Zusammenzug der App nimmt die BG-Gewichte aus weightByBg (nicht die Summe der gerundeten Zeilen)' });
+    checks.push({ ok: /weightByBg\(liste\(\)[,)]/.test(fn) && !/bg\[r\.fig\.bg\] \+= r\.f\.kgTotal/.test(fn), text: 'Zusammenzug der App nimmt die BG-Gewichte aus weightByBg (nicht die Summe der gerundeten Zeilen)' });
   }
 
   const P = (ds, schenkel, rolle = 'd3') => ({ stk: 2, ds, rolle, form: { vorlage: null, params: null, schenkel } });
@@ -724,6 +724,23 @@ export async function testGroups() {
     const m = exampleModel(); m.projekt.verfasser = 'Muster AG';
     checks.push({ ok: box.w === 45 && box.h === 18 && box2.w === 45 && P.planCover(m, pr).knapp === false,
       text: `Ä8-1/Ä8-2 SVG 40ex×16ex: Rahmen ${box.w} × ${box.h} mm (Bildverhältnis), kurze Daten «wie bisher» statt knapp` });
+  }
+
+  // Bereich 8 (Leistung, Opus + Gegenprüfer) L4/G3: seit weightByBg rechnete jeder Tab in der Stabliste den Zusammenzug je
+  // Bearbeitungsgrad über die ganze Liste ohne Zeilen-Cache – bei 999 Positionen gedrosselt 20–60 ms mehr als live → die App gibt
+  // Zusammenzug und Zeilen-Cache (rowParts) mit, das Ergebnis bleibt gleich
+  {
+    const Fg = await import('./figure.js');
+    const RC = await import('./rebar-core.js');
+    const l = exampleModel().projekt.listen[0];
+    let n = 0;
+    const teile = (p) => { n += 1; return { f: RC.positionFigures(p), fig: Fg.sshvFigure(p) }; };
+    const a = Fg.weightByBg(l);
+    const b = Fg.weightByBg(l, { sum: RC.summarize(l), teile });
+    const src = await source('app.js');
+    const fn = src.slice(src.indexOf('function renderSummary('), src.indexOf('// ---------- Zubehör'));
+    checks.push({ ok: n === l.positionen.length && JSON.stringify(a) === JSON.stringify(b) && /weightByBg\(liste\(\), \{ sum: s, teile: rowParts \}\)/.test(fn),
+      text: `L4 Zusammenzug je BG mit Zeilen-Cache: ${n} von ${l.positionen.length} Positionen über teile, Ergebnis gleich` });
   }
 
   return [{ title: 'Gesamtprüfung 26.12.2026 – bestätigte Funde', checks }];

@@ -2506,7 +2506,7 @@ function renderSummary() {
     + `</tbody><tfoot><tr><td>Total</td><td class="num">${fixed(totalM, 2)} m</td><td></td><td class="num">${fixed(totalKg, 2)} kg</td></tr></tfoot></table></div>`;
   // Gewicht je Bearbeitungsgrad (Figurenliste SSHV): danach verrechnet die Biegerei (RL 7) – nur zur Abschätzung
   // je Ø aus dem Zusammenzug verteilt (weightByBg): 1 + 2 + S ergibt genau «Total bearbeitet»
-  const bg = weightByBg(liste());
+  const bg = weightByBg(liste(), { sum: s, teile: rowParts }); // Zeilen-Cache (Bereich 8, L4)
   const unsure = bg.frei;
   const bgLine = s.totalBearbKg > 0
     ? `<p class="sum-bg" title="${esc(`Bearbeitungsgrad je Position nach ${SSHV_SOURCE}. BG S: Biegerolle ≠ d3, geschlossene Bügel unter 21 cm und Formen ausserhalb der Figurenliste (RL 7.3–7.4). Freie Formen ordnet die Biegerei zu – hier unter S gezählt.`)}">Bearbeitet nach Bearbeitungsgrad: `
