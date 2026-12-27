@@ -22,20 +22,21 @@ const BANG_PITCH = [1, 0.95, 1.04, 0.98, 1.06, 0.93, 1.02, 0.96], BANG_LOUD = [1
 // schlucken sie. Die ganze Reihe des Saluts ist zusammen so laut wie ein solcher Schlag (−14 dB)
 const BANG_SOLO = 0.92, BANG_ROW = 0.5;
 
-// name → { files, gain }; mehrere Dateien wechseln sich ab. Die Holzfiguren haben eigene Klänge (tools/holz-klang.mjs) statt
-// Stiefeln, Schwertern und Blitzen
-const wood = (own, usual) => (WOOD ? own.map((file) => `holz_${file}.wav`) : usual);
+// name → { files, gain }; mehrere Dateien wechseln sich ab. Die Holzfiguren haben eigene, sanfte Klänge (Filz auf Holz) statt Stiefeln,
+// Schwertern und Blitzen. Weil measure alle Klänge gleich laut macht, sind sie erst mit eigenen gain-Werten (soft) leiser
+const wood = (own, usual) => (WOOD ? own.map((file) => `holz_${file}.wav`) : usual), soft = (own, usual) => (WOOD ? own : usual);
+const GLIDE = ['gleiten_1', 'gleiten_2', 'gleiten_3'];
 export const SOUNDS = {
   click: { files: ['click'], gain: 0.3 },
-  select: { files: ['select_1', 'select_2'], gain: 0.4 },
-  move: { files: wood(['zug_1', 'zug_2', 'zug_3'], ['move_1', 'move_2', 'move_3']), gain: 0.75 },
-  capture: { files: wood(['schlag_1', 'schlag_2'], ['capture_1', 'capture_2', 'capture_3']), gain: 0.9 },
+  select: { files: wood(['wahl_1', 'wahl_2', 'wahl_3'], ['select_1', 'select_2']), gain: soft(0.28, 0.4) },
+  move: { files: wood(['zug_1', 'zug_2', 'zug_3'], ['move_1', 'move_2', 'move_3']), gain: soft(0.48, 0.75) },
+  capture: { files: wood(['schlag_1', 'schlag_2', 'schlag_3'], ['capture_1', 'capture_2', 'capture_3']), gain: soft(0.75, 0.9) },
   crumble: { files: wood([], ['crumble_1', 'crumble_2']), gain: 0.7 },  // ein geschlagener Turm zerbröckelt
   zap: { files: wood([], ['zap_1', 'zap_2']), gain: 0.8 },            // Schlag von Läufer und Dame
-  walk: { files: wood(['gleiten'], ['walk_1', 'walk_2']), gain: 0.35 },        // Schritte, starten mit der Bewegung
-  gallop: { files: WOOD ? ['holz_gleiten.wav'] : XMAS ? ['rentier_1', 'rentier_2'] : ['gallop'], gain: 0.4 },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
-  grind: { files: wood(['gleiten'], ['grind']), gain: 0.4 },
-  castle: { files: wood(['rochade'], ['castle']), gain: 0.85 },
+  walk: { files: wood(GLIDE, ['walk_1', 'walk_2']), gain: soft(0.15, 0.35) },        // Schritte, starten mit der Bewegung
+  gallop: { files: wood(GLIDE, XMAS ? ['rentier_1', 'rentier_2'] : ['gallop']), gain: soft(0.15, 0.4) },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
+  grind: { files: wood(GLIDE, ['grind']), gain: soft(0.15, 0.4) },
+  castle: { files: wood(['rochade'], ['castle']), gain: soft(0.5, 0.85) },
   promote: { files: ['promote'], gain: 0.75 },
   check: { files: ['check'], gain: 0.7 },
   threat: { files: ['threat'], gain: 0.6 },
@@ -78,6 +79,7 @@ let loading = null;
 const clips = new Map();      // Datei → { buffer, start, length, gain }
 const lastFile = {};
 const lastTime = {};
+let glide = null;            // Holzfiguren: das Gleiten, das gerade klingt
 let ends = 0;                // wann der letzte Klang verklungen ist, ohne „glow“
 let quietUntil = 0;          // solange die Stimme spricht, sind die Klänge leiser
 
@@ -123,7 +125,17 @@ function start(name, file) {
   volume.gain.linearRampToValueAtTime(0, end);
   source.connect(volume).connect(context.destination);
   source.start(0, clip.start, clip.length);
+  if (WOOD && ['walk', 'gallop', 'grind'].includes(name)) glide = volume;
   if (name !== 'glow') ends = Math.max(ends, performance.now() + clip.length * 1000);
+}
+
+// Das Gleiten dauert länger als der Weg der Figur: Steht oder trifft sie, klingt es in einer Zehntelsekunde aus
+function settle() {
+  if (!glide) return;
+  const now = context.currentTime;
+  glide.gain.cancelScheduledValues(now);
+  glide.gain.setTargetAtTime(0, now, 0.03);
+  glide = null;
 }
 
 // Ein Böllerschuss in delay Sekunden (Salut zu Beginn einer Partie: board-pixel.js salute, für jeden Bauern einer). color:
@@ -178,6 +190,7 @@ export function moveCues(move, after = () => {}) {
   return (name, info) => {
     if (name === 'aim') { strike(info.sound, Math.max(0, info.wait)); return; }        // ein Böllerschuss: kurz vorher bestellt, damit er mit dem Feuer kommt
     if (name === 'spark') return;
+    if (name === 'hit' || name === 'land') settle();
     if (name === 'hit') { if (!heard.hit) strike(info.sound); return; }
     if (name !== 'land') { heard[name] = true; sfx(name); return; }
     if (heard.land) return;
