@@ -8,9 +8,11 @@ import { SNOW, BAYERN, initLooks, keepLook } from './look.js';
 import { START_FEN, uciOf, fromUci, replay, encodeGame, decodeGame, readPosition, cleanStart } from './game.js';
 import { openingOf, openingAt, openingSaid } from './openings.js';
 import { OpeningField, infoOf, mountField } from './opening-field.js';
+import { OpeningStage } from './opening-stage.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, queenFirst, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
-import { explainMove, varyStarts, explainThreat, explainMistake, mainReason, settled, severalGood, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, parries, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
-import { OTHERS, LEADS, TAILS, GRIM_TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
+import { advice, hintPhrases } from './advice.js';
+import { explainMove, freeFirst, asRated, stillFalls, varyStarts, explainThreat, explainMistake, mainReason, priceOf, settled, severalGood, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
+import { LEADS, TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
 import { toast } from '../shared/flash.js';
@@ -19,7 +21,7 @@ import { TRACK, dancePlan } from './dance.js';
 import { Learn } from './learn.js';
 import { LESSONS } from './lessons.js';
 import { SAYINGS } from './lesson-rules.js';
-import { initVoice, voiceName, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken, recite } from './voice.js';
+import { initVoice, voiceName, voiceId, isOn, speaking, prepare, greet, hush, say, soundAllowed, spoken, recite } from './voice.js';
 import { tell, quiet, hurry, again, told, isNew, talkRound, onTalk, onTale, anythingSaid, variety } from './talk.js';
 import { isSharp } from './variety.js';
 import { whyOver } from './why.js';
@@ -79,7 +81,7 @@ let invited = null;           // Raumcode aus einem Einladungslink (#partie-…)
 let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
 let badLink = '';             // was zu einem kaputten oder abgebrochenen Link zu sagen ist
 const analysis = new Map();   // FEN → Rangliste
-let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land() }
+let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land(), to: FEN danach, skip() }
 let landed = Promise.resolve(); // erfüllt, sobald der letzte Zug ganz zu Ende gelaufen ist (beim Matt: der König liegt)
 let echo = 0;                 // Zug, zu dem schon ein Nachklang (Schach, Einstufung, Partieende) gespielt ist
 let waiting = null;           // Chessie wartet mit ihrem Zug, bis die Erklärung zum Fehler vorbei ist: () => weiterspielen
@@ -119,7 +121,8 @@ const boardOptions = {
   onMove: (from, to) => (learning() ? learn.onMove(from, to) : tryMove(from, to)),
   onSelect: (square) => (learning() ? learn.onSelect(square) : showPieceHelp(square)),
   // das Schlussfenster steht neben dem Brett: Ein Klick aufs Brett ändert nichts, das Fenster meldet sich nur kurz
-  onSquare: (square) => (learning() ? learn.onSquare(square) : !$('noticeResult').hidden ? (nudgeResult($('noticeResult')), true) : whyShow.active ? (whyShow.tap(), true) : coachShow.holds && (coachShow.tap(), true)),
+  // Vorführung zur Eröffnung: Ein Klick aufs Brett holt die Partie zurück
+  onSquare: (square) => (learning() ? learn.onSquare(square) : stage.on ? (stage.end(), true) : !$('noticeResult').hidden ? (nudgeResult($('noticeResult')), true) : whyShow.active ? (whyShow.tap(), true) : coachShow.holds && (coachShow.tap(), true)),
   onMiss: (from, to, dragged) => { if (!learning()) refuse(from, to, dragged); },
   onStuck: (square) => { if (!learning()) stuck(square); },
 };
@@ -303,6 +306,7 @@ async function judgeQuest(current) {
   }
   await pause(500);                                                                  // kurz stehen lassen, dann geht der Zug zurück
   if (!current()) return;
+  motion?.skip?.();
   const [prev] = fens.slice(1);
   if (known && ++quest.tries > 1) { quest.done = 'shown'; noteAnswer(quest, 'shown'); }
   variety.begin();
@@ -430,14 +434,14 @@ function explainLast(current, again = false) {
 }
 
 // Kopf der Erklärtafel und Schild auf dem Brett: das Urteil über den Zug
-const headOf = (index) => { const { grade } = state.grades[index], { label, mark } = GRADES[grade]; return `<span class="grade ${grade}">${mark} ${label}</span> ${sans[index]}`; };
+const headOf = (index) => { const { grade } = state.grades[index], { label, mark } = GRADES[grade]; return `<span class="grade ${grade}">${mark} ${label}</span> <span class="head-move">${sans[index]}</span>`; };
 const signOf = (index) => ({ square: state.moves[index].slice(2, 4), grade: state.grades[index].grade, mark: GRADES[state.grades[index].grade].mark });
 // zurück vor den Zug; die Partie bleibt stehen, bis wirklich anders gezogen wird
 function tryAgain(index) {
   sound('undo');
   if (state.cursor !== index) goTo(index);
   retry = index;
-  tried = { index, uci: state.moves[index] };
+  tried = { index, uci: state.moves[index], loss: state.grades[index]?.loss ?? 100 };
   variety.begin();
   const words = variety.pick(RETRY), [title, text] = words.split('. '), step = { title, text: letters() ? `Findest du etwas Besseres als ${sans[index]}?` : text, say: [words] };
   drawStatus();
@@ -686,16 +690,9 @@ function threatPhrases() {
 // warned: Die Drohung ist schon gesagt, „Darum …“ schliesst daran an; brief: nur den Zug, der Grund steht in der Tafel (ein
 // zwingender Grund, etwa ein Damengewinn, gehört trotzdem dazu)
 function movePhrases(rank, { asked = true, after = false, warned = told(LEADS.threat), brief = false } = {}) {
-  const line = linesNow()[rank];
-  if (!line || chess.isGameOver()) return [];
-  const fen = chess.fen(), uci = line.pv[0];
-  const why = explainMove(fen, line, { best: linesNow()[0], last: lastMove });
-  const mate = threat?.mate ? [mateAnswer(fen, line, threat.uci)] : [], stays = warned && threat && !threat.mate && !isSharp(why) && threatStays(fen, uci, threat.uci) ? [WHY.threatStays] : [];
-  // („Das verhinderst du mit …“ passt nicht, wenn das Matt nur später kommt)
-  const leads = warned && threat && mate[0] !== WHY.delays && parries(fen, uci, threat.uci) ? 'against' : state.mode === 'analyse' ? chess.turn() : 'best';
-  const worse = line.mate != null ? line.mate < 0 : line.cp <= -150;
-  const [before, behind] = rank ? [[], []] : variety.frame(asked || after || isSharp(why), leads, worse ? TAILS : TAILS.filter((tail) => !GRIM_TAILS.has(tail)));
-  return [...before, ...movePhrase(new Chess(fen).move(fromUci(uci))), ...(mate.length || stays.length || isSharp(why) ? [] : behind), ...mate, ...(brief && !isSharp(why) ? [] : variety.reasons(why, asked, mate[0])), ...stays];
+  const lines = linesNow();
+  if (!lines[rank] || chess.isGameOver()) return [];
+  return advice({ fen: chess.fen(), lines, rank, last: lastMove, threat, warned, asked, after, brief, side: state.mode === 'analyse' ? chess.turn() : '' }, variety);
 }
 
 let bestTold = -1;            // Abschnitt (talkRound), in dem der beste Zug schon genannt wurde
@@ -712,10 +709,8 @@ function tellBest(pause) {
 
 // abwechselnd zwei Fassungen, aber je Stellung immer dieselbe: So steht da, was die Stimme sagt
 function tipPhrases() {
-  const from = linesNow()[0]?.pv[0].slice(0, 2);
-  if (!from) return [];
-  const words = tipPhrase(chess.get(from).type), all = [words, ...(OTHERS[words] || [])];
-  return [lookAt(from), all[(state.cursor >> 1) % all.length]];
+  const [line] = linesNow(), from = line?.pv[0].slice(0, 2);
+  return from ? hintPhrases(from, chess.get(from).type, line, state.cursor >> 1) : [];
 }
 
 let opened = null;            // { round, text }: Name einer neuen Eröffnung, der noch auf die Warnung wartet
@@ -725,7 +720,15 @@ let opened = null;            // { round, text }: Name einer neuen Eröffnung, d
 // Ansage, die zählt, beenden die Erzählung (talk.js onTale)
 let safeStore = null;
 try { safeStore = localStorage; } catch { /* ohne Speicher: Jede Eröffnung leuchtet nach dem Neuladen wieder */ }
-const field = new OpeningField({ voiced: () => isOn() && !$('gameSay').hidden, who: voiceName, said: openingSaid, speak: recite, ready: prepare, hush, store: safeStore, onChange: () => shine() });
+// Solange die Vorführung läuft, wartet ein neuer Zug (motion); danach zeichnet draw() ihn wie sonst. Hält dann schon die Erklärtafel
+// das Brett, läuft er nicht mehr; was auf sein Aufsetzen wartet (landed), geht trotzdem weiter. Steht das Schlussfenster noch
+// aus (endDue: die Figuren jubeln), erzählt nur die Stimme
+const stage = new OpeningStage({ board: () => board, voice: () => (voiceId() === 'anna' ? 1 : 0), sign: $('stageSign'), free: () => !coachShow.active && !whyShow.active && !dancing && endDue !== state.moves.join() && ($('noticeResult').hidden || $('noticeResult').classList.contains('beside')), onBegin: () => { unpoint(); verdict.clear(); hideEvent($('noticeEvent')); }, onEnd: () => queueMicrotask(() => {
+  if (stage.on) return;
+  if (motion?.skip && (coachShow.holds || coachShow.rolling)) { motion.skip(); landed.then(() => hideEvent($('noticeEvent'))); }
+  draw();
+}) });
+const field = new OpeningField({ stage, voiced: () => isOn() && !$('gameSay').hidden, who: voiceName, said: openingSaid, speak: recite, ready: prepare, hush, store: safeStore, onChange: () => shine() });
 const fieldSeat = mountField(field, { board: () => board.svg });
 onTale({ busy: () => field.telling, stop: () => field.stop() });
 function drawOpening() {
@@ -784,7 +787,7 @@ function comment(byPlayer) {
   if (!improved && grade.grade === 'best' && (always || help() === 'off' || Math.abs(index - praised) < 6)) return;
   if (['best', 'found'].includes(grade.grade)) praised = index;
   // in der Analyse kommt die beste Antwort gleich danach als bester Zug der anderen Seite
-  const reason = always && state.mode === 'analyse' ? null : grade.reason;
+  const reason = always && state.mode === 'analyse' ? null : grade.reason || grade.price;
   const round = talkRound();
   // nach dem Aufsetzen und dem Klang der Einstufung
   landed.then(() => {
@@ -794,8 +797,8 @@ function comment(byPlayer) {
     tell(improved ? variety.pick(improvedWords(grade.grade)) : gradePhrases({ grade: grade.grade, mate: grade.mate, free: grade.piece || (grade.free && !grade.fades), gifted: grade.gifted, better: grade.betterPhrase, reason: reason && { ...reason, say: variety.vary(reason.say || []) }, why }, variety.pick), byPlayer ? 0.75 : 0.2, round, (improved || !isNotable(grade.grade)) && teaching !== round ? PRAISE_LATE : Infinity);
   });
 }
-// der zweite Versuch ist geglückt
-const retriedWell = (index) => retry === index && Boolean(state.grades[index]) && !isNotable(state.grades[index].grade);
+// der zweite Versuch ist geglückt: kein Fehler mehr, und wirklich besser als der erste
+const retriedWell = (index) => retry === index && Boolean(state.grades[index]) && !isNotable(state.grades[index].grade) && !(tried?.index === index && state.grades[index].loss > tried.loss);
 
 // ---------- Züge ----------
 // Ziele einer Figur; own = jetzt spielbar. Für Figuren der anderen Seite: wohin sie ziehen könnten.
@@ -970,9 +973,10 @@ function play(uci, byPlayer) {
   // der Zug läuft sichtbar übers Brett: der des Computers gemächlich, der eigene flott; Klang beim Aufsetzen
   const move = new Chess(prev).move(fromUci(uci)), game = chess, ply = state.cursor;
   let done;
+  motion?.skip?.();
   landed = new Promise((resolve) => { done = resolve; });
   const cue = moveCues(move, () => afterLanding(game, byPlayer, ply));
-  motion = { kind: byPlayer ? 'fast' : 'slow', prev, cue, land: () => { cue('land'); done(); } };
+  motion = { kind: byPlayer ? 'fast' : 'slow', prev, cue, land: () => { cue('land'); done(); }, to: chess.fen(), skip: done };
   refresh(byPlayer);
   announce(move, game, ply);
   if (whole && !game.isGameOver()) offerBack('Es geht ab hier weiter.', whole);      // sonst steht der Knopf im Schlussfenster
@@ -995,6 +999,7 @@ function announce(move, game, ply) {
     if (result) {
       jot((game) => { game.end = result.kind; });
       hideEvent($('noticeEvent'));
+      if (whyShow.active || coachShow.active) return;       // die Tafel hat das Brett schon; das Fenster kommt, wenn sie zugeht
       // Sieg (oder Matt in der Analyse): erst jubeln die Figuren des Siegers frei auf dem Brett und die des Verlierers
       // weinen, dann kommt das Fenster. Niederlage: Die eigenen Figuren weinen, die des Gegners jubeln dabei nicht
       const open = () => { if (current()) openResult(result); };
@@ -1080,6 +1085,7 @@ function goTo(cursor) {
   quiet();
   echo = 0;
   hideEvent($('noticeEvent'));
+  motion?.skip?.();
   // über mehrere Züge: nur der letzte Schritt läuft sichtbar
   const prev = fens[next > state.cursor ? next - 1 : next + 1];
   motion = { kind: 'fast', prev, ...shotCues(prev.split(' ')[1]) };
@@ -1195,7 +1201,7 @@ async function analyse(index, movetime, current) {
   const fen = fens[index], known = analysis.get(fen);
   const legal = new Chess(fen).moves().length;
   if (known?.time >= movetime && known.length >= Math.min(5, legal)) return known;
-  const keep = (lines) => { if (lines.length && depthOf(lines) >= depthOf(analysis.get(fen))) analysis.set(fen, queenFirst(lines)); };
+  const keep = (lines) => { if (lines.length && depthOf(lines) >= depthOf(analysis.get(fen))) analysis.set(fen, freeFirst(fen, queenFirst(lines))); };
   const result = await engine.search({
     fen: state.startFen, moves: state.moves.slice(0, index), multipv: 5, moveCount: legal, movetime,
     onInfo: (lines) => { if (current()) keep(lines); },
@@ -1218,6 +1224,7 @@ async function gradeLastMove(current, aloud = false) {
   let lines = analysis.get(before) || [];
   if (depthOf(lines) < MIN_DEPTH) lines = await analyse(index, GRADE_MS, current);
   if (!current() || !lines.length) return;
+  lines = asRated(lines, uci);
   let reply = null, score;
   if (chess.isCheckmate()) score = { mate: 1 };
   else if (chess.isGameOver()) score = { cp: 0 };
@@ -1225,7 +1232,7 @@ async function gradeLastMove(current, aloud = false) {
     // in der Analyse ist das zugleich die Rangliste der neuen Stellung: nur einmal rechnen, dafür lange genug
     const found = await analyse(index + 1, state.mode === 'analyse' && help() !== 'off' ? THINK_MS : GRADE_MS, current);
     if (!current() || !found.length) return;
-    reply = found[0];
+    [reply] = asRated(found);
     score = flip(reply);
   }
   // Hat der Gegner mit seinem Zug etwas geschenkt? Dazu die Gewinnchance davor; meist ist sie noch vom letzten Zug bekannt
@@ -1233,7 +1240,7 @@ async function gradeLastMove(current, aloud = false) {
   if (index > 1) {
     const past = depthOf(analysis.get(fens[index - 1])) >= MIN_DEPTH ? analysis.get(fens[index - 1]) : await analyse(index - 1, GRADE_MS, current);
     if (!current()) return;
-    if (past.length) earlier = 100 - winChance(past[0]);
+    if (past.length) earlier = 100 - winChance(asRated(past)[0]);
   }
   const best = lines[0], mated = chess.isCheckmate(), isBest = best.pv[0] === uci || mated;
   const played = new Chess(before).move(fromUci(uci)), last = index ? new Chess(fens[index - 1]).move(fromUci(state.moves[index - 1])) : null;
@@ -1261,7 +1268,7 @@ async function gradeLastMove(current, aloud = false) {
     Object.assign(record, {
       better: germanSan(better.san), betterUci: best.pv[0], betterPhrase: movePhrase(better),
       why: why.map(({ trap, text, say, ...more }) => ({ text, say, ...(trap && { trap }), ...extras(more) })), gifted, ...(severalGood(lines) && !['mate', 'forced-mate', 'wins'].includes(main?.kind) && { many: true }),
-      reason: ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? reason : null,
+      reason: ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? reason : null, ...(priceOf(grade, reason, before, uci, reply) && { price: reason }),
       ...((grade === 'blunder' || loss >= MUCH) && { shift: [best, score].map((side) => scoreWords(forWhite(side, played.color), opponentNamed())) }),
       reply: reply?.pv[0] || '', still: winChance(score) >= SAFE,
     });
@@ -1405,13 +1412,13 @@ function draw() {
   document.documentElement.dataset.view = state.mode;
   document.querySelectorAll('button[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
   drawOffer();
-  if (learning()) { verdict.clear(); learn.enter(); drawOpening(); shine(); return; }
+  if (learning()) { endDue = null; verdict.clear(); learn.enter(); drawOpening(); shine(); return; }
   const last = state.cursor ? fromUci(state.moves[state.cursor - 1]) : null;
   const kings = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
   const mate = chess.isCheckmate() ? kings : null;
   board.flip(state.mode === 'play' ? (state.color === 'b') !== state.flipped : state.flipped);
   if (coachShow.holds || coachShow.rolling) motion = null;  // die Vorführung zeigt ihre eigene Stellung
-  else drawBoard(last, kings, mate);
+  else if (!stage.on) drawBoard(last, kings, mate);
   describe();
   drawStatus();
   drawPlayers();
@@ -1424,6 +1431,7 @@ function draw() {
   drawVerdict();
   whyShow.redraw();
   coachShow.redraw();
+  stage.redraw();
   shine();
 }
 
@@ -1443,7 +1451,9 @@ function shine() {
 
 function drawBoard(last, kings, mate) {
   const keep = board.selected, dragging = board.drag;
-  const moving = motion;
+  // ein Zug, der auf das Ende der Vorführung gewartet hat und inzwischen überholt ist (neue Partie), läuft nicht mehr
+  const stale = Boolean(motion?.to) && motion.to !== chess.fen(), moving = stale ? null : motion;
+  if (stale) motion.skip();
   motion = null;
   if (board.shownFen !== chess.fen()) {
     // steht noch nicht die Stellung vor dem Zug da (Sprung in der Zugliste), kommt sie zuerst still aufs Brett
@@ -1634,6 +1644,9 @@ function drawExplain() {
     if (threat?.mate) paragraphs.push(mateAnswer(chess.fen(), line, threat.uci, threat.san));
     else if (threatShown() && threatStays(chess.fen(), line.pv[0], threat.uci) && !isSharp(explainMove(chess.fen(), line, { best: lines[0], last: lastMove }))) paragraphs.push(`Die Drohung mit ${threat.san} bleibt danach bestehen. Kümmere dich im nächsten Zug darum.`);
     paragraphs.push(...explainMove(chess.fen(), line, { best: lines[0], last: lastMove }).map((why) => why.text));
+    // nach dem Grund: „Denn …“ schliesst an die Überschrift an
+    const falls = threat || focusRank || state.mode === 'analyse' || line.mate < 0 ? null : stillFalls(chess.fen(), line);
+    if (falls) paragraphs.push(`Vorsicht, der Gegner kann danach trotzdem ${falls.san} spielen.${falls.say.length ? ` ${falls.say[0]}` : ''}`);
     if (line.pv.length > 1) paragraphs.push(`So könnte es weitergehen: ${lineText(chess.fen(), line.pv, 5)}`);
   } else if (why) title = why.title;
   else if (engineError && !chess.isGameOver()) paragraphs.push('Ohne den Schachcomputer gibt es keine Tipps. Klick eine Figur an, um ihre Züge zu sehen.');
@@ -1647,6 +1660,10 @@ function drawExplain() {
   const near = selected ? null : remisNear();
   if (near) paragraphs.unshift(near.text);
   $('explainTitle').textContent = title;
+  // Handy hoch: Solange ein Zug gezeigt wird, steht die Tafel vor „Beste Züge“ (chessie.css). Sie bleibt dort auch beim Rechnen und
+  // wenn eine Figur gewählt ist, damit nichts hin- und herspringt
+  $('explainCard').classList.toggle('leads', revealed());
+  seatTip();
   box.replaceChildren(...varyStarts(paragraphs).map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
   // Matt oder Patt: die Auflösung zum Nachlesen, und auf Wunsch auf dem Brett
   if (why) {
@@ -1734,7 +1751,7 @@ function toCurrentMove() {
 }
 
 function drawArrows() {
-  if (coachShow.holds || coachShow.rolling) return;
+  if (coachShow.holds || coachShow.rolling || stage.on) return;
   if (coachShow.arrows.length && !board.selected) { board.setArrows(coachShow.arrows); board.setHint([]); return; }
   const lines = linesNow().slice(0, state.count);
   const arrows = [];
@@ -1774,7 +1791,7 @@ const marks = new Marks(() => board);
 const verdict = new Marks(() => board);
 function drawVerdict() {
   verdict.clear();
-  if (state.mode !== 'play' || friend() || !(coaching() || help() !== 'off') || coachShow.active || whyShow.active || asking || retry >= 0 || chess.isGameOver()) return;
+  if (stage.on || state.mode !== 'play' || friend() || !(coaching() || help() !== 'off') || coachShow.active || whyShow.active || asking || retry >= 0 || chess.isGameOver()) return;
   const index = [state.cursor - 1, state.cursor - 2].find((one) => one >= 0 && ownMove(one)), { grade } = state.grades[index] || {};
   if (!(isNotable(grade) || grade === 'found' || (grade === 'best' && help() !== 'off')) || chess.get(state.moves[index].slice(2, 4))?.color !== state.color) return;
   verdict.open(board);
@@ -1867,9 +1884,30 @@ function showCoach(strip = $('coach')) {
   if (by) window.scrollBy({ top: by, behavior: state.motion ? 'smooth' : 'auto' });
 }
 
+// Handy und Tablet hoch (chessie.css --tip-up): Solange ein Zug gezeigt ist (.leads), steht „Warum …?“ vor „Beste Züge“, und der
+// Tipp-Knopf sitzt oben in dieser Tafel statt in der Rangliste darunter. Umgehängt wird nur, wenn sich der Ort ändert, nicht bei jedem
+// Rechenschritt; der Fokus bleibt. Aufgerufen aus drawExplain und, wenn das Fenster sich ändert, aus arrange.
+// tipMoved: Ein rascher zweiter Tipp auf dieselbe Stelle zieht den Zug nicht
+const TIP_SWAP_MS = 450;
+let tipMoved = -TIP_SWAP_MS;
+function seatTip() {
+  const explain = $('explainCard'), moves = $('movesCard'), button = $('tipButton');
+  const up = explain.classList.contains('leads') && getComputedStyle(document.querySelector('.chess-layout')).getPropertyValue('--tip-up').trim() === '1';
+  const home = up && help() === 'tip' && !moves.hidden ? explain : moves;      // ist die Rangliste weg, bleibt er mit ihr versteckt
+  if ((explain.nextElementSibling === moves) === up && button.parentNode === home) return;
+  const held = document.activeElement === button;
+  if ((explain.nextElementSibling === moves) !== up) { if (up) moves.before(explain); else moves.after(explain); }
+  if (button.parentNode !== home) {
+    if (home === explain) explain.querySelector('.card-head').after(button); else $('bestMoves').before(button);
+    tipMoved = performance.now();
+  }
+  if (held) button.focus({ preventScroll: true });
+}
+
 // Breites Fenster (chessie.css --wide): Spielerzeilen, Balken und Eingabe stehen an der Seite, das Brett bekommt ihre Höhe
 function arrange() {
   const layout = document.querySelector('.chess-layout'), wide = getComputedStyle(layout).getPropertyValue('--wide').trim() === '1', card = $('playersCard');
+  seatTip();
   if (wide !== card.hidden) return;
   const held = document.activeElement === $('typeInput'), lines = [$('bottomPlayer'), $('evalBar'), $('typeForm')];
   card.hidden = !wide;
@@ -1922,6 +1960,7 @@ async function toggleDance() {
   if (busy || !state.motion) { sfx('illegal'); if (busy) toast(busy); return; }
   const run = dancing = { tune: null };
   $('danceButton').setAttribute('aria-pressed', 'true');
+  field.stop();
   hush();
   hideEvent($('noticeEvent'));
   const tune = run.tune = await music(TRACK.file, TRACK.gain);
@@ -1958,9 +1997,10 @@ function setUp() {
   $('coachToggle').onchange = (e) => { state.coach = e.target.checked; save(); if (!state.coach && waiting) waiting(); };
   $('motionSelect').onchange = (e) => { setMotion(e.target.value === 'on'); save(); };
   $('countSelect').onchange = (e) => { state.count = Number(e.target.value); focusRank = 0; save(); draw(); };
-  $('tipButton').onclick = () => {
+  $('tipButton').onclick = ({ detail }) => {
     // dritte Stufe: den gezeigten Zug ziehen, wie ein Doppelklick in der Rangliste
     if (tipStage >= 2) {
+      if (detail && performance.now() - tipMoved < TIP_SWAP_MS) return;      // eben erst unter den Finger gekommen (seatTip); Tasten gelten sofort
       const lines = linesNow(), line = lines[Math.min(focusRank, lines.length - 1)];
       if (line && !computerTurn() && !waitingOnline()) { soundAt = performance.now(); choose(line.pv[0]); }
       return;
@@ -1973,7 +2013,7 @@ function setUp() {
     showBoard();
     quiet();
     variety.begin();
-    if (tipStage === 1) tell([...tipPhrases(), ...threatPhrases()], 0.35);      // zuerst, wonach man gefragt hat
+    if (tipStage === 1) tell([...threatPhrases(), ...tipPhrases()], 0.35);      // die Gefahr zuerst: Wer nur den Anfang hört, zieht sonst daran vorbei
     else tellBest(0.35);
   };
   $('offerShow').onclick = startQuest;

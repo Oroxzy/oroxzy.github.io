@@ -199,6 +199,7 @@ export function windDown(soon = 0) {
 
 export const isOn = () => on;
 export const voiceName = () => voice.name;
+export const voiceId = () => voice.id;
 export const speaking = () => Boolean(context && until > context.currentTime);
 
 // erfüllt, sobald alles gesprochen ist, was bis jetzt angestossen wurde (auch was im selben Durchlauf gleich noch kommt);
@@ -233,13 +234,15 @@ export function follow(texts, pause = 0.05, late = Infinity, dropped = () => {})
 
 // Ein Stück für sich, nach dem, was gerade läuft: für die Erzählung zur Eröffnung (opening-field.js), die Abschnitt für Abschnitt
 // spricht. Ergebnis: true, wenn es zu Ende gesprochen ist; false, wenn es still blieb (stumm, keine Aufnahme, kein Netz, Ton noch
-// nicht erlaubt) oder abgebrochen wurde (hush). windDown() lässt ein laufendes Stück ausreden
-export async function recite(text, pause = 0.05) {
+// nicht erlaubt) oder abgebrochen wurde (hush). windDown() lässt ein laufendes Stück ausreden.
+// begins(clock): sobald feststeht, wann es losgeht; clock() ist dann die Sekunde in der Aufnahme (davor kleiner als ihr Anfang)
+export async function recite(text, pause = 0.05, begins = () => {}) {
   if (!on || document.hidden) return false;
   const mine = cuts, since = performance.now(), [found] = await recordings(text);
   if (mine !== cuts || !found?.length || !(await soundAllowed()) || mine !== cuts) return false;
   const at = Math.max(context.currentTime + Math.max(0.05, pause - (performance.now() - since) / 1000), until && until + REST);
   const source = plan(found, at, false);
+  begins(() => context.currentTime - at + found.start);
   if (context.state === 'running') soften((until - context.currentTime) * 1000);
   return new Promise((resolve) => {
     source.onended = () => { playing = playing.filter((other) => other.source !== source); resolve(mine === cuts && context.currentTime > at + found.length - 0.1); };

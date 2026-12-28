@@ -10,7 +10,7 @@ const WALK_MS = 620;
 // So lange nimmt ein Knopf nichts an, der eben an die Stelle eines anderen kam: Rasche Klicks auf dieselbe Stelle spielten sonst den Zug.
 // Er ist währenddessen blass (why.css .is-new); klickt man weiter, beginnt die Zeit von vorn
 const SWAP_MS = 450;
-const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Weiter', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Zurück zur neuen Partie': 'Zurück', 'Zur neuen Partie': 'Neue Partie', 'Nächsten Zug zeigen': 'Zeigen', 'Allein weiterspielen': 'Allein weiter' };
+const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Dabei bleiben', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Zurück zur neuen Partie': 'Zurück', 'Zur neuen Partie': 'Neue Partie', 'Nächsten Zug zeigen': 'Zeigen', 'Allein weiterspielen': 'Allein weiter' };
 const shortOf = (label) => SHORT[label] || (label.startsWith('Lektion „') ? 'Lektion' : label);
 
 export class CoachShow extends WhyShow {

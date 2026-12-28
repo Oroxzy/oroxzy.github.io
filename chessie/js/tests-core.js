@@ -13,6 +13,7 @@ import { noticeTests } from './tests-notice.js';
 import { whyTests } from './tests-why.js';
 import { endgameTests } from './tests-endgame.js';
 import { coachTests } from './tests-coach.js';
+import { adviceTests } from './tests-advice.js';
 import { lessonTests } from './tests-lessons.js';
 import { glowTests } from './tests-glow.js';
 import { keysTests } from './tests-keys.js';
@@ -377,6 +378,7 @@ export async function runTests() {
   whyTests(check, voiced);
   endgameTests(check);
   coachTests(check, voiced);
+  adviceTests(check, voiced);
   const phrase = (fen, san) => movePhrase(new Chess(fen).move(san)).join(' ');
   check('Stimme: Zug und Schlagen', [phrase(START, 'Nf3'), phrase('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'exd5')], ['Springer f3.', 'Bauer schlägt d5.']);
   check('Stimme: zwei Springer können hin', phrase('4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1', 'Nbd2'), 'Springer d2. Von der b-Linie aus.');

@@ -54,11 +54,11 @@ export class Variety {
   };
 
   // Was den besten Zug umrahmt: [davor, danach]. Ging schon etwas voraus (Drohung, Fehler) oder hat man gefragt, steht
-  // immer ein Anfang davor. leads: Satzanfänge aus LEADS ('against' nach einer Drohung, 'w' | 'b' in der Analyse)
-  // tails: die Schlüsse, die passen
-  frame(needed, leads = 'best', tails = TAILS) {
-    const shape = needed || leads !== 'best' ? 'before' : SHAPES[this.turn % SHAPES.length];
-    return [shape === 'before' ? [this.pick(LEADS[leads])] : [], shape === 'after' ? [this.pick(tails)] : []];
+  // immer ein Anfang davor. leads, tails: die Anfänge und Schlüsse, die passen (LEADS.against nach einer Drohung,
+  // LEADS.w | LEADS.b in der Analyse); advice.js wählt sie aus
+  frame(needed, leads = LEADS.best, tails = TAILS) {
+    const shape = needed || !LEADS.best.includes(leads[0]) || !tails.length ? 'before' : SHAPES[this.turn % SHAPES.length];
+    return [shape === 'before' ? [this.pick(leads)] : [], shape === 'after' ? [this.pick(tails)] : []];
   }
 
   // why: Gründe aus explain.js; asked: danach gefragt, dann immer ausführlich

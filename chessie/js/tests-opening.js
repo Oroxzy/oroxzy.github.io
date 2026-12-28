@@ -5,6 +5,8 @@ import { OpeningField, infoOf, PARTS, SEEN, GLOW_PLIES } from './opening-field.j
 import { openingNames, openingOf, openingAt, openingSaid } from './openings.js';
 import { SPOTS, glow, glowing } from './glow.js';
 import { quiet, tell, told, onTale } from './talk.js';
+import { OPENING_SHOW } from './opening-show.js';
+import { OpeningStage, scenesOf } from './opening-stage.js';
 
 export async function openingTests(check) {
   const names = Object.keys(OPENING_INFO), tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -99,4 +101,113 @@ export async function openingTests(check) {
   check('Leuchten: Die Eröffnung steht zuhinterst, alles andere geht vor', [SPOTS.at(-1), alone, glowing(), opening.on.has('glow')], ['opening', 'opening', 'fresh', false]);
   glow('fresh', null);
   glow('opening', null);
+
+  // ---------- Vorführung auf dem Brett (opening-stage.js, opening-show.js) ----------
+  const men = (chess) => chess.board().flat().filter(Boolean).map((p) => p.square + p.color + p.type).sort().join(), menOf = (step) => [...step.men].map(([square, man]) => square + man.color + man.type).sort().join();
+  const every = (test) => names.flatMap((name) => ['was', 'woher', 'tipp'].flatMap((part) => scenesOf(name)[part].flatMap((scene, i, all) => (test(scene, all[i + 1], name, part) ? [] : [`${name} ${part} ${i}`]))));
+  check('Vorführung: zu jeder Eröffnung gibt es eine', Object.keys(OPENING_SHOW).sort(), [...names].sort());
+  check('Vorführung: Sie endet in der Stellung, an der Chessie die Eröffnung erkennt', names.filter((name) => {
+    const game = new Chess(), seen = [game.fen()];
+    for (const move of OPENING_SHOW[name].line.split(' ')) { game.move({ from: move.slice(0, 2), to: move.slice(2, 4) }); seen.push(game.fen()); }
+    return openingOf(seen)?.name !== name || menOf(scenesOf(name).line.at(-1)) !== men(game);
+  }), []);
+  check('Vorführung: „was“ zeigt die Züge bis zur fertigen Eröffnung', names.filter((name) => { const { line, from, was } = scenesOf(name), end = menOf(line.at(-1)); return from < line.length - 1 && !was.some(({ steps }) => steps.some((step) => menOf(step) === end)); }), []);
+  // jeder Zug ist einer: spielt ihn mit chess.js nach; setzt eine Seite aus, ist die andere noch einmal dran
+  check('Vorführung: Jeder Zug ist erlaubt, Schach und Matt stimmen', names.flatMap((name) => ['was', 'woher', 'tipp'].filter((part) => {
+    const { line, from } = scenesOf(name);
+    let now = line[part === 'was' ? from : line.length - 1];
+    return scenesOf(name)[part].some(({ steps }) => steps.some((step) => {
+      const before = now;
+      now = step;
+      if (step.jump) return false;
+      const fen = (turn) => { const game = new Chess(); game.clear(); for (const [square, man] of before.men) game.put({ ...man }, square); const home = (king, rook) => before.men.get(king)?.type === 'k' && before.men.get(rook)?.type === 'r'; return `${game.fen().split(' ')[0]} ${turn} ${[home('e1', 'h1') && 'K', home('e1', 'a1') && 'Q', home('e8', 'h8') && 'k', home('e8', 'a8') && 'q'].filter(Boolean).join('') || '-'} - 0 1`; };
+      try { const game = new Chess(fen(before.men.get(step.last[0]).color)); game.move({ from: step.last[0], to: step.last[1] }); return men(game) !== menOf(step) || game.inCheck() !== Boolean(step.check) || game.isCheckmate() !== Boolean(step.mate); } catch { return true; }
+    }));
+  }).map((part) => `${name} ${part}`)), []);
+  check('Vorführung: Jeder Pfeil geht von einer Figur aus, jedes Feld liegt auf dem Brett', names.flatMap((name) => ['was', 'woher', 'tipp'].filter((part) => {
+    const { line, from } = scenesOf(name);
+    let now = line[part === 'was' ? from : line.length - 1];
+    return scenesOf(name)[part].some(({ steps, marks }) => { now = steps.at(-1) || now; return marks.some(({ sort, a, b }) => (b ? !now.men.has(a) || !/^[a-h][1-8]$/.test(b) || a === b : sort === '|' ? !/^[a-h]+$/.test(a) : !/^[a-h][1-8]$/.test(a))); });
+  }).map((part) => `${name} ${part}`)), []);
+  check('Vorführung: Die Zeitpunkte steigen, bei beiden Stimmen', every(({ at }, next) => at.every((time, i) => time >= 0 && (!next || next.at[i] >= time))), []);
+
+  // Brett und Schild ohne Seite: merkt sich nur, was darauf steht
+  const stand = ({ free = true } = {}) => {
+    const board = { pieces: new Map([['a1', { color: 'w', type: 'k' }]]), marks: { last: ['a2', 'a1'], hint: ['a1'] }, shownFen: 'Partie', arrows: [], flipped: false, svg: { parentElement: null }, settle() {}, setArrows(arrows) { this.arrows = arrows; },
+      setPosition([list], { onLand, ...marks }) { this.pieces = new Map(list.map(({ square, color, type }) => [square, { color, type }])); this.marks = marks; onLand?.(); } };
+    const log = [], show = new OpeningStage({ board: () => board, free: () => free, onBegin: () => log.push('begin'), onEnd: () => log.push('end') });
+    show.open = () => {}; show.fill = (square, cls) => log.push(`${cls} ${square}`); show.beam = (a, b, cls) => log.push(`${cls} ${a}${b}`); show.cross = (square) => log.push(`kreuz ${square}`);
+    return { board, log, show };
+  };
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let { board, log, show } = stand();
+  show.begin('Italienische Partie');
+  show.part('was');
+  await wait(5);
+  const first = [board.pieces.has('c4'), board.pieces.get('c6')?.type, board.shownFen === 'Partie'];
+  show.clock = () => 3.5;
+  await wait(600);
+  check('Vorführung: Vor der Stimme steht die Stellung davor, zum Wort kommen Zug und Pfeil', [first, board.pieces.get('c4')?.type, board.marks.last, log], [[false, 'n', false], 'b', ['f1', 'c4'], ['begin', 'stage-goal hit f7', 'stage hit c4f7']]);
+  show.end();
+  check('Vorführung: Danach steht die Partie wieder da, samt dem letzten Zug', [[...board.pieces.keys()], board.marks.last, board.shownFen, show.on, log.at(-1)], [['a1'], ['a2', 'a1'], 'Partie', false, 'end']);
+  show.part('tipp');
+  await show.settled();
+  check('Vorführung: beendet zeigt sie nichts mehr', board.shownFen, 'Partie');
+  ({ board, log, show } = stand());
+  show.begin('Italienische Partie');
+  board.shownFen = 'Erklärtafel';
+  show.part('was');
+  await show.settled();
+  check('Vorführung: Nimmt die Erklärtafel das Brett, gibt sie es ohne Zurückstellen her', [show.on, board.shownFen, log], [false, 'Erklärtafel', ['begin', 'end']]);
+  // Ton bleibt aus oder steht: Die Partie bekommt das Brett zurück
+  const patient = async (clock) => { const it = stand(); it.show.patience = { start: 300, stall: 300 }; it.show.begin('Italienische Partie'); it.show.part('was'); it.show.clock = clock; await wait(250); const still = it.show.on; await wait(650); const ended = !it.show.on; it.show.end(); return [still, ended, it.board.shownFen]; };
+  const since = performance.now();
+  check('Vorführung: Kommt kein Ton, steht er, läuft er', await Promise.all([null, () => 1.2, () => (performance.now() - since) / 1000].map(patient)), [[true, true, 'Partie'], [true, true, 'Partie'], [true, false, 'Partie']]);
+  ({ show } = stand({ free: false }));
+  show.begin('Italienische Partie');
+  check('Vorführung: Ist das Brett gerade nicht frei, bleibt sie weg', show.on, false);
+
+  // Feld und Vorführung zusammen
+  const calls = [], fake = { on: false, begin() { this.on = true; calls.push('begin'); }, part(id) { calls.push(id); }, async settled() {}, async finish() { this.on = false; calls.push('finish'); }, end() { if (this.on) calls.push('end'); this.on = false; }, pace: async (id) => { calls.push(`still ${id}`); return true; } };
+  room = stage(); field = room.field; field.stage = fake;
+  field.update(italian, 5, 5);
+  field.toggle();
+  for (let i = 0; i < 4; i++) { room.done(true); await tick(); }
+  await tick();
+  check('Info-Feld: Das Brett zeigt jeden Abschnitt mit und gibt am Schluss die Partie zurück', [calls, field.view().status], [['begin', 'name', 'was', 'woher', 'tipp', 'finish'], 'Fertig erzählt']);
+  calls.length = 0;
+  field.tell();
+  room.done(true);
+  await tick();
+  field.stop();
+  check('Info-Feld: Stimme stoppen beendet auch die Vorführung', [calls, field.telling], [['begin', 'name', 'was', 'end'], false]);
+  calls.length = 0;
+  field.tell();
+  fake.on = false;                                          // Klick aufs Brett
+  room.done(true);
+  await tick();
+  check('Info-Feld: Nach einem Klick aufs Brett erzählt die Stimme weiter', [field.telling, field.view().part, room.spoken.at(-1)], [true, 'was', italian.was]);
+  field.stop();
+  // die Stimme kommt erst mitten in einer stummen Vorführung dazu (Liste der Aufnahmen lädt noch): Das Feld bleibt dabei
+  let ready = false;
+  room = stage(); field = room.field; field.voiced = () => ready; field.stage = { ...fake, pace: () => new Promise(() => {}) };
+  field.update(italian, 5, 5);
+  field.toggle();
+  ready = true;
+  check('Info-Feld: Eine stumme Vorführung bleibt eine, auch wenn die Stimme jetzt bereit ist', [field.view().status, field.view().voiced], ['Das Brett zeigt es vor', false]);
+  field.stop();
+  check('Info-Feld: danach bietet es die Stimme an', [field.view().voiced, field.view().button], [true, 'again']);
+  // Klick aufs Brett ohne Stimme, während der Name läuft
+  room = stage({ voiced: false }); field = room.field; field.stage = { ...fake, on: false, pace: async () => { field.stage.on = false; return true; } };
+  field.update(italian, 5, 5);
+  field.toggle();
+  await tick();
+  check('Info-Feld: Ohne Stimme ist mit einem Klick aufs Brett alles zu Ende', [field.telling, field.view().status, field.view().button], [false, '', 'again']);
+  calls.length = 0;
+  room = stage({ voiced: false }); field = room.field; field.stage = fake;
+  field.update(italian, 5, 5);
+  field.toggle();
+  const quietly = [field.view().status, field.view().button];
+  await wait(20);
+  check('Info-Feld: Ohne Stimme zeigt es das Brett trotzdem vor', [quietly, calls, room.spoken, room.hushed, field.view().status, field.view().button], [['Das Brett zeigt es vor', 'stop'], ['begin', 'name', 'still name', 'was', 'still was', 'woher', 'still woher', 'tipp', 'still tipp', 'finish'], [], 0, '', 'again']);
 }

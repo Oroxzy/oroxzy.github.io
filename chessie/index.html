@@ -94,6 +94,8 @@
         <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch eintippen, im Feld „Zug eintippen“." aria-describedby="boardWords"></svg>
         <p id="boardWords" class="visually-hidden"></p>
         <p id="moveWords" class="visually-hidden" aria-live="polite"></p>
+        <!-- steht im rechten Brettrahmen, solange das Brett zur Erzählung einer Eröffnung mitzeigt (js/opening-stage.js, css/opening.css) -->
+        <p id="stageSign" class="stage-sign" hidden><strong>Vorführung</strong> <span><span class="by-click">Klick</span><span class="by-tap">Tipp</span> aufs Brett: zurück<span class="long"> zur Partie</span></span></p>
         <div id="promotion" class="promotion" role="dialog" aria-label="Umwandlung: Figur wählen" hidden></div>
         <div id="noticeEvent" class="notice-event" role="status" hidden></div>
         <div id="noticeResult" class="notice-result" hidden></div>

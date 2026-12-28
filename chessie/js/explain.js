@@ -570,11 +570,15 @@ const PRIZES = ['wins', 'fork', 'promotion', 'skewer', 'pin'];
 export function mainReason(fen, uci, best, reply, { last = null } = {}) {
   const found = reasons(fen, best.pv[0], { pv: best.pv, score: best, last }), pick = (...kinds) => found.find(({ kind }) => kinds.includes(kind));
   const plain = (kind, text) => ({ kind, text, say: [text] });
+  // Der bessere Zug nimmt selbst eine Figur, die mindestens so viel wert ist: Das sagt mehr als „Dann behältst du deinen Springer“
+  const grabs = (type) => { const prey = new Chess(fen).get(best.pv[0].slice(2, 4)), prize = pick('wins'); return prize?.say.length && prey && VALUE[prey.type] >= Math.max(3, VALUE[type]) && materialGain(fen, best.pv) >= 2 ? prize : null; };
+  // „behältst du“ nicht, wenn die Figur auch danach frei dasteht und der Gegner nur gerade Besseres zu tun hat
+  const shaky = (from) => { const then = new Chess(fen), { to, from: left } = then.move(toMove(best.pv[0])); return !then.inCheck() && isHanging(then, left === from ? to : from); };
   // Fällt mit der Antwort des Gegners eine Figur (nicht bloss im Tausch), die der bessere Zug behält oder höchstens tauscht?
   const gone = () => {
     const line = [uci, ...reply.pv], stays = fallen(fen, best.pv), lost = swapped(fen, line), even = swapped(fen, best.pv);
     const [from, one] = [...fallen(fen, line)].find(([home, piece]) => piece.ply === 1 && VALUE[piece.type] >= 3 && !lost(piece) && (!stays.has(home) || even(stays.get(home)))) || [];
-    return one ? { ...plain('keep', (stays.has(from) ? giftPhrase : keepPhrase)(one.type)), square: from } : null;
+    return one ? grabs(one.type) || { ...plain('keep', (stays.has(from) || shaky(from) ? giftPhrase : keepPhrase)(one.type)), square: from } : null;
   };
   // ein fernes Matt hilft nicht weiter, wenn man gerade eine Figur einstellt: Dann zählt, dass man sie behält
   if (best.mate > 0) return (best.mate > 3 && reply && gone()) || pick('mate', 'forced-mate');
@@ -587,7 +591,9 @@ export function mainReason(fen, uci, best, reply, { last = null } = {}) {
   const loses = reply?.mate > 5 && gone();
   if (loses) return loses;
   // (nachgerechnet mit Tiefe 18: ab 10 % kommt das Matt nach dem besseren Zug in 37 von 38 Stellungen nicht mehr, darunter oft doch)
-  if (reply?.mate > 0) return winChance(best) >= 10 ? plain('stops-mate', WHY.stopsMate) : plain('delays', WHY.delays);
+  // (steht man auch danach verloren, zählt eher die Figur, die der bessere Zug nimmt: „Du hättest eine Figur gewinnen können“ und „Damit
+  // hältst du länger durch“ widersprechen sich)
+  if (reply?.mate > 0) return winChance(best) >= 10 ? plain('stops-mate', WHY.stopsMate) : (reply.mate > 1 && grabs('n')) || plain('delays', WHY.delays);
   if (best.pv[0].length > 4) return pick('promotion');
   // Zurückschlagen ist das Naheliegende, wenn sonst nur noch Kleineres fällt
   if (skipped(fen, uci, best, reply, last) && pick('wins', 'trade')) return pick('wins', 'trade');
@@ -612,7 +618,8 @@ export function mainReason(fen, uci, best, reply, { last = null } = {}) {
       const saved = best.pv[0].slice(0, 2) === piece.from ? pick('rescue') : found.find(({ kind, square }) => kind === 'defend' && square === piece.from);
       // (eine geschützte darf danach getauscht werden)
       if (saved && (saved.kind === 'defend' || !stays.has(piece.from))) return saved;
-      if (!stays.has(piece.from)) return { ...plain('keep', keepPhrase(piece.type)), square: piece.from };
+      if (grabs(piece.type)) return grabs(piece.type);
+      if (!stays.has(piece.from) && (piece.type === 'p' || !shaky(piece.from))) return { ...plain('keep', keepPhrase(piece.type)), square: piece.from };
       if (piece.type !== 'p') return { ...plain('keep', giftPhrase(piece.type)), square: piece.from };
     }
     if (theyQueen(fen, line) && !theyQueen(fen, best.pv)) return plain('stops-queen', WHY.stopsQueen);
@@ -655,12 +662,61 @@ export function varyStarts(texts) {
   return list;
 }
 
+// Der Zug schlägt einen Springer oder mehr: Dann sagt das auch die Stimme, sonst heisst es nur „König schlägt f2. Denn dein König muss aus
+// dem Schach“, und dort stand die Dame. Nicht nötig, wenn der Grund es schon sagt; ein Tausch heisst Tausch
+const TELLS_ALL = ['mate', 'forced-mate', 'fork', 'promotion', 'trade', 'trap'], PAWN = gainPhrase('einen Bauern');
+function namePrey(fen, { pv }, found) {
+  const move = new Chess(fen).move(toMove(pv[0])), [first] = found;
+  if (!first || !move.captured || VALUE[move.captured] < 3 || TELLS_ALL.includes(first.kind) || first.say.includes(WHY.takeAttacker)) return found;
+  const back = pv[1]?.slice(2, 4) === move.to, bare = first.kind === 'wins' && first.say.join() === PAWN;
+  if (back && bare) return [{ ...first, say: [WHY.trade, PAWN] }, ...found.slice(1)];
+  if (first.kind === 'wins' && first.say.length && !bare) return found;
+  // (gibt man mehr her, als man schlägt, ist es ein Opfer: Das steht nur da)
+  if (back && VALUE[move.piece] > VALUE[move.captured]) return found;
+  const swap = materialGain(fen, pv) >= 1 ? gainPhrase(MORE) : WHY.trade, say = [takePhrase(move.captured), ...(back ? [swap] : [])];
+  if (['wins', 'takes'].includes(first.kind)) return [{ ...first, say }, ...(back ? [] : found.slice(1))];
+  if (back) return [{ kind: 'takes', text: `${upper(pieceOf(move.piece, 'dein'))} schlägt ${pieceOf(move.captured, 'gegner', true)}. ${swap}`, say }];
+  return [{ kind: 'takes', text: `${upper(pieceOf(move.piece, 'dein'))} schlägt ${pieceOf(move.captured, 'gegner', true)}.`, say }, ...found.filter(({ kind }) => kind !== 'takes')];
+}
+
+// Greift nach dem Zug eine Figur dahinter Dame oder Turm an, die dem Gegner so noch nicht drohte? Dann ist es kein „ruhiger Zug“
+function uncovered(fen, uci) {
+  const before = new Chess(fen), after = new Chess(fen), { color, to } = after.move(toMove(uci));
+  const hit = squaresOf(after, other(color)).filter(({ type }) => 'qr'.includes(type)).sort((a, b) => VALUE[b.type] - VALUE[a.type]).find(({ type, square }) => after.attackers(square, color).some((from) => from !== to && !before.attackers(square, color).includes(from) && (VALUE[after.get(from).type] < VALUE[type] || !after.attackers(square, other(color)).length)) && captureGain(after, square, color) > 0);
+  return hit ? [{ kind: 'attack', text: `Damit greifst du ${pieceOf(hit.type, 'gegner', true)} auf ${hit.square} an.`, say: [attackPhrase(hit.type)] }] : [];
+}
+
+// Rangliste, in der eine Figur, die man umsonst nehmen kann, vor einem ruhigen Zug steht, wenn beides fast gleich gut ist (Gewinnchance):
+// Ein Anfänger versteht sonst nicht, warum er sie stehen lassen soll. Nicht, wenn der erste Zug bald mattsetzt, selbst eine Figur
+// schlägt oder klar mehr einbringt; Gabel, Spiess und gefangene Figur gehen vor, ausser es steht ein Turm oder eine Dame frei.
+// Schlägt der erste Vorschlag dieselbe Figur mit demselben Zug bloss später, dann lieber gleich
+const AS_GOOD = 3, SOON = 5, LESSON = ['fork', 'skewer', 'promotion', 'trap'];
+export function freeFirst(fen, lines) {
+  const [first] = lines, chess = new Chess(fen), color = chess.turn();
+  const prey = ({ pv }) => { const piece = chess.get(pv[0].slice(2, 4)); return piece && piece.color !== color ? VALUE[piece.type] : 0; };
+  if (!first || first.mate < 0 || (first.mate > 0 && first.mate <= 3) || first.pv[0].length > 4 || prey(first) >= 3) return lines;
+  // frei: höchstens ein Bauer geht dafür weg, oder es ist die Dame für etwas viel Kleineres
+  const worth = (line) => captureGain(chess, line.pv[0].slice(2, 4), color), near = ({ mate }) => !(first.mate > 0 && first.mate <= SOON) || (mate > 0 && mate <= first.mate + 1);
+  const free = lines.slice(1).filter((line) => prey(line) >= 3 && !(line.mate < 0) && near(line) && winChance(first) - winChance(line) <= AS_GOOD && worth(line) >= Math.min(4, prey(line) - 1))
+    .map((line) => ({ line, kept: keptGain(fen, line.pv), later: first.pv.slice(1).includes(line.pv[0]) }))
+    .filter(({ kept, later }) => kept >= 3 || (later && kept > 0)).sort((a, b) => b.kept - a.kept)[0];
+  return free && (free.later || materialGain(fen, first.pv) < free.kept + 2) && (prey(free.line) >= 5 || !LESSON.includes(explainMove(fen, first)[0]?.kind)) ? [{ ...free.line, lifted: lines.indexOf(free.line) }, ...lines.filter((line) => line !== free.line)] : lines;
+}
+// die Rangliste, wie Stockfish sie sieht: Eingestuft wird daran, sonst hielte Chessie wegen fast gleich guter Züge öfter an. Wer den
+// Zug spielt, der vorgerückt ist, hat aber den besten gespielt
+export function asRated(lines, uci = '') {
+  const [first, ...others] = lines;
+  return !first?.lifted || first.pv[0] === uci ? lines : [...others.slice(0, first.lifted), first, ...others.slice(first.lifted)];
+}
+
 export function explainMove(fen, line, { best = line, last = null } = {}) {
   let found = reasons(fen, line.pv[0], { pv: line.pv, score: line, last });
   const trap = new Chess(fen).get(line.pv[0].slice(2, 4)) || found.some(({ kind }) => ['mate', 'forced-mate', 'fork'].includes(kind)) ? null : traps(fen, line.pv, last);
   if (trap) found = [trapReason(trap, false), ...found.filter(({ kind }) => !['attack', 'wins'].includes(kind))];
   const plain = (kind, text = WHY[kind], say = [text]) => ({ kind, text, say });
   if (best.mate < 0) return [...found.filter((r) => r.kind === 'evade'), plain('doomed')];
+  found = namePrey(fen, line, found);
+  if (!found.length) found = uncovered(fen, line.pv[0]);
   if (winChance(best) - winChance(line) >= WEAKER) return [...found.slice(0, 1), plain('weaker')];
   if (found.length) return found.slice(0, 2);
   if (winChance(line) >= LOST) return [plain('quiet')];
@@ -680,14 +736,36 @@ export function explainThreat(fen, now, line) {
   return { uci: line.pv[0], mate: sharp.kind === 'mate', small: sharp.kind === 'wins' && sharp.gain < 2, text, say: sharp.say };
 }
 
-// Bleibt die bedrohte Figur nach dem Zug uci in Gefahr? Nur wo es sich sicher sagen lässt: Sie steht noch dort und hängt,
-// und der Angreifer lebt noch. Auch ein Schach dazwischen schiebt die Drohung nur auf
+// Schiebt der Zug uci die Drohung nur auf? Nur nach einem Schach: Sonst schlägt der Gegner gleich zu, und für „Kümmere dich im nächsten
+// Zug darum“ ist es zu spät. Die bedrohte Figur steht noch dort und hängt, und der Angreifer lebt noch
 export function threatStays(fen, uci, threatUci) {
   const chess = new Chess(fen), target = threatUci.slice(2, 4), prize = chess.get(target), hunter = chess.get(threatUci.slice(0, 2));
   if (!prize || VALUE[prize.type] < 3 || !hunter || prize.type === 'k') return false;
   chess.move(toMove(uci));
   const still = (square, piece) => { const now = chess.get(square); return now?.type === piece.type && now.color === piece.color; };
-  return still(target, prize) && still(threatUci.slice(0, 2), hunter) && isHanging(chess, target);
+  return chess.inCheck() && still(target, prize) && still(threatUci.slice(0, 2), hunter) && isHanging(chess, target);
+}
+
+// Fällt gleich nach dem Zug der Variante eine Figur, die schon vorher angegriffen war, oder wird ein Bauer umgewandelt, und bekommt man
+// nichts Gleichwertiges dafür? Dann rettet auch der beste Zug sie nicht. Schiebt der Gegner zuerst ein Schach ein, zählt sein nächster Zug,
+// wenn er schon jetzt ginge. { san, phrase, say } der Antwort des Gegners oder null
+export function stillFalls(fen, line) {
+  const [uci, first, , second, third = ''] = line.pv;
+  if (!first || materialGain(fen, line.pv) > -2) return null;
+  const falls = fallsTo(fen, uci, first, line.pv[2]);
+  if (falls || !second) return falls;
+  const chess = new Chess(fen);
+  try { chess.move(toMove(uci)); const gain = captureGain(chess, second.slice(2, 4), chess.turn()), move = chess.move(toMove(first)); return gain >= 2 && chess.inCheck() && !move.captured ? fallsTo(fen, uci, second, third) : null; } catch { return null; }
+}
+function fallsTo(fen, uci, reply, back = '') {
+  const chess = new Chess(fen);
+  const at = reply.slice(2, 4), aimed = chess.attackers(at, other(chess.turn())).includes(reply.slice(0, 2)), ready = chess.get(reply.slice(0, 2))?.type === 'p';
+  let own, move, again;
+  try { own = chess.move(toMove(uci)); move = chess.move(toMove(reply)); again = back.slice(2, 4) === at ? chess.move(toMove(back)) : null; } catch { return null; }
+  // Die Figur, die eben zog, ist ein Opfer oder ein Tausch und keine alte Gefahr
+  const big = VALUE[move.captured] >= 3 && aimed && at !== own.to, worth = (one) => VALUE[one?.captured] || 0;
+  if (!(big || (move.promotion && ready)) || worth(move) + (move.promotion ? VALUE[move.promotion] - 1 : 0) - worth(own) - worth(again) < 2) return null;
+  return { san: germanSan(move.san), phrase: movePhrase(move), say: big ? [gainPhrase(FALLS[move.captured], 'er')] : [] };
 }
 
 // Verhindert der Zug uci das drohende Matt threatUci?
@@ -721,6 +799,14 @@ export function parries(fen, uci, threatUci) {
 
 // Droht nur ein Bauer, und lässt ihn ein Zug zu, der fast so gut ist wie der beste, dann ist das keine Warnung wert (Bauernopfer)
 export const harmless = (fen, lines, threat) => threat.small && lines.some((line) => winChance(lines[0]) - winChance(line) <= 3 && !parries(fen, line.pv[0], threat.uci));
+
+// „Chance verpasst“, und die Antwort des Gegners holt trotzdem eine Figur oder setzt matt (reason: explainMistake): Dann gehört das dazu
+// (nicht, wenn man mit dem Zug selbst gleich viel geschlagen hat). fen: Stellung vor dem Zug uci
+export function priceOf(grade, reason, fen, uci, reply) {
+  if (grade !== 'missed' || !reason?.text || reply.mate < 0) return null;   // (setzt man danach selbst matt, ist die Figur ein Opfer)
+  const falls = ['trap', 'wins', 'fork'].includes(reason.kind) && VALUE[reason.falls] >= 3 && materialGain(fen, [uci, ...reply.pv]) <= -2;
+  return falls || ['mate', 'forced-mate'].includes(reason.kind) ? reason : null;
+}
 
 // was die Fehler-Erklärung zu einem Grund noch zeigt und sagt: genauere Worte zu den Aufnahmen, ein Zusatz nur zum Lesen, warum die
 // Deckung nicht reicht, was der Zug schlägt, Tausch-Waage, wer die Figur deckt, was niemand deckt, die Zugfolge zum Vorspielen

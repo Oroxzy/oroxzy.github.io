@@ -239,8 +239,8 @@ export function gradePhrases({ grade, better = [], reason = null, why = [], mate
   if (grade === 'best' || grade === 'found') return out;
   if (mate) out.push(MISSED_MATE[mate]);
   else if (free) out.push(MISSED_PIECE);
-  const answer = grade !== 'missed' && reason?.phrase?.length && reason.say?.length;
-  if (answer) out.push(pick(LEADS.answer), ...reason.phrase, ...reason.say);
+  const answer = reason?.phrase?.length && reason.say?.length;
+  if (answer) out.push(pick(grade === 'missed' ? LEADS.threat : LEADS.answer), ...reason.phrase, ...reason.say);
   else if (grade !== 'missed' && reason?.note) out.push(...reason.note.say);
   if (better?.length) out.push(pick(answer ? LEADS.instead : LEADS.better), ...better, ...(grade === 'missed' ? why : []));
   return out;

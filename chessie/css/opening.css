@@ -77,3 +77,72 @@ html[data-gfx="pixel"] .opening-field:popover-open .field-body { border-top: 2px
    ihn erst nach dem Rollen leuchten */
 @container app (max-width: 900px) { @media (orientation: portrait) { .opening-slot { order: -2; } } }
 @container app (max-width: 900px) { .side .opening-knob { min-height: 48px; } }
+
+/* ---------- Vorführung auf dem Brett (js/opening-stage.js) ----------
+   Das Brett zeigt mit, was erzählt wird. Jedes Zeichen hat eine eigene Form, die Farbe kommt nur dazu (Rot-Grün-Schwäche):
+     greift an   durchgezogener Strahl mit Spitze, am Ziel rote Eckklammern (wie die Schlagfelder im Spiel)
+     deckt       gestrichelter Strahl mit Schild, ums Feld ein geschlossener Rahmen
+     freie Linie dünner heller Strich ohne Ende; steht eine Figur darauf (Fesselung), setzt er über ihr aus
+     Plan        heller Pfeil mit dunkelblauem Rand, also umgekehrt wie die blauen Pfeile der besten Züge: noch nicht gezogen
+     geht nicht  dunkelgrauer Pfeil mit Kreuz
+     gemeint     Feld hell getönt mit Rahmen; Gefahr: rot getönt, der Rahmen gestreift wie ein Absperrband
+     Linie       die ganze Linie getönt, links und rechts eine Schiene
+   Jeder Strich ist hell und hat einen dunklen Rand (--stage-ink): Auf dunklen Feldern trägt der Strich, auf hellen der Rand.
+   Die Felder liegen unter den Figuren, 9 vom Feldrand: Aussen bleibt der gelbe Rahmen des letzten Zugs zu sehen.
+   Masse im Brett: 100 je Feld. Farben gemessen auf Stein, Schnee und Turniergrün (alle sieben Aussehen haben eines dieser Bretter). */
+.board { --stage-ink: #08090d; --stage-hit: #ff5a3c; --stage-guard: #4fe3c6; --stage-info: #9fd8ff; }
+:is(.stage-square, .stage-goal, .stage-file) { fill: none; stroke-width: 6; stroke-linejoin: miter; stroke-linecap: butt; shape-rendering: crispEdges; }
+:is(.stage-square, .stage-goal, .stage-file).edge { fill: none; stroke: var(--stage-ink); stroke-width: 13; }
+.stage-square { fill: rgba(96, 184, 255, 0.42); stroke: var(--stage-info); }
+.stage-square.danger { fill: rgba(240, 40, 30, 0.42); stroke: var(--stage-hit); stroke-dasharray: 12 8.5; }
+.stage-square.edge { fill: none; stroke: var(--stage-ink); stroke-dasharray: none; }
+/* Eckklammern aus dem Rahmen (7 vom Feldrand, Seite 86): je Ecke zwei Schenkel von 26; der Rand steht 3,5 über. Der Rahmen fürs Decken
+   liegt weiter innen (15): Wird ein Feld angegriffen und gedeckt, sieht man beides */
+.stage-goal.hit { stroke: var(--stage-hit); stroke-dasharray: 26 34 52 34 52 34 52 34 26 0; }
+.stage-goal.hit.edge { stroke: var(--stage-ink); stroke-dasharray: 29.5 27 59 27 59 27 59 27 29.5 0; }
+.stage-goal.guard { stroke: var(--stage-guard); }
+.stage-goal.guard.edge { stroke: var(--stage-ink); }
+/* nur die Seiten des Felds: acht Felder geben zwei Schienen */
+.stage-file { fill: rgba(96, 184, 255, 0.36); stroke: var(--stage-info); stroke-width: 5; stroke-dasharray: 0 100 100 100 100 0; }
+.stage-file.edge { stroke-width: 11; stroke-dasharray: 0 100 100 100 100 0; }
+.board .why-beam.stage { stroke-linecap: butt; stroke-linejoin: miter; }
+.why-beam.edge.stage { stroke: var(--stage-ink); stroke-width: 17; }
+.why-beam.core.stage { stroke: var(--stage-hit); stroke-width: 9; stroke-dasharray: none; }
+.why-beam.core.stage.guard { stroke: var(--stage-guard); stroke-dasharray: 16 12; }
+.why-beam.edge.stage.guard { stroke-dasharray: 24 4; stroke-dashoffset: 4; }
+.why-beam.core.stage.line { stroke: var(--stage-info); stroke-width: 6; }
+.why-beam.edge.stage.line { stroke-width: 13; }
+/* Ende des Strahls: Spitze oder Schild */
+.stage-end { fill: var(--stage-hit); stroke: var(--stage-ink); stroke-width: 8; stroke-linejoin: miter; paint-order: stroke; shape-rendering: crispEdges; }
+.stage-end.guard { fill: var(--stage-guard); }
+/* Pfeile zeichnet das Brett (board.js). Plan: hell mit dunklem Rand (gestrichelt zerfiel der kurze Pfeil in Punkte). Geht nicht: dunkelgrau mit weissem Rand, dazu das Kreuz */
+.board .arrow.plan { fill: #d9edff; stroke: #0d2f86; stroke-width: 5; opacity: 1; }
+.board .arrow.never { fill: #2b303b; stroke: #fff; stroke-width: 4; opacity: 1; }
+/* kurzes Aufblenden: Das neue Zeichen ist einen Augenblick weiss. Nur Farbe, kein opacity (chessie.css: sonst werden die Figuren unscharf) */
+@keyframes stage-in-line { from { stroke: #fff; } }
+@keyframes stage-in-fill { from { fill: #fff; } }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]) :is(.stage-square, .stage-goal, .stage-file, .why-beam.core.stage):not(.edge, .kept) { animation: stage-in-line 0.18s steps(3, end); }
+  html:not([data-motion="off"]) .stage-end:not(.kept) { animation: stage-in-fill 0.18s steps(3, end); }
+}
+
+/* Das Schild: Solange das Brett vorführt, ist sein Rahmen golden wie der leuchtende Knopf der Eröffnung, und im rechten Rahmen
+   (dem einzigen freien: oben ragen die Köpfe der hintersten Reihe hinein, links stehen die Ziffern, unten die Buchstaben) steht,
+   was los ist. Nichts wird kleiner, nichts rückt, auf dem Brett liegt nichts. Die Schrift läuft von oben nach unten */
+.board-wrap.is-stage { --rim-face: #c98a12; --rim-hi: #ffd77a; --rim-lo: #7a4d05; --rim-line: #fff1b0; --rim-text: #1a1203; }
+.board-wrap.is-stage .pixel-rim { text-shadow: none; }
+.board-wrap.is-stage .flat-rim { background: #c98a12; color: #1a1203; box-shadow: none; }
+.stage-sign {
+  position: absolute; top: 0; bottom: 0; left: calc(100% + 2 * var(--rim-px, 0px)); width: calc(var(--rim) - 3 * var(--rim-px, 0px)); margin: 0;
+  display: flex; align-items: center; justify-content: center; gap: 1.1em; writing-mode: vertical-rl; white-space: nowrap; overflow: hidden;
+  font: var(--rim-font); line-height: 1; letter-spacing: 0.03em; color: #1a1203; pointer-events: none; user-select: none;
+  container: stage-sign / size;
+}
+.stage-sign[hidden] { display: none; }
+.stage-sign strong { font-weight: inherit; text-transform: uppercase; letter-spacing: 0.09em; }
+.stage-sign strong::before { content: "▶"; margin-block-end: 0.5em; }
+.stage-sign .by-tap { display: none; }
+@media (hover: none), (pointer: coarse) { .stage-sign .by-click { display: none; } .stage-sign .by-tap { display: inline; } }
+/* kleines Brett (Handy): der kurze Satz, auf ganz kleinem nur das Wort. Gemessen an der Höhe des Schilds in seiner eigenen Schrift */
+@container stage-sign (max-height: 34em) { .stage-sign .long { display: none; } }
+@container stage-sign (max-height: 25em) { .stage-sign > span { display: none; } }

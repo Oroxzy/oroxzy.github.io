@@ -155,7 +155,7 @@ export const MEANS = {
   best: 'Besser kann man hier nicht ziehen.',
   good: 'Ein guter Zug. Er macht nichts kaputt.',
   inaccuracy: 'Das ist kein Fehler. Es gab nur einen etwas besseren Zug.',
-  missed: 'Dein Zug macht nichts kaputt. Aber ein anderer hätte dir viel mehr gebracht.',
+  missed: 'Hier gab es einen Zug, der dir viel mehr gebracht hätte.',
   mistake: 'Nach diesem Zug stehst du deutlich schlechter da als vorher.',
   blunder: 'Das ist der schlimmste Fehler: Du verlierst dadurch viel oder sogar die Partie.',
 };

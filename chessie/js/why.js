@@ -94,9 +94,9 @@ export function whyOver(chess, { mode, color, rival = false }) {
     // neben dem König steht eine Figur des Siegers: Schlagen darf er sie nicht, weil sie beschützt ist
     const saves = taken.length ? `beschützt ${free.length ? 'auch ' : ''}${list(taken.map((s) => `${the(chess.get(s).type)} auf ${s}`))}.` : '', short = chess.get(guard).type === 'q' ? 'Sie' : 'Er';
     if (saves) texts.push(`${free.length ? short : upper(on(guard))} ${saves}`);
-    // der Angreifer, von dem eben die Rede war: nur noch „Sie bewacht auch die Fluchtfelder.“
+    // der Angreifer, von dem eben die Rede war: nur noch „Sie bewacht auch die Fluchtfelder.“ „Die übrigen“ bewacht erst der letzte
     const type = chess.get(guard).type;
-    add('Weggehen?', texts.join(' '), !i && attackers.length === 1 && guard === attackers[0] ? SOLVE.also(type) : [lookAt(guard), (i ? SOLVE.helps : SOLVE.guards)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })), extra: saves && `${short} ${saves}` });
+    add('Weggehen?', texts.join(' '), !i && attackers.length === 1 && guard === attackers[0] ? SOLVE.also(type) : [lookAt(guard), (!i ? SOLVE.guards : i < groups.length - 1 ? SOLVE.also : SOLVE.helps)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })), extra: saves && `${short} ${saves}` });
   });
   if (blocked.length) add('Weggehen?', `Auf ${list(blocked)} ${whose} im Weg.`, groups.length ? SOLUTION.blocked : SOLUTION.smothered, { own: blocked });
 

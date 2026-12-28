@@ -3,7 +3,7 @@
 // Tafel „Dein letzter Zug“ steht. Rein, ohne DOM; geprüft in tests-coach.js.
 // moment: { grade, uci, san, before, after (FEN vor und nach dem Zug), reply (uci), reason (explainMistake), gift: { uci, san }
 // (der Zug des Gegners davor) oder null, better, betterUci, betterPhrase, why (Gründe aus explainMove), still (steht trotzdem
-// gut), mate (so viele Züge vor dem Matt stand man, 0: keins), gifted (falsch: der Gegner hatte nichts geschenkt), free (eine Figur blieb umsonst stehen), fades (aber der Gewinn bleibt nicht: dann behauptet Chessie ihn auch nicht), shift (beim Patzer: Bewertung in Worten vorher und nachher), letters (die Zugfolge steht auch in Buchstaben da), again (dieselbe Warnung wie beim Zug davor), short (das Thema ist in dieser Partie schon zweimal ganz erklärt, notebook.js wellKnown: nur noch ein Schritt; 'chance': was man verpasst hat, 'reply': was der Gegner jetzt kann) } – app.js legt ihn aus der Einstufung an. pick, vary: Abwechslung der Stimme (variety.js).
+// gut), mate (so viele Züge vor dem Matt stand man, 0: keins), gifted (falsch: der Gegner hatte nichts geschenkt), free (eine Figur blieb umsonst stehen), fades (aber der Gewinn bleibt nicht: dann behauptet Chessie ihn auch nicht), price (Chance verpasst, und der Gegner holt jetzt trotzdem eine Figur: seine Antwort wie reason), shift (beim Patzer: Bewertung in Worten vorher und nachher), letters (die Zugfolge steht auch in Buchstaben da), again (dieselbe Warnung wie beim Zug davor), short (das Thema ist in dieser Partie schon zweimal ganz erklärt, notebook.js wellKnown: nur noch ein Schritt; 'chance': was man verpasst hat, 'reply': was der Gegner jetzt kann) } – app.js legt ihn aus der Einstufung an. pick, vary: Abwechslung der Stimme (variety.js).
 import { Chess } from '../vendor/chess.js/chess.js';
 import { captureGain, varyStarts } from './explain.js';
 import { pieceOf } from './judge.js';
@@ -52,13 +52,22 @@ export function coachSteps(moment, { pick, vary } = plain) {
   // was die Stimme zum Zug sagt, steht genauso da. „Da war mehr drin“ passt nicht vor „Hier war viel mehr drin“
   const fitting = gradeWords(grade, Boolean(gift) || (!mate && gifted)).filter((words) => grade !== 'missed' || !words.includes('mehr drin') || (!far && !gift));
   const own = { fen: after, last: field(uci), move: null }, mine = { ...square(uci), kind: 'mine' }, words = [pick(fitting), ...(more ? [more] : [])], told1 = words.join(' '), played = titled(letters, phrase, 'Dein Zug', `Du hast ${san} gespielt`);
+  // in einem Schritt steht das Urteil vor dem, was der Gegner holt: „Dann verlierst du …“ hinge in der Luft, darum die erste Fassung
+  const whole = (list) => vary(list).map((words, i) => (/^Dann /.test(words) ? list[i] : words));
   if (grade === 'missed' || grade === 'found') {
     // was der Gegner falsch gemacht hat, steht vor dem Urteil, ausser es sagt das schon selbst
-    const missed = grade === 'missed', steps = [], slip = missed && /Fehler|geschenkt/.test(words[0]) ? words : [pick(COACH.slip), ...(missed ? words : [])], more2 = far && !more ? [COACH.more] : [], good = aloud(missed ? [] : (moment.why || []).slice(0, 1), vary);
+    // „Das ist nicht schlimm“ passt nicht, wenn dabei eine Figur fällt (price)
+    const missed = grade === 'missed', price = missed ? moment.price : null, mild = free ? (price ? MISSED_PIECE : COACH.mildPiece) : price ? gradeWords(grade, false).at(-1) : COACH.mild, steps = [], slip = missed && /Fehler|geschenkt/.test(words[0]) ? words : [pick(COACH.slip), ...(missed ? words : [])], more2 = far && !more ? [COACH.more] : [], good = aloud(missed ? [] : (moment.why || []).slice(0, 1), vary);
     if (gift) steps.push({ title: titled(letters, gift.phrase, 'Der Gegner spielte', `Der Gegner spielte ${gift.san}`), text: slip.join(' '), say: slip, fen: before, last: field(gift.uci), arrows: [{ ...square(gift.uci), kind: 'gift' }], move: null });
     steps.push(missed
-      ? { title: played, ...spoken(gift ? [!far ? (free ? COACH.mildPiece : COACH.mild) : free ? MISSED_PIECE : COACH.more] : [...words, ...more2]), ...own, arrows: [mine], ...(loss >= MUCH && moment.shift && moment.shift[0] !== moment.shift[1] && { shift: `Vorher: ${moment.shift[0]}. Jetzt: ${moment.shift[1]}.` }) }
+      ? { title: played, ...spoken(gift ? [!far ? mild : free ? MISSED_PIECE : COACH.more] : [...words, ...more2]), ...own, arrows: [mine], ...(loss >= MUCH && moment.shift && moment.shift[0] !== moment.shift[1] && { shift: `Vorher: ${moment.shift[0]}. Jetzt: ${moment.shift[1]}.` }) }
       : { title: played, text: `${words[0]} ${good.text}`.trim(), say: [...words, ...good.say], ...own, arrows: [{ ...mine, kind: 'rank1' }], ...(moment.why?.[0]?.trap && { trap: moment.why[0].trap }), ...marks({ scales: moment.why?.[0]?.scales }) });
+    if (price && reply) {
+      const next = coachSteps({ uci, san, before, after, reply, letters, phrase, grade: 'mistake', reason: price }, { pick, vary: moment.short ? whole : vary })[1], lead = [pick(LEADS.threat), ...next.say.slice(1)];
+      // kurz (beim dritten Mal): Urteil und Antwort des Gegners in einem Schritt
+      if (moment.short) return [{ ...next, text: `${words[0]} ${next.text}`, say: [words[0], ...lead] }];
+      steps.push({ ...next, say: lead });
+    }
     return steps;
   }
   const first = { title: titled(letters, phrase, 'Dein Zug', `Dein Zug: ${san}`), text: told1, say: words, ...own, arrows: [mine] };
@@ -67,7 +76,7 @@ export function coachSteps(moment, { pick, vary } = plain) {
   // droht nichts Benennbares, dann wenigstens, was man verdorben hat
   // kostet der Zug viel mehr als den Bauern, der gleich fällt, dann sagt Chessie auch das
   const worse = (reason.pawn || /einen Bauern\.$/.test(reason.text)) && loss >= MUCH && !free ? COACH.worse : '';
-  const told = aloud([reason.text ? reason : reason.note || { say: [COACH.lower] }, ...(worse ? [{ say: [worse] }] : [])], vary);
+  const told = aloud([reason.text ? reason : reason.note || { say: [COACH.lower] }, ...(worse ? [{ say: [worse] }] : [])], moment.again || moment.short ? whole : vary);
   // höchstens zwei Sätze: Der Trost entfällt, wenn schon zwei dastehen
   // „Vorher …, jetzt …“ steht bei gekippten Endspielen schon im Text
   const [was, now] = moment.shift || [], shift = was && was !== now && !reason.note ? `Vorher: ${was}. Jetzt: ${now}.` : '';
@@ -117,10 +126,10 @@ const luckText = ({ type, square }) => `Glück gehabt: Chessie hat ${pieceOf(typ
 
 // Absätze der Tafel „Dein letzter Zug“; secret: der bessere Zug bleibt noch verdeckt (die Erklärung läuft, vielleicht
 // versucht man es nochmals)
-export function feedbackTexts({ grade, reason, better, gift, why, loss = 0, mate = 0, free = false, fades = false, piece = false, gifted = true, shift = [], luck = null }, secret = false) {
+export function feedbackTexts({ grade, reason, price = null, better, gift, why, loss = 0, mate = 0, free = false, fades = false, piece = false, gifted = true, shift = [], luck = null }, secret = false) {
   free = piece || (free && !fades);
   if (grade === 'found') return [!gifted ? texts(why?.slice(0, 1)) || 'Damit bist du klar im Vorteil.' : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht, und du hast ihn ausgenutzt.` : 'Du hast einen Fehler des Gegners ausgenutzt.'];
-  if (grade === 'missed') return [mate ? MISSED_MATE[mate] : !gifted ? (free ? MISSED_PIECE : muchMore(loss, why) ? COACH.more : 'Da war mehr drin.') : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht.` : 'Der Gegner hat einen Fehler gemacht.', !secret && better && `Besser wäre ${better} gewesen. ${texts(why)}`.trim()].filter(Boolean);
+  if (grade === 'missed') return [mate ? MISSED_MATE[mate] : !gifted ? (free ? MISSED_PIECE : muchMore(loss, why) ? COACH.more : 'Da war mehr drin.') : gift ? `Der Gegner hat mit ${gift.san} einen Fehler gemacht.` : 'Der Gegner hat einen Fehler gemacht.', price && `Und jetzt kann der Gegner ${price.san} spielen. ${price.text}`, !secret && better && `Besser wäre ${better} gewesen. ${texts(why)}`.trim()].filter(Boolean);
   if (!['inaccuracy', 'mistake', 'blunder'].includes(grade)) return [];
   if (luck) return [luckText(luck)];
   // ungenau: kein Grund, der nicht trägt, und keine Antwort des Gegners, die nichts erklärt. Kostet der Zug viel, steht wenigstens da, was sich geändert hat

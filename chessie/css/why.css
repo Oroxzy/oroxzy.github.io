@@ -35,7 +35,11 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 .chess-layout:is(.is-why, .is-end) .side-now { display: none; }
 .why-strip { box-sizing: border-box; position: relative; display: flex; flex-direction: column; padding: 8px 10px 10px; background: var(--card); border: 1px solid var(--line); color: var(--text); }
 .why-strip[hidden] { display: none; }
-.why-head { margin: -8px -10px 8px; padding: 0 150px 0 10px; min-height: 38px; line-height: 38px; font-size: 14px; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--line); }
+.why-head { margin: -8px -10px 8px; padding: 0 144px 0 10px; min-height: 38px; max-height: 40px; line-height: 38px; font-size: 14px; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--line); }
+/* Kopf der Fehlertafel (app.js headOf): Hat der Zug neben der Note keinen Platz mehr vor den Knöpfen, fällt er auf eine zweite Zeile,
+   und die ist abgeschnitten; er steht ohnehin im Titel darunter. Die Tafel bleibt gleich hoch (max-height: eine Zeile und der Strich darunter). Reicht es nicht einmal für die Note, endet sie mit „…“ */
+.why-head { display: flex; flex-wrap: wrap; column-gap: 0.3em; overflow: hidden; }
+.why-head .grade { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .why-text { margin: 0; min-height: 9.2em; font-size: 14px; line-height: 1.45; }
 .why-text small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--muted); }
 .why-text small:empty { display: none; }
@@ -68,7 +72,7 @@ html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3
 .coach-actions button:is(:first-child, :last-child:nth-child(2), :last-child:nth-child(4)) { grid-column: 1 / -1; }
 .coach-actions .short { display: none; }
 html[data-gfx="pixel"] .why-strip { border: 2px solid var(--hud-edge); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); }
-html[data-gfx="pixel"] .why-head { margin: -6px -8px 8px; padding-left: 8px; min-height: 36px; line-height: 36px; border-bottom-color: var(--hud-edge); background: rgba(0, 0, 0, 0.18); }
+html[data-gfx="pixel"] .why-head { margin: -6px -8px 8px; padding-left: 8px; min-height: 36px; max-height: 38px; line-height: 36px; border-bottom-color: var(--hud-edge); background: rgba(0, 0, 0, 0.18); }
 html[data-gfx="pixel"] .why-text strong { font: 400 20px/1.15 var(--px-font); letter-spacing: 0.5px; color: var(--hud-title); }
 html[data-gfx="pixel"] .coach-actions button.primary { font: inherit; font-size: 13px; font-weight: 700; }
 /* beim Erscheinen zweimal kurz ein heller Rand, ohne Bewegung ein bleibender */
@@ -158,16 +162,24 @@ html[data-gfx="pixel"] .offer-text strong { font: 400 18px/1.15 var(--px-font); 
   html[data-gfx="pixel"] .why-head { margin: -4px -6px 4px; }
   .why-text { min-height: 6.2em; }
   .why-buttons { top: 2px; } .why-buttons button { min-width: 38px; min-height: 36px; }
-  html[data-gfx="pixel"] .why-head { min-height: 40px; line-height: 40px; padding-right: 180px; }
+  html[data-gfx="pixel"] .why-head { min-height: 40px; max-height: 42px; line-height: 40px; padding-right: 180px; }
   .why-text .scales { display: flex; flex-wrap: wrap; gap: 0 14px; } .why-text .scales b { min-width: 0; }
   html[data-gfx="pixel"] .why-text strong { font-size: 18px; margin-bottom: 2px; }
   .coach-actions { display: flex; margin-top: 8px; }
   .coach-actions button { flex: 1 1 auto; min-height: 44px; padding: 4px; }
-  /* „Weiter“ bleibt ganz rechts, wo es immer steht: Der vierte Knopf, die Lektion, rückt davor */
+  /* „Dabei bleiben“ bleibt ganz rechts, wo es immer steht: Der vierte Knopf, die Lektion, rückt davor */
   .coach-actions button:nth-child(3):not(:last-child) { order: 1; }
   @container app (max-width: 600px) { .coach-actions .long { display: none; } .coach-actions .short { display: inline; } }
   /* kleines Handy mit grosser Schrift: Überschrift kleiner, damit vom Brett mehr zu sehen bleibt */
   @container app (max-width: 300px) { html[data-gfx="pixel"] .why-text strong { font-size: 15px; } .why-text { min-height: 0; } }
+  /* dort ist die Zeile nur noch gut 210 px breit: Die Knöpfe rücken zusammen und die Schrift ist kleiner, mit dem vierten Knopf
+     (Lektion) noch etwas mehr; „Dabei bleiben“ steht dann auf zwei Zeilen. Sonst ragte die Zeile rechts aus dem Fenster */
+  @container app (max-width: 300px) {
+    .coach-actions { gap: 4px; }
+    html[data-gfx="pixel"] .coach-actions button.primary.primary, .coach-actions button { padding-left: 2px; padding-right: 2px; }
+    html[data-gfx="pixel"] .coach-strip .coach-actions button { font-size: 12px; }
+    html[data-gfx="pixel"] .coach-strip .coach-actions:has(> :nth-child(4)) button { font-size: 11px; }
+  }
 } }
 /* Handy quer: rechts neben dem Brett */
 @media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) { @container app (min-width: 480px) and (max-width: 980px) {
@@ -184,6 +196,9 @@ html[data-gfx="pixel"] .offer-text strong { font: 400 18px/1.15 var(--px-font); 
     .coach-actions button { flex: 1 1 auto; min-height: 34px; }
     .coach-actions button:nth-child(3):not(:last-child) { order: 1; }
     .coach-actions .long { display: none; } .coach-actions .short { display: inline; }
+    /* vier Knöpfe: enger und kleiner, damit auch „Dabei bleiben“ in die Zeile passt */
+    .coach-actions:has(> :nth-child(4)) { gap: 4px; }
+    html[data-gfx="pixel"] .coach-strip .coach-actions:has(> :nth-child(4)) button { padding-left: 2px; padding-right: 2px; font-size: 12px; }
   }
 } }
 #explain .moments { margin-top: 4px; }

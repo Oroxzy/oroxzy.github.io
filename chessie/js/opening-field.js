@@ -5,6 +5,7 @@
 //           und nie bei einer, die man schon einmal geöffnet hat (chessie-openings-seen)
 //   Feld    liegt über den Tafeln darunter, am Handy hoch als Blatt am unteren Rand: Das Brett rückt nie
 //   Neue Eröffnung bei offenem Feld: Es bleibt, wie es ist; unten steht eine Zeile mit „Dazu wechseln“
+//   Brett   zeigt mit, was gesagt wird (opening-stage.js); ohne Stimme zeigt es dasselbe im Tempo von Magnus
 // OpeningField ist der Ablauf ohne DOM (getestet in tests-opening.js), mountField setzt ihn auf die Seite
 import { OPENING_INFO } from './opening-info.js';
 
@@ -18,10 +19,10 @@ export const infoOf = (name) => (OPENING_INFO[name] ? { name, ...OPENING_INFO[na
 
 export class OpeningField {
   // voiced(): spricht eine Stimme? who(): ihr Name; said(name): Text der Namensansage; speak(text, pause): Versprechen, true = zu
-  // Ende gesprochen (voice.js recite); ready(texte): lädt die Aufnahmen; hush(): bricht ab, was läuft; store: localStorage oder
-  // null; draw(view): zeichnet; onChange(): Leuchten neu bestimmen
-  constructor({ voiced = () => false, who = () => '', said = (name) => name, speak = async () => false, ready = () => {}, hush = () => {}, store = null, draw = () => {}, onChange = () => {} } = {}) {
-    Object.assign(this, { voiced, who, said, speak, ready, hush, store, draw, onChange });
+  // Ende gesprochen (voice.js recite); ready(texte): lädt die Aufnahmen; hush(): bricht ab, was läuft; store: localStorage oder null;
+  // stage: die Vorführung auf dem Brett (OpeningStage) oder null; draw(view): zeichnet; onChange(): Leuchten neu bestimmen
+  constructor({ voiced = () => false, who = () => '', said = (name) => name, speak = async () => false, ready = () => {}, hush = () => {}, store = null, stage = null, draw = () => {}, onChange = () => {} } = {}) {
+    Object.assign(this, { voiced, who, said, speak, ready, hush, store, stage, draw, onChange });
     this.current = null;      // Eröffnung auf dem Brett
     this.since = 0;           // seit welchem Zug der Knopf sie zeigt
     this.late = '';           // Name der Eröffnung, die der Knopf erst seit dem Schliessen des Feldes zeigt
@@ -29,6 +30,7 @@ export class OpeningField {
     this.shown = null;        // Eröffnung im offenen Feld
     this.state = '';          // 'telling', 'done' oder '' (still)
     this.part = '';           // was gerade gesprochen wird: 'name', 'was', 'woher', 'tipp'
+    this.aloud = false;       // spricht bei dieser Erzählung die Stimme, oder zeigt nur das Brett?
     this.run = 0;             // jede neue Erzählung macht die vorige ungültig
     this.seen = new Set();
     try { for (const name of JSON.parse(store?.getItem(SEEN) || '[]')) this.seen.add(name); } catch { /* kaputt oder ohne Speicher: nur bis zum Neuladen */ }
@@ -52,7 +54,7 @@ export class OpeningField {
 
   // was Knopf und Feld zeigen
   view() {
-    const entry = this.shown || this.current, voiced = this.voiced();
+    const entry = this.shown || this.current, voiced = this.telling ? this.aloud : this.voiced();
     if (!entry) return null;
     return {
       name: entry.name,
@@ -61,9 +63,10 @@ export class OpeningField {
       texts: this.open ? PARTS.map((id) => entry[id]) : [],
       newer: this.open && this.current && this.current.name !== entry.name ? this.current.name : '',
       part: this.telling ? this.part : '',
-      // ohne Stimme nur der Text: keine Zeile „… erzählt“, kein Knopf
-      status: !voiced ? '' : this.telling ? `${this.who()} erzählt …` : this.state === 'done' ? 'Fertig erzählt' : '',
-      button: !voiced || !this.open ? '' : this.telling ? 'stop' : 'again',
+      // ohne Stimme zeigt es nur das Brett vor; ohne beides bleibt der Text: keine Zeile, kein Knopf
+      voiced,
+      status: !voiced ? (this.telling ? 'Das Brett zeigt es vor' : '') : this.telling ? `${this.who()} erzählt …` : this.state === 'done' ? 'Fertig erzählt' : '',
+      button: !this.open || !(voiced || this.stage) ? '' : this.telling ? 'stop' : 'again',
     };
   }
 
@@ -98,19 +101,28 @@ export class OpeningField {
   async tell() {
     const mine = ++this.run, entry = this.shown;
     if (!entry) return;
-    if (!this.voiced()) { this.rest(''); return; }
-    const ids = ['name', ...PARTS], texts = [this.said(entry.name), ...PARTS.map((id) => entry[id])];
-    this.hush();
-    this.ready(texts);
+    const { stage } = this, voiced = this.voiced(), ids = ['name', ...PARTS], texts = [this.said(entry.name), ...PARTS.map((id) => entry[id])];
+    if (voiced) { this.hush(); this.ready(texts); }
+    stage?.begin(entry.name);
+    if (!voiced && !stage?.on) { this.rest(''); return; }
     this.state = 'telling';
+    this.aloud = voiced;
     for (let i = 0; i < ids.length; i++) {
       this.part = ids[i];
       this.paint();
-      const whole = await this.speak(texts[i], i ? GAP : 0.1);
+      stage?.part(ids[i]);
+      const begins = (clock) => { if (stage && mine === this.run) stage.clock = clock; };
+      const whole = await (voiced ? this.speak(texts[i], i ? GAP : 0.1, begins) : stage.pace(ids[i], begins));
       if (mine !== this.run) return;
-      if (!whole) { this.rest(''); return; }
+      if (!whole) { stage?.end(); this.rest(''); return; }
+      // was auf dem Brett noch zieht, kommt zu Ende, bevor es weitergeht
+      if (stage?.on) await stage.settled();
+      if (mine !== this.run) return;
+      // ohne Stimme ist mit einem Klick aufs Brett alles zu Ende
+      if (!voiced && !stage.on) { this.rest(''); return; }
     }
-    this.rest('done');
+    if (stage?.on) await stage.finish();
+    if (mine === this.run) this.rest('done');
   }
 
   rest(state) { this.state = state; this.part = ''; this.paint(); }
@@ -120,6 +132,7 @@ export class OpeningField {
     if (!this.telling) return;
     this.run++;
     this.hush();
+    this.stage?.end();
     this.rest('');
   }
 
@@ -139,14 +152,17 @@ export function mountField(field, { board }) {
   // Stehen die Tafeln unter dem Brett (Handy und Tablet hoch), kommt das Feld als Blatt von unten
   const below = () => knob.getBoundingClientRect().left < board().getBoundingClientRect().right - 2 && typeof box.showPopover === 'function';
 
+  // das Brett samt Rahmen (dort stehen a–h)
+  const frame = () => { const wrap = board().closest('.board-wrap'); return (wrap.querySelector('.board-rim') || wrap).getBoundingClientRect(); };
+
   // Platz: neben dem Brett bis knapp über den unteren Fensterrand; reicht das unter dem Knopf nicht, liegt das Feld auch über
-  // ihm. Als Blatt bis knapp unter das Brett (mindestens 30 % der Höhe). Längen in CSS sind durch den Zoom zu teilen
+  // ihm. Als Blatt bis knapp unter das Brett (mindestens 26 % der Höhe: Tablet hochkant). Längen in CSS sind durch den Zoom zu teilen
   function fit() {
     if (box.hidden) return;
     const high = innerHeight, z = zoom();
     if (sheetOpen()) {
       box.style.top = '';
-      box.style.setProperty('--sheet-max', `${Math.round(Math.min(high * 0.7, Math.max(high * 0.3, high - board().getBoundingClientRect().bottom - 6)) / z)}px`);
+      box.style.setProperty('--sheet-max', `${Math.round(Math.min(high * 0.7, Math.max(high * 0.26, high - frame().bottom - 6)) / z)}px`);
     } else {
       const under = knob.getBoundingClientRect().bottom + 8, from = high - under - 14 < 260 ? Math.max(8, Math.min(under, high - 434)) : under;
       box.style.top = from === under ? '' : `${Math.round((from - slot.getBoundingClientRect().top) / z)}px`;
@@ -155,6 +171,15 @@ export function mountField(field, { board }) {
     // lässt sich der Text rollen, ist er auch mit der Tastatur erreichbar
     if (body.scrollHeight > body.clientHeight + 1) { body.tabIndex = 0; body.setAttribute('role', 'group'); body.setAttribute('aria-label', 'Text zur Eröffnung'); }
     else { body.removeAttribute('tabindex'); body.removeAttribute('role'); body.removeAttribute('aria-label'); }
+  }
+
+  // Das Brett zeigt mit: Beim Öffnen rollt die Seite es samt Rahmen ins Bild, beim Blatt in die oberen 70 % (den Rest nimmt das
+  // Blatt). Steht die Kopfzeile fest, beginnt das Bild unter ihr; rollt sie mit, ist sie dann ohnehin weg
+  function reveal() {
+    const { top, bottom } = frame(), over = bottom - (below() ? innerHeight * 0.7 - 6 : innerHeight);
+    const bar = document.querySelector('.topbar'), lid = bar && getComputedStyle(bar).position === 'sticky' ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+    if (top < lid) scrollBy(0, top - lid);
+    else if (over > 0) scrollBy(0, Math.min(top - lid, over));
   }
 
   function place() {
@@ -184,12 +209,12 @@ export function mountField(field, { board }) {
     $('fieldFoot').hidden = !view.button;
     $('tellState').classList.toggle('is-telling', Boolean(view.part));
     $('tellWords').textContent = view.status;
-    const stop = view.button === 'stop';
+    const stop = view.button === 'stop', [halt, again] = view.voiced ? ['Stimme stoppen', 'Nochmals hören'] : ['Anhalten', 'Nochmals zeigen'];
     $('tellIcon').textContent = stop ? '■' : '▶';
-    $('tellLabel').textContent = $('tellButton').title = stop ? 'Stimme stoppen' : 'Nochmals hören';
+    $('tellLabel').textContent = $('tellButton').title = stop ? halt : again;
     for (const [id, element] of Object.entries(parts)) element.classList.toggle('now', id === view.part);
     box.hidden = false;
-    if (last !== view.name) { last = view.name; body.scrollTop = 0; }
+    if (last !== view.name) { last = view.name; body.scrollTop = 0; reveal(); }
     place();
     // der Abschnitt, der gesprochen wird, bleibt im Bild
     const now = parts[view.part];

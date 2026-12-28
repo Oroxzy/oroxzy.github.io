@@ -260,6 +260,10 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="d
   .side-now { order: -1; }
   /* hoch steht der Tipp vor dem letzten Zug: So bleiben „Tipp zeigen“ und der Tipp-Satz am Handy ohne Rollen im Bild */
   @media (orientation: portrait) { #movesCard { order: -1; } }
+  /* ist ein Zug gezeigt (app.js drawExplain), steht sein Grund vor der Rangliste: Sonst begänne „Warum …?“ erst unter dem Bildschirmrand.
+     --tip-up sagt app.js (seatTip), dass die Tafel dann auch im Dokument vorn steht und den Tipp-Knopf bekommt: „Besten Zug ziehen“
+     bleibt so im Bild, und Tabulatortaste und Vorleser gehen in der Reihenfolge, die man sieht */
+  @media (orientation: portrait) { .chess-layout { --tip-up: 1; } #explainCard.leads { order: -2; } }
 }
 
 /* Handy: „Menü“ steht rechts neben dem Namen, damit die drei Betriebsarten und „Neu“ in eine Zeile passen. Name und
