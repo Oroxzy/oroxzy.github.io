@@ -1,6 +1,6 @@
 // Lösungsweg Winkelstützmauer (Reihenfolge nach dem Entscheid des Nutzers vom 06.12.2026):
 //   Mauer und Abmessungen   1 Abmessungen, Ebene des Erddrucks und Kippachse
-//   Erddruck                die Schritte aus solution.js (opts.earth, ohne Kräfteparallelogramme)
+//   Erddruck                die Schritte aus solution.js (opts.earth, samt Krafteck E_a, E_ah, E_av)
 //   Gewichte und Lasten     Fundament, Wand, (Schubnocke,) Eigengewicht, Erdlast, Auflast
 //   Momente                 ein Schritt: Erddruck-Anteile (Brücke vom Erddruck-Schritt) und Momente um die Kippachse
 //   Nachweise               Kippen, Gleiten, Sohldruck (Kern bzw. klaffende Fuge), Setzung
@@ -1248,7 +1248,7 @@ function bridgeLines(ctx, wall, ep, syms, sym, id = null) {
     if (close(exact, total)) {
       const s = sumTex(signed, d);
       const value = fixed(total, d);
-      html += eq(`\\Sigma E_{\\text{a}} = ${s.tex} ${relation(s.calc, value)} ${value}${unit('kN/m')} = E_{\\text{ah}}\\ {\\color{#15803d}\\checkmark}`);
+      html += eq(`\\Sigma E_{\\text{h}} = ${s.tex} ${relation(s.calc, value)} ${value}${unit('kN/m')} = E_{\\text{ah}}\\ {\\color{#15803d}\\checkmark}`);
       html += note(tx(
         'Kontrolle: Die Anteile zusammen geben wieder E_ah aus dem Schritt „Erddruck gesamt“ – es ist derselbe Erddruck, nur feiner zerlegt.',
         'Check: together the components give E_ah from the step “Total active earth pressure” again – it is the same earth pressure, only split more finely.',

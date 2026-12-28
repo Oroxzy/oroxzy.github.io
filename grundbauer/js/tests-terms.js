@@ -108,6 +108,15 @@ function listChecks() {
   const symOf = (key) => (termForKey(key, termsFor('earth')) || {}).sym;
   checks.push(check(symOf('E_av,ges') === 'E<sub>av,ges</sub>' && symOf('E_av,tot') === 'E<sub>av,ges</sub>' && symOf('E_av') === 'E<sub>a</sub>, E<sub>av</sub>' && symOf('E_a,ges') === 'E<sub>a,ges</sub>'
     && symOf('W_v') === 'W<sub>v</sub>' && symOf('W') === 'w, W', 'Wasser an der geneigten Wand: W_v, E_av,ges, E_a,ges, E_av und W haben je ihren eigenen Begriff'));
+  // Stützmauer (28.12.2026): Krafteck mit denselben Zeichen wie beim Erddruck, Wasser bis zum Gelände vor der Mauer
+  const wallSym = (key) => plain((termForKey(key, termsFor('wall')) || {}).sym || '–');
+  const wallText = (key) => plain(((termForKey(key, termsFor('wall')) || {}).text || {}).de || '');
+  checks.push(check(['E_a', 'E_av', 'E_a,ges', 'E_av,ges', 'W_v', 'θ'].every((key) => termForKey(key, termsFor('wall')) && termForKey(key, termsFor('wall')) === termForKey(key, termsFor('earth'))),
+    `Stützmauer: Begriffe des Kraftecks wie beim Erddruck (${['E_a', 'E_av', 'E_a,ges', 'E_av,ges', 'W_v', 'θ'].map(wallSym).join(' | ')})`));
+  checks.push(check(wallSym('E_h') !== '–' && wallSym('E_h') !== wallSym('E_a'), `Stützmauer: E_h (Summe der waagrechten Teile, ${wallSym('E_h')}) ist nicht E_a (${wallSym('E_a')})`));
+  checks.push(check(boxOf('wall', '\\Sigma E_{h} = 40.10 + 12.30').some((s) => s === wallSym('E_h')), 'Stützmauer: ΣE_h wird in der Box erkannt'));
+  checks.push(check(/Gelände vor der Mauer/.test(wallText('W')) && /Gelände vor der Mauer/.test(wallText('h_w')) && !/Gelände vor der Mauer/.test(termForKey('W', termsFor('earth')).text.de),
+    'Stützmauer: w, W und h_w bis zum Gelände vor der Mauer; beim Erddruck die bisherige Erklärung'));
   return { title: 'Erklärt: Liste der Begriffe (js/terms.js)', checks };
 }
 

@@ -5,7 +5,7 @@
 // „… = Rechnung (=|≈) Wert“ rechnet mit den gezeigten Zahlen richtig; Gliederung (stepOutline); englische Texte ohne
 // deutsche Wörter; Sonderfälle (Druckbeginn t0, GWS, passive Seite aus dem aktiven Profil, Mindesterddruck
 // massgebend, leeres Modell). Alle Zahlen sind frei gewählte Bodenkennwerte, keine Werte aus Kursunterlagen.
-import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, midText, compareTexts, roundingNote } from './solution.js';
+import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, midText, compareTexts, roundingNote, wallVerticalMoment } from './solution.js';
 import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
@@ -55,6 +55,8 @@ function sections(html) {
   }
   return out;
 }
+// Abschnitte in ihrer Reihenfolge: 'earth,water,…'
+const partKeys = (html) => [...String(html).matchAll(/<h3 class="sol-part[^>]* data-part="([^"]+)"/g)].map((x) => x[1]).join(',');
 const allRes = (html) => sections(html).flatMap((s) => s.ress);
 const allCodes = (html) => sections(html).flatMap((s) => s.codes);
 
@@ -214,8 +216,9 @@ function resultErrors(model, ep, html, d) {
   const total = html.includes('E_{\\text{0h,tot}}') || html.includes('E_{\\text{ah,tot}}') ? 'tot' : 'ges';
   for (const kind of ['active', 'atRest']) if (poly[kind] && poly[kind].withWater) R[kind] = `E_{\\text{${kind === 'atRest' ? '0' : 'a'},${total}}}`;
   for (const kind of [mainKind, 'passive']) {
-    // Stützmauer: ohne Kräfteparallelogramme (dort zählt nur der waagrechte Anteil auf der Ebene)
-    if (model.mode !== 'wall' && poly[kind] && ep[kind] && !hasResult(html, R[kind], fixed(poly[kind].E, d), 'f')) errors.push(`${R[kind]} = ${fixed(poly[kind].E, d)} fehlt`);
+    // Stützmauer: nur das Krafteck des Erddrucks und nur mit senkrechtem Anteil (28.12.2026)
+    if (model.mode === 'wall' && (kind === 'passive' || !poly[kind] || Math.abs(poly[kind].Ev) <= 1e-6)) continue;
+    if (poly[kind] && ep[kind] && !hasResult(html, R[kind], fixed(poly[kind].E, d), 'f')) errors.push(`${R[kind]} = ${fixed(poly[kind].E, d)} fehlt`);
   }
   if (ep.ratio && Number.isFinite(ep.ratio.value) && model.mode !== 'wall') {
     const want = `\\underline{\\underline{${fixed(ep.ratio.value, Math.max(2, d))}}}`;
@@ -603,8 +606,7 @@ function robustGroup() {
   const wallHtml = renderSolution(clone(wall.model), wallRun.ep, wallRun.extra, { mode: 'exam', decimals: 2 });
   const wallSecs = sections(wallHtml);
   checks.push(check(wallSecs.length > 1 && wallSecs[0].title.startsWith('Abmessungen') && wallSecs[1].title.startsWith('Erddruckbeiwert'), 'Stützmauer: beginnt mit den Abmessungen, dann die Erddruck-Schritte'));
-  checks.push(check(!/Kräfteparallelogramm|polygon of forces/i.test(wallHtml) && ['wall', 'earth', 'loads', 'moments', 'proofs'].every((k) => wallHtml.includes(`data-part="${k}"`)),
-    'Stützmauer: Abschnittstitel im ganzen Lösungsweg, keine Kräfteparallelogramme'));
+  checks.push(check(partKeys(wallHtml) === 'wall,earth,passive,loads,moments,proofs', `Stützmauer: Abschnittstitel im ganzen Lösungsweg, das Krafteck ohne eigenen Abschnitt (${partKeys(wallHtml)})`));
   checks.push(check(!/Nachweis Erdwiderstand/.test(wallHtml), 'Stützmauer: kein Schritt E_ph / E_ah (gilt nur für Wände mit Einbindung)'));
   checks.push(check(/Einbindetiefe aus der Geometrie der Stützmauer/.test(wallHtml), 'Stützmauer: Einbindetiefe T aus der Geometrie'));
   checks.push(check(!outlineProblems(wallHtml).length, 'Stützmauer: Nummern laufen ohne Lücke weiter'));
@@ -646,7 +648,6 @@ function auditGroup() {
   const by = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
   const stepOf = (html, title) => sections(html).find((x) => x.title === title);
   const givens = (html) => [...String(html).matchAll(/<p class="sol-note sol-given">([\s\S]*?)<\/p>/g)].map((x) => x[1]).join(' | ');
-  const partKeys = (html) => [...String(html).matchAll(/<h3 class="sol-part[^>]* data-part="([^"]+)"/g)].map((x) => x[1]).join(',');
 
   // Zwischenwerte eine Stelle mehr, glatte Werte ohne Zusatznull
   // Änderungsprüfung vom 24.12.2026: Bei 0 und 1 Stelle haben Zwischenwerte drei gültige Ziffern, nie eine angehängte falsche Null
@@ -754,7 +755,8 @@ function auditGroup() {
   const passivExam = render(passiv, compute(passiv), 'exam', 'de');
   checks.push(check(/E<sub>pv<\/sub> ist negativ: Der senkrechte Anteil wirkt auf die Wand nach oben/.test(givens(passivExam)), 'E_pv negativ: Richtung in Worten (given)'));
 
-  // Abschnittstitel: nur wo sie gliedern; im Modus Stützmauer setzt solution.js keine eigenen
+  // Abschnittstitel: nur wo sie gliedern; im Modus Stützmauer setzt solution.js keine eigenen,
+  // auch nicht für das Krafteck
   checks.push(check(partKeys(passivExam) === 'earth,passive,polygon,check' && partKeys(exam) === 'earth,water,polygon', `Abschnittstitel: ${partKeys(passivExam)} bzw. ${partKeys(exam)}`));
   const rest = by('ruhedruck');
   const restHtml = render(rest, compute(rest), 'exam', 'de');
@@ -1100,6 +1102,165 @@ function caveatGroup() {
   return { title: 'Lösungsweg Erddruck: Hinweissätze Prüfrunde 26-12 (Kohäsion, Auflast bei geneigter Wand, GWS unter der Wand)', checks };
 }
 
+// ---------- Stützmauer: Krafteck E_a, E_ah, E_av (Wunsch des Nutzers 28.12.2026). Eigene Zahlen, von Hand nachgerechnet
+
+function wallForceGroup() {
+  const checks = [];
+  // H 4 m, D 4 m, eine Schicht γ 20, φ 30°, ohne Kohäsion und Auflast; Fundament 60 + 40 + 180 cm, 50 cm hoch
+  const make = (patch = {}, wallPatch = {}, layers = null) => {
+    const base = emptyModel();
+    return sanitizeModel({ ...base, mode: 'wall', H: 4, q: 0, gws: null, alpha: 0, beta: 0, delta: '2/3', ...patch, layers: layers || [layer(0, 'active', 8, 20, 30)],
+      wall: { ...base.wall, hW: 350, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 40, bWtop: 40, bR: 180, axis: 'toeL', pressureOn: 'heel', crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, ...wallPatch } });
+  };
+  const stepsOf = (model, mode = 'exam', language = 'de', decimals = 2) => sections(render(model, compute(model), mode, language, decimals));
+  const isForce = (s) => /^(Kräfteparallelogramm Erddruck|Force parallelogram, active)/.test(s.title);
+  const forceText = (model, mode, language) => { const s = stepsOf(model, mode, language).find(isForce); return s ? plainText(stripWhy(s.html)) : ''; };
+
+  // Zahlen: K_ah für φ 30°, δ 20° von Hand (auf drei Stellen gerundet wie in der App), E_ah = ½·γ·K·D², E_av = E_ah·tan 20°, E_a = E_ah / cos 20°
+  const d20 = 20 * DEG;
+  const K = Math.round((1000 * Math.cos(30 * DEG) ** 2) / (Math.cos(d20) * (1 + Math.sqrt((Math.sin(50 * DEG) * Math.sin(30 * DEG)) / Math.cos(d20))) ** 2) * Math.cos(d20)) / 1000;
+  const Eh = 0.5 * 20 * K * 16;
+  const plain = make();
+  const p = compute(plain).ep.polygon.active;
+  checks.push(check(Math.abs(p.Eh - Eh) < 1e-6 && Math.abs(p.Ev - Eh * Math.tan(d20)) < 1e-6 && Math.abs(p.E - Eh / Math.cos(d20)) < 1e-6,
+    `von Hand: E_ah = ${Eh.toFixed(2)}, E_av = ${(Eh * Math.tan(d20)).toFixed(2)}, E_a = ${(Eh / Math.cos(d20)).toFixed(2)} kN/m (App ${p.Eh.toFixed(2)}, ${p.Ev.toFixed(2)}, ${p.E.toFixed(2)})`));
+  for (const mode of SOLUTION_MODES) {
+    for (const language of ['de', 'en']) {
+      const html = render(plain, compute(plain), mode, language);
+      const list = sections(html).filter(isForce);
+      checks.push(check(list.length === 1 && hasResult(html, 'E_{\\text{av}}', fixed(p.Ev, 2), 'f') && hasResult(html, 'E_{\\text{a}}', fixed(p.E, 2), 'f') && !outlineProblems(html).length,
+        `Krafteck einmal, mit E_av und E_a, Nummern ohne Lücke (${mode}, ${language})`));
+    }
+  }
+
+  // Platz: nach „Erddruck gesamt“, mit Grundwasser nach „Wasserdruck“, vor dem Erdwiderstand bzw. den Gewichten
+  const before = (model) => { const list = stepsOf(model).map((s) => s.title); const i = list.findIndex((t) => t.startsWith('Kräfteparallelogramm')); return i < 0 ? ['–', '–'] : [list[i - 1], list[i + 1]]; };
+  const [a1, a2] = before(make({}, {}, [layer(0, 'active', 2, 19, 28), layer(1, 'active', 6, 20, 33)]));
+  checks.push(check(a1.startsWith('Erddruck gesamt') && a2.startsWith('Fundament'), `Platz: „${a1}“ → Krafteck → „${a2}“`));
+  const [w1, w2] = before(make({ gws: 2.5 }));
+  checks.push(check(w1.startsWith('Wasserdruck') && w2.startsWith('Fundament'), `Platz mit Grundwasser: „${w1}“ → Krafteck → „${w2}“`));
+  const wetHtml = render(make({ gws: 2.5 }), compute(make({ gws: 2.5 })), 'exam', 'de');
+  checks.push(check(partKeys(wetHtml) === 'wall,earth,water,loads,moments,proofs', `mit Grundwasser: Abschnitte ${partKeys(wetHtml)}`));
+  checks.push(check(!stepsOf(make({ delta: '0' })).some(isForce), 'δ = 0 an der lotrechten Ebene: nichts zu zerlegen, kein Schritt'));
+
+  // Moment der senkrechten Anteile um die Kippachse, von Hand: Erddruck auf den Wandrücken (α = −10°), Achse Wandrückseite.
+  // Über OK Fundament (z ≤ 3.5 m) am geneigten Rücken, darunter am Fersenende x = 2.80 m
+  const heavy = [layer(0, 'active', 8, 20, 35)];
+  const onBack = make({ alpha: -10 }, { pressureOn: 'back', axis: 'wallR' });
+  const run = compute(onBack);
+  const pb = run.ep.polygon.active;
+  const VOf = (from, to) => (pb.Ev * (to ** 2 - from ** 2)) / 16; // Dreieck über D = 4 m
+  const hand = VOf(0, 3.5) * ((3.5 / 3) * Math.tan(-10 * DEG)) + VOf(3.5, 4) * 1.8;
+  const M = wallVerticalMoment(run.extra.wall, pb);
+  checks.push(check(hand > 0 && Math.abs(M - hand) < 1e-6 * hand, `Moment von E_av um die Wandrückseite: ${hand.toFixed(3)} kNm/m haltend (App ${M.toFixed(3)})`));
+  // dasselbe in 4000 Streifen für Kohäsion, Schichten, Mindesterddruck, Wasser und Erdwiderstand
+  const strips = (model) => {
+    const { ep, extra } = compute(model);
+    const w = extra.wall;
+    const g = w.geometry;
+    const heel = Boolean(w.pressurePlane && w.pressurePlane.heel);
+    const xOf = (z) => (heel || z > g.D - g.hFM ? g.x.heelR : g.x.wallR + (g.D - g.hFM - z) * Math.tan(model.alpha * DEG));
+    let sum = 0;
+    const add = (top, h, press, tilt) => { for (let k = 0; k < 4000; k += 1) { const s = (k + 0.5) / 4000; sum += (press(s) * h * Math.tan(tilt)) / 4000 * (xOf(top + s * h) - w.axis.x); } };
+    const phiOf = (part) => (part.governs === 'min' ? 40 : part.phi);
+    for (const part of ep.active.parts) {
+      if (!(part.h > 0)) continue;
+      const [eo, eu, sc] = part.governs === 'min' ? [part.min.top, part.min.bottom, 0] : [part.eTop, part.eBottom, (part.Ec || 0) / part.h];
+      add(part.top, part.h, (s) => Math.max(0, eo + (eu - eo) * s - sc), ((2 / 3) * phiOf(part) - (heel ? 0 : model.alpha)) * DEG);
+    }
+    for (const part of (ep.water && ep.water.parts) || []) add(part.top, part.bottom - part.top, (s) => part.eTop + (part.eBottom - part.eTop) * s, -(heel ? 0 : model.alpha) * DEG);
+    return [wallVerticalMoment(w, ep.polygon.active), sum];
+  };
+  const mixed = [layer(0, 'active', 1.8, 18, 24, 6), layer(1, 'active', 6.2, 20, 36)];
+  for (const [name, model] of [
+    ['Kohäsion und zwei Schichten, Wandrücken', make({ alpha: -8, q: 12, minPressure: false }, { pressureOn: 'back', axis: 'wallR' }, mixed)],
+    ['Mindesterddruck im oberen Teil der Schicht', make({ alpha: -8, q: 0 }, { pressureOn: 'back', axis: 'toeL' }, [layer(0, 'active', 8, 19, 26, 9)])],
+    ['Mindesterddruck, Ebene durch das Fersenende', make({ q: 0 }, { axis: 'wallL' }, [layer(0, 'active', 8, 19, 26, 9)])],
+    ['Wasser, Wandrücken überhängend', make({ alpha: 9, gws: 0.5 }, { pressureOn: 'back', axis: 'wallR' }, mixed)],
+    ['Erdwiderstand vor dem Sporn', make({ alpha: -8, H: 3.2, passiveFromActive: true }, { pressureOn: 'back', axis: 'wallL' }, mixed)],
+  ]) {
+    const [app, sum] = strips(model);
+    checks.push(check(Math.abs(app) > 0.2 && Math.abs(app - sum) < 2e-3 * Math.max(1, Math.abs(sum)), `Moment von E_av in Streifen, ${name}: ${sum.toFixed(3)} (App ${app.toFixed(3)}) kNm/m`));
+  }
+
+  // Der Satz am Schluss: Beim Kippen zählt das Moment um die gewählte Kippachse, nicht das Vorzeichen von E_av.
+  // Geprüft wird die ganze Aussage ab „E_av“, samt „auf der sicheren Seite“ oder „nicht“
+  const de = {
+    both: 'Eav drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Der Sohldruck',
+    through: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse. Der Sohldruck',
+    tips: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite. Der Sohldruck',
+    lifts: 'hebt die Mauer an und wäre beim Kippen und Gleiten ungünstig: Das Weglassen liegt hier nicht auf der sicheren Seite. Der Sohldruck',
+    liftsSlide: 'hebt die Mauer an und wäre beim Gleiten ungünstig: Das Weglassen liegt dort nicht auf der sicheren Seite. Der Sohldruck',
+    mixed: 'ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen auf der sicheren Seite liegt, sagt die App nicht.',
+  };
+  const en = {
+    both: 'Eav acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there. With this component',
+    through: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. This component does not change overturning, as it passes through the chosen overturning axis. With this component',
+    tips: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side. With this component',
+    lifts: 'lifts the wall and would be unfavourable for overturning and sliding: leaving it out is not on the safe side here. With this component',
+    liftsSlide: 'lifts the wall and would be unfavourable for sliding: leaving it out is not on the safe side there. With this component',
+    mixed: 'is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side.',
+  };
+  const phis = [layer(0, 'active', 2, 19, 28), layer(1, 'active', 6, 20, 33)];
+  const cases = [
+    ['Achse Spornspitze', make(), 'both'],
+    ['zwei Schichten, Achse Spornspitze', make({}, {}, phis), 'both'],
+    ['Achse Ferse: E_av geht durch die Achse', make({}, { axis: 'heelR' }), 'through'],
+    // eine oder zwei Schichten aus demselben Boden: derselbe Satz; das Fersenende hält mehr, als der Rücken kippt
+    ['Wandrücken α = −10°, Achse Wandrückseite', onBack, 'both'],
+    ['Wandrücken α = −10°, Achse Wandrückseite, Boden in zwei Schichten', make({ alpha: -10 }, { pressureOn: 'back', axis: 'wallR' }, [layer(0, 'active', 3.5, 20, 30), layer(1, 'active', 4.5, 20, 30)]), 'both'],
+    ['ohne Ferse, α = −10°, Achse Wandrückseite', make({ alpha: -10 }, { pressureOn: 'back', axis: 'wallR', bR: 0 }), 'tips'],
+    ['ohne Ferse, α = −10°, zwei Schichten', make({ alpha: -10 }, { pressureOn: 'back', axis: 'wallR', bR: 0 }, phis), 'tips'],
+    ['überhängend, δ = 0', make({ alpha: 12, delta: '0' }, { pressureOn: 'back' }), 'lifts'],
+    ['überhängend, δ = 0, zwei Schichten', make({ alpha: 12, delta: '0' }, { pressureOn: 'back' }, phis), 'lifts'],
+    ['überhängend, Achse Ferse', make({ alpha: 12, delta: '0' }, { pressureOn: 'back', axis: 'heelR' }), 'liftsSlide'],
+    ['Boden nach unten, Wasser nach oben', make({ alpha: 10, gws: 2 }, { pressureOn: 'back', soleAngle: 5 }, heavy), 'mixed'],
+    ['Boden nach unten, Wasser stärker nach oben', make({ alpha: 20, gws: 1 }, { pressureOn: 'back' }, heavy), 'lifts'],
+    ['Boden und Wasser nach unten', make({ alpha: -8, gws: 2 }, { pressureOn: 'back' }, heavy), 'both'],
+  ];
+  for (const [name, model, key] of cases) {
+    const [textDe, textEn] = [forceText(model, 'exam', 'de').replace(/Eav,ges/g, 'Eav'), forceText(model, 'exam', 'en').replace(/Eav,tot/g, 'Eav')];
+    checks.push(check(textDe.includes(de[key]) && textEn.includes(en[key]), `Satz zu E_av, ${name}: „${de[key].slice(0, 90)} …“`));
+    if (key !== 'mixed') checks.push(check(textDe.includes('Der Sohldruck kann mit diesem Anteil grösser werden.') && textEn.includes('With this component the base pressure can become larger.'), `Satz zu E_av, ${name}: Sohldruck genannt`));
+  }
+  const wetText = [forceText(make({ gws: 2.5 }), 'exam', 'de'), forceText(make({ gws: 2.5 }), 'exam', 'en')];
+  checks.push(check(wetText[0].includes('Vom Erddruck und Wasserdruck hinter der Mauer gehen nur die waagrechten Kräfte (Eah und W) in die Nachweise ein.') && wetText[1].includes('Of the earth and water pressure behind the wall, only the horizontal forces (Eah and W) enter the checks.'),
+    'mit Grundwasser: hinter der Mauer zählen E_ah und W (der Druck auf die Sohle zählt eigens)'));
+  const subs = [stepsOf(plain).find(isForce).hint, stepsOf(make({}, {}, phis)).find(isForce).hint, stepsOf(plain, 'exam', 'en').find(isForce).hint];
+  checks.push(check(subs[0].includes('Eav zur Information, nicht in den Nachweisen') && subs[1] === subs[0] && subs[2].includes('Eav for information, not used in the checks'), `Untertitel: „${subs[0]}“`));
+  checks.push(check(!forceText(plain, 'exam', 'de').includes('drückt die Wand nach unten'), 'Mauer: Richtung von E_av steht nur im Satz am Schluss'));
+  checks.push(check(!/Nachweise ein/.test(plainText(render(sanitizeModel({ ...make(), mode: 'earth' }), compute(sanitizeModel({ ...make(), mode: 'earth' })), 'explain', 'de'))), 'Abteilung Erddruck: kein Satz zu den Nachweisen der Mauer'));
+
+  // Wasser an der geneigten Rückseite: „Sohle“ ist bei der Mauer die Fundamentsohle, darum „Gelände vor der Mauer“
+  const back = (patch, wallPatch) => forceText(make({ alpha: 10, ...patch }, { pressureOn: 'back', ...wallPatch }, heavy), 'exam', 'de');
+  const deep = back({ H: 3.5, gws: 2 });
+  checks.push(check(deep.includes('Auch unter dem Gelände vor der Mauer zählt nur der Überdruck von hinten') && !deep.includes('unter der Sohle'), 'Wasser unter dem Gelände vor der Mauer: nur der Überdruck'));
+  const deepEn = forceText(make({ alpha: 10, H: 3.5, gws: 2 }, { pressureOn: 'back' }, heavy), 'exam', 'en');
+  checks.push(check(deepEn.includes('Below the ground in front of the wall, too, only the excess pressure from behind counts') && !deepEn.includes('excavation level'), 'dasselbe auf Englisch: Gelände vor der Mauer'));
+  const pit = sanitizeModel({ ...emptyModel(), mode: 'earth', H: 3.5, T: 1, q: 0, gws: 2, alpha: 10, beta: 0, delta: '2/3', passiveFromActive: true, layers: heavy });
+  checks.push(check(plainText(render(pit, compute(pit), 'exam', 'de')).includes('Auch unter der Sohle zählt nur der Überdruck von hinten, mit der Neigung α der Rückseite.'), 'Abteilung Erddruck: dort bleibt es die Baugrubensohle'));
+  const passiveText = plainText(render(make({ H: 3.2, passiveFromActive: true }), compute(make({ H: 3.2, passiveFromActive: true })), 'exam', 'de'));
+  checks.push(check(passiveText.includes('Keine eigenen passiven Schichten: Unter dem Gelände vor der Mauer gilt das Profil der aktiven Seite.'), 'Erdwiderstand aus dem aktiven Profil: Gelände vor der Mauer'));
+  const deepSloped = back({ H: 3.5, gws: 2 }, { soleAngle: 5 });
+  checks.push(check(deepSloped.includes('unter der Spornspitze der volle Wasserdruck') && !deepSloped.includes('unter der Sohle'), 'geneigte Sohle: unter der Spornspitze der volle Wasserdruck'));
+  const flush = back({ gws: 2 }, { soleAngle: 5 });
+  checks.push(check(flush.includes('Es drückt rechtwinklig auf die geneigte Wandfläche') && !/Überdruck von hinten|unter der Sohle/.test(flush), 'Gelände auf der Höhe der Fundamentsohle: kein Satz zum Überdruck'));
+
+  // Ebene durch das Fersenende: Boden an Boden, lotrecht auch bei geneigter Wand
+  const twoLayers = make({}, {}, [layer(0, 'active', 2, 19, 28), layer(1, 'active', 6, 20, 33)]);
+  for (const [name, model] of [['eine Schicht', plain], ['zwei Schichten', twoLayers]]) {
+    const s = stepsOf(model, 'explain').find(isForce);
+    checks.push(check(s && plainText(s.html).includes('Die Ebene durch das Fersenende ist nur gedacht'), `Warum, ${name}: Ebene durch das Fersenende ist gedacht`));
+  }
+  checks.push(check(forceText(make({ alpha: 6 }), 'exam', 'de').includes('ist lotrecht, darum gilt hier α = 0°') && !forceText(plain, 'exam', 'de').includes('ist lotrecht'), 'geneigte Wand mit Ferse: α = 0° begründet'));
+  checks.push(check(!forceText(onBack, 'exam', 'de').includes('ist lotrecht'), 'Erddruck auf den Wandrücken: dort gilt α der Wand'));
+
+  // Zeichen: Die Kontrollsumme der waagrechten Teile heisst ΣE_h, E_a ist die schräge Resultierende
+  const codes = allCodes(render(twoLayers, compute(twoLayers), 'exam', 'de'));
+  checks.push(check(codes.some((t) => t.startsWith('\\Sigma E_{\\text{h}} = ')) && !codes.some((t) => t.startsWith('\\Sigma E_{\\text{a}}')), 'Kontrolle im Momente-Schritt: ΣE_h statt ΣE_a'));
+  return { title: 'Lösungsweg Stützmauer: Krafteck E_a, E_ah, E_av und der Satz zu den Nachweisen', checks };
+}
+
 export function testGroups() {
-  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup(), auditGroup(), acceptanceGroup(), caveatGroup()];
+  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup(), auditGroup(), acceptanceGroup(), caveatGroup(), wallForceGroup()];
 }

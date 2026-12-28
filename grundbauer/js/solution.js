@@ -20,7 +20,7 @@
 //   atRest    wie earth mit K0 = 1 − sin φ, ohne Kohäsion und ohne passive Seite
 //   sheetPile nur sheetSolution(…) aus solution-sheet.js
 //   wall      wallSolution(…) aus solution-wall.js: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte
-//             von hier (ohne Kräfteparallelogramme und ohne E_ph / E_ah, mit Abschnittstiteln), dann Gewichte,
+//             von hier (mit dem Krafteck E_a, E_ah, E_av, ohne E_ph / E_ah, mit Abschnittstiteln), dann Gewichte,
 //             Momente und Nachweise; die Nummern laufen durch
 // Meldungen aus ep.errors / ep.warnings zeigt die Oberfläche; hier steht nur, was zum Rechenweg gehört.
 //
@@ -374,7 +374,9 @@ function passiveCoefBody(ctx, part, side, isFirst) {
     ? note(L(`Gleiche Formel ${asStep(told)}, mit den Winkeln dieser Schicht.`, `Same formula ${asStep(told)}, with the angles of this layer.`))
     : note(L('Vor der Wand wird der Boden zusammengeschoben und leistet Widerstand. Der Beiwert K<sub>ph</sub> rechnet die senkrechte Spannung σ<sub>v</sub> in diesen waagrechten Erdwiderstand um.', 'In front of the wall the soil is pushed together and resists. The coefficient K<sub>ph</sub> converts the vertical stress σ<sub>v</sub> into this horizontal passive resistance.'));
   if (isFirst &&side.source === 'active') {
-    body += given(L('Keine eigenen passiven Schichten: Unter der Sohle gilt das Profil der aktiven Seite.', 'No separate passive layers: below excavation level the profile of the active side applies.'));
+    body += given(ctx.area === 'wall'
+      ? L('Keine eigenen passiven Schichten: Unter dem Gelände vor der Mauer gilt das Profil der aktiven Seite.', 'No separate passive layers: below the ground in front of the wall the profile of the active side applies.')
+      : L('Keine eigenen passiven Schichten: Unter der Sohle gilt das Profil der aktiven Seite.', 'No separate passive layers: below excavation level the profile of the active side applies.'));
   }
   if (isFirst &&ctx.area === 'wall' && finite(ctx.ep.T)) {
     body += given(L(`Einbindetiefe aus der Geometrie der Stützmauer: T = ${lt(ctx, ctx.ep.T)} m.`, `Embedment depth from the geometry of the retaining wall: T = ${lt(ctx, ctx.ep.T)} m.`));
@@ -1055,10 +1057,16 @@ function waterVertical(ctx, names, poly, Evs, aText) {
   const UF = U.f();
   const Wt = vt(ctx, poly.Ewater);
   const Wv = st(ctx, poly.EvWater);
-  const embedded = (ctx.ep.water && ctx.ep.water.parts ? ctx.ep.water.parts : []).some((p) => p.top >= ctx.ep.H - EPS);
+  const waterParts = ctx.ep.water && ctx.ep.water.parts ? ctx.ep.water.parts : [];
+  const embedded = waterParts.some((p) => !p.below && p.top >= ctx.ep.H - EPS);
+  // Stützmauer: „Sohle“ ist dort die Fundamentsohle; unter der Spornspitze zählt der volle Druck (waterStep)
+  const deeper = !embedded ? ''
+    : ctx.area !== 'wall' ? L(' Auch unter der Sohle zählt nur der Überdruck von hinten, mit der Neigung α der Rückseite.', ' Below excavation level, too, only the excess pressure from behind counts, with the inclination α of the back face.')
+      : waterParts.some((p) => p.below) ? L(' Unter dem Gelände vor der Mauer zählt nur der Überdruck von hinten, unter der Spornspitze der volle Wasserdruck; beide mit der Neigung α der Rückseite.', ' Below the ground in front of the wall only the excess pressure from behind counts, below the toe tip the full water pressure; both with the inclination α of the back face.')
+        : L(' Auch unter dem Gelände vor der Mauer zählt nur der Überdruck von hinten, mit der Neigung α der Rückseite.', ' Below the ground in front of the wall, too, only the excess pressure from behind counts, with the inclination α of the back face.');
   let html = given(L('Wasser hat keine Reibung an der Wand: Es drückt rechtwinklig auf die geneigte Wandfläche. W ist der waagrechte Anteil dieser Kraft, W<sub>v</sub> der senkrechte.',
     'Water has no friction on the wall: it presses perpendicular to the inclined wall face. W is the horizontal component of this force, W<sub>v</sub> the vertical one.')
-    + (embedded ? L(' Auch unter der Sohle zählt nur der Überdruck von hinten, mit der Neigung α der Rückseite.', ' Below excavation level, too, only the excess pressure from behind counts, with the inclination α of the back face.') : ''));
+    + deeper);
   html += sk('Wv', eq(chain('W_{v}', [`W \\cdot \\tan(-${names.alpha})`, `${op(Wt)} \\cdot \\tan(${dg(isNeg(aText) ? aText.slice(1) : `-${aText}`)})`], nn(Wt) * tand(-nn(aText)), Wv, UF)));
   html += sk('Ev Wv', res(chain(names.V, [`${names.Vsoil} + W_{v}`, `${Evs} + ${op(Wv)}`], nn(Evs) + nn(Wv), vt(ctx, poly.Ev), UF, true)));
   return html;
@@ -1070,6 +1078,81 @@ const minTiltGiven = (kind, ratio, poly) => (kind === 'active' && Math.abs(ratio
 
 const upwardGiven = (names) => given(L(`${names.html.V} ist negativ: Der senkrechte Anteil wirkt auf die Wand nach oben (${names.html.R} ist nach oben geneigt).`,
   `${names.html.V} is negative: the vertical component acts upwards on the wall (${names.html.R} is inclined upwards).`));
+
+// Stützmauer: Vom Erddruck gehen nur die waagrechten Kräfte in die Nachweise ein (Entscheid des Nutzers). Der Satz sagt,
+// was das Weglassen von E_av bedeutet. Beim Gleiten entscheidet das Vorzeichen, beim Kippen das Moment um die gewählte
+// Kippachse (wallVerticalMoment); der Sohldruck kann mit E_av grösser werden (Gegenprüfung 28.12.2026)
+// Moment der senkrechten Anteile E_h,i · tan θ_i um die Kippachse, > 0 haltend; null: nicht bestimmbar.
+// Wirkt der Erddruck auf den Wandrücken, liegt die Rückseite unter OK Fundament am Fersenende (xAt in
+// retaining-wall.js): Jede Teilkraft wird dort geteilt, sonst entschiede die Einteilung in Schichten über den Satz.
+export function wallVerticalMoment(wall, poly) {
+  if (!wall || !wall.axis || !finite(wall.axis.x) || !Array.isArray(wall.pressures) || !wall.geometry || !wall.geometry.x) return null;
+  const tan = (deg) => Math.tan((deg * Math.PI) / 180);
+  const g = wall.geometry;
+  const back = !(wall.pressurePlane && wall.pressurePlane.heel);
+  const joint = g.D - g.hFM; // Tiefe von OK Fundament
+  let M = 0;
+  for (const p of wall.pressures) {
+    if (p.side === 'passive' || (p.side !== 'active' && p.type !== 'water')) continue;
+    if (!finite(p.x) || !finite(p.F)) return null;
+    let theta = -poly.alpha;
+    if (p.type !== 'water') {
+      const item = (poly.items || []).find((o) => o.nr === p.nr && (o.piece || 0) === (p.piece || 0));
+      theta = item ? item.theta : poly.theta;
+    }
+    let x = p.x;
+    const h = p.hPressure > 0 ? p.hPressure : p.h;
+    const z0 = p.top + (p.tStart || 0);
+    if (back && z0 < joint - EPS && z0 + h > joint + EPS) {
+      // Druck a + b·t über die Höhe h (t = 0 bis 1), geteilt bei t = k: oben der Schwerpunkt am Wandrücken, unten das Fersenende
+      const [a, b] = p.type === 'tri' ? [0, 1] : p.type === 'water' ? [p.eStart, p.eEnd - p.eStart] : [1, 0];
+      const k = (joint - z0) / h;
+      const all = a + b / 2;
+      const upper = a * k + (b * k * k) / 2;
+      const first = (a * k * k) / 2 + (b * k * k * k) / 3;
+      if (all > 0) x = (upper * (g.x.wallR + joint * tan(poly.alpha) - z0 * tan(poly.alpha)) - first * h * tan(poly.alpha) + (all - upper) * g.x.heelR) / all;
+    }
+    M += (p.type === 'cohesion' ? -Math.abs(p.F) : Math.abs(p.F)) * tan(theta) * (x - wall.axis.x);
+  }
+  return M;
+}
+function wallForceNote(ctx, names, poly) {
+  if (ctx.area !== 'wall') return '';
+  const V = names.html.V;
+  const only = poly.withWater
+    ? L(`Vom Erddruck und Wasserdruck hinter der Mauer gehen nur die waagrechten Kräfte (${names.html.h} und W) in die Nachweise ein.`, `Of the earth and water pressure behind the wall, only the horizontal forces (${names.html.h} and W) enter the checks.`)
+    : L(`Vom Erddruck auf die Mauer geht nur ${names.html.h} in die Nachweise ein.`, `Of the earth pressure on the wall, only ${names.html.h} enters the checks.`);
+  // Boden nach unten, Wasser an der überhängenden Wand nach oben, Summe nach unten: keine Aussage zur Seite
+  if (poly.Ev > 0 && waterTilted(poly) && poly.Evw * poly.EvWater < 0) {
+    return given(L(`${only} ${V} ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen auf der sicheren Seite liegt, sagt die App nicht.`,
+      `${only} ${V} is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side.`));
+  }
+  const M = wallVerticalMoment(ctx.wall, poly);
+  const tol = 1e-6 * Math.max(1, Math.abs(poly.Ev));
+  const base = L('Der Sohldruck kann mit diesem Anteil grösser werden.', 'With this component the base pressure can become larger.');
+  if (poly.Ev > 0) {
+    if (M !== null && M > tol) {
+      return given(L(`${only} ${V} drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. ${base}`,
+        `${only} ${V} acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there. ${base}`));
+    }
+    const tip = M === null ? '' : M < -tol
+      ? L(' Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite.', ' About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side.')
+      : L(' Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse.', ' This component does not change overturning, as it passes through the chosen overturning axis.');
+    return given(L(`${only} ${V} drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite.${tip} ${base}`,
+      `${only} ${V} acts downwards and would help against sliding; leaving it out is generally on the safe side there.${tip} ${base}`));
+  }
+  return given(M !== null && M < -tol
+    ? L(`${only} ${V} hebt die Mauer an und wäre beim Kippen und Gleiten ungünstig: Das Weglassen liegt hier nicht auf der sicheren Seite. ${base}`,
+      `${only} ${V} lifts the wall and would be unfavourable for overturning and sliding: leaving it out is not on the safe side here. ${base}`)
+    : L(`${only} ${V} hebt die Mauer an und wäre beim Gleiten ungünstig: Das Weglassen liegt dort nicht auf der sicheren Seite. ${base}`,
+      `${only} ${V} lifts the wall and would be unfavourable for sliding: leaving it out is not on the safe side there. ${base}`));
+}
+// Untertitel bei der Stützmauer: E_av (E_av,ges) zählt nicht, E_ah und W sehr wohl
+const polygonSub = (ctx, names, text) => (ctx.area === 'wall' ? L(`${names.html.V} zur Information, nicht in den Nachweisen`, `${names.html.V} for information, not used in the checks`) : text);
+// Stützmauer mit Ferse: Die Ebene ist nur gedacht, dort reibt Boden an Boden
+const heelPlane = (ctx) => (ctx.area === 'wall' && ctx.ep.plane && ctx.ep.plane.heel ? ctx.ep.plane : null);
+const heelWhy = () => L('Die Ebene durch das Fersenende ist nur gedacht: Der Erdkeil dahinter rutscht nach unten und reibt am Boden über der Ferse. Die App nimmt dafür denselben Wandreibungswinkel δ an wie an der Wand; darum ist die Kraft geneigt.',
+  'The plane through the heel end is only imagined: the soil wedge behind it slides down and rubs against the soil above the heel. For this the app assumes the same wall friction angle δ as at the wall; this is why the force is inclined.');
 
 function polygonStep(ctx, kind, poly, side) {
   const UF = U.f();
@@ -1107,9 +1190,12 @@ function polygonStep(ctx, kind, poly, side) {
   // θ und die Richtung von E_v in Worten; mit Wasser erklärt der Satz bei θ_ges die Winkel, nach oben sagt es upwardGiven
   const words2 = [
     withWater ? '' : L(`θ${kind === 'passive' ? '<sub>p</sub>' : ''} ist die Neigung der Resultierenden gegen die Waagrechte.`, `θ${kind === 'passive' ? '<sub>p</sub>' : ''} is the inclination of the resultant to the horizontal.`),
-    poly.Ev > EPS ? L(`${names.html.V} drückt die Wand nach unten.`, `${names.html.V} pushes the wall downwards.`) : '',
+    poly.Ev > EPS && ctx.area !== 'wall' ? L(`${names.html.V} drückt die Wand nach unten.`, `${names.html.V} pushes the wall downwards.`) : '',
   ].filter(Boolean).join(' ');
   if (words2) body += given(words2);
+  if (kind === 'active' && heelPlane(ctx) && Math.abs(Number(ctx.model && ctx.model.alpha) || 0) > EPS) {
+    body += given(L('Die Ebene durch das Fersenende ist lotrecht, darum gilt hier α = 0° und nicht die Neigung des Wandrückens.', 'The plane through the heel end is vertical, so α = 0° applies here and not the inclination of the back of the wall.'));
+  }
   const parts = (side && side.parts ? side.parts : []).filter((p) => p.h > 0);
   body += minTiltGiven(kind, ratio, poly);
   if (poly.layered && Array.isArray(poly.items) && poly.items.length) return layeredPolygonStep(ctx, kind, poly, names, body, sketchData);
@@ -1170,6 +1256,7 @@ function polygonStep(ctx, kind, poly, side) {
     if (tiltedWater && poly.Ev < -EPS) body += upwardGiven(names);
     body += totalAngle(ctx, names, poly, Ev, Eh);
   }
+  body += wallForceNote(ctx, names, poly);
   if (ctx.explain) {
     body += why(L('Warum ist die Kraft geneigt?', 'Why is the force inclined?'), [
       kind === 'passive'
@@ -1178,11 +1265,13 @@ function polygonStep(ctx, kind, poly, side) {
           ? L('Beim Ruhedruck bewegt sich nichts: Es gibt keine Wandreibung, δ = 0. Nur eine geneigte Wand (α) neigt die Kraft.', 'At rest nothing moves: there is no wall friction, δ = 0. Only an inclined wall (α) inclines the force.')
           : Math.abs(ratio) <= EPS
             ? L('Ohne Wandreibung steht die Kraft senkrecht auf der Wand. Ist die Wand geneigt (α), ist es auch die Kraft.', 'Without wall friction the force is perpendicular to the wall. If the wall is inclined (α), so is the force.')
-            : L('Der Erdkeil rutscht hinter der Wand nach unten und reibt dabei an der Wand. Darum ist die Erddruckkraft um den Wandreibungswinkel δ geneigt.', 'The soil wedge slides down behind the wall and rubs against it. This is why the earth pressure force is inclined by the wall friction angle δ.'),
+            : heelPlane(ctx)
+              ? heelWhy()
+              : L('Der Erdkeil rutscht hinter der Wand nach unten und reibt dabei an der Wand. Darum ist die Erddruckkraft um den Wandreibungswinkel δ geneigt.', 'The soil wedge slides down behind the wall and rubs against it. This is why the earth pressure force is inclined by the wall friction angle δ.'),
       L('Mit der Wandneigung α ist der Winkel gegen die Waagrechte θ = δ − α. Die Resultierende ist E = E<sub>h</sub> / cos θ, ihr senkrechter Anteil E<sub>v</sub> = E · sin θ.', 'With the wall inclination α the angle to the horizontal is θ = δ − α. The resultant is E = E<sub>h</sub> / cos θ, its vertical component E<sub>v</sub> = E · sin θ.'),
     ]);
   }
-  const html = step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung der Resultierenden', 'inclination and resolution of the resultant'), body);
+  const html = step(++ctx.n, polygonTitle(kind), polygonSub(ctx, names, L('Neigung und Zerlegung der Resultierenden', 'inclination and resolution of the resultant')), body);
   return withSketch(html, ctx.sketch, 'polygon', sketchData);
 }
 
@@ -1242,8 +1331,10 @@ function layeredPolygonStep(ctx, kind, poly, names, intro, sketchData) {
     body += sk('theta', eq(chain(names.theta, [`\\arctan\\dfrac{${names.Vsoil}}{${names.h}}`, `\\arctan\\dfrac{${Evs}}{${Ehw}}`], (Math.atan(nn(Evs) / nn(Ehw)) * 180) / Math.PI, at(ctx, poly.theta), '^{\\circ}')));
   }
   if (withWater) body += totalAngle(ctx, names, poly, Evt, Eh);
+  body += wallForceNote(ctx, names, poly);
   if (ctx.explain) {
     body += why(L('Warum je Schicht?', 'Why layer by layer?'), [
+      ...(kind === 'active' && heelPlane(ctx) && Math.abs(ratio) > EPS ? [heelWhy()] : []),
       L('Die Wandreibung hängt vom Reibungswinkel der Schicht ab: δ<sub>i</sub> = δ/φ · φ<sub>i</sub>' + (someMin ? `; beim Mindesterddruck ist es der Ersatzreibungswinkel φ<sub>min</sub> = ${MIN_PHI}°` : '') + '. Jede Teilkraft E<sub>h,i</sub> ist deshalb um ihren eigenen Winkel θ<sub>i</sub> = δ<sub>i</sub> − α geneigt.',
         'The wall friction depends on the friction angle of the layer: δ<sub>i</sub> = δ/φ · φ<sub>i</sub>' + (someMin ? `; for the minimum earth pressure it is the equivalent friction angle φ<sub>min</sub> = ${MIN_PHI}°` : '') + '. Each partial force E<sub>h,i</sub> is therefore inclined by its own angle θ<sub>i</sub> = δ<sub>i</sub> − α.'),
       tiltedWater
@@ -1256,7 +1347,7 @@ function layeredPolygonStep(ctx, kind, poly, names, intro, sketchData) {
           'The vertical components E<sub>h,i</sub> · tan θ<sub>i</sub> are added; the resultant follows from the horizontal and the vertical sum. θ is its inclination to the horizontal.'),
     ]);
   }
-  const html = step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung je Schicht', 'inclination and resolution layer by layer'), body);
+  const html = step(++ctx.n, polygonTitle(kind), polygonSub(ctx, names, L('Neigung und Zerlegung je Schicht', 'inclination and resolution layer by layer')), body);
   return withSketch(html, ctx.sketch, 'polygon', sketchData);
 }
 
@@ -1339,14 +1430,19 @@ function earthSteps(ctx) {
   // wenn sie wirklich gliedern (mindestens zwei Abschnitte); im Modus Stützmauer (ctx.wallParts) vor jeder Gruppe –
   // solution-wall.js ordnet die Erddruck-Schritte nach „Abmessungen“ ein.
   const sections = [];
-  if (list(main).length) sections.push(['earth', mainKind === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : '', sideSteps(ctx, mainKind, main)]);
-  if (list(ep.passive).length) sections.push(['passive', '', sideSteps(ctx, 'passive', ep.passive)]);
-  if (ep.water && list(ep.water).length) sections.push(['water', '', [waterStep(ctx, ep.water)]]);
   const polygon = ep.polygon || {};
+  // Stützmauer: nur das Krafteck des Erddrucks und nur, wenn es etwas zu zerlegen gibt – die Nachweise brauchen nur die
+  // waagrechten Anteile, der Schritt sagt das (wallForceNote). Er steht ohne eigenen Abschnitt am Schluss von „Erddruck“,
+  // mit Wasserdruck nach dessen Schritt (die Resultierende enthält W)
+  const atWall = ctx.area === 'wall';
+  const hasWater = Boolean(ep.water && list(ep.water).length);
+  const wallForce = () => (atWall && polygon[mainKind] && main && Math.abs(polygon[mainKind].Ev) > 1e-6 ? [polygonStep(ctx, mainKind, polygon[mainKind], main)] : []);
+  if (list(main).length) sections.push(['earth', mainKind === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : '', [...sideSteps(ctx, mainKind, main), ...(hasWater ? [] : wallForce())]]);
+  if (list(ep.passive).length) sections.push(['passive', '', sideSteps(ctx, 'passive', ep.passive)]);
+  if (hasWater) sections.push(['water', '', [waterStep(ctx, ep.water), ...wallForce()]]);
   const forces = [];
-  // Stützmauer (ctx.noPolygon): ohne Kräfteparallelogramme – die Nachweise brauchen nur die waagrechten Anteile
-  if (!ctx.noPolygon && polygon[mainKind] && main) forces.push(polygonStep(ctx, mainKind, polygon[mainKind], main));
-  if (!ctx.noPolygon && polygon.passive && ep.passive) forces.push(polygonStep(ctx, 'passive', polygon.passive, ep.passive));
+  if (!atWall && polygon[mainKind] && main) forces.push(polygonStep(ctx, mainKind, polygon[mainKind], main));
+  if (!atWall && polygon.passive && ep.passive) forces.push(polygonStep(ctx, 'passive', polygon.passive, ep.passive));
   if (forces.length) sections.push(['polygon', L('Resultierende und Zerlegung', 'Resultants and components'), forces]);
   if (ep.ratio && finite(ep.ratio.value) && ctx.area !== 'wall') sections.push(['check', '', [ratioStep(ctx, ep.ratio)]]);
   const titled = ctx.wallParts ? true : ctx.area !== 'wall' && sections.length > 1;
@@ -1386,10 +1482,10 @@ function solutionHtml(model, ep, extra, opts) {
     return foreignSolution(() => AREA_SOLUTIONS.sheet(model, ep, more.sheetPile, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch }), 'sheet').html;
   }
   if (ctx.area === 'wall') {
-    // Stützmauer: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte (ohne Kräfteparallelogramme, mit
+    // Stützmauer: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte (mit
     // Abschnittstiteln), dann Gewichte, Momente und Nachweise – wallSolution fügt die Erddruck-Schritte nach Schritt 1 ein
-    ctx.noPolygon = true;
     ctx.wallParts = true;
+    ctx.wall = more.wall; // Kippachse und Angriffspunkte für den Satz zu E_av (wallForceNote)
     let earthCount = 0;
     const earth = (start) => {
       ctx.n = start - 1;
