@@ -4,14 +4,18 @@ import { Chess } from '../vendor/chess.js/chess.js';
 import { WhyShow } from './why-show.js';
 import { el } from './board.js';
 import { glow } from './glow.js';
+import { isEnglish, t, tr } from './lang.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const WALK_MS = 620;
 // So lange nimmt ein Knopf nichts an, der eben an die Stelle eines anderen kam: Rasche Klicks auf dieselbe Stelle spielten sonst den Zug.
 // Er ist währenddessen blass (why.css .is-new); klickt man weiter, beginnt die Zeit von vorn
 const SWAP_MS = 450;
-const SHORT = { 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Dabei bleiben', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Zurück zur neuen Partie': 'Zurück', 'Zur neuen Partie': 'Neue Partie', 'Nächsten Zug zeigen': 'Zeigen', 'Allein weiterspielen': 'Allein weiter' };
-const shortOf = (label) => SHORT[label] || (label.startsWith('Lektion „') ? 'Lektion' : label);
+// am Handy
+const SHORT = Object.fromEntries(Object.entries({ 'Nochmals versuchen': 'Nochmals', 'Selbst versuchen': 'Versuchen', 'Besseren Zug zeigen': 'Zeigen', Weiterspielen: 'Dabei bleiben', 'Bei deinem Zug bleiben': 'Dabei bleiben', 'Ab hier weiterspielen': 'Ab hier spielen', 'Diesen Zug spielen': 'Spielen', 'Zurück zur Partie': 'Zurück', 'Zurück zur neuen Partie': 'Zurück', 'Zur neuen Partie': 'Neue Partie', 'Nächsten Zug zeigen': 'Zeigen', 'Allein weiterspielen': 'Allein weiter' }).map((pair) => pair.map((text) => t(text))));
+// so beginnt die Beschriftung aller Knöpfe zu einer Lektion
+const LESSON = tr`Lektion „${'|'}“`.split('|')[0];
+const shortOf = (label) => SHORT[label] || (label.startsWith(LESSON) ? t('Lektion') : label);
 
 export class CoachShow extends WhyShow {
   constructor(options) {
@@ -61,7 +65,7 @@ export class CoachShow extends WhyShow {
   }
 
   play(index, auto) {
-    const { steps } = this.why, actions = [...(typeof this.actions === 'function' ? this.actions(steps[index]) : this.actions), ...(this.closing ? [{ label: 'Schliessen', run: () => this.close() }] : [])];
+    const { steps } = this.why, actions = [...(typeof this.actions === 'function' ? this.actions(steps[index]) : this.actions), ...(this.closing ? [{ label: t('Schliessen'), run: () => this.close() }] : [])];
     const held = [...this.row.children].indexOf(document.activeElement);
     this.firm = Boolean(actions.at(-1)?.firm);
     const before = [...this.row.children].map((one) => one.getAttribute('aria-label'));

@@ -2,6 +2,8 @@
 // refresh() alles neu und startet die Suche für die neue Stellung. Antworten zu alten Stellungen werden über
 // turnId verworfen.
 import { Chess } from '../vendor/chess.js/chess.js';
+import { t, tr, isEnglish } from './lang.js';
+import { VOICES } from './voices.js';
 import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
 import { SNOW, BAYERN, initLooks, keepLook } from './look.js';
@@ -15,6 +17,7 @@ import { explainMove, freeFirst, asRated, stillFalls, varyStarts, explainThreat,
 import { LEADS, TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
+import { initLangSwitch } from '../shared/i18n.js';
 import { toast } from '../shared/flash.js';
 import { sfx, shot, readySound, moveCues, shotCues, initSound, glowSound, music, readyMusic } from './sound.js';
 import { TRACK, dancePlan } from './dance.js';
@@ -79,6 +82,8 @@ let typedPromotion = false;    // der Zug war getippt: Nach Esc geht es im Einga
 let replaced = null;          // Partie, die ein Link beim Öffnen ersetzt hat
 let invited = null;           // Raumcode aus einem Einladungslink (#partie-…)
 let fresh = false;            // erster Besuch ohne Link: Begrüssung zeigen
+let foreign = false;          // die gespeicherte Partie stammt aus der anderen Sprache: respell()
+let respelling = 0;           // läuft es noch, sind die Sätze gemischt (lang „both“): Nach einem Neuladen fängt jede Sprache von vorne an
 let badLink = '';             // was zu einem kaputten oder abgebrochenen Link zu sagen ist
 const analysis = new Map();   // FEN → Rangliste
 let motion = null;            // Bewegung für das nächste Zeichnen: { kind: 'slow' | 'fast', prev: FEN davor, cue(name, info), land(), to: FEN danach, skip() }
@@ -97,7 +102,7 @@ let helpTimer = 0;            // die Erklärung zur gewählten Figur kommt erst 
 let soundAt = 0;              // wann zuletzt ein eigener Klang ausgelöst wurde (der allgemeine Klick schweigt dann)
 
 const engine = new Engine();
-const LOADING = 'Chessie lädt noch …';     // langsames Netz: Stockfish ist noch unterwegs
+const LOADING = t('Chessie lädt noch …');     // langsames Netz: Stockfish ist noch unterwegs
 
 // ---------- Partie gegen ein Gegenüber (online.js, Spielraum in worker/) ----------
 const ROOM = 'chessie-online';       // { code, token, color }: die laufende Partie gegen ein Gegenüber
@@ -155,7 +160,7 @@ const coachShow = new CoachShow({ ...showing, strip: $('coach'), onStep: () => {
 // Das Brett oder die Eingabe ist gerade nicht dran: sagen, was man tun soll, statt nur zu piepsen
 function chooseFirst() {
   sfx('illegal');
-  showEvent($('noticeEvent'), { title: 'Chessie wartet', text: CHOOSE_FIRST }, { place: away(state.cursor ? state.moves[state.cursor - 1].slice(2, 4) : 'e4') });
+  showEvent($('noticeEvent'), { title: t('Chessie wartet'), text: CHOOSE_FIRST }, { place: away(state.cursor ? state.moves[state.cursor - 1].slice(2, 4) : 'e4') });
 }
 // Nach dem eigenen Fehler zeigt Chessie, was schiefging, und wartet so lange mit ihrem Zug. Das geht auch mit „Hilfen aus“
 const coaching = () => state.coach && state.mode === 'play' && !friend() && !engineError;
@@ -243,17 +248,17 @@ function endQuest() { sound('undo'); leaveQuest(); quiet(); refresh(); }
 
 // die Tafel zur Aufgabe, je nachdem, wie weit man ist
 function showQuest() {
-  const { spot, played, better, tries, same, done } = quest, head = () => RECALL.head, home = { label: 'Zur neuen Partie', run: endQuest };
+  const { spot, played, better, tries, same, done } = quest, head = () => RECALL.head, home = { label: t('Zur neuen Partie'), run: endQuest };
   const why = spot.why ? [{ text: spot.why.join(' '), say: spot.why }] : [], move = { better: germanSan(better.san), betterUci: spot.better, betterPhrase: movePhrase(better) };
   if (done === 'shown') { coachShow.begin([betterStep({ ...move, before: spot.fen, why, many: Boolean(spot.many), letters: letters() }, variety)], { head, keep: true, actions: [home] }); return; }
   if (done === 'solved') {
-    const uci = state.moves[0], grade = state.grades[0]?.grade, thought = `Chessie dachte an ${letters() ? move.better : moveWords(move.betterPhrase)}.`;
-    const text = chess.isCheckmate() ? 'Das ist matt.' : uci === spot.better ? why[0]?.text || '' : `${['best', 'good'].includes(grade) ? 'Dein Zug ist auch gut. ' : ''}${thought}`;
+    const uci = state.moves[0], grade = state.grades[0]?.grade, thought = tr`Chessie dachte an ${letters() ? move.better : moveWords(move.betterPhrase)}.`;
+    const text = chess.isCheckmate() ? t('Das ist matt.') : uci === spot.better ? why[0]?.text || '' : `${['best', 'good'].includes(grade) ? `${t('Dein Zug ist auch gut.')} ` : ''}${thought}`;
     coachShow.begin([{ title: quest.praise, text, say: [quest.praise, ...(uci === spot.better && !chess.isCheckmate() ? spot.why || [] : [])], fen: chess.fen(), last: [uci.slice(0, 2), uci.slice(2, 4)], arrows: [], move: null }], { head, keep: true, actions: [home] });
     return;
   }
-  const leave = { label: 'Zurück zur neuen Partie', run: endQuest }, solve = { label: 'Besseren Zug zeigen', run: showSolution }, open = { head, trying: true, keep: true, cancel: endQuest };
-  if (state.cursor) { coachShow.begin([{ title: 'Einen Moment …', text: 'Chessie schaut sich deinen Zug an.', say: [] }], { ...open, actions: [leave] }); return; }
+  const leave = { label: t('Zurück zur neuen Partie'), run: endQuest }, solve = { label: t('Besseren Zug zeigen'), run: showSolution }, open = { head, trying: true, keep: true, cancel: endQuest };
+  if (state.cursor) { coachShow.begin([{ title: t('Einen Moment …'), text: t('Chessie schaut sich deinen Zug an.'), say: [] }], { ...open, actions: [leave] }); return; }
   const arrows = [{ from: played.from, to: played.to, kind: 'mine' }], [title, text] = tries && !same ? variety.pick(RETRY).split('. ') : [];
   const step = same ? { title: RECALL.same, text: RECALL.ask, say: [RECALL.same, RECALL.ask] } : tries ? { title: `${title}.`, text, say: [`${title}. ${text}`] }
     : { title: RECALL.ask, text: `${RECALL.lead} ${letters() ? germanSan(played.san) : moveWords(movePhrase(played))}. ${RECALL.theme[spot.theme]}`, say: recallPhrases(quest) };
@@ -265,7 +270,7 @@ function showQuest() {
     coachShow.begin([{ ...step, text: say.join(' '), say, arrows }], { ...open, hint: from, actions: [solve, leave] });
     drawArrows();
   };
-  coachShow.begin([{ ...step, arrows }], { ...open, actions: [{ label: 'Hinweis', run: hint }, solve, leave] });
+  coachShow.begin([{ ...step, arrows }], { ...open, actions: [{ label: t('Hinweis'), run: hint }, solve, leave] });
 }
 function showSolution() { quest.done = 'shown'; noteAnswer(quest, 'shown'); quiet(); variety.begin(); refresh(); }
 
@@ -338,7 +343,7 @@ function choose(uci) {
   sound('threat');
   const back = () => { asking = false; coachShow.stop(); quiet(); if (retry === state.cursor) tryAgain(retry); else if (mating()) showMate(); draw(); };
   coachShow.begin([{ ...words(DRAWN[kind]), say: [DRAWN[kind]], arrows: [{ from: move.from, to: move.to, kind: 'threat' }] }], {
-    head: () => `Dein Zug: ${germanSan(move.san)}`, trying: true, cancel: back, actions: [{ label: 'Anders ziehen', run: back }, { label: 'Trotzdem ziehen', run: () => play(uci, true) }],
+    head: () => tr`Dein Zug: ${germanSan(move.san)}`, trying: true, cancel: back, actions: [{ label: t('Anders ziehen'), run: back }, { label: t('Trotzdem ziehen'), run: () => play(uci, true) }],
   });
   draw();
 }
@@ -363,8 +368,8 @@ function showMate() {
   shown = line.pv[0];
   propose(shown);
   variety.begin();
-  coachShow.begin([{ title: `Nächster Zug: ${letters() ? germanSan(move.san) : moveWords(movePhrase(move))}`, text: why.text, say: [variety.pick(LEADS.best), ...movePhrase(move), ...variety.vary(why.say)], fen, arrows: [{ ...at, kind: 'rank1' }], move: at }], {
-    head: () => (line.mate > 0 ? `Matt in ${line.mate} ${line.mate > 1 ? 'Zügen' : 'Zug'}` : 'Mattsetzen'), trying: true, actions: [{ label: 'Diesen Zug spielen', run: () => choose(line.pv[0]) }, { label: 'Allein weiterspielen', run: () => endMating() }],
+  coachShow.begin([{ title: tr`Nächster Zug: ${letters() ? germanSan(move.san) : moveWords(movePhrase(move))}`, text: why.text, say: [variety.pick(LEADS.best), ...movePhrase(move), ...variety.vary(why.say)], fen, arrows: [{ ...at, kind: 'rank1' }], move: at }], {
+    head: () => (line.mate > 0 ? (line.mate > 1 ? tr`Matt in ${line.mate} Zügen` : tr`Matt in ${line.mate} Zug`) : t('Mattsetzen')), trying: true, actions: [{ label: t('Diesen Zug spielen'), run: () => choose(line.pv[0]) }, { label: t('Allein weiterspielen'), run: () => endMating() }],
   });
   drawArrows();
   return true;
@@ -379,11 +384,11 @@ function offerMate() {
   const queen = chess.findPiece({ type: 'q', color: state.color }).length > 0, lesson = LESSONS.find(({ id }) => id === (queen ? 'damenmatt' : 'turmmatt'));
   state.mating = 'asked';
   save();
-  coachShow.begin([{ title: MATING.offer, text: near ? near.text : 'Das Matt lässt noch auf sich warten.', say: [...(near?.say || []), MATING.offer] }], {
-    head: () => 'Gewonnenes Endspiel', trying: true, actions: [
-      { label: 'Nächsten Zug zeigen', run: () => { state.mating = 'on'; save(); quiet(); if (!showMate()) endMating(); } },
-      { label: `Lektion „${lesson.title}“`, run: () => toLesson(lesson.id) },
-      { label: 'Nein, danke', run: endMating }],
+  coachShow.begin([{ title: MATING.offer, text: near ? near.text : t('Das Matt lässt noch auf sich warten.'), say: [...(near?.say || []), MATING.offer] }], {
+    head: () => t('Gewonnenes Endspiel'), trying: true, actions: [
+      { label: t('Nächsten Zug zeigen'), run: () => { state.mating = 'on'; save(); quiet(); if (!showMate()) endMating(); } },
+      { label: tr`Lektion „${lesson.title}“`, run: () => toLesson(lesson.id) },
+      { label: t('Nein, danke'), run: endMating }],
   });
   return true;
 }
@@ -424,9 +429,9 @@ function explainLast(current, again = false) {
       lastTold = { fen: fens[index + 1], steps };
       prepare(steps.flatMap(({ say }) => say));
       if (!again) { halted = { game: state.game, ply: index, since: performance.now() }; jot((game) => { Object.assign(game.slips.findLast(({ ply }) => ply === index) || {}, { halt: 1, ...(short && { short: 1 }) }); noteSpot(game, { ...state.grades[index], ply: index, fen: fens[index], uci: state.moves[index], when: Date.now() }); }); }
-      const toIt = lesson >= 0 && !learn.done(lesson) ? [{ label: `Lektion „${LESSONS[lesson].title}“`, run: () => toLesson(LESSONS[lesson].id) }] : [];
+      const toIt = lesson >= 0 && !learn.done(lesson) ? [{ label: tr`Lektion „${LESSONS[lesson].title}“`, run: () => toLesson(LESSONS[lesson].id) }] : [];
       // Esc spielt den Zug nicht und öffnet auch keine Lektion: Es entscheidet ein Knopf
-      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), ...(toIt.length && { cancel: () => coachShow.nudge() }), actions: [{ label: 'Nochmals versuchen', run: () => { pressed('retry'); tryAgain(index); } }, { label: 'Besseren Zug zeigen', run: () => { pressed('show'); showBetter(index); } }, { label: 'Weiterspielen', run: () => { pressed('go'); waiting(); }, firm: true }, ...toIt] });
+      coachShow.begin(steps, { again, also: [betterStep(momentOf(index))].filter(Boolean), head: () => headOf(index), sign: ({ fen }) => (fen === fens[index + 1] ? signOf(index) : null), ...(toIt.length && { cancel: () => coachShow.nudge() }), actions: [{ label: t('Nochmals versuchen'), run: () => { pressed('retry'); tryAgain(index); } }, { label: t('Besseren Zug zeigen'), run: () => { pressed('show'); showBetter(index); } }, { label: t('Weiterspielen'), run: () => { pressed('go'); waiting(); }, firm: true }, ...toIt] });
       drawStatus();
       drawFeedback();
     });
@@ -443,9 +448,9 @@ function tryAgain(index) {
   retry = index;
   tried = { index, uci: state.moves[index], loss: state.grades[index]?.loss ?? 100 };
   variety.begin();
-  const words = variety.pick(RETRY), [title, text] = words.split('. '), step = { title, text: letters() ? `Findest du etwas Besseres als ${sans[index]}?` : text, say: [words] };
+  const words = variety.pick(RETRY), [title, text] = words.split('. '), step = { title, text: letters() ? tr`Findest du etwas Besseres als ${sans[index]}?` : text, say: [words] };
   drawStatus();
-  const stay = stayButton(index), show = { label: 'Besseren Zug zeigen', run: () => showBetter(index) };
+  const stay = stayButton(index), show = { label: t('Besseren Zug zeigen'), run: () => showBetter(index) };
   const hint = () => {
     const from = state.grades[index].betterUci.slice(0, 2), { type } = chess.get(from);
     propose(state.grades[index].betterUci);
@@ -455,7 +460,7 @@ function tryAgain(index) {
     coachShow.begin([{ ...step, text: say.join(' '), say }], { head: () => headOf(index), trying: true, keep: true, hint: from, actions: [show, stay] });
     drawArrows();
   };
-  coachShow.begin([step], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: 'Hinweis', run: hint }, show, stay] });
+  coachShow.begin([step], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: t('Hinweis'), run: hint }, show, stay] });
 }
 
 // der bessere Zug, vorgemacht in der Stellung davor: Man kann ihn gleich selbst ziehen, mit dem Knopf oder auf dem Brett
@@ -466,14 +471,14 @@ function showBetter(index) {
   propose(state.grades[index].betterUci);
   variety.begin();
   const playIt = () => { given = true; echo = 0; play(state.grades[index].betterUci, true); };
-  coachShow.begin([betterStep(momentOf(index), variety)], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: 'Diesen Zug spielen', run: playIt }, stayButton(index)] });
+  coachShow.begin([betterStep(momentOf(index), variety)], { head: () => headOf(index), trying: true, keep: true, actions: [{ label: t('Diesen Zug spielen'), run: playIt }, stayButton(index)] });
   draw();
 }
 
 // doch nicht anders ziehen: zurück ans Ende der Partie; war es der letzte Zug, zieht dann Chessie
 const stayButton = (index) => {
   const firm = state.moves.length === index + 1 && !new Chess(fens[index + 1]).isGameOver();
-  return { label: firm ? (letters() ? `Bei ${sans[index]} bleiben` : 'Bei deinem Zug bleiben') : 'Zurück zur Partie', firm, run: () => goTo(state.moves.length) };
+  return { label: firm ? (letters() ? tr`Bei ${sans[index]} bleiben` : t('Bei deinem Zug bleiben')) : t('Zurück zur Partie'), firm, run: () => goTo(state.moves.length) };
 };
 
 // Vorführung zu einem oder mehreren eigenen Zügen der Partie, jeweils mit dem besseren Zug
@@ -489,14 +494,14 @@ function review(list) {
     const moment = momentOf(index), own = coachSteps(moment, variety);
     // zuerst selbst suchen: Die Lösung kommt erst auf Knopfdruck
     if (moment.grade !== 'found' && moment.betterUci) { if (!friend()) own.at(-1).wait = true; own.push({ ...betterStep(moment, variety), solved: true }); }
-    if (list.length > 1 || i) Object.assign(own[0], { title: `Moment ${i + 1} von ${list.length}, Zug ${moveNumber(index)}`, text: `${own[0].title}. ${own[0].text}` });
+    if (list.length > 1 || i) Object.assign(own[0], { title: tr`Moment ${i + 1} von ${list.length}, Zug ${moveNumber(index)}`, text: `${own[0].title}. ${own[0].text}` });
     if (!i && list.length > 1) own[0].say = [MOMENTS, ...own[0].say];
     return own.filter(Boolean).map((step) => ({ ...step, index }));
   });
   prepare(steps.slice(0, 4).flatMap(({ say }) => say));
   // gegen ein Gegenüber lässt sich nichts nochmals spielen
-  coachShow.begin(steps, { head: ({ index }) => headOf(index), sign: ({ index, fen }) => (fen === fens[index + 1] ? signOf(index) : null), onClose: () => { backToEnd(); draw(); }, actions: ({ index, wait, solved }) => (friend() || state.grades[index].grade === 'found' ? [] : solved ? [{ label: 'Ab hier weiterspielen', run: () => showBetter(index) }]
-    : [{ label: 'Selbst versuchen', run: () => tryAgain(index) }, ...(wait ? [{ label: 'Besseren Zug zeigen', run: () => coachShow.next() }] : [])]) });
+  coachShow.begin(steps, { head: ({ index }) => headOf(index), sign: ({ index, fen }) => (fen === fens[index + 1] ? signOf(index) : null), onClose: () => { backToEnd(); draw(); }, actions: ({ index, wait, solved }) => (friend() || state.grades[index].grade === 'found' ? [] : solved ? [{ label: t('Ab hier weiterspielen'), run: () => showBetter(index) }]
+    : [{ label: t('Selbst versuchen'), run: () => tryAgain(index) }, ...(wait ? [{ label: t('Besseren Zug zeigen'), run: () => coachShow.next() }] : [])]) });
 }
 
 // ---------- Zustand ----------
@@ -517,9 +522,10 @@ const threatShown = () => Boolean(threat) && !thinking && (help() === 'always' |
 const puzzling = () => retry >= 0 && retry === state.cursor && !helped;
 const revealed = () => (help() === 'always' && !puzzling()) || (help() === 'tip' && tipStage >= 2);
 
+const LANG = isEnglish() ? 'en' : 'de';
 function save() {
   // mitten in der Aufgabe bleibt die neue Partie gespeichert
-  try { localStorage.setItem(STORE, JSON.stringify(quest ? { ...state, ...quest.before } : state)); } catch { /* ohne Speicher geht es auch */ }
+  try { localStorage.setItem(STORE, JSON.stringify({ ...state, ...quest?.before, lang: respelling ? 'both' : LANG })); } catch { /* ohne Speicher geht es auch */ }
 }
 
 function restore() {
@@ -545,6 +551,7 @@ function restore() {
       const grades = Object.fromEntries(Object.entries(saved.grades || {}).filter(([, grade]) => GRADES[grade?.grade] && (['best', 'good'].includes(grade.grade) || typeof grade.betterUci === 'string')));
       const rival = Array.isArray(saved.rival) ? saved.rival.filter((index) => Number.isInteger(index) && index >= 0 && index < saved.moves.length) : [];
       Object.assign(state, { startFen: saved.startFen, moves: saved.moves, cursor, grades, rival, game: Number(saved.game) || 0 });
+      foreign = (saved.lang || 'de') !== LANG;
     } catch { /* ungültige Partie: Grundstellung */ }
   }
   if (!saved) state.mode = 'learn';                        // erster Besuch: mit den Lektionen anfangen
@@ -563,10 +570,10 @@ function restore() {
     replaced = snapshot();
     const { startFen, moves, cut } = linked;
     Object.assign(state, { startFen, moves, cursor: moves.length, grades: {}, rival: [], game: 0, mode: 'analyse' });
-    if (cut) badLink = 'Der Link war nicht vollständig. Geladen ist die Partie bis zum letzten ganzen Zug.';
+    if (cut) badLink = t('Der Link war nicht vollständig. Geladen ist die Partie bis zum letzten ganzen Zug.');
     history.replaceState(null, '', location.pathname + location.search);
   } else if (/^#(z=|fen=|partie-)/.test(location.hash)) {
-    badLink = 'Dieser Link ist unvollständig oder kaputt. Lass ihn dir nochmals schicken.';
+    badLink = t('Dieser Link ist unvollständig oder kaputt. Lass ihn dir nochmals schicken.');
     history.replaceState(null, '', location.pathname + location.search);
   }
   // erster Besuch, nicht über einen geteilten Link; auch noch nach einem Neuladen, solange nichts gespielt ist (welcome()
@@ -595,7 +602,7 @@ function keyHint(button) {
   const fixed = HINTS[button.id] || { '-1': '←', 1: '→', 0: 'Esc' }[button.dataset.why] || (button.id === 'lessonBack' && '←') || (button.matches('.notice-close, .keys-close') && 'Esc');
   if (fixed) return fixed;
   if (whyShow.active && !coachShow.active && $('noticeResult').hidden) return '';
-  if (button === mainButton()) return 'Leertaste';
+  if (button === mainButton()) return t('Leertaste');
   const index = pickButtons().indexOf(button);
   return index >= 0 && index < 9 ? String(index + 1) : '';
 }
@@ -620,8 +627,8 @@ const keyDeeds = {
   flip: () => pressAnywhere('flipButton'),
   // gegen ein Gegenüber wäre die Partie weg: dort nur mit dem Knopf. Mitten in der Partie zweimal N: Wer „Nf3“ tippt, meint den Springer
   new() {
-    if (friend()) { toast('Gegen ein Gegenüber geht das nur mit dem Knopf „Neu“.'); return; }
-    if (!learning() && state.moves.length && !endOf() && performance.now() - newAsked > NEW_AGAIN) { newAsked = performance.now(); toast('Neue Partie? Dann drück nochmals N.', { duration: NEW_AGAIN }); return; }
+    if (friend()) { toast(t('Gegen ein Gegenüber geht das nur mit dem Knopf „Neu“.')); return; }
+    if (!learning() && state.moves.length && !endOf() && performance.now() - newAsked > NEW_AGAIN) { newAsked = performance.now(); toast(t('Neue Partie? Dann drück nochmals N.'), { duration: NEW_AGAIN }); return; }
     newAsked = -NEW_AGAIN;
     pressAnywhere('newButton');
   },
@@ -638,10 +645,10 @@ function cutHere() {
 }
 
 // Die Partie wurde ersetzt: Die alte lässt sich eine Weile zurückholen
-const bringBack = (before) => { Object.assign(state, before); previous = null; quiet(); hideEvent($('noticeEvent')); rebuild(); refresh(); };
+const bringBack = (before) => { Object.assign(state, before); previous = null; quiet(); hideEvent($('noticeEvent')); rebuild(); if (foreign && before === replaced) respell(); refresh(); };
 function offerBack(text, before) {
   if (!before.moves.length) return;
-  toast(text, { duration: 8000, action: { label: 'Zurückholen', run: () => bringBack(before) } });
+  toast(text, { duration: 8000, action: { label: t('Zurückholen'), run: () => bringBack(before) } });
 }
 
 function rebuild() {
@@ -723,7 +730,7 @@ try { safeStore = localStorage; } catch { /* ohne Speicher: Jede Eröffnung leuc
 // Solange die Vorführung läuft, wartet ein neuer Zug (motion); danach zeichnet draw() ihn wie sonst. Hält dann schon die Erklärtafel
 // das Brett, läuft er nicht mehr; was auf sein Aufsetzen wartet (landed), geht trotzdem weiter. Steht das Schlussfenster noch
 // aus (endDue: die Figuren jubeln), erzählt nur die Stimme
-const stage = new OpeningStage({ board: () => board, voice: () => (voiceId() === 'anna' ? 1 : 0), sign: $('stageSign'), free: () => !coachShow.active && !whyShow.active && !dancing && endDue !== state.moves.join() && ($('noticeResult').hidden || $('noticeResult').classList.contains('beside')), onBegin: () => { unpoint(); verdict.clear(); hideEvent($('noticeEvent')); }, onEnd: () => queueMicrotask(() => {
+const stage = new OpeningStage({ board: () => board, voice: () => Math.max(0, VOICES.findIndex(({ id }) => id === voiceId())), sign: $('stageSign'), free: () => !coachShow.active && !whyShow.active && !dancing && endDue !== state.moves.join() && ($('noticeResult').hidden || $('noticeResult').classList.contains('beside')), onBegin: () => { unpoint(); verdict.clear(); hideEvent($('noticeEvent')); }, onEnd: () => queueMicrotask(() => {
   if (stage.on) return;
   if (motion?.skip && (coachShow.holds || coachShow.rolling)) { motion.skip(); landed.then(() => hideEvent($('noticeEvent'))); }
   draw();
@@ -894,7 +901,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     const done = (value) => { open = false; closePromotion = () => {}; box.hidden = true; box.replaceChildren(); box.onclick = box.onkeydown = box.onpointerdown = null; resolve(value); };
     const words = {}, head = document.createElement('p');
     head.className = 'head';
-    head.textContent = 'Was soll dein Bauer werden?';
+    head.textContent = t('Was soll dein Bauer werden?');
     box.append(head);
     for (const type of ['q', 'r', 'b', 'n']) {
       const choice = document.createElement('div');
@@ -916,10 +923,10 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     foot.className = 'foot';
     box.append(foot);
     const show = async () => {
-      foot.textContent = 'Chessie prüft die vier Figuren …';
+      foot.textContent = t('Chessie prüft die vier Figuren …');
       const rated = await rate();
       if (!open) return;
-      foot.textContent = rated ? rated.reason || '' : 'Im Moment geht das nicht.';
+      foot.textContent = rated ? rated.reason || '' : t('Im Moment geht das nicht.');
       for (const [type, word] of Object.entries(rated?.words || {})) {
         words[type].textContent = word;
         words[type].parentElement.classList.toggle('best', type === rated.best);
@@ -930,7 +937,7 @@ function askPromotion(color, { rate = null, now = false } = {}) {
     else if (rate) {
       const tip = document.createElement('button');
       tip.type = 'button';
-      tip.textContent = 'Tipp';
+      tip.textContent = t('Tipp');
       tip.onclick = (event) => { event.stopPropagation(); sound('tip'); show(); };
       foot.append(tip);
     }
@@ -979,7 +986,7 @@ function play(uci, byPlayer) {
   motion = { kind: byPlayer ? 'fast' : 'slow', prev, cue, land: () => { cue('land'); done(); }, to: chess.fen(), skip: done };
   refresh(byPlayer);
   announce(move, game, ply);
-  if (whole && !game.isGameOver()) offerBack('Es geht ab hier weiter.', whole);      // sonst steht der Knopf im Schlussfenster
+  if (whole && !game.isGameOver()) offerBack(t('Es geht ab hier weiter.'), whole);      // sonst steht der Knopf im Schlussfenster
 }
 
 // Name der Eröffnung, die genau mit dem Zug zur Stellung ply neu erreicht ist (sonst null): wird einmal angesagt
@@ -1050,11 +1057,11 @@ function showEnd(result) {
     beside: document.querySelector('.explain-slot'),
     actions: [
       // der zweite Versuch aus dem Rückblick hat die Partie gleich beendet
-      ...(previous ? [{ label: 'Zurück zur alten Partie', run: () => bringBack(previous) }] : []),
-      { label: 'Neue Partie', run: () => $('newButton').click() },
+      ...(previous ? [{ label: t('Zurück zur alten Partie'), run: () => bringBack(previous) }] : []),
+      { label: t('Neue Partie'), run: () => $('newButton').click() },
       ...(why ? [{ label: why.title, run: showWhy }] : []),
       ...(moments().length ? [momentsAction()] : []),
-      ...(previous ? [] : [{ label: 'Partie ansehen', run: () => { state.mode = 'analyse'; goTo(0); toast('Mit ↷ gehst du Zug für Zug durch die Partie.'); } }]),
+      ...(previous ? [] : [{ label: t('Partie ansehen'), run: () => { state.mode = 'analyse'; goTo(0); toast(t('Mit ↷ gehst du Zug für Zug durch die Partie.')); } }]),
     ],
   });
   showCoach($('noticeResult'));
@@ -1066,16 +1073,16 @@ function endNote() {
   const moves = state.moves.map((uci, i) => new Chess(fens[i]).move(fromUci(uci))), thought = closing(book.games, state.game, { fell: fallen(moves, state.color), kept: (ply) => isNotable(state.grades[ply]?.grade) }), note = closingNote(thought);
   const told = thought?.kind === 'again' ? thought.theme : undefined;
   if (book.game(state.game) && book.game(state.game).told !== told) book.change(state.game, {}, (game) => { game.told = told; });
-  return note && { ...note, action: note.lesson ? { label: `Lektion dazu: „${LESSONS.find(({ id }) => id === note.lesson).title}“`, run: () => toLesson(note.lesson) } : null };
+  return note && { ...note, action: note.lesson ? { label: tr`Lektion dazu: „${LESSONS.find(({ id }) => id === note.lesson).title}“`, run: () => toLesson(note.lesson) } : null };
 }
 
-const momentsLabel = () => (moments().length > 1 ? 'Wichtigste Momente' : 'Wichtigster Moment');
+const momentsLabel = () => (moments().length > 1 ? t('Wichtigste Momente') : t('Wichtigster Moment'));
 const momentsAction = () => ({ key: 'moments', label: momentsLabel(), run: () => review(moments()) });
 // das Schlussfenster geht auf langsamen Geräten auf, bevor der letzte Zug eingestuft ist: Zahlen und Knopf nachtragen
 function completeEnd() {
   setCounts($('noticeResult'), ownCounts());
   setNote($('noticeResult'), endNote(), true);
-  if (moments().length) addAction($('noticeResult'), momentsAction(), 'Partie ansehen');
+  if (moments().length) addAction($('noticeResult'), momentsAction(), t('Partie ansehen'));
   if (!$('noticeResult').hidden) showCoach($('noticeResult'));
 }
 
@@ -1139,7 +1146,7 @@ async function refresh(byPlayer = false) {
   asking = false;
   shown = '';
   // die Hilfe beim Mattsetzen bleibt stehen, während Chessie zieht und rechnet
-  if (mating(!computerTurn())) coachShow.begin([computerTurn() ? { title: 'Chessie ist am Zug', text: 'Danach kommt dein nächster Zug.', say: [] } : { title: 'Einen Moment …', text: 'Chessie sucht deinen nächsten Zug zum Matt.', say: [] }], { head: () => 'Mattsetzen', trying: true, actions: [{ label: 'Allein weiterspielen', run: endMating }] });
+  if (mating(!computerTurn())) coachShow.begin([computerTurn() ? { title: t('Chessie ist am Zug'), text: t('Danach kommt dein nächster Zug.'), say: [] } : { title: t('Einen Moment …'), text: t('Chessie sucht deinen nächsten Zug zum Matt.'), say: [] }], { head: () => t('Mattsetzen'), trying: true, actions: [{ label: t('Allein weiterspielen'), run: endMating }] });
   if (quest) showQuest();
   findOffer();
   if (!byPlayer) { retry = quest ? 0 : -1; helped = given = false; }
@@ -1188,7 +1195,7 @@ async function refresh(byPlayer = false) {
     advise();
   } catch (error) {
     if (!engine.failed) { console.warn('Stockfish neu gestartet:', error.message); if (current()) refresh(); return; }
-    engineError = 'Der Schachcomputer lässt sich nicht laden. Du kannst trotzdem ziehen, aber ohne Tipps und ohne Chessie als Gegner.';
+    engineError = t('Der Schachcomputer lässt sich nicht laden. Du kannst trotzdem ziehen, aber ohne Tipps und ohne Chessie als Gegner.');
     console.error(error);
     if (current() && quest) { endQuest(); return; }
     if (current()) { thinking = false; draw(); }
@@ -1215,6 +1222,41 @@ async function analyse(index, movetime, current) {
 // Spielstärke Absicht
 const ownMove = (index) => index >= 0 && (state.mode === 'analyse' ? !state.rival.includes(index) : fens[index].split(' ')[1] === state.color);
 const needsGrade = () => state.mode === 'analyse' && ownMove(state.cursor - 1) && !state.grades[state.cursor - 1];
+
+// Was zu einem Zug, der nicht einfach gut war, in Worten dasteht
+const reasonsFor = ({ grade, piece, free, fades }, { best, line, before, uci, last, main, whyBest }) => (grade !== 'found' ? (piece || (free && !fades) ? namesPiece(main, before, best, whyBest) : [main].filter(Boolean)) : best.pv[0] === uci ? whyBest : explainMove(before, line, { best, last }).slice(0, 2));
+// loss: ungerundet; named: gegen Chessie steht „Du“ in „Vorher: … Jetzt: …“, sonst die Farbe
+function wordsFor(record, facts, why = reasonsFor(record, facts)) {
+  const { grade } = record, { best, score, reply, before, uci, played, reason, loss, named } = facts, better = new Chess(before).move(fromUci(best.pv[0]));
+  return {
+    better: germanSan(better.san), betterPhrase: movePhrase(better), why: why.map(({ trap, text, say, ...more }) => ({ text, say, ...(trap && { trap }), ...extras(more) })),
+    reason: ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? reason : null, ...(priceOf(grade, reason, before, uci, reply) && { price: reason }),
+    ...((grade === 'blunder' || loss >= MUCH) && { shift: [best, score].map((side) => scoreWords(forWhite(side, played.color), named)) }),
+  };
+}
+
+// Nach einem Wechsel DE | EN stehen die Sätze der gespeicherten Partie noch in der anderen Sprache. Aus den gemerkten Zugfolgen (calc)
+// entstehen sie neu, ohne Schachcomputer. Einstufungen aus der Zeit davor haben keine und fallen weg. Gerechnet wird mit der Partie vom
+// Anfang: Beginnt währenddessen eine neue, lässt sich die alte noch zurückholen
+async function respell() {
+  const { grades } = state, moves = [...state.moves], places = [...fens];
+  for (const [key, record] of Object.entries(grades)) if (record.betterUci && !record.calc?.best) delete grades[key];
+  respelling++;
+  for (const [key, record] of Object.entries(grades)) {
+    if (!record.betterUci) continue;
+    await pause(0);
+    try { inThisLanguage(record, Number(key), moves, places); } catch { if (grades[key] === record) delete grades[key]; }
+  }
+  respelling--;
+  save();
+  draw();
+}
+function inThisLanguage(record, index, moves, places) {
+  const uci = moves[index], { best, reply, score } = record.calc;
+  const before = places[index], played = new Chess(before).move(fromUci(uci)), last = index ? new Chess(places[index - 1]).move(fromUci(moves[index - 1])) : null, bad = record.grade !== 'found';
+  const reason = reply && bad ? settled(explainMistake(places[index + 1], reply, played), before, uci, best, reply, last) : null;
+  Object.assign(record, wordsFor(record, { ...record.calc, before, uci, last, played, reason, main: bad ? mainReason(before, uci, best, reply || null, { last }) : null, whyBest: explainMove(before, best, { best, last }).slice(0, 2), score, loss: record.shift ? MUCH : 0 }));
+}
 
 // eigenen Zug einstufen: Bewertung vorher (beste Wahl) gegen nachher
 async function gradeLastMove(current, aloud = false) {
@@ -1263,14 +1305,12 @@ async function gradeLastMove(current, aloud = false) {
   if (!['good', 'best'].includes(grade)) {
     // gelobt wird der gespielte Zug, auch wenn er nicht unter den berechneten war
     // (Stockfish zählt ein Matt ab dem Gegenzug; mitgezählt wird der eigene Zug)
-    const better = new Chess(before).move(fromUci(best.pv[0])), own = { ...score, ...(score.mate > 0 && !mated && { mate: score.mate + 1 }), pv: [uci, ...(reply?.pv || [])] };
-    const why = grade !== 'found' ? record.piece || (record.free && !record.fades) ? namesPiece(main, before, best, whyBest) : [main].filter(Boolean) : best.pv[0] === uci ? whyBest : explainMove(before, lines.find(({ pv }) => pv[0] === uci) || own, { best, last }).slice(0, 2);
+    const own = { ...score, ...(score.mate > 0 && !mated && { mate: score.mate + 1 }), pv: [uci, ...(reply?.pv || [])] };
+    const line = grade === 'found' && best.pv[0] !== uci ? lines.find(({ pv }) => pv[0] === uci) || own : null, calc = { best, score, ...(reply && { reply }), ...(line && { line }), named: opponentNamed() };
+    const facts = { ...calc, before, uci, last, played, main, reason, whyBest, loss }, why = reasonsFor(record, facts);
     Object.assign(record, {
-      better: germanSan(better.san), betterUci: best.pv[0], betterPhrase: movePhrase(better),
-      why: why.map(({ trap, text, say, ...more }) => ({ text, say, ...(trap && { trap }), ...extras(more) })), gifted, ...(severalGood(lines) && !['mate', 'forced-mate', 'wins'].includes(why[0]?.kind) && { many: true }),
-      reason: ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? reason : null, ...(priceOf(grade, reason, before, uci, reply) && { price: reason }),
-      ...((grade === 'blunder' || loss >= MUCH) && { shift: [best, score].map((side) => scoreWords(forWhite(side, played.color), opponentNamed())) }),
-      reply: reply?.pv[0] || '', still: winChance(score) >= SAFE,
+      betterUci: best.pv[0], gifted, ...(severalGood(lines) && !['mate', 'forced-mate', 'wins'].includes(why[0]?.kind) && { many: true }),
+      reply: reply?.pv[0] || '', still: winChance(score) >= SAFE, calc, ...wordsFor(record, facts, why),
     });
   }
   if (aloud) {
@@ -1358,10 +1398,10 @@ function syncRoom(room) {
   lastRoom = room;
   if (room.you !== state.color) { state.color = room.you; state.flipped = false; keepRoom({ ...online.room, color: room.you }); save(); }
   if (state.mode !== 'play') return;                       // gilt, sobald man zurück beim Spielen ist (Knopf „Spielen“)
-  if (joining) { joining = false; toast(`Du spielst ${SIDE[room.you]}.`); }
+  if (joining) { joining = false; toast(tr`Du spielst ${SIDE[room.you]}.`); }
   if (room.seated.w && room.seated.b && before && !(before.seated.w && before.seated.b)) { fanfare(); toast(FRIEND.joined); quiet(); tell(FRIEND.joined, 0.3); }
   adoptRoom(room);
-  if (room.error && room.error !== 'stale') toast('Dein Zug ist nicht angekommen. Die Partie steht wieder so wie beim Gegenüber.');
+  if (room.error && room.error !== 'stale') toast(t('Dein Zug ist nicht angekommen. Die Partie steht wieder so wie beim Gegenüber.'));
   if (room.resigned && before && !before.resigned) resignedNow(room.resigned);
 }
 
@@ -1374,7 +1414,7 @@ function adoptRoom(room) {
   if (keep === state.moves.length && keep === moves.length) { draw(); return false; }
   if (keep === state.moves.length && moves.length === keep + 1 && atEnd()) { play(moves[keep], false); return true; }
   const end = atEnd();
-  if (!end && moves.length > keep) toast('Dein Gegenüber hat gezogen. Mit ↷ kommst du zum letzten Zug.');
+  if (!end && moves.length > keep) toast(t('Dein Gegenüber hat gezogen. Mit ↷ kommst du zum letzten Zug.'));
   for (const key of Object.keys(state.grades)) if (Number(key) >= keep) delete state.grades[key];
   Object.assign(state, { startFen: room.startFen, moves: [...moves], rival: [], cursor: end ? moves.length : Math.min(state.cursor, keep) });
   rebuild();
@@ -1396,16 +1436,16 @@ function resignedNow(loser) {
 }
 
 function onlineHint() {
-  if (online.status === 'full') return 'In dieser Partie spielen schon zwei. Lass dir einen neuen Link schicken.';
-  if (online.status === 'gone') return 'Diese Partie ist abgelaufen. Mit „Neu“ startest du eine neue.';
-  if (!online.ready) return online.status === 'lost' ? 'Die Verbindung ist unterbrochen. Chessie versucht es von selbst wieder.' : 'Chessie verbindet mit dem Spielraum …';
-  if (!together()) return 'Schick die Einladung an die Person, gegen die du spielen willst. Sobald sie den Link öffnet, geht es los.';
-  if (resigned() || chess.isGameOver()) return 'Die Partie ist zu Ende. Mit „Neu“ startest du eine neue, mit neuem Link.';
-  if (!online.last.here[state.color === 'w' ? 'b' : 'w']) return 'Dein Gegenüber ist gerade nicht verbunden. Die Partie wartet.';
-  return 'Partie gegen dein Gegenüber. Die Hilfen sind aus, damit es fair bleibt.';
+  if (online.status === 'full') return t('In dieser Partie spielen schon zwei. Lass dir einen neuen Link schicken.');
+  if (online.status === 'gone') return t('Diese Partie ist abgelaufen. Mit „Neu“ startest du eine neue.');
+  if (!online.ready) return online.status === 'lost' ? t('Die Verbindung ist unterbrochen. Chessie versucht es von selbst wieder.') : t('Chessie verbindet mit dem Spielraum …');
+  if (!together()) return t('Schick die Einladung an die Person, gegen die du spielen willst. Sobald sie den Link öffnet, geht es los.');
+  if (resigned() || chess.isGameOver()) return t('Die Partie ist zu Ende. Mit „Neu“ startest du eine neue, mit neuem Link.');
+  if (!online.last.here[state.color === 'w' ? 'b' : 'w']) return t('Dein Gegenüber ist gerade nicht verbunden. Die Partie wartet.');
+  return t('Partie gegen dein Gegenüber. Die Hilfen sind aus, damit es fair bleibt.');
 }
 
-const onlineRefusal = () => (atEnd() ? onlineHint() : 'Geh mit ↷ zum letzten Zug, dann kannst du ziehen.');
+const onlineRefusal = () => (atEnd() ? onlineHint() : t('Geh mit ↷ zum letzten Zug, dann kannst du ziehen.'));
 
 // ---------- Anzeige ----------
 function draw() {
@@ -1467,35 +1507,35 @@ function drawBoard(last, kings, mate) {
 // Für Vorleseprogramme: die Stellung in Worten beim Brett, und Chessies Zug, sobald er gespielt ist
 const saidMove = { at: '' };
 function describe() {
-  const men = (color) => `${SIDE[color]}: ${['k', 'q', 'r', 'b', 'n', 'p'].flatMap((type) => { const at = chess.findPiece({ type, color }); return at.length ? `${at.length > 1 ? { r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern', q: 'Damen' }[type] : PIECE[type].name} ${at.join(', ')}` : []; }).join('; ')}.`;
+  const men = (color) => `${SIDE[color]}: ${['k', 'q', 'r', 'b', 'n', 'p'].flatMap((type) => { const at = chess.findPiece({ type, color }); return at.length ? `${at.length > 1 ? (isEnglish() ? { r: 'Rooks', b: 'Bishops', n: 'Knights', p: 'Pawns', q: 'Queens' } : { r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern', q: 'Damen' })[type] : PIECE[type].name} ${at.join(', ')}` : []; }).join('; ')}.`;
   $('boardWords').textContent = `${men(state.color)} ${men(state.color === 'w' ? 'b' : 'w')}`;
   const index = state.cursor - 1, at = `${index} ${state.moves[index]}`;
   if (index < 0 || at === saidMove.at) return;
   saidMove.at = at;
-  if (state.mode === 'play' && !ownMove(index)) $('moveWords').textContent = deedTexts(new Chess(fens[index]).move(fromUci(state.moves[index])), friend() ? 'Dein Gegenüber' : 'Chessie').join(' ');
+  if (state.mode === 'play' && !ownMove(index)) $('moveWords').textContent = deedTexts(new Chess(fens[index]).move(fromUci(state.moves[index])), friend() ? t('Dein Gegenüber') : 'Chessie').join(' ');
 }
 
 function drawStatus() {
   const side = SIDE[chess.turn()];
   let text;
-  if (chess.isCheckmate()) text = `Schachmatt! ${SIDE[chess.turn() === 'w' ? 'b' : 'w']} gewinnt.`;
-  else if (chess.isStalemate()) text = `Patt: ${side} hat keinen erlaubten Zug. Die Partie ist Remis.`;
-  else if (chess.isInsufficientMaterial()) text = 'Remis: Mit diesen Figuren kann niemand mehr mattsetzen.';
-  else if (chess.isThreefoldRepetition()) text = 'Remis: Die Stellung stand dreimal auf dem Brett.';
-  else if (chess.isDraw()) text = 'Remis nach der 50-Züge-Regel.';
-  else if (friend() && resigned()) text = resigned() === state.color ? 'Du hast aufgegeben.' : 'Dein Gegenüber hat aufgegeben. Du gewinnst!';
-  else if (friend() && !atEnd()) text = 'Rückblick: Mit ↷ geht es zurück zum letzten Zug.';
-  else if (friend() && !online.ready) text = { full: 'Diese Partie ist schon voll.', gone: 'Diese Partie gibt es nicht mehr.', lost: 'Verbindung unterbrochen …' }[online.status] || 'Verbinde …';
-  else if (friend() && !together()) text = 'Warte auf dein Gegenüber …';
-  else if (friend() && computerTurn()) text = 'Dein Gegenüber ist am Zug.';
-  else if (quest) text = quest.done ? 'Die neue Partie wartet auf dich.' : state.cursor ? 'Chessie überlegt …' : 'Du bist am Zug.';
-  else if (retry >= 0 && retry === state.cursor) text = 'Zweiter Versuch: Du bist am Zug.';
-  else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? 'Rückblick: Hier war Chessie am Zug.' : 'Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.';
-  else if (state.mode === 'play' && engineError) text = `${side} ist am Zug. Du ziehst beide Seiten.`;
-  else if (waiting) text = coachShow.active ? 'Chessie wartet. Wähle, wie es weitergeht.' : 'Chessie überlegt …';
-  else if (computerTurn()) text = engine.slow ? LOADING : 'Chessie überlegt …';
-  else if (state.mode === 'play') text = chess.inCheck() ? 'Schach! Du musst deinen König retten.' : 'Du bist am Zug.';
-  else text = `${side} ist am Zug.${chess.inCheck() ? ' Schach!' : ''}`;
+  if (chess.isCheckmate()) text = tr`Schachmatt! ${SIDE[chess.turn() === 'w' ? 'b' : 'w']} gewinnt.`;
+  else if (chess.isStalemate()) text = tr`Patt: ${side} hat keinen erlaubten Zug. Die Partie ist Remis.`;
+  else if (chess.isInsufficientMaterial()) text = t('Remis: Mit diesen Figuren kann niemand mehr mattsetzen.');
+  else if (chess.isThreefoldRepetition()) text = t('Remis: Die Stellung stand dreimal auf dem Brett.');
+  else if (chess.isDraw()) text = t('Remis nach der 50-Züge-Regel.');
+  else if (friend() && resigned()) text = resigned() === state.color ? t('Du hast aufgegeben.') : t('Dein Gegenüber hat aufgegeben. Du gewinnst!');
+  else if (friend() && !atEnd()) text = t('Rückblick: Mit ↷ geht es zurück zum letzten Zug.');
+  else if (friend() && !online.ready) text = { full: t('Diese Partie ist schon voll.'), gone: t('Diese Partie gibt es nicht mehr.'), lost: t('Verbindung unterbrochen …') }[online.status] || t('Verbinde …');
+  else if (friend() && !together()) text = t('Warte auf dein Gegenüber …');
+  else if (friend() && computerTurn()) text = t('Dein Gegenüber ist am Zug.');
+  else if (quest) text = quest.done ? t('Die neue Partie wartet auf dich.') : state.cursor ? t('Chessie überlegt …') : t('Du bist am Zug.');
+  else if (retry >= 0 && retry === state.cursor) text = t('Zweiter Versuch: Du bist am Zug.');
+  else if (state.mode === 'play' && !atEnd()) text = computerTurn() ? t('Rückblick: Hier war Chessie am Zug.') : t('Rückblick: Ziehst du hier, geht die Partie ab dieser Stellung weiter.');
+  else if (state.mode === 'play' && engineError) text = tr`${side} ist am Zug. Du ziehst beide Seiten.`;
+  else if (waiting) text = coachShow.active ? t('Chessie wartet. Wähle, wie es weitergeht.') : t('Chessie überlegt …');
+  else if (computerTurn()) text = engine.slow ? LOADING : t('Chessie überlegt …');
+  else if (state.mode === 'play') text = chess.inCheck() ? t('Schach! Du musst deinen König retten.') : t('Du bist am Zug.');
+  else text = `${tr`${side} ist am Zug.`}${chess.inCheck() ? ` ${t('Schach!')}` : ''}`;
   if ($('status').textContent !== text) $('status').textContent = text;
   $('resumeButton').hidden = !reviewing() || friend();
   // beim Spielen auch Gegner, Stärke und Farbe; gegen ein Gegenüber weder Stärke noch Hilfen, die Farbe steht fest
@@ -1514,7 +1554,7 @@ function drawStatus() {
   $('levelSelect').value = String(state.level);
   $('colorSelect').value = state.color;
   $('helpSelect').value = help();
-  $('levelHint').textContent = friend() ? onlineHint() : engineError || (state.mode === 'play' ? `Stufe ${LEVELS[state.level].name}: ${LEVELS[state.level].hint}.` : 'Du ziehst beide Seiten.');
+  $('levelHint').textContent = friend() ? onlineHint() : engineError || (state.mode === 'play' ? tr`Stufe ${LEVELS[state.level].name}: ${LEVELS[state.level].hint}.` : t('Du ziehst beide Seiten.'));
   $('undoButton').disabled = stepTarget(-1) === state.cursor;
   $('redoButton').disabled = atEnd();
 }
@@ -1527,11 +1567,11 @@ function drawPlayers() {
   const worth = (color) => Object.entries(onBoard[color]).reduce((sum, [type, n]) => sum + (type === 'k' ? 0 : VALUE[type] * n), 0);
   for (const [id, color] of [['topPlayer', top], ['bottomPlayer', top === 'w' ? 'b' : 'w']]) {
     const enemy = color === 'w' ? 'b' : 'w';
-    const away = !together() ? '· noch nicht da' : online.last.here[color] ? '' : '· nicht verbunden';
+    const away = !together() ? `· ${t('noch nicht da')}` : online.last.here[color] ? '' : `· ${t('nicht verbunden')}`;
     // reicht der Platz nicht, fällt die Farbe weg statt mitten im Wort abzubrechen (chessie.css)
     const who = (text, more = '') => `<span class="who">${text}</span> <span>(${SIDE[color]})</span>${more && ` <span>${more}</span>`}`;
-    const rival = friend() ? who('Gegenüber', away) : who('Chessie');
-    const name = state.mode === 'play' ? (color === state.color ? who('Du') : rival) : `<span class="who">${SIDE[color]}</span>`;
+    const rival = friend() ? who(t('Gegenüber'), away) : who('Chessie');
+    const name = state.mode === 'play' ? (color === state.color ? who(t('Du')) : rival) : `<span class="who">${SIDE[color]}</span>`;
     let taken = '';
     // je Art eine Figur, daneben die Anzahl ab zwei: so überlappt nichts, und die Leiste bleibt auch bei vielen Schlägen kurz
     for (const type of ['q', 'r', 'b', 'n', 'p']) {
@@ -1539,7 +1579,7 @@ function drawPlayers() {
       if (count > 0) taken += `<span class="group"><img src="${pieceImage(enemy, type)}" alt="">${count > 1 ? `<i>${count}</i>` : ''}</span>`;
     }
     const lead = worth(color) - worth(enemy);
-    $(id).innerHTML = `<strong class="${chess.turn() === color && !chess.isGameOver() ? 'turn' : ''}">${name}</strong><span class="captured"${taken ? ' title="Geschlagene Figuren"' : ''}><span class="pieces">${taken}</span>${lead > 0 ? `<b>+${lead}</b>` : ''}</span>`;
+    $(id).innerHTML = `<strong class="${chess.turn() === color && !chess.isGameOver() ? 'turn' : ''}">${name}</strong><span class="captured"${taken ? ` title="${t('Geschlagene Figuren')}"` : ''}><span class="pieces">${taken}</span>${lead > 0 ? `<b>+${lead}</b>` : ''}</span>`;
   }
 }
 
@@ -1563,19 +1603,19 @@ function drawMoves() {
     bar.classList.toggle('black-ahead', chance < 50);
     const text = over ? (chess.isCheckmate() ? '#' : '½') : scoreText(white);
     bar.lastElementChild.textContent = text.replace('−', '').replace('+', '');
-    bar.setAttribute('aria-label', over ? 'Partie beendet' : `Bewertung aus Sicht von ${SIDE[viewer()]} ${scoreText(forSide(lines[0], chess.turn(), viewer()))}: ${scoreWords(white, opponentNamed())}`);
-  } else bar.setAttribute('aria-label', 'Bewertung verdeckt');
+    bar.setAttribute('aria-label', over ? t('Partie beendet') : tr`Bewertung aus Sicht von ${SIDE[viewer()]} ${scoreText(forSide(lines[0], chess.turn(), viewer()))}: ${scoreWords(white, opponentNamed())}`);
+  } else bar.setAttribute('aria-label', t('Bewertung verdeckt'));
 
   $('movesCard').hidden = help() === 'off' || over || reviewing() || Boolean(engineError);
-  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? (engine.slow ? LOADING : 'Chessie rechnet …') : '';
-  $('depth').title = show && lines.length ? `Rechentiefe ${lines[0].depth}` : '';
+  $('depth').textContent = show && lines.length ? scoreWords(forWhite(lines[0], chess.turn()), opponentNamed()) : waiting ? (engine.slow ? LOADING : t('Chessie rechnet …')) : '';
+  $('depth').title = show && lines.length ? tr`Rechentiefe ${lines[0].depth}` : '';
   const button = $('tipButton');
   // ist Chessie am Zug, bleibt der Knopf blass stehen: Sonst hüpfen die Tafeln darunter bei jedem Zug
   // Drei Stufen mit demselben Knopf (und der Leertaste): Tipp, Zug zeigen, Zug ziehen. Gezogen wird der in der Rangliste gewählte
   // Zug (Wunsch des Nutzers, 27.12.2026)
   button.hidden = help() !== 'tip';
   button.disabled = computerTurn() || thinking || !lines.length;
-  button.textContent = computerTurn() ? 'Chessie ist am Zug' : thinking || !lines.length ? (engine.slow ? LOADING : 'Chessie rechnet …') : tipStage >= 2 ? (focusRank ? 'Diesen Zug ziehen' : 'Besten Zug ziehen') : tipStage ? 'Zug zeigen' : 'Tipp zeigen';
+  button.textContent = computerTurn() ? t('Chessie ist am Zug') : thinking || !lines.length ? (engine.slow ? LOADING : t('Chessie rechnet …')) : tipStage >= 2 ? (focusRank ? t('Diesen Zug ziehen') : t('Besten Zug ziehen')) : tipStage ? t('Zug zeigen') : t('Tipp zeigen');
   const tip = $('tipText');
   tip.hidden = !(help() === 'tip' && tipStage === 1);
   if (!tip.hidden && lines.length) tip.textContent = tipPhrases().join(' ');
@@ -1597,8 +1637,8 @@ function drawMoves() {
     b.type = 'button';
     b.dataset.rank = rank;
     b.className = rank === focusRank ? 'current' : '';
-    b.title = 'Anklicken: erklären. Doppelklick: spielen.';
-    b.innerHTML = `<span class="swatch rank${rank + 1}"></span><strong>${germanSan(move.san)}</strong><span class="value" title="Bewertung aus Sicht von ${SIDE[viewer()]}: Plus ist gut für ${state.mode === 'play' && !engineError ? 'dich' : SIDE[viewer()]}">${scoreText(forSide(line, chess.turn(), viewer()))}</span><span class="line">${lineText(chess.fen(), line.pv, 6)}</span>`;
+    b.title = t('Anklicken: erklären. Doppelklick: spielen.');
+    b.innerHTML = `<span class="swatch rank${rank + 1}"></span><strong>${germanSan(move.san)}</strong><span class="value" title="${tr`Bewertung aus Sicht von ${SIDE[viewer()]}: Plus ist gut für ${state.mode === 'play' && !engineError ? t('dich') : SIDE[viewer()]}`}">${scoreText(forSide(line, chess.turn(), viewer()))}</span><span class="line">${lineText(chess.fen(), line.pv, 6)}</span>`;
     item.append(b);
     return item;
   }));
@@ -1608,20 +1648,20 @@ function drawMoves() {
 // Warum kann die Figur nicht ziehen?
 function whyStuck(square) {
   const { type, color } = chess.get(square);
-  if (color === chess.turn() && chess.inCheck()) return type === 'k' ? 'Der König steht im Schach und kann nicht ausweichen. Eine andere Figur muss helfen.' : 'Der König steht im Schach, und diese Figur kann ihn nicht retten.';
+  if (color === chess.turn() && chess.inCheck()) return type === 'k' ? t('Der König steht im Schach und kann nicht ausweichen. Eine andere Figur muss helfen.') : t('Der König steht im Schach, und diese Figur kann ihn nicht retten.');
   if (type !== 'k') {
     const without = new Chess(chess.fen(), { skipValidation: true });
     without.remove(square);
-    if (without.isAttacked(chess.findPiece({ type: 'k', color })[0], color === 'w' ? 'b' : 'w')) return 'Diese Figur ist gefesselt: Ginge sie weg, stünde der König im Schach.';
+    if (without.isAttacked(chess.findPiece({ type: 'k', color })[0], color === 'w' ? 'b' : 'w')) return t('Diese Figur ist gefesselt: Ginge sie weg, stünde der König im Schach.');
   }
-  return 'Im Moment kann diese Figur nicht ziehen.';
+  return t('Im Moment kann diese Figur nicht ziehen.');
 }
 
 // „Hilfen aus“: Die Tafel sagt nur, was der Gegner zuletzt getan hat
 function rivalDeed() {
-  const index = [state.cursor - 1, state.cursor - 2].find((one) => one >= 0 && !ownMove(one)), who = friend() ? 'Dein Gegenüber' : 'Chessie';
-  if (index === undefined) return { title: 'Erklärung', texts: [`${fens[0].split(' ')[1] === state.color ? 'Du fängst' : `${who} fängt`} an. Klick eine Figur an, um ihre Züge zu sehen.`] };
-  return { title: friend() ? 'Der letzte Zug deines Gegenübers' : 'Chessies letzter Zug', texts: deedTexts(new Chess(fens[index]).move(fromUci(state.moves[index])), who, index === state.cursor - 1) };
+  const index = [state.cursor - 1, state.cursor - 2].find((one) => one >= 0 && !ownMove(one)), who = friend() ? t('Dein Gegenüber') : 'Chessie';
+  if (index === undefined) return { title: t('Erklärung'), texts: [fens[0].split(' ')[1] === state.color ? t('Du fängst an. Klick eine Figur an, um ihre Züge zu sehen.') : tr`${who} fängt an. Klick eine Figur an, um ihre Züge zu sehen.`] };
+  return { title: friend() ? t('Der letzte Zug deines Gegenübers') : t('Chessies letzter Zug'), texts: deedTexts(new Chess(fens[index]).move(fromUci(state.moves[index])), who, index === state.cursor - 1) };
 }
 
 function drawExplain() {
@@ -1630,33 +1670,33 @@ function drawExplain() {
   const selected = board.selected && chess.get(board.selected);
   const show = revealed() && !thinking && lines.length && !chess.isGameOver() && !computerTurn();
   const paragraphs = [], why = selected ? null : whyOver(chess, sides());
-  let title = 'Erklärung';
+  let title = t('Erklärung');
   if (selected) {
-    title = `So zieht ${PIECE[selected.type].der.replace('Der', 'der').replace('Die', 'die')}`;
+    title = tr`So zieht ${PIECE[selected.type].der.replace('Der', 'der').replace('Die', 'die').replace('The', 'the')}`;
     paragraphs.push(HOW_IT_MOVES[selected.type]);
     const targets = movesFrom(board.selected);
     if (!targets.length) paragraphs.push(whyStuck(board.selected));
-    else if (!targets[0].own && selected.color !== chess.turn()) paragraphs.push('Die blassen Punkte zeigen, wohin diese Figur ziehen könnte, wenn sie an der Reihe wäre.');
+    else if (!targets[0].own && selected.color !== chess.turn()) paragraphs.push(t('Die blassen Punkte zeigen, wohin diese Figur ziehen könnte, wenn sie an der Reihe wäre.'));
   } else if (show) {
     const line = lines[Math.min(focusRank, lines.length - 1)];
     const move = new Chess(chess.fen()).move(fromUci(line.pv[0]));
-    title = `Warum ${germanSan(move.san)}?`;
+    title = tr`Warum ${germanSan(move.san)}?`;
     if (threat?.mate) paragraphs.push(mateAnswer(chess.fen(), line, threat.uci, threat.san));
-    else if (threatShown() && threatStays(chess.fen(), line.pv[0], threat.uci) && !isSharp(explainMove(chess.fen(), line, { best: lines[0], last: lastMove }))) paragraphs.push(`Die Drohung mit ${threat.san} bleibt danach bestehen. Kümmere dich im nächsten Zug darum.`);
+    else if (threatShown() && threatStays(chess.fen(), line.pv[0], threat.uci) && !isSharp(explainMove(chess.fen(), line, { best: lines[0], last: lastMove }))) paragraphs.push(tr`Die Drohung mit ${threat.san} bleibt danach bestehen. Kümmere dich im nächsten Zug darum.`);
     paragraphs.push(...explainMove(chess.fen(), line, { best: lines[0], last: lastMove }).map((why) => why.text));
     // nach dem Grund: „Denn …“ schliesst an die Überschrift an
     const falls = threat || focusRank || state.mode === 'analyse' || line.mate < 0 ? null : stillFalls(chess.fen(), line);
-    if (falls) paragraphs.push(`Vorsicht, der Gegner kann danach trotzdem ${falls.san} spielen.${falls.say.length ? ` ${falls.say[0]}` : ''}`);
-    if (line.pv.length > 1) paragraphs.push(`So könnte es weitergehen: ${lineText(chess.fen(), line.pv, 5)}`);
+    if (falls) paragraphs.push(`${tr`Vorsicht, der Gegner kann danach trotzdem ${falls.san} spielen.`}${falls.say.length ? ` ${falls.say[0]}` : ''}`);
+    if (line.pv.length > 1) paragraphs.push(tr`So könnte es weitergehen: ${lineText(chess.fen(), line.pv, 5)}`);
   } else if (why) title = why.title;
-  else if (engineError && !chess.isGameOver()) paragraphs.push('Ohne den Schachcomputer gibt es keine Tipps. Klick eine Figur an, um ihre Züge zu sehen.');
+  else if (engineError && !chess.isGameOver()) paragraphs.push(t('Ohne den Schachcomputer gibt es keine Tipps. Klick eine Figur an, um ihre Züge zu sehen.'));
   else if (help() === 'off' && state.mode === 'play' && !chess.isGameOver()) { const deed = rivalDeed(); title = deed.title; paragraphs.push(...deed.texts); }
-  else if (reviewing()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann.');
-  else if (help() === 'always' && puzzling()) paragraphs.push('Such selbst nach einem besseren Zug. Kommst du nicht darauf, hilft dir der Knopf „Hinweis“.');
-  else if (revealed() && thinking) paragraphs.push('Einen Moment, Chessie rechnet noch.');
-  else if (help() === 'off' && !chess.isGameOver()) paragraphs.push('Die Hilfen sind aus. Klick eine Figur an, um ihre Züge zu sehen.');
-  else if (!chess.isGameOver()) paragraphs.push('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „' + (tipStage ? 'Zug' : 'Tipp') + ' zeigen“ hilft dir Chessie.');
-  else paragraphs.push('Die Partie ist zu Ende. Mit ↶ kannst du sie Zug für Zug ansehen.');
+  else if (reviewing()) paragraphs.push(t('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann.'));
+  else if (help() === 'always' && puzzling()) paragraphs.push(t('Such selbst nach einem besseren Zug. Kommst du nicht darauf, hilft dir der Knopf „Hinweis“.'));
+  else if (revealed() && thinking) paragraphs.push(t('Einen Moment, Chessie rechnet noch.'));
+  else if (help() === 'off' && !chess.isGameOver()) paragraphs.push(t('Die Hilfen sind aus. Klick eine Figur an, um ihre Züge zu sehen.'));
+  else if (!chess.isGameOver()) paragraphs.push(tipStage ? t('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „Zug zeigen“ hilft dir Chessie.') : t('Klick eine Figur an: Die Punkte zeigen, wohin sie ziehen kann. Mit „Tipp zeigen“ hilft dir Chessie.'));
+  else paragraphs.push(t('Die Partie ist zu Ende. Mit ↶ kannst du sie Zug für Zug ansehen.'));
   const near = selected ? null : remisNear();
   if (near) paragraphs.unshift(near.text);
   $('explainTitle').textContent = title;
@@ -1671,7 +1711,7 @@ function drawExplain() {
     list.className = 'why-list';
     for (const step of why.steps) { const item = document.createElement('li'), head = document.createElement('strong'); head.textContent = step.title; item.append(head, step.text); list.append(item); }
     button.type = 'button';
-    button.textContent = 'Auf dem Brett zeigen';
+    button.textContent = t('Auf dem Brett zeigen');
     button.onclick = showWhy;
     box.append(list, button);
   }
@@ -1685,7 +1725,7 @@ function drawExplain() {
     box.append(button);
   }
   $('threat').hidden = !threatShown();
-  if (threatShown()) $('threat').textContent = `Achtung, der Gegner droht mit ${threat.san}. ${threat.text}`;
+  if (threatShown()) $('threat').textContent = tr`Achtung, der Gegner droht mit ${threat.san}. ${threat.text}`;
 }
 
 // gleich hält Chessie zu diesem Zug an, aber die Knöpfe stehen noch nicht da
@@ -1699,7 +1739,7 @@ function drawFeedback() {
   if (!grade || quest) return;
   const box = $('feedback');
   const { label, mark } = GRADES[grade.grade], asked = signAsked === index, held = box.contains(document.activeElement) && document.activeElement.matches('.grade-ask');
-  box.innerHTML = `<p><strong>${sans[index]}</strong> <button type="button" class="grade-ask grade ${grade.grade}" aria-expanded="${asked}" title="Was heisst das?">${mark} ${label}<span aria-hidden="true">?</span></button></p>${asked ? `<p class="grade-means">${MEANS[grade.grade]}</p>` : ''}`;
+  box.innerHTML = `<p><strong>${sans[index]}</strong> <button type="button" class="grade-ask grade ${grade.grade}" aria-expanded="${asked}" title="${t('Was heisst das?')}">${mark} ${label}<span aria-hidden="true">?</span></button></p>${asked ? `<p class="grade-means">${MEANS[grade.grade]}</p>` : ''}`;
   const ask = box.querySelector('.grade-ask');
   ask.onclick = () => { signAsked = asked ? -1 : index; drawFeedback(); };
   if (held) ask.focus({ preventScroll: true });
@@ -1712,8 +1752,8 @@ function drawFeedback() {
   const row = document.createElement('div');
   row.className = 'buttons';
   const button = (label, run) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = run; row.append(b); };
-  if (grade.grade !== 'found' && !friend()) button('Zurücknehmen und besseren Zug zeigen', () => { sound('undo'); goTo(index); tipStage = 2; draw(); showBoard(); tellBest(0.5); });
-  if (grade.grade !== 'inaccuracy') button('Auf dem Brett zeigen', () => { review([index]); drawFeedback(); });
+  if (grade.grade !== 'found' && !friend()) button(t('Zurücknehmen und besseren Zug zeigen'), () => { sound('undo'); goTo(index); tipStage = 2; draw(); showBoard(); tellBest(0.5); });
+  if (grade.grade !== 'inaccuracy') button(t('Auf dem Brett zeigen'), () => { review([index]); drawFeedback(); });
   box.append(row);
 }
 
@@ -1819,7 +1859,7 @@ function stuck(square) {
 const guarded = (guard) => (guard ? [guard.by, guard.square] : []);
 function decline(text, squares, spoken = text) {
   clearTimeout(helpTimer);
-  showEvent($('noticeEvent'), { title: 'Das geht nicht', text: text.replace('Das geht nicht, sonst', 'Sonst') }, { place: away(...squares), hold: speaking });
+  showEvent($('noticeEvent'), { title: t('Das geht nicht'), text: text.replace(t('Das geht nicht, sonst'), t('Sonst')) }, { place: away(...squares), hold: speaking });
   hurry();
   tell(spoken, 0.25, talkRound(), 2.5);
 }
@@ -1930,7 +1970,7 @@ function fullHint(full) {
   if (!hintDue(window, store)) return;
   const slot = document.querySelector('.chess-layout:is(.is-why, .is-end) .explain-slot') || document.querySelector('.side-now');
   slot.append(hint);
-  hint.textContent = 'Vollbild. Die Knöpfe kommen, wenn du mit der Maus ganz nach oben fährst. Zurück mit Esc.';
+  hint.textContent = t('Vollbild. Die Knöpfe kommen, wenn du mit der Maus ganz nach oben fährst. Zurück mit Esc.');
   hint.hidden = false;
   hintTimer = setTimeout(() => { hint.hidden = true; }, 8000);
 }
@@ -1942,11 +1982,11 @@ function fullHint(full) {
 // ein Zug beendet den Tanz sofort (stopCelebrating im Brett). Stimme und Musik laufen nie zusammen: Der Tanz bringt die
 // Stimme zum Schweigen, und sobald sie wieder spricht, hört er auf. Ohne Bewegung gibt es den Knopf nicht (chessie.css).
 let dancing = null;           // lädt oder läuft gerade: { tune }
-const danceBusy = () => (!board.pieces.size ? 'Hier steht noch keine Figur, die tanzen könnte.'
-  : board.party?.onFree ? 'Die Figuren feiern gerade schon.'                 // gleich kommt das Fenster mit dem Ergebnis
-  : coachShow.active || whyShow.active || waiting ? 'Zuerst geht es bei der Erklärung weiter.'
-  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open || $('looks').open ? 'Schliess zuerst das Fenster.'
-  : !learning() && !friend() && (computerTurn() || (state.mode === 'play' && board.running)) ? 'Chessie ist am Zug. Danach wird getanzt.' : '');
+const danceBusy = () => (!board.pieces.size ? t('Hier steht noch keine Figur, die tanzen könnte.')
+  : board.party?.onFree ? t('Die Figuren feiern gerade schon.')                 // gleich kommt das Fenster mit dem Ergebnis
+  : coachShow.active || whyShow.active || waiting ? t('Zuerst geht es bei der Erklärung weiter.')
+  : !$('noticeResult').hidden || !$('promotion').hidden || $('welcome').open || $('looks').open ? t('Schliess zuerst das Fenster.')
+  : !learning() && !friend() && (computerTurn() || (state.mode === 'play' && board.running)) ? t('Chessie ist am Zug. Danach wird getanzt.') : '');
 function endDance(run) {
   if (dancing !== run) return;
   dancing = null;
@@ -1985,7 +2025,7 @@ function setMotion(on) {
 
 // ---------- Bedienung ----------
 async function copy(text, message) {
-  try { await navigator.clipboard.writeText(text); toast(message); } catch { toast('Kopieren ist in diesem Browser nicht erlaubt.'); }
+  try { await navigator.clipboard.writeText(text); toast(message); } catch { toast(t('Kopieren ist in diesem Browser nicht erlaubt.')); }
 }
 
 function setUp() {
@@ -2028,10 +2068,10 @@ function setUp() {
     leaveQuest();
     fanfare();
     // gegen ein Gegenüber: neue Partie heisst neuer Raum mit neuem Link
-    if (friend()) { startRoom(); toast('Neue Partie mit neuem Link. Schick die Einladung los.'); return; }
+    if (friend()) { startRoom(); toast(t('Neue Partie mit neuem Link. Schick die Einladung los.')); return; }
     const before = snapshot();
     newGame();
-    offerBack('Neue Partie.', before);
+    offerBack(t('Neue Partie.'), before);
   };
   $('resumeButton').onclick = () => {
     fanfare();
@@ -2040,13 +2080,13 @@ function setUp() {
     quiet();
     rebuild();
     refresh();
-    offerBack('Es geht ab hier weiter.', before);
+    offerBack(t('Es geht ab hier weiter.'), before);
   };
   $('undoButton').onclick = () => { sound('undo'); step(-1); };
   // Alles zurücksetzen (unter den Lektionen), erst nach Rückfrage. Gelöscht wird nur, was Chessie speichert (chessie-…),
   // nicht Hell/Dunkel und Zoom: Die teilen alle Web-Apps auf dieser Seite. Danach von vorn wie beim ersten Besuch.
   const askReset = (open) => { $('resetAsk').hidden = !open; $('resetButton').hidden = open; drawHeft(); $(open ? 'resetNo' : 'resetButton').focus(); };
-  $('heftCopy').onclick = () => copy(report(book.games, { done: LESSONS.filter((_, index) => learn.done(index)).length }), 'Kopiert. Füg den Text im Gespräch mit Claude ein.');
+  $('heftCopy').onclick = () => copy(report(book.games, { done: LESSONS.filter((_, index) => learn.done(index)).length }), t('Kopiert. Füg den Text im Gespräch mit Claude ein.'));
   $('resetButton').onclick = () => askReset(true);
   $('resetNo').onclick = () => askReset(false);
   $('resetYes').onclick = () => {
@@ -2060,39 +2100,39 @@ function setUp() {
   $('opponentSelect').onchange = (e) => {
     leaveQuest();
     fanfare();
-    if (e.target.value === 'friend') { startRoom(); toast('Neue Partie gegen ein Gegenüber. Schick die Einladung los.'); } else { leaveRoom(); newGame(); }
+    if (e.target.value === 'friend') { startRoom(); toast(t('Neue Partie gegen ein Gegenüber. Schick die Einladung los.')); } else { leaveRoom(); newGame(); }
   };
   // Einladung: am Handy über „Teilen“, sonst in die Zwischenablage
   $('friendLink').onclick = async () => {
     const url = linkOf(online.room.code);
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-      try { await navigator.share({ title: 'Chessie', text: 'Spiel eine Partie Schach gegen mich:', url }); return; } catch (error) { if (error.name === 'AbortError') return; }
+      try { await navigator.share({ title: 'Chessie', text: t('Spiel eine Partie Schach gegen mich:'), url }); return; } catch (error) { if (error.name === 'AbortError') return; }
     }
-    copy(url, 'Einladungslink kopiert. Schick ihn zum Beispiel per WhatsApp.');
+    copy(url, t('Einladungslink kopiert. Schick ihn zum Beispiel per WhatsApp.'));
   };
   // Aufgeben erst beim zweiten Klick
   let asking = 0;
   $('friendResign').onclick = () => {
-    const button = $('friendResign'), reset = () => { clearTimeout(asking); button.classList.remove('asking'); button.textContent = 'Aufgeben'; };
-    if (!button.classList.contains('asking')) { button.classList.add('asking'); button.textContent = 'Wirklich aufgeben?'; asking = setTimeout(reset, 4000); return; }
+    const button = $('friendResign'), reset = () => { clearTimeout(asking); button.classList.remove('asking'); button.textContent = t('Aufgeben'); };
+    if (!button.classList.contains('asking')) { button.classList.add('asking'); button.textContent = t('Wirklich aufgeben?'); asking = setTimeout(reset, 4000); return; }
     reset();
-    if (!online.resign()) toast('Keine Verbindung. Versuch es gleich nochmals.');
+    if (!online.resign()) toast(t('Keine Verbindung. Versuch es gleich nochmals.'));
   };
   $('flipButton').onclick = () => { sound('flip'); state.flipped = !state.flipped; save(); draw(); };
   $('danceButton').onclick = toggleDance;
   $('danceButton').addEventListener('pointerdown', () => { if (!dancing && state.motion) readyMusic(TRACK.file).catch(() => {}); });
-  $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, 'Link kopiert.');
-  $('copyFen').onclick = () => copy(chess.fen(), 'FEN kopiert.');
-  $('copyPgn').onclick = () => copy(replay(state).pgn(), 'PGN kopiert.');
+  $('shareButton').onclick = () => copy(`${location.origin === 'null' ? '' : location.origin}${location.pathname}#${encodeGame(state)}`, t('Link kopiert.'));
+  $('copyFen').onclick = () => copy(chess.fen(), t('FEN kopiert.'));
+  $('copyPgn').onclick = () => copy(replay(state).pgn(), t('PGN kopiert.'));
   $('loadButton').onclick = () => {
     const game = readPosition($('positionInput').value);
-    if (!game) { sound('illegal'); toast('Das ist keine gültige FEN oder PGN.'); return; }
+    if (!game) { sound('illegal'); toast(t('Das ist keine gültige FEN oder PGN.')); return; }
     leaveQuest();
     const before = snapshot();
     state.mode = 'analyse';
     newGame(game.startFen, game.moves);
     $('positionInput').value = '';
-    offerBack('Geladen.', before);
+    offerBack(t('Geladen.'), before);
     showBoard();            // Handy: Das Feld zum Laden steht weit unter dem Brett
   };
   $('moveList').onclick = (e) => { const b = e.target.closest('button'); if (b && !quest) { sound('undo'); goTo(Number(b.dataset.ply)); } };
@@ -2115,17 +2155,18 @@ function setUp() {
     }
     if (waiting && coachShow.active) { $('typeError').textContent = CHOOSE_FIRST; coachShow.nudge(); return; }
     const text = $('typeInput').value, move = computerTurn() || waitingOnline() ? null : findTypedMove($('typeInput').value, chess.moves({ verbose: true })) || findSaidMove($('typeInput').value, chess.moves({ verbose: true }));
-    $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? 'Dein Gegenüber ist am Zug.' : 'Chessie ist am Zug.') : waitingOnline() ? onlineRefusal() : looksLikeMove($('typeInput').value) ? 'Diesen Zug gibt es hier nicht.' : TYPE_HELP;
+    $('typeError').textContent = move ? '' : computerTurn() ? (friend() ? t('Dein Gegenüber ist am Zug.') : t('Chessie ist am Zug.')) : waitingOnline() ? onlineRefusal() : looksLikeMove($('typeInput').value) ? t('Diesen Zug gibt es hier nicht.') : TYPE_HELP;
     if (move) { $('typeInput').value = ''; if (asksPromotion(move, text)) tryMove(move.from, move.to); else choose(uciOf(move)); } else sfx('illegal');
   };
   // ein Link in den offenen Tab eingefügt: neu laden, restore() liest ihn
   window.addEventListener('hashchange', () => { if (/^#(z=|fen=|lernen|partie-)/.test(location.hash)) location.reload(); });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || (ownsKeys(e.target) && !(e.key === 'Escape' && e.target.id === 'typeInput'))) return;
+    // ist ein Fenster offen, gehören ihm die Tasten: sonst blätterten die Pfeile in der Partie dahinter
+    if (document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey || (ownsKeys(e.target) && !(e.key === 'Escape' && e.target.id === 'typeInput'))) return;
     if (e.key === 'Escape' && !$('promotion').hidden) { closePromotion(); if (typedPromotion) $('typeInput').focus(); e.preventDefault(); return; }
     // vertippt: Esc leert das Eingabefeld, dann wirken dort auch die Tasten wieder
     if (e.key === 'Escape' && e.target.id === 'typeInput' && e.target.value) { e.target.value = ''; $('typeError').textContent = ''; e.preventDefault(); return; }
-    if (e.key === 'Escape' && field.open && !document.querySelector('dialog[open]')) { fieldSeat.close(true); e.preventDefault(); return; }
+    if (e.key === 'Escape' && field.open) { fieldSeat.close(true); e.preventDefault(); return; }
     // eine Erklärung läuft: Pfeiltasten blättern ihre Schritte, Esc beendet sie
     if (e.key === 'Escape' && !$('noticeResult').hidden) { hideResult($('noticeResult')); e.preventDefault(); return; }
     const show = coachShow.active ? coachShow : whyShow.active ? whyShow : null;
@@ -2149,8 +2190,9 @@ function setUp() {
     sound('undo');
     e.preventDefault();
   });
+  for (const id of ['newButton', 'danceButton']) $(id).setAttribute('aria-keyshortcuts', HINTS[id].toLowerCase());
   $('keysTop').innerHTML = KEYS.filter(({ top }) => top).map(keyRow).join('');
-  $('keysList').innerHTML = KEYS.filter(({ top, full }) => !top && (!full || canFull(document))).map(keyRow).join('');
+  $('keysList').innerHTML = KEYS.filter(({ top, full, voice }) => !top && (!full || canFull(document)) && (!voice || VOICES.length)).map(keyRow).join('');
   $('keysButton').onclick = () => $('keys').showModal();
   $('keysClose').onclick = () => $('keys').close();
   // ein Klick daneben schliesst: Der dunkle Grund gehört zum Fenster, liegt aber ausserhalb seines Rahmens
@@ -2173,6 +2215,9 @@ function setUp() {
   initHeader();
   floatMenu();
   initZoom($('zoomControl'));
+  // Deutsch | Englisch lädt die Seite neu. Partie samt Zeiger für ↶/↷, Lektion samt Schritt und der Raum einer Partie gegen ein Gegenüber
+  // sind gespeichert (save, learn.save, keepRoom): Man macht an derselben Stelle weiter. Ohne Speicher reist die Lektion oder die Partie in der Adresse mit
+  initLangSwitch($('langControl'), { beforeReload: () => save(), link: () => (learning() ? `lernen-${learn.lesson + 1}` : state.moves.length || state.startFen !== START_FEN ? encodeGame(state) : '') });
   arrange();
   new ResizeObserver(arrange).observe(document.querySelector('.chess-layout'));
   // nach dem Neuladen wie beim ersten Öffnen: Die alte Rollposition gälte für eine Seite, die noch wächst (Handy quer: 52 Punkte zu weit)
@@ -2187,7 +2232,7 @@ function setUp() {
   // der Knopf zur Eröffnung leuchtet still: Gleichzeitig sagt die Stimme ihren Namen
   onGlow((spot) => { if (spot !== 'opening') glowSound(() => glowing() === spot); });
   // Aussehen von Brett und Figuren: gilt nach dem Neuladen, die Partie bleibt gespeichert
-  initLooks($('lookButton'), $('looks'), (id) => { save(); keepLook(id); });
+  initLooks($('lookButton'), $('looks'), (board, pieces) => { save(); keepLook(board, pieces); });
   const repeatable = () => { $('lessonSay').disabled = !isOn(); $('gameSay').disabled = !isOn() || !anythingSaid(); };
   onTalk(repeatable);
   $('gameSay').onclick = again;
@@ -2225,20 +2270,21 @@ function welcome() {
 
 // Solange die Begrüssung offen ist, läge der Hinweis dahinter
 function noVoice() {
-  if ($('welcome').open) $('welcome').addEventListener('close', noVoice, { once: true }); else toast('Die Stimme lässt sich gerade nicht laden.');
+  if ($('welcome').open) $('welcome').addEventListener('close', noVoice, { once: true }); else toast(t('Die Stimme lässt sich gerade nicht laden.'));
 }
 
 restore();
 setMotion(state.motion);
 setUp();
 // Partie gegen ein Gegenüber: über einen Einladungslink beitreten, sonst eine laufende weiterführen
-if (invited) { if (SERVER) joinRoom(invited); else toast('Partien gegen ein Gegenüber gibt es hier noch nicht.'); } else if (SERVER && savedRoom()) online.open(savedRoom());
+if (invited) { if (SERVER) joinRoom(invited); else toast(t('Partien gegen ein Gegenüber gibt es hier noch nicht.')); } else if (SERVER && savedRoom()) online.open(savedRoom());
 engine.onRecover = () => { if (!learning()) refresh(); };
 engine.onSlow = () => { if (started && !learning()) draw(); };
 rebuild();
+if (foreign) respell();
 refresh();
 started = true;
-if (replaced?.moves.length) offerBack(badLink || 'Partie aus dem Link geladen.', replaced); else if (badLink) toast(badLink, { duration: 8000 });
+if (replaced?.moves.length) offerBack(badLink || t('Partie aus dem Link geladen.'), replaced); else if (badLink) toast(badLink, { duration: 8000 });
 if (fresh) welcome();
-// Schnee gehört zum Aussehen (look.js): Flocken auf dem Brett; die Datei wird nur dann überhaupt geladen
+// Schnee gehört zum Brett „Schnee“ (look.js): Flocken auf dem Brett; die Datei wird nur dann überhaupt geladen
 if (SNOW) import('./snow.js');

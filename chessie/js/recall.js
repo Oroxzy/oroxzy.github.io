@@ -3,6 +3,7 @@
 // zieht, hat abgelehnt. Die Stelle selbst wählt das Heft (notebook.js noteSpot, spotOf).
 import { Chess } from '../vendor/chess.js/chess.js';
 import { spotOf } from './notebook.js';
+import { isEnglish } from './lang.js';
 
 export const DAYS = 14;         // älter wird nichts mehr angeboten
 export const LEAST = 5;         // so viele Gewinnprozente muss der Zug gekostet haben, sonst war die Partie schon entschieden (Matt in 1 zählt immer)
@@ -30,7 +31,8 @@ export function recall(games, { now, current = 0 }) {
   if (last > now || day(last) === day(now) || now - last > DAYS * 86400000) return null;
   if (spot.loss < LEAST && spot.theme !== 'missed') return null;
   const moves = sound(spot);
-  return moves && { id: game.id, spot, ...moves };
+  // was Chessie damals sagte (why), steht im Heft in der Sprache von damals: In der anderen lässt sie es weg
+  return moves && { id: game.id, spot: Boolean(spot.en) === isEnglish() ? spot : { ...spot, why: undefined }, ...moves };
 }
 
 // Der Nutzer hat geantwortet, mit einem Knopf oder mit seinem ersten Zug: Diese Stelle kommt nicht wieder. result: 'no' (abgelehnt),

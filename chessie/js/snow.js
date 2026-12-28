@@ -1,4 +1,4 @@
-// Schnee (html[data-snow="on"], index.html: Weihnachten und Bayrisch im Schnee): ein paar kleine Pixel-Schneeflocken rieseln über das Brett – nur über
+// Schnee (html[data-snow="on"], index.html: das Brett „Schnee“): ein paar kleine Pixel-Schneeflocken rieseln über das Brett – nur über
 // die 8 × 8 Felder, über Figuren und Pfeilen, aber unter dem Umwandlungsfenster und den Einblendungen (chessie.css
 // .snow). Geladen wird die Datei nur dann (app.js); sonst gibt es weder Canvas noch Last. Ist die Bewegung
 // aus (Schalter „Bewegung“ der App, wie bei den Figuren; die Systemeinstellung „Animationen aus“ zählt hier wie sonst

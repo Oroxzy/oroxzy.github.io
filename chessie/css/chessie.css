@@ -102,6 +102,7 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 
 .player-line { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 0 3px 34px; font-size: var(--fs-m); }
 .player-line strong.turn::after { content: " ist am Zug"; font-weight: 400; color: var(--muted); }
+html[lang="en"] .player-line strong.turn::after { content: " to move"; }
 .player-line :is(.captured, .pieces) { display: inline-flex; align-items: center; }
 .player-line .captured b { flex: none; }
 .player-line .captured img { width: 19px; height: 19px; }
@@ -154,10 +155,9 @@ html[data-motion="off"] .eval-bar .eval-white { transition: none; }
 .welcome-piece { float: right; width: 100px; height: 136px; margin: 2px 0 4px 12px; background: url(../pixel/units.png?v=30) no-repeat;
   background-size: auto 2496px; background-position: -34px -240px; image-rendering: pixelated; }
 html[data-season="xmas"] .welcome-piece { background-image: url(../pixel/units-xmas.png?v=30); }
-html[data-look^="bayrisch"] .welcome-piece { background-image: url(../pixel/units-bayern.png?v=30); }
-html[data-look="holz"] .welcome-piece { background-image: url(../pixel/units-holz.png?v=30); }
-html[data-look="staunton"] .welcome-piece { background-image: url(../pixel/units-staunton.png?v=30); }
-html[data-look="turnier"] .welcome-piece { background-image: url(../pixel/units-turnier.png?v=30); }
+html[data-pieces="bayrisch"] .welcome-piece { background-image: url(../pixel/units-bayern.png?v=30); }
+html[data-pieces="staunton"] .welcome-piece { background-image: url(../pixel/units-staunton.png?v=30); }
+html[data-pieces="turnier"] .welcome-piece { background-image: url(../pixel/units-turnier.png?v=30); }
 /* Schneeflocken (snow.js): ein Canvas genau über den 8 × 8 Feldern, über Brett und Figuren, im Baum vor
    #promotion und den Einblendungen und darum darunter. Klicks gehen hindurch aufs Brett */
 .snow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
@@ -208,6 +208,7 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="d
 .opening strong { display: block; color: var(--text); font-size: var(--fs-m); }
 .move-list { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; grid-template-columns: 34px 1fr 1fr; gap: 1px 4px; max-height: 210px; overflow-y: auto; font-size: var(--fs-m); }
 .move-list:empty::before { content: "Noch kein Zug gespielt."; grid-column: 1 / -1; color: var(--muted); }
+html[lang="en"] .move-list:empty::before { content: "No moves yet."; }
 .move-list li { display: contents; }
 .move-list .number { color: var(--muted); align-self: center; text-align: right; }
 .move-list button { border-color: transparent; background: none; text-align: left; padding: 3px 8px; }
@@ -243,6 +244,17 @@ html[data-theme="dark"] .grade.inaccuracy { color: #facc15; } html[data-theme="d
    bleibt sie kurz wie in der gedrängten Kopfzeile, statt abgeschnitten zu werden. Knöpfe und Abstände sind schon die grossen */
 @container app (min-width: 1500.02px) and (max-width: 1645px) {
   .topbar .brand p > span:not(.home-wrap, .credit) { display: none; }
+}
+/* Seit dem Umschalter DE | EN ist die Zeile bis 1300 px voll: Die Knöpfe rücken enger zusammen, statt dass die Kopfzeile umbricht und
+   das Brett kleiner wird. Schriftgrösse und Sprache sind schon ab 981 px schmaler (darunter sind es Tippflächen): So bleibt auch das
+   offene Menü bei 1100 px auf einer Zeile */
+@container app (min-width: 981px) and (max-width: 1300px) {
+  .topbar .actions :is(.zoom-buttons, .lang-switch) button { padding-left: 5px; padding-right: 5px; }
+  .topbar .actions .zoom-buttons .zoom-value { min-width: 46px; }
+}
+@container app (min-width: 1180.02px) and (max-width: 1300px) {
+  .topbar .actions > button { padding-left: 5px; padding-right: 5px; }
+  .topbar .actions .segmented button { padding-left: 8px; padding-right: 8px; }
 }
 .chess-footer { text-align: center; color: var(--muted); font-size: var(--fs-s); padding: 8px 12px 20px; }
 
@@ -338,7 +350,10 @@ html[data-gfx="pixel"] button:active:not(:disabled) { background: var(--hud-btn)
 html[data-gfx="pixel"] .segmented button[aria-pressed="true"] { background: var(--hud-on); color: var(--hud-on-text); border-color: var(--hud-edge); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.25); }
 html[data-gfx="pixel"] .segmented button:last-child { border-left: none; }
 html[data-gfx="pixel"] button:disabled { color: var(--muted); cursor: default; box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-lo); }
-html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons) button { border-radius: 0; }
+html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons, .lang-switch) button { border-radius: 0; }
+/* Sprache DE | EN (shared/i18n.js initLangSwitch): zwei eckige Knöpfe wie die Schriftgrösse; die Wahl ist versenkt und blau wie die Betriebsart */
+html[data-gfx="pixel"] .lang-switch button + button { margin-left: -2px; }
+html[data-gfx="pixel"] .lang-switch button.on { background: var(--hud-on); border-color: var(--hud-edge); color: var(--hud-on-text); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.25); }
 html[data-gfx="pixel"] .history-buttons button { font-size: 17px; }
 html[data-gfx="pixel"] :where(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 0; }
 html[data-gfx="pixel"] :is(select, input[type="text"], textarea) {
@@ -427,7 +442,10 @@ html[data-gfx="pixel"] .board-wrap { background: #72503a; margin: var(--rim-out)
    Turniergrün */
 html[data-gfx="pixel"] { --rim-face: #2c2720; --rim-hi: #514838; --rim-lo: #15110c; --rim-line: #dba526; --rim-text: #f4d98f; }
 html[data-gfx="pixel"][data-snow="on"] { --rim-face: #262b3a; --rim-hi: #4a546e; --rim-lo: #12151f; --rim-line: #f0c040; --rim-text: #f6e4a6; }
-html[data-gfx="pixel"][data-look="turnier"] { --rim-face: #1f2b25; --rim-hi: #3f5046; --rim-lo: #0e1511; --rim-line: #e2b63a; --rim-text: #f4e3a4; }
+/* Holzbretter: die Tafel im dunklen Holz des Bretts, Nussbaum oder Räuchereiche */
+html[data-gfx="pixel"][data-board="nussbaum"] { --rim-face: #38261b; --rim-hi: #644836; --rim-lo: #1a0f09; --rim-line: #e2ae3c; --rim-text: #f6dfa0; }
+html[data-gfx="pixel"][data-board="eiche"] { --rim-face: #2f2a1b; --rim-hi: #5a5238; --rim-lo: #15120a; --rim-line: #dcae34; --rim-text: #f3de9e; }
+html[data-gfx="pixel"][data-board="turnier"] { --rim-face: #1f2b25; --rim-hi: #3f5046; --rim-lo: #0e1511; --rim-line: #e2b63a; --rim-text: #f4e3a4; }
 .pixel-board { border-radius: 0; overflow: visible; box-shadow: 0 0 0 var(--rim-px, 2px) var(--hud-edge), 0 0 0 calc(2 * var(--rim-px, 2px)) var(--rim-line, transparent); }
 .pixel-rim {
   inset: calc(0px - var(--rim)); border-radius: 0; color: var(--rim-text); text-shadow: 1px 1px 0 var(--rim-lo);
@@ -473,16 +491,19 @@ html[data-gfx="pixel"][data-look="turnier"] { --rim-face: #1f2b25; --rim-hi: #3f
 .pixel-board .mark-hint { animation: px-hint 0.7s steps(2, jump-none) 3; }
 html[data-motion="off"] .pixel-board :is(.select-ring, .mark-hint) { animation: none; }
 
-/* Aussehen «Turnier schwarz-weiss» (data-look="turnier"): Markierungen auf dem Brett in Creme (#ecead0) und Grün (#6f8f58).
+/* Brett «Turnier grün» (data-board="turnier"): Markierungen auf dem Brett in Creme (#ecead0) und Grün (#6f8f58).
    Nur was auf diesem Brett zu schwach war; alles andere (letzter Zug, Schach, goldene Klammern und Rauten, rote Klammern,
    Pfeile, Sterne) trägt wie auf dem Steinbrett und bleibt, wie es ist.
    Tipp: Das Grün des Tipps lag auf dem grünen Feld (Fläche 1,03 : 1, ausgeblinkt nicht mehr zu sehen). Darum helles Mintgrün
    als Fläche und ein dunkelgrüner Rand, der auf Creme (8,6 : 1) und Grün (2,9 : 1) steht; das Blinken in denselben Farben. */
-html[data-look="turnier"] .pixel-board .mark-hint { fill: rgba(74, 222, 128, 0.6); stroke: #064a20; }
+html[data-board="turnier"] .pixel-board .mark-hint { fill: rgba(74, 222, 128, 0.6); stroke: #064a20; }
 @keyframes px-hint-turnier { 50% { fill: rgba(74, 222, 128, 0.25); } }
-html[data-look="turnier"]:not([data-motion="off"]) .pixel-board .mark-hint { animation-name: px-hint-turnier; }
+html[data-board="turnier"]:not([data-motion="off"]) .pixel-board .mark-hint { animation-name: px-hint-turnier; }
 /* Feld unter der gezogenen Figur: der weisse Rahmen verschwand auf Creme (1,2 : 1); dunkel wie der Umriss der weissen Figuren */
-html[data-look="turnier"] .pixel-board .mark-drop { stroke: #2c2618; }
+html[data-board="turnier"] .pixel-board .mark-drop { stroke: #2c2618; }
+/* Brett «Nussbaum»: Auf dem hellen Ahorn verschwand derselbe weisse Rahmen (1,3 : 1, auf Stein 1,8 : 1), darum auch hier dunkel. Alles andere trägt
+   auf Nussbaum und Eiche wie auf Stein (gemessen: Abstand der Farbe zum Feld höchstens ein Zehntel kleiner) */
+html[data-board="nussbaum"] .pixel-board .mark-drop { stroke: #2c2618; }
 
 /* gewählte Figur im Pixel-Brett: goldene Eckklammern wie in Warcraft 2, die stufig zugreifen; die Figur steht still.
    Ziele sind goldene Rauten, Schlagfelder rote Klammern (board.js brackets) */
@@ -582,7 +603,7 @@ html[data-gfx="pixel"] .promotion img { object-fit: contain; }
   html[data-gfx="pixel"] .player-line .captured img { width: 20px; height: 24px; }
   html[data-gfx="pixel"] .under-board { margin: 2px 2px 0; }
   html[data-gfx="pixel"] .side { padding: 0 4px; }
-  html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons) button { min-width: 42px; }
+  html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons, .lang-switch) button { min-width: 42px; }
   html[data-gfx="pixel"] .topbar .actions { gap: 4px; }
   html[data-gfx="pixel"] .best-moves button, html[data-gfx="pixel"] .move-list button, html[data-gfx="pixel"] .buttons button, html[data-gfx="pixel"] .type-form button, html[data-gfx="pixel"] .type-form input, html[data-gfx="pixel"] .settings select, html[data-gfx="pixel"] .count select, html[data-gfx="pixel"] :is(.lesson-voice, .status-foot) :is(button, select) { min-height: 42px; }
   html[data-gfx="pixel"] .exchange summary { padding: 12px 0; }
@@ -721,22 +742,59 @@ html[data-gfx="pixel"] .players .type-form { margin: 0; padding: 0 2px; border: 
 /* Böllersalut (board-pixel.js smokeLayer): Der Rauch zieht vor der Kopfzeile (z-index 5) durch, nur solange er da ist */
 .board-wrap.over-bar:has(.layer-salute) { z-index: 6; }
 
-/* ---- Fenster „Aussehen“ (look.js): fünf Karten mit Bild. Breit: drei oben, zwei mittig darunter; schmal (Inhalt unter 500px): zwei, zwei und
-   die letzte mittig. Ohne Abfrage der Fensterbreite: Die Karte rechnet ihre Breite selbst (clamp), so gilt es auch vergrössert (--ui-zoom).
-   Schmal ist eine Karte höchstens 208px breit wie bisher: so wird das Fenster nie höher als früher plus eine Reihe ---- */
-.looks { box-sizing: border-box; width: min(590px, calc(100vw / var(--ui-zoom, 1) - 24px)); max-height: calc(100vh / var(--ui-zoom, 1) - 24px); margin: auto; overflow-y: auto; color: var(--text); }
+/* ---- Fenster „Aussehen“ (look.js): oben die Bretter, darunter die Figuren. Je drei Karten nebeneinander; eine unvollständige Reihe steht mittig, vier Karten
+   stehen zwei und zwei. Am Rechner stehen alle Karten einer Gruppe in einer Reihe (siehe unten). Kopf und Fuss stehen fest, nur die Mitte rollt: so ist „Übernehmen“ immer zu sehen.
+   Ohne Abfrage der Fensterbreite: Die Karte rechnet ihre Breite selbst (clamp), und die Gruppe fragt ihre eigene Breite ab
+   (@container): so gilt es auch vergrössert (--ui-zoom). Breiter als ihr Bild (150px) wird die Karte nie:
+   so bleibt es scharf, und das Fenster passt am Rechner ohne Rollen.
+   Kein Name bricht mitten im Wort: Das längste, „Weihnachten“, misst fett 80px bei 13px Schrift und 86px bei 14px. Darum unter
+   340px Gruppenbreite kleine Schrift und enge Karten, unter 291px zwei Karten je Reihe (--two) und unter 192px eine: An diesen
+   Grenzen hätte die Karte innen sonst keine 80px mehr ---- */
+.looks { box-sizing: border-box; width: min(554px, calc(100vw / var(--ui-zoom, 1) - 24px)); max-height: calc(100vh / var(--ui-zoom, 1) - 24px); margin: auto; overflow: hidden; color: var(--text); }
+.looks[open] { display: flex; flex-direction: column; }
 html[data-gfx="pixel"] .looks { background: var(--card); box-shadow: inset 2px 2px 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 0 0 0 3px #c98a12, 0 0 0 6px var(--hud-edge), 6px 10px 0 4px rgba(0, 0, 0, 0.4); }
 .looks::backdrop { background: rgba(10, 8, 4, 0.6); }
-.looks .card-head { flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 12px; }
-.looks-grid { --gap: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
-.looks .look-card { position: relative; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; flex: none; width: clamp((100% - 2 * var(--gap) - 1px) / 3, (500px - 100%) * 999, min((100% - var(--gap) - 1px) / 2, 208px)); min-width: 0; padding: 6px; text-align: center; color: inherit; background: var(--hud-inset, var(--soft)); border: 2px solid var(--hud-edge, var(--line)); border-radius: 0; box-shadow: none; cursor: pointer; }
+/* passen Titel und Knopf nicht nebeneinander (stark vergrössert), rutscht der Knopf darunter statt aus dem Fenster */
+.looks .card-head { flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.looks-close { margin-left: auto; }
+.looks-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin: 0 -12px; padding: 0 12px 4px; }
+.looks-set { flex: none; min-width: 0; container-type: inline-size; }
+.looks h3 { margin: 0 0 5px; font-size: 15px; line-height: 1.2; }
+.looks-grid { --gap: 10px; --two: (291px - 100%) * 999; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
+.looks .look-card { position: relative; display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; flex: none; width: clamp(clamp(min((100% - 2 * var(--gap) - 1px) / 3, 166px), var(--two), min((100% - var(--gap) - 1px) / 2, 166px)), (192px - 100%) * 999, min(100%, 166px)); min-width: 0; padding: 6px; text-align: center; color: inherit; background: var(--hud-inset, var(--soft)); border: 2px solid var(--hud-edge, var(--line)); border-radius: 0; box-shadow: none; cursor: pointer; }
+/* genau vier: Der Rand lässt nur zwei in eine Reihe, die Karten bleiben so breit wie sonst; ist es eng, stehen ohnehin zwei ohne Rand */
+.looks-grid:has(> :nth-child(4):last-child) { --two: 9999px; padding-inline: clamp(0px, (100% - 291px) * 999, (100% + var(--gap)) / 6); }
+/* am Rechner: alle Karten einer Gruppe in einer Reihe, bis zu fünf (im Dezember fünf Bretter und fünf Figuren, sonst je vier), und das
+   Fenster so breit wie fünf Karten. Nur, wo die Reihe in voller Grösse passt (ab 940px Breite) oder wo für zwei Reihen je Gruppe die
+   Höhe fehlt (vier Reihen machen das Fenster 814px hoch, mit Rand 838px): Dazwischen, etwa am Tablet hochkant, bleiben die Karten gross und scharf.
+   Die Gruppe muss 600px breit sein, sonst hätte «Tournament» (fett 86px) in einem Fünftel keinen Platz – das hält die Handys heraus */
+@media (min-width: 940px), (max-height: 839px) {
+  .looks { width: min(904px, calc(100vw / var(--ui-zoom, 1) - 24px)); }
+  @container (min-width: 600px) {
+    .looks .looks-set .looks-grid { padding-inline: 0; }
+    .looks .look-card { width: min((100% - 4 * var(--gap) - 1px) / 5, 166px); }
+  }
+}
 .looks .look-card:hover { background: var(--soft); }
-.look-card img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+/* das Brett, bei den Figuren liegen sie genau darüber */
+.look-view { position: relative; display: block; }
+.look-view img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.look-view img + img { position: absolute; inset: 0; }
 .look-name { font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 /* gewählt: dicker goldener Rahmen und ein Haken in der Ecke, nicht nur Farbe */
 .looks .look-card[aria-checked="true"] { padding: 4px; border: 4px solid #c98a12; box-shadow: 0 0 0 2px var(--hud-edge, var(--line)); }
-.look-card[aria-checked="true"]::before { content: "✓"; position: absolute; top: 0; right: 0; width: 26px; height: 24px; font: 700 18px/24px system-ui, sans-serif; color: #1a1203; background: #c98a12; border-left: 2px solid var(--hud-edge, var(--line)); border-bottom: 2px solid var(--hud-edge, var(--line)); }
-@media (max-width: 400px) { .looks-grid { --gap: 6px; } .look-name { font-size: 13px; } }
+.look-card[aria-checked="true"]::before { content: "✓"; position: absolute; z-index: 1; top: 0; right: 0; width: 26px; height: 24px; font: 700 18px/24px system-ui, sans-serif; color: #1a1203; background: #c98a12; border-left: 2px solid var(--hud-edge, var(--line)); border-bottom: 2px solid var(--hud-edge, var(--line)); }
+.looks-foot { flex: none; display: flex; justify-content: center; margin: 0 -12px -10px; padding: 8px 12px; background: var(--hud-bar, var(--soft)); border-top: 2px solid var(--hud-edge, var(--line)); }
+.looks .looks-apply { min-width: min(100%, 240px); min-height: 42px; }
+@container (max-width: 340px) { .looks-grid { --gap: 6px; } .looks .look-card { padding: 4px; } .looks .look-card[aria-checked="true"] { padding: 2px; } .look-name { font-size: 13px; } }
+/* Handy quer: Bretter und Figuren nebeneinander, sonst sähe man zwischen Kopf und Fuss kaum eine Reihe */
+@media (max-height: 500px) and (min-width: 700px) {
+  .looks { width: min(800px, calc(100vw / var(--ui-zoom, 1) - 24px)); }
+  .looks-body { flex-direction: row; gap: 14px; }
+  .looks-set { flex: 1 1 0; }
+  .looks-grid { --gap: 6px; }
+  .look-name { font-size: 13px; }
+}
 
 /* Partie gegen ein Gegenüber: Einladung und Aufgeben unter den Einstellungen (app.js) */
 .friend-box { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }

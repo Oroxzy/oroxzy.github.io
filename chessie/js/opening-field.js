@@ -7,9 +7,11 @@
 //   Neue Eröffnung bei offenem Feld: Es bleibt, wie es ist; unten steht eine Zeile mit „Dazu wechseln“
 //   Brett   zeigt mit, was gesagt wird (opening-stage.js); ohne Stimme zeigt es dasselbe im Tempo von Magnus
 // OpeningField ist der Ablauf ohne DOM (getestet in tests-opening.js), mountField setzt ihn auf die Seite
+import { t, tr } from './lang.js';
 import { OPENING_INFO } from './opening-info.js';
+import { germanName } from './openings.js';
 
-export const SEEN = 'chessie-openings-seen';     // Namen der Eröffnungen, deren Feld schon einmal offen war
+export const SEEN = 'chessie-openings-seen';     // deutsche Namen der Eröffnungen, deren Feld schon einmal offen war
 export const GLOW_PLIES = 2;                     // so viele Züge lang leuchtet der Knopf
 export const PARTS = ['was', 'woher', 'tipp'];
 const GAP = 0.35;                                // Sekunden zwischen zwei Abschnitten
@@ -38,7 +40,7 @@ export class OpeningField {
 
   get open() { return Boolean(this.shown); }
   get telling() { return this.state === 'telling'; }
-  get wantsGlow() { return !this.open && Boolean(this.current) && !this.current.leise && !this.seen.has(this.current.name) && this.ply - this.since < GLOW_PLIES; }
+  get wantsGlow() { return !this.open && Boolean(this.current) && !this.current.leise && !this.seen.has(germanName(this.current.name)) && this.ply - this.since < GLOW_PLIES; }
   // wofür der Knopf leuchtet: Bleibt es gleich, leuchtet ein benutzter Knopf nicht noch einmal
   get glowKey() { return this.current ? `${this.current.name}|${this.since}` : ''; }
 
@@ -58,14 +60,14 @@ export class OpeningField {
     if (!entry) return null;
     return {
       name: entry.name,
-      ask: this.open ? 'Feld schliessen' : this.seen.has(entry.name) ? 'Nochmals ansehen' : 'Was ist das?',
+      ask: this.open ? t('Feld schliessen') : this.seen.has(germanName(entry.name)) ? t('Nochmals ansehen') : t('Was ist das?'),
       open: this.open,
       texts: this.open ? PARTS.map((id) => entry[id]) : [],
       newer: this.open && this.current && this.current.name !== entry.name ? this.current.name : '',
       part: this.telling ? this.part : '',
       // ohne Stimme zeigt es nur das Brett vor; ohne beides bleibt der Text: keine Zeile, kein Knopf
       voiced,
-      status: !voiced ? (this.telling ? 'Das Brett zeigt es vor' : '') : this.telling ? `${this.who()} erzählt …` : this.state === 'done' ? 'Fertig erzählt' : '',
+      status: !voiced ? (this.telling ? t('Das Brett zeigt es vor') : '') : this.telling ? tr`${this.who()} erzählt …` : this.state === 'done' ? t('Fertig erzählt') : '',
       button: !this.open || !(voiced || this.stage) ? '' : this.telling ? 'stop' : 'again',
     };
   }
@@ -78,8 +80,8 @@ export class OpeningField {
   show() {
     if (!this.current) return;
     this.shown = this.current;
-    if (!this.seen.has(this.shown.name)) {
-      this.seen.add(this.shown.name);
+    if (!this.seen.has(germanName(this.shown.name))) {
+      this.seen.add(germanName(this.shown.name));
       try { this.store?.setItem(SEEN, JSON.stringify([...this.seen])); } catch { /* gilt dann nur bis zum Neuladen */ }
     }
     this.tell();
@@ -169,7 +171,7 @@ export function mountField(field, { board }) {
       box.style.setProperty('--field-max', `${Math.round(Math.max(200, high - from - 14) / z)}px`);
     }
     // lässt sich der Text rollen, ist er auch mit der Tastatur erreichbar
-    if (body.scrollHeight > body.clientHeight + 1) { body.tabIndex = 0; body.setAttribute('role', 'group'); body.setAttribute('aria-label', 'Text zur Eröffnung'); }
+    if (body.scrollHeight > body.clientHeight + 1) { body.tabIndex = 0; body.setAttribute('role', 'group'); body.setAttribute('aria-label', t('Text zur Eröffnung')); }
     else { body.removeAttribute('tabindex'); body.removeAttribute('role'); body.removeAttribute('aria-label'); }
   }
 
@@ -209,7 +211,7 @@ export function mountField(field, { board }) {
     $('fieldFoot').hidden = !view.button;
     $('tellState').classList.toggle('is-telling', Boolean(view.part));
     $('tellWords').textContent = view.status;
-    const stop = view.button === 'stop', [halt, again] = view.voiced ? ['Stimme stoppen', 'Nochmals hören'] : ['Anhalten', 'Nochmals zeigen'];
+    const stop = view.button === 'stop', [halt, again] = view.voiced ? [t('Stimme stoppen'), t('Nochmals hören')] : [t('Anhalten'), t('Nochmals zeigen')];
     $('tellIcon').textContent = stop ? '■' : '▶';
     $('tellLabel').textContent = $('tellButton').title = stop ? halt : again;
     for (const [id, element] of Object.entries(parts)) element.classList.toggle('now', id === view.part);

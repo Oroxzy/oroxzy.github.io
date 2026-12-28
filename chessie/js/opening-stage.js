@@ -2,8 +2,12 @@
 // Figur angreift oder deckt, welches Feld gemeint ist. Was wann kommt, steht in opening-show.js, nach den Zeitmarken der Aufnahmen.
 // Die Partie bleibt dabei unberührt: begin() merkt sich, was auf dem Brett stand, end() stellt es zurück. Ein Klick aufs Brett holt
 // die Partie sofort zurück, die Stimme erzählt weiter. scenesOf ist ohne DOM (getestet in tests-opening.js). Gestaltung: css/opening.css
+import { isEnglish } from './lang.js';
 import { OPENING_SHOW } from './opening-show.js';
 import { Marks } from './why-show.js';
+
+// auf Englisch ein eigenes Drehbuch: andere Namen, und das Gesagte kommt in anderer Reihenfolge
+const SHOW = isEnglish() ? (await import('./opening-show-en.js')).OPENING_SHOW : OPENING_SHOW;
 
 const STEP = 400, LONGEST = 1100;         // ms je Zug: mindestens; höchstens, wenn bis zum nächsten Einsatz Zeit ist (Ziehen dauert um 500, Schlagen um 1000)
 const REPLAY = 2600;                      // ms für die Züge, die schon die Ansage des Namens vorspielt; sind es viele, gehen sie rascher
@@ -29,14 +33,14 @@ function after({ men }, move) {
 // Alles zu einer Eröffnung: { from, line: Bilder der Eröffnung, name, was, woher, tipp } oder null. Ein Abschnitt ist eine Liste von
 // Einsätzen: { at: Sekunden je Stimme, keep: Zeichen bleiben stehen, steps: [{ …Bild, jump: ohne Bewegung }], marks: [{ sort, a, b }] }
 export function scenesOf(name) {
-  const show = OPENING_SHOW[name];
+  const show = SHOW[name];
   if (!show) return null;
   const line = [START];
   for (const move of show.line.split(' ')) line.push(after(line.at(-1), move));
   const part = (cues, begin) => {
     let past = line.slice(0, begin + 1);
-    return cues.map(([magnus, anna, what]) => {
-      const scene = { at: [magnus, anna], keep: false, steps: [], marks: [] };
+    return cues.map((cue) => {
+      const what = cue.at(-1), scene = { at: cue.slice(0, -1), keep: false, steps: [], marks: [] };
       for (const token of what.split(' ').filter(Boolean)) {
         const [, a, sort, b] = token.match(/^([a-h][1-8])([>~»/-])([a-h][1-8])$/) || [];
         if (sort) scene.marks.push({ sort, a, b });

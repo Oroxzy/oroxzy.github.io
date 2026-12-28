@@ -89,7 +89,7 @@ html[data-gfx="pixel"] .opening-field:popover-open .field-body { border-top: 2px
      Linie       die ganze Linie getönt, links und rechts eine Schiene
    Jeder Strich ist hell und hat einen dunklen Rand (--stage-ink): Auf dunklen Feldern trägt der Strich, auf hellen der Rand.
    Die Felder liegen unter den Figuren, 9 vom Feldrand: Aussen bleibt der gelbe Rahmen des letzten Zugs zu sehen.
-   Masse im Brett: 100 je Feld. Farben gemessen auf Stein, Schnee und Turniergrün (alle sieben Aussehen haben eines dieser Bretter). */
+   Masse im Brett: 100 je Feld. Farben gemessen auf Stein, Schnee und Turniergrün (andere Bretter gibt es nicht). */
 .board { --stage-ink: #08090d; --stage-hit: #ff5a3c; --stage-guard: #4fe3c6; --stage-info: #9fd8ff; }
 :is(.stage-square, .stage-goal, .stage-file) { fill: none; stroke-width: 6; stroke-linejoin: miter; stroke-linecap: butt; shape-rendering: crispEdges; }
 :is(.stage-square, .stage-goal, .stage-file).edge { fill: none; stroke: var(--stage-ink); stroke-width: 13; }

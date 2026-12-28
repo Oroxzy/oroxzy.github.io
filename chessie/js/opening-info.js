@@ -1,7 +1,9 @@
 // Was eine Eröffnung ist und woher ihr Name kommt: Texte für das Info-Feld, je Eröffnung aus openings.js. Vorgelesen nur auf Klick.
 // Nur belegte Angaben; Quellen und Prüfberichte liegen in den Sitzungsnotizen (Schach/Eroeffnungen/quellen.md, belege.md).
 // leise: der Knopf ist da, leuchtet aber nicht (kommt fast in jeder Partie vor)
-export const OPENING_INFO = {
+import { t, T, isEnglish } from './lang.js';
+
+const INFO = {
   "Königsbauer-Eröffnung": { was: "Weiss beginnt mit dem Bauern vor dem König. Er besetzt die Mitte und macht Dame und Läufer den Weg frei.",
     woher: "Der Name sagt einfach, welcher Bauer zieht. Kein erster Zug ist beliebter, und Weltmeister Bobby Fischer hielt ihn für den besten.",
     tipp: "Hol als Nächstes Springer und Läufer heraus und rochiere bald.", leise: true },
@@ -258,3 +260,5 @@ export const OPENING_INFO = {
     woher: "Schneller geht es nicht. Schon ein englisches Schachbuch von 1618 nannte ein Matt nach nur zwei Zügen Narrenmatt.",
     tipp: "Zieh am Anfang nicht den f-Bauern und den g-Bauern vor." },
 };
+// Auf Englisch ist auch der Schlüssel übersetzt: Er ist der Name aus openings.js
+export const OPENING_INFO = isEnglish() ? Object.fromEntries(Object.entries(INFO).map(([name, info]) => [t(name), T(info)])) : INFO;

@@ -3,6 +3,7 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { uciOf, fromUci } from './game.js';
 import { PIECE, VALUE } from './judge.js';
+import { t, tr, T, isEnglish } from './lang.js';
 
 // Was zu einem Schritt höchstens unter dem Text steht: [{ ask: Frage (nur „find“), reply: längster Satz im Meldefeld dazu }] –
 // falsche Antwort, Begründung oder Tipp, und nach der Lösung das Lob mit der Auflösung (dann ohne Frage).
@@ -14,7 +15,7 @@ export function longReplies(step) {
 }
 
 // Sätze, die in jeder Lektion vorkommen; vertont wie die Texte in lessons.js (tools/stimme-texte.mjs)
-export const SAYINGS = {
+export const SAYINGS = T({
   // Begrüssungsfenster (app.js welcome): der erste Satz ist der Titel, die anderen stehen darunter
   welcome: ['Willkommen bei Chessie!', 'Hier lernst du Schach Schritt für Schritt: kurze Erklärungen, vorgelesen, und kleine Aufgaben auf dem Brett.', 'Kennst du die Schachregeln schon?'],
   praise: ['Richtig!', 'Genau!', 'Sehr gut!', 'Stark!'],
@@ -26,17 +27,17 @@ export const SAYINGS = {
   dead: 'Von hier aus gibt es keinen Weg mehr. Fang noch einmal an.',
   wrong: 'Das ist noch nicht der gesuchte Zug.',
   open: 'Fast geschafft. Ein paar Aufgaben sind noch offen.',
-};
+});
 
 // Rückmeldungen mit Lücken; jede Fassung ist eine eigene Aufnahme (feedbackTexts zählt alle auf, die vorkommen können)
 // falsches Feld auf dem leeren Brett: der Hinweis zum gesuchten Feld (gesprochen; „Das ist c4.“ steht nur auf dem Bildschirm)
-export const squareHint = (square) => `Such zuerst die Linie ${square[0]}, dann die Reihe ${square[1]}.`;
+export const squareHint = (square) => tr`Such zuerst die Linie ${square[0]}, dann die Reihe ${square[1]}.`;
 // falsches Feld, wenn Figuren auf dem Brett stehen: was dort steht („Das ist ein weisser Turm.“; gesprochen kürzer: „Ein weisser Turm.“)
-export const pieceName = (piece) => (piece ? `${piece.type === 'q' ? 'eine' : 'ein'} ${piece.color === 'w' ? 'weisse' : 'schwarze'}${piece.type === 'q' ? '' : 'r'} ${PIECE[piece.type].name}` : 'ein leeres Feld');
+export const pieceName = (piece) => (!piece ? t('ein leeres Feld') : isEnglish() ? `a ${piece.color === 'w' ? 'white' : 'black'} ${PIECE[piece.type].name.toLowerCase()}` : `${piece.type === 'q' ? 'eine' : 'ein'} ${piece.color === 'w' ? 'weisse' : 'schwarze'}${piece.type === 'q' ? '' : 'r'} ${PIECE[piece.type].name}`);
 export const pieceSaid = (piece) => `${pieceName(piece)[0].toUpperCase()}${pieceName(piece).slice(1)}.`;
 // Sternaufgabe gelöst: auf dem kürzesten Weg oder mit Umweg
-export const STARS_SHORT = 'Kürzer geht es nicht.';
-export const starsPar = (par) => `Es geht auch in ${par} Zügen.`;
+export const STARS_SHORT = t('Kürzer geht es nicht.');
+export const starsPar = (par) => tr`Es geht auch in ${par} Zügen.`;
 // Suchaufgabe: Stehen Figuren auf dem Brett, nennt die Rückmeldung die Figur, sonst hilft sie beim Finden des Felds
 export const namesPieces = (chess) => chess.board().flat().some(Boolean);
 
@@ -153,7 +154,7 @@ export function refutation(step, move, after) {
     const ways = after.moves({ verbose: true }), king = ways.filter((m) => m.piece === 'k');
     const out = king.find((m) => !m.captured) || (after.inCheck() ? ways.find((m) => m.captured) || ways[0] : king[0]);
     if (out) arrows = [{ from: out.from, to: out.to, kind: out.captured ? 'threat' : 'rank1' }];
-    if (out?.piece === 'k') note = `Der ${out.color === 'w' ? 'weisse' : 'schwarze'} König kann noch ${out.captured ? `auf ${out.to} schlagen` : `nach ${out.to}`}.`;
+    if (out?.piece === 'k') { const side = out.color === 'w' ? t('weisse') : t('schwarze'); note = out.captured ? tr`Der ${side} König kann noch auf ${out.to} schlagen.` : tr`Der ${side} König kann noch nach ${out.to}.`; }
   }
   return { arrows, hint: [], note };
 }

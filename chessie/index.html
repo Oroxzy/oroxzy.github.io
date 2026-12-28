@@ -24,26 +24,48 @@
     } catch (e) { /* ohne Speicher: hell, 100 % */ }
     // nur noch das Pixel-Brett (seit 21.12.2026); data-gfx bleibt, weil die Pixel-Regeln in chessie.css daran hängen
     document.documentElement.setAttribute('data-gfx', 'pixel');
-    // Aussehen von Brett und Figuren (js/look.js): was im Fenster „Aussehen“ gewählt ist (chessie-look). Ohne Wahl im Dezember
-    // Weihnachten (Mützen, Rentiere, etwas Schnee), sonst Klassisch; wer den früheren Haken „Weihnachten“ abgewählt hat
-    // (chessie-xmas = „aus 2026“), behält für dieses Jahr Klassisch. Zum Ausprobieren ?aussehen=bayrisch, ?weihnachten=an|aus
-    var looks = /^(klassisch|weihnachten|bayrisch|bayrischschnee|holz|staunton|turnier)$/, look = new Date().getMonth() === 11 ? 'weihnachten' : 'klassisch';
+    // Brett und Figuren (js/look.js), frei kombiniert: was im Fenster „Aussehen“ gewählt ist, steht in chessie-look als
+    // „Brett-Figuren“, zum Beispiel turnier-staunton; bis 28.12.2026 war es ein Name für beides (once), der gilt weiter. Ohne Wahl
+    // im Dezember Schnee und Weihnachten (Mützen, Rentiere), sonst Stein und Klassisch; wer den früheren Haken „Weihnachten“
+    // abgewählt hat (chessie-xmas = „aus 2026“), behält für dieses Jahr Klassisch. Schnee und Weihnachten gibt es nur im
+    // Dezember: Danach stehen dort Stein und Klassisch, die Wahl bleibt für den nächsten gespeichert.
+    // Zum Ausprobieren ?aussehen=turnier-staunton; ?weihnachten=an|aus tut, als wäre Dezember oder keiner
+    var winter = new Date().getMonth() === 11, once = { weihnachten: 'schnee-weihnachten', bayrischschnee: 'schnee-bayrisch', holz: 'stein-staunton', turnier: 'turnier-turnier' };
+    var read = function (look) { return /^(stein|nussbaum|eiche|turnier|schnee)-(klassisch|weihnachten|bayrisch|staunton|turnier)$/.exec(/^(klassisch|bayrisch|staunton)$/.test(look) ? 'stein-' + look : once[look] || look); };
+    var asked = null, stored = null, left = false;
     try {
-      if (localStorage.getItem('chessie-xmas') === 'aus ' + new Date().getFullYear()) look = 'klassisch';
-      if (looks.test(localStorage.getItem('chessie-look'))) look = localStorage.getItem('chessie-look');
-    } catch (e) { /* ohne Speicher: nach Datum */ }
-    try {
-      var query = new URLSearchParams(location.search), asked = query.get('weihnachten');
-      if (asked) look = asked === 'an' ? 'weihnachten' : 'klassisch';
-      if (looks.test(query.get('aussehen'))) look = query.get('aussehen');
+      var query = new URLSearchParams(location.search), season = query.get('weihnachten');
+      if (season) winter = season === 'an';
+      asked = read(query.get('aussehen'));
     } catch (e) { /* alter Browser: wie gespeichert */ }
-    document.documentElement.setAttribute('data-look', look);
-    if (look === 'weihnachten') document.documentElement.setAttribute('data-season', 'xmas');
-    if (look === 'weihnachten' || look === 'bayrischschnee') document.documentElement.setAttribute('data-snow', 'on');
+    try {
+      stored = read(localStorage.getItem('chessie-look'));
+      left = localStorage.getItem('chessie-xmas') === 'aus ' + new Date().getFullYear();
+    } catch (e) { /* ohne Speicher: nach Datum */ }
+    var look = asked || stored || read(winter && !left ? 'weihnachten' : 'klassisch');
+    var board = look[1] === 'schnee' && !winter ? 'stein' : look[1], pieces = look[2] === 'weihnachten' && !winter ? 'klassisch' : look[2];
+    document.documentElement.setAttribute('data-board', board);
+    document.documentElement.setAttribute('data-pieces', pieces);
+    if (winter) document.documentElement.setAttribute('data-winter', 'on');
+    if (pieces === 'weihnachten') document.documentElement.setAttribute('data-season', 'xmas');
+    if (board === 'schnee') document.documentElement.setAttribute('data-snow', 'on');
     // Lernen, Spielen oder Analyse: ebenso vorher, sonst blitzen die falschen Tafeln auf
     var view = 'learn';
     try { view = JSON.parse(localStorage.getItem('chessie-state')).mode || view; } catch (e) { /* erster Besuch: Lernen */ }
     document.documentElement.setAttribute('data-view', /^#lernen/.test(location.hash) ? 'learn' : view);
+    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert (gemeinsam mit den anderen Apps), sonst die des Browsers.
+    // Englisch: Seite verborgen, bis übersetzt ist (js/lang.js)
+    var kept = function (name) { try { return localStorage.getItem(name); } catch (e) { return null; } };       // ohne Speicher entscheidet der Browser
+    try {
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1], from = ['baustatik-web-lang', 'trigobro-web-language', 'fachwerker-web-language'];
+      for (var i = 0; !lang && i < from.length; i++) if (/^(de|en)$/.test(kept(from[i]))) lang = kept(from[i]);
+      if (!lang) lang = ((navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']).map(function (one) { return String(one).slice(0, 2).toLowerCase(); }).filter(function (one) { return one === 'de' || one === 'en'; })[0]) || 'de';
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
+    } catch (e) { /* sehr alter Browser: Deutsch */ }
   })();
 </script>
 <link rel="stylesheet" href="shared/app.css">
@@ -63,7 +85,7 @@
     </div>
   </div>
   <nav class="actions" aria-label="Partie und Ansicht">
-    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton danceButton lookButton zoomControl themeButton soundButton fullButton">☰ Menü</button>
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="flipButton shareButton danceButton lookButton zoomControl langControl themeButton soundButton fullButton">☰ Menü</button>
     <span class="segmented" role="group" aria-label="Betriebsart">
       <button type="button" data-mode="learn" aria-pressed="false">Lernen</button><button type="button" data-mode="play" aria-pressed="true">Spielen</button><button type="button" data-mode="analyse" aria-pressed="false">Analyse</button>
     </span>
@@ -78,6 +100,7 @@
     <button type="button" id="lookButton" class="hdr-menu-item" aria-haspopup="dialog" title="Aussehen von Brett und Figuren wählen">Aussehen</button>
     <span class="pref-group">
       <span id="zoomControl"></span>
+      <span id="langControl" class="hdr-menu-item"></span>
       <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
       <button type="button" id="soundButton" class="sound-button hdr-menu-item" aria-pressed="true" aria-keyshortcuts="m"><span aria-hidden="true">♪</span><span class="theme-word"> An</span></button>
       <!-- Vollbild (fullscreen.js): vier Ecken, im Vollbild nach innen gekehrt; fehlt, wo es kein Vollbild gibt (iPhone) -->
@@ -94,8 +117,8 @@
         <svg id="boardPixel" class="board pixel-board" role="group" aria-label="Schachbrett. Züge kannst du auch eintippen, im Feld „Zug eintippen“." aria-describedby="boardWords"></svg>
         <p id="boardWords" class="visually-hidden"></p>
         <p id="moveWords" class="visually-hidden" aria-live="polite"></p>
-        <!-- steht im rechten Brettrahmen, solange das Brett zur Erzählung einer Eröffnung mitzeigt (js/opening-stage.js, css/opening.css) -->
-        <p id="stageSign" class="stage-sign" hidden><strong>Vorführung</strong> <span><span class="by-click">Klick</span><span class="by-tap">Tipp</span> aufs Brett: zurück<span class="long"> zur Partie</span></span></p>
+        <!-- steht im rechten Brettrahmen, solange das Brett zur Erzählung einer Eröffnung mitzeigt (js/opening-stage.js, css/opening.css). „Tipp aufs“ gehört zusammen: „Tipp“ allein ist auf Englisch der Knopf „Hint“ -->
+        <p id="stageSign" class="stage-sign" hidden><strong>Vorführung</strong> <span><span class="by-click">Klick aufs</span><span class="by-tap">Tipp aufs</span> Brett: zurück<span class="long"> zur Partie</span></span></p>
         <div id="promotion" class="promotion" role="dialog" aria-label="Umwandlung: Figur wählen" hidden></div>
         <div id="noticeEvent" class="notice-event" role="status" hidden></div>
         <div id="noticeResult" class="notice-result" hidden></div>
@@ -130,7 +153,7 @@
         <label id="levelLabel">Stärke <select id="levelSelect"></select></label>
         <label id="colorLabel">Du spielst <select id="colorSelect"><option value="w">Weiss</option><option value="b">Schwarz</option></select></label>
         <label id="helpLabel">Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
-        <label>Bewegung <select id="motionSelect"><option value="on">an</option><option value="off">aus</option></select></label>
+        <label>Bewegung <select id="motionSelect"><option value="on" data-t>an</option><option value="off">aus</option></select></label>
         <label id="coachLabel" class="check" title="Nach einem Fehler zeigt Chessie auf dem Brett, was schiefging, und wartet mit ihrem Zug" hidden><input type="checkbox" id="coachToggle"> Fehler erklären</label>
       </div>
       <!-- Partie gegen ein Gegenüber (app.js, online.js): einladen und aufgeben -->
@@ -272,10 +295,14 @@
   <dl id="keysTop" class="keys-top"></dl>
   <dl id="keysList" class="keys-list"></dl>
 </dialog>
-<!-- Aussehen von Brett und Figuren wählen: die vier Karten setzt js/look.js ein -->
+<!-- Aussehen von Brett und Figuren wählen: die Karten setzt js/look.js ein -->
 <dialog id="looks" class="card looks" aria-labelledby="looksTitle">
   <div class="card-head"><h2 id="looksTitle">Aussehen</h2><button type="button" class="looks-close">Schliessen</button></div>
-  <div class="looks-grid" role="radiogroup" aria-labelledby="looksTitle"></div>
+  <div class="looks-body">
+    <div class="looks-set"><h3 id="looksBoard">Brett</h3><div class="looks-grid" role="radiogroup" aria-labelledby="looksBoard"></div></div>
+    <div class="looks-set"><h3 id="looksPieces">Figuren</h3><div class="looks-grid" role="radiogroup" aria-labelledby="looksPieces"></div></div>
+  </div>
+  <div class="looks-foot"><button type="button" class="primary looks-apply">Übernehmen</button></div>
 </dialog>
 <script type="module" src="js/app.js"></script>
 </body>

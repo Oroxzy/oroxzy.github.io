@@ -1,7 +1,11 @@
 // Bewertungen in Worte fassen, Züge einstufen, deutsche Schreibweise, Spielstufen. Reine Funktionen ohne Browser.
+import { isEnglish, t, tr, T } from './lang.js';
+import { tidyMove, wordedMove, namesNewPiece } from './english-moves.js';
 
 // ---------- Schreibweise ----------
-export const PIECE = {
+// (auf Englisch haben Figuren kein Geschlecht und keinen Fall: Die Formen unterscheiden sich nur in Artikel und Besitzer)
+const inEnglish = (word, letter) => ({ name: word[0].toUpperCase() + word.slice(1), den: `the ${word}`, der: `The ${word}`, dein: `your ${word}`, letter });
+export const PIECE = isEnglish() ? { p: inEnglish('pawn', ''), n: inEnglish('knight', 'N'), b: inEnglish('bishop', 'B'), r: inEnglish('rook', 'R'), q: inEnglish('queen', 'Q'), k: inEnglish('king', 'K') } : {
   p: { name: 'Bauer', den: 'den Bauern', der: 'Der Bauer', dein: 'dein Bauer', letter: '' },
   n: { name: 'Springer', den: 'den Springer', der: 'Der Springer', dein: 'dein Springer', letter: 'S' },
   b: { name: 'Läufer', den: 'den Läufer', der: 'Der Läufer', dein: 'dein Läufer', letter: 'L' },
@@ -11,22 +15,24 @@ export const PIECE = {
 };
 // mit Besitzer: whose 'dein' | 'gegner'; akk: wen?  „dein Läufer“, „deinen Läufer“, „der gegnerische Läufer“, „die gegnerische Dame“
 export function pieceOf(type, whose, akk = false) {
+  if (isEnglish()) return `${whose === 'dein' ? 'your' : "the opponent's"} ${PIECE[type].den.slice(4)}`;
   if (type === 'q') return whose === 'dein' ? 'deine Dame' : 'die gegnerische Dame';
   const name = akk ? PIECE[type].den.slice(4) : PIECE[type].name;
   if (whose === 'dein') return `dein${akk ? 'en' : ''} ${name}`;
   return `${akk ? 'den gegnerischen' : 'der gegnerische'} ${name}`;
 }
 export const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
-export const SIDE = { w: 'Weiss', b: 'Schwarz' };
+export const SIDE = T({ w: 'Weiss', b: 'Schwarz' });
 
 const EN_DE = { K: 'K', Q: 'D', R: 'T', B: 'L', N: 'S' };
-// Nf3 → Sf3, exd8=Q+ → exd8=D+, O-O → 0-0
-export const germanSan = (san) => san.replace(/O/g, '0').replace(/[KQRBN]/g, (c) => EN_DE[c]);
+// Nf3 → Sf3, exd8=Q+ → exd8=D+, O-O → 0-0; auf Englisch bleibt die Zugschrift, wie sie ist
+export const germanSan = (san) => (isEnglish() ? san : san.replace(/O/g, '0').replace(/[KQRBN]/g, (c) => EN_DE[c]));
 
 // getippter Zug (deutsch) gegen die erlaubten Züge (chess.js verbose); Gross-/Kleinschreibung der Figur,
 // x, +, #, = und 0/O sind egal. Mehrdeutig oder unbekannt → null
 // auch in Wörtern: „Springer f3“, „Dame schlägt h5“, „Bauer e4“, „kurze Rochade“, „Rochade lang“, „kurz rochieren“
-const IN_WORDS = [[/\b(kurze?|kleine?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(kurz|klein)(?![a-z])|^\s*roch(ade|ieren?)\s*$/i, '0-0'], [/\b(lange?|grosse?|große?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(lang|gross|groß)(?![a-zß])/i, '0-0-0'], [/\bbauer\b/gi, ''], [/\bspringer\b/gi, 'S'], [/\bläufer\b/gi, 'L'], [/\bturm\b/gi, 'T'], [/\bdame\b/gi, 'D'], [/\bkönig\b/gi, 'K'], [/(^|\s)(schlägt|nimmt|nach|auf|von)(?=\s)/gi, ' ']];
+// Englische Worte liest english-moves.js; hier nur, was die Schreibweise umgibt
+const IN_WORDS = isEnglish() ? [[/^.*\bcastl(e|es|ing|ed)\b.*$/i, '0-0'], [/(^|\s)(to|on|from)(?=\s)/gi, ' ']] : [[/\b(kurze?|kleine?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(kurz|klein)(?![a-z])|^\s*roch(ade|ieren?)\s*$/i, '0-0'], [/\b(lange?|grosse?|große?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(lang|gross|groß)(?![a-zß])/i, '0-0-0'], [/\bbauer\b/gi, ''], [/\bspringer\b/gi, 'S'], [/\bläufer\b/gi, 'L'], [/\bturm\b/gi, 'T'], [/\bdame\b/gi, 'D'], [/\bkönig\b/gi, 'K'], [/(^|\s)(schlägt|nimmt|nach|auf|von)(?=\s)/gi, ' ']];
 // „D-Bauer“ ist der Bauer auf der d-Linie; was geschlagen wird („Bauer schlägt Läufer auf c4“), braucht es nicht, und „e. p.“ auch nicht
 export const simpler = (text) => text.replace(/^\s*([a-h])\s*-?\s*(?=bauer\b)/i, (_, file) => `${file.toLowerCase()}-`)
   .replace(/((?:schlägt|nimmt)\s+)(?:de[nr]\s+|die\s+|das\s+)?(?:bauern?|springer|läufer|turm|dame)\s+(?=(?:(?:auf|in)\s+)?[a-h][1-8])/i, '$1').replace(/\s*(?:\be\.?\s?p\.?|,?\s*en passant\.?)\s*$/i, '');
@@ -41,24 +47,28 @@ export const inLetters = (text) => IN_WORDS.reduce((words, [from, to]) => words.
 // Sieht das wie ein Zug aus? Sonst sagt das Eingabefeld, wie man einen schreibt
 export const looksLikeMove = (text) => /[a-h][1-8]/i.test(text) || /^\s*[0oO](-?[0oO]){1,2}\s*$/.test(inLetters(text));
 
-const GERMAN = { q: 'd', r: 't', b: 'l', n: 's' };
+// (auf Englisch nennt die Umwandlung ihren englischen Buchstaben)
+const GERMAN = isEnglish() ? {} : { q: 'd', r: 't', b: 'l', n: 's' };
 export function findTypedMove(text, all) {
+  // Englische Worte haben ihren eigenen Leser: Dort wäre „pawn takes knight on c6“ sonst ein Zug des Springers
+  if (isEnglish()) { text = tidyMove(text); const said = wordedMove(text, all); if (said !== undefined) return said; }
   const clean = (s) => s.replace(/[x:+#=!?.\s-]/g, '').replace(/O/gi, '0');
   // („d-Bauer nach d4“: Die Linie steht dann doppelt)
   const short = clean(inLetters(simpler(text))), typed = /bauer/i.test(text) ? short.replace(/^([a-h])\1(?=[1-8])/, '$1') : short, moves = meant(text, all);
   if (!typed) return null;
-  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || [m.promotion || '', GERMAN[m.promotion] || ''].some((piece) => m.from + m.to + piece === typed.toLowerCase()) || (m.promotion === 'q' && m.from + m.to === typed.toLowerCase()));
+  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || [m.promotion || '', GERMAN[m.promotion] || m.promotion || ''].some((piece) => m.from + m.to + piece === typed.toLowerCase()) || (m.promotion === 'q' && m.from + m.to === typed.toLowerCase()));
   if (exact.length === 1) return exact[0];
-  // („Dc4“ und „Dame c4“ meinen die Dame: Kann sie nicht, darf nicht der d-Bauer auf c4 schlagen; „D4“ ist ein Feld)
-  const queen = /^D.*[a-hA-H][1-8]$/.test(typed), loose = moves.filter((m) => clean(germanSan(m.san)).toLowerCase() === typed.toLowerCase() && !(queen && m.piece === 'p'));
+  // („Dc4“ und „Dame c4“ meinen die Dame: Kann sie nicht, darf nicht der d-Bauer auf c4 schlagen; „D4“ ist ein Feld. Auf Englisch
+  // ebenso der Läufer: „Bc4“ ist nie der b-Bauer)
+  const officer = (isEnglish() ? /^B.*[a-hA-H][1-8]$/ : /^D.*[a-hA-H][1-8]$/).test(typed), loose = moves.filter((m) => clean(germanSan(m.san)).toLowerCase() === typed.toLowerCase() && !(officer && m.piece === 'p'));
   if (loose.length === 1) return loose[0];
   // Umwandlung ohne Angabe: Dame
-  const promo = moves.filter((m) => m.promotion === 'q' && !queen && clean(germanSan(m.san)).slice(0, -1).toLowerCase() === typed.toLowerCase());
+  const promo = moves.filter((m) => m.promotion === 'q' && !officer && clean(germanSan(m.san)).slice(0, -1).toLowerCase() === typed.toLowerCase());
   return promo.length === 1 ? promo[0] : null;
 }
 
 // Umwandlung getippt, ohne die neue Figur zu nennen („e8“, „e7e8“, „Bauer e8“)? Dann fragt dasselbe Fenster wie auf dem Brett
-export const asksPromotion = (move, text) => Boolean(move?.promotion) && !/[dtlsqrbn]$/i.test(text.replace(/[^a-z0-9]/gi, '')) && !/dame|turm|läufer|springer/i.test(simpler(text));
+export const asksPromotion = (move, text) => Boolean(move?.promotion) && (isEnglish() ? !namesNewPiece(text, move) : !/[dtlsqrbn]$/i.test(text.replace(/[^a-z0-9]/gi, '')) && !/dame|turm|läufer|springer/i.test(simpler(text)));
 
 // ---------- Bewertung ----------
 // score: { cp } oder { mate }, aus Sicht der Seite am Zug. flip dreht die Sicht um.
@@ -85,10 +95,10 @@ export function ratePromotions(scores, prefer = 'q') {
   const best = scores[prefer] && lost(prefer) < 1 && (top.mate !== 1 || scores[prefer].mate === 1) ? prefer : types[0];
   const words = {};
   for (const type of types) {
-    if (type === best) words[type] = scores[type].mate === 1 ? 'Matt! Beste Wahl' : 'Beste Wahl';
-    else if (scores[type].mate === 1) words[type] = 'Auch matt';
-    else if (scores[type].stalemate) words[type] = 'Patt!';
-    else words[type] = lost(type) < 5 ? 'Auch gut' : lost(type) < 20 ? 'Schwächer' : 'Viel schwächer';
+    if (type === best) words[type] = scores[type].mate === 1 ? t('Matt! Beste Wahl') : t('Beste Wahl');
+    else if (scores[type].mate === 1) words[type] = t('Auch matt');
+    else if (scores[type].stalemate) words[type] = t('Patt!');
+    else words[type] = lost(type) < 5 ? t('Auch gut') : lost(type) < 20 ? t('Schwächer') : t('Viel schwächer');
   }
   return { best, words };
 }
@@ -107,46 +117,46 @@ export function queenFirst(lines) {
 // Warum diese Figur? Ein, zwei Sätze für das Umwandlungs-Fenster (nur Text). scores wie bei ratePromotions, je Figur
 // dazu check (gibt Schach), reply (beste Antwort des Gegners, deutsch), taken (die Antwort schlägt die neue Figur),
 // forks (vom neuen Springer angegriffene Figuren: [{ type, square }], wertvollste zuerst)
-const WITH = { q: 'der Dame', r: 'dem Turm', b: 'dem Läufer', n: 'dem Springer' };
-const ONE = { q: 'eine Dame', r: 'ein Turm', b: 'ein Läufer', n: 'ein Springer' };
+const WITH = T({ q: 'der Dame', r: 'dem Turm', b: 'dem Läufer', n: 'dem Springer' });
+const ONE = T({ q: 'eine Dame', r: 'ein Turm', b: 'ein Läufer', n: 'ein Springer' });
 export function promotionReason(best, scores) {
   const s = scores[best], q = scores.q, types = Object.keys(scores);
   if (!s) return '';
-  if (s.mate === 1) return `Mit ${WITH[best]} ist der Gegner sofort matt.` + (best !== 'q' && q && q.mate !== 1 ? ' Mit einer Dame wäre er es nicht.' : '');
-  if (best !== 'q' && q?.stalemate) return `Eine Dame würde den Gegner patt setzen: Er stünde nicht im Schach, hätte aber keinen Zug mehr, und die Partie wäre remis. Mit ${WITH[best]} geht sie weiter.`;
+  if (s.mate === 1) return tr`Mit ${WITH[best]} ist der Gegner sofort matt.` + (best !== 'q' && q && q.mate !== 1 ? t(' Mit einer Dame wäre er es nicht.') : '');
+  if (best !== 'q' && q?.stalemate) return tr`Eine Dame würde den Gegner patt setzen: Er stünde nicht im Schach, hätte aber keinen Zug mehr, und die Partie wäre remis. Mit ${WITH[best]} geht sie weiter.`;
   if (best === 'n' && s.check && s.forks?.length) {
     const [{ type, square }] = s.forks;
-    return `Der Springer gibt Schach und greift zugleich ${PIECE[type].den} auf ${square} an. Sobald der König ausgewichen ist, schlägst du ${type === 'q' ? 'sie' : 'ihn'}.`;
+    return tr`Der Springer gibt Schach und greift zugleich ${PIECE[type].den} auf ${square} an. Sobald der König ausgewichen ist, schlägst du ${type === 'q' ? 'sie' : 'ihn'}.`;
   }
   const chance = (type) => winChance(scores[type]);
   const close = (type) => Math.abs(chance(best) - chance(type)) < 5;
-  if (types.length > 1 && types.every((type) => scores[type].taken && close(type))) return 'Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.';
-  if (best !== 'q' && q && Math.abs(chance(best) - chance('q')) < 1) return `${ONE[best][0].toUpperCase() + ONE[best].slice(1)} ist hier genauso gut wie eine Dame. Chessie nimmt ${PIECE[best].den}, du kannst aber auch die Dame nehmen.`;
-  if (best === 'q') return 'Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen.' + (s.mate > 1 ? ` Mit ihr setzt du in ${s.mate} Zügen matt.` : '');
+  if (types.length > 1 && types.every((type) => scores[type].taken && close(type))) return t('Der Gegner kann die neue Figur gleich schlagen. Darum ist es fast egal, welche du nimmst.');
+  if (best !== 'q' && q && Math.abs(chance(best) - chance('q')) < 1) return tr`${ONE[best][0].toUpperCase() + ONE[best].slice(1)} ist hier genauso gut wie eine Dame. Chessie nimmt ${PIECE[best].den}, du kannst aber auch die Dame nehmen.`;
+  if (best === 'q') return t('Die Dame ist die stärkste Figur: Sie zieht wie Turm und Läufer zusammen.') + (s.mate > 1 ? tr` Mit ihr setzt du in ${s.mate} Zügen matt.` : '');
   // was nach einer Dame schiefgeht: nur remis (obwohl die beste Figur gewinnt) oder sogar matt für dich
-  const after = q?.mate < 0 ? ', danach setzt er dich matt' : chance(best) > 75 && q?.mate === undefined && Math.abs(q?.cp) < 30 ? ', danach reicht es nur noch zum Remis' : '';
-  return `Chessie hat alle vier Figuren durchgerechnet: Mit ${WITH[best]} stehst du hier besser als mit einer Dame.` + (q?.reply ? ` Nach einer Dame zieht der Gegner ${q.reply}${after}.` : '');
+  const after = q?.mate < 0 ? t(', danach setzt er dich matt') : chance(best) > 75 && q?.mate === undefined && Math.abs(q?.cp) < 30 ? t(', danach reicht es nur noch zum Remis') : '';
+  return tr`Chessie hat alle vier Figuren durchgerechnet: Mit ${WITH[best]} stehst du hier besser als mit einer Dame.` + (q?.reply ? tr` Nach einer Dame zieht der Gegner ${q.reply}${after}.` : '');
 }
 
 export function scoreText(white) {
-  if (white.mate !== undefined) return white.mate === 0 ? 'matt' : `${white.mate > 0 ? '+' : '−'}M${Math.abs(white.mate)}`;
-  const value = Math.abs(white.cp / 100).toFixed(1).replace('.', ',');
-  if (value === '0,0') return '0,0';
+  if (white.mate !== undefined) return white.mate === 0 ? t('matt') : `${white.mate > 0 ? '+' : '−'}M${Math.abs(white.mate)}`;
+  const value = Math.abs(white.cp / 100).toFixed(1).replace('.', isEnglish() ? '.' : ',');
+  if (/^0.0$/.test(value)) return value;
   return (white.cp > 0 ? '+' : '−') + value;
 }
 
 // you: deine Farbe in einer Partie gegen Chessie (Stockfish); dann heisst es „Du stehst …“ und „Chessie steht …“
 export function scoreWords(white, you) {
-  const name = (color) => (!you ? SIDE[color] : color === you ? 'Du' : 'Chessie');
-  const stands = (color) => `${name(color)} ${you === color ? 'stehst' : 'steht'}`;
-  if (white.mate !== undefined) return `${name(white.mate > 0 ? 'w' : 'b')} setzt matt in ${Math.abs(white.mate)}`;
+  const name = (color) => (!you ? SIDE[color] : color === you ? t('Du') : 'Chessie');
+  const stands = (color) => (isEnglish() ? `${name(color)} ${you === color ? 'are' : 'is'}` : `${name(color)} ${you === color ? 'stehst' : 'steht'}`);
+  if (white.mate !== undefined) return isEnglish() && you === (white.mate > 0 ? 'w' : 'b') ? `You have mate in ${Math.abs(white.mate)}` : tr`${name(white.mate > 0 ? 'w' : 'b')} setzt matt in ${Math.abs(white.mate)}`;
   const chance = winChance(white);
   const side = chance >= 50 ? 'w' : 'b';
   const lead = Math.abs(chance - 50);
-  if (lead < 5) return 'Ausgeglichen';
-  if (lead < 14) return `${stands(side)} leicht besser`;
-  if (lead < 30) return `${stands(side)} klar besser`;
-  return `${stands(side)} auf Gewinn`;
+  if (lead < 5) return t('Ausgeglichen');
+  if (lead < 14) return tr`${stands(side)} leicht besser`;
+  if (lead < 30) return tr`${stands(side)} klar besser`;
+  return tr`${stands(side)} auf Gewinn`;
 }
 
 // ---------- Einstufung des eigenen Zugs ----------
@@ -154,16 +164,16 @@ export function scoreWords(white, you) {
 // jedem vierten Zug kam ein Misston, und eine übersehene geschenkte Dame hiess genauso „Patzer“ wie ein eingestelltes Matt
 // (gemessen an 106 simulierten Partien, docs/konzept.md). Darum zählt jetzt auch, was der Zug wirklich angerichtet hat
 export const GRADES = {
-  found: { label: 'Gut gesehen', mark: '!' },          // einen Fehler des Gegners ausgenutzt
-  best: { label: 'Bester Zug', mark: '★' },
-  good: { label: 'Gut', mark: '✓' },
-  inaccuracy: { label: 'Ungenau', mark: '?!' },        // es gab etwas Besseres; steht nur da, kein Klang, keine Stimme
-  missed: { label: 'Chance verpasst', mark: '☆' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben; leer, weil der volle Stern der beste Zug ist
-  mistake: { label: 'Fehler', mark: '?' },
-  blunder: { label: 'Patzer', mark: '??' },            // Figur weg, Matt möglich oder die Partie gekippt
+  found: { label: t('Gut gesehen'), mark: '!' },          // einen Fehler des Gegners ausgenutzt
+  best: { label: t('Bester Zug'), mark: '★' },
+  good: { label: t('Gut'), mark: '✓' },
+  inaccuracy: { label: t('Ungenau'), mark: '?!' },        // es gab etwas Besseres; steht nur da, kein Klang, keine Stimme
+  missed: { label: t('Chance verpasst'), mark: '☆' },     // einen Fehler des Gegners übersehen, selbst nichts verdorben; leer, weil der volle Stern der beste Zug ist
+  mistake: { label: t('Fehler'), mark: '?' },
+  blunder: { label: t('Patzer'), mark: '??' },            // Figur weg, Matt möglich oder die Partie gekippt
 };
 // Was das Zeichen heisst, wenn man es in der Tafel „Dein letzter Zug“ antippt; nur zu lesen, darum ohne Aufnahme
-export const MEANS = {
+export const MEANS = T({
   found: 'Dein Gegner hat einen Fehler gemacht, und du hast ihn ausgenutzt.',
   best: 'Besser kann man hier nicht ziehen.',
   good: 'Ein guter Zug. Er macht nichts kaputt.',
@@ -171,7 +181,7 @@ export const MEANS = {
   missed: 'Hier gab es einen Zug, der dir viel mehr gebracht hätte.',
   mistake: 'Nach diesem Zug stehst du deutlich schlechter da als vorher.',
   blunder: 'Das ist der schlimmste Fehler: Du verlierst dadurch viel oder sogar die Partie.',
-};
+});
 // Züge, nach denen es etwas zu erklären gibt
 export const NOTABLE = ['missed', 'mistake', 'blunder'];
 export const isNotable = (grade) => NOTABLE.includes(grade);
@@ -309,12 +319,12 @@ export function keyMoments(grades, total, own, count = 3) {
 // schwächere Züge: slip = Anteil ganz zufälliger Züge, spread = wie viele Prozentpunkte Gewinnchance ein Zug
 // typischerweise schlechter sein darf.
 export const LEVELS = [
-  { name: 'Anfänger', hint: 'macht oft grobe Fehler', slip: 0.3, spread: 22, multipv: 12, movetime: 350 },
-  { name: 'Leicht', hint: 'macht ab und zu grobe Fehler', slip: 0.12, spread: 12, multipv: 10, movetime: 350 },
-  { name: 'Mittel', hint: 'übersieht manches', slip: 0.04, spread: 5, multipv: 8, movetime: 400 },
-  { name: 'Geübt', hint: 'etwa 1400 Elo', elo: 1400, multipv: 4, movetime: 500 },
-  { name: 'Stark', hint: 'etwa 1900 Elo', elo: 1900, multipv: 4, movetime: 600 },
-  { name: 'Voll', hint: 'Chessie ohne Bremse', multipv: 1, movetime: 1000 },
+  { name: t('Anfänger'), hint: t('macht oft grobe Fehler'), slip: 0.3, spread: 22, multipv: 12, movetime: 350 },
+  { name: t('Leicht'), hint: t('macht ab und zu grobe Fehler'), slip: 0.12, spread: 12, multipv: 10, movetime: 350 },
+  { name: t('Mittel'), hint: t('übersieht manches'), slip: 0.04, spread: 5, multipv: 8, movetime: 400 },
+  { name: t('Geübt'), hint: t('etwa 1400 Elo'), elo: 1400, multipv: 4, movetime: 500 },
+  { name: t('Stark'), hint: t('etwa 1900 Elo'), elo: 1900, multipv: 4, movetime: 600 },
+  { name: t('Voll'), hint: t('Chessie ohne Bremse'), multipv: 1, movetime: 1000 },
 ];
 
 // Zug der Stufe: legal = alle erlaubten Züge (uci), lines = Rangliste aus Sicht des Computers, best = Antwort von

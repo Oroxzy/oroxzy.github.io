@@ -6,38 +6,49 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Chessie – Lizenzen</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<style>html { color-scheme: light dark; } body { font: 16px/1.6 system-ui, "Segoe UI", sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 18px; } h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 1.6em; }</style>
+<style>html { color-scheme: light dark; } body { font: 16px/1.6 system-ui, "Segoe UI", sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 18px; } h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 1.6em; }
+html.i18n-wait body { visibility: hidden; }</style>
+<script>
+  // Englisch: verborgen, bis übersetzt ist (js/lang.js)
+  (function () {
+    var root = document.documentElement, lang = null;
+    try { lang = localStorage.getItem('baustatik-web-lang'); } catch (e) { /* ohne Speicher entscheidet der Browser */ }
+    if (!/^(de|en)$/.test(lang)) lang = [].concat(navigator.languages || navigator.language || []).map(function (one) { return String(one).slice(0, 2).toLowerCase(); }).filter(function (one) { return one === 'de' || one === 'en'; })[0];
+    if (lang !== 'en') return;
+    root.classList.add('i18n-wait');
+    setTimeout(function () { root.classList.remove('i18n-wait'); }, 4000);
+  })();
+</script>
 </head>
 <body>
 <p><a href="./">← Zurück zu Chessie</a></p>
 <h1>Lizenzen und Quellcode</h1>
-<h2>Stockfish</h2>
-<p>Die Züge berechnet <strong>Stockfish.js 19</strong> (Variante „lite, single-threaded“), unverändert, © 2026 Chess.com, LLC,
+<h2 translate="no">Stockfish</h2>
+<p data-t>Die Züge berechnet <strong>Stockfish.js 19</strong> (Variante „lite, single-threaded“), unverändert, © 2026 Chess.com, LLC,
 beruhend auf Stockfish © T. Romstad, M. Costalba, J. Kiiski, G. Linscott und weiteren. Das Netz stammt von Chris Bao (sscg13).
 Stockfish steht unter der <a href="vendor/stockfish/COPYING.txt">GNU General Public License, Version 3</a>.</p>
-<p>Quellcode dieser Fassung: <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">github.com/nmrugg/stockfish.js, Tag v19.0.1</a>.
+<p data-t>Quellcode dieser Fassung: <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">github.com/nmrugg/stockfish.js, Tag v19.0.1</a>.
 Stockfish läuft als eigenes Programm im Hintergrund; Chessie schickt ihm nur Textbefehle (UCI). In der App heisst der
 Computergegner einfach „Chessie“: Wenn du gegen Chessie spielst oder Chessie dir einen Tipp gibt, rechnet Stockfish.</p>
-<h2>chess.js</h2>
-<p>Die Regeln prüft <strong>chess.js 1.4.0</strong>, © 2025 Jeff Hlywa, <a href="vendor/chess.js/LICENSE">BSD-2-Clause</a>.</p>
+<h2 translate="no">chess.js</h2>
+<p data-t>Die Regeln prüft <strong>chess.js 1.4.0</strong>, © 2025 Jeff Hlywa, <a href="vendor/chess.js/LICENSE">BSD-2-Clause</a>.</p>
 <h2>Figuren</h2>
-<p>Die Pixel-Figuren und das Pixel-Brett sind für Chessie selbst gezeichnet. Die Holzfiguren (Aussehen „Holzfiguren“) sind nach den Formen des
-3D-Modells <a href="https://polyhaven.com/a/chess_set">Chess Set</a> von Riley Queen, Poly Haven, gerechnet; es ist frei verwendbar
-(<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>).</p>
-<p>Die Figuren in den Aussehen „Staunton“ und „Turnier schwarz-weiss“ sind aus dem 3D-Modell <a href="https://www.thingiverse.com/thing:40605">4d-Staunton Full Size Chess Set</a> von
+<p data-t>Die Pixel-Figuren und das Pixel-Brett sind für Chessie selbst gezeichnet.</p>
+<p data-t>Die Figuren „Staunton“ und „Turnier schwarz-weiss“ sind aus dem 3D-Modell <a href="https://www.thingiverse.com/thing:40605">4d-Staunton Full Size Chess Set</a> von
 PerryT (4dCadCam.com) gerechnet, Lizenz <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Geändert: in kleine Pixelbilder
 umgerechnet und eingefärbt, das Kreuz des Königs vergrössert, der Hals des Springers gestreckt. Diese Figurenbilder und die Vorschaubilder dazu
 stehen unter derselben Lizenz.</p>
 <h2>Stimmen</h2>
-<p>Grossmeister Magnus, Lady Victoria und Prinzessin Anna sind Stimmen, die mit <a href="https://elevenlabs.io">ElevenLabs</a> erzeugt wurden (Text zu Sprache).
+<p data-t>Grossmeister Magnus, Prinzessin Anna, Lady Victoria und auf Englisch Nathaniel sind Stimmen, die mit <a href="https://elevenlabs.io">ElevenLabs</a> erzeugt wurden (Text zu Sprache).
 Die App spielt nur fertige Aufnahmen ab und schickt nichts an ElevenLabs.</p>
 <h2>Klänge</h2>
 <p>Die Klänge der Figuren sind ebenfalls mit ElevenLabs erzeugt (Text zu Klang). Der leise Klang zu leuchtenden Knöpfen und die Musik zum Tanz
 sind selbst gerechnet, die Musik mit eigener Melodie.</p>
 <h2>Partie gegen ein Gegenüber</h2>
-<p>Spielst du über einen Einladungslink gegen einen anderen Menschen, laufen die Züge über einen kleinen Dienst bei
+<p data-t>Spielst du über einen Einladungslink gegen einen anderen Menschen, laufen die Züge über einen kleinen Dienst bei
 <a href="https://www.cloudflare.com">Cloudflare</a>. Er kennt nur den Raumcode aus dem Link, die Züge und einen zufälligen
 Schlüssel je Platz, keine Namen. Wie bei jeder Verbindung im Netz sieht Cloudflare dabei deine IP-Adresse. Eine Partie, in der
 eine Woche lang nichts geschieht, löscht der Dienst von selbst.</p>
+<script type="module" src="js/lang.js"></script>
 </body>
 </html>

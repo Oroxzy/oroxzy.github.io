@@ -4,12 +4,14 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, pieceOf } from './judge.js';
 import { SOLUTION, SOLVE, lookAt } from './phrases.js';
+import { isEnglish, t, tr } from './lang.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
 const upper = (text) => text[0].toUpperCase() + text.slice(1);
-const list = (items, word = 'und') => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`);
+const list = (items, word = isEnglish() ? 'and' : 'und') => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`);
 const at = (square) => [FILES.indexOf(square[0]), Number(square[1])];
+const onSquare = (who, square) => `${who} ${isEnglish() ? 'on' : 'auf'} ${square}`;
 const it = (type) => (type === 'q' ? 'sie' : 'ihn');
 const the = (type) => PIECE[type].den;                        // „den Turm“, „die Dame“
 
@@ -51,10 +53,11 @@ export function whyOver(chess, { mode, color, rival = false }) {
   const loser = chess.turn(), winner = other(loser), king = chess.findPiece({ type: 'k', color: loser })[0];
   const name = (type, side, akk = false) => {
     if (mode === 'play') return pieceOf(type, side === color ? 'dein' : 'gegner', akk);
+    if (isEnglish()) return `the ${side === 'w' ? 'white' : 'black'} ${PIECE[type].den.slice(4)}`;
     const adjective = side === 'w' ? 'weisse' : 'schwarze';
     return type === 'q' ? `die ${adjective} Dame` : `${akk ? 'den' : 'der'} ${adjective}${akk ? 'n' : ''} ${akk ? PIECE[type].den.slice(4) : PIECE[type].name}`;
   };
-  const on = (square, akk = false) => `${name(chess.get(square).type, chess.get(square).color, akk)} auf ${square}`;
+  const on = (square, akk = false) => onSquare(name(chess.get(square).type, chess.get(square).color, akk), square);
   const attackers = chess.attackers(king, winner);
   const steps = [];
   // text: für die Karte, mit jedem Feld; told: beim Vorführen, die Worte der Stimme, denn die Felder leuchten dann auf dem Brett.
@@ -62,11 +65,11 @@ export function whyOver(chess, { mode, color, rival = false }) {
   const add = (title, text, say, { extra = '', ...more } = {}) => steps.push({ title, text, told: [say, extra].flat().filter(Boolean).join(' '), say: [say].flat(), from: [], tries: [], own: [], check: [], gap: [], ...more });
 
   if (mate) {
-    add('Schach!', attackers.length > 1
-      ? `${upper(on(attackers[0]))} und ${on(attackers[1])} greifen ${name('k', loser, true)} gleichzeitig an.`
-      : `${upper(on(attackers[0]))} greift ${name('k', loser, true)} an.`,
+    add(t('Schach!'), attackers.length > 1
+      ? tr`${upper(on(attackers[0]))} und ${on(attackers[1])} greifen ${name('k', loser, true)} gleichzeitig an.`
+      : tr`${upper(on(attackers[0]))} greift ${name('k', loser, true)} an.`,
     attackers.flatMap((square, i) => [lookAt(square), (i ? SOLVE.checkToo : SOLVE.check)(chess.get(square).type)]), { from: attackers, check: attackers });
-  } else add('Kein Schach', `Niemand greift ${name('k', loser, true)} an, also ist es kein Matt.`, SOLUTION.calm);
+  } else add(t('Kein Schach'), tr`Niemand greift ${name('k', loser, true)} an, also ist es kein Matt.`, SOLUTION.calm);
 
   // Weggehen: Der König steht sich nicht selbst im Weg, darum zählt jedes Feld ohne ihn
   const empty = new Chess(chess.fen(), { skipValidation: true });
@@ -90,38 +93,39 @@ export function whyOver(chess, { mode, color, rival = false }) {
   groups.forEach(({ guard, squares }, i) => {
     const free = squares.filter((s) => !chess.get(s)), taken = squares.filter((s) => chess.get(s));
     const texts = [];
-    if (free.length) texts.push(`${upper(on(guard))} bewacht ${list(free)}.`);
+    if (free.length) texts.push(tr`${upper(on(guard))} bewacht ${list(free)}.`);
     // neben dem König steht eine Figur des Siegers: Schlagen darf er sie nicht, weil sie beschützt ist
-    const saves = taken.length ? `beschützt ${free.length ? 'auch ' : ''}${list(taken.map((s) => `${the(chess.get(s).type)} auf ${s}`))}.` : '', short = chess.get(guard).type === 'q' ? 'Sie' : 'Er';
-    if (saves) texts.push(`${free.length ? short : upper(on(guard))} ${saves}`);
+    const kept = list(taken.map((s) => onSquare(the(chess.get(s).type), s))), saves = (who) => (free.length ? tr`${who} beschützt auch ${kept}.` : tr`${who} beschützt ${kept}.`), short = isEnglish() ? 'It' : chess.get(guard).type === 'q' ? 'Sie' : 'Er';
+    if (kept) texts.push(saves(free.length ? short : upper(on(guard))));
     // der Angreifer, von dem eben die Rede war: nur noch „Sie bewacht auch die Fluchtfelder.“ „Die übrigen“ bewacht erst der letzte
     const type = chess.get(guard).type;
-    add('Weggehen?', texts.join(' '), !i && attackers.length === 1 && guard === attackers[0] ? SOLVE.also(type) : [lookAt(guard), (!i ? SOLVE.guards : i < groups.length - 1 ? SOLVE.also : SOLVE.helps)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })), extra: saves && `${short} ${saves}` });
+    add(t('Weggehen?'), texts.join(' '), !i && attackers.length === 1 && guard === attackers[0] ? SOLVE.also(type) : [lookAt(guard), (!i ? SOLVE.guards : i < groups.length - 1 ? SOLVE.also : SOLVE.helps)(type)], { from: [guard], tries: squares.map((square) => ({ square, by: guard })), extra: kept && saves(short) });
   });
-  if (blocked.length) add('Weggehen?', `Auf ${list(blocked)} ${whose} im Weg.`, groups.length ? SOLUTION.blocked : SOLUTION.smothered, { own: blocked });
+  const owner = whom === 'dein' ? 'Your' : "The king's";
+  if (blocked.length) add(t('Weggehen?'), isEnglish() ? `${owner} own ${blocked.length === 1 ? `${PIECE[chess.get(blocked[0]).type].den.slice(4)} is` : 'pieces are'} in the way on ${list(blocked)}.` : `Auf ${list(blocked)} ${whose} im Weg.`, groups.length ? SOLUTION.blocked : SOLUTION.smothered, { own: blocked });
 
   if (!mate) {
     const rest = chess.board().flat().filter((p) => p && p.color === loser && p.type !== 'k').map((p) => p.square);
-    if (rest.length) add('Andere Züge?', rest.length > 1 ? 'Auch keine andere Figur kann ziehen.' : `Auch ${on(rest[0])} kann nicht ziehen.`, SOLUTION.stuck, { own: rest });
-    add('Patt!', 'Kein erlaubter Zug, aber auch kein Schach. Darum gewinnt niemand.', SOLUTION.stalemate);
-    return { kind: 'stalemate', king, title: 'Warum patt?', steps };
+    if (rest.length) add(t('Andere Züge?'), rest.length > 1 ? t('Auch keine andere Figur kann ziehen.') : tr`Auch ${on(rest[0])} kann nicht ziehen.`, SOLUTION.stuck, { own: rest });
+    add(t('Patt!'), t('Kein erlaubter Zug, aber auch kein Schach. Darum gewinnt niemand.'), SOLUTION.stalemate);
+    return { kind: 'stalemate', king, title: t('Warum patt?'), steps };
   }
 
   if (attackers.length > 1) {
-    add('Schlagen oder dazwischenstellen?', 'Das hilft immer nur gegen einen der beiden Angreifer, nie gegen zwei auf einmal.', SOLUTION.double, { from: attackers, check: attackers });
+    add(t('Schlagen oder dazwischenstellen?'), t('Das hilft immer nur gegen einen der beiden Angreifer, nie gegen zwei auf einmal.'), SOLUTION.double, { from: attackers, check: attackers });
   } else {
     const [attacker] = attackers, type = chess.get(attacker).type;
     // wer helfen könnte, ist gefesselt, sonst wäre es kein Matt
-    const pinned = (squares) => (squares.length ? ` ${upper(list(squares.map((s) => on(s))))} ${squares.length > 1 ? 'sind' : 'ist'} gefesselt und ${squares.length > 1 ? 'dürfen' : 'darf'} nicht weg.` : '');
+    const pinned = (squares) => (squares.length ? ` ${squares.length > 1 ? tr`${upper(list(squares.map((s) => on(s))))} sind gefesselt und dürfen nicht weg.` : tr`${upper(on(squares[0]))} ist gefesselt und darf nicht weg.`}` : '');
     const takers = chess.attackers(attacker, loser).filter((s) => s !== king);
     // der König selbst: Den Angreifer neben ihm beschützt jemand, am liebsten eine Figur, die schon vorkam
     const covers = beside ? empty.attackers(attacker, winner) : [], cover = covers.find((s) => groups.some(({ guard }) => guard === s)) || covers[0];
-    add('Schlagen?', (cover ? `Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length ? `${takers.length > 1 ? 'Andere Figuren kämen' : 'Eine Figur käme'} an ${the(type)} heran, ${takers.length > 1 ? 'dürfen' : 'darf'} aber nicht.` : `Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
+    add(t('Schlagen?'), (cover ? tr`Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length > 1 ? tr`Andere Figuren kämen an ${the(type)} heran, dürfen aber nicht.` : takers.length ? tr`Eine Figur käme an ${the(type)} heran, darf aber nicht.` : tr`Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
       cover ? [SOLVE.beside(type), lookAt(cover), SOLVE.cover(chess.get(cover).type, type)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker], extra: pinned(takers).trim() });
     const gap = between(attacker, king), helpers = [...new Set(gap.flatMap((square) => reachers(chess, square, loser)))];
-    add('Dazwischenstellen?', type === 'n' ? 'Das nützt nichts, denn ein Springer springt über alles hinweg.' : !gap.length ? `Zwischen ${type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? 'Auch das geht nicht.' : `Keine Figur kommt auf ${list(gap, 'oder')}.`}${pinned(helpers)}`,
-      SOLUTION.block, { own: helpers, check: [attacker], gap, extra: type === 'n' ? 'Ein Springer springt über alles hinweg.' : pinned(helpers).trim() });
+    add(t('Dazwischenstellen?'), type === 'n' ? t('Das nützt nichts, denn ein Springer springt über alles hinweg.') : !gap.length ? tr`Zwischen ${isEnglish() ? the(type) : type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? t('Auch das geht nicht.') : tr`Keine Figur kommt auf ${list(gap, isEnglish() ? 'or' : 'oder')}.`}${pinned(helpers)}`,
+      SOLUTION.block, { own: helpers, check: [attacker], gap, extra: type === 'n' ? t('Ein Springer springt über alles hinweg.') : pinned(helpers).trim() });
   }
-  add('Schachmatt!', `Kein Weg führt aus dem Schach. ${mode === 'play' ? (loser === color ? `Darum hat ${rival ? 'dein Gegenüber' : 'Chessie'} gewonnen.` : 'Darum hast du gewonnen!') : `Darum gewinnt ${winner === 'w' ? 'Weiss' : 'Schwarz'}.`}`, SOLUTION.mate, { check: attackers });
-  return { kind: 'mate', king, title: 'Warum matt?', steps };
+  add(t('Schachmatt!'), `${t('Kein Weg führt aus dem Schach.')} ${mode === 'play' ? (loser === color ? (rival ? t('Darum hat dein Gegenüber gewonnen.') : t('Darum hat Chessie gewonnen.')) : t('Darum hast du gewonnen!')) : winner === 'w' ? t('Darum gewinnt Weiss.') : t('Darum gewinnt Schwarz.')}`, SOLUTION.mate, { check: attackers });
+  return { kind: 'mate', king, title: t('Warum matt?'), steps };
 }

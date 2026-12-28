@@ -10,6 +10,7 @@ import { sfx, moveCues } from './sound.js';
 import { say, follow, hush, prepare, spoken } from './voice.js';
 import { glow } from './glow.js';
 import { showResult, hideResult, danceRow } from './notice.js';
+import { t, tr } from './lang.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'chessie-learn';
@@ -292,7 +293,7 @@ export class Learn {
       const token = this.token;
       // nach dem Pfeil zeigt auch das Fenster, welche Figur gemeint ist
       const best = this.tips >= 2 ? this.now.solution?.[4] : null;
-      const choice = await this.askPromotion(this.side, best ? { rate: async () => ({ best, words: { [best]: 'Beste Wahl' } }), now: true } : {});
+      const choice = await this.askPromotion(this.side, best ? { rate: async () => ({ best, words: { [best]: t('Beste Wahl') } }), now: true } : {});
       if (token !== this.token) return;
       if (!choice) { this.place(); return; }
       move = options.find((m) => m.promotion === choice);
@@ -321,14 +322,14 @@ export class Learn {
     this.takeBack?.();
     if (this.now.kind === 'find' && this.status === 'open') {
       const square = text.trim().toLowerCase();
-      if (!/^[a-h][1-8]$/.test(square)) return 'Schreib ein Feld, zum Beispiel e4.';
+      if (!/^[a-h][1-8]$/.test(square)) return t('Schreib ein Feld, zum Beispiel e4.');
       this.find(square);
       return '';
     }
-    if (this.status !== 'open' || this.now.kind === 'choice') return 'Hier ist gerade kein Zug gefragt.';
+    if (this.status !== 'open' || this.now.kind === 'choice') return t('Hier ist gerade kein Zug gefragt.');
     const moves = withTurn(this.chess, this.side).moves({ verbose: true }).filter((m) => this.canMove(m.from));
     const move = findTypedMove(text, moves) || findSaidMove(text, moves);
-    if (!move) return looksLikeMove(text) ? 'Diesen Zug gibt es hier nicht.' : TYPE_HELP;
+    if (!move) return looksLikeMove(text) ? t('Diesen Zug gibt es hier nicht.') : TYPE_HELP;
     if (asksPromotion(move, text)) this.onMove(move.from, move.to); else this.attempt(uciOf(move));
     return '';
   }
@@ -351,8 +352,8 @@ export class Learn {
     // fast richtig (angegriffen, aber beschützt): ein eigener Satz, und das Brett zeigt Angreifer und Beschützer
     if (ask.why?.[square]) { this.arrows = guards(this.chess, square); this.mark(); this.tell('bad', ask.why[square], AFTER.mistake); return; }
     this.mark();
-    if (namesPieces(this.chess)) this.tell('bad', `Das ist ${pieceName(this.chess.get(square))}.`, AFTER.mistake, pieceSaid(this.chess.get(square)));
-    else this.tell('bad', `Das ist ${square}. ${squareHint(ask.squares[0])}`, AFTER.mistake, squareHint(ask.squares[0]));
+    if (namesPieces(this.chess)) this.tell('bad', tr`Das ist ${pieceName(this.chess.get(square))}.`, AFTER.mistake, pieceSaid(this.chess.get(square)));
+    else this.tell('bad', tr`Das ist ${square}. ${squareHint(ask.squares[0])}`, AFTER.mistake, squareHint(ask.squares[0]));
   }
 
   choose(index) {
@@ -409,7 +410,7 @@ export class Learn {
     if (hit) this.board().collectStar(move.to);       // die Figur steht jetzt auf dem Feld: Der Stern verglüht (ohne zu bremsen)
     if (!this.left.length) {
       const short = this.count <= this.now.par;
-      this.solve(short ? `${this.count} Züge. ${STARS_SHORT}` : `Du hast ${this.count} Züge gebraucht. ${starsPar(this.now.par)}`, short ? STARS_SHORT : starsPar(this.now.par));
+      this.solve(short ? tr`${this.count} Züge. ${STARS_SHORT}` : tr`Du hast ${this.count} Züge gebraucht. ${starsPar(this.now.par)}`, short ? STARS_SHORT : starsPar(this.now.par));
       return;
     }
     if (hit) sfx('tip');
@@ -422,7 +423,7 @@ export class Learn {
 
   // Spiel bis zum Matt: Ende prüfen, sonst antwortet Stockfish
   async answer(token) {
-    if (this.chess.isCheckmate()) { this.solve(this.count === 1 ? 'Matt in einem Zug.' : `Matt in ${this.count} Zügen.`); return; }
+    if (this.chess.isCheckmate()) { this.solve(this.count === 1 ? t('Matt in einem Zug.') : tr`Matt in ${this.count} Zügen.`); return; }
     if (this.chess.isStalemate()) { this.lose(wrongText(this.now, null, this.chess)); return; }
     if (this.count >= this.now.limit) { this.lose(SAYINGS.limit); return; }
     const legal = this.chess.moves({ verbose: true }).map(uciOf);
@@ -490,7 +491,7 @@ export class Learn {
     if (step.kind === 'stars') uci = starPath(this.chess, this.from, this.left)?.[0];
     if (step.kind === 'play') {
       const fen = this.chess.fen();
-      this.tell('tip', 'Chessie sucht einen guten Zug …');
+      this.tell('tip', t('Chessie sucht einen guten Zug …'));
       try { uci = (await this.engine.search({ fen, movetime: 700 })).best; } catch { uci = null; }
       if (token !== this.token || this.status !== 'open' || this.chess.fen() !== fen) return;
     }
@@ -505,14 +506,14 @@ export class Learn {
   finish() {
     const index = this.lesson, lesson = this.here, done = this.done(index), last = index === LESSONS.length - 1;
     const open = lesson.steps.findIndex((step, i) => isTask(step) && !(this.solved[lesson.id] || []).includes(i));
-    const onward = last ? { label: 'Gegen Chessie spielen', run: () => this.onPlay() } : { label: 'Nächste Lektion', run: () => this.open(index + 1) };
+    const onward = last ? { label: t('Gegen Chessie spielen'), run: () => this.onPlay() } : { label: t('Nächste Lektion'), run: () => this.open(index + 1) };
     sfx(done ? 'win' : 'tip');
     say(done ? [SAYINGS.done, lesson.learned] : SAYINGS.open, done ? AFTER.win : AFTER.tip);
-    showResult($('noticeResult'), { kind: done ? 'win' : 'draw', title: done ? 'Geschafft!' : 'Fast!', word: `Lektion ${index + 1}: ${lesson.title}`, text: done ? lesson.learned : SAYINGS.open }, {
+    showResult($('noticeResult'), { kind: done ? 'win' : 'draw', title: done ? t('Geschafft!') : t('Fast!'), word: tr`Lektion ${index + 1}: ${lesson.title}`, text: done ? lesson.learned : SAYINGS.open }, {
       image: this.pieceImage('w', lesson.piece || 'k'),
       // geschafft: eine Reihe Figuren tanzt, die der Lektion in der Mitte
       dancers: done ? danceRow(lesson.piece || 'k').map((type) => this.pieceImage('w', type)) : [],
-      actions: done ? [onward, { label: 'Nochmals üben', run: () => this.open(index) }] : [{ label: 'Offene Aufgabe', run: () => this.open(index, open) }, onward],
+      actions: done ? [onward, { label: t('Nochmals üben'), run: () => this.open(index) }] : [{ label: t('Offene Aufgabe'), run: () => this.open(index, open) }, onward],
     });
   }
 
@@ -527,7 +528,7 @@ export class Learn {
     const { here, now: step } = this, total = here.steps.length;
     const task = isTask(step), solved = this.status === 'solved', lost = this.status === 'lost', ready = !task || solved || this.right;
     $('lessonTitle').textContent = here.title;
-    $('lessonStep').textContent = `Schritt ${this.step + 1} von ${total}`;
+    $('lessonStep').textContent = tr`Schritt ${this.step + 1} von ${total}`;
     $('lessonKind').hidden = !task;
     if ($('lessonText').textContent !== step.text) $('lessonText').textContent = step.text;
     $('lessonNotation').textContent = step.notation || '';
@@ -545,27 +546,27 @@ export class Learn {
     $('lessonTip').hidden = !['find', 'stars', 'move', 'play'].includes(step.kind) || solved || lost;
     $('lessonTip').disabled = this.status === 'busy' && !this.takeBack;
     $('lessonAgain').hidden = !(step.demo || lost || ((step.kind === 'stars' || step.kind === 'play') && this.count > 0));
-    $('lessonAgain').textContent = step.demo ? 'Nochmals zeigen' : 'Von vorn';
+    $('lessonAgain').textContent = step.demo ? t('Nochmals zeigen') : t('Von vorn');
     const next = $('lessonNext');
-    next.textContent = ready ? (this.step + 1 < total ? 'Weiter' : 'Fertig') : 'Überspringen';
+    next.textContent = ready ? (this.step + 1 < total ? t('Weiter') : t('Fertig')) : t('Überspringen');
     next.classList.toggle('primary', ready);
     // „Weiter“ leuchtet golden, sobald es weitergehen kann und die Stimme ausgeredet hat. Ein neuer Schritt oder eine
     // gelöste Aufgabe fängt von vorn an; „Nochmals hören“ löscht es nicht
     glow('lesson', ready && !(task && !solved) ? next : null, { key: String(this.token), after: spoken() });
 
     this.drawList();
-    $('topPlayer').innerHTML = `<strong>Lektion ${this.lesson + 1} von ${LESSONS.length}</strong>`;
+    $('topPlayer').innerHTML = `<strong>${tr`Lektion ${this.lesson + 1} von ${LESSONS.length}`}</strong>`;
     const counts = {
-      find: () => `Gefunden: ${this.asked} von ${step.ask.length}`,
-      stars: () => `Sterne: ${step.stars.length - this.left.length} von ${step.stars.length} · Züge: ${this.count}`,
-      play: () => `Züge: ${this.count} von höchstens ${step.limit}`,
+      find: () => tr`Gefunden: ${this.asked} von ${step.ask.length}`,
+      stars: () => tr`Sterne: ${step.stars.length - this.left.length} von ${step.stars.length} · Züge: ${this.count}`,
+      play: () => tr`Züge: ${this.count} von höchstens ${step.limit}`,
     };
-    $('bottomPlayer').innerHTML = `<strong>${counts[step.kind] ? counts[step.kind]() : task ? (ready ? 'Gelöst' : 'Du bist dran') : 'Schau zu'}</strong>`;
+    $('bottomPlayer').innerHTML = `<strong>${counts[step.kind] ? counts[step.kind]() : task ? (ready ? t('Gelöst') : t('Du bist dran')) : t('Schau zu')}</strong>`;
     const bar = $('evalBar'), part = Math.round(((this.step + (ready ? 1 : 0)) / total) * 100);
     bar.className = 'eval-bar progress';
     bar.firstElementChild.style.width = `${part}%`;
     bar.lastElementChild.textContent = '';
-    bar.setAttribute('aria-label', `Lektion zu ${part} Prozent durchgearbeitet`);
+    bar.setAttribute('aria-label', tr`Lektion zu ${part} Prozent durchgearbeitet`);
     if (fresh && said) this.uncover();
   }
 
@@ -588,7 +589,7 @@ export class Learn {
   drawList() {
     const list = $('lessonList');
     const finished = LESSONS.filter((_, index) => this.done(index)).length;
-    $('lessonCount').textContent = `${finished} von ${LESSONS.length} geschafft`;
+    $('lessonCount').textContent = tr`${finished} von ${LESSONS.length} geschafft`;
     const focused = document.activeElement?.closest?.('#lessonList button')?.dataset.lesson;
     list.replaceChildren(...LESSONS.map((lesson, index) => {
       const item = document.createElement('li'), button = document.createElement('button');
@@ -597,7 +598,7 @@ export class Learn {
       button.dataset.lesson = index;
       button.className = [index === this.lesson && 'current', done && 'done'].filter(Boolean).join(' ');
       if (index === this.lesson) button.setAttribute('aria-current', 'step');
-      button.innerHTML = `<span class="number">${index + 1}</span><span>${lesson.title}</span><span class="tick">${done ? '<span aria-label="geschafft">✓</span>' : ''}</span>`;
+      button.innerHTML = `<span class="number">${index + 1}</span><span>${lesson.title}</span><span class="tick">${done ? `<span aria-label="${t('geschafft')}">✓</span>` : ''}</span>`;
       item.append(button);
       return item;
     }));

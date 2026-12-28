@@ -6,11 +6,12 @@ import { VALUE, winChance } from './judge.js';
 import { explainMove, mateAnswer, threatStays, parries, stillFalls } from './explain.js';
 import { LEADS, TAILS, GRIM_TAILS, OTHERS, WHY, lookAt, movePhrase, takePhrase, tipPhrase } from './phrases.js';
 import { isSharp } from './variety.js';
+import { isEnglish } from './lang.js';
 
 const NEAR = 3;                           // Matt in so vielen Zügen
 const LOSING = 10;                        // Gewinnchance (%), unter der kein Zug mehr „stark“ ist
 const CLOSE = 1;                          // Prozentpunkte: Ist ein anderer Zug um so viel besser, ist es nicht „der beste“
-const PRAISE = /st[aä]rk|Gut wäre/i, BEST = /best|stärkster|Etwas Besseres/i;
+const PRAISE = isEnglish() ? /strong|good move/i : /st[aä]rk|Gut wäre/i, BEST = isEnglish() ? /best|strongest|nothing better/i : /best|stärkster|Etwas Besseres/i;
 // so nah steht der Gegner vor dem Matt, was man auch zieht
 export const nearMate = (line) => line?.mate < 0 && line.mate >= -NEAR;
 

@@ -3,6 +3,7 @@
 // Blättern. Läuft von selbst, bis jemand blättert oder aufs Brett klickt. Ohne Bewegung (calm) erscheint alles sofort.
 import { el, calm } from './board.js';
 import { PIECE, VALUE } from './judge.js';
+import { isEnglish, t, tr } from './lang.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TONES = 4;                                            // so viele Farben für Wächter (why.css .t0 … .t3)
@@ -10,7 +11,7 @@ const TONES = 4;                                            // so viele Farben f
 // Stern für „Bester Zug“ aus Punkten wie die Figuren (1 Punkt = 2 Einheiten): k Rand, o hell, g Gold, d Schatten
 const STAR = ['.....kk.....', '....kook....', '....kogk....', 'kkkkkogkkkkk', 'kooooggggggk', '.kogggggggk.', '..kggggggk..', '..kggggggk..', '.kggggggddk.', '.kggdkkdgdk.', '.kdkk..kkdk.', '..k......k..'];
 
-const MANY = { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern' };
+const MANY = isEnglish() ? { q: 'queens', r: 'rooks', b: 'bishops', n: 'knights', p: 'pawns' } : { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern' };
 
 // kam die letzte Eingabe von der Tastatur?
 let keyed = false;
@@ -93,7 +94,8 @@ export class WhyShow extends Marks {
     Object.assign(this, { strip, speak, speaking, voiced, onClose, pieceImage, lesson, back });
     this.why = null;
     this.run = 0;                                           // jede neue Vorführung macht die vorige ungültig
-    strip.innerHTML = '<p class="why-head"></p><p class="why-text" aria-live="polite"><strong></strong> <span></span> <span class="scales"></span> <small></small></p><div class="why-buttons"><button type="button" data-why="say" aria-label="Nochmals hören" title="Nochmals hören"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7h3l4-4v14l-4-4H3z" fill="currentColor"/><path d="M13 7q2 3 0 6M15.5 4.5q4 5.5 0 11" fill="none" stroke="currentColor" stroke-width="2"/></svg></button><button type="button" data-why="-1" aria-label="Schritt zurück" title="Schritt zurück">‹</button><span class="why-count"></span><button type="button" data-why="1" aria-label="Schritt weiter" title="Schritt weiter">›</button><button type="button" data-why="0" aria-label="Schliessen" title="Schliessen"><span class="long">Schliessen</span><span class="short">✕</span></button></div>';
+    const words = { again: t('Nochmals hören'), back: t('Schritt zurück'), on: t('Schritt weiter'), close: t('Schliessen') };
+    strip.innerHTML = `<p class="why-head"></p><p class="why-text" aria-live="polite"><strong></strong> <span></span> <span class="scales"></span> <small></small></p><div class="why-buttons"><button type="button" data-why="say" aria-label="${words.again}" title="${words.again}"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 7h3l4-4v14l-4-4H3z" fill="currentColor"/><path d="M13 7q2 3 0 6M15.5 4.5q4 5.5 0 11" fill="none" stroke="currentColor" stroke-width="2"/></svg></button><button type="button" data-why="-1" aria-label="${words.back}" title="${words.back}">‹</button><span class="why-count"></span><button type="button" data-why="1" aria-label="${words.on}" title="${words.on}">›</button><button type="button" data-why="0" aria-label="${words.close}" title="${words.close}"><span class="long">${words.close}</span><span class="short">✕</span></button></div>`;
     strip.onclick = (event) => { const step = event.target.closest('button')?.dataset.why; if (step) { if (step === '0') this.close(); else if (step === 'say') this.speak(this.why.steps[this.index].say); else this.go(Number(step)); } };
   }
 
@@ -132,7 +134,7 @@ export class WhyShow extends Marks {
     this.strip.querySelector('[data-why="-1"]').disabled = !index;
     const next = this.strip.querySelector('[data-why="1"]'), last = index === steps.length - 1;
     next.textContent = last ? '↻' : '›';
-    next.title = last ? 'Nochmals von vorn' : 'Schritt weiter';
+    next.title = last ? t('Nochmals von vorn') : t('Schritt weiter');
     next.setAttribute('aria-label', next.title);
     const alive = () => run === this.run;
     const since = performance.now();
@@ -173,7 +175,7 @@ export class WhyShow extends Marks {
     node.hidden = !scales;
     if (!scales) return;
     const { gives, gets, color, long } = scales, other = color === 'w' ? 'b' : 'w', sum = (types) => types.reduce((all, type) => all + VALUE[type], 0);
-    for (const [label, types, side] of [['Du gibst', gives, color], ['Du bekommst', gets, other]]) {
+    for (const [label, types, side] of [[t('Du gibst'), gives, color], [t('Du bekommst'), gets, other]]) {
       const row = document.createElement('span');
       row.append(Object.assign(document.createElement('b'), { textContent: label }));
       const kinds = [...new Set(types)], many = kinds.length > 2;       // ab drei Arten nur die Figuren, sonst passt die Zeile nicht in die Tafel
@@ -185,9 +187,10 @@ export class WhyShow extends Marks {
       }
       node.append(row, ' ');
     }
-    foot.prepend(`${long ? 'Am Ende ' : ''}${sum(gives)} ${sum(gives) === 1 ? 'Punkt' : 'Punkte'} für ${sum(gets) || 'nichts'}. ${calm ? '' : sum(gives) > sum(gets) ? 'Das ist zu wenig. ' : 'Das lohnt sich. '}`);
+    const given = sum(gives), got = sum(gets) || t('nichts');
+    foot.prepend(`${long ? `${t('Am Ende')} ` : ''}${given === 1 ? tr`${given} Punkt für ${got}.` : tr`${given} Punkte für ${got}.`} ${calm ? '' : `${given > sum(gets) ? t('Das ist zu wenig.') : t('Das lohnt sich.')} `}`);
     // steht die Lektion schon als Knopf darunter, nicht nochmals als Link
-    const name = 'Was Figuren wert sind', offered = Array.isArray(this.actions) && this.actions.some(({ label }) => label.includes(name)), open = offered ? null : this.lesson();
+    const name = t('Was Figuren wert sind'), offered = Array.isArray(this.actions) && this.actions.some(({ label }) => label.includes(name)), open = offered ? null : this.lesson();
     if (open) foot.append(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'to-lesson', textContent: name, onclick: open }));
   }
 

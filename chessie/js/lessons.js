@@ -16,6 +16,8 @@
 //   choice  Frage: options, answer, why (Satz je falscher Antwort), fact (Behauptung, die der Test nachrechnet), then (Züge danach)
 // notation: Zugschrift, steht gross auf der Karte und wird nicht vorgelesen; der Test vergleicht sie mit dem Zug
 //   play    bis zum Matt gegen Stockfish: limit = höchstens so viele eigene Züge
+import { T, isEnglish } from './lang.js';
+
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STRONGEST = 'Wähl die Dame, sie ist die stärkste Figur.';
 const TAKEN = 'Schau auf den roten Pfeil: So schlägt Schwarz eine deiner Figuren.';
@@ -23,7 +25,7 @@ const PAWN_GUARDS = 'Dieses Feld bewacht ein Bauer. Er schlägt deinen Springer.
 const file = (letter) => [1, 2, 3, 4, 5, 6, 7, 8].map((rank) => letter + rank);
 const rank = (number) => [...'abcdefgh'].map((letter) => letter + number);
 
-export const LESSONS = [
+const GERMAN = [
   {
     id: 'brett', title: 'Das Brett', learned: 'Du findest jedes Feld und kennst die Aufstellung.',
     steps: [
@@ -288,3 +290,10 @@ export const LESSONS = [
     ],
   },
 ];
+
+// Auf Englisch: nur die Textfelder übersetzen (Wörterbuch en/lessons.js); FEN, Felder, Züge und Kennungen bleiben.
+// notation bekommt die englischen Buchstaben und O statt 0
+const TEXTS = new Set(['title', 'learned', 'text', 'done', 'tip', 'wrong', 'say', 'why', 'options', 'names']);
+const letters = (notation) => notation.replace(/[SLTD0]/g, (sign) => 'NBRQO'['SLTD0'.indexOf(sign)]).replace(' und ', ' and ');
+const inEnglish = (value) => (Array.isArray(value) ? value.map(inEnglish) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, key === 'notation' ? letters(one) : TEXTS.has(key) ? T(one) : inEnglish(one)])) : value);
+export const LESSONS = isEnglish() ? inEnglish(GERMAN) : GERMAN;

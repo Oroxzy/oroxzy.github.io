@@ -3,8 +3,9 @@
 // die zuletzt erkannte Eröffnung (app.js, Tafel „Partie“), auch wenn die Partie danach eigene Wege geht.
 // Selbst zusammengestellt für Chessie; geprüft in tests-core.js (alle Züge erlaubt, keine Stellung mit zwei Namen).
 import { Chess, DEFAULT_POSITION } from '../vendor/chess.js/chess.js';
+import { t, isEnglish } from './lang.js';
 
-export const OPENINGS = [
+const LIST = [
   // erster Zug
   ['Königsbauer-Eröffnung', 'e4', 'Der Bauer besetzt die Mitte und macht Dame und Läufer den Weg frei.'],
   ['Damenbauer-Eröffnung', 'd4', 'Der Bauer besetzt die Mitte und ist von der Dame gedeckt.'],
@@ -102,6 +103,12 @@ export const OPENINGS = [
   ['Narrenmatt', 'f4 e6 g4 Qh4#'],
   ['Narrenmatt', 'f4 e5 g4 Qh4#'],
 ];
+// Auf Englisch sind Name und Idee übersetzt, die Züge nie; opening-info.js übersetzt seine Schlüssel gleich
+export const OPENINGS = isEnglish() ? LIST.map(([name, moves, idea]) => [t(name), moves, t(idea)]) : LIST;
+
+// Der deutsche Name: Unter ihm merkt sich das Info-Feld, was schon einmal offen war, damit es nach einem Sprachwechsel noch gilt
+const GERMAN = new Map(LIST.map(([name], i) => [OPENINGS[i][0], name]));
+export const germanName = (name) => GERMAN.get(name) ?? name;
 
 // Stellung ohne Zugzähler: Figuren, wer am Zug ist, Rochaderechte
 const key = (fen) => fen.split(' ').slice(0, 3).join(' ');

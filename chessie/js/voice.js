@@ -9,16 +9,17 @@
 //   recite(text, pause) spricht ein Stück für sich und meldet, ob es zu Ende kam (Erzählung zur Eröffnung)
 import { measure, soften } from './sound.js';
 import { VOICES } from './voices.js';
+import { isEnglish, t, tr } from './lang.js';
 
 const STORE = 'chessie-voice';         // '0' = stumm
-const SPEAKER = 'chessie-speaker';     // id der gewählten Stimme
+const SPEAKER = isEnglish() ? 'chessie-speaker-en' : 'chessie-speaker';     // id der gewählten Stimme, je Sprache
 const LOUDNESS = 0.08;        // Ziel: mittlerer Effektivwert jedes Satzes
 const GAP = 0.18;             // Pause zwischen zwei Sätzen in Sekunden
 const SEAM = 0.1;             // kürzer nach einem Satzanfang („Der beste Zug ist:“), so in der Hörprobe abgenommen
 const REST = 0.35;            // zwischen zwei Ansagen
 const KEEP = 80;              // so viele entschlüsselte Aufnahmen bleiben im Speicher (je rund 0,5 MB)
 
-let on = true;
+let on = VOICES.length > 0;   // ohne Stimmen (Englisch, solange nichts aufgenommen ist) bleibt es still
 let voice = VOICES[0];        // wer spricht
 let context = null;
 const indexes = new Map();    // Stimme → Versprechen auf { text: datei }
@@ -198,8 +199,8 @@ export function windDown(soon = 0) {
 }
 
 export const isOn = () => on;
-export const voiceName = () => voice.name;
-export const voiceId = () => voice.id;
+export const voiceName = () => voice?.name || '';
+export const voiceId = () => voice?.id || '';
 export const speaking = () => Boolean(context && until > context.currentTime);
 
 // erfüllt, sobald alles gesprochen ist, was bis jetzt angestossen wurde (auch was im selben Durchlauf gleich noch kommt);
@@ -215,7 +216,7 @@ export async function spoken() {
 }
 
 // die gewählte Stimme stellt sich vor
-export const greet = () => say(voice.hello, 0.15);
+export const greet = () => say(voice?.hello, 0.15);
 
 export function say(texts, pause) {
   hush();
@@ -297,15 +298,16 @@ export async function prepare(texts) {
 // Aufnahmen gibt. onChange(an); onMissing() einmal, wenn sich eine Aufnahme nicht laden lässt. Ergebnis: ob es Aufnahmen gibt
 export async function initVoice(button, lists, onChange = () => {}, onMissing = () => {}) {
   missing = () => { missing = () => {}; onMissing(); };
+  if (!VOICES.length) { onChange(false); return false; }
   const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* gilt dann nur bis zum Neuladen */ } };
   try {
     on = localStorage.getItem(STORE) !== '0';
     voice = VOICES.find(({ id }) => id === localStorage.getItem(SPEAKER)) || VOICES[0];
   } catch { /* ohne Speicher: an, mit der ersten Stimme */ }
-  for (const list of lists) list.append(...VOICES.map(({ id, label }) => new Option(label, id)), new Option('Stimme aus', ''));
+  for (const list of lists) list.append(...VOICES.map(({ id, label }) => new Option(label, id)), new Option(t('Stimme aus'), ''));
   const show = () => {
     button.setAttribute('aria-pressed', String(on));
-    button.title = on ? `${voice.name} spricht. Klick schaltet die Stimme stumm.` : `Die Stimme ist stumm. Klick schaltet ${voice.name} ein.`;
+    button.title = on ? tr`${voice.name} spricht. Klick schaltet die Stimme stumm.` : tr`Die Stimme ist stumm. Klick schaltet ${voice.name} ein.`;
     for (const list of lists) list.value = on ? voice.id : '';
     onChange(on);
   };

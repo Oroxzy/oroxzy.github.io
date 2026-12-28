@@ -5,6 +5,7 @@ import { SIDE } from './judge.js';
 import { CHECK, eventWords, eventNames, resultWords, resultPhrase, FRIEND, closingText } from './phrases.js';
 import { THEMES } from './notebook.js';
 import { UNIT, SHEET, ANIM, unitRow } from './units.js';
+import { isEnglish, t, tr } from './lang.js';
 
 const EVENT_MS = 3600;
 const LATE_MS = 450;          // so lange nehmen die Knöpfe nichts an, wenn sie sich doch einmal verschieben mussten (setNote)
@@ -18,22 +19,22 @@ export function resultOf(chess, { mode, color, rival = false }) {
   const turn = chess.turn();
   if (chess.isCheckmate()) {
     const key = mode !== 'play' ? 'mate' : turn === color ? 'lose' : 'win';
-    const title = { mate: 'Schachmatt', lose: 'Niederlage', win: 'Sieg!' }[key];
+    const title = { mate: t('Schachmatt'), lose: t('Niederlage'), win: t('Sieg!') }[key];
     const words = key === 'lose' && rival ? 'beaten' : key;
-    return { kind: key, title, word: key === 'mate' ? `${SIDE[other(turn)]} gewinnt` : 'Schachmatt', text: resultWords[words](turn), king: turn, say: resultPhrase(words, turn) };
+    return { kind: key, title, word: key === 'mate' ? tr`${SIDE[other(turn)]} gewinnt` : t('Schachmatt'), text: resultWords[words](turn), king: turn, say: resultPhrase(words, turn) };
   }
-  const draw = (reason, key) => ({ kind: 'draw', title: 'Remis', word: `Unentschieden: ${reason}`, text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) });
-  if (chess.isStalemate()) return draw('Patt', 'stalemate');
-  if (chess.isInsufficientMaterial()) return draw('zu wenig Material', 'material');
-  if (chess.isThreefoldRepetition()) return draw('Stellungswiederholung', 'repetition');
-  return draw('50-Züge-Regel', 'fifty');
+  const draw = (word, key) => ({ kind: 'draw', title: t('Remis'), word, text: resultWords[key](turn), king: turn, say: resultPhrase(key, turn) });
+  if (chess.isStalemate()) return draw(t('Unentschieden: Patt'), 'stalemate');
+  if (chess.isInsufficientMaterial()) return draw(t('Unentschieden: zu wenig Material'), 'material');
+  if (chess.isThreefoldRepetition()) return draw(t('Unentschieden: Stellungswiederholung'), 'repetition');
+  return draw(t('Unentschieden: 50-Züge-Regel'), 'fifty');
 }
 
 // Aufgegeben (Partie gegen ein Gegenüber): loser hat aufgegeben, color ist die eigene Farbe. Aufbau wie resultOf
 export function resignResult(loser, color) {
   const mine = loser === color;
   const text = mine ? FRIEND.gaveUp : FRIEND.theyGaveUp;
-  return { kind: mine ? 'lose' : 'win', title: mine ? 'Aufgegeben' : 'Sieg!', word: 'Aufgabe', text, king: loser, say: text };
+  return { kind: mine ? 'lose' : 'win', title: mine ? t('Aufgegeben') : t('Sieg!'), word: isEnglish() ? 'Resignation' : 'Aufgabe', text, king: loser, say: text };
 }
 
 // Besonderer Zug oder Schach, sonst null. move: Zug von chess.js, chess: Stellung danach.
@@ -42,11 +43,11 @@ export function resignResult(loser, color) {
 export function eventOf(move, chess, { mode, color }) {
   if (chess.isGameOver()) return null;
   const turn = chess.turn(), check = chess.inCheck();
-  const event = (title, name, more) => ({ title, text: more + (check && name !== CHECK ? ` Und: ${CHECK}` : ''), name, more, check });
+  const event = (title, name, more) => ({ title, text: more + (check && name !== CHECK ? ` ${tr`Und: ${CHECK}`}` : ''), name, more, check });
   const who = mode !== 'play' || move.color === color ? 'du' : 'er';
-  for (const [flag, title] of [['k', 'Kurze Rochade'], ['q', 'Lange Rochade']]) if (move.flags.includes(flag)) return event(title, eventNames[flag], eventWords.castle[who]);
+  for (const [flag, title] of [['k', t('Kurze Rochade')], ['q', t('Lange Rochade')]]) if (move.flags.includes(flag)) return event(title, eventNames[flag], eventWords.castle[who]);
   if (move.flags.includes('e')) return event('En passant', eventNames.e, eventWords.passing[who]);
-  if (move.promotion) return { ...event('Umwandlung', eventNames.promotion(move.promotion), eventWords.promotion[who](move.promotion)), alone: who === 'du' };
+  if (move.promotion) return { ...event(t('Umwandlung'), eventNames.promotion(move.promotion), eventWords.promotion[who](move.promotion)), alone: who === 'du' };
   if (!check) return null;
   return event(CHECK, CHECK, mode !== 'play' ? eventWords.check(turn) : turn === color ? eventWords.ownKing : eventWords.theirKing);
 }
@@ -101,7 +102,7 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
   card.setAttribute('aria-describedby', 'noticeText');
   const close = add(card, 'button', 'notice-close', '✕');
   close.type = 'button';
-  close.setAttribute('aria-label', 'Fenster schliessen');
+  close.setAttribute('aria-label', t('Fenster schliessen'));
   if (dancers.length) {
     const row = add(card, 'div', 'notice-dance');
     dancers.forEach((src, i) => { const picture = add(row, 'img', 'notice-dancer'); picture.src = src; picture.alt = ''; picture.style.setProperty('--i', i); });
@@ -121,9 +122,11 @@ export function showResult(box, result, { image = '', dancers = [], weepers = nu
   add(card, 'p', 'notice-text', result.text).id = 'noticeText';
   if (count && count.moves) {
     const list = add(card, 'dl', 'notice-count');
-    for (const [label, key] of [['Züge', 'moves'], ['Gut', 'good'], ['Ungenau', 'loose'], ['Fehler', 'mistakes'], ['Patzer', 'blunders']]) {
+    // (Einzahl und Mehrzahl sind auf Deutsch gleich, auf Englisch nicht: Darum steht es hier und nicht im Wörterbuch)
+    const names = isEnglish() ? ['Moves', 'Good', 'Inaccurate', 'Mistakes', 'Blunders'] : ['Züge', 'Gut', 'Ungenau', 'Fehler', 'Patzer'];
+    for (const [i, key] of ['moves', 'good', 'loose', 'mistakes', 'blunders'].entries()) {
       const item = add(list, 'div');
-      add(item, 'dt', '', label);
+      add(item, 'dt', '', names[i]);
       add(item, 'dd', '').dataset.count = key;
     }
     setCounts(box, count);

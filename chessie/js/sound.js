@@ -6,6 +6,7 @@
 // Beim Laden werden Stille am Anfang und Ende abgeschnitten und alle Klänge auf dieselbe Lautheit gebracht;
 // wie laut ein Klang dann im Spiel ist, steht in SOUNDS.
 
+import { t } from './lang.js';
 import { XMAS, BAYERN, WOOD } from './look.js';
 
 const STORE = 'chessie-sound';
@@ -282,9 +283,9 @@ export function initSound(button) {
   try { on = localStorage.getItem(STORE) !== '0'; } catch { /* ohne Speicher: an */ }
   const show = () => {
     button.setAttribute('aria-pressed', String(on));
-    button.setAttribute('aria-label', 'Ton');
-    button.title = on ? 'Ton ist an – anklicken zum Ausschalten' : 'Ton ist aus – anklicken zum Einschalten';
-    button.innerHTML = `<span aria-hidden="true">♪</span><span class="theme-word"> ${on ? 'An' : 'Aus'}</span>`;
+    button.setAttribute('aria-label', t('Ton'));
+    button.title = on ? t('Ton ist an – anklicken zum Ausschalten') : t('Ton ist aus – anklicken zum Einschalten');
+    button.innerHTML = `<span aria-hidden="true">♪</span><span class="theme-word"> ${on ? t('An') : t('Aus')}</span>`;
   };
   button.addEventListener('click', () => {
     on = !on;

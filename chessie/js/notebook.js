@@ -1,7 +1,9 @@
 // Chessies Heft: was in den letzten Partien gegen Chessie geschah, nur auf diesem Gerät (localStorage, ein einziger Schlüssel).
 // Daraus kommen der Satz am Schluss („das passiert dir öfter“), die kurze Erklärung beim dritten Mal und der Text für „Für Claude
 // kopieren“. Nichts davon verlässt das Gerät, ausser jemand kopiert es selbst. Rein, ohne DOM; geprüft in tests-notebook.js.
-import { GRADES, LEVELS, VALUE, isNotable } from './judge.js';
+import { GRADES, LEVELS, SIDE, VALUE, isNotable } from './judge.js';
+import { isEnglish, t, tr, T } from './lang.js';
+import { LESSONS } from './lessons.js';
 
 export const KEY = 'chessie-heft';
 export const GAMES = 20, BYTES = 40000;   // so viele Partien und so viel Platz höchstens
@@ -12,16 +14,16 @@ const OWN = 12;                           // so viele eigene Züge braucht eine 
 // Wovon handelt ein Fehler? name: für den kopierten Text; lesson: die Lektion dazu (fehlt sie, gibt es am Schluss keinen Satz).
 // „pawn“ (nur ein Bauer), „endgame“ und „other“ bekommen nie einen Satz: Dort wüsste Chessie keine Lektion, die sicher hilft
 export const THEMES = {
-  piece: { name: 'Figur verschenkt', lesson: 'sicher' },
-  free: { name: 'freie Figur nicht geschlagen', lesson: 'werte' },
-  missed: { name: 'Matt verpasst', lesson: 'matt' },
-  mated: { name: 'Matt zugelassen', lesson: 'mattbilder' },
-  fork: { name: 'Gabel', lesson: 'gabel' },
-  pin: { name: 'Fesselung', lesson: 'fesselung' },
-  skewer: { name: 'Spiess', lesson: 'spiess' },
-  pawn: { name: 'nur ein Bauer' },
-  endgame: { name: 'Endspiel' },
-  other: { name: 'anderes' },
+  piece: { name: t('Figur verschenkt'), lesson: 'sicher' },
+  free: { name: t('freie Figur nicht geschlagen'), lesson: 'werte' },
+  missed: { name: t('Matt verpasst'), lesson: 'matt' },
+  mated: { name: t('Matt zugelassen'), lesson: 'mattbilder' },
+  fork: { name: t('Gabel'), lesson: 'gabel' },
+  pin: { name: t('Fesselung'), lesson: 'fesselung' },
+  skewer: { name: t('Spiess'), lesson: 'spiess' },
+  pawn: { name: t('nur ein Bauer') },
+  endgame: { name: t('Endspiel') },
+  other: { name: t('anderes') },
 };
 const MATE = ['mate', 'forced-mate'], MOTIFS = ['fork', 'pin', 'skewer'];
 
@@ -109,7 +111,7 @@ export function noteMove(game, { ply, fen = '', move, own, theme = '', grade, de
 // ---------- eine Stelle je Partie ----------
 // Aus jeder Partie bleibt eine Stelle, an der Chessie etwas erklärt hat, um sie Tage später nochmals anzubieten: { ply, move, theme,
 // fen (vor dem Zug), uci (gespielt), better, loss (verlorene Gewinnprozente), when (ms), why (was Chessie zum besseren Zug sagte), many (er war
-// nur ein Beispiel), asked und result (angeboten, siehe recall.js) }. Solange die Partie läuft, stehen alle da,
+// nur ein Beispiel), en (why ist englisch), asked und result (angeboten, siehe recall.js) }. Solange die Partie läuft, stehen alle da,
 // denn erst am Schluss ist klar, welche; mit der nächsten Partie bleibt nur die eine. Das Heft zeigt sie nirgends, ausser beim Kopieren.
 // Erkannt wird eine Stelle an der Stellung: Nach dem Zurücknehmen steht beim selben Halbzug oft eine andere da
 const dropSpot = (game, fen) => { if (game.spots) game.spots = game.spots.filter((spot) => spot.fen !== fen); };
@@ -119,7 +121,7 @@ export function noteSpot(game, { ply, fen, uci, betterUci, loss = 0, mate = 0, w
   const { theme, move, halt, same } = game.slips.findLast((one) => one.ply === ply) || {};
   if (!halt || same || !betterUci || betterUci === uci || !THEMES[theme].lesson || (theme === 'missed' && mate !== 1)) return;
   dropSpot(game, fen);
-  (game.spots ||= []).push({ ply, move, theme, fen, uci, better: betterUci, loss, when, ...(why[0]?.say?.length && { why: why[0].say }), ...(many && { many: 1 }) });
+  (game.spots ||= []).push({ ply, move, theme, fen, uci, better: betterUci, loss, when, ...(why[0]?.say?.length && { why: why[0].say, ...(isEnglish() && { en: 1 }) }), ...(many && { many: 1 }) });
 }
 
 // Die eine: aus dem Thema, das der Satz am Schluss genannt hat, sonst aus allen; dort die mit dem grössten Verlust
@@ -166,36 +168,38 @@ export function closing(games, id, { fell = 0, kept = () => true } = {}) {
 export const wellKnown = (game, theme) => Boolean(game && theme !== 'mated' && THEMES[theme]?.lesson && game.slips.filter((slip) => slip.halt && !slip.same && slip.theme === theme).length >= 2);
 
 // ---------- „Für Claude kopieren“ ----------
-const ENDS = { win: 'gewonnen', lose: 'verloren', draw: 'remis' };
-const KEYS = { go: 'Weiterspielen', retry: 'Nochmals versuchen', show: 'Besseren Zug zeigen', lesson: 'Lektion geöffnet', else: 'anders weitergemacht' };
-const day = (ms) => { const date = new Date(ms); return `${date.getDate()}.${date.getMonth() + 1}.`; };
-const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
-const comma = (n, digits = 1) => n.toFixed(digits).replace('.', ',');
+const ENDS = T({ win: 'gewonnen', lose: 'verloren', draw: 'remis' });
+const KEYS = T({ go: 'Weiterspielen', retry: 'Nochmals versuchen', show: 'Besseren Zug zeigen', lesson: 'Lektion geöffnet', else: 'anders weitergemacht' });
+const day = (ms) => { const date = new Date(ms); return isEnglish() ? date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : `${date.getDate()}.${date.getMonth() + 1}.`; };
+const many = (n, one, more) => (n === 1 ? one : more);
+const comma = (n, digits = 1) => n.toFixed(digits).replace('.', isEnglish() ? '.' : ',');
 const middle = (list) => { const sorted = [...list].sort((a, b) => a - b); return sorted.length ? sorted[sorted.length >> 1] : 0; };
 const tally = (list) => Object.entries(list.reduce((all, one) => ({ ...all, [one]: (all[one] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
 
-const slipLine = ({ move, grade, theme, halt, short, key, sec, heard, again }) => `  Zug ${move}: ${GRADES[grade].label}, ${THEMES[theme].name}${halt ? `${short ? ', kurz erklärt' : ''}${key ? ` – ${KEYS[key]} nach ${sec} s` : ''}${heard === undefined ? '' : heard ? ', Stimme fertig' : ', Stimme abgebrochen'}${again === undefined ? '' : again ? ', danach besser' : ', danach nicht besser'}` : ' (ohne Halt)'}`;
-const way = (uci) => `${uci.slice(0, 2)}–${uci.slice(2, 4)}${uci[4] ? `=${{ q: 'D', r: 'T', b: 'L', n: 'S' }[uci[4]]}` : ''}`;
-const RESULTS = { no: 'abgelehnt', solved: 'gefunden', shown: 'gezeigt', left: 'abgebrochen' };
-const spotLine = ({ move, theme, fen, uci, better, asked, result }) => `  Gemerkt zum Wiederholen: Zug ${move}, ${THEMES[theme].name}, gespielt ${way(uci)}, besser ${way(better)}${asked && RESULTS[result] ? `, am ${day(asked)} angeboten: ${RESULTS[result]}` : ''} (Stellung ${fen})`;
+const slipLine = ({ move, grade, theme, halt, short, key, sec, heard, again }) => `  ${tr`Zug ${move}: ${GRADES[grade].label}, ${THEMES[theme].name}`}${halt ? `${short ? t(', kurz erklärt') : ''}${key ? tr` – ${KEYS[key]} nach ${sec} s` : ''}${heard === undefined ? '' : heard ? t(', Stimme fertig') : t(', Stimme abgebrochen')}${again === undefined ? '' : again ? t(', danach besser') : t(', danach nicht besser')}` : t(' (ohne Halt)')}`;
+const way = (uci) => `${uci.slice(0, 2)}–${uci.slice(2, 4)}${uci[4] ? `=${isEnglish() ? uci[4].toUpperCase() : { q: 'D', r: 'T', b: 'L', n: 'S' }[uci[4]]}` : ''}`;
+const RESULTS = T({ no: 'abgelehnt', solved: 'gefunden', shown: 'gezeigt', left: 'abgebrochen' });
+const spotLine = ({ move, theme, fen, uci, better, asked, result }) => `  ${tr`Gemerkt zum Wiederholen: Zug ${move}, ${THEMES[theme].name}, gespielt ${way(uci)}, besser ${way(better)}`}${asked && RESULTS[result] ? tr`, am ${day(asked)} angeboten: ${RESULTS[result]}` : ''} ${tr`(Stellung ${fen})`}`;
+// (auf Englisch der Titel: Die Kennungen der Lektionen sind deutsch)
+const lessonName = (id) => (isEnglish() && LESSONS.find((lesson) => lesson.id === id)?.title) || id;
 
 // Die letzten Partien in Worten und Zahlen, damit der Text im Gespräch ohne weitere Erklärung verständlich ist. done: gelöste Lektionen
 export function report(games, { now = Date.now(), done = null } = {}) {
-  if (!games.length) return 'Chessies Heft ist noch leer: Auf diesem Gerät wurde noch keine Partie gegen Chessie gespielt.';
+  if (!games.length) return t('Chessies Heft ist noch leer: Auf diesem Gerät wurde noch keine Partie gegen Chessie gespielt.');
   const slips = games.flatMap((game) => game.slips), halts = slips.filter(({ halt }) => halt), clicked = halts.filter(({ key }) => key), voiced = halts.filter(({ heard }) => heard !== undefined), tried = halts.filter(({ again }) => again !== undefined);
   const sum = (key, i) => games.reduce((all, game) => all + game[key][i], 0), moves = sum('depth', 0);
-  const lines = [`Chessies Heft vom ${day(now)}: ${many(games.length, 'Partie', 'Partien')} auf diesem Gerät`, '',
-    `Chessie hat ${many(halts.length, 'Mal', 'Mal')} angehalten, ${comma(halts.length / games.length)} je Partie.`,
-    clicked.length && `Danach: ${tally(clicked.map(({ key }) => key)).map(([key, n]) => `${n}-mal ${KEYS[key]}`).join(', ')}. In der Mitte ${comma(middle(clicked.map(({ sec }) => sec)), 0)} s bis zum Klick.`,
-    tried.length && `Nochmals versucht: ${tried.filter(({ again }) => again).length} von ${tried.length} wurden besser.`,
-    voiced.length && `Die Stimme durfte ${voiced.filter(({ heard }) => heard).length} von ${voiced.length} Malen ausreden.`,
-    slips.length && `Fehler nach Thema: ${tally(slips.filter(({ same }) => !same).map(({ theme }) => theme)).map(([theme, n]) => `${THEMES[theme].name} ${n}`).join(', ')}.`,
-    moves && `Rechnen im Schnitt: Tiefe ${comma(sum('depth', 1) / moves, 0)} vor und ${comma(sum('depth', 2) / moves, 0)} nach dem Zug, Urteil nach ${comma(sum('wait', 0) / moves / 1000)} s, höchstens ${comma(Math.max(...games.map(({ wait }) => wait[1])) / 1000)} s.`,
-    done !== null && `Gelöste Lektionen: ${done}.`].filter((line) => line || line === '');
+  const lines = [many(games.length, tr`Chessies Heft vom ${day(now)}: ${games.length} Partie auf diesem Gerät`, tr`Chessies Heft vom ${day(now)}: ${games.length} Partien auf diesem Gerät`), '',
+    tr`Chessie hat ${halts.length} Mal angehalten, ${comma(halts.length / games.length)} je Partie.`,
+    clicked.length && tr`Danach: ${tally(clicked.map(({ key }) => key)).map(([key, n]) => `${n}${isEnglish() ? ' ×' : '-mal'} ${KEYS[key]}`).join(', ')}. In der Mitte ${comma(middle(clicked.map(({ sec }) => sec)), 0)} s bis zum Klick.`,
+    tried.length && tr`Nochmals versucht: ${tried.filter(({ again }) => again).length} von ${tried.length} wurden besser.`,
+    voiced.length && tr`Die Stimme durfte ${voiced.filter(({ heard }) => heard).length} von ${voiced.length} Malen ausreden.`,
+    slips.length && tr`Fehler nach Thema: ${tally(slips.filter(({ same }) => !same).map(({ theme }) => theme)).map(([theme, n]) => `${THEMES[theme].name} ${n}`).join(', ')}.`,
+    moves && tr`Rechnen im Schnitt: Tiefe ${comma(sum('depth', 1) / moves, 0)} vor und ${comma(sum('depth', 2) / moves, 0)} nach dem Zug, Urteil nach ${comma(sum('wait', 0) / moves / 1000)} s, höchstens ${comma(Math.max(...games.map(({ wait }) => wait[1])) / 1000)} s.`,
+    done !== null && tr`Gelöste Lektionen: ${done}.`].filter((line) => line || line === '');
   // die letzten fünf Partien ganz, die älteren in einer Zeile
   [...games].reverse().forEach((game, i) => {
-    const { id, level, color, device, voice, help, coach, end, tips, lessons } = game;
-    lines.push(...(i < 6 ? [''] : []), `${day(id)} ${LEVELS[level].name}, ${ENDS[end] || 'nicht fertig'}, ${many(game.moves, 'eigener Zug', 'eigene Züge')} mit ${color === 'b' ? 'Schwarz' : 'Weiss'}, ${device}, ${voice ? `Stimme ${voice}` : 'ohne Stimme'}, Hilfen: ${{ tip: 'Tipp', always: 'immer', off: 'aus' }[help] || help}${coach ? '' : ', Fehler nicht erklärt'}${tips ? `, ${many(tips, 'Tipp', 'Tipps')} geholt` : ''}${lessons.length ? `, Lektion geöffnet: ${lessons.join(', ')}` : ''}${i < 5 ? '' : `, ${many(game.slips.filter(({ halt }) => halt).length, 'Halt', 'Halte')}`}`);
+    const { id, level, color, device, voice, help, coach, end, tips, lessons } = game, side = SIDE[color === 'b' ? 'b' : 'w'], stops = game.slips.filter(({ halt }) => halt).length;
+    lines.push(...(i < 6 ? [''] : []), `${day(id)}${isEnglish() ? ':' : ''} ${LEVELS[level].name}, ${ENDS[end] || t('nicht fertig')}, ${many(game.moves, tr`${game.moves} eigener Zug mit ${side}`, tr`${game.moves} eigene Züge mit ${side}`)}, ${t(device)}, ${voice ? `${isEnglish() ? 'voice' : 'Stimme'} ${voice}` : t('ohne Stimme')}, ${isEnglish() ? 'help' : 'Hilfen'}: ${(isEnglish() ? { tip: 'on request', always: 'always', off: 'off' } : { tip: 'Tipp', always: 'immer', off: 'aus' })[help] || help}${coach ? '' : t(', Fehler nicht erklärt')}${tips ? many(tips, tr`, ${tips} Tipp geholt`, tr`, ${tips} Tipps geholt`) : ''}${lessons.length ? tr`, Lektion geöffnet: ${lessons.map(lessonName).join(', ')}` : ''}${i < 5 ? '' : many(stops, tr`, ${stops} Halt`, tr`, ${stops} Halte`)}`);
     if (i < 5) lines.push(...game.slips.map(slipLine), ...[spotOf(game)].filter(Boolean).map(spotLine));
   });
   return lines.join('\n');
