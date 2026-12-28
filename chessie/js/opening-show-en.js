@@ -4,7 +4,7 @@
 //   e2e4 Zug (+ Schach, # Matt), =3 Stellung nach dem 3. Zug, < einen Zug zurück; + Zeichen bleiben (am Schluss: so lange dauert der
 //   Abschnitt); @ Feld, ! Gefahr, | Linien, a>b greift an, a~b deckt, a»b Linie über das Brett, a-b Plan, a/b geht nicht oder ist nicht gut
 // OPENING_TIMED: Fingerabdruck der Aufnahmen, zu denen die Sekunden gehören (geprüft in tools/run-tests.mjs)
-export const OPENING_TIMED = { nathaniel: '0926a3f2d258' };
+export const OPENING_TIMED = { nathaniel: '8120204844ea' };
 export const OPENING_SHOW = {
   "King's Pawn Opening": {"line":"e2e4","from":0,"was":[[0,"e2e4"],[3.84,"@d4 @e4 @d5 @e5"],[5.88,"d1»h5 f1»a6"],[7.36,"+"]],"woher":[[1.36,"@e4"],[8.56,"+"]],"tipp":[[1.44,"g1-f3"],[2,"+ f1-c4"],[2.96,"g1f3 f1c4 e1g1"],[4.24,"+"]]},
   "Queen's Pawn Opening": {"line":"d2d4","from":0,"was":[[0,"d2d4"],[3.72,"d1~d4"],[7.36,"+"]],"woher":[[1.04,"@d4"],[5.44,"=0 e2-e4"],[7.76,"=1 @d4"],[10.96,"+"]],"tipp":[[1.12,"c2-c4"],[4.32,"d7-d5"],[6.16,"g8-f6"],[7.68,"+"]]},
