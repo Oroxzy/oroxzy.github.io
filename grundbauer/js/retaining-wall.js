@@ -41,7 +41,7 @@
 // tieferen Fuge nur unter der gedrückten Breite; der Auftrieb des Bodens zwischen Sohle und Fuge (sliding.level und sliding.deep) ist Wasserdruck und trägt
 // γ_U = 1.2 statt γ_G = 0.8 (dieser Boden zählt mit dem vollen γ).
 
-import { activeWithoutLoad } from './earth-pressure.js';
+import { activeWithoutLoad, MIN_PHI } from './earth-pressure.js';
 import { activeLayers, jsPermille, LIMITS, GAMMA_W, ME_ASK } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js'; // Erddruck bis zur waagrechten Fuge unter der Nocke (levelSliding)
 import './messages-wall.js'; // meldet die Texte zu den Codes dieses Bereichs an (messages.js)
@@ -815,6 +815,61 @@ function passiveShare(list, factors = null) {
   };
 }
 
+// Senkrechter Anteil des Erd- und Wasserdrucks hinter der Mauer je Druckanteil (Entscheid 28.12.2026): V_i = E_h,i · tan θ_i, nach
+// unten positiv, mit θ_i = δ_i − α (Mindesterddruck: δ_i = δ/φ · 40°, Wasser: δ = 0) wie im Kräfteparallelogramm. Die Kohäsion mindert
+// die Kraft ihrer Schicht und hat das andere Vorzeichen. x_i: Angriffspunkt; wirkt der Druck auf den Wandrücken, liegt die
+// Rückseite unter OK Fundament am Fersenende (xAt). Jede Teilkraft wird dort geteilt, sonst hinge das Moment an der Einteilung in
+// Schichten. soil, coh, q, w: Summen je Gruppe [V, V·x] (Boden, Kohäsion, Auflast, Wasser) für die Lastfaktoren.
+// lift: E_av = Σ V_i < 0, der Druck hebt die Mauer an. null ohne senkrechten Anteil.
+function verticalOf(ep, list, at) {
+  const poly = ep && ep.polygon ? ep.polygon.active : null;
+  if (!poly || !finite(poly.alpha)) return null;
+  const tanA = Math.tan(poly.alpha * RAD);
+  const parts = (ep.active && ep.active.parts) || [];
+  const items = [];
+  const groups = { soil: [0, 0], coh: [0, 0], q: [0, 0], w: [0, 0] };
+  list.forEach((p, index) => {
+    if (p.side !== 'active' && !(p.side === 'water' && !p.resisting)) return;
+    let theta = -poly.alpha;
+    if (p.side === 'active') {
+      const part = parts.find((o) => (o.nr ?? 0) === p.nr && (o.piece ?? 0) === p.piece && Math.abs(o.top - p.top) < 1e-9);
+      theta = (poly.deltaRatio || 0) * (p.source === 'min' ? MIN_PHI : part ? part.phi : poly.phiMean) - poly.alpha;
+    }
+    const V = (p.type === 'cohesion' ? -1 : 1) * Math.abs(p.F) * Math.tan(theta * RAD);
+    let x = p.x;
+    const h = p.hPressure;
+    const z0 = p.top + (p.tStart || 0);
+    if (!at.heel && z0 < at.joint - 1e-9 && z0 + h > at.joint + 1e-9) {
+      // Druck a + b·t über die Höhe h (t = 0 bis 1), geteilt bei t = k: oben der Schwerpunkt am Wandrücken, unten das Fersenende
+      const [a, b] = p.type === 'tri' ? [0, 1] : p.type === 'water' ? [p.eStart, p.eEnd - p.eStart] : [1, 0];
+      const k = (at.joint - z0) / h;
+      const all = a + b / 2;
+      const upper = a * k + (b * k * k) / 2;
+      const first = (a * k * k) / 2 + (b * k * k * k) / 3;
+      if (all > 0) x = (upper * (at.xJoint + (at.joint - z0) * tanA) - first * h * tanA + (all - upper) * at.xHeel) / all;
+    }
+    const group = p.type === 'cohesion' ? 'coh' : p.type === 'surcharge' ? 'q' : p.side === 'water' ? 'w' : 'soil';
+    groups[group][0] += V;
+    groups[group][1] += V * x;
+    items.push({ pressure: index, nr: p.nr, piece: p.piece, type: p.type, side: p.side, group, F: (p.type === 'cohesion' ? -1 : 1) * Math.abs(p.F), theta, V, x });
+  });
+  const V = items.reduce((s, item) => s + item.V, 0);
+  const M = items.reduce((s, item) => s + item.V * item.x, 0);
+  if (!items.some((item) => Math.abs(item.V) > FORCE_MIN)) return null;
+  return { items, ...groups, V, M, x: Math.abs(V) > FORCE_MIN ? M / V : null, lift: V < -FORCE_MIN };
+}
+
+// Bemessungswert des anhebenden Anteils: soil, coh, q, w je Gruppe als Kraft nach oben oder als kippendes Moment. Jeder Anteil
+// bekommt den Faktor seiner waagrechten Kraft – dieselbe Einwirkung, derselbe Faktor. Ist die Kohäsion grösser als der Anteil aus dem
+// Bodengewicht, mindert ihr Rest den Anteil der Auflast, wie in drivingParts. Bleibt nichts Ungünstiges übrig, ist design = 0.
+function liftDesign({ soil, coh, q, w }, { gammaE, gammaQ, gammaW }) {
+  const rest = soil >= 0 && q >= 0 ? Math.min(0, soil + coh) : 0; // Rest der Kohäsion, der auf die Auflast übergeht (≤ 0)
+  const earth = soil + coh - rest;
+  const surcharge = q + rest;
+  const raw = gammaE * earth + gammaQ * surcharge + gammaW * w;
+  return { soil, coh, q, w, earth, surcharge, rest, sum: soil + coh + q + w, gammaE, gammaQ, gammaW, raw, design: Math.max(0, raw) };
+}
+
 // Waagrechte Kräfte einer Gleitfuge: alle treibenden Anteile, davon Auflast und Wasser, Erdwiderstand, Kohäsion
 function horizontalSums(list) {
   const sum = (test) => list.reduce((s, item) => s + (test(item) ? Math.abs(item.F) : 0), 0);
@@ -994,12 +1049,13 @@ function drivingParts(total, surcharge, water, cohesion) {
 
 export function wallTippingValues({
   stabRaw, passiveRaw, driveRaw, cohesionRaw = 0, surchargeRaw = 0, waterRaw = 0,
-  gammaStab = 0.9, gammaPassive = WALL_GAMMA_PASSIVE, gammaE = 1.35, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_TIPPING,
+  gammaStab = 0.9, gammaPassive = WALL_GAMMA_PASSIVE, gammaE = 1.35, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_TIPPING, liftMoment = 0,
 }) {
   const MstabDesign = stabRaw * gammaStab + passiveRaw * gammaPassive;
   const d = drivingParts(driveRaw, surchargeRaw, waterRaw, cohesionRaw);
   const driveNetRaw = d.earthNet + d.surchargeNet + d.water;
-  const MdriveDesign = d.earthNet * gammaE + d.surchargeNet * gammaQ + d.water * gammaW;
+  // liftMoment: Moment des anhebenden Anteils E_av, schon mit seinen Lastfaktoren (Entscheid 28.12.2026)
+  const MdriveDesign = d.earthNet * gammaE + d.surchargeNet * gammaQ + d.water * gammaW + liftMoment;
   const noDrive = MdriveDesign <= 0;
   // M_stb,d < 0 (tiefe Schubnocke, kleine Mauer: der Erdwiderstand unter der Kippachse überwiegt): F_K = 0 statt einer
   // negativen Sicherheit (Prüfrunde 26-12, A32R1); noStab für den Lösungsweg
@@ -1023,10 +1079,12 @@ export function wallTippingValues({
 // N′, T bleibt (U hat keinen Anteil entlang der Sohle). Ohne Neigung und ohne U ist N′ = N_d und T_d = H_d – F_G ist
 // dann derselbe wie mit dem früheren Faktor 0.8 auf N·tan φ.
 // buoyancy: Auftrieb des Bodens zwischen Sohle und Fuge (nur waagrechte Fuge, Entscheid 26.12.2026): N_d = γ_G·N − γ_U·Auftrieb.
+// lift: Bemessungswert E_av,d eines Erddrucks, der die Mauer anhebt (Entscheid 28.12.2026); er wird von N_d bzw. V_d abgezogen
+// (Nred), in der schiefen Fuge also in N′ und in T_d.
 export function wallSlidingValues({
   N, EAct, EPass, phi, cDotL, ECoh = 0, ESurcharge = 0, EWater = 0, gammaG = WALL_GAMMA_G_SLIDING,
   gammaE = 1.35, gammaEInf = WALL_GAMMA_E_INF, gammaPhi = 1.2, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_SLIDING,
-  soleAngle = 0, H = null, U = 0, gammaU = WALL_GAMMA_UPLIFT_SLIDING, buoyancy = 0,
+  soleAngle = 0, H = null, U = 0, gammaU = WALL_GAMMA_UPLIFT_SLIDING, buoyancy = 0, lift = 0,
 }) {
   const tanPhi = Math.tan(phi * RAD);
   const Rcohesion = cDotL > 0 ? cDotL : 0;
@@ -1040,8 +1098,9 @@ export function wallSlidingValues({
   const Uk = finite(U) && U > 0 ? U : 0;
   const Ud = gammaU * Uk;
   const Nd = gammaG * N - gammaU * buoyancy;
-  const Nnormal = inclined ? Math.max(0, Nd * cosS + Hk * sinS - Ud) : Uk > 0 || buoyancy > 0 ? Math.max(0, Nd - Ud) : Nd;
-  const Td = inclined ? Hd * cosS - Nd * sinS : Hd;
+  const Nred = Nd - lift;
+  const Nnormal = inclined ? Math.max(0, Nred * cosS + Hk * sinS - Ud) : Uk > 0 || buoyancy > 0 || lift > 0 ? Math.max(0, Nred - Ud) : Nd;
+  const Td = inclined ? Hd * cosS - Nred * sinS : Hd;
   const Rfriction = Nnormal * (tanPhi / gammaPhi);
   const numerator = Rfriction + Rcohesion;
   const denominator = Td;
@@ -1049,7 +1108,7 @@ export function wallSlidingValues({
   return {
     tanPhi, Rfriction, Rcohesion, numerator, EEarth: d.earth, EEarthNet: d.earthNet, ESurchargeNet: d.surchargeNet, EWaterNet: d.water,
     EActNet, denominator, trivial, F: trivial ? WALL_NO_DRIVE : numerator / denominator,
-    inclined, soleAngle: inclined ? soleAngle : 0, Hd, Hk, gammaG, Nd, Nnormal, Td, U: Uk, gammaU, Ud,
+    inclined, soleAngle: inclined ? soleAngle : 0, Hd, Hk, gammaG, Nd, Nnormal, Td, U: Uk, gammaU, Ud, ...(lift > 0 ? { Nred } : {}),
   };
 }
 
@@ -1062,23 +1121,25 @@ export function wallSlidingValues({
 //   N′ = V_d·cos ψ + H·sin ψ − γ_U·U·cos(ψ − α_s),  T_d = H_d·cos ψ − V_d·sin ψ + γ_U·U·sin(ψ − α_s),
 //   R_d = N′·tan φ/γ_φ (+ c·l_c/γ_c),  F = R_d / T_d (T_d ≤ 0: ∞).
 // lc: Länge der Fuge unter der gedrückten Sohle (Entscheid 26.12.2026), ohne Angabe die ganze Länge l.
+// lift: E_av,d wie in der Sohle; er wird von V_d abgezogen (Vred).
 export function wallDeepSlidingValues({
   V, H, Hd, psi, l, phi, c = 0, cohesionUsed = false, gammaPhi = 1.2, gammaC = 1.5, U = 0, gammaU = WALL_GAMMA_UPLIFT_SLIDING, soleAngle = 0,
-  gammaG = WALL_GAMMA_G_SLIDING, buoyancy = 0, lc = l,
+  gammaG = WALL_GAMMA_G_SLIDING, buoyancy = 0, lc = l, lift = 0,
 }) {
   const p = psi * RAD;
   const rel = (psi - (finite(soleAngle) ? soleAngle : 0)) * RAD;
   const Uk = finite(U) && U > 0 ? U : 0;
   const Ud = gammaU * Uk;
   const Vd = gammaG * V - gammaU * buoyancy;
-  const N = Math.max(0, Vd * Math.cos(p) + H * Math.sin(p) - Ud * Math.cos(rel));
-  const Td = Hd * Math.cos(p) - Vd * Math.sin(p) + Ud * Math.sin(rel);
+  const Vred = Vd - lift;
+  const N = Math.max(0, Vred * Math.cos(p) + H * Math.sin(p) - Ud * Math.cos(rel));
+  const Td = Hd * Math.cos(p) - Vred * Math.sin(p) + Ud * Math.sin(rel);
   const tanPhi = Math.tan(phi * RAD);
   const Rfriction = WALL_DEEP_FRICTION_FACTOR * N * (tanPhi / gammaPhi);
   const Rcohesion = cohesionUsed && c > 0 && gammaC > 0 ? (c * lc) / gammaC : 0;
   const Rd = Rfriction + Rcohesion;
   const trivial = Td <= 0;
-  return { gammaG, Vd, N, Td, tanPhi, Rfriction, Rcohesion, Rd, trivial, F: trivial ? WALL_NO_DRIVE : Rd / Td, U: Uk, Ud, gammaU, buoyancy };
+  return { gammaG, Vd, N, Td, tanPhi, Rfriction, Rcohesion, Rd, trivial, F: trivial ? WALL_NO_DRIVE : Rd / Td, U: Uk, Ud, gammaU, buoyancy, ...(lift > 0 ? { Vred } : {}) };
 }
 
 // Boden zwischen der Sohle und der waagrechten Fuge in der Tiefe dz unter der Spornspitze, ohne die Nocke: Erdkörper vor
@@ -1197,7 +1258,7 @@ export function computeWall(model, ep, options = {}) {
   const result = {
     ok: false, errors, warnings,
     input: null, geometry: null, bodies: null, earthLoads: null, surcharge: null, axis: null,
-    pressures: [], moments: null, tipping: null, sliding: null, soilPressure: null, settlement: null, uplift: null,
+    pressures: [], moments: null, tipping: null, sliding: null, soilPressure: null, settlement: null, uplift: null, vertical: null, soilPressureEav: null,
   };
   if (!model || typeof model !== 'object' || !model.wall || typeof model.wall !== 'object') {
     errors.push({ code: 'wallNoGeometry', params: {} });
@@ -1353,6 +1414,12 @@ export function computeWall(model, ep, options = {}) {
   };
   const pressures = pressureContributions(ep, D, options, errors, warnings, { q: ep.q, x: xAt, axisDrop });
   result.pressures = pressures;
+  // Senkrechter Anteil E_av (Entscheide 28.12.2026): Hebt er die Mauer an, zählt er in jedem Nachweis, der damit schlechter wird. Drückt er
+  // nach unten, bleibt er in den Nachweisen weggelassen; nur der Sohldruck wird zusätzlich mit ihm gerechnet
+  const jointAt = { heel: Boolean(plane && plane.heel), joint: D - w.hFM / 100, xJoint: g.xMR / 100, xHeel: g.xR / 100 };
+  const vertical = verticalOf(ep, pressures, jointAt);
+  const upward = vertical && vertical.lift ? vertical : null;
+  result.vertical = vertical;
   // Geneigte Sohle, Schubnocke: Druckanteile unter der Kippachse haben einen negativen Hebel. Sie bleiben in ihrer
   // Gruppe (treibend bzw. haltend) und zählen dort mit umgekehrtem Vorzeichen – dieselbe Einwirkung, derselbe Faktor.
   const signed = g.drop > 0 || Boolean(g.key);
@@ -1462,10 +1529,17 @@ export function computeWall(model, ep, options = {}) {
   // (Entscheide 26.12.2026)
   const passiveTip = sums.passiveRaw < -1e-9 ? passiveShare(pressures, { gammaE: w.gammaE, gammaQ, gammaW: gammaWTip }) : passiveK;
   const gammaPassive = passiveTip.limited || passiveTip.design ? passiveTip.factor : WALL_GAMMA_PASSIVE;
-  const tipping = wallTippingValues({ ...sums, gammaStab: w.gammaStab, gammaPassive, gammaE: w.gammaE, gammaQ, gammaW: gammaWTip });
+  // Hebt E_av die Mauer an und kippt sie um die gewählte Achse, zählt sein Moment zu den treibenden (Entscheid 28.12.2026)
+  const xK = xAxisCm / 100;
+  const turning = ([V, M]) => V * xK - M; // Moment um die Kippachse, kippend positiv
+  const liftTip = upward ? liftDesign({ soil: turning(upward.soil), coh: turning(upward.coh), q: turning(upward.q), w: turning(upward.w) }, { gammaE: w.gammaE, gammaQ, gammaW: gammaWTip }) : null;
+  const tipLift = liftTip && liftTip.design > FORCE_MIN ? liftTip : null;
+  const tipping = wallTippingValues({ ...sums, gammaStab: w.gammaStab, gammaPassive, gammaE: w.gammaE, gammaQ, gammaW: gammaWTip, liftMoment: tipLift ? tipLift.design : 0 });
   result.tipping = {
     gammaStab: w.gammaStab, gammaPassive, passive: passiveTip, gammaE: w.gammaE, gammaQ, gammaW: gammaWTip, passiveSigned, ...sums, ...tipping,
     required: WALL_REQUIRED, ok: tipping.noDrive || tipping.S >= WALL_REQUIRED,
+    ...(upward ? { lift: tipLift } : {}), // null: E_av hebt an, kippt aber nicht um diese Achse
+    ...(liftTip && !tipLift && liftTip.sum > FORCE_MIN ? { liftNone: liftTip } : {}), // kippt ohne Faktoren, mit ihnen bleibt nichts übrig
   };
 
   // Gleiten
@@ -1507,146 +1581,165 @@ export function computeWall(model, ep, options = {}) {
   // Sohlkohäsion nur auf der überdrückten Breite (Entscheid 08.12.2026): Ausmitte e aus den charakteristischen Lasten
   // des Gleitnachweises (V wie beim Gleiten, alle Druckanteile, U), Kern e ≤ b/6 → ganze Sohle, sonst b_c = 3·(b/2 − e);
   // mit geneigter Sohle entlang der Sohle (b′).
-  let cohesionWidth = null;
-  if (cohesionUsed) {
-    const Mv = MvOf(slideQ);
-    const Mh = pressures.reduce((s, item) => s + momentToe(item, passiveK.factor), 0);
-    const Nk = (inclinedSole ? N * cosS + Hk * sinS : N) - Uk;
-    const Mk = Mv.total + Mh - MU;
-    cohesionWidth = { N: Nk, M: Mk, Mv: Mv.total, Mh, MU, b: bS, kern: bS / 6, xR: null, e: null, a: null, full: false, L: 0 };
-    if (bS > 0 && Nk > 0) {
-      cohesionWidth.xR = Mk / Nk;
-      cohesionWidth.e = Math.abs(bS / 2 - cohesionWidth.xR);
-      cohesionWidth.a = bS / 2 - cohesionWidth.e;
-      cohesionWidth.full = cohesionWidth.e <= cohesionWidth.kern + 1e-9;
-      cohesionWidth.L = cohesionWidth.full ? bS : Math.max(0, 3 * cohesionWidth.a);
-    }
-  }
-  const Lc = cohesionWidth ? cohesionWidth.L : L;
-  const cDotL = cohesionUsed ? (Math.max(0, sole.c) / w.gammaC) * Lc : 0;
-  const sliding = wallSlidingValues({
-    N, EAct, EPass, ECoh, ESurcharge, EWater, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide,
-    soleAngle: g.soleAngle, H: Hk, U: Uk,
-  });
-  const soleOk = sliding.trivial || sliding.F >= WALL_REQUIRED;
-  result.sliding = {
-    sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: Dsole },
-    key: g.key ? { depth: D + g.key.low / 100 } : null, // Erdwiderstand reicht bis zur Nockenunterkante
-    gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF, gammaQ, gammaW: gammaWSlide,
-    cohesionUsed, Nweights, Nsurcharge: slideQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding, passiveK,
-    required: WALL_REQUIRED, ok: soleOk,
-  };
-  if (cohesionWidth) result.sliding.cohesionWidth = cohesionWidth;
-
-  // Tiefere Gleitfuge unter der Schubnocke (Entscheid 08.12.2026): Spornspitze S – Unterkante der Nocke an ihrer
-  // Vorderseite K; der kleinste F_G zählt. Ohne Abstand der Nocke von der Spornspitze (a_N = 0) gibt es keine eigene
-  // Fuge: Sie fiele mit der Vorderseite der Nocke zusammen (ψ = 90°), der Nachweis entfällt.
-  let deep = null;
-  if (g.key) {
-    const x1 = g.key.x1 / 100;
-    const t = g.key.t / 100;
-    const low = g.key.low / 100;
-    if (!(x1 > 1e-6)) {
-      deep = { skipped: true, reason: 'keyAtToe', x: 0, t, depth: low, psi: 90, l: low, Gwedge: 0, N: null, Td: null, Rd: null, F: null, ok: true };
-    } else {
-      const psi = Math.atan(low / x1) / RAD;
-      const l = Math.hypot(x1, low);
-      // Boden der Fuge: Schicht in der mittleren Tiefe der Fuge (D + Tiefe/2)
-      const deepProfile = activeProfile(model, Math.max(D + low, ep.bottomActive || 0));
-      const index = soleLayerIndex(deepProfile, D + low / 2);
-      const layer = index >= 0 ? deepProfile[index] : sole;
-      const gammaSoil = finite(layer.gamma) && layer.gamma > 0 ? layer.gamma : 0;
-      // Schichten, durch die die Fuge läuft (für den Hinweis im Lösungsweg); gerechnet wird mit jener in der mittleren Tiefe
-      const crossed = deepProfile.filter((p) => Math.min(p.bottom, D + low) - Math.max(p.top, D) > 1e-3);
-      const mixed = crossed.some((p) => p.phi !== layer.phi || (p.c || 0) !== (layer.c || 0) || p.gamma !== layer.gamma) ? crossed.map((p) => p.nr) : null;
-      // Bodenkeil S – Sohle bei a_N – K (cm, y nach unten ab der Spornspitze); unter dem Wasserspiegel dazu der Auftrieb. Der
-      // Wasserspiegel gilt am Schwerpunkt des Keils (x = 2/3·a_N), linear zwischen vorn (z_v) und hinten (GWS).
-      const x1cm = g.key.x1;
-      const wedge = [P(0, 0), P(x1cm, x1cm * g.tanS + g.key.t), P(x1cm, x1cm * g.tanS)];
-      const A = (x1 * t) / 2;
-      let Awet = 0;
-      let waterDepth = null;
-      if (finite(model.gws)) {
-        const zFront = finite(model.H) ? Math.max(model.gws, model.H) : model.gws;
-        waterDepth = zFront + (model.gws - zFront) * ((2 * x1) / 3 / b);
-        const yw = (waterDepth - D) * 100;
-        const yLow = x1cm * g.tanS + g.key.t;
-        if (yw <= 0) Awet = A;
-        else if (yw < yLow) {
-          const clip = [P(-1, yw), P(x1cm + 1, yw), P(x1cm + 1, yLow + 1), P(-1, yLow + 1)];
-          const wet = normalize(clipPolygon(wedge, clip));
-          Awet = wet.length ? centroid(wet).A : 0;
-        }
+  // up (Entscheid 28.12.2026): E_av hebt die Mauer an – seine Kraft mindert V (charakteristisch in b_c, mit Lastfaktoren in N_d),
+  // up null: ohne E_av. Gerechnet wird beides; es zählt der Fall mit dem kleineren F_G
+  const liftForce = (v) => liftDesign({ soil: -v.soil[0], coh: -v.coh[0], q: -v.q[0], w: -v.w[0] }, { gammaE: w.gammaE, gammaQ, gammaW: gammaWSlide });
+  const slidingCase = (up) => {
+    const lift = up ? liftForce(up) : null;
+    const liftD = lift ? lift.design : 0;
+    let cohesionWidth = null;
+    if (cohesionUsed) {
+      const Mv = MvOf(slideQ);
+      const Mh = pressures.reduce((s, item) => s + momentToe(item, passiveK.factor), 0);
+      const Vk = up ? N + up.V : N;
+      const Nk = (inclinedSole ? Vk * cosS + Hk * sinS : Vk) - Uk;
+      const Mk = Mv.total + Mh - MU + (up ? up.M : 0);
+      cohesionWidth = { N: Nk, M: Mk, Mv: Mv.total, Mh, MU, ...(up ? { Vav: up.V, Mav: up.M } : {}), b: bS, kern: bS / 6, xR: null, e: null, a: null, full: false, L: 0 };
+      if (bS > 0 && Nk > 0) {
+        cohesionWidth.xR = Mk / Nk;
+        cohesionWidth.e = Math.abs(bS / 2 - cohesionWidth.xR);
+        cohesionWidth.a = bS / 2 - cohesionWidth.e;
+        cohesionWidth.full = cohesionWidth.e <= cohesionWidth.kern + 1e-9;
+        cohesionWidth.L = cohesionWidth.full ? bS : Math.max(0, 3 * cohesionWidth.a);
       }
-      const Gwedge = gammaSoil * A;
-      const buoyancy = Math.min(gammaSoil, GAMMA_W) * Awet;
-      const V = N + Gwedge;
-      // Erdwiderstand nur bis zur Spornspitze; die treibenden Anteile wie in der Sohle
-      const EPassToe = D > model.H ? passiveToDepth(ep, D) : 0;
-      const HkDeep = Math.max(0, passiveK.thrust - WALL_GAMMA_E_INF * EPassToe);
-      const HdDeep = sliding.Hd + WALL_GAMMA_E_INF * (EPass - EPassToe);
-      // Kohäsion nur, wo die Sohle lotrecht über der Fuge gedrückt ist (Entscheid 26.12.2026): Klafft sie, beginnt die gedrückte
-      // Breite b_c·cos α_s an der Spornspitze oder, mit der Resultierenden in der hinteren Hälfte (heelSide), am Fersenende
-      const gaping = Boolean(cohesionWidth && !cohesionWidth.full);
-      const heelSide = gaping && finite(cohesionWidth.xR) && cohesionWidth.xR > bS / 2;
-      const pressed = gaping ? cohesionWidth.L * cosS : b;
-      const xc = heelSide ? Math.max(0, x1 - (b - pressed)) : Math.min(x1, pressed);
-      const lc = xc < x1 ? (l * xc) / x1 : l;
-      const values = wallDeepSlidingValues({
-        V, H: HkDeep, Hd: HdDeep, psi, l, phi: layer.phi, c: Math.max(0, layer.c || 0), cohesionUsed, gammaPhi: w.gammaPhi, gammaC: w.gammaC,
-        U: Uk, soleAngle: g.soleAngle, buoyancy, lc,
-      });
-      deep = {
-        skipped: false, x: x1, t, depth: low, psi, l, lc, heelSide,
-        layer: { layerId: layer.layerId, nr: layer.nr, phi: layer.phi, c: Math.max(0, layer.c || 0), gamma: gammaSoil }, ...(mixed ? { mixed } : {}),
-        wedge: { points: polyM(wedge), A, Awet, waterDepth, xs: (2 * x1) / 3 },
-        Gwedge, V, EPassToe, EPassFactor: WALL_GAMMA_E_INF, H: HkDeep, Hd: HdDeep, friction: WALL_DEEP_FRICTION_FACTOR, cohesionUsed,
-        ...values, required: WALL_REQUIRED, ok: values.trivial || values.F >= WALL_REQUIRED,
-      };
     }
-  }
-  if (level) {
-    // Waagrechte Fuge auf der Höhe der Nockenunterkante, ohne Nocke der Fersenunterkante (Entscheide 26.12.2026), zwischen den
-    // lotrechten Ebenen durch Spornspitze und Fersenende (Länge b): Die Mauer nimmt den Boden zwischen Sohle und Fuge mit. Vertikal
-    // V = N + G_B (× γ_G), der lotrechte Anteil des Sohlwasserdrucks U·cos α_s und der Auftrieb dieses Bodens (× γ_U); waagrecht
-    // Erddruck, Wasser und Erdwiderstand bis zur Fuge mit denselben Faktoren wie in der Sohle; Reibung und Kohäsion der Schicht an
-    // der Fuge, Boden auf Boden. Die Kohäsion zählt wie in der Sohle nur auf der gedrückten Breite: Wo die Sohle klafft, drückt
-    // die Mauer nicht auf die Fuge.
-    const profileUK = activeProfile(model, Math.max(level.depth, level.ep.bottomActive || 0));
-    const indexUK = soleLayerIndex(profileUK, level.depth);
-    const block = blockBelowSole(g, model, D, level.dz, profileUK);
-    const sumsUK = horizontalSums(level.pressures);
-    const V = N + block.G;
-    const bc = !cohesionWidth || cohesionWidth.full ? b : cohesionWidth.L * cosS; // gedrückte Breite, waagrecht gemessen
-    const valuesWith = (layer) => wallSlidingValues({
-      N: V, ...sumsUK, phi: layer.phi, cDotL: cohesionUsed ? (Math.max(0, layer.c || 0) / w.gammaC) * bc : 0, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide,
-      U: uplift ? uplift.Uv : 0, buoyancy: block.buoyancy,
+    const Lc = cohesionWidth ? cohesionWidth.L : L;
+    const cDotL = cohesionUsed ? (Math.max(0, sole.c) / w.gammaC) * Lc : 0;
+    const sliding = wallSlidingValues({
+      N, EAct, EPass, ECoh, ESurcharge, EWater, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide,
+      soleAngle: g.soleAngle, H: Hk, U: Uk, lift: liftD,
     });
-    // Fuge genau auf einer Schichtgrenze: Boden auf Boden, es gleitet in der Schicht mit dem kleineren Widerstand (Gegenprüfung
-    // 26.12.2026; vorher zählte immer die untere – mit festem Boden unter der Nocke war F_G zu gross)
-    const pair = layersAtJoint(profileUK, level.depth);
-    const [weak, strong] = pair ? [...pair].sort((p, q) => valuesWith(p).numerator - valuesWith(q).numerator) : [];
-    const layerUK = weak || (indexUK >= 0 ? profileUK[indexUK] : sole);
-    const cUK = Math.max(0, layerUK.c || 0);
-    const { numerator, denominator, Nnormal, ...valuesUK } = valuesWith(layerUK);
-    const levelOut = {
-      ...level, l: b, layer: { layerId: layerUK.layerId, nr: layerUK.nr, phi: layerUK.phi, c: cUK, gamma: layerUK.gamma },
-      ...(pair ? { border: { nrs: pair.map((layer) => layer.nr), nr: strong.nr, Rd: valuesWith(strong).numerator } } : {}), // die andere Schicht an der Grenze
-      block, V, ...sumsUK, EPassFactor: WALL_GAMMA_E_INF, gammaE: w.gammaE, gammaQ, gammaW: gammaWSlide, cohesionUsed, bc, buoyancy: block.buoyancy, ...valuesUK, N: Nnormal, Rd: numerator, Td: denominator,
-      required: WALL_REQUIRED, ok: valuesUK.trivial || valuesUK.F >= WALL_REQUIRED,
+    const soleOk = sliding.trivial || sliding.F >= WALL_REQUIRED;
+    const out = {
+      sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: Dsole },
+      key: g.key ? { depth: D + g.key.low / 100 } : null, // Erdwiderstand reicht bis zur Nockenunterkante
+      gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF, gammaQ, gammaW: gammaWSlide,
+      cohesionUsed, Nweights, Nsurcharge: slideQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding, passiveK,
+      required: WALL_REQUIRED, ok: soleOk, ...(lift ? { lift } : {}),
     };
-    let [governing, Fgoverning] = ['sole', sliding.F];
-    if (deep && !deep.skipped && deep.F < Fgoverning) [governing, Fgoverning] = ['deep', deep.F];
-    if (levelOut.F < Fgoverning) [governing, Fgoverning] = ['level', levelOut.F];
-    Object.assign(result.sliding, { ...(deep ? { deep } : {}), level: levelOut, governing, soleOk, Fgoverning, ok: soleOk && (!deep || deep.skipped || deep.ok) && levelOut.ok });
-  }
+    if (cohesionWidth) out.cohesionWidth = cohesionWidth;
+
+    // Tiefere Gleitfuge unter der Schubnocke (Entscheid 08.12.2026): Spornspitze S – Unterkante der Nocke an ihrer
+    // Vorderseite K; der kleinste F_G zählt. Ohne Abstand der Nocke von der Spornspitze (a_N = 0) gibt es keine eigene
+    // Fuge: Sie fiele mit der Vorderseite der Nocke zusammen (ψ = 90°), der Nachweis entfällt.
+    let deep = null;
+    if (g.key) {
+      const x1 = g.key.x1 / 100;
+      const t = g.key.t / 100;
+      const low = g.key.low / 100;
+      if (!(x1 > 1e-6)) {
+        deep = { skipped: true, reason: 'keyAtToe', x: 0, t, depth: low, psi: 90, l: low, Gwedge: 0, N: null, Td: null, Rd: null, F: null, ok: true };
+      } else {
+        const psi = Math.atan(low / x1) / RAD;
+        const l = Math.hypot(x1, low);
+        // Boden der Fuge: Schicht in der mittleren Tiefe der Fuge (D + Tiefe/2)
+        const deepProfile = activeProfile(model, Math.max(D + low, ep.bottomActive || 0));
+        const index = soleLayerIndex(deepProfile, D + low / 2);
+        const layer = index >= 0 ? deepProfile[index] : sole;
+        const gammaSoil = finite(layer.gamma) && layer.gamma > 0 ? layer.gamma : 0;
+        // Schichten, durch die die Fuge läuft (für den Hinweis im Lösungsweg); gerechnet wird mit jener in der mittleren Tiefe
+        const crossed = deepProfile.filter((p) => Math.min(p.bottom, D + low) - Math.max(p.top, D) > 1e-3);
+        const mixed = crossed.some((p) => p.phi !== layer.phi || (p.c || 0) !== (layer.c || 0) || p.gamma !== layer.gamma) ? crossed.map((p) => p.nr) : null;
+        // Bodenkeil S – Sohle bei a_N – K (cm, y nach unten ab der Spornspitze); unter dem Wasserspiegel dazu der Auftrieb. Der
+        // Wasserspiegel gilt am Schwerpunkt des Keils (x = 2/3·a_N), linear zwischen vorn (z_v) und hinten (GWS).
+        const x1cm = g.key.x1;
+        const wedge = [P(0, 0), P(x1cm, x1cm * g.tanS + g.key.t), P(x1cm, x1cm * g.tanS)];
+        const A = (x1 * t) / 2;
+        let Awet = 0;
+        let waterDepth = null;
+        if (finite(model.gws)) {
+          const zFront = finite(model.H) ? Math.max(model.gws, model.H) : model.gws;
+          waterDepth = zFront + (model.gws - zFront) * ((2 * x1) / 3 / b);
+          const yw = (waterDepth - D) * 100;
+          const yLow = x1cm * g.tanS + g.key.t;
+          if (yw <= 0) Awet = A;
+          else if (yw < yLow) {
+            const clip = [P(-1, yw), P(x1cm + 1, yw), P(x1cm + 1, yLow + 1), P(-1, yLow + 1)];
+            const wet = normalize(clipPolygon(wedge, clip));
+            Awet = wet.length ? centroid(wet).A : 0;
+          }
+        }
+        const Gwedge = gammaSoil * A;
+        const buoyancy = Math.min(gammaSoil, GAMMA_W) * Awet;
+        const V = N + Gwedge;
+        // Erdwiderstand nur bis zur Spornspitze; die treibenden Anteile wie in der Sohle
+        const EPassToe = D > model.H ? passiveToDepth(ep, D) : 0;
+        const HkDeep = Math.max(0, passiveK.thrust - WALL_GAMMA_E_INF * EPassToe);
+        const HdDeep = sliding.Hd + WALL_GAMMA_E_INF * (EPass - EPassToe);
+        // Kohäsion nur, wo die Sohle lotrecht über der Fuge gedrückt ist (Entscheid 26.12.2026): Klafft sie, beginnt die gedrückte
+        // Breite b_c·cos α_s an der Spornspitze oder, mit der Resultierenden in der hinteren Hälfte (heelSide), am Fersenende
+        const gaping = Boolean(cohesionWidth && !cohesionWidth.full);
+        const heelSide = gaping && finite(cohesionWidth.xR) && cohesionWidth.xR > bS / 2;
+        const pressed = gaping ? cohesionWidth.L * cosS : b;
+        const xc = heelSide ? Math.max(0, x1 - (b - pressed)) : Math.min(x1, pressed);
+        const lc = xc < x1 ? (l * xc) / x1 : l;
+        const values = wallDeepSlidingValues({
+          V, H: HkDeep, Hd: HdDeep, psi, l, phi: layer.phi, c: Math.max(0, layer.c || 0), cohesionUsed, gammaPhi: w.gammaPhi, gammaC: w.gammaC,
+          U: Uk, soleAngle: g.soleAngle, buoyancy, lc, lift: liftD,
+        });
+        deep = {
+          skipped: false, x: x1, t, depth: low, psi, l, lc, heelSide,
+          layer: { layerId: layer.layerId, nr: layer.nr, phi: layer.phi, c: Math.max(0, layer.c || 0), gamma: gammaSoil }, ...(mixed ? { mixed } : {}),
+          wedge: { points: polyM(wedge), A, Awet, waterDepth, xs: (2 * x1) / 3 },
+          Gwedge, V, EPassToe, EPassFactor: WALL_GAMMA_E_INF, H: HkDeep, Hd: HdDeep, friction: WALL_DEEP_FRICTION_FACTOR, cohesionUsed,
+          ...values, required: WALL_REQUIRED, ok: values.trivial || values.F >= WALL_REQUIRED,
+        };
+      }
+    }
+    if (level) {
+      // Waagrechte Fuge auf der Höhe der Nockenunterkante, ohne Nocke der Fersenunterkante (Entscheide 26.12.2026), zwischen den
+      // lotrechten Ebenen durch Spornspitze und Fersenende (Länge b): Die Mauer nimmt den Boden zwischen Sohle und Fuge mit. Vertikal
+      // V = N + G_B (× γ_G), der lotrechte Anteil des Sohlwasserdrucks U·cos α_s und der Auftrieb dieses Bodens (× γ_U); waagrecht
+      // Erddruck, Wasser und Erdwiderstand bis zur Fuge mit denselben Faktoren wie in der Sohle; Reibung und Kohäsion der Schicht an
+      // der Fuge, Boden auf Boden. Die Kohäsion zählt wie in der Sohle nur auf der gedrückten Breite: Wo die Sohle klafft, drückt
+      // die Mauer nicht auf die Fuge.
+      const profileUK = activeProfile(model, Math.max(level.depth, level.ep.bottomActive || 0));
+      const indexUK = soleLayerIndex(profileUK, level.depth);
+      const block = blockBelowSole(g, model, D, level.dz, profileUK);
+      const sumsUK = horizontalSums(level.pressures);
+      const V = N + block.G;
+      // E_av bis zur Fuge, passend zum Erddruck bis zur Fuge (level.ep); null, wenn dort nichts anhebt
+      const upUK = up ? verticalOf(level.ep, level.pressures, jointAt) : null;
+      const liftUK = upUK ? liftForce(upUK) : null;
+      const bc = !cohesionWidth || cohesionWidth.full ? b : cohesionWidth.L * cosS; // gedrückte Breite, waagrecht gemessen
+      const valuesWith = (layer) => wallSlidingValues({
+        N: V, ...sumsUK, phi: layer.phi, cDotL: cohesionUsed ? (Math.max(0, layer.c || 0) / w.gammaC) * bc : 0, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide,
+        U: uplift ? uplift.Uv : 0, buoyancy: block.buoyancy, lift: liftUK ? liftUK.design : 0,
+      });
+      // Fuge genau auf einer Schichtgrenze: Boden auf Boden, es gleitet in der Schicht mit dem kleineren Widerstand (Gegenprüfung
+      // 26.12.2026; vorher zählte immer die untere – mit festem Boden unter der Nocke war F_G zu gross)
+      const pair = layersAtJoint(profileUK, level.depth);
+      const [weak, strong] = pair ? [...pair].sort((p, q) => valuesWith(p).numerator - valuesWith(q).numerator) : [];
+      const layerUK = weak || (indexUK >= 0 ? profileUK[indexUK] : sole);
+      const cUK = Math.max(0, layerUK.c || 0);
+      const { numerator, denominator, Nnormal, ...valuesUK } = valuesWith(layerUK);
+      const levelOut = {
+        ...level, l: b, layer: { layerId: layerUK.layerId, nr: layerUK.nr, phi: layerUK.phi, c: cUK, gamma: layerUK.gamma },
+        ...(pair ? { border: { nrs: pair.map((layer) => layer.nr), nr: strong.nr, Rd: valuesWith(strong).numerator } } : {}), // die andere Schicht an der Grenze
+        block, V, ...sumsUK, EPassFactor: WALL_GAMMA_E_INF, gammaE: w.gammaE, gammaQ, gammaW: gammaWSlide, cohesionUsed, bc, buoyancy: block.buoyancy, ...valuesUK, N: Nnormal, Rd: numerator, Td: denominator,
+        required: WALL_REQUIRED, ok: valuesUK.trivial || valuesUK.F >= WALL_REQUIRED, ...(liftUK ? { lift: { ...liftUK, items: upUK.items } } : {}),
+      };
+      let [governing, Fgoverning] = ['sole', sliding.F];
+      if (deep && !deep.skipped && deep.F < Fgoverning) [governing, Fgoverning] = ['deep', deep.F];
+      if (levelOut.F < Fgoverning) [governing, Fgoverning] = ['level', levelOut.F];
+      Object.assign(out, { ...(deep ? { deep } : {}), level: levelOut, governing, soleOk, Fgoverning, ok: soleOk && (!deep || deep.skipped || deep.ok) && levelOut.ok });
+    }
+    return out;
+  };
+  const slidingF = (s) => (finite(s.Fgoverning) || s.Fgoverning === Infinity ? s.Fgoverning : s.F);
+  const slidingBase = slidingCase(null);
+  const slidingUp = upward ? slidingCase(upward) : null;
+  // Fwithout: F_G ohne E_av, zum Vergleich im Lösungsweg
+  result.sliding = slidingUp && slidingF(slidingUp) < slidingF(slidingBase) - 1e-12 ? { ...slidingUp, Fwithout: slidingF(slidingBase) } : upward ? { ...slidingBase, lift: null, ...(liftForce(upward).design > 0 ? {} : { liftNone: liftForce(upward) }) } : slidingBase;
 
   // Sohldruck (SetzeSohldruckResultat :1154): Momente um die linke Fundamentkante. Geneigte Sohle: Sohldruck auf der
   // schiefen Länge b′ = b / cos α_s mit der Normalkraft N′ = V·cos α_s + H·sin α_s (H = Σ treibend − Σ haltend,
   // charakteristisch). Das Moment um die untere Spornecke bleibt dasselbe; x_R und e zählen entlang der Sohle. sp.b und
   // sp.N sind dann b′ und N′ (V, H und bHorizontal stehen daneben). Sohlwasserdruck: N = N′ − U, M = M_v + M_h − U·x_U
   // (wirksame Sohlpressung).
-  const bearing = (V, Mv, list) => {
+  // v: senkrechter Anteil E_av (verticalOf), hier ohne Lastfaktoren; warn: Resultierende ausserhalb der Sohle melden
+  const bearing = (V0, Mv, list, v = null, warn = true) => {
+    const V = v ? V0 + v.V : V0;
     const passive = passiveShare(list);
     const { factor, H } = passive;
     const shares = list.map((item) => momentToe(item, factor));
@@ -1662,8 +1755,9 @@ export function computeWall(model, ep, options = {}) {
       passiveFactor: factor, passive,
     };
     if (uplift) Object.assign(sp, { Nload, U: Uk, sU: uplift.s, MU });
+    if (v) Object.assign(sp, { Vloads: V0, Vav: v.V, Mav: v.M, eav: v });
     if (bS > 0 && Nn > 0) {
-      sp.M = Mv.total + sp.Mh - MU;
+      sp.M = Mv.total + sp.Mh - MU + (v ? v.M : 0);
       sp.xR = sp.M / Nn;
       sp.e = Math.abs(bS / 2 - sp.xR);
       sp.sigmaMean = Nn / bS;
@@ -1681,7 +1775,7 @@ export function computeWall(model, ep, options = {}) {
           sp.sigmaMin = 0;
           sp.sigmaMax = (2 * Nn) / sp.bContact;
           sp.valid = true;
-        } else if (!warnings.some((item) => item.code === 'wallResultantOutsideBase')) {
+        } else if (warn && !warnings.some((item) => item.code === 'wallResultantOutsideBase')) {
           warnings.push({ code: 'wallResultantOutsideBase', params: {} }); // einmal, auch wenn beide Fälle betroffen sind
         }
       }
@@ -1694,27 +1788,50 @@ export function computeWall(model, ep, options = {}) {
     return sp;
   };
   const spQ = bearing(Gc + Math.max(0, Gs) + Math.max(0, Gq), MvOf(true), pressures);
-  result.soilPressure = spQ;
   // Veränderliche Auflast (Kategorie Q1, Q2, Entscheid 08.12.2026): zusätzlich ohne q – ohne ihren lotrechten Anteil auf
   // der Ferse und ohne den Erddruck aus q. Massgebend ist zuerst ein Fall ohne gültigen Sohldruck (Resultierende
   // ausserhalb der Sohle), sonst die grössere Ausmitte e (gleiche Sohlbreite, Regel e ≤ b/6 bzw. b_Druck ≥ b/2), bei
   // gleicher Ausmitte die grössere Randpressung. Oben im Ergebnis steht der massgebende Fall. σ_max zählt für sich
   // (sigmaCase, Entscheid des Nutzers 25.12.2026): Bei breiter Ferse ist e ohne q grösser, der Druck aber mit q (104.88 statt
   // 134.45 kN/m² stand oben). Ohne gültigen Sohldruck im massgebenden Fall gibt es kein σ_max (null).
+  const worse = (a, c) => {
+    if (a.valid !== c.valid) return !a.valid;
+    if (!a.valid) return false;
+    if (Math.abs(a.e - c.e) > 1e-9) return a.e > c.e;
+    return a.sigmaMax > c.sigmaMax + 1e-9;
+  };
+  const both = (withQ, withoutQ) => {
+    const governing = worse(withoutQ, withQ) ? 'withoutQ' : 'withQ';
+    const sigmaCase = !withQ.valid || !withoutQ.valid ? null : withoutQ.sigmaMax > withQ.sigmaMax + 1e-9 ? 'withoutQ' : 'withQ';
+    return { ...(governing === 'withoutQ' ? withoutQ : withQ), cases: { withQ, withoutQ }, governing, sigmaCase };
+  };
+  // σ_max eines Satzes (mit und ohne q), null ohne gültigen Sohldruck
+  const peak = (s) => (s.cases ? (s.sigmaCase ? s.cases[s.sigmaCase].sigmaMax : null) : s.valid ? s.sigmaMax : null);
+  let base = spQ;
+  let list0 = null;
+  let ep0 = null;
+  const extra0 = () => ({ parts: list0, active: ep0.active });
   if (!favourable && q > 0) {
-    const ep0 = withoutSurcharge(ep);
-    const list0 = pressureContributions(ep0, D, options, [], [], { q: 0, x: xAt, axisDrop });
+    ep0 = withoutSurcharge(ep);
+    list0 = pressureContributions(ep0, D, options, [], [], { q: 0, x: xAt, axisDrop });
     // parts, active: Druckanteile und Teilschichten ohne q, für den Lösungsweg
-    const sp0 = { ...bearing(Gc + Math.max(0, Gs), MvOf(false), list0), parts: list0, active: ep0.active };
-    const worse = (a, c) => {
-      if (a.valid !== c.valid) return !a.valid;
-      if (!a.valid) return false;
-      if (Math.abs(a.e - c.e) > 1e-9) return a.e > c.e;
-      return a.sigmaMax > c.sigmaMax + 1e-9;
-    };
-    const governing = worse(sp0, spQ) ? 'withoutQ' : 'withQ';
-    const sigmaCase = !spQ.valid || !sp0.valid ? null : sp0.sigmaMax > spQ.sigmaMax + 1e-9 ? 'withoutQ' : 'withQ';
-    result.soilPressure = { ...(governing === 'withoutQ' ? sp0 : spQ), cases: { withQ: spQ, withoutQ: sp0 }, governing, sigmaCase };
+    base = both(spQ, { ...bearing(Gc + Math.max(0, Gs), MvOf(false), list0), ...extra0() });
+  }
+  result.soilPressure = base;
+  // Sohldruck mit E_av, ohne Lastfaktoren (Entscheide 28.12.2026). Hebt E_av die Mauer an, zählt der ungünstigere Fall: für das Urteil
+  // (Ausmitte e) steht er dann in soilPressure (applied). Drückt E_av nach unten, bleibt der Hauptwert ohne E_av. In beiden Fällen
+  // gilt σ_max für sich: larger – im anderen Satz ist der Druck grösser, das steht als Zusatzzeile da (sigmaMax: sein σ_max).
+  // without, with: die beiden Sätze ohne und mit E_av (mit veränderlicher Auflast je mit cases)
+  if (vertical) {
+    const lifts = Boolean(upward);
+    const full = Gc + Math.max(0, Gs) + Math.max(0, Gq);
+    let withV = bearing(full, MvOf(true), pressures, vertical, false);
+    if (base.cases) withV = both(withV, { ...bearing(Gc + Math.max(0, Gs), MvOf(false), list0, verticalOf(ep0, list0, jointAt), false), ...extra0() });
+    const applied = lifts && worse(withV, base);
+    if (applied && !withV.valid && !warnings.some((item) => item.code === 'wallResultantOutsideBase')) warnings.push({ code: 'wallResultantOutsideBase', params: {} });
+    if (applied) result.soilPressure = withV;
+    const [top, side] = [peak(result.soilPressure), peak(applied ? base : withV)];
+    result.soilPressureEav = { lift: lifts, applied, without: base, with: withV, larger: top !== null && side !== null && side > top + 1e-9, sigmaMax: side };
   }
 
   // Setzung (SetzeSetzungsResultat :1202) – nur mit Einflusstiefe, J_s und M_E der betroffenen Schichten

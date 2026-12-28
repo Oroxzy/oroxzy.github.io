@@ -35,7 +35,7 @@ import { fixed, escapeHtml, length } from '../shared/format.js';
 import { note, given, why, underlined, unit, relation, checkMark, approxMark, roundingNote } from '../shared/steps.js';
 import { WALL_REQUIRED, WALL_GAMMA_E_INF } from './retaining-wall.js';
 import { coulombParts } from './solution.js';
-import { verdictTexts, sigmaDiffers, notChecked } from './verdict.js';
+import { verdictTexts, sigmaDiffers, eavName, eavPlaced, notChecked } from './verdict.js';
 import { eq, res, tx, plainNum, factorText, midText, sameSteps, solutionContext, addStep, closeLast, finish, resultTex, subscripts, sumTex, registerSolution } from './solution-base.js';
 import { sketchLast, pieceNr } from './solution-sketch.js';
 import { pressureId } from './solution-sketch-wall.js';
@@ -545,7 +545,11 @@ function dimensionStep(ctx, wall, sym) {
       `Chosen: earth pressure on the back of the wall${incl ? ` (wall inclination α = ${plane.alpha}°)` : ''}, from ground level at the wall down to the base: D = ${D} m. The course notes (chapter 10) apply it to the vertical plane through the heel end and count the soil up to it as weight (option “plane through the heel end”).`,
     ).replace(/-(\d)/g, '−$1')));
   } else if (plane) {
-    body += sk('plane', given(tx(
+    const heel = finite(g.x.heelR) && finite(g.x.wallR) && g.x.heelR - g.x.wallR > EPS; // Ferse da, aber die Wand ragt oben über sie hinaus
+    body += sk('plane', given(heel ? tx(
+      'Erddruck: Die Wand ragt oben über das Fersenende hinaus. Er wirkt darum direkt auf den Wandrücken, von OK Gelände bis zur Sohle.',
+      'Earth pressure: at the top the wall extends beyond the heel end. It therefore acts directly on the back of the wall, from ground level down to the base.',
+    ) : tx(
       'Erddruck: Ohne Ferse wirkt er direkt auf den Wandrücken, von OK Gelände bis zur Sohle.',
       'Earth pressure: without a heel it acts directly on the back of the wall, from ground level down to the base.',
     )));
@@ -1084,9 +1088,10 @@ function upliftStep(ctx, wall) {
     `U counts for overturning (moment, × γ_W), for sliding (reduces the normal force, × 1.20) and for the base pressure (${inclined ? 'reduces N′_S' : 'V_S − U'}, effective base pressure).`,
   ));
   if (ctx.explain) {
+    const onBack = Boolean(wall.geometry.alpha && !(wall.pressurePlane && wall.pressurePlane.heel));
     body += why(tx('Warum U statt γ′?', 'Why U instead of γ′?'), [
-      tx('Mauer und Boden über dem Fundament bilden einen Körper. Das Wasser drückt von allen Seiten auf ihn: waagrecht auf die Ebene des Erddrucks und von unten auf die Sohle. Mit U zählen Beton und Boden mit ihrem vollen Gewicht; der Auftrieb steckt ganz in U. Würde der Boden zusätzlich mit γ′ gerechnet, wäre sein Auftrieb zweimal abgezogen.',
-        'Wall and soil above the footing form one body. The water presses on it from all sides: horizontally on the plane of the earth pressure and from below on the base. With U, concrete and soil count with their full weight; the buoyancy is entirely in U. If the soil were also taken with γ′, its buoyancy would be deducted twice.'),
+      tx(`Mauer und Boden über dem Fundament bilden einen Körper. Das Wasser drückt von allen Seiten auf ihn: ${onBack ? 'rechtwinklig auf die geneigte Rückseite der Wand' : 'waagrecht auf die Ebene des Erddrucks'} und von unten auf die Sohle. Mit U zählen Beton und Boden mit ihrem vollen Gewicht; der Auftrieb steckt ganz in U. Würde der Boden zusätzlich mit γ′ gerechnet, wäre sein Auftrieb zweimal abgezogen.`,
+        `Wall and soil above the footing form one body. The water presses on it from all sides: ${onBack ? 'perpendicular to the inclined back of the wall' : 'horizontally on the plane of the earth pressure'} and from below on the base. With U, concrete and soil count with their full weight; the buoyancy is entirely in U. If the soil were also taken with γ′, its buoyancy would be deducted twice.`),
     ]);
   }
   addStep(ctx, L('Wasserdruck auf die Sohle', 'Water pressure on the base'), body);
@@ -1310,10 +1315,11 @@ function momentStep(ctx, wall, sym, ep) {
     body += sub(tx('Erddruck in Teile mit einfachem Angriffspunkt zerlegen', 'Split the earth pressure into parts with a simple point of action'));
     const hasQ = pressures.some((p) => p.type === 'surcharge');
     const hasEv = (side) => Boolean(ep && ep.polygon && ep.polygon[side] && Math.abs(ep.polygon[side].Ev) > 1e-6);
-    const vertical = [...(hasEv('active') ? ['E_av'] : []), ...(hasEv('passive') && pressures.some((p) => p.side === 'passive') ? ['E_pv'] : [])].join(', ');
+    const lifts = Boolean(wall.vertical && wall.vertical.lift);
+    const vertical = [...(hasEv('active') && !lifts ? ['E_av'] : []), ...(hasEv('passive') && pressures.some((p) => p.side === 'passive') ? ['E_pv'] : [])].join(', ');
     body += note(tx(
-      `Aus den Erddruck-Schritten: je Schicht ein Rechteck (□, Druck oben mal Höhe) und ein Dreieck (△, Zuwachs).${hasQ ? ' Vom Rechteck wird der Anteil der Auflast K·q·h abgetrennt (E_aq): Er bekommt im Nachweis den Faktor der Auflast.' : ''} Für die Nachweise zählen nur die waagrechten Anteile${vertical ? `; die lotrechten (${vertical}) sind nicht angesetzt` : ''}.`,
-      `From the earth pressure steps: per layer a rectangle (□, pressure at the top times height) and a triangle (△, increase).${hasQ ? ' The share of the surcharge K·q·h is split off the rectangle (E_aq): it gets the factor of the surcharge in the checks.' : ''} Only the horizontal components count for the checks${vertical ? `; the vertical ones (${vertical}) are not used` : ''}.`,
+      `Aus den Erddruck-Schritten: je Schicht ein Rechteck (□, Druck oben mal Höhe) und ein Dreieck (△, Zuwachs).${hasQ ? ' Vom Rechteck wird der Anteil der Auflast K·q·h abgetrennt (E_aq): Er bekommt im Nachweis den Faktor der Auflast.' : ''} ${lifts ? 'Hier zählen' : 'Für die Nachweise zählen'} nur die waagrechten Anteile${vertical ? `; ${vertical.includes(',') ? `die lotrechten (${vertical}) sind` : `der lotrechte (${vertical}) ist`} nicht angesetzt` : ''}.${lifts ? ` Der lotrechte Anteil ${L(...eavName(wall.vertical))} hebt die Mauer an; er folgt im Schritt „Anhebender Erddruck“.` : ''}`,
+      `From the earth pressure steps: per layer a rectangle (□, pressure at the top times height) and a triangle (△, increase).${hasQ ? ' The share of the surcharge K·q·h is split off the rectangle (E_aq): it gets the factor of the surcharge in the checks.' : ''} Only the horizontal components count ${lifts ? 'here' : 'for the checks'}${vertical ? `; the vertical ${vertical.includes(',') ? `ones (${vertical}) are` : `one (${vertical}) is`} not used` : ''}.${lifts ? ` The vertical component ${L(...eavName(wall.vertical))} lifts the wall; it follows in the step “Uplifting earth pressure”.` : ''}`,
     ));
     body += bridgeLines(ctx, wall, ep, syms, sym);
     const minLayers = minPressureLayers(wall);
@@ -1503,6 +1509,242 @@ function momentStep(ctx, wall, sym, ep) {
   sketchLast(ctx, 'moments', { wall, model: ctx.model, decimals: d });
 }
 
+// ---------- Senkrechter Anteil E_av (Entscheide 28.12.2026) ----------
+// Hebt der Erddruck die Mauer an (wall.vertical.lift), zählt E_av in jedem Nachweis, der damit schlechter wird: eigener Schritt vor dem
+// Kippen, dann E_av,d und M_av,d mit den Faktoren des waagrechten Erddrucks. Drückt er nach unten, bleibt er weggelassen; der Sohldruck
+// zeigt σ_max mit E_av als Zusatz, wenn der Wert grösser ist. Vorzeichen in der Tabelle: nach unten bzw. haltend positiv. In den
+// Nachweisen steht der Betrag, die Richtung sagt der Text.
+const STEP_LIFT = () => tx('Schritt „Anhebender Erddruck“', 'step “Uplifting earth pressure”');
+const abs = (sym) => `\\left|${sym}\\right|`;
+// Zeichen wie im Kräfteparallelogramm (solution.js polygonNames): Mit W_v heisst die ganze Summe E_av,ges. at: Zusatz der Fuge („UK“)
+function eavSymbols(v, at = '') {
+  const has = (key) => v.items.some((item) => item.group === key && Math.abs(item.V) > EPS);
+  const [q, w] = [has('q'), has('w')];
+  const soil = has('soil') || has('coh');
+  const single = [soil, q, w].filter(Boolean).length < 2;
+  const tot = L('ges', 'tot');
+  const E = (index) => `E_{\\text{av${index}${at ? `,${at}` : ''}}}`;
+  const M = (index) => `M_{\\text{av${index}}}`;
+  return {
+    single,
+    V: w ? E(`,${tot}`) : E(''), hV: `E<sub>av${w ? `,${tot}` : ''}${at ? `,${at}` : ''}</sub>`, tV: L(...eavName(v)), M: M(''),
+    force: { soil: q ? E(',E') : E(''), q: E(',q'), w: at ? `W_{\\text{v,${at}}}` : 'W_v' },
+    moment: single ? { soil: M(''), q: M(''), w: M('') } : { soil: M(',E'), q: M(',q'), w: M(',w') },
+  };
+}
+// Moment um die Spornspitze (x = 0), für den Sohldruck und die gedrückte Breite; liegt die Kippachse dort, ist es M_av
+const eavAtToe = (wall) => (Math.abs(wall.axis.x) > EPS ? 'M_{\\text{av,0}}' : 'M_{\\text{av}}');
+const thetaText = (ctx, theta) => plainNum(Number(fixed(theta, Math.max(2, ctx.d))));
+// Winkel als Argument: tan(−5°)
+const tanOf = (ctx, theta) => `\\tan(${thetaText(ctx, theta)}^{\\circ})`;
+const tanShown = (ctx, theta) => Math.tan((Number(thetaText(ctx, theta)) * Math.PI) / 180);
+// signierte Summanden einer Gruppe (Boden mit der Kohäsion zusammen)
+const eavGroup = (v, key) => v.items.filter((item) => (key === 'soil' ? item.group === 'soil' || item.group === 'coh' : item.group === key) && Math.abs(item.V) > EPS);
+
+// Anteile, die vom Wandrücken bis unter OK Fundament reichen: dort geteilt, oben der Schwerpunkt am Wandrücken, unten das Fersenende
+function eavPoints(ctx, wall, v, syms, id, withoutQ = false) {
+  const g = wall.geometry;
+  const { m3 } = ctx;
+  const zF = g.D - g.hFM;
+  const [xw, zf, b, a] = [fixed(g.x.wallR, m3), fixed(zF, m3), fixed(g.x.heelR, m3), plainNum(g.alpha)];
+  const ta = Math.tan((g.alpha * Math.PI) / 180);
+  if (wall.pressurePlane && wall.pressurePlane.heel) {
+    return given(tx(`Der Erddruck wirkt in der lotrechten Ebene durch das Fersenende. Alle Anteile greifen darum im Abstand x = b = ${b} m von der Spornspitze an.`,
+      `The earth pressure acts in the vertical plane through the heel end. All components therefore act at the distance x = b = ${b} m from the toe tip.`));
+  }
+  const [zDe, zEn] = withoutQ ? ['in der Tabelle „Teil ohne q“, für die übrigen Teile in der Tabelle der Erddruck-Anteile', 'in the table “Part without q”, for the other parts in the table of the earth pressure components']
+    : ['in der Tabelle der Erddruck-Anteile', 'in the table of the earth pressure components'];
+  let out = given(tx(
+    `x_i ist der Abstand des Angriffspunkts von der Spornspitze. Am Wandrücken gilt x = x_OK + (z_OK − z) · tan α. OK steht für OK Fundament: Dort liegt der Wandrücken bei x_OK = ${xw} m, in der Tiefe z_OK = D − h_FM = ${zf} m; α = ${a.replace('-', '−')}°; z steht ${zDe}. Unter OK Fundament drückt die Erde am Fersenende: x = b = ${b} m.`,
+    `x_i is the distance of the point of action from the toe tip. On the back of the wall x = x_OK + (z_OK − z) · tan α. OK (German “Oberkante”) is the top of the footing: there the back of the wall is at x_OK = ${xw} m, at the depth z_OK = D − h_FM = ${zf} m; α = ${a.replace('-', '−')}°; z is listed ${zEn}. Below the top of the footing the soil presses on the heel end: x = b = ${b} m.`,
+  ));
+  // Anteile gleicher Form über dieselbe Höhe haben denselben Angriffspunkt: eine Rechnung für alle
+  const groups = new Map();
+  for (const item of v.items) {
+    const p = v.list[item.pressure];
+    const z0 = p.top + (p.tStart || 0);
+    if (!(Math.abs(item.V) > EPS && z0 < zF - EPS && z0 + p.hPressure > zF + EPS)) continue;
+    const tri = p.type === 'tri' || (p.type === 'water' && p.eStart < EPS);
+    if (p.type === 'water' && !tri && Math.abs(p.eEnd - p.eStart) > EPS) continue; // Trapez des Wassers: nur in der Tabelle
+    const key = [fixed(z0, m3), fixed(p.hPressure, m3), tri].join(' ');
+    if (!groups.has(key)) groups.set(key, { z0, h: p.hPressure, tri, x: item.x, names: [] });
+    groups.get(key).names.push(`x(${syms[item.pressure].tex})`);
+  }
+  if (!groups.size) return out;
+  const shapes = [...groups.values()].map((group) => group.tri);
+  const share = [
+    ...(shapes.includes(false) ? [tx('Beim Rechteck liegt der Teil k der Kraft über OK Fundament.', 'For a rectangle the part k of the force lies above the top of the footing.')] : []),
+    ...(shapes.includes(true) ? [tx('Beim Dreieck ist es k²: Der obere Teil ist ein kleineres Dreieck, Höhe und Breite sind mit k verkleinert.', 'For a triangle it is k²: the upper part is a smaller triangle, its height and width are both reduced by k.')] : []),
+  ].join(' ');
+  out += given(tx(`Reicht ein Anteil von der Wand bis neben das Fundament, ist er auf der Höhe von OK Fundament geteilt: oben liegt sein Schwerpunkt bei x_o am Wandrücken, unten bei b. k ist das Verhältnis der Höhe darüber zur ganzen Höhe h des Anteils. ${share}`,
+    `If a component reaches from the wall down to beside the footing, it is split at the level of the top of the footing: above it its centroid is at x_o on the back of the wall, below it at b. k is the ratio of the height above to the whole height h of the component. ${share}`));
+  const zTop = `z_{\\text{${L('oben', 'top')}}}`;
+  const signA = g.alpha < 0 ? `(${a})` : a;
+  let last = '';
+  for (const { z0, h, tri, x, names } of groups.values()) {
+    const k = (zF - z0) / h;
+    const [zo, ht, kt] = [fixed(z0, m3), fixed(h, m3), fixed(k, 4)];
+    if (last !== `${zo} ${ht}`) out += sk(id, eq(plain(resultTex('k', `\\dfrac{z_{\\text{OK}} - ${zTop}}{h} = \\dfrac{${zf} - ${zo}}{${ht}}`, k, 4, '', (Number(zf) - Number(zo)) / Number(ht)))));
+    last = `${zo} ${ht}`;
+    const n = tri ? 3 : 2; // Schwerpunkt des oberen Teils: Dreieck ein Drittel, Rechteck die Hälfte über OK Fundament
+    const xo = g.x.wallR + ((zF - z0) / n) * ta;
+    const xoT = fixed(xo, m3);
+    const [kk, kn, kc] = tri ? ['k^2', `${kt}^2`, Number(kt) ** 2] : ['k', kt, Number(kt)];
+    out += sk(id, eq(plain(resultTex('x_o', `x_{\\text{OK}} + \\dfrac{z_{\\text{OK}} - ${zTop}}{${n}} \\cdot \\tan \\alpha = ${xw} + \\dfrac{${zf} - ${zo}}{${n}} \\cdot \\tan ${signA}^{\\circ}`, xo, m3, 'm', Number(xw) + ((Number(zf) - Number(zo)) / n) * ta))));
+    out += sk(id, eq(plain(resultTex(names.join(' = '), `${kk} \\cdot x_o + (1 - ${kk}) \\cdot b = ${kn} \\cdot ${xoT} + (1 - ${kn}) \\cdot ${b}`, x, m3, 'm', kc * Number(xoT) + (1 - kc) * Number(b)))));
+  }
+  return out;
+}
+
+// Tabelle der senkrechten Anteile und ihrer Momente um xK (0: Spornspitze); Σ in der letzten Zeile
+function eavTable(ctx, v, syms, xK, id) {
+  const { d, m3 } = ctx;
+  const lever = Math.abs(xK) > EPS;
+  const items = v.items.filter((item) => Math.abs(item.V) > EPS);
+  const minus = (value, digits) => htmlNum(value, digits);
+  const rows = items.map((item) => row([
+    td(syms[item.pressure].html), td(minus(item.F, d), 'num'), td(`${thetaText(ctx, item.theta).replace('-', '−')}°`, 'num'), td(minus(item.V, d), 'num'), td(minus(item.x, m3), 'num'),
+    ...(lever ? [td(minus(item.x - xK, m3), 'num')] : []), td(minus(item.V * (item.x - xK), d), 'num'),
+  ], '', id));
+  rows.push(row([td('Σ'), td(''), td(''), td(minus(v.V, d), 'num'), td(''), ...(lever ? [td('')] : []), td(minus(v.M - v.V * xK, d), 'num')], 'sum', id));
+  const rough = items.some((item) => Math.abs(shown(item.F, d) * tanShown(ctx, item.theta) - item.V) > 1.5 * 10 ** -d
+    || Math.abs(shown(item.V, d) * shown(item.x - xK, m3) - item.V * (item.x - xK)) > 1.5 * 10 ** -d);
+  return tableHtml([th(escapeHtml(L('Teil', 'Part'))), th('E<sub>h,i</sub> [kN/m]', true), th('θ<sub>i</sub>', true), th('E<sub>v,i</sub> = E<sub>h,i</sub>·tan θ<sub>i</sub> [kN/m]', true), th('x<sub>i</sub> [m]', true),
+    ...(lever ? [th('x<sub>i</sub> − x<sub>K</sub> [m]', true)] : []), th(`M<sub>i</sub> = E<sub>v,i</sub> · ${lever ? '(x<sub>i</sub> − x<sub>K</sub>)' : 'x<sub>i</sub>'} [kNm/m]`, true)], rows)
+    + (rough ? given(tx('Gerechnet ist mit ungerundeten Werten; mit den gezeigten Zahlen weichen die letzten Stellen etwas ab.', 'The calculation uses unrounded values; with the numbers shown the last digits differ slightly.')) : '');
+}
+const eavAngles = (wall, v) => {
+  const min = v.items.some((item) => v.list[item.pressure].source === 'min' && item.group !== 'w');
+  const water = v.items.some((item) => item.group === 'w' && Math.abs(item.V) > EPS);
+  const coh = v.items.some((item) => item.group === 'coh' && Math.abs(item.V) > EPS);
+  return given(tx(
+    `θ_i = δ_i − α ist die Neigung der Teilkraft gegen die Waagrechte, wie im Kräfteparallelogramm${min ? '; beim Mindesterddruck gilt δ_min' : ''}${water ? '; Wasser hat keine Reibung, dort ist θ = −α' : ''}. E_v,i ist nach unten positiv${coh ? '; die Kohäsion mindert den Erddruck und steht darum mit Minus' : ''}.`,
+    `θ_i = δ_i − α is the inclination of the partial force to the horizontal, as in the force parallelogram${min ? '; for the minimum earth pressure δ_min applies' : ''}${water ? '; water has no friction, there θ = −α' : ''}. E_v,i is positive downwards${coh ? '; the cohesion reduces the earth pressure and therefore has a minus' : ''}.`,
+  ));
+};
+
+function upliftEavStep(ctx, wall) {
+  const { d, m3 } = ctx;
+  const v = { ...wall.vertical, list: wall.pressures };
+  const S = eavSymbols(v);
+  const syms = pressureSymbols(wall.pressures);
+  const xK = wall.axis.x;
+  const id = 'E_av';
+  // hebt nur das Wasser? (Boden mit Kohäsion und Auflast drücken im Ganzen nach unten)
+  const down = v.soil[0] + v.coh[0] + v.q[0];
+  const byWater = down >= 0;
+  const holds = byWater && Number(fixed(down, d)) > 0;
+  const eav = wall.soilPressureEav;
+  const counts = Boolean((wall.tipping && wall.tipping.lift) || (wall.sliding && wall.sliding.lift) || (eav && (eav.applied || eav.larger)));
+  let body = note(`${byWater ? tx(
+    `Die Rückseite der Wand hängt zur Erdseite über. Das Wasser drückt rechtwinklig auf sie, also schräg nach oben${holds ? ', und zwar stärker, als der Erddruck durch die Wandreibung nach unten zieht' : ''}: ${S.tV} ist negativ.`,
+    `The back of the wall leans over towards the soil. The water presses perpendicular to it, that is obliquely upwards${holds ? ', and more strongly than the wall friction makes the earth pressure pull downwards' : ''}: ${S.tV} is negative.`,
+  ) : tx(
+    `Die Rückseite der Wand hängt zur Erdseite über, darum zeigt der Erddruck nach oben: ${S.tV} ist negativ.`,
+    `The back of the wall leans over towards the soil, so the earth pressure points upwards: ${S.tV} is negative.`,
+  )} ${tx(
+    `${S.tV} hebt die Mauer an: Auf der Sohle liegt weniger Last, und je nach Kippachse hilft er beim Umkippen mit. ${counts ? `Weglassen wäre hier unsicher: ${S.tV} zählt darum in jedem Nachweis, der damit schlechter wird.` : `Er zählt in jedem Nachweis, der damit schlechter wird; hier ist das keiner.`}`,
+    `${S.tV} lifts the wall: less load rests on the base and, depending on the overturning axis, it helps to tip the wall over. ${counts ? `Leaving it out would be unsafe here: ${S.tV} therefore counts in every check that becomes worse with it.` : 'It counts in every check that becomes worse with it; here there is none.'}`,
+  )}`);
+  body += eavAngles(wall, v) + eavPoints(ctx, wall, v, syms, id) + eavTable(ctx, v, syms, xK, id);
+  const M = v.M - v.V * xK;
+  const sum = (values, value, lhs, u, final) => {
+    const line = sumLine(values, d);
+    const texLine = resultTex(lhs, values.length > 1 ? line.tex : '', value, d, u, values.length > 1 ? line.calc : value);
+    return sk(id, final ? res(texLine) : eq(plain(texLine)));
+  };
+  const parts = ['soil', 'q', 'w'].map((key) => ({ key, items: eavGroup(v, key) })).filter((part) => part.items.length);
+  if (S.single) {
+    body += sum(parts[0].items.map((item) => item.V), v.V, S.V, 'kN/m', true) + sum(parts[0].items.map((item) => item.V * (item.x - xK)), M, S.M, 'kNm/m', true);
+  } else {
+    body += given(tx('Die Teile bekommen in den Nachweisen verschiedene Faktoren, darum getrennte Summen: E Boden (mit der Kohäsion), q Auflast, w Wasser.', 'The parts get different factors in the checks, hence separate sums: E soil (with the cohesion), q surcharge, w water.'));
+    const totals = parts.map((part) => ({ key: part.key, V: part.items.reduce((t, item) => t + item.V, 0), M: part.items.reduce((t, item) => t + item.V * (item.x - xK), 0) }));
+    parts.forEach((part, i) => {
+      body += sum(part.items.map((item) => item.V), totals[i].V, S.force[part.key], 'kN/m', false) + sum(part.items.map((item) => item.V * (item.x - xK)), totals[i].M, S.moment[part.key], 'kNm/m', false);
+    });
+    body += sum(totals.map((t) => t.V), v.V, S.V, 'kN/m', true) + sum(totals.map((t) => t.M), M, S.M, 'kNm/m', true);
+  }
+  const tips = Boolean(wall.tipping && wall.tipping.lift);
+  const cw = wall.sliding && wall.sliding.lift ? wall.sliding.cohesionWidth : null;
+  const needToe = Boolean((cw && finite(cw.Mav)) || (eav && (eav.applied || eav.larger)));
+  if (Math.abs(xK) > EPS && needToe) {
+    const [Mt, Vt, xt] = [fixed(M, d), fixed(v.V, d), fixed(xK, m3)];
+    body += sk(id, eq(plain(resultTex('M_{\\text{av,0}}', `${S.M} + ${S.V} \\cdot x_K = ${Mt} ${Number(Vt) < 0 ? '-' : '+'} ${fixed(Math.abs(v.V), d)} \\cdot ${xt}`, v.M, d, 'kNm/m', Number(Mt) + Number(Vt) * Number(xt)))));
+    body += note(tx('M_av,0: dasselbe um die Spornspitze (x = 0), für die Lage der Resultierenden in der Sohle.', 'M_av,0: the same about the toe tip (x = 0), for the position of the resultant in the base.'));
+  }
+  if (!eavPlaced(wall)) {
+    body += note(tx(`Die Teile heben sich fast auf. Eine Lage der Resultierenden ergibt darum hier keinen Sinn; gerechnet wird mit ${S.tV} und M_av.`, `The parts almost cancel out. A position of the resultant therefore makes no sense here; the calculation uses ${S.tV} and M_av.`));
+  } else {
+    const [Mt, Vt] = [fixed(M, d), fixed(v.V, d)];
+    const xt = fixed(xK, m3);
+    body += sk('x_av', eq(plain(resultTex('x_{\\text{av}}', Math.abs(xK) > EPS ? `x_K + \\dfrac{${S.M}}{${S.V}} = ${xt} + \\dfrac{${Mt}}{${Vt}}` : `\\dfrac{${S.M}}{${S.V}} = \\dfrac{${Mt}}{${Vt}}`, v.x, m3, 'm', (Math.abs(xK) > EPS ? Number(xt) : 0) + Number(Mt) / Number(Vt)))));
+  }
+  // was mit E_av gerechnet ist
+  const used = { de: [], en: [] };
+  const free = { de: [], en: [] };
+  const put = (yes, de, en) => { (yes ? used : free).de.push(de); (yes ? used : free).en.push(en); };
+  if (wall.tipping) put(tips, 'beim Kippen', 'for overturning');
+  if (wall.sliding) put(Boolean(wall.sliding.lift), 'beim Gleiten', 'for sliding');
+  const outside = Boolean(eav && !eav.applied && !eav.larger && !eav.without.valid);
+  if (eav && !outside) put(eav.applied || eav.larger, eav.applied ? 'beim Sohldruck für die Ausmitte' : eav.larger ? 'beim Sohldruck für σ_max (Zusatz)' : 'beim Sohldruck', eav.applied ? 'for the eccentricity in the base pressure' : eav.larger ? 'for σ_max in the base pressure (extra)' : 'for the base pressure');
+  const inTurn = tips || Boolean(wall.sliding && wall.sliding.lift); // Nachweise mit Lastfaktoren
+  const inSole = Boolean(eav && (eav.applied || eav.larger));
+  const factorRule = (inTurn ? tx(' Jeder Teil bekommt dort denselben Faktor wie seine waagrechte Kraft', ' There each part gets the same factor as its horizontal force') : '')
+    + (inSole ? `${inTurn ? ';' : ''}${tx(` ${inTurn ? 'der' : 'Der'} Sohldruck rechnet ohne Faktoren`, ` ${inTurn ? 'the' : 'The'} base pressure is calculated without factors`)}` : '') + '.';
+  body += given(tx(
+    `${used.de.length ? `${S.tV} zählt hier ${listWords(used.de, 'und')}.${factorRule}` : ''}${free.de.length ? ` ${upper(listWords(free.de, 'und'))} ist der Fall ohne ${S.tV} ungünstiger oder gleich; dort bleibt er weg.` : ''}${outside ? ` Beim Sohldruck liegt die Resultierende schon ohne ${S.tV} ausserhalb der Sohle; dort ändert er nichts mehr.` : ''}`.trim(),
+    `${used.en.length ? `Here ${S.tV} counts ${listWords(used.en, 'and')}.${factorRule}` : ''}${free.en.length ? ` ${upper(listWords(free.en, 'and'))} the case without ${S.tV} is less favourable or equal; there it is left out.` : ''}${outside ? ` For the base pressure the resultant lies outside the base even without ${S.tV}; there it changes nothing.` : ''}`.trim(),
+  ));
+  if (ctx.explain) {
+    if (byWater) body += why(tx('Warum hebt das Wasser die Mauer an?', 'Why does the water lift the wall?'), [
+      tx('Wasser hat keine Reibung: Sein Druck steht rechtwinklig auf der Wand. Hängt die Rückseite zur Erdseite über, zeigt er schräg nach oben, um α gegen die Waagrechte. Beim Erddruck dreht die Wandreibung δ die Kraft wieder nach unten. Zusammen überwiegt hier das Wasser.',
+        'Water has no friction: its pressure is perpendicular to the wall. If the back leans over towards the soil, it points obliquely upwards, by α from the horizontal. For the earth pressure the wall friction δ turns the force back down. Together the water prevails here.'),
+    ]);
+    else body += why(tx('Warum zeigt der Erddruck nach oben?', 'Why does the earth pressure point upwards?'), [
+      tx('Ohne Wandreibung steht der Erddruck rechtwinklig auf der Wand. Hängt die Rückseite zur Erdseite über, zeigt er damit schräg nach oben, um α gegen die Waagrechte. Die Wandreibung δ dreht ihn zurück nach unten. Ist α grösser als δ, bleibt ein Anteil nach oben.',
+        'Without wall friction the earth pressure is perpendicular to the wall. If the back leans over towards the soil, it points obliquely upwards, by α from the horizontal. The wall friction δ turns it back down. If α is larger than δ, an upward component remains.'),
+    ]);
+    body += why(tx('Warum bleibt E_av sonst weg?', 'Why is E_av left out otherwise?'), [
+      tx(`Bei üblichen Mauern drückt E_av nach unten und hilft beim Kippen und Gleiten. Lässt man ihn dort weg, liegt man auf der sicheren Seite. ${counts ? 'Hier schadet er: Dann muss er mitgerechnet werden.' : 'Hebt er an, kann er schaden: Dann muss er mitgerechnet werden.'}`,
+        `For usual walls E_av acts downwards and helps against overturning and sliding. Leaving it out there is on the safe side. ${counts ? 'Here it does harm: then it must be included.' : 'If it lifts the wall, it can do harm: then it must be included.'}`),
+    ]);
+  }
+  addStep(ctx, L('Anhebender Erddruck', 'Uplifting earth pressure'), body);
+  sketchLast(ctx, 'upliftEav', { wall, model: ctx.model, decimals: d });
+}
+const listWords = (list, word) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} ${word} ${list[list.length - 1]}`);
+
+// Bemessungswert E_av,d bzw. M_av,d (liftDesign aus retaining-wall.js, nach oben bzw. kippend positiv): Betrag je Gruppe mit ihrem Faktor
+function liftLine(ctx, wall, lhs, l, names, u, id) {
+  const { d } = ctx;
+  const gQ = wall.surcharge && wall.surcharge.favourable ? '\\gamma_{G,\\text{dst}}' : '\\gamma_Q';
+  const rest = l.rest < -EPS; // Kohäsion grösser als der Anteil des Bodens: Der Rest mindert den Anteil der Auflast
+  const parts = [['\\gamma_E', l.gammaE, l.earth, names.soil], [gQ, l.gammaQ, l.surcharge, rest ? `${names.q} + ${names.soil}` : names.q], ['\\gamma_W', l.gammaW, l.w, names.w]].filter(([, , value]) => Math.abs(value) > EPS);
+  const join = (fn) => parts.map((p, i) => `${p[2] < 0 ? (i ? ' - ' : '-') : i ? ' + ' : ''}${fn(p)}`).join('');
+  const mid = `${join(([g, , , sym]) => `${g} \\cdot ${abs(sym)}`)} = ${join(([, f, value]) => `${factorText(f)} \\cdot ${fixed(Math.abs(value), d)}`)}`;
+  const calc = parts.reduce((t, [, f, value]) => t + Math.sign(value) * f * Number(fixed(Math.abs(value), d)), 0);
+  const against = parts.filter(([, , value]) => value < 0).length;
+  return sk(id, eq(plain(resultTex(lhs, l.raw < 0 ? `\\max(0,\\ ${mid.replace(' = ', ') = \\max(0,\\ ')})` : mid, l.design, d, u, Math.max(0, calc)))))
+    + (against > 1 ? note(tx('Die Teile mit Minus wirken in die andere Richtung, mit denselben Faktoren.', 'The parts with a minus act in the other direction, with the same factors.'))
+      : against ? note(tx('Der Teil mit Minus wirkt in die andere Richtung, mit demselben Faktor.', 'The part with a minus acts in the other direction, with the same factor.')) : '')
+    + (rest ? note(tx('Die Kohäsion ist grösser als der Anteil aus dem Boden; der Rest mindert den Anteil aus der Auflast.', 'The cohesion exceeds the share from the soil; the remainder reduces the share from the surcharge.')) : '');
+}
+// „− |E_av|“ bzw. „+ E_av“ in einer Summe: { tex, num }
+const signedPart = (sym, value, digits) => ({ tex: value < 0 ? ` - ${abs(sym)}` : ` + ${sym}`, num: ` ${value < 0 ? '-' : '+'} ${fixed(Math.abs(value), digits)}`, calc: Math.sign(value) * Number(fixed(Math.abs(value), digits)) });
+// Σ E_h,i·tan θ_i, Anteile mit gleichem Winkel zusammengefasst: { tex, calc }
+function eavSpelled(ctx, items) {
+  const byAngle = new Map();
+  for (const item of items) {
+    const key = thetaText(ctx, item.theta);
+    byAngle.set(key, { theta: item.theta, F: (byAngle.get(key) ? byAngle.get(key).F : 0) + item.F });
+  }
+  const list = [...byAngle.values()].filter((item) => Math.abs(item.F) > EPS);
+  return {
+    tex: list.map((item, i) => `${item.F < 0 ? (i ? ' - ' : '-') : i ? ' + ' : ''}${fixed(Math.abs(item.F), ctx.d)} \\cdot ${tanOf(ctx, item.theta)}`).join(''),
+    calc: list.reduce((t, item) => t + Math.sign(item.F) * Number(fixed(Math.abs(item.F), ctx.d)) * tanShown(ctx, item.theta), 0),
+  };
+}
+
 // Antrieb beim Gleiten aus den Werten des Nachweises in der Sohle (die tiefere Fuge der Schubnocke nimmt dieselben)
 const DRIVE_SYM = { total: 'H_{\\text{dst}}', E: 'H_{\\text{E}}', c: 'E_{\\text{c}}', q: 'E_{\\text{aq}}', w: 'E_{\\text{w}}' };
 const slidingDrive = (s, wall) => ({
@@ -1664,7 +1906,9 @@ function tippingStep(ctx, wall, sym) {
   if (withPassive) body += tippingPassive(ctx, wall, t.passive);
   const parts = [`${sym.gStab} \\cdot \\Sigma M_{\\text{stb}}`];
   if (withPassive) parts.push(`${fSym} \\cdot \\Sigma M_{\\text{p}}`);
-  body += sk('F_K', eq(`F_K = \\dfrac{M_{\\text{stb},d}}{M_{\\text{dst},d}} = \\dfrac{${parts.join(' + ')}}{${dd.sym}} \\ge ${factorText(WALL_REQUIRED)}`));
+  const lift = t.lift || null; // anhebender Erddruck, der um diese Achse kippt
+  const tV = wall.vertical ? eavSymbols(wall.vertical).tV : '';
+  body += sk('F_K', eq(`F_K = \\dfrac{M_{\\text{stb},d}}{M_{\\text{dst},d}} = \\dfrac{${parts.join(' + ')}}{${dd.sym}${lift ? ' + M_{\\text{av},d}' : ''}} \\ge ${factorText(WALL_REQUIRED)}`));
   const stab = fixed(t.stabRaw, d);
   const pas = fixed(t.passiveRaw, d);
   let mid = `${factorText(t.gammaStab)} \\cdot ${stab}`;
@@ -1699,7 +1943,23 @@ function tippingStep(ctx, wall, sym) {
       ? tx('ΣM_E: kippende Gewichte (sie liegen vor der Kippachse) und Erddruck aus dem Boden; beide bekommen γ_E.', 'ΣM_E: overturning weights (they lie in front of the overturning axis) and earth pressure from the soil; both get γ_E.')
       : tx('ΣM_E: Erddruck aus dem Boden (ohne Auflast und Wasser).', 'ΣM_E: earth pressure from the soil (without surcharge and water).'));
   }
-  body += sk('M_dst', eq(plain(resultTex('M_{\\text{dst},d}', dd.mid, t.MdriveDesign, d, 'kNm/m', dd.calc))));
+  if (lift) {
+    const S = eavSymbols(wall.vertical);
+    const turns = lift.sum > 0; // kippt schon ohne Faktoren
+    body += given(`${turns ? tx(`${tV} hebt die Mauer an und kippt sie dabei. M_av steht im`, `${tV} lifts the wall and overturns it. M_av is given in the`)
+      : tx(`${tV} hebt die Mauer an. Ohne Faktoren hält M_av um diese Kippachse noch, mit den Lastfaktoren kippt es. M_av steht im`, `${tV} lifts the wall. Without factors M_av still stabilises about this overturning axis, with the load factors it overturns. M_av is given in the`)} ${STEP_LIFT()}. ${tx('Jeder Teil bekommt denselben Faktor wie seine waagrechte Kraft.', 'Each part gets the same factor as its horizontal force.')}`);
+    body += liftLine(ctx, wall, 'M_{\\text{av},d}', lift, S.moment, 'kNm/m', 'E_av');
+  }
+  if (t.liftNone) {
+    body += given(`${tx(`${tV} hebt die Mauer an und kippt sie dabei. M_av steht im`, `${tV} lifts the wall and overturns it. M_av is given in the`)} ${STEP_LIFT()}. ${tx('Jeder Teil bekommt denselben Faktor wie seine waagrechte Kraft.', 'Each part gets the same factor as its horizontal force.')}`);
+    body += liftLine(ctx, wall, 'M_{\\text{av},d}', t.liftNone, eavSymbols(wall.vertical).moment, 'kNm/m', 'M_dst');
+    body += note(tx(`Mit den Lastfaktoren überwiegt der haltende Teil: Es bleibt kein kippendes Moment. ${tV} ist beim Kippen darum nicht angesetzt.`, `With the load factors the stabilising part prevails: no overturning moment remains. ${tV} is therefore not used for overturning.`));
+  }
+  const liftShown = lift ? fixed(lift.design, d) : '';
+  body += sk('M_dst', eq(plain(resultTex('M_{\\text{dst},d}', `${dd.mid}${lift ? ` + ${liftShown}` : ''}`, t.MdriveDesign, d, 'kNm/m', dd.calc + (lift ? Number(liftShown) : 0)))));
+  if (!lift && !t.liftNone && wall.vertical && wall.vertical.lift) {
+    body += note(tx(`${tV} hebt die Mauer an, dreht sie aber um diese Kippachse nicht nach vorn. Beim Kippen ist er darum nicht angesetzt.`, `${tV} lifts the wall but does not turn it forwards about this overturning axis. It is therefore not used for overturning.`));
+  }
   body += cohesionRestNote(dv);
   if (t.noDrive) {
     body += sk('F_K', res(`F_K = ${underlined('\\infty')} \\ge ${factorText(WALL_REQUIRED)}${checkMark(true)}`), true);
@@ -1716,6 +1976,9 @@ function tippingStep(ctx, wall, sym) {
     if (!t.noStab) body += note(t.ok
       ? tx('Die haltenden Momente überwiegen: Kippen ist erfüllt.', 'The stabilising moments prevail: overturning is satisfied.')
       : tx('Die kippenden Momente überwiegen: Kippen ist nicht erfüllt.', 'The overturning moments prevail: overturning is not satisfied.'));
+  }
+  if (lift && t.MdriveDesign - lift.design > EPS && !t.noStab) {
+    body += compareEavNote(ctx, tV, 'F_K', t.MstabDesign / (t.MdriveDesign - lift.design), t.S);
   }
   body += indexNote('', 'F_K: safety against overturning (K from German “Kippen”).');
   if (minPressureLayers(wall).length) {
@@ -1772,6 +2035,21 @@ function passiveLimit(ctx, passive, { drive, fromQ = 0, coh = 0, id = 'N', share
   const used = fixed(passive.used, d);
   return sk(id, eq(plain(resultTex(E_PHK, `\\min(${f} \\cdot E_{\\text{ph}},\\ ${sym}) = \\min(${f} \\cdot ${P},\\ ${num})`, passive.used, d, 'kN/m', Math.min(full, thrust)))))
     + (share ? sk(id, eq(plain(resultTex('f_{\\text{ph}}', `\\dfrac{${E_PHK}}{E_{\\text{ph}}} = \\dfrac{${used}}{${P}}`, passive.factor, shareDigits(ctx), '', Number(used) / Number(P))))) : '');
+}
+
+// „Zum Vergleich: Ohne E_av wäre …“; bleibt der gezeigte Wert gleich, steht das statt zweimal derselben Zahl
+function compareEavNote(ctx, tV, name, without, used) {
+  const show = (x) => fixed(x, safetyDigits(x, x >= WALL_REQUIRED, ctx.mid));
+  return note(show(without) === show(used)
+    ? tx(`${tV} ändert ${name} hier fast nicht: Mit den gezeigten Stellen bleibt der Wert gleich.`, `${tV} hardly changes ${name} here: with the digits shown the value stays the same.`)
+    : tx(`Zum Vergleich: Ohne ${tV} wäre ${name} = ${show(without)}.`, `For comparison: without ${tV}, ${name} would be ${show(without)}.`));
+}
+
+// Vergleich beim Gleiten: F_G ohne E_av (bei mehreren Fugen der kleinste Wert, darum erst nach dem Vergleich der Fugen)
+function withoutEavNote(ctx, wall) {
+  const s = wall.sliding;
+  if (!s.lift || !(s.Fwithout < 1e6)) return '';
+  return compareEavNote(ctx, eavSymbols(wall.vertical).tV, 'F_G', s.Fwithout, s.level ? s.Fgoverning : s.F);
 }
 
 function slidingStep(ctx, wall, sym) {
@@ -1837,6 +2115,27 @@ function slidingStep(ctx, wall, sym) {
       `γ_G,stb = ${factorText(gG)} wirkt auf jedes Gewicht (Beton, Boden${s.Nsurcharge > 0 ? ', ständige Auflast' : ''}): Beim Gleiten hält das Gewicht, darum zählt es abgemindert.`,
       `γ_G,stb = ${factorText(gG)} acts on every weight (concrete, soil${s.Nsurcharge > 0 ? ', permanent surcharge' : ''}): for sliding the weight holds, so it counts reduced.`,
     ));
+  // Anhebender Erddruck (Entscheid 28.12.2026): E_av,d mindert die Kraft auf die Sohle
+  const lift = s.lift && s.lift.design > 0 ? s.lift : null;
+  const tV = wall.vertical ? eavSymbols(wall.vertical).tV : '';
+  const liftT = lift ? fixed(lift.design, d) : '';
+  if (lift) {
+    body += given(`${tx(`${tV} hebt die Mauer an: Der Wert aus dem`, `${tV} lifts the wall: the value from the`)} ${STEP_LIFT()} ${tx('mindert die Kraft auf die Sohle. Jeder Teil bekommt denselben Faktor wie seine waagrechte Kraft.', 'reduces the force on the base. Each part gets the same factor as its horizontal force.')}`);
+    body += liftLine(ctx, wall, 'E_{\\text{av},d}', lift, eavSymbols(wall.vertical).force, 'kN/m', vSym);
+    if (inclined) body += sk('V', eq(plain(resultTex("V'_d", `V_d - E_{\\text{av},d} = ${fixed(vdValue, d)} - ${liftT}`, s.Nred, d, 'kN/m', Number(fixed(vdValue, d)) - Number(liftT)))));
+  } else if (s.lift || s.liftNone) {
+    body += given(tx(`${tV} hebt die Mauer an. Jeder Teil bekommt denselben Faktor wie seine waagrechte Kraft.`, `${tV} lifts the wall. Each part gets the same factor as its horizontal force.`));
+    body += liftLine(ctx, wall, 'E_{\\text{av},d}', s.lift || s.liftNone, eavSymbols(wall.vertical).force, 'kN/m', vSym);
+    const byWidth = Boolean(s.lift && s.cohesionWidth && !s.cohesionWidth.full);
+    const byLevel = Boolean(s.level && s.level.lift && s.level.lift.design > 0);
+    const joint = s.level && s.level.atHeel ? L('Unterkante Ferse', 'heel underside') : L('Unterkante Nocke', 'key underside');
+    const where = [byWidth ? L('ohne Faktoren für die gedrückte Breite b_c', 'without factors for the compressed width b_c') : '', byLevel ? L(`in der waagrechten Fuge (${joint})`, `in the horizontal joint (${joint})`) : ''].filter(Boolean);
+    body += note(s.lift && where.length
+      ? tx(`Mit den Lastfaktoren bleibt in der Sohle keine anhebende Kraft übrig. ${tV} zählt hier nur ${where.join(' und ')}.`, `With the load factors no uplifting force remains in the base. ${tV} only counts ${where.join(' and ')} here.`)
+      : tx(`Mit den Lastfaktoren bleibt keine anhebende Kraft übrig. ${tV} ist beim Gleiten darum nicht angesetzt.`, `With the load factors no uplifting force remains. ${tV} is therefore not used for sliding.`));
+  } else if (wall.vertical && wall.vertical.lift) {
+    body += note(tx(`${tV} hebt die Mauer an, macht F_G hier aber nicht kleiner. Beim Gleiten ist er darum nicht angesetzt.`, `${tV} lifts the wall but does not make F_G smaller here. It is therefore not used for sliding.`));
+  }
   // Horizontale Kräfte
   const driving = wall.pressures.filter((p) => !p.resisting);
   const cohesion = wall.pressures.filter((p) => p.type === 'cohesion' && p.side === 'active');
@@ -1903,14 +2202,18 @@ function slidingStep(ctx, wall, sym) {
       if (finite(cw.Mv) && finite(cw.Mh)) {
         const [mv, mh, mu] = [fixed(cw.Mv, d), fixed(Math.abs(cw.Mh), d), fixed(cw.MU || 0, d)];
         const water = cw.MU > 0;
-        lines += sk('R_d', eq(plain(resultTex('M_{\\text{G}}', `${noQ ? 'M_{\\text{V,G}}' : 'M_V'} + M_H${water ? ' - M_U' : ''} = ${mv} ${cw.Mh < 0 ? '-' : '+'} ${mh}${water ? ` - ${mu}` : ''}`, cw.M, d, 'kNm/m', Number(mv) + (cw.Mh < 0 ? -1 : 1) * Number(mh) - (water ? Number(mu) : 0)))));
+        const av = finite(cw.Mav) ? signedPart(eavAtToe(wall), cw.Mav, d) : { tex: '', num: '', calc: 0 };
+        lines += sk('R_d', eq(plain(resultTex('M_{\\text{G}}', `${noQ ? 'M_{\\text{V,G}}' : 'M_V'} + M_H${water ? ' - M_U' : ''}${av.tex} = ${mv} ${cw.Mh < 0 ? '-' : '+'} ${mh}${water ? ` - ${mu}` : ''}${av.num}`, cw.M, d, 'kNm/m', Number(mv) + (cw.Mh < 0 ? -1 : 1) * Number(mh) - (water ? Number(mu) : 0) + av.calc))));
       }
+      // mit anhebendem Erddruck: V − |E_av|, ohne Faktoren
+      const up = finite(cw.Vav) ? signedPart(eavSymbols(wall.vertical).V, cw.Vav, d) : null;
+      const Vk = up ? { tex: `(V${up.tex})`, num: (v) => `(${v}${up.num})`, calc: up.calc } : { tex: 'V', num: (v) => v, calc: 0 };
       if (inclined) {
         const [v, h] = [fixed(s.N, d), fixed(finite(s.Hk) ? s.Hk : 0, d)];
         const aS = plainNum(g.soleAngle);
-        lines += sk('R_d', eq(plain(resultTex('N_k', `V \\cdot \\cos \\alpha_s + H_k \\cdot \\sin \\alpha_s${withU ? ' - U' : ''} = ${v} \\cdot \\cos ${aS}^{\\circ} + ${Number(h) < 0 ? `(${h})` : h} \\cdot \\sin ${aS}^{\\circ}${withU ? ` - ${fixed(U, d)}` : ''}`, cw.N, d, 'kN/m', Number(v) * Math.cos((g.soleAngle * Math.PI) / 180) + Number(h) * Math.sin((g.soleAngle * Math.PI) / 180) - (withU ? Number(fixed(U, d)) : 0)))));
-      } else if (withU) lines += sk('R_d', eq(plain(resultTex('N_k', `N - U = ${fixed(s.N, d)} - ${fixed(U, d)}`, cw.N, d, 'kN/m', Number(fixed(s.N, d)) - Number(fixed(U, d))))));
-      lines += sk('R_d', eq(plain(resultTex(xSym, `\\dfrac{M_{\\text{G}}}{${inclined || withU ? 'N_k' : 'N'}} = \\dfrac{${Mt}}{${Nt}}`, cw.xR, m3, 'm', Number(Mt) / Number(Nt)))));
+        lines += sk('R_d', eq(plain(resultTex('N_k', `${Vk.tex} \\cdot \\cos \\alpha_s + H_k \\cdot \\sin \\alpha_s${withU ? ' - U' : ''} = ${Vk.num(v)} \\cdot \\cos ${aS}^{\\circ} + ${Number(h) < 0 ? `(${h})` : h} \\cdot \\sin ${aS}^{\\circ}${withU ? ` - ${fixed(U, d)}` : ''}`, cw.N, d, 'kN/m', (Number(v) + Vk.calc) * Math.cos((g.soleAngle * Math.PI) / 180) + Number(h) * Math.sin((g.soleAngle * Math.PI) / 180) - (withU ? Number(fixed(U, d)) : 0)))));
+      } else if (withU || up) lines += sk('R_d', eq(plain(resultTex('N_k', `N${up ? up.tex : ''}${withU ? ' - U' : ''} = ${fixed(s.N, d)}${up ? up.num : ''}${withU ? ` - ${fixed(U, d)}` : ''}`, cw.N, d, 'kN/m', Number(fixed(s.N, d)) + (up ? up.calc : 0) - (withU ? Number(fixed(U, d)) : 0)))));
+      lines += sk('R_d', eq(plain(resultTex(xSym, `\\dfrac{M_{\\text{G}}}{${inclined || withU || up ? 'N_k' : 'N'}} = \\dfrac{${Mt}}{${Nt}}`, cw.xR, m3, 'm', Number(Mt) / Number(Nt)))));
       lines += given(tx(
         `Index G: Lasten wie beim Gleiten, ohne Faktoren. ${noQ ? 'M_V,G' : 'M_V'}: Gewichte${noQ ? ' ohne die veränderliche Auflast' : ''} mal x, M_H: Erddruck-Anteile${noQ ? ' (auch aus q)' : ''} mal y – beide um die Spornspitze${noQ ? '. Gerechnet sind sie im Schritt „Sohldruck“: M_V,G ist dort M_V im Fall ohne q, M_H steht beim Fall mit q.' : ', gerechnet im Schritt „Sohldruck“.'}`,
         `Index G: loads as for sliding, without factors. ${noQ ? 'M_V,G' : 'M_V'}: weights${noQ ? ' without the variable surcharge' : ''} times x, M_H: earth pressure components${noQ ? ' (including those from q)' : ''} times y – both about the toe tip${noQ ? '. They are calculated in the step “Base pressure”: M_V,G is M_V there in the case without q, M_H is in the case with q.' : ', calculated in the step “Base pressure”.'}`,
@@ -1945,9 +2248,9 @@ function slidingStep(ctx, wall, sym) {
   };
   // Widerstand (geneigte Sohle bzw. mit U: aus N′; steht dort nach der Zerlegung bzw. nach dem Abzug von U; sonst aus
   // N_d = γ_G,stb·N). Kein Faktor auf der Reibung: 0.8 steckt als γ_G,stb schon in N_d bzw. N′.
-  const nSymR = inclined || withU ? "N'" : 'N_d';
+  const nSymR = inclined || withU || lift ? "N'" : 'N_d';
   const resistance = () => {
-    const N = fixed(inclined || withU ? s.Nnormal : vdValue, d);
+    const N = fixed(inclined || withU || lift ? s.Nnormal : vdValue, d);
     const phi = plainNum(s.sole.phi);
     let mid = `${N} \\cdot \\dfrac{\\tan ${phi}^{\\circ}}{${factorText(s.gammaPhi)}}`;
     let calc = Number(N) * (Math.tan((s.sole.phi * Math.PI) / 180) / s.gammaPhi);
@@ -1970,12 +2273,12 @@ function slidingStep(ctx, wall, sym) {
     }
     return out;
   };
-  // ebene Sohle mit U: N′ = N_d − γ_U·U
-  if (!inclined && withU) {
+  // ebene Sohle mit U bzw. anhebendem Erddruck: N′ = N_d − E_av,d − γ_U·U
+  if (!inclined && (withU || lift)) {
     const N = fixed(vdValue, d);
     const Ut = fixed(U, d);
-    const raw = Number(N) - s.gammaU * Number(Ut);
-    const mid = `N_d - \\gamma_U \\cdot U = ${N} - ${factorText(s.gammaU)} \\cdot ${Ut}`;
+    const raw = Number(N) - (lift ? Number(liftT) : 0) - (withU ? s.gammaU * Number(Ut) : 0);
+    const mid = `N_d${lift ? ' - E_{\\text{av},d}' : ''}${withU ? ' - \\gamma_U \\cdot U' : ''} = ${N}${lift ? ` - ${liftT}` : ''}${withU ? ` - ${factorText(s.gammaU)} \\cdot ${Ut}` : ''}`;
     body += sk('N', eq(plain(resultTex("N'", raw < 0 ? `\\max(0,\\ ${mid})` : mid, s.Nnormal, d, 'kN/m', Math.max(0, raw)))));
   }
   if (!inclined) body += resistance();
@@ -2014,14 +2317,15 @@ function slidingStep(ctx, wall, sym) {
       `H_k: horizontal force towards the front side, driving components without factors${hold > EPS ? ` minus stabilising ones (${holdingWords(s)[1]})` : ''}, as for the base pressure.`,
     ));
     // V_d = γ_G,stb·V aus der Zeile oben (gezeigter Wert): in N′ und in T_d dieselbe Eigenlast
-    const V = fixed(vdValue, d);
+    const V = fixed(lift ? s.Nred : vdValue, d); // mit anhebendem Erddruck V′_d = V_d − E_av,d
+    const vdT = lift ? "V'_d" : 'V_d';
     const Ht = fixed(Hk, d);
     const hK = Number(Ht) < 0 ? `(${Ht})` : Ht;
     const Hd = fixed(s.Hd, d);
     const hT = Number(Hd) < 0 ? `(${Hd})` : Hd;
     const Ut = fixed(U, d);
     let nRaw = Number(V) * Math.cos(rad) + Number(Ht) * Math.sin(rad);
-    let nSymLine = 'V_d \\cdot \\cos \\alpha_s + H_k \\cdot \\sin \\alpha_s';
+    let nSymLine = `${vdT} \\cdot \\cos \\alpha_s + H_k \\cdot \\sin \\alpha_s`;
     let nNum = `${V} \\cdot \\cos ${aS}^{\\circ} + ${hK} \\cdot \\sin ${aS}^{\\circ}`;
     if (withU) {
       nRaw -= s.gammaU * Number(Ut);
@@ -2030,7 +2334,7 @@ function slidingStep(ctx, wall, sym) {
     }
     const nMid = `${nSymLine} = ${nNum}`;
     body += sk('N', eq(plain(resultTex("N'", nRaw < 0 ? `\\max(0,\\ ${nMid})` : nMid, s.Nnormal, d, 'kN/m', Math.max(0, nRaw)))));
-    body += sk('T_d', eq(plain(resultTex('T_d', `H_d \\cdot \\cos \\alpha_s - V_d \\cdot \\sin \\alpha_s = ${hT} \\cdot \\cos ${aS}^{\\circ} - ${V} \\cdot \\sin ${aS}^{\\circ}`, s.Td, d, 'kN/m', Number(Hd) * Math.cos(rad) - Number(V) * Math.sin(rad)))));
+    body += sk('T_d', eq(plain(resultTex('T_d', `H_d \\cdot \\cos \\alpha_s - ${vdT} \\cdot \\sin \\alpha_s = ${hT} \\cdot \\cos ${aS}^{\\circ} - ${Number(V) < 0 ? `(${V})` : V} \\cdot \\sin ${aS}^{\\circ}`, s.Td, d, 'kN/m', Number(Hd) * Math.cos(rad) - Number(V) * Math.sin(rad)))));
     body += note(tx(
       `Die Mauer müsste die schräge Sohle hinauf gleiten: Das Gewicht wirkt mit V_d·sin α_s in der Fuge gegen den Schub. ${cut ? 'H_k = 0: Der Erdwiderstand nimmt den ganzen Schub auf, auf die Fuge drückt nur das Gewicht.' : 'H_k drückt mit H_k·sin α_s zusätzlich auf die Fuge.'} N′ rechnet mit dem charakteristischen H_k: Der Teilsicherheitsbeiwert erhöht nur die treibende Kraft T_d – ein grösserer Schub darf nicht zugleich mehr Reibung wecken. Das Gewicht zählt in N′ und T_d gleich, mit γ_G,stb.`,
       `The wall would have to slide up the inclined base: the weight acts with V_d·sin α_s in the joint against the thrust. ${cut ? 'H_k = 0: the passive resistance takes the whole thrust, only the weight presses on the joint.' : 'H_k presses on the joint with an additional H_k·sin α_s.'} N′ uses the characteristic H_k: the partial factor only increases the driving force T_d – a larger thrust must not at the same time create more friction. The weight counts the same in N′ and T_d, with γ_G,stb.`,
@@ -2066,6 +2370,7 @@ function slidingStep(ctx, wall, sym) {
   if (s.deep && s.deep.skipped) body += note(tx(`Mit der Schubnocke folgt noch eine zweite Fuge: waagrecht auf der Höhe der ${lowDe}. Der kleinere F_G zählt.`, `With the shear key a second surface follows: horizontal at the level of the ${lowEn}. The smaller F_G counts.`));
   else if (s.deep) body += note(tx(`Mit der Schubnocke folgen zwei weitere Fugen: die tiefere von der Spornspitze zur Nocke und die waagrechte auf der Höhe der ${lowDe}; der kleinste F_G zählt.`, `With the shear key two more surfaces follow: the deeper one from the toe tip to the key and the horizontal one at the level of the ${lowEn}; the smallest F_G counts.`));
   else if (s.level) body += note(tx(`Weil die Sohle geneigt ist, folgt noch eine zweite Fuge: waagrecht auf der Höhe der ${lowDe}. Der kleinere F_G zählt.`, `Because the base is inclined, a second surface follows: horizontal at the level of the ${lowEn}. The smaller F_G counts.`));
+  if (!s.level) body += withoutEavNote(ctx, wall);
   body += indexNote('', 'F_G: safety against sliding (G from German “Gleiten”).');
   body += note(tx(
     `γ_G,stb = ${factorText(gG)} auf der Eigenlast und ${factorText(s.gammaEInf)} auf den Erdwiderstand sind feste Faktoren; γ_φ, γ_c und γ_E sind Eingaben.`,
@@ -2243,6 +2548,12 @@ function deepSlidingStep(ctx, wall, ep) {
     `V: Mauer, Boden darüber und Bodenkeil – alles Eigenlast, darum wie in der Sohle mit γ_G,stb = ${factorText(gG)}.${buoyant ? ` Der Auftrieb des Keils ist Wasserdruck und zählt wie U mit γ_U = ${factorText(k.gammaU)}.` : ''}`,
     `V: wall, soil above it and soil wedge – all self-weight, hence with γ_G,stb = ${factorText(gG)} as in the base.${buoyant ? ` The buoyancy of the wedge is water pressure and counts with γ_U = ${factorText(k.gammaU)} like U.` : ''}`,
   ));
+  // anhebender Erddruck wie in der Sohle: V′_d = V_d − E_av,d
+  const lift = finite(k.Vred) ? s.lift : null;
+  if (lift) {
+    body += sk('deep', eq(plain(resultTex("V'_d", `V_d - E_{\\text{av},d} = ${fixed(vdValue, d)} - ${fixed(lift.design, d)}`, k.Vred, d, 'kN/m', Number(fixed(vdValue, d)) - Number(fixed(lift.design, d))))));
+    body += note(tx('E_av,d: anhebender Erddruck mit Lastfaktoren, aus dem Gleiten in der Sohle.', 'E_av,d: uplifting earth pressure with load factors, from the sliding check in the base.'));
+  }
   // Erdwiderstand nur bis zur Spornspitze
   const Ept = fixed(k.EPassToe, d);
   body += toePassive(ctx, wall, ep, k.EPassToe);
@@ -2268,7 +2579,8 @@ function deepSlidingStep(ctx, wall, ep) {
   // Zerlegung auf die Fuge
   const ps = fixed(k.psi, psiDigits);
   body += sub(tx(`Zerlegung in der Fuge (ψ = ${ps}°)`, `Resolution in the joint (ψ = ${ps}°)`));
-  const V = fixed(vdValue, d);
+  const V = fixed(lift ? k.Vred : vdValue, d);
+  const vdT = lift ? "V'_d" : 'V_d';
   const H = fixed(k.H, d);
   const Hd = fixed(k.Hd, d);
   const br = (t) => (Number(t) < 0 ? `(${t})` : t);
@@ -2279,11 +2591,11 @@ function deepSlidingStep(ctx, wall, ep) {
   const rel = (Number(fixed(relDeg, psiDigits)) * Math.PI) / 180;
   const relText = inclined ? '\\psi - \\alpha_s' : '\\psi';
   let nRaw = Number(V) * Math.cos(p) + Number(H) * Math.sin(p);
-  let nSym = 'V_d \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi';
+  let nSym = `${vdT} \\cdot \\cos \\psi + H_k \\cdot \\sin \\psi`;
   let nNum = `${V} \\cdot \\cos ${ps}^{\\circ} + ${br(H)} \\cdot \\sin ${ps}^{\\circ}`;
   let tRaw = Number(Hd) * Math.cos(p) - Number(V) * Math.sin(p);
-  let tSym = 'H_d \\cdot \\cos \\psi - V_d \\cdot \\sin \\psi';
-  let tNum = `${br(Hd)} \\cdot \\cos ${ps}^{\\circ} - ${V} \\cdot \\sin ${ps}^{\\circ}`;
+  let tSym = `H_d \\cdot \\cos \\psi - ${vdT} \\cdot \\sin \\psi`;
+  let tNum = `${br(Hd)} \\cdot \\cos ${ps}^{\\circ} - ${br(V)} \\cdot \\sin ${ps}^{\\circ}`;
   if (U > 0) {
     const gU = factorText(s.gammaU);
     nRaw -= s.gammaU * Number(Ut) * Math.cos(rel);
@@ -2683,14 +2995,32 @@ function levelSlidingStep(ctx, wall, ep, sym) {
   body += sk(id, eq(plain(resultTex('V_d', `\\gamma_{G,\\text{stb}} \\cdot V${buoyant ? ' - \\gamma_U \\cdot U_B' : ''} = ${gG} \\cdot ${V}${buoyant ? ` - ${factorText(k.gammaU)} \\cdot ${Bb}` : ''}`, k.Nd, d, 'kN/m', k.gammaG * Number(V) - (buoyant ? k.gammaU * Number(Bb) : 0)))));
   if (buoyant) body += note(tx(`Der Auftrieb ist Wasserdruck und zählt wie U mit γ_U = ${factorText(k.gammaU)}; das Gewicht zählt voll (γ) mit γ_G,stb = ${gG}.`, `The buoyancy is water pressure and counts with γ_U = ${factorText(k.gammaU)} like U; the weight counts in full (γ) with γ_G,stb = ${gG}.`));
   const withU = k.U > 0;
+  // anhebender Erddruck bis zur Fuge (Entscheid 28.12.2026): V′_d = V_d − E_av,UK,d
+  const lift = k.lift && k.lift.design > 0 ? k.lift : null;
+  const red = () => {
+    const S = eavSymbols(k.lift, 'UK');
+    const parts = ['soil', 'q', 'w'].map((key) => ({ key, items: eavGroup(k.lift, key) })).filter((part) => part.items.length);
+    let out = given(`${tx(`${L(...eavName(wall.vertical))} hebt die Mauer an. Bis zur Fuge zählen die Anteile, die unten stehen, mit den Winkeln θ_i aus dem`, `${L(...eavName(wall.vertical))} lifts the wall. Down to the joint the components listed below count, with the angles θ_i from the`)} ${STEP_LIFT()}:`);
+    for (const part of parts) {
+      const line = eavSpelled(ctx, part.items);
+      out += sk(id, eq(plain(resultTex(S.force[part.key], `\\Sigma E_{h,i} \\cdot \\tan \\theta_i = ${line.tex}`, part.items.reduce((t, item) => t + item.V, 0), d, 'kN/m', line.calc))));
+    }
+    out += liftLine(ctx, wall, 'E_{\\text{av,UK},d}', lift, S.force, 'kN/m', id);
+    return out + sk(id, eq(plain(resultTex("V'_d", `V_d - E_{\\text{av,UK},d} = ${Vd} - ${fixed(lift.design, d)}`, k.Nd - lift.design, d, 'kN/m', Number(Vd) - Number(fixed(lift.design, d))))));
+  };
+  if (lift) body += red();
+  const Vr = lift ? fixed(k.Nd - lift.design, d) : Vd;
+  const vdT = lift ? "V'_d" : 'V_d';
   if (withU) {
     const U = fixed(wall.uplift.U, d);
     const cos = inclined ? Math.cos((g.soleAngle * Math.PI) / 180) : 1;
-    const raw = Number(Vd) - k.gammaU * Number(U) * cos;
-    const mid = `V_d - \\gamma_U \\cdot U${inclined ? ' \\cdot \\cos \\alpha_s' : ''} = ${Vd} - ${factorText(k.gammaU)} \\cdot ${U}${inclined ? ` \\cdot \\cos ${aS}^{\\circ}` : ''}`;
+    const raw = Number(Vr) - k.gammaU * Number(U) * cos;
+    const mid = `${vdT} - \\gamma_U \\cdot U${inclined ? ' \\cdot \\cos \\alpha_s' : ''} = ${Vr} - ${factorText(k.gammaU)} \\cdot ${U}${inclined ? ` \\cdot \\cos ${aS}^{\\circ}` : ''}`;
     body += sk(id, eq(plain(resultTex("N'", raw < 0 ? `\\max(0,\\ ${mid})` : mid, k.N, d, 'kN/m', Math.max(0, raw)))));
     if (inclined) body += note(tx('U steht senkrecht auf der geneigten Sohle; auf die waagrechte Fuge wirkt sein lotrechter Anteil U·cos α_s.', 'U is normal to the inclined base; its vertical component U·cos α_s acts on the horizontal joint.'));
   }
+  const capped = !withU && Number(Vr) < 0; // anheben kann mehr, als an Gewicht da ist: Dann drückt nichts auf die Fuge
+  if (capped) body += sk(id, eq(plain(resultTex("N'", `\\max(0,\\ ${vdT}) = \\max(0,\\ ${Vr})`, k.N, d, 'kN/m', 0))));
   // Waagrecht: Erddruck, Wasser und Erdwiderstand bis zur Fuge
   body += jointForces(ctx, wall, ep, sym);
   const dv = slidingDrive(k, wall);
@@ -2701,9 +3031,9 @@ function levelSlidingStep(ctx, wall, ep, sym) {
   body += sk(id, eq(plain(resultTex('H_d', `${dd.sym}${withP ? ` - ${f} \\cdot E_{\\text{ph,UK}}` : ''} = ${dd.mid}${withP ? ` - ${f} \\cdot ${Ep}` : ''}`, k.Td, d, 'kN/m', dd.calc - (withP ? k.EPassFactor * Number(Ep) : 0)))));
   body += cohesionRestNote(dv);
   // Widerstand: volle Reibung Boden auf Boden, Kohäsion auf der gedrückten Breite (Entscheid 26.12.2026)
-  const Nt = fixed(withU ? k.N : k.Nd, d);
+  const Nt = withU || capped ? fixed(k.N, d) : Vr;
   const phi = plainNum(k.layer.phi);
-  let rSym = `${withU ? "N'" : 'V_d'} \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}`;
+  let rSym = `${withU || capped ? "N'" : vdT} \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}`;
   let rNum = `${Nt} \\cdot \\dfrac{\\tan ${phi}^{\\circ}}{${factorText(s.gammaPhi)}}`;
   let rCalc = Number(Nt) * (Math.tan((k.layer.phi * Math.PI) / 180) / s.gammaPhi);
   const gaping = finite(k.bc) && k.bc < k.l - 1e-9;
@@ -2740,6 +3070,7 @@ function levelSlidingStep(ctx, wall, ep, sym) {
   body += note(s.governing === 'level' ? tx(`Massgebend ist die waagrechte Fuge auf der Höhe der ${lowDe}.`, `The horizontal surface at the level of the ${lowEn} governs.`)
     : s.governing === 'deep' ? tx('Massgebend ist die tiefere Fuge unter der Schubnocke.', 'The deeper sliding surface below the shear key governs.')
       : tx('Massgebend bleibt das Gleiten in der Sohle.', 'Sliding in the base still governs.'));
+  body += withoutEavNote(ctx, wall);
   body += indexNote('', `F_G,UK: safety against sliding along the horizontal surface at the ${lowEn} (UK from German “Unterkante”).`);
   if (ctx.explain) {
     body += why(tx('Warum eine waagrechte Fuge?', 'Why a horizontal surface?'), [
@@ -2864,7 +3195,13 @@ function soilPressureStep(ctx, wall, sym, ep) {
   // Mit veränderlicher Auflast (Entscheid 08.12.2026) zwei Fälle: ausführlich mit q (cases.withQ), kurz ohne q; oben im
   // Ergebnis steht der massgebende Fall (wall.soilPressure.governing: grössere Ausmitte), σ_max aus dem Fall mit dem
   // grösseren Druck (sigmaCase). Die Skizze zeigt den Fall mit dem grössten Druck
-  const top = wall.soilPressure;
+  // Mit E_av (Entscheide 28.12.2026): ausführlich steht der Satz ohne E_av (eav.without). Danach folgt der Satz mit E_av, wenn er
+  // für die Ausmitte zählt (applied, nur wenn E_av die Mauer anhebt) oder wenn σ_max mit ihm grösser ist (Zusatz)
+  const eav = wall.soilPressureEav || null;
+  const top = eav ? eav.without : wall.soilPressure;
+  const applied = Boolean(eav && eav.applied);
+  const tV = wall.vertical ? eavSymbols(wall.vertical).tV : '';
+  const withEav = Boolean(eav && (eav.applied || eav.larger) && (finite(eav.with.M) || (eav.with.cases && finite(eav.with.cases.withQ.M))));
   const cases = top.cases && top.cases.withQ && top.cases.withoutQ ? top.cases : null;
   const sp = cases ? cases.withQ : top;
   const d = ctx.d;
@@ -2898,6 +3235,13 @@ function soilPressureStep(ctx, wall, sym, ep) {
       'Für den Sohldruck zählen alle senkrechten Lasten voll. Die Momente beziehen sich auf die linke Fundamentkante (x = 0).',
       'For the base pressure all vertical loads count fully. The moments refer to the left footing edge (x = 0).',
     ));
+  }
+  if (withEav) {
+    body += note(tx(`Zuerst steht die Rechnung ohne den senkrechten Erddruck ${tV}, am Schluss die mit ${tV}.`, `First comes the calculation without the vertical earth pressure ${tV}, at the end the one with ${tV}.`));
+  } else if (eav && eav.lift && !eav.without.valid) {
+    body += note(tx(`${tV} hebt die Mauer an. Die Resultierende liegt aber schon ohne ihn ausserhalb der Sohle: Mit ihm ändert sich das Urteil nicht.`, `${tV} lifts the wall. But the resultant lies outside the base even without it: the verdict does not change with it.`));
+  } else if (eav && eav.lift) {
+    body += note(tx(`${tV} hebt die Mauer an. Hier würden Ausmitte und σ_max mit ihm aber nicht grösser: Es zählt der Fall ohne ${tV}.`, `${tV} lifts the wall. Here, however, neither the eccentricity nor σ_max would become larger with it: the case without ${tV} counts.`));
   }
   if (inclined) {
     body += note(tx(
@@ -2935,8 +3279,12 @@ function soilPressureStep(ctx, wall, sym, ep) {
   const noContact = () => tx('Der Sohldruck lässt sich nicht berechnen: Senkrecht zur Sohle bleibt keine Druckkraft (die Normalkraft ist nicht grösser als 0).',
     'The base pressure cannot be calculated: no compressive force remains normal to the base (the normal force is not larger than 0).');
   const title = L('Sohldruck', 'Base pressure');
-  const drawn = !cases ? null : top.sigmaCase || (finite(cases[top.governing].xR) ? top.governing : 'withQ');
-  const sketchWall = cases ? { ...wall, soilPressure: cases[drawn] } : wall;
+  // Skizze: der Satz, der im Ergebnis steht (mit E_av nur, wenn er dort zählt)
+  const shownSet = applied && withEav ? eav.with : top;
+  const drawn = !cases ? null : shownSet.sigmaCase || (finite(shownSet.cases[shownSet.governing].xR) ? shownSet.governing : 'withQ');
+  const sketchWall = { ...wall, soilPressure: cases ? shownSet.cases[drawn] : shownSet };
+  // Zeilen eines anderen Falls als des gezeichneten: Was die Skizze nicht hat, verweist auf ihren Druck
+  const figCore = Boolean(sketchWall.soilPressure && sketchWall.soilPressure.inCore);
   const Ut = withU ? fixed(sp.U, d) : '';
   const MUt = withU ? fixed(sp.MU, d) : '';
   const uLines = () => {
@@ -3060,6 +3408,12 @@ function soilPressureStep(ctx, wall, sym, ep) {
       numTop += ` - ${MUt}`;
       calcTop -= Number(MUt);
     }
+    if (finite(s.Mav)) {
+      const av = signedPart(eavAtToe(wall), s.Mav, d);
+      symTop += av.tex;
+      numTop += av.num;
+      calcTop += av.calc;
+    }
     return sk('x_R N', eq(plain(resultTex(XS, `\\dfrac{${symTop}}{${NS}} = \\dfrac{${numTop}}{${N}}`, s.xR, m3, 'm', calcTop / Number(N)))));
   };
   const b = fixed(sp.b, inclined ? m3 : inputDigits([sp.b], m));
@@ -3069,14 +3423,16 @@ function soilPressureStep(ctx, wall, sym, ep) {
   };
   // In der Übersicht stehen die Ergebnisse beider Fälle hintereinander: je mit „mit q“ bzw. „ohne q“ davor (in der
   // Rechnung sagt es der Zwischentitel, css/solution.css .gb-key-case)
-  const caseTag = (withQ) => {
+  const caseTag = (withQ, set = top) => {
     const key = withQ ? 'withQ' : 'withoutQ';
-    const gov = sigmaDiffers(top)
-      ? (top.sigmaCase === key ? L('(massgebend für σ_max)', '(governs for σ_max)') : L('(massgebend für e)', '(governs for e)'))
-      : top.governing === key ? L('(massgebend)', '(governs)') : '';
-    return `<div class="sol-res gb-res-text gb-key-case">${escapeHtml(withQ ? L('mit q', 'with q') : L('ohne q', 'without q'))}${gov ? ` ${subscripts(escapeHtml(gov))}` : ''}:</div>`;
+    const isEav = set !== top;
+    const gov = (applied && !isEav) || (isEav && !applied) ? '' : sigmaDiffers(set)
+      ? (set.sigmaCase === key ? L('(massgebend für σ_max)', '(governs for σ_max)') : L('(massgebend für e)', '(governs for e)'))
+      : set.governing === key ? L('(massgebend)', '(governs)') : '';
+    const name = [withEav ? (isEav ? L(`mit ${tV}`, `with ${tV}`) : L(`ohne ${tV}`, `without ${tV}`)) : '', !cases ? '' : withQ ? L('mit q', 'with q') : L('ohne q', 'without q')].filter(Boolean).join(', ');
+    return `<div class="sol-res gb-res-text gb-key-case">${subscripts(escapeHtml(name))}${gov ? ` ${subscripts(escapeHtml(gov))}` : ''}:</div>`;
   };
-  if (cases) body += caseTag(true);
+  if (cases || withEav) body += caseTag(true);
   body += xRLine(sp);
   body += eLine(sp);
   body += note(inclined
@@ -3087,24 +3443,26 @@ function soilPressureStep(ctx, wall, sym, ep) {
   body += sk('core', eq(`\\dfrac{${BS}}{6} = \\dfrac{${b}}{6} ${relation(Number(b) / 6, k)} ${k}${unit('m')}`));
   // Pressungen eines Falls: Kern oder klaffende Fuge (Vergleich e gegen b/6 mit so vielen Stellen, dass die Zahlen zum
   // Urteil passen, verdict.js)
-  const pressures = (s, detail) => {
+  // judged false: nur der Druck, ohne Urteil über die Ausmitte (Zusatz mit E_av)
+  const pressures = (s, detail, judged = true) => {
     let out = '';
     const N = fixed(s.N, d);
     const e = fixed(s.e, m3);
     const core = verdictTexts(s.e, s.kern, s.inCore, m3, 'le');
     if (s.inCore) {
-      out += sk('e core', res(`e = ${underlined(core.value)} \\le \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}${checkMark(true)}`), true);
+      out += judged ? sk('e core', res(`e = ${underlined(core.value)} \\le \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}${checkMark(true)}`), true)
+        : sk('e core', eq(`e = ${core.value} \\le \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}`));
       if (detail) out += note(tx('Die Resultierende liegt im Kern: Die ganze Sohle ist gedrückt.', 'The resultant lies within the kern: the whole base is in compression.'));
-      out += sk('sigma_m', eq(plain(resultTex('\\sigma_m', `\\dfrac{${NS}}{${BS}} = \\dfrac{${N}}{${b}}`, s.sigmaMean, d, 'kN/m^2', Number(N) / Number(b)))));
+      out += sk(figCore ? 'sigma_m' : 'sigma_max', eq(plain(resultTex('\\sigma_m', `\\dfrac{${NS}}{${BS}} = \\dfrac{${N}}{${b}}`, s.sigmaMean, d, 'kN/m^2', Number(N) / Number(b)))));
       const sm = fixed(s.sigmaMean, d);
       const ratio = `\\dfrac{6 \\cdot ${e}}{${b}}`;
       const r = (6 * Number(e)) / Number(b);
       out += sk('sigma_max', res(resultTex('\\sigma_{\\max}', `\\sigma_m \\cdot \\left(1 + \\dfrac{6e}{${BS}}\\right) = ${sm} \\cdot \\left(1 + ${ratio}\\right)`, s.sigmaMax, d, 'kN/m^2', Number(sm) * (1 + r))));
       const minRaw = Number(sm) * (1 - r);
       if (off(Number(sm) * (1 + r), s.sigmaMax) || off(Math.max(0, minRaw), s.sigmaMin)) drift = true;
-      out += sk('sigma_min', res(resultTex('\\sigma_{\\min}', `\\sigma_m \\cdot \\left(1 - \\dfrac{6e}{${BS}}\\right) = ${sm} \\cdot \\left(1 - ${ratio}\\right)`, s.sigmaMin, d, 'kN/m^2', Math.max(0, minRaw))));
+      if (judged) out += sk('sigma_min', res(resultTex('\\sigma_{\\min}', `\\sigma_m \\cdot \\left(1 - \\dfrac{6e}{${BS}}\\right) = ${sm} \\cdot \\left(1 - ${ratio}\\right)`, s.sigmaMin, d, 'kN/m^2', Math.max(0, minRaw))));
     } else if (s.valid) {
-      out += sk('e core', res(`e = ${underlined(core.value)} > \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}`));
+      out += judged ? sk('e core', res(`e = ${underlined(core.value)} > \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}`)) : sk('e core', eq(`e = ${core.value} > \\dfrac{${BS}}{6} = ${core.limit}${unit('m')}`));
       if (detail) {
         out += note(tx(
           `Die Resultierende liegt ausserhalb des Kerns: Die Fuge klafft. Der Boden nimmt keinen Zug auf; gedrückt bleibt nur ein Dreieck. a_R ist der Abstand der Resultierenden von der gedrückten Kante. ${hN} sitzt im Schwerpunkt des Druckdreiecks, also im Drittel seiner Breite – darum ist die gedrückte Breite b_Druck = 3·a_R.`,
@@ -3120,11 +3478,11 @@ function soilPressureStep(ctx, wall, sym, ep) {
       const bc = fixed(s.bContact, m3);
       out += sk('sigma_max', res(resultTex('\\sigma_{\\max}', `\\dfrac{2${NS}}{${sym.bP}} = \\dfrac{2 \\cdot ${N}}{${bc}}`, s.sigmaMax, d, 'kN/m^2', (2 * Number(N)) / Number(bc))));
       if (off((2 * Number(N)) / Number(bc), s.sigmaMax)) drift = true;
-      out += sk('sigma_min', res(`\\sigma_{\\min} = ${underlined('0')}`));
+      if (judged) out += sk('sigma_min', res(`\\sigma_{\\min} = ${underlined('0')}`));
       const okHalf = s.bContact >= s.b / 2 - EPS;
       const halfShown = verdictTexts(s.bContact, s.b / 2, okHalf, m3, 'ge');
       // Ergebniszeile: Als blosse Formel zählte ihr ✗ nicht, und der Schritt erbte das ✓ vom Fall ohne q (Abnahme 24.12.2026)
-      out += sk('b_Druck', res(`${sym.bP} = ${halfShown.value} ${okHalf ? '\\ge' : '<'} \\dfrac{${BS}}{2} = ${halfShown.limit}${unit('m')}${checkMark(okHalf)}`), okHalf);
+      if (judged) out += sk('b_Druck', res(`${sym.bP} = ${halfShown.value} ${okHalf ? '\\ge' : '<'} \\dfrac{${BS}}{2} = ${halfShown.limit}${unit('m')}${checkMark(okHalf)}`), okHalf);
       if (detail) {
         out += note(okHalf
           ? tx('Regel: Die Fuge darf höchstens bis zur Fundamentmitte klaffen (b_Druck ≥ b/2, gleichbedeutend mit e ≤ b/3). Die gedrückte Breite ist mindestens halb so breit wie die Sohle.', 'Rule: the joint may open at most up to the middle of the footing (b_contact ≥ b/2, equivalent to e ≤ b/3). The compressed width is at least half the base width.')
@@ -3149,15 +3507,16 @@ function soilPressureStep(ctx, wall, sym, ep) {
   // Fall ohne q: ohne G_q auf der Ferse und ohne den Erddruck aus q, sonst gleich; Vergleich und massgebender Fall
   function caseWithoutQ() {
     const s0 = cases.withoutQ;
+    const hasGq = Boolean(wall.surcharge && wall.surcharge.G > 0); // ohne Ferse liegt keine Auflast auf dem Fundament
     let out = sub(tx('Ohne die veränderliche Auflast q', 'Without the variable surcharge q')) + caseTag(false);
     const parts0 = Array.isArray(s0.parts) ? s0.parts : wall.pressures.filter((p) => p.type !== 'surcharge');
     const { html: earth0, rest } = changedEarth(ctx, wall, ep, s0, parts0, sym);
     out += earth0 ? given(tx(
-      `Ohne q fehlt ihr Gewicht G_q auf der Ferse. Auch der Erddruck ist kleiner: Mit Kohäsion fällt aber nicht genau E_aq weg, weil ohne q die Zugzone tiefer reicht oder der Mindesterddruck bis in eine grössere Tiefe massgebend ist. Darum ist der Erddruck hier ohne q neu gerechnet: ${rest ? 'Er ersetzt die Werte der Schichten, die unten stehen; in den übrigen fällt nur E_aq weg.' : 'Die Werte unten ersetzen die von oben.'}`,
-      `Without q its weight G_q on the heel is missing. The earth pressure is smaller, too: with cohesion, not exactly E_aq drops out, because without q the tension zone reaches deeper or the minimum earth pressure governs down to a greater depth. The earth pressure is therefore recalculated here without q: ${rest ? 'it replaces the values of the layers listed below; in the others only E_aq drops out.' : 'the values below replace those above.'}`,
+      `${hasGq ? 'Ohne q fehlt ihr Gewicht G_q auf der Ferse. Auch der Erddruck ist kleiner' : 'Ohne q ist der Erddruck kleiner'}: Mit Kohäsion fällt aber nicht genau E_aq weg, weil ohne q die Zugzone tiefer reicht oder der Mindesterddruck bis in eine grössere Tiefe massgebend ist. Darum ist der Erddruck hier ohne q neu gerechnet: ${rest ? 'Er ersetzt die Werte der Schichten, die unten stehen; in den übrigen fällt nur E_aq weg.' : 'Die Werte unten ersetzen die von oben.'}`,
+      `${hasGq ? 'Without q its weight G_q on the heel is missing. The earth pressure is smaller, too' : 'Without q the earth pressure is smaller'}: with cohesion, not exactly E_aq drops out, because without q the tension zone reaches deeper or the minimum earth pressure governs down to a greater depth. The earth pressure is therefore recalculated here without q: ${rest ? 'it replaces the values of the layers listed below; in the others only E_aq drops out.' : 'the values below replace those above.'}`,
     )) + earth0 : note(tx(
-      'Ohne q fehlen ihr Gewicht G_q auf der Ferse und der Erddruck aus q; alles andere bleibt gleich.',
-      'Without q its weight G_q on the heel and the earth pressure from q are missing; everything else stays the same.',
+      hasGq ? 'Ohne q fehlen ihr Gewicht G_q auf der Ferse und der Erddruck aus q; alles andere bleibt gleich.' : 'Ohne q fehlt der Erddruck aus q; alles andere bleibt gleich.',
+      hasGq ? 'Without q its weight G_q on the heel and the earth pressure from q are missing; everything else stays the same.' : 'Without q the earth pressure from q is missing; everything else stays the same.',
     ));
     const v0 = vals.slice(0, qCount);
     const t0 = terms.slice(0, qCount);
@@ -3227,11 +3586,12 @@ function soilPressureStep(ctx, wall, sym, ep) {
   function verdictNote() {
     const s0 = cases.withoutQ;
     const gov = top.governing === 'withoutQ';
+    const pre = applied ? tx(`Ohne ${tV}: `, `Without ${tV}: `) : '';
     if (sigmaDiffers(top)) {
       const peak = cases[top.sigmaCase];
       const [de, en] = top.sigmaCase === 'withQ' ? [['ohne', 'mit'], ['without', 'with']] : [['mit', 'ohne'], ['with', 'without']];
-      return given(tx(`Für die Ausmitte e ist der Fall ${de[0]} q massgebend, für σ_max der Fall ${de[1]} q. Mit dem zulässigen Wert vergleichst du σ_max = ${fixed(peak.sigmaMax, d)} kN/m².`,
-        `The case ${en[0]} q governs for the eccentricity e, the case ${en[1]} q for σ_max. Compare σ_max = ${fixed(peak.sigmaMax, d)} kN/m² with the allowable value.`));
+      return given(pre + tx(`Für die Ausmitte e ist der Fall ${de[0]} q massgebend, für σ_max der Fall ${de[1]} q.${withEav ? '' : ` Mit dem zulässigen Wert vergleichst du σ_max = ${fixed(peak.sigmaMax, d)} kN/m².`}`,
+        `The case ${en[0]} q governs for the eccentricity e, the case ${en[1]} q for σ_max.${withEav ? '' : ` Compare σ_max = ${fixed(peak.sigmaMax, d)} kN/m² with the allowable value.`}`));
     }
     let why0;
     const lifted = [sp, s0].map((c) => !c.valid && !finite(c.M)); // Normalkraft nicht grösser als 0
@@ -3248,12 +3608,73 @@ function soilPressureStep(ctx, wall, sym, ep) {
     } else {
       why0 = tx('gleiche Ausmitte, grösserer Sohldruck σ_max', 'same eccentricity, larger base pressure σ_max');
     }
-    return given(gov
+    return given(pre + (gov
       ? tx(`Massgebend ist der Fall ohne q (${why0}).`, `The case without q governs (${why0}).`)
-      : tx(`Massgebend ist der Fall mit q (${why0}).`, `The case with q governs (${why0}).`));
+      : tx(`Massgebend ist der Fall mit q (${why0}).`, `The case with q governs (${why0}).`)));
+  }
+  // Satz mit E_av: E_av kommt zu den lotrechten Lasten, sein Moment um die Spornspitze zu M_V + M_H; sonst bleibt alles gleich
+  function caseEav() {
+    const v = wall.vertical;
+    const S = eavSymbols(v);
+    const M0 = eavAtToe(wall);
+    const hM0 = M0.includes(',0') ? 'M_av,0' : 'M_av';
+    const inStep = v.lift && Boolean(wall.tipping || wall.sliding); // Werte stehen im Schritt „Anhebender Erddruck“
+    const set = eav.with;
+    const sets = !cases ? [{ s: set, q: true }] : (applied ? ['withQ', 'withoutQ'] : [set.sigmaCase]).map((key) => ({ s: set.cases[key], q: key === 'withQ' }));
+    let out = sub(tx(`Mit dem senkrechten Erddruck ${S.tV}`, `With the vertical earth pressure ${S.tV}`));
+    out += given(applied
+      ? tx(`${S.tV} hebt die Mauer an und ist hier ungünstig: Die Lasten werden kleiner, die Ausmitte e wird grösser. Darum zählt dieser Fall für die Ausmitte.`, `${S.tV} lifts the wall and is unfavourable here: the loads become smaller, the eccentricity e larger. That is why this case counts for the eccentricity.`)
+      : v.lift
+        ? tx(`${S.tV} hebt die Mauer an. Für die Ausmitte e zählt der Fall ohne ${S.tV}, σ_max ist aber mit ${S.tV} grösser.`, `${S.tV} lifts the wall. The case without ${S.tV} counts for the eccentricity e, but σ_max is larger with ${S.tV}.`)
+        : tx(`${S.tV} drückt nach unten. Kippen, Gleiten und Ausmitte rechnen ohne ihn. Für den Boden unter der Sohle ist er aber eine zusätzliche Last: σ_max wird mit ihm grösser.`, `${S.tV} acts downwards. Overturning, sliding and eccentricity are calculated without it. For the soil below the base, however, it is an additional load: σ_max becomes larger with it.`));
+    let known = inStep;
+    if (inStep && sets.some((c) => c.q)) out += given(`${tx(`${S.tV} und ${hM0} stehen im`, `${S.tV} and ${hM0} are given in the`)} ${STEP_LIFT()}.`);
+    for (const { s, q } of sets) {
+      const parts = q || !Array.isArray(s.parts) ? wall.pressures : s.parts;
+      const own = { ...(s.eav || v), list: parts };
+      const fromQ = v.items.filter((item) => item.group === 'q');
+      const [Vq, Mq] = [fromQ.reduce((t, item) => t + item.V, 0), fromQ.reduce((t, item) => t + item.V * item.x, 0)];
+      const onlyQ = Math.abs(v.V - Vq - own.V) < 1e-6 && Math.abs(v.M - Mq - own.M) < 1e-6; // ohne q fällt genau der Anteil aus q weg
+      if (cases && applied) out += sub(q ? tx(`Mit ${tV}, mit q`, `With ${tV}, with q`) : tx(`Mit ${tV}, ohne q`, `With ${tV}, without q`));
+      if (!q && known && onlyQ) {
+        if (fromQ.length) {
+          const line = (lhs, a, b, value, u) => sk('N x_R', eq(plain(resultTex(lhs, `${fixed(a, d)} ${b < 0 ? '+' : '-'} ${fixed(Math.abs(b), d)}`, value, d, u, Number(fixed(a, d)) - Math.sign(b) * Number(fixed(Math.abs(b), d))))));
+          out += note(tx(`Ohne q fällt der Anteil aus q weg:`, `Without q the share from q drops out:`)) + line(S.V, v.V, Vq, own.V, 'kN/m') + line(M0, v.M, Mq, own.M, 'kNm/m');
+        }
+      } else if (!q || !known) {
+        const syms = pressureSymbols(parts);
+        if (cases && !applied) out += note(q ? tx('Am grössten ist σ_max im Fall mit q.', 'σ_max is largest in the case with q.') : tx('Am grössten ist σ_max im Fall ohne q.', 'σ_max is largest in the case without q.'));
+        out += eavAngles(wall, own) + eavPoints(ctx, wall, own, syms, 'N x_R', !q && cases !== null && !onlyQ) + eavTable(ctx, own, syms, 0, 'N x_R');
+        out += sk('N x_R', eq(plain(resultTex(S.V, '\\Sigma E_{v,i}', own.V, d, 'kN/m', own.V)))) + sk('N x_R', eq(plain(resultTex(M0, '\\Sigma M_i', own.M, d, 'kNm/m', own.M))));
+        if (q) known = true;
+      }
+      const loads = q ? vals : vals.slice(0, qCount);
+      const names = q ? terms : terms.slice(0, qCount);
+      const add = signedPart(S.V, own.V, d);
+      const sum = sumTex(loads, d);
+      out += sk('N', eq(plain(resultTex(vSym, `${names.join(' + ')}${add.tex} = ${sum.tex}${add.num}`, inclined || withU ? s.V : s.N, d, 'kN/m', sum.calc + add.calc))));
+      const as = q ? (cases ? tx('oben im Fall mit q', 'in the case with q above') : tx('oben', 'above')) : tx('oben im Fall ohne q', 'in the case without q above');
+      const same = ['M_V', 'M_H', withU ? 'M_U' : '', inclined ? 'H_k' : ''].filter(Boolean);
+      out += note(tx(`${listWords(same, 'und')} bleiben wie ${as}.`, `${listWords(same, 'and')} stay as ${as}.`));
+      out += normalLine(s) + caseTag(q, set);
+      if (finite(s.M) && finite(s.xR)) out += xRLine(s) + eLine(s);
+      out += pressures(s, false, applied);
+    }
+    const qName = (key) => (!cases ? '' : key === 'withQ' ? tx(', mit q', ', with q') : tx(', ohne q', ', without q'));
+    const peakOf = (x) => (x.cases ? (x.sigmaCase ? x.cases[x.sigmaCase].sigmaMax : null) : x.valid ? x.sigmaMax : null);
+    if (applied) {
+      const from = eav.larger ? top : set;
+      const peak = peakOf(from);
+      const [de, en] = eav.larger ? ['ohne', 'without'] : ['mit', 'with'];
+      return out + given(tx(`Für die Ausmitte e zählt der Fall mit ${S.tV}${qName(set.governing)}.${peak === null ? '' : ` Mit dem zulässigen Wert vergleichst du den grössten Druck: σ_max = ${fixed(peak, d)} kN/m² (${de} ${S.tV}${qName(from.sigmaCase)}).`}`,
+        `The case with ${S.tV}${qName(set.governing)} counts for the eccentricity e.${peak === null ? '' : ` Compare the largest pressure with the allowable value: σ_max = ${fixed(peak, d)} kN/m² (${en} ${S.tV}${qName(from.sigmaCase)}).`}`));
+    }
+    return out + given(tx(`Mit ${S.tV} ist σ_max = ${fixed(eav.sigmaMax, d)} kN/m² statt ${fixed(peakOf(top), d)} kN/m². Im Ergebnis bleibt der Wert ohne ${S.tV} der Hauptwert, der grössere steht als Zusatz dabei. Für den Vergleich mit dem zulässigen Wert ist der grössere der ungünstigere.`,
+      `With ${S.tV}, σ_max = ${fixed(eav.sigmaMax, d)} kN/m² instead of ${fixed(peakOf(top), d)} kN/m². In the result the value without ${S.tV} remains the main value, the larger one is given in addition. For the comparison with the allowable value the larger one is less favourable.`));
   }
   body += pressures(sp, true);
   if (cases) body += caseWithoutQ();
+  if (withEav) body += caseEav();
   if (ctx.explain) {
     body += why(tx('Kern und klaffende Fuge', 'Kern and open joint'), [
       tx('Liegt die Resultierende im mittleren Drittel der Sohle (e ≤ b/6), ist die ganze Sohle gedrückt und der Sohldruck trapezförmig. Liegt sie weiter aussen, würde an der anderen Kante Zug entstehen; der Boden nimmt keinen Zug auf, die Fuge klafft und der Druck verteilt sich als Dreieck über die Länge 3·a_R. Dabei ist a_R der Abstand der Resultierenden vom gedrückten Rand.',
@@ -3267,7 +3688,7 @@ function soilPressureStep(ctx, wall, sym, ep) {
     }
   }
   addStep(ctx, title, body);
-  sketchLast(ctx, 'base', { wall: sketchWall, model: ctx.model, decimals: d, caseQ: drawn });
+  sketchLast(ctx, 'base', { wall: sketchWall, model: ctx.model, decimals: d, caseQ: drawn, eav: applied && withEav });
 }
 
 function settlementStep(ctx, wall, sym) {
@@ -3296,7 +3717,7 @@ function settlementStep(ctx, wall, sym) {
   body += sk('t_s', eq(plain(resultTex('M_{E,m}', `\\dfrac{\\Sigma h_i}{\\Sigma h_i / M_{E,i}} = \\dfrac{${hs}}{${cs}}`, set.MEm, d, 'MN/m^2', Number(hs) / Number(cs)))));
   body += note(tx('M_E,m ist das harmonische Mittel der Steifemoduln über die Einflusstiefe unter der Sohle.', 'M_E,m is the harmonic mean of the constrained moduli over the influence depth below the base.'));
   // Setzung immer mit dem Fall mit der Auflast (grössere Pressung, Entscheid 08.12.2026)
-  const top = wall.soilPressure;
+  const top = wall.soilPressureEav ? wall.soilPressureEav.without : wall.soilPressure; // Setzung ohne E_av
   const sp = top && top.cases && top.cases.withQ ? top.cases.withQ : top;
   const gaping = sp && sp.gaping;
   const p = fixed(set.p, d);
@@ -3323,6 +3744,7 @@ function settlementStep(ctx, wall, sym) {
       'The settlement uses the surcharge q: it gives the larger base pressure. The case without q only counts for the base pressure (position of the resultant).',
     ));
   }
+  if (wall.soilPressureEav && (wall.soilPressureEav.applied || wall.soilPressureEav.larger)) body += note(tx('Die Setzung rechnet mit dem Sohldruck ohne E_av.', 'The settlement uses the base pressure without E_av.'));
   if (sp && finite(sp.U) && sp.U > 0) {
     body += note(tx(
       'Mit Grundwasser ist p der wirksame Sohldruck (ohne den Wasserdruck U): Nur er drückt das Korngerüst zusammen; der Steifemodul M_E gilt für wirksame Spannungen.',
@@ -3419,6 +3841,7 @@ function wallSteps(model, ep, wall, opts) {
         momentStep(ctx, wall, sym, ep);
       }
       if (wall.tipping || wall.sliding) head('proofs');
+      if (wall.vertical && wall.vertical.lift && (wall.tipping || wall.sliding)) upliftEavStep(ctx, wall);
       if (wall.tipping) tippingStep(ctx, wall, sym);
       if (wall.sliding) slidingStep(ctx, wall, sym);
       if (wall.sliding && wall.sliding.deep) deepSlidingStep(ctx, wall, ep);

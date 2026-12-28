@@ -2,7 +2,7 @@
 // Der Erddruck kommt hier aus kleinen Fixtures nach dem Schema EP (docs/web/ARCHITEKTUR.md) mit vorgegebenem K;
 // ist web/js/earth-pressure.js vorhanden, rechnet die letzte Gruppe zusätzlich mit dem echten Modul.
 // Zahlenwerte der Referenzfälle stammen aus tools/reference_case_checks.js (Rechenergebnisse, keine Tabellen).
-import { emptyModel, defaultModel, defaultWall } from './model.js';
+import { emptyModel, defaultModel, defaultWall, sanitizeModel } from './model.js';
 import {
   computeWall, wallEmbedment, wallBaseDepth, wallAxisWithFallback, wallTippingValues, wallSlidingValues, wallDeepSlidingValues,
   wallSettlementFromProfile, WALL_GAMMA_CONCRETE, WALL_GAMMA_PASSIVE, WALL_GAMMA_G_SLIDING, WALL_GAMMA_E_INF,
@@ -132,6 +132,194 @@ const collect = (result) => {
 };
 const run = (c, options) => collect(computeWall(c.model, c.ep, options));
 const hasCode = (list, code) => list.some((item) => item.code === code);
+
+// Senkrechter Erddruck E_av (Entscheide 28.12.2026). Hebt er die Mauer an (Wandrücken überhängend, α > δ), zählt er in jedem
+// Nachweis, der damit schlechter wird; drückt er nach unten, bleibt er weg, und σ_max mit E_av steht als Zusatz da.
+const RAD = Math.PI / 180;
+const eavModel = (patch, wallPatch, layers) => {
+  const base = emptyModel();
+  return sanitizeModel({ ...base, mode: 'wall', q: 0, gws: null, alpha: 0, beta: 0, ...patch, layers: layers.map((x, id) => ({ id, side: 'active', c: 0, ME: null, ...x })),
+    wall: { ...base.wall, axis: 'toeL', crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, ...wallPatch } });
+};
+const eavRun = (model) => { const ep = computeEarthPressure(model, wallEarthPressureOptions(model)); return { ep, wall: computeWall(model, ep) }; };
+
+// Handrechnung mit eigenen Zahlen
+function verticalPressureGroup() {
+  const checks = [];
+  // Mauer, die sich an den Hang lehnt: H 4 m, D 4.5 m, γ 19, φ 35°, δ 0, α 12°; Fundament 180 × 50 cm, Wand unten 120, oben 60 cm
+  const model = eavModel({ H: 4, alpha: 12, delta: '0' }, { pressureOn: 'back', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 120, bWtop: 60, bR: 0 }, [{ h: 9, gamma: 19, phi: 35 }]);
+  const { ep, wall } = eavRun(model);
+  const tan = Math.tan(12 * RAD);
+  const Eh = 0.5 * 19 * ep.active.parts[0].K * 4.5 ** 2;
+  const V = -Eh * tan;
+  // Dreieck, bei z = 4 m geteilt: oben am Wandrücken im Schwerpunkt z = 4·2/3, unten am Fersenende
+  const k = 4 / 4.5;
+  const x = k ** 2 * (1.8 + (4 / 3) * tan) + (1 - k ** 2) * 1.8;
+  checks.push(check(near(wall.vertical.V, V, 1e-9) && near(wall.vertical.x, x, 1e-9) && wall.vertical.lift, `Überhängend, δ = 0: E_av = −E_ah·tan 12° = ${V.toFixed(3)} kN/m bei x = ${x.toFixed(3)} m, hebt an`));
+  // Gewicht: Fundament 1.8 × 0.5 m, Wand als Trapez (Rücken x = 1.8 + y·tan 12°, Breite 1.2 − 0.15·y)
+  const G = 25 * (1.8 * 0.5 + ((1.2 + 0.6) / 2) * 4);
+  let Mwall = 0;
+  for (let i = 0; i < 4000; i += 1) { const y = (i + 0.5) / 1000; const w = 1.2 - 0.15 * y; Mwall += (w * (1.8 + y * tan - w / 2)) / 1000; }
+  const Mstb = 25 * (1.8 * 0.5 * 0.9 + Mwall);
+  const Mdst = Eh * 1.5;
+  const FK = (0.9 * Mstb) / (1.35 * Mdst + 1.35 * Math.abs(V) * x);
+  const FG = ((0.8 * G - 1.35 * Math.abs(V)) * Math.tan(35 * RAD)) / 1.2 / (1.35 * Eh);
+  checks.push(check(near(wall.tipping.S, FK, 1e-6) && near(wall.tipping.lift.design, 1.35 * Math.abs(V) * x, 1e-9), `Kippen mit 1.35·|M_av|: F_K = ${FK.toFixed(3)} (App ${wall.tipping.S.toFixed(3)})`));
+  checks.push(check(near(wall.sliding.F, FG, 1e-9) && wall.sliding.ok === false && wall.sliding.Fwithout > 1, `Gleiten mit V_d − 1.35·|E_av|: F_G = ${FG.toFixed(3)} < 1.0, ohne E_av ${wall.sliding.Fwithout.toFixed(3)} (App ${wall.sliding.F.toFixed(3)})`));
+  // Sohldruck: ohne Faktoren, je Satz von Hand. Hier wird e mit E_av kleiner: Es zählt der Satz ohne E_av
+  const sigma = (N, M, b) => { const e = Math.abs(b / 2 - M / N); return { e, s: (N / b) * (1 + (6 * e) / b) }; };
+  const [s0, s1] = [sigma(G, Mstb - Mdst, 1.8), sigma(G + V, Mstb - Mdst + V * x, 1.8)];
+  const eav = wall.soilPressureEav;
+  checks.push(check(near(eav.without.sigmaMax, s0.s, 1e-4) && near(eav.with.sigmaMax, s1.s, 1e-4) && s1.e < s0.e && !eav.applied && !eav.larger && wall.soilPressure === eav.without,
+    `Sohldruck: ohne E_av ${s0.s.toFixed(2)}, mit E_av ${s1.s.toFixed(2)} kN/m²; der ungünstigere zählt`));
+
+  // Übliche Mauer mit Ferse: E_av drückt nach unten und bleibt in Kippen, Gleiten und Hauptwert weg; σ_max mit E_av ist der Zusatz
+  const usual = eavRun(eavModel({ H: 3, delta: '2/3' }, { pressureOn: 'heel', hW: 300, hFL: 40, hFM: 40, hFR: 40, bL: 70, bW: 30, bWtop: 30, bR: 180 }, [{ h: 9, gamma: 21, phi: 30 }]));
+  const w = usual.wall;
+  const Eu = 0.5 * 21 * usual.ep.active.parts[0].K * 3.4 ** 2;
+  const Vu = Eu * Math.tan(20 * RAD);
+  const Gu = 25 * (2.8 * 0.4 + 0.3 * 3) + 21 * 1.8 * 3;
+  const Mu = 25 * (2.8 * 0.4 * 1.4 + 0.3 * 3 * 0.85) + 21 * 1.8 * 3 * (1 + 1.8 / 2); // Erde: Mitte der Ferse ab der Spornspitze
+  const mH = (Eu * 3.4) / 3;
+  checks.push(check(near(w.vertical.V, Vu, 1e-9) && near(w.vertical.x, 2.8, 1e-9) && !w.vertical.lift && !w.tipping.lift && !w.sliding.lift, `Übliche Mauer: E_av = ${Vu.toFixed(2)} kN/m nach unten am Fersenende, in Kippen und Gleiten nicht angesetzt`));
+  checks.push(check(near(w.tipping.S, (0.9 * Mu) / (1.35 * mH), 1e-9) && near(w.sliding.F, (0.8 * Gu * Math.tan(30 * RAD)) / 1.2 / (1.35 * Eu), 1e-9), `… F_K = ${w.tipping.S.toFixed(3)} und F_G = ${w.sliding.F.toFixed(3)} wie ohne E_av`));
+  const [u0, u1] = [sigma(Gu, Mu - mH, 2.8), sigma(Gu + Vu, Mu - mH + Vu * 2.8, 2.8)];
+  checks.push(check(near(w.soilPressure.sigmaMax, u0.s, 1e-9) && near(w.soilPressureEav.sigmaMax, u1.s, 1e-9) && w.soilPressureEav.larger && !w.soilPressureEav.applied,
+    `… σ_max = ${u0.s.toFixed(2)} kN/m² bleibt der Hauptwert, mit E_av ${u1.s.toFixed(2)} kN/m² als Zusatz`));
+  // δ = 0 an der lotrechten Ebene: kein senkrechter Anteil
+  const none = eavRun(eavModel({ H: 3, delta: '0' }, { pressureOn: 'heel', hW: 300, hFL: 40, hFM: 40, hFR: 40, bL: 70, bW: 30, bWtop: 30, bR: 180 }, [{ h: 9, gamma: 21, phi: 30 }])).wall;
+  checks.push(check((!none.vertical || Math.abs(none.vertical.V) < 1e-12) && !(none.soilPressureEav && none.soilPressureEav.larger), 'δ = 0 an der lotrechten Ebene: kein E_av, kein Zusatz'));
+  return { title: 'Stützmauer: senkrechter Erddruck E_av (Entscheide 28.12.2026, Handrechnung)', checks };
+}
+
+// Handrechnung zum Gleiten: Fugen unter der Nocke, gedrückte Breite b_c mit Kohäsion, Rest der Kohäsion
+function verticalPressureJoints() {
+  const checks = [];
+  const tan = (deg) => Math.tan(deg * RAD);
+  // Nocke 40 × 45 cm, 50 cm hinter der Spornspitze: γ 20, φ 32°, δ 0, α 15°, D 4.1 m, z_UK 4.55 m
+  const { ep, wall } = eavRun(eavModel({ H: 3.6, alpha: 15, delta: '0' }, { pressureOn: 'back', hW: 360, hFL: 50, hFM: 50, hFR: 50, bL: 80, bW: 130, bWtop: 50, bR: 0, keyX: 50, keyB: 40, keyT: 45 }, [{ h: 12, gamma: 20, phi: 32 }]));
+  const K = ep.active.parts[0].K;
+  const force = (z) => 0.5 * 20 * K * z ** 2; // E_ah bis zur Tiefe z
+  const { sliding: s } = wall;
+  const [deep, level] = [s.deep, s.level];
+  const psi = Math.atan(0.45 / 0.5);
+  const Vd = 0.8 * (s.N + 20 * 0.5 * 0.5 * 0.45) - 1.35 * force(4.1) * tan(15);
+  const Nd = Vd * Math.cos(psi) + deep.H * Math.sin(psi);
+  const Td = deep.Hd * Math.cos(psi) - Vd * Math.sin(psi);
+  checks.push(check(s.lift && !deep.skipped && near(deep.H, force(4.1), 1e-9) && near(deep.Hd, 1.35 * force(4.1), 1e-9) && near(deep.N, Nd, 1e-9) && near(deep.Td, Td, 1e-9),
+    `Tiefere Fuge: V_d − 1.35·|E_av| in N′ = ${Nd.toFixed(3)} (App ${deep.N.toFixed(3)}) und T_d = ${Td.toFixed(3)} (App ${deep.Td.toFixed(3)}) kN/m`));
+  const NUK = 0.8 * level.V - 1.35 * force(4.55) * tan(15);
+  checks.push(check(near(level.depth, 4.55, 1e-9) && near(level.N, NUK, 1e-9) && near(level.Td, 1.35 * force(4.55), 1e-9),
+    `Waagrechte Fuge: E_av bis z_UK = 4.55 m, V′_d = ${NUK.toFixed(3)} (App ${level.N.toFixed(3)}), nicht nur bis zur Sohle (${(0.8 * level.V - 1.35 * force(4.1) * tan(15)).toFixed(3)})`));
+
+  // Kohäsion nur auf der gedrückten Breite: Sand bis zur Sohle, darunter Boden mit c 12; Resultierende mit E_av und M_av
+  const model = eavModel({ H: 3.6, alpha: 15, delta: '0' }, { pressureOn: 'back', hW: 360, hFL: 50, hFM: 50, hFR: 50, bL: 20, bW: 80, bWtop: 50, bR: 0, slidingCohesion: true }, [{ h: 4.1, gamma: 20, phi: 32 }, { h: 8, gamma: 20, phi: 24, c: 12 }]);
+  const cut = eavRun(model).wall;
+  const cw = cut.sliding.cohesionWidth;
+  const E = force(4.1);
+  // Dreieck bis zur Sohle, bei OK Fundament (z = 3.6 m) geteilt: oben am Wandrücken, unten am Fersenende
+  const k = 3.6 / 4.1;
+  const x = k ** 2 * (1 + 1.2 * tan(15)) + (1 - k ** 2) * 1; // b = 1.0 m
+  let [G, MG] = [25 * 0.5, 25 * 0.5 * 0.5];
+  for (let i = 0; i < 3600; i += 1) { const y = (i + 0.5) / 1000; const w = 0.8 - (0.3 * y) / 3.6; G += (25 * w) / 1000; MG += (25 * w * (1 + y * tan(15) - w / 2)) / 1000; }
+  const N = G - E * tan(15);
+  const xR = (MG - (E * 4.1) / 3 - E * tan(15) * x) / N;
+  const e = Math.abs(0.5 - xR);
+  const bc = 3 * (0.5 - e); // klaffende Fuge: e > b/6
+  checks.push(check(near(cw.N, N, 1e-6) && near(cw.xR, xR, 1e-6) && !cw.full && near(cw.L, bc, 1e-6) && near(cut.sliding.cDotL, (12 / 1.5) * bc, 1e-5),
+    `Gedrückte Breite mit E_av: x_R = ${xR.toFixed(3)} m, b_c = ${bc.toFixed(3)} m (App ${cw.L.toFixed(3)})`));
+
+  // Kohäsion grösser als der Anteil aus dem Bodengewicht: Der Rest mindert die Auflast, auch im anhebenden Anteil
+  const low = eavRun(eavModel({ H: 1, q: 60, qCategory: 'Q1', alpha: 10, delta: '0' }, { pressureOn: 'back', hW: 100, hFL: 40, hFM: 40, hFR: 40, bL: 40, bW: 80, bWtop: 40, bR: 0 }, [{ h: 9, gamma: 20, phi: 30, c: 5 }]));
+  const [part] = low.ep.active.parts;
+  const soil = 0.5 * 20 * part.K * 1.4 ** 2;
+  const rest = soil - part.Ec;
+  const design = 1.5 * (part.K * 60 * 1.4 + rest) * tan(10);
+  const lift = low.wall.sliding.lift;
+  checks.push(check(part.governs !== 'min' && rest < 0 && lift && near(lift.design, design, 1e-9),
+    `Kohäsion grösser als der Bodenanteil: E_av,d = 1.5·(E_aq − Rest)·tan 10° = ${design.toFixed(3)} kN/m (App ${lift ? lift.design.toFixed(3) : 'ohne'})`));
+  return { title: 'Stützmauer: anhebender Erddruck in den Fugen und mit Kohäsion (Handrechnung 28.12.2026)', checks };
+}
+
+// Gegenprobe: E_av in Streifen direkt aus der Druckfigur, daraus F_K, F_G (ebene Sohle, ohne Nocke) und σ_max, an Zufallsmauern
+function verticalPressureStrips() {
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const between = (a, b, st = 1) => Math.round((a + rnd() * (b - a)) / st) * st;
+  const count = { all: 0, lift: 0, tip: 0, slide: 0, applied: 0, larger: 0 };
+  let worst = 0;
+  const wrong = [];
+  const compare = (name, app, hand) => {
+    const d = Math.abs(app - hand) / Math.max(1, Math.abs(hand));
+    if (d < 5e-3) worst = Math.max(worst, d);
+    else wrong.push(`${name}: App ${app}, Streifen ${hand}`);
+  };
+  for (let run = 0; run < 160; run += 1) {
+    const H = between(2, 5, 0.5);
+    const soil = () => ({ gamma: between(17, 21), phi: between(25, 38), c: pick([0, 0, 4]) });
+    const layers = rnd() < 0.5 ? [{ h: 14, ...soil() }] : [{ h: between(1, H, 0.25), ...soil() }, { h: 12, ...soil() }];
+    const model = eavModel({ H, q: pick([0, 5, 20]), qCategory: pick(['Q1', 'G']), gws: rnd() < 0.3 ? between(1, H, 0.25) : null, alpha: between(-10, 20), delta: pick(['0', '1/3', '2/3']) },
+      { pressureOn: 'back', axis: pick(['toeL', 'toeL', 'heelR']), hW: H * 100, hFL: 50, hFM: 50, hFR: 50, bL: between(20, 120, 10), bW: between(80, 200, 10), bWtop: between(30, 80, 10), bR: pick([0, 0, 40]) }, layers);
+    const { ep, wall } = eavRun(model);
+    if (!wall.ok || !wall.soilPressure || !wall.vertical) continue;
+    count.all += 1;
+    const g = wall.geometry;
+    const joint = g.D - g.hFM;
+    const xOf = (z) => (z > joint ? g.x.heelR : g.x.wallR + (joint - z) * Math.tan(model.alpha * RAD));
+    const ratio = { 0: 0, '1/3': 1 / 3, '2/3': 2 / 3 }[model.delta];
+    const S = { E: [0, 0], q: [0, 0], w: [0, 0] }; // [Kraft, Moment um x = 0], nach unten positiv
+    const add = (key, f, z) => { S[key][0] += f; S[key][1] += f * xOf(z); };
+    const n = 1500;
+    for (const p of ep.active.parts) {
+      const min = p.governs === 'min';
+      const t = Math.tan((ratio * (min ? 40 : p.phi) - model.alpha) * RAD);
+      for (let i = 0; i < n && p.h > 0; i += 1) {
+        const s = (i + 0.5) / n;
+        const z = p.top + s * p.h;
+        const [top, bottom, coh] = min ? [p.min.top, p.min.bottom, 0] : [p.eTop, p.eBottom, (p.Ec || 0) / p.h];
+        const e = top + (bottom - top) * s;
+        const eq = Math.min((min ? p.Kmin : p.K) * model.q, e);
+        if (e - coh > 0) { add('E', ((e - coh - eq) * p.h * t) / n, z); add('q', (eq * p.h * t) / n, z); }
+      }
+    }
+    for (const p of (ep.water && ep.water.parts) || []) {
+      const h = p.bottom - p.top;
+      for (let i = 0; i < n; i += 1) { const s = (i + 0.5) / n; add('w', ((p.eTop + (p.eBottom - p.eTop) * s) * h * Math.tan(-model.alpha * RAD)) / n, p.top + s * h); }
+    }
+    const V = S.E[0] + S.q[0] + S.w[0];
+    const M = S.E[1] + S.q[1] + S.w[1];
+    compare('E_av', wall.vertical.V, V);
+    compare('M_av', wall.vertical.M, M);
+    const lift = V < -1e-9;
+    const { tipping: t, sliding: s, axis } = wall;
+    // Boden zuerst mit der Kohäsion verrechnet: Ein Rest gegen die Auflast mindert sie, der Bemessungswert ist nie negativ
+    const factored = (E, q, w, [gE, gQ, gW]) => { const rest = E < 0 && q > 0 ? [0, Math.max(0, q + E)] : [E, q]; return Math.max(0, gE * rest[0] + gQ * rest[1] + gW * w); };
+    if (lift) count.lift += 1;
+    if (t.lift) count.tip += 1;
+    if (s.lift) count.slide += 1;
+    if (wall.soilPressureEav.applied) count.applied += 1;
+    if (wall.soilPressureEav.larger) count.larger += 1;
+    if (!lift && (t.lift || s.lift || wall.soilPressureEav.applied)) wrong.push('angesetzt, ohne dass E_av anhebt');
+    const over = ([f, m]) => f * axis.x - m; // kippend positiv um die Kippachse
+    const Mlift = lift ? factored(over(S.E), over(S.q), over(S.w), [t.gammaE, t.gammaQ, t.gammaW]) : 0;
+    const base = wallTippingValues({ ...t }).MdriveDesign;
+    if (base + Mlift > 1e-6) compare('F_K', t.S, Math.max(0, t.MstabDesign) / (base + Mlift));
+    const U = wall.uplift ? wall.uplift.U : 0;
+    const Vlift = lift ? factored(-S.E[0], -S.q[0], -S.w[0], [s.gammaE, s.gammaQ, s.gammaW]) : 0;
+    if (s.denominator > 1e-6) compare('F_G', s.F, (Math.max(0, 0.8 * s.N - Vlift - 1.2 * U) * Math.tan(s.sole.phi * RAD)) / s.gammaPhi / s.denominator);
+    // Sohldruck mit q: derselbe Satz, E_av dazu
+    const [a, b] = [wall.soilPressureEav.without, wall.soilPressureEav.with].map((x) => (x.cases ? x.cases.withQ : x));
+    const N = a.V - (a.U || 0) + V;
+    const e = Math.abs(a.b / 2 - (a.Mv.total + a.Mh - (a.MU || 0) + M) / N);
+    if (N > 0 && b.valid && e < a.b / 2 - 1e-6) compare('σ_max', b.sigmaMax, e <= a.b / 6 ? (N / a.b) * (1 + (6 * e) / a.b) : (2 * N) / (3 * (a.b / 2 - e)));
+    else if (b.valid) wrong.push('Sohldruck mit E_av: gültig, obwohl die Resultierende ausserhalb liegt');
+  }
+  return { title: 'Stützmauer: senkrechter Erddruck E_av in Streifen (Entscheide 28.12.2026)', checks: [
+    check(!wrong.length, `${count.all} Zufallsmauern: E_av, M_av, F_K, F_G und σ_max wie aus den Streifen (grösste Abweichung ${worst.toExponential(1)})${wrong.length ? ` – ${wrong.length} falsch: ${wrong.slice(0, 4).join('; ')}` : ''}`),
+    check(count.all > 100 && count.lift > 30 && count.tip > 15 && count.slide > 30 && count.applied > 3 && count.larger > 10, `Abgedeckt: ${JSON.stringify(count)}`),
+  ] };
+}
 
 export async function testGroups() {
   const groups = [];
@@ -1605,6 +1793,11 @@ export async function testGroups() {
   } catch (error) {
     groups.push({ title: 'Stützmauer: Kohäsion unter der Kippachse (Rechenprüfung 26.12.2026)', checks: [check(false, `Erddruckmodul: ${error.message}`)] });
   }
+
+  // ---------- Entscheide 28.12.2026: senkrechter Erddruck E_av (mit dem echten Erddruckmodul) ----------
+  groups.push(verticalPressureGroup());
+  groups.push(verticalPressureStrips());
+  groups.push(verticalPressureJoints());
 
   // ---------- Meldungen ----------
   {

@@ -1079,76 +1079,53 @@ const minTiltGiven = (kind, ratio, poly) => (kind === 'active' && Math.abs(ratio
 const upwardGiven = (names) => given(L(`${names.html.V} ist negativ: Der senkrechte Anteil wirkt auf die Wand nach oben (${names.html.R} ist nach oben geneigt).`,
   `${names.html.V} is negative: the vertical component acts upwards on the wall (${names.html.R} is inclined upwards).`));
 
-// Stützmauer: Vom Erddruck gehen nur die waagrechten Kräfte in die Nachweise ein (Entscheid des Nutzers). Der Satz sagt,
-// was das Weglassen von E_av bedeutet. Beim Gleiten entscheidet das Vorzeichen, beim Kippen das Moment um die gewählte
-// Kippachse (wallVerticalMoment); der Sohldruck kann mit E_av grösser werden (Gegenprüfung 28.12.2026)
-// Moment der senkrechten Anteile E_h,i · tan θ_i um die Kippachse, > 0 haltend; null: nicht bestimmbar.
-// Wirkt der Erddruck auf den Wandrücken, liegt die Rückseite unter OK Fundament am Fersenende (xAt in
-// retaining-wall.js): Jede Teilkraft wird dort geteilt, sonst entschiede die Einteilung in Schichten über den Satz.
-export function wallVerticalMoment(wall, poly) {
-  if (!wall || !wall.axis || !finite(wall.axis.x) || !Array.isArray(wall.pressures) || !wall.geometry || !wall.geometry.x) return null;
-  const tan = (deg) => Math.tan((deg * Math.PI) / 180);
-  const g = wall.geometry;
-  const back = !(wall.pressurePlane && wall.pressurePlane.heel);
-  const joint = g.D - g.hFM; // Tiefe von OK Fundament
-  let M = 0;
-  for (const p of wall.pressures) {
-    if (p.side === 'passive' || (p.side !== 'active' && p.type !== 'water')) continue;
-    if (!finite(p.x) || !finite(p.F)) return null;
-    let theta = -poly.alpha;
-    if (p.type !== 'water') {
-      const item = (poly.items || []).find((o) => o.nr === p.nr && (o.piece || 0) === (p.piece || 0));
-      theta = item ? item.theta : poly.theta;
-    }
-    let x = p.x;
-    const h = p.hPressure > 0 ? p.hPressure : p.h;
-    const z0 = p.top + (p.tStart || 0);
-    if (back && z0 < joint - EPS && z0 + h > joint + EPS) {
-      // Druck a + b·t über die Höhe h (t = 0 bis 1), geteilt bei t = k: oben der Schwerpunkt am Wandrücken, unten das Fersenende
-      const [a, b] = p.type === 'tri' ? [0, 1] : p.type === 'water' ? [p.eStart, p.eEnd - p.eStart] : [1, 0];
-      const k = (joint - z0) / h;
-      const all = a + b / 2;
-      const upper = a * k + (b * k * k) / 2;
-      const first = (a * k * k) / 2 + (b * k * k * k) / 3;
-      if (all > 0) x = (upper * (g.x.wallR + joint * tan(poly.alpha) - z0 * tan(poly.alpha)) - first * h * tan(poly.alpha) + (all - upper) * g.x.heelR) / all;
-    }
-    M += (p.type === 'cohesion' ? -Math.abs(p.F) : Math.abs(p.F)) * tan(theta) * (x - wall.axis.x);
-  }
-  return M;
-}
+// Stützmauer (Entscheide 28.12.2026): Drückt E_av nach unten, zählt er in den Nachweisen nicht; der Sohldruck zeigt σ_max mit E_av als
+// Zusatz, wenn der Wert grösser ist. Hebt er die Mauer an, zählt er in jedem Nachweis, der damit schlechter wird (eigener Schritt).
+// Werte aus computeWall: wall.vertical (V nach unten positiv, M um die Spornspitze), wall.soilPressureEav
+const wallLifts = (ctx) => Boolean(ctx.area === 'wall' && ctx.wall && ctx.wall.vertical && ctx.wall.vertical.lift);
+// Setzt mindestens ein Nachweis den anhebenden Erddruck an?
+const liftCounts = (wall) => Boolean(wall && ((wall.tipping && wall.tipping.lift) || (wall.sliding && wall.sliding.lift) || (wall.soilPressureEav && (wall.soilPressureEav.applied || wall.soilPressureEav.larger))));
 function wallForceNote(ctx, names, poly) {
   if (ctx.area !== 'wall') return '';
   const V = names.html.V;
+  const { vertical, soilPressureEav: eav, axis } = ctx.wall || {};
+  if (poly.Ev < 0 && !liftCounts(ctx.wall)) {
+    return given(L(`${V} hebt die Mauer an. Er zählt in jedem Nachweis, der mit ihm schlechter wird; hier ist das keiner (Schritt „Anhebender Erddruck“).`,
+      `${V} lifts the wall. It counts in every check that becomes worse with it; here there is none (step “Uplifting earth pressure”).`));
+  }
+  if (poly.Ev < 0) {
+    return given(L(`${V} hebt die Mauer an und ist damit ungünstig. Er zählt darum in jedem Nachweis, der mit ihm schlechter wird (Schritt „Anhebender Erddruck“).`,
+      `${V} lifts the wall and is therefore unfavourable. That is why it counts in every check that becomes worse with it (step “Uplifting earth pressure”).`));
+  }
   const only = poly.withWater
     ? L(`Vom Erddruck und Wasserdruck hinter der Mauer gehen nur die waagrechten Kräfte (${names.html.h} und W) in die Nachweise ein.`, `Of the earth and water pressure behind the wall, only the horizontal forces (${names.html.h} and W) enter the checks.`)
     : L(`Vom Erddruck auf die Mauer geht nur ${names.html.h} in die Nachweise ein.`, `Of the earth pressure on the wall, only ${names.html.h} enters the checks.`);
+  const base = !eav ? ''
+    : eav.larger ? L(` Der Druck auf den Boden wird mit ${V} grösser: Der Schritt „Sohldruck“ zeigt diesen Wert als Zusatz.`, ` The pressure on the soil becomes larger with ${V}: the step “Base pressure” gives this value in addition.`)
+      : L(` Der grösste Sohldruck wird mit ${V} nicht grösser.`, ` The largest base pressure does not become larger with ${V}.`);
   // Boden nach unten, Wasser an der überhängenden Wand nach oben, Summe nach unten: keine Aussage zur Seite
-  if (poly.Ev > 0 && waterTilted(poly) && poly.Evw * poly.EvWater < 0) {
-    return given(L(`${only} ${V} ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen auf der sicheren Seite liegt, sagt die App nicht.`,
-      `${only} ${V} is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side.`));
+  if (waterTilted(poly) && poly.Evw * poly.EvWater < 0) {
+    return given(L(`${only} ${V} ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen beim Kippen und Gleiten auf der sicheren Seite liegt, sagt die App nicht.${base}`,
+      `${only} ${V} is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side for overturning and sliding.${base}`));
   }
-  const M = wallVerticalMoment(ctx.wall, poly);
+  const M = vertical && axis ? vertical.M - vertical.V * axis.x : null; // um die Kippachse, > 0 haltend
   const tol = 1e-6 * Math.max(1, Math.abs(poly.Ev));
-  const base = L('Der Sohldruck kann mit diesem Anteil grösser werden.', 'With this component the base pressure can become larger.');
-  if (poly.Ev > 0) {
-    if (M !== null && M > tol) {
-      return given(L(`${only} ${V} drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. ${base}`,
-        `${only} ${V} acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there. ${base}`));
-    }
-    const tip = M === null ? '' : M < -tol
-      ? L(' Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite.', ' About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side.')
-      : L(' Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse.', ' This component does not change overturning, as it passes through the chosen overturning axis.');
-    return given(L(`${only} ${V} drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite.${tip} ${base}`,
-      `${only} ${V} acts downwards and would help against sliding; leaving it out is generally on the safe side there.${tip} ${base}`));
+  if (M !== null && M > tol) {
+    return given(L(`${only} ${V} drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite.${base}`,
+      `${only} ${V} acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there.${base}`));
   }
-  return given(M !== null && M < -tol
-    ? L(`${only} ${V} hebt die Mauer an und wäre beim Kippen und Gleiten ungünstig: Das Weglassen liegt hier nicht auf der sicheren Seite. ${base}`,
-      `${only} ${V} lifts the wall and would be unfavourable for overturning and sliding: leaving it out is not on the safe side here. ${base}`)
-    : L(`${only} ${V} hebt die Mauer an und wäre beim Gleiten ungünstig: Das Weglassen liegt dort nicht auf der sicheren Seite. ${base}`,
-      `${only} ${V} lifts the wall and would be unfavourable for sliding: leaving it out is not on the safe side there. ${base}`));
+  const tip = M === null ? '' : M < -tol
+    ? L(' Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite.', ' About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side.')
+    : L(' Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse.', ' This component does not change overturning, as it passes through the chosen overturning axis.');
+  return given(L(`${only} ${V} drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite.${tip}${base}`,
+    `${only} ${V} acts downwards and would help against sliding; leaving it out is generally on the safe side there.${tip}${base}`));
 }
-// Untertitel bei der Stützmauer: E_av (E_av,ges) zählt nicht, E_ah und W sehr wohl
-const polygonSub = (ctx, names, text) => (ctx.area === 'wall' ? L(`${names.html.V} zur Information, nicht in den Nachweisen`, `${names.html.V} for information, not used in the checks`) : text);
+// Untertitel bei der Stützmauer: E_ah und W zählen immer; E_av (E_av,ges) nur, wenn er die Mauer anhebt
+const polygonSub = (ctx, names, text) => (ctx.area !== 'wall' ? text : wallLifts(ctx)
+  ? liftCounts(ctx.wall)
+    ? L(`${names.html.V} hebt die Mauer an und zählt in den Nachweisen`, `${names.html.V} lifts the wall and counts in the checks`)
+    : L(`${names.html.V} hebt die Mauer an, macht hier aber keinen Nachweis schlechter`, `${names.html.V} lifts the wall but makes no check worse here`)
+  : L(`${names.html.V} zur Information, nicht in den Nachweisen`, `${names.html.V} for information, not used in the checks`));
 // Stützmauer mit Ferse: Die Ebene ist nur gedacht, dort reibt Boden an Boden
 const heelPlane = (ctx) => (ctx.area === 'wall' && ctx.ep.plane && ctx.ep.plane.heel ? ctx.ep.plane : null);
 const heelWhy = () => L('Die Ebene durch das Fersenende ist nur gedacht: Der Erdkeil dahinter rutscht nach unten und reibt am Boden über der Ferse. Die App nimmt dafür denselben Wandreibungswinkel δ an wie an der Wand; darum ist die Kraft geneigt.',

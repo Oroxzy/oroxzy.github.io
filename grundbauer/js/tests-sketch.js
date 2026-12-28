@@ -559,6 +559,9 @@ export function testGroups() {
     // Stützmauer: Verknüpfung Rechnung ↔ Skizze (data-sk) und die neuen Bilder
     {
       const checks = [];
+      const LEAN = { pressureOn: 'back', bL: 90, bW: 150, bWtop: 60, bR: 40 };
+      const OVERHANG = { hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 140, bWtop: 40, bR: 60 };
+      const OVER = [[1.4, 19, 32], [1.6, 20, 30], [9, 21, 34]].map(([h, gamma, phi], id) => ({ id, side: 'active', h, gamma, phi, c: 0, ME: 30 }));
       const variants = [
         ['Beispiel', () => {}],
         ['Grundwasser, Kohäsion, Gelände 10°', (m) => { m.gws = 3; m.beta = 10; m.layers[0].c = 5; m.wall.crown = 30; }],
@@ -583,6 +586,12 @@ export function testGroups() {
             { id: 3, side: 'active', h: 10, gamma: 20, phi: 10, c: 0, ME: 40 });
         }],
         ['Schubnocke, geneigte Sohle und Grundwasser', (m) => { Object.assign(m.wall, { soleAngle: 6, keyX: 200, keyB: 60, keyT: 40 }); m.gws = 2.5; }],
+        // Entscheide 28.12.2026: E_av hebt die Mauer an (eigener Schritt mit Skizze)
+        ['anhebender Erddruck', (m) => { Object.assign(m, { alpha: 14, delta: '0' }); Object.assign(m.wall, LEAN); }],
+        ['anhebender Erddruck, Grundwasser, Kippachse Wand links', (m) => { Object.assign(m, { alpha: 14, delta: '1/3', gws: 2 }); Object.assign(m.wall, LEAN, { axis: 'wallL' }); }],
+        ['anhebender Erddruck, ohne Ferse', (m) => { Object.assign(m, { alpha: 20, delta: '0' }); Object.assign(m.wall, LEAN, { bR: 0 }); }],
+        ['Überhang mit Ferse', (m) => { m.layers.splice(0, m.layers.length, ...OVER); Object.assign(m, { H: 4, alpha: 16, delta: '0', gws: 2.4 }); Object.assign(m.wall, LEAN, OVERHANG); }],
+        ['Überhang ohne Ferse, Gelände 8°', (m) => { m.layers.splice(0, m.layers.length, ...OVER); Object.assign(m, { H: 4, alpha: 16, beta: 8, delta: '0', gws: 2.4 }); Object.assign(m.wall, LEAN, OVERHANG, { bR: 0, pressureOn: 'heel' }); }],
       ];
       const runs = {};
       for (const [name, change] of variants) {
@@ -752,6 +761,69 @@ export function testGroups() {
       const dimBack = figOf('Wandrücken', 'dimensions');
       checks.push(check(dimBack && svgText(dimBack.svg).includes('Wandrücken') && !svgText(dimBack.svg).includes('Ebene'), 'Abmessungen, Wahl „Wandrücken“: Wandrücken statt Ebene'));
       // ohne Ferse: Boden hinter der Wand (beide aktiven Schichten bis unter die Sohle sichtbar)
+      // Entscheide 28.12.2026: eigene Skizze zum anhebenden Erddruck, Pfeil E_av auch beim Kippen; bei üblichen Mauern nichts davon
+      {
+        const text = (f) => (f ? f.svg.replace(/<tspan[^>]*>|<\/tspan>/g, '').replace(/<[^>]+>/g, '|') : '');
+        const [up, tip, wet, wetTip] = [['anhebender Erddruck', 'upliftEav'], ['anhebender Erddruck', 'tipping'], ['anhebender Erddruck, Grundwasser, Kippachse Wand links', 'upliftEav'], ['anhebender Erddruck, Grundwasser, Kippachse Wand links', 'tipping']].map(([n, k]) => figOf(n, k));
+        checks.push(check(up && /E_?av = [−-]\d/.test(text(up)) && /x_?av = \d/.test(text(up)) && !/x_?av − x_?K/.test(text(up)), 'Anhebender Erddruck: Skizze mit E_av und x_av ab der Kippachse'));
+        checks.push(check(wet && /E_?av,ges = [−-]\d/.test(text(wet)) && /x_?av − x_?K = /.test(text(wet)), 'Anhebender Erddruck mit Wasser: E_av,ges, Kippachse an der Wand mit x_av − x_K'));
+        const share = (name) => runs[name].wall.tipping.lift.design.toFixed(2);
+        checks.push(check(tip && wetTip && skIds(tip.svg).includes('E_av') && /\|E_?av\|/.test(text(tip)) && text(tip).includes(` + ${share('anhebender Erddruck')}`)
+          && /\|E_?av,ges\|/.test(text(wetTip)) && text(wetTip).includes(share('anhebender Erddruck, Grundwasser, Kippachse Wand links')), `Kippen mit anhebendem Erddruck: Pfeil E_av und Summand M_av,d = ${share('anhebender Erddruck')}`));
+        // Boden hinter der überhängenden Wand: rechts der schrägen Rückseite, bis über die Krone hinaus sichtbar (er lag unter der Wand)
+        const behind = (f) => {
+          const polys = (cls) => [...f.svg.matchAll(/<polygon class="([^"]*)" points="([^"]+)"/g)].filter((m) => new RegExp(`(^| )(${cls})( |$)`).test(m[1])).map((m) => m[2].trim().split(/\s+/).map((p) => p.split(',').map(Number)));
+          const top = (list) => Math.min(...list.map((p) => p[1]));
+          const back = polys('gb-concrete').sort((a, b) => top(a) - top(b))[0]; // Wand: das höchste Vieleck
+          const [yTop, yLow] = [top(back), Math.max(...back.map((p) => p[1]))];
+          const right = (y) => Math.max(...back.filter((p) => Math.abs(p[1] - y) < 0.2).map((p) => p[0]));
+          const line = (y) => right(yLow) + ((right(yTop) - right(yLow)) * (yLow - y)) / (yLow - yTop);
+          const soil = polys('gb-layer|gb-soil-tint').filter((list) => Math.max(...list.map((p) => p[0])) > right(yLow) + 1);
+          return { n: soil.length, ok: soil.every((list) => list.every(([x, y]) => y > yLow - 0.2 || x >= line(y) - 1)), far: Math.max(...soil.flat().map((p) => p[0])) > right(yTop) + 10 };
+        };
+        const sides = [up, tip, wet, wetTip, ...['dimensions', 'upliftEav', 'tipping', 'sliding'].map((k) => figOf('anhebender Erddruck, ohne Ferse', k))].map(behind);
+        checks.push(check(sides.every((s) => s.n > 0 && s.ok && s.far), `Überhängende Wand: Boden liegt hinter der schrägen Rückseite (${sides.map((s) => `${s.n}${s.ok ? '' : ' falsch'}${s.far ? '' : ' verdeckt'}`).join(', ')})`));
+        // Überall rechts der Rückseite liegt die richtige Schicht (keine Lücke), bis an das geneigte Gelände; die Wasserlinie beginnt am Wandrücken
+        const covered = (name, beta) => {
+          const f = figOf(name, 'dimensions');
+          const polys = [...f.svg.matchAll(/<polygon class="([^"]*)" points="([^"]+)"([^>]*)/g)].map((m) => ({ cls: m[1], list: m[2].trim().split(/\s+/).map((p) => p.split(',').map(Number)), nr: Number((m[3].match(/--gb-layer-(\d)/) || [])[1]) }));
+          const inside = (list, x, y) => list.reduce((hit, [x1, y1], i) => { const [x2, y2] = list[(i + 1) % list.length]; return (y1 > y) !== (y2 > y) && x < x1 + ((x2 - x1) * (y - y1)) / (y2 - y1) ? !hit : hit; }, false);
+          const ys = (list) => list.map((p) => p[1]);
+          const wallPoly = polys.filter((p) => /gb-concrete( |$)/.test(p.cls)).sort((a, b) => Math.min(...ys(a.list)) - Math.min(...ys(b.list)))[0].list;
+          const [yTop, yLow] = [Math.min(...ys(wallPoly)), Math.max(...ys(wallPoly))];
+          const right = (y) => Math.max(...wallPoly.filter((p) => Math.abs(p[1] - y) < 0.2).map((p) => p[0]));
+          const back = (y) => right(yLow) + ((right(yTop) - right(yLow)) * (yLow - y)) / (yLow - yTop);
+          const soil = polys.filter((p) => /gb-layer( |$)|gb-soil-tint/.test(p.cls) && p.nr);
+          const xMax = Math.max(...soil.flatMap((p) => p.list.map((q) => q[0])));
+          const bounds = OVER.reduce((list, l) => [...list, (list.length ? list[list.length - 1] : 0) + l.h], []);
+          const wrong = [];
+          let probes = 0;
+          for (let y = yTop + 3; y < yLow - 1; y += 4) {
+            const depth = ((y - yTop) / (yLow - yTop)) * (OVERHANG.hW / 100);
+            if (bounds.some((z) => Math.abs(z - depth) < 0.08)) continue;
+            for (const x of [back(y) + 2, (back(y) + xMax) / 2, xMax - 2]) {
+              probes += 1;
+              const hit = soil.filter((p) => inside(p.list, x, y)).pop();
+              if (!hit || hit.nr !== bounds.findIndex((z) => depth < z) + 1) wrong.push(`${depth.toFixed(2)} m: ${hit ? `Schicht ${hit.nr}` : 'leer'}`);
+            }
+          }
+          const rise = (xMax - right(yTop)) * Math.tan((beta * Math.PI) / 180);
+          const top = Math.min(...soil.flatMap((p) => ys(p.list)));
+          if (Math.abs(yTop - rise - top) > 1.5) wrong.push(`Gelände am Rand ${(yTop - top).toFixed(1)} statt ${rise.toFixed(1)}`);
+          const water = [...f.svg.matchAll(/<line[^>]*stroke-dasharray="6 2"[^>]*>/g)].map((m) => ['x1', 'y1', 'x2', 'y2'].map((k) => Number(m[0].match(new RegExp(` ${k}="([-\\d.]+)"`))[1]))).filter(([x1, y1, x2, y2]) => y1 === y2 && x2 > right(yTop) && x1 > right(yLow) - 5);
+          if (!water.length || !water.every(([x1, y1]) => Math.abs(x1 - back(y1)) < 1)) wrong.push(`Wasserlinie ab ${water.map(([x1, y1]) => `${x1} statt ${back(y1).toFixed(1)}`).join(', ') || 'fehlt'}`);
+          return { probes, wrong };
+        };
+        for (const [name, beta] of [['Überhang mit Ferse', 0], ['Überhang ohne Ferse, Gelände 8°', 8]]) {
+          const { probes, wrong } = covered(name, beta);
+          checks.push(check(probes > 50 && !wrong.length, `${name}: richtige Schicht bis an die Rückseite und ans Gelände, Wasserlinie ab der Rückseite (${probes} Punkte)${wrong.length ? ` – ${wrong.slice(0, 4).join(' | ')}` : ''}`));
+        }
+        // Pfeil E_av zeigt nach oben: Die Spitze (erste Ecke des Pfeilkopfs) liegt über dem Schaft
+        const upward = (f) => { const part = f.svg.slice(f.svg.indexOf('<g data-sk="M_dst E_av">')); const [y1, tipY] = [part.match(/<line[^>]*? y1="([\d.]+)"/), part.match(/<(?:path d="M|polygon points=")[\d.]+[ ,]([\d.]+)/)]; return Boolean(y1 && tipY) && Number(tipY[1]) < Number(y1[1]); };
+        checks.push(check(upward(tip) && upward(wetTip), 'Kippen mit anhebendem Erddruck: Pfeil E_av zeigt nach oben'));
+        checks.push(check([up, tip, wet, wetTip].every((f) => !/aria-label="[^"]*[{}\\]/.test(f.svg)), 'Anhebender Erddruck: Bildbeschreibung ohne TeX-Klammern'));
+        checks.push(check(!figOf('Wandrücken', 'upliftEav') && !skIds(figOf('Wandrücken', 'tipping').svg).includes('E_av') && !figOf('Beispiel', 'upliftEav'), 'Übliche Mauer: keine Skizze zum anhebenden Erddruck, kein Pfeil E_av'));
+      }
       const noHeel = ['dimensions', 'moments', 'tipping', 'sliding'].map((k) => figOf('ohne Ferse', k));
       checks.push(check(noHeel.every((f) => f && /--gb-layer-1,/.test(f.svg) && /--gb-layer-2,/.test(f.svg)), 'ohne Ferse: Hinterfüllung in Abmessungen, Momente, Kippen und Gleiten gezeichnet'));
       // Erdlast: Nummern der Teilschichten wie in den Erddruck-Schritten (1.1, 1.2, …), keine anderen

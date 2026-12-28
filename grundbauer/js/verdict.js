@@ -120,6 +120,17 @@ export function betweenText(value, limit, d = 2) {
 export const sigmaCaseOf = (sp) => (sp && sp.cases && sp.sigmaCase && sp.cases[sp.sigmaCase]) || sp;
 // Sind es verschiedene Fälle?
 export const sigmaDiffers = (sp) => Boolean(sp && sp.cases && sp.sigmaCase && sp.sigmaCase !== sp.governing);
+// Name des senkrechten Erddrucks der Mauer (computeWall.vertical) wie im Kräfteparallelogramm, [de, en]: mit einem Anteil des Wassers E_av,ges
+export const eavName = (v) => (v && v.items.some((item) => item.group === 'w' && Math.abs(item.V) > 1e-9) ? ['E_av,ges', 'E_av,tot'] : ['E_av', 'E_av']);
+
+// Liegt die Resultierende E_av im Bereich der Mauer (bis b vor der Spornspitze und b hinter Fersenende oder Krone)? Alle Teile greifen
+// zwischen Fersenende und Krone an; weiter weg liegt sie nur, wenn sich die Teile fast aufheben. Dann ohne x_av und Pfeil
+export function eavPlaced(wall) {
+  const [v, g] = [wall && wall.vertical, wall && wall.geometry];
+  if (!v || !Number.isFinite(v.x) || !(g && g.b > 0)) return false;
+  const top = g.terrainAtWall && g.terrainAtWall.right && Number.isFinite(g.terrainAtWall.right.x) ? g.terrainAtWall.right.x : g.b;
+  return v.x > -g.b && v.x < Math.max(g.b, top) + g.b;
+}
 
 // { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
 export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {

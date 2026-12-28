@@ -64,9 +64,9 @@ const subText = (s) => s.replace(/\\text\{([^}]*)\}/g, '$1').replace(/\\,/g, '')
 function formulaKeys(tex) {
   const keys = [];
   const source = tex.replace(/\\mathord\{/g, '{').replace(/\\text\{\([^)]*\)\}/g, '');
-  for (const m of source.matchAll(/(?<!_|_\{|,)(\\[a-zA-Z]+|(?<![A-Za-z\\])[A-Za-z])(?:'|\^\{?\*\}?)?_(\{(?:[^{}]|\{[^{}]*\})*\}|\\?[A-Za-z0-9]+)/g)) {
+  for (const m of source.matchAll(/(?<!_|_\{|,)(\\[a-zA-Z]+|(?<![A-Za-z\\])[A-Za-z])('|\^\{?\*\}?)?_(\{(?:[^{}]|\{[^{}]*\})*\}|\\?[A-Za-z0-9]+)/g)) {
     const base = m[1].startsWith('\\') ? GREEK[m[1].slice(1)] : m[1];
-    if (base && base !== 'min' && base !== 'max') keys.push(`${base}_${subText(m[2])}`);
+    if (base && base !== 'min' && base !== 'max') keys.push(`${base}${m[2] === "'" && m[3] === 'N' ? '′' : ''}_${subText(m[3])}`); // x′_N (Wasserdruck unter der Nocke) ist nicht x_N
   }
   for (const m of source.matchAll(/(?<!_|_\{|,)\\(varphi|gamma|alpha|beta|delta|theta|sigma|eta|psi)(?![a-zA-Z_])/g)) keys.push(GREEK[m[1]]);
   return keys;
@@ -223,6 +223,47 @@ function coverageChecks() {
     setLanguage(before);
   }
   return { title: 'Erklärt: Formelzeichen aller Beispiele erklärt', checks };
+}
+
+// Anhebender Erddruck (Entscheide 28.12.2026), mit Auflast, Wasser, geneigter Sohle, Sohlkohäsion, Nocke und klaffender Fuge mit
+// Setzung: Jedes Formelzeichen hat einen Begriff. In den Beispielen kommen diese Fälle nicht vor
+function upliftTermChecks() {
+  const checks = [];
+  const before = lang();
+  const terms = termsFor('wall');
+  const cases = [['Auflast und Wasser', { gws: 2, delta: '1/3' }, {}], ['geneigte Sohle', { gws: null, delta: '0' }, { soleAngle: 6 }], ['Nocke', { gws: 2, delta: '0' }, { keyX: 40, keyB: 60, keyT: 50 }],
+    ['alles zusammen', { gws: 2, delta: '0' }, { keyX: 40, keyB: 60, keyT: 50, soleAngle: 6 }], ['klaffende Fuge, Setzung', { gws: 2, delta: '2/3', alpha: 0 }, { pressureOn: 'heel', bL: 30, bW: 60, bR: 120, influenceDepth: 3, Js: 0.8 }]];
+  try {
+    for (const language of ['de', 'en']) {
+      setLanguage(language, { store: false });
+      const missing = new Set();
+      const seen = new Set();
+      for (const [name, patch, wallPatch] of cases) {
+        const model = exampleModel(EXAMPLES.find((e) => e.id === 'stuetzmauer'));
+        Object.assign(model, { H: 4, q: 8, qCategory: 'Q1', alpha: 14, beta: 0, ...patch, layers: [{ ...model.layers[0], side: 'active', h: 9, gamma: 19, phi: 33, c: 4 }] });
+        Object.assign(model.wall, { pressureOn: 'back', axis: 'toeL', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 90, bW: 150, bWtop: 60, bR: 40, soleAngle: 0, slidingCohesion: true, ...wallPatch });
+        const html = withFakeKatex(() => solutionOf(sanitizeModel(model), 'explain'));
+        for (const m of html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)) {
+          const tex = decode(m[1]);
+          const found = texTerms(tex, terms);
+          for (const key of formulaKeys(tex)) {
+            seen.add(key);
+            if (!termForKey(key, found)) missing.add(`${name}: ${key}`);
+          }
+        }
+      }
+      const eav = [...seen].filter((key) => key.includes('av'));
+      checks.push(check(eav.length >= 6 && !missing.size, `${language}: Formelzeichen mit anhebendem Erddruck erklärt (${seen.size}, davon mit „av“: ${eav.join(' ')})${missing.size ? ` – fehlt: ${[...missing].slice(0, 60).join(' | ')}` : ''}`));
+    }
+    // N′ und b′: KaTeX liefert für den Strich nur das Grundzeichen, die Erklärung muss trotzdem die richtige sein
+    const symOf = (key, tex) => { const t = termForKey(key, texTerms(tex, terms)); return t ? String(t.sym) : 'keine'; };
+    const primes = [['N', "N' = N_d - E_{\\text{av},d} = 42.10", /N′/], ['N', "R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}", /N′/], ['b', "W = \\dfrac{b'^2}{6}", /b′/], ['b', "e \\le \\dfrac{b'}{6}", /b′/], ['b', 'e \\le \\dfrac{b}{6}', /b<sub>L/], ['b', 'b = b_L + b_W + b_R', /b<sub>L/]];
+    const off = primes.filter(([key, tex, sym]) => !sym.test(symOf(key, tex))).map(([key, tex]) => `${tex}: ${symOf(key, tex)}`);
+    checks.push(check(!off.length, `N′, b′ und b bekommen je ihre eigene Erklärung${off.length ? ` – ${off.join(' | ')}` : ''}`));
+  } finally {
+    setLanguage(before, { store: false });
+  }
+  return { title: 'Erklärt: Begriffe zum anhebenden Erddruck (Entscheide 28.12.2026)', checks };
 }
 
 // Erdwiderstand nur bis H_k = 0 (Entscheid 26.12.2026): Kein Beispiel zeigt E_ph,k und f_ph, darum ein eigener Fall mit wenig Erde
@@ -386,5 +427,5 @@ function originChecks() {
 }
 
 export function testGroups() {
-  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), limitedPassiveChecks(), wordingChecks(), lengthChecks(), originChecks()];
+  return [tipChecks(), listChecks(), boxChecks(), solutionChecks(), coverageChecks(), limitedPassiveChecks(), upliftTermChecks(), wordingChecks(), lengthChecks(), originChecks()];
 }

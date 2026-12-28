@@ -3,6 +3,7 @@
 // melden sich die Skizzen beim Laden an (unten). solution-wall.js importiert dieses Modul. Läuft ohne DOM (Node-Tests:
 // tests-sketch.js).
 import { L } from './i18n.js';
+import { eavName, eavPlaced } from './verdict.js';
 import { fixed, plain } from '../shared/format.js';
 import { DIM_STYLE, dimSlash } from '../shared/dimension.js';
 import { dimLine, extLine } from './figure.js';
@@ -119,8 +120,8 @@ const wallUsable = (wall) => !!(wall && wall.geometry && fin(wall.geometry.b) &&
 function wallFrame(shape, W, margins, maxH) {
   const pad = Math.max(0.12 * shape.b, 0.25);
   const xMin = -pad;
-  // hinter der Mauer bzw. der Ebene mindestens rund 1 m Boden
-  const xMax = shape.b + Math.max(pad, Math.min(1, 0.45 * shape.b));
+  // hinter der Mauer bzw. der Ebene mindestens rund 1 m Boden; hängt die Wand oben über das Fersenende hinaus, ab dort
+  const xMax = Math.max(shape.b, shape.terrain.x0) + Math.max(pad, Math.min(1, 0.45 * shape.b));
   const yMax = Math.max(shape.D, shape.wallTopY, shape.terrain.y0, shape.plane ? shape.plane.top : 0);
   const yMin = Math.min(0, fin(shape.passive.y) ? shape.passive.y : 0, num(shape.low));
   const s = Math.min((W - margins.left - margins.right) / (xMax - xMin), maxH / Math.max(yMax - yMin, EPS));
@@ -138,9 +139,22 @@ function wallBase(shape, F, { soilOp = 0.7, ground = 8 } = {}) {
   const tx0 = shape.terrain.x0;
   const ty = (x) => shape.terrain.y0 + shape.terrain.slope * (x - tx0);
   // Hinterfüllung aus den Schichten des Modells: hinter der Ebene bzw. dem Fundament, ohne Ferse hinter der Wand
+  // Hängt die Wand oben über das Fersenende hinaus (α > 0), liegt der Boden rechts der schrägen Rückseite, nicht unter der Wand
+  const over = tx0 > shape.b + 1e-6;
+  const yJ = num(shape.footing[3] && shape.footing[3][1]); // OK Fundament an der Wandrückseite
+  const rise = Math.max(shape.terrain.y0 - yJ, EPS);
+  const wallBack = (y) => (y > yJ ? shape.axes.wallR + ((tx0 - shape.axes.wallR) * (y - yJ)) / rise : shape.b); // unter OK Fundament das Fersenende
+  const backX = (y) => Math.max(shape.b, wallBack(y));
+  if (over) {
+    const yB = yJ + (rise * (shape.b - shape.axes.wallR)) / (tx0 - shape.axes.wallR); // dort verlässt die Rückseite das Fersenende
+    shape.bands.forEach((band, i) => {
+      const [top, bottom] = [shape.D - band.top, shape.D - band.bottom];
+      out += soilFill(Pts([[backX(top), top], [F.xMax, i === 0 ? ty(F.xMax) : top], [F.xMax, bottom], [backX(bottom), bottom], ...(bottom < yB && yB < top ? [[shape.b, yB]] : [])]), band.soil, { op: soilOp });
+    });
+  }
   const reach = shape.soilA.length ? Math.max(...shape.soilA.map((f) => Math.max(...f.points.map((p) => p[0])))) : -Infinity;
   const xs0 = reach >= shape.b - 1e-6 ? null : Math.min(shape.b, tx0);
-  if (xs0 !== null) {
+  if (xs0 !== null && !over) {
     shape.bands.forEach((band, i) => {
       const yTop = (x) => (i === 0 ? ty(x) : shape.D - band.top);
       const poly = [[xs0, yTop(xs0)], [F.xMax, yTop(F.xMax)], [F.xMax, shape.D - band.bottom], [xs0, shape.D - band.bottom]];
@@ -152,7 +166,7 @@ function wallBase(shape, F, { soilOp = 0.7, ground = 8 } = {}) {
     out += soilFill(Pts(f.points), f.soil, { op: soilOp });
     const xs = f.points.map((p) => p[0]);
     const right = Math.max(...xs);
-    if (right >= shape.b - 1e-6) {
+    if (right >= shape.b - 1e-6 && !over) {
       const ys = f.points.filter((p) => Math.abs(p[0] - right) < 1e-6).map((p) => p[1]);
       const top = Math.max(...ys);
       // oberste Schicht: oben dem geneigten Gelände nach, sonst blieb darunter ein weisser Keil
@@ -182,7 +196,7 @@ function wallBase(shape, F, { soilOp = 0.7, ground = 8 } = {}) {
   if (shape.gw !== null && shape.gw > 1e-6) {
     const yw = F.Y(shape.gw);
     const xw = F.X(F.xMax);
-    out += ln(F.X(shape.axes.wallR), yw, xw, yw, P.water, { w: 1, dash: '6 2' }) + waterMark(xw - 8, yw);
+    out += ln(F.X(wallBack(shape.gw)), yw, xw, yw, P.water, { w: 1, dash: '6 2' }) + waterMark(xw - 8, yw);
   }
   return out;
 }
@@ -874,6 +888,66 @@ const pressureFromLeft = (p) => p.side === 'passive' || (p.resisting && p.side !
 
 // ---------------------------------------------------------------- 6 Kippen: Momentenwaage um die Kippachse
 
+// Pfeil des anhebenden Erddrucks E_av: nach oben, an seiner Lage x_av (wall.vertical), auf der Höhe der waagrechten Resultierenden
+function eavArrow(lab, wall, shape, F, { size, name, color, len = 30 }) {
+  const forces = wallForces(wall);
+  const x = F.X(clamp(wall.vertical.x, F.xMin, F.xMax));
+  const yM = F.Y(num(shape.axisY) + (forces.drive ? forces.drive.lever : shape.D / 3));
+  const [y1, y2] = [yM + len / 2, yM - len / 2];
+  lab.block(x - 3, y2, x + 3, y1);
+  lab.put([{ x: x + 5, y: y2 + 5 }, { x: x - 5, y: y2 + 5, anchor: 'end' }, { x: x + 5, y: y2 - 3 }, { x, y: y2 - 5, anchor: 'middle' }, { x: x - 5, y: y2 - 3, anchor: 'end' }, { x: x + 5, y: y1 + size }, { x: x - 5, y: y1 + size, anchor: 'end' }], name, { size, color, weight: 700 })
+    || lab.put([{ x: x + 5, y: y2 - 3 }], name, { size, color, weight: 700, force: true }); // die Kraft des Schritts bleibt nie ohne Namen
+  return arrow(x, y1, x, y2, color, { w: 2.2, head: 7 });
+}
+
+// Anhebender Erddruck (Entscheid 28.12.2026): Schnitt mit E_av nach oben, darunter seine Lage x_av ab der Spornspitze und der
+// Hebel bis zur Kippachse
+function upliftEavSketch(d) {
+  const wall = d.wall;
+  const v = wall.vertical;
+  if (!v || !fin(v.V) || !(v.V < 0) || !eavPlaced(wall)) return '';
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m3 = Math.max(3, dd);
+  const shape = wallShape(wall, d.model);
+  const W = viewWidth(SKETCH_WIDTH);
+  const size = 9.5;
+  const F = wallFrame(shape, W, { left: 60, right: 96, top: 18, bottom: 0 }, 150);
+  const lab = new Labels(W);
+  let body = wallBase(shape, F, { soilOp: 0.55 });
+  blockWall(lab, shape, F, 1);
+  body += planeLine(shape, F, lab, size);
+  const name = L(...eavName(v));
+  let over = skG('E_av', grab(lab, () => eavArrow(lab, wall, shape, F, { size: size + 0.5, name: `${name} = ${nf(v.V, dd)}`, color: P.active, len: 40 })));
+  // waagrechter Anteil blass: Er steht im Schritt „Momente“
+  const forces = wallForces(wall);
+  if (forces.drive) {
+    const y = F.Y(num(shape.axisY) + forces.drive.lever);
+    const px = Math.max(F.X(planeX(wall)), F.X(v.x) + 4);
+    lab.block(px, y - 3, px + 34, y + 3);
+    lab.put([{ x: px + 36, y: y + 3 }, { x: px + 34, y: y - 5, anchor: 'end' }, { x: px + 34, y: y + size + 3, anchor: 'end' }], L('waagrecht', 'horizontal'), { size: size - 1, color: P.muted });
+    over += arrow(px + 34, y, px + 1, y, P.muted, { w: 1.4, head: 6 });
+  }
+  const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
+  const base = Math.max(F.yb, F.yLow);
+  const yA = base + 15;
+  const axisSvg = grab(lab, () => axisWithLabel(lab, F, xa, yA, L('Kippachse', 'overturning axis'), size - 1));
+  // Masse: x_av ab der Spornspitze (Kippachse Spornspitze: zugleich der Hebel), sonst dazu x_av − x_K
+  let yk = base + 40;
+  const row = (id, a, b, text) => {
+    over += skG(id, grab(lab, () => {
+      lab.block(Math.min(a, b) - 3, yk - 2, Math.max(a, b) + 3, yk + 2);
+      dimHLabel(lab, a, b, yk, text, { size: size - 0.5, below: true });
+      return dimH(a, b, yk, { ext: [[a, base + 4], [b, base + 4]] });
+    }));
+    yk += 24;
+  };
+  row('x_av', F.X(0), F.X(v.x), `x_av = ${nf(v.x, m3)}`);
+  if (Math.abs(xa) > EPS && Math.abs(v.x - xa) > 1e-3) row('x_av', F.X(xa), F.X(v.x), `x_av − x_K = ${nf(v.x - xa, m3)}`);
+  const aria = `${L('Skizze zum anhebenden Erddruck', 'Sketch of the uplifting earth pressure')}: ${name.replace(/_/g, '')} = ${nf(v.V, dd)} kN/m ${L('wirkt nach oben', 'acts upwards')}, ${nf(v.x, m3)} m ${L('hinter der Spornspitze', 'behind the toe tip')}`
+    + `${Math.abs(xa) > EPS ? `; ${L('Kippachse bei', 'overturning axis at')} x = ${nf(xa, m3)} m` : `, ${L('dort liegt die Kippachse', 'where the overturning axis lies')}`}.`;
+  return svgRoot(W, Math.max(yk - 4, lab.bottom + 3), body + axisSvg + lab.svg + over, aria);
+}
+
 function tippingSketch(d) {
   const wall = d.wall;
   const t = wall.tipping;
@@ -930,6 +1004,11 @@ function tippingSketch(d) {
   const hold = { svg: '', det: '' };
   const tip = { svg: '', det: '' };
   const sideOf = (M) => (M >= 0 ? hold : tip);
+  // anhebender Erddruck (Entscheid 28.12.2026): Pfeil nach oben an seiner Lage x_av, in der Rechnung M_av,d. Er kommt vor den
+  // Gewichten: „G_Mauer“ weicht ihm sonst nicht aus
+  const lift = t.lift && t.lift.design > EPS ? t.lift : null;
+  // Eigene Gruppe: Die Zeile „M_av,d“ hebt nur diesen Pfeil hervor, die Summe M_dst auch ihn
+  const liftSvg = lift && eavPlaced(wall) ? grab(lab, () => eavArrow(lab, wall, shape, F, { size, name: L(...eavName(wall.vertical)), color: P.active })) : '';
   // Gewichte als Pfeil im Schwerpunkt (nur der Name: die Zahlen stehen im Schritt davor)
   const weights = [];
   const bt = wall.bodies && wall.bodies.total;
@@ -941,13 +1020,15 @@ function tippingSketch(d) {
     if (r.kind === 'soil' && lo && fin(lo.xs) && fin(lo.ys)) weights.push({ r, x: lo.xs, y: lo.ys, name: `G_{${L('Erde', 'soil')}}` });
     if (r.kind === 'surcharge' && sur && fin(sur.x)) weights.push({ r, x: sur.x, y: shape.terrain.y0 + shape.terrain.slope * (sur.x - shape.terrain.x0) + 26 / F.s, name: 'G_q' });
   }
+  // neben dem Pfeil E_av ist rechts kein Platz: Der Name rückt nach links aus der Mauer heraus
+  const besideLift = (x, y) => (lift ? [8, 13, 18, 23, 28, 33, 38, 44].map((o) => ({ x: x - o, y: y + 12, anchor: 'end' })) : []);
   weights.forEach((w) => {
     const color = turnColor(w.r.M);
     const x = F.X(w.x);
     const y = F.Y(w.y);
     lab.block(x - 3, y - 2, x + 3, y + 26);
     sideOf(w.r.M).svg += grab(lab, () => {
-      lab.put([{ x: x + 5, y: y + 12 }, { x: x - 5, y: y + 12, anchor: 'end' }, { x: x + 5, y: y + 1 }, { x: x - 5, y: y + 1, anchor: 'end' }, { x, y: y - 4, anchor: 'middle' }], w.name, { size, color, weight: 600 })
+      lab.put([{ x: x + 5, y: y + 12 }, { x: x - 5, y: y + 12, anchor: 'end' }, { x: x + 5, y: y + 1 }, { x: x - 5, y: y + 1, anchor: 'end' }, { x, y: y - 4, anchor: 'middle' }, ...besideLift(x, y)], w.name, { size, color, weight: 600 })
         || lab.put([{ x: x + 5, y: y + 12 }], w.name, { size, color, weight: 600, force: true }); // Schwerpunkt mitten im Beton: der Name steht trotzdem
       return arrow(x, y, x, y + 25, color, { w: 1.7, head: 6 });
     });
@@ -996,11 +1077,12 @@ function tippingSketch(d) {
   if (num(t.earthNetRaw) > EPS) driveParts.push(term(t.gammaE, t.earthNetRaw));
   if (num(t.surchargeNetRaw) > EPS) driveParts.push(term(t.gammaQ, t.surchargeNetRaw));
   if (num(t.waterNetRaw) > EPS) driveParts.push(term(t.gammaW, t.waterNetRaw));
+  if (lift) driveParts.push(nf(lift.design, dd)); // M_av,d
   // gerundete Teile ergeben die gerundete Summe nicht immer genau: dann „≈“ wie im Lösungsweg (A34R), gerechnet mit den
   // gezeigten Zahlen, auch beim Faktor
   const relOf = (pairs, total) => (fixed(pairs.reduce((s2, [f, x]) => s2 + Number(plain(num(f))) * Number(fixed(num(x), dd)), 0), dd) === fixed(num(total), dd) ? '=' : '≈');
   const stabRel = relOf([[t.gammaStab, t.stabRaw], ...(stabParts.length > 1 ? [[Number(pShown), t.passiveRaw]] : [])], t.MstabDesign);
-  const driveRel = relOf([[t.gammaE, num(t.earthNetRaw) > EPS ? t.earthNetRaw : 0], [t.gammaQ, num(t.surchargeNetRaw) > EPS ? t.surchargeNetRaw : 0], [t.gammaW, num(t.waterNetRaw) > EPS ? t.waterNetRaw : 0]], t.MdriveDesign);
+  const driveRel = relOf([[t.gammaE, num(t.earthNetRaw) > EPS ? t.earthNetRaw : 0], [t.gammaQ, num(t.surchargeNetRaw) > EPS ? t.surchargeNetRaw : 0], [t.gammaW, num(t.waterNetRaw) > EPS ? t.waterNetRaw : 0], [1, lift ? lift.design : 0]], t.MdriveDesign);
   // Passt die Reihe nicht ins Bild (schmales Handy, Faktor mit vielen Stellen), steht ihr letzter Teil auf einer zweiten
   // Zeile und das Urteil darunter entsprechend tiefer
   let second = 0;
@@ -1027,7 +1109,7 @@ function tippingSketch(d) {
   const wS = richWidth(sText, readable(size), 700) + 16;
   const verdict = `<rect x="${r1(W / 2 - wS / 2)}" y="${r1(yF - 12)}" width="${r1(wS)}" height="18" rx="5" fill="${okColor}" fill-opacity="0.1" stroke="${okColor}" stroke-width="1.1"/>`
     + txt(W / 2, yF + 1, sText, { size: readable(size), color: okColor, anchor: 'middle', weight: 700, halo: false });
-  const out = body + axisSvg + lab.svg + skG('M_stb', hold.svg) + skG('M_dst', tip.svg) + skD('M_stb', hold.det) + skD('M_dst', tip.det) + skG('F_K', verdict);
+  const out = body + axisSvg + lab.svg + skG('M_stb', hold.svg) + skG('M_dst', tip.svg) + skG('M_dst E_av', liftSvg) + skD('M_stb', hold.det) + skD('M_dst', tip.det) + skG('F_K', verdict);
   const aria = `${L('Skizze zum Kippen als Momentenwaage um die Kippachse', 'Sketch for overturning as a balance of moments about the overturning axis')} (x = ${nf(xa, Math.max(2, dd))} m): `
     + `${L('haltend im Uhrzeigersinn', 'stabilising, clockwise')} M_stb,d = ${nf(t.MstabDesign, dd)} kNm/m (${stabParts.join(' + ')}); `
     + `${L('kippend gegen den Uhrzeigersinn', 'overturning, anticlockwise')} M_dst,d = ${nf(t.MdriveDesign, dd)} kNm/m${driveParts.length ? ` (${driveParts.join(' + ')})` : ''}${shape.plane ? `, ${L('Erddruck auf der Ebene durch das Fersenende', 'earth pressure on the plane through the heel end')}` : shape.back ? `, ${L('Erddruck am Wandrücken', 'earth pressure on the back of the wall')}` : ''}; ${sText.replace(/_/g, '')}.`;
@@ -1083,10 +1165,13 @@ function slidingSketch(d) {
   // Bemessungswert, Entscheid vom 21.12.2026 – Prüfrunde 26-12, A32R1)
   // ebene Sohle ebenso: Zum Widerstand R_d daneben gehört der Bemessungswert N_d, nicht N
   const vdShown = fin(s.Nd);
-  const vSym = `${incl ? 'V' : 'N'}${vdShown ? '_d' : ''}`;
+  // anhebender Erddruck: Auf die Fuge drückt, was von der Eigenlast bleibt – V′_d = V_d − E_av,d bzw. N′ (Entscheid 28.12.2026)
+  const lift = s.lift && s.lift.design > EPS && fin(s.Nred) ? s.lift : null;
+  const vSym = lift ? (incl ? 'V′_d' : 'N′') : `${incl ? 'V' : 'N'}${vdShown ? '_d' : ''}`;
+  const vValue = lift ? (incl ? s.Nred : s.Nnormal) : vdShown ? s.Nd : s.N;
   const vColor = incl ? P.ink : P.result;
   top += skG(incl ? 'V' : 'N', grab(lab, () => { // Id wie in der Rechnung (V), auch wenn der Text V_d zeigt
-    const text = `${vSym} = ${nf(vdShown ? s.Nd : s.N, dd)}`;
+    const text = `${vSym} = ${nf(vValue, dd)}`;
     lab.block(px - 0.6, yn - 72, px + 0.6, yn - 20); // die Ebene lief sonst durch die letzte Ziffer
     lab.put([...[32, 46].flatMap((dy) => [{ x: xn + 4, y: yn - dy }, { x: xn - 4, y: yn - dy, anchor: 'end' }]), { x: xn - 2, y: yn - 56 }, { x: xn - 2, y: yn - 64 }, { x: px - 4, y: yn - 44, anchor: 'end' }, { x: px - 4, y: yn - 52, anchor: 'end' }, { x: px - 4, y: yn - 60, anchor: 'end' }], text, { size, color: vColor, weight: 700 })
       || lab.put([{ x: xn + 4, y: yn - 46 }], text, { size, color: vColor, weight: 700, force: true });
@@ -1172,9 +1257,9 @@ function slidingSketch(d) {
 
   const where = shape.plane ? ` ${L('auf der Ebene durch das Fersenende', 'on the plane through the heel end')}` : shape.back ? ` ${L('am Wandrücken', 'on the back of the wall')}` : '';
   const aria = incl
-    ? `${L('Skizze zum Gleiten in der geneigten Sohlfuge', 'Sketch for sliding in the inclined base')} (α_s = ${ang(shape.soleAngle)}°): ${L('lotrechte Last', 'vertical load')} ${vdShown ? `V_d = γ_G,stb · V = ${nf(s.Nd, dd)}` : `V = ${nf(s.N, dd)}`} kN/m, ${L('Schub', 'thrust')} H_d = ${nf(s.Hd, dd)} kN/m${where}`
+    ? `${L('Skizze zum Gleiten in der geneigten Sohlfuge', 'Sketch for sliding in the inclined base')} (α_s = ${ang(shape.soleAngle)}°): ${L('lotrechte Last', 'vertical load')} ${lift ? `V′_d = V_d − E_av,d = ${nf(s.Nred, dd)}` : vdShown ? `V_d = γ_G,stb · V = ${nf(s.Nd, dd)}` : `V = ${nf(s.N, dd)}`} kN/m, ${L('Schub', 'thrust')} H_d = ${nf(s.Hd, dd)} kN/m${where}`
       + `${EPass > EPS ? `, E_ph = ${nf(EPass, dd)} kN/m` : ''}; ${L('zerlegt in der Fuge', 'resolved in the joint')}: N′ = ${nf(s.Nnormal, dd)} kN/m ${L('senkrecht zur Fuge', 'normal to the joint')}, T_d = ${nf(s.Td, dd)} kN/m ${L('in der Fuge', 'along the joint')}; R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}; ${sText.replace(/_/g, '')}.`
-    : `${L('Skizze zum Gleiten', 'Sketch for sliding')}: ${L('Die Normalkraft drückt auf die Sohlfuge, der Widerstand in der Sohle hält gegen den Schub', 'the normal force presses on the base, the resistance in the base holds against the thrust')}; N = ${nf(s.N, dd)} kN/m, R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}, `
+    : `${L('Skizze zum Gleiten', 'Sketch for sliding')}: ${L('Die Normalkraft drückt auf die Sohlfuge, der Widerstand in der Sohle hält gegen den Schub', 'the normal force presses on the base, the resistance in the base holds against the thrust')}; ${lift ? `N′ = ${nf(s.Nnormal, dd)}` : `N = ${nf(s.N, dd)}`} kN/m, R_d = ${nf(s.numerator, dd)} kN/m${s.cohesionUsed ? '' : ` ${L('(nur Reibung)', '(friction only)')}`}, `
       + `${design ? `H_d = ${nf(s.denominator, dd)} kN/m` : `H_dst = ${nf(s.EAct, dd)} kN/m`}${where}${EPass > EPS ? `, E_ph = ${nf(EPass, dd)} kN/m` : ''}; ${sText.replace(/_/g, '')}.`;
   return svgRoot(W, Math.max(yF + 12, lab.bottom + 3), body + lab.svg + top, aria);
 }
@@ -1424,7 +1509,7 @@ function levelSlidingSketch(d) {
     // lotrechte Ebenen von der Sohle bis zur Fuge, dann die Fuge
     out += ln(xa, yb, xa, yF, P.muted, { w: 0.9, dash: '3 2' }) + ln(xb, F.Y(shape.soleY(shape.b)), xb, yF, P.muted, { w: 0.9, dash: '3 2' });
     out += ln(xa, yF, xb, yF, P.active, { w: 2.2, dash: '5 2.5' }) + dot(xa, yF, P.active, 2.2) + dot(xb, yF, P.active, 2.2);
-    const nText = `${k.U > 0 ? 'N′' : 'V_d'} = ${nf(k.N, dd)}`;
+    const nText = `${k.U > 0 || k.Nred < 0 ? 'N′' : k.lift && k.lift.design > EPS ? 'V′_d' : 'V_d'} = ${nf(k.N, dd)}`;
     // über dem Pfeil: So kreuzt die Beschriftung die Ebene des Erddrucks nicht
     lab.put([{ x: xn, y: yF - 44, anchor: 'middle' }, { x: xn + 4, y: yF - 32 }, { x: xn - 4, y: yF - 32, anchor: 'end' }], nText, { size, color: P.result, weight: 700 })
       || lab.put([{ x: xn, y: yF - 44, anchor: 'middle' }], nText, { size, color: P.result, weight: 700, force: true });
@@ -1454,7 +1539,7 @@ function levelSlidingSketch(d) {
   const verdict = skG('F_G', `<rect x="${r1(W / 2 - wS / 2)}" y="${r1(yV - 12)}" width="${r1(wS)}" height="18" rx="5" fill="${okColor}" fill-opacity="0.1" stroke="${okColor}" stroke-width="1.1"/>`
     + txt(W / 2, yV + 1, sText, { size: readable(size), color: okColor, anchor: 'middle', weight: 700, halo: false }));
   const aria = `${k.atHeel ? L('Skizze zum Gleiten in der waagrechten Fuge auf der Höhe der Fersenunterkante', 'Sketch for sliding along the horizontal surface at the level of the heel underside') : L('Skizze zum Gleiten in der waagrechten Fuge auf der Höhe der Nockenunterkante', 'Sketch for sliding along the horizontal surface at the level of the key underside')} (z_UK = ${nf(k.depth, Math.max(3, dd))} m): `
-    + `${L('Der Boden zwischen Sohle und Fuge geht mit der Mauer', 'the soil between the base and the joint moves with the wall')}; ${k.U > 0 ? 'N′' : 'V_d'} = ${nf(k.N, dd)} kN/m, H_d = ${nf(k.Td, dd)} kN/m${hPass !== null ? `, E_ph,UK = ${nf(k.EPass, dd)} kN/m` : ''}, R_d = ${nf(k.Rd, dd)} kN/m; ${sText.replace(/_/g, '')}.`;
+    + `${L('Der Boden zwischen Sohle und Fuge geht mit der Mauer', 'the soil between the base and the joint moves with the wall')}; ${k.U > 0 || k.Nred < 0 ? 'N′' : k.lift && k.lift.design > EPS ? 'V′_d' : 'V_d'} = ${nf(k.N, dd)} kN/m, H_d = ${nf(k.Td, dd)} kN/m${hPass !== null ? `, E_ph,UK = ${nf(k.EPass, dd)} kN/m` : ''}, R_d = ${nf(k.Rd, dd)} kN/m; ${sText.replace(/_/g, '')}.`;
   return svgRoot(W, Math.max(yV + 12, lab.bottom + 3), body + lab.svg + over + verdict, aria);
 }
 
@@ -1542,7 +1627,8 @@ function baseSketch(d) {
   const depth = 40;
   const e = num(sp.e, Math.abs(b / 2 - sp.xR));
   // Welcher Fall gezeichnet ist (veränderliche Auflast), oben in der Ecke, die der Pfeil N nicht braucht
-  const caseText = d.caseQ === 'withQ' ? L('mit q', 'with q') : d.caseQ === 'withoutQ' ? L('ohne q', 'without q') : '';
+  const eavText = d.eav ? L(...eavName(d.wall && d.wall.vertical)).replace(/_(.+)$/, '_{$1}') : ''; // geklammert: Das Komma dahinter gehört nicht zum Index
+  const caseText = [eavText ? `${L('mit', 'with')} ${eavText}` : '', d.caseQ === 'withQ' ? L('mit q', 'with q') : d.caseQ === 'withoutQ' ? L('ohne q', 'without q') : ''].filter(Boolean).join(', ');
   if (caseText) {
     const [near, far] = xn <= xm ? [{ x: W - 5, y: 11, anchor: 'end' }, { x: 5, y: 11 }] : [{ x: 5, y: 11 }, { x: W - 5, y: 11, anchor: 'end' }];
     lab.put([near, far], caseText, { size, color: P.muted, weight: 700 });
@@ -1689,9 +1775,9 @@ function baseSketch(d) {
 
   const turned = view.incl ? ` (${L(`geneigte Sohle, Bild um α_s = ${ang(shape.soleAngle)}° gedreht: die Sohle liegt waagrecht, Länge b′ = ${nf(b, m3)} m`, `inclined base, picture rotated by α_s = ${ang(shape.soleAngle)}°: the base lies horizontal, length b′ = ${nf(b, m3)} m`)})` : '';
   const aria = valid
-    ? `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText}` : ''}${turned}: ${view.N} = ${nf(sp.N, dd)} kN/m, ${view.xSym.replace('_', '')} = ${nf(sp.xR, m3)} m, e = ${nf(e, m3)} m, ${view.bSym}/6 = ${nf(b / 6, m3)} m, σ_max = ${nf(sp.sigmaMax, dd)} kN/m², σ_min = ${nf(num(sp.sigmaMin), dd)} kN/m²`
+    ? `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText.replace(/[_{}]/g, '')}` : ''}${turned}: ${view.N} = ${nf(sp.N, dd)} kN/m, ${view.xSym.replace('_', '')} = ${nf(sp.xR, m3)} m, e = ${nf(e, m3)} m, ${view.bSym}/6 = ${nf(b / 6, m3)} m, σ_max = ${nf(sp.sigmaMax, dd)} kN/m², σ_min = ${nf(num(sp.sigmaMin), dd)} kN/m²`
       + `${sp.gaping ? `${L(', klaffende Fuge', ', open joint')}${fin(sp.a) ? `: a_R = ${nf(sp.a, m3)} m, b_${L('Druck', 'contact')} = 3·a_R = ${nf(bc, m3)} m` : ''}` : `${fin(sp.sigmaMean) ? `, σ_m = ${nf(sp.sigmaMean, dd)} kN/m²` : ''}`}.`
-    : `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText}` : ''}: N = ${nf(sp.N, dd)} kN/m ${L('liegt ausserhalb der Sohle', 'lies outside the base')}, e = ${nf(e, m3)} m, b = ${nf(b, Math.max(2, dd))} m.`;
+    : `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}${caseText ? ` ${caseText.replace(/[_{}]/g, '')}` : ''}: N = ${nf(sp.N, dd)} kN/m ${L('liegt ausserhalb der Sohle', 'lies outside the base')}, e = ${nf(e, m3)} m, b = ${nf(b, Math.max(2, dd))} m.`;
   return svgRoot(W, Math.max(yB + size + 8, lowest(track) + 3), body + lab.svg + over, aria);
 }
 
@@ -2589,6 +2675,7 @@ const slidingNote = (s, Td) => [
   fin(Td) && Td <= 0 ? L('T_d ist negativ: Die Kraft wirkt gegen den gestrichelten Pfeil, die Mauer gleitet nicht', 'T_d is negative: the force acts against the dashed arrow, the wall does not slide') : '',
 ].filter(Boolean).join('; ');
 SKETCH_NOTES.sliding = (data) => { const s = data && data.wall ? data.wall.sliding : null; return slidingNote(s, s && s.inclined ? s.Td : NaN); };
+SKETCH_UNITS.upliftEav = ['len', 'force']; // E_av ist eine Kraft, x_av eine Länge
 SKETCH_UNITS.levelSliding = ['force']; // z_UK trägt sein m selbst; N′ zählte sonst nicht als Kraft
 SKETCH_NOTES.levelSliding = (data) => { const k = data && data.wall && data.wall.sliding ? data.wall.sliding.level : null; return k && k.EPass > EPS ? L(`in H_d ist der Erdwiderstand (× ${ang(k.EPassFactor)}) schon abgezogen`, `the passive resistance (× ${ang(k.EPassFactor)}) is already deducted in H_d`) : ''; };
 SKETCH_NOTES.deepSliding = (data) => { const s = data && data.wall ? data.wall.sliding : null; return s && s.deep ? slidingNote(null, s.deep.Td) : ''; };
@@ -2601,6 +2688,7 @@ registerSketches({
   moments: (data) => (wallData(data) && data.wall.moments ? momentsSketch(data) : ''),
   settlement: (data) => (wallData(data) && data.wall.settlement ? settlementSketch(data) : ''),
   tipping: (data) => (wallData(data) && data.wall.bodies && data.wall.axis ? tippingSketch(data) : ''),
+  upliftEav: (data) => (wallData(data) && data.wall.vertical ? upliftEavSketch(data) : ''),
   sliding: (data) => (wallData(data) && data.wall.sliding ? slidingSketch(data) : ''),
   deepSliding: (data) => (wallData(data) && data.wall.sliding && data.wall.sliding.deep ? deepSlidingSketch(data) : ''),
   levelSliding: (data) => (wallData(data) && data.wall.sliding && data.wall.sliding.level ? levelSlidingSketch(data) : ''),

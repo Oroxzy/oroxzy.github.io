@@ -14,9 +14,9 @@ import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { sheetSolution, mergeByWeight, sheetRoundingNote, coefNum } from './solution-sheet.js';
 import { unhold } from './solution-base.js';
 import { wallSolution } from './solution-wall.js';
-import { sheetHtml, statusOf, atLeast } from './app.js';
+import { sheetHtml, wallHtml, statusOf, atLeast } from './app.js';
 import { fixed } from '../shared/format.js';
-import { fixedUp } from './verdict.js';
+import { fixedUp, eavPlaced } from './verdict.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const MODES = ['overview', 'exam', 'explain'];
@@ -103,7 +103,7 @@ function htmlProblems(html) {
   return problems;
 }
 
-const BAD_TEXT = /NaN|undefined|\[object|Infinity|null\b/;
+const BAD_TEXT = /NaN|undefined|\[object|Infinity|null\b|\$\{|&lt;\/?su[bp]/; // auch ein nicht eingesetztes „${…}“ und Tags als Text
 
 // ---------- „=“ bzw. „≈“ nachrechnen ----------
 
@@ -148,14 +148,18 @@ function shownValue(seg) {
   return m[1];
 }
 
-// Rechenausdruck aus gezeigten Zahlen → Zahl, sonst null
-function evaluate(seg) {
+// Rechenausdruck aus gezeigten Zahlen → Zahl, sonst null; room: dazu, wie weit das Runden der gezeigten Zahlen (je ± eine halbe
+// letzte Stelle) das Ergebnis verschieben kann → [Zahl, Spielraum]. Ganze Zahlen gelten als genau.
+function evaluate(seg, room = false) {
   let s = seg;
   s = s.replace(/\\allowbreak/g, ' ');
   s = s.replace(/\\left\|/g, 'ABS(').replace(/\\right\|/g, ')');
   s = s.replace(/\\left|\\right/g, '');
   s = s.replace(/\\,\\text\{[^{}]*\}(\^\{\d+\}\\text\{[^{}]*\})*/g, '');
-  s = s.replace(/\\tan\s*([\d.]+)\^\{\\circ\}/g, 'TAN($1)');
+  // Winkel in Grad, auch negativ oder als Differenz in Klammern; in „max(0, Zeichen = Zahlen)“ zählt der Teil mit den Zahlen
+  s = s.replace(/\\mathord/g, '').replace(/\^\{\\circ\}/g, '').replace(/\\sqrt/g, 'SQRT');
+  s = s.replace(/\\(tan|sin|cos)\s*(-?[\d.]+)/g, (m, f, a) => `${f.toUpperCase()}(${a})`).replace(/\\(tan|sin|cos)(?=\s*\()/g, (m, f) => f.toUpperCase());
+  s = s.replace(/(\\max\(0,\\ )[^=]*= /g, '$1');
   let guard = 0;
   while (s.includes('\\dfrac') && guard++ < 50) {
     const i = s.indexOf('\\dfrac');
@@ -179,13 +183,27 @@ function evaluate(seg) {
   s = s.replace(/\\cdot|\\times/g, '*').replace(/\\max/g, 'MAX').replace(/\\ /g, ' ');
   s = s.replace(/\^\{(\d+)\}/g, '**$1').replace(/\^(\d)/g, '**$1');
   s = s.replace(/\{/g, '(').replace(/\}/g, ')');
-  if (!/^[\d.\s+\-*/(),ABSMXTN]*$/.test(s)) return null;
-  if (/[A-Z]/.test(s.replace(/ABS|MAX|TAN/g, ''))) return null;
-  if (!/[+\-*/]|ABS|MAX|TAN/.test(s.replace(/^\s*-/, ''))) return null;
+  const FUNCS = /ABS|MAX|TAN|SIN|COS|SQRT/g;
+  if (!/^[\d.\s+\-*/(),]*$/.test(s.replace(FUNCS, ''))) return null;
+  if (!/[+\-*/]/.test(s.replace(/^\s*-/, '')) && !/ABS|MAX|TAN|SIN|COS|SQRT/.test(s)) return null;
   try {
     // eslint-disable-next-line no-new-func
-    const value = new Function('ABS', 'MAX', 'TAN', `return (${s});`)(Math.abs, Math.max, (x) => Math.tan((x * Math.PI) / 180));
-    return Number.isFinite(value) ? value : null;
+    const deg = (f) => (x) => f((x * Math.PI) / 180);
+    const value = new Function('ABS', 'MAX', 'TAN', 'SIN', 'COS', 'SQRT', `return (${s});`)(Math.abs, Math.max, deg(Math.tan), deg(Math.sin), deg(Math.cos), Math.sqrt);
+    if (!Number.isFinite(value)) return null;
+    if (!room) return value;
+    const nums = [];
+    const body = s.replace(/\d+(?:\.\d+)?/g, (t) => `(n[${nums.push(t) - 1}])`);
+    // eslint-disable-next-line no-new-func
+    const f = new Function('ABS', 'MAX', 'TAN', 'SIN', 'COS', 'SQRT', 'n', `return (${body});`);
+    const at = (list) => f(Math.abs, Math.max, deg(Math.tan), deg(Math.sin), deg(Math.cos), Math.sqrt, list);
+    const exact = nums.map(Number);
+    const shift = nums.reduce((sum, t, i) => {
+      const digits = (t.split('.')[1] || '').length;
+      if (!digits) return sum;
+      return sum + Math.max(...[-1, 1].map((sign) => Math.abs(at(exact.map((x, k) => (k === i ? x + (sign * 0.5) / 10 ** digits : x))) - value)));
+    }, 0);
+    return [value, shift];
   } catch {
     return null;
   }
@@ -210,6 +228,25 @@ function relationErrors(html) {
   }
   return { checked, errors };
 }
+
+// „≈“ darf nur das Runden verdecken: Weicht das Ergebnis stärker ab, als die gezeigten Zahlen erlauben, ist die Zeile falsch
+function gapErrors(html) {
+  const errors = [];
+  for (const tex of texLines(html)) {
+    const { segs } = splitChain(tex);
+    for (let i = 1; i < segs.length; i++) {
+      const value = shownValue(segs[i]);
+      if (value === null || shownValue(segs[i - 1]) !== null) continue;
+      const calc = evaluate(segs[i - 1], true);
+      const half = 0.5 / 10 ** (value.split('.')[1] || '').length;
+      if (calc && !(Math.abs(calc[0] - Number(value)) <= 1.01 * (calc[1] + half) + 1e-9)) errors.push(`${segs[i - 1].trim()} ≠ ${value} (gerechnet ${calc[0].toFixed(4)} ± ${calc[1].toFixed(4)})`);
+    }
+  }
+  return errors;
+}
+
+// „− −14.46“: eine negative Zahl hinter einem Rechenzeichen gehört in Klammern
+const doubleSigns = (html) => texLines(html).filter((x) => /[-+](\\,|\s)*-\s*\d/.test(x)).map((x) => `zwei Rechenzeichen: ${x}`);
 
 // ---------- deutsche Wörter in englischen Titeln ----------
 const GERMAN = /[äöüÄÖÜß]|\b(und|der|die|das|mit|für|aus|deiner|Boden|Wand|Mauer|Fall|Grundwasser|Höhe|Beiwerte|Länge|Einbindetiefe|Biegemoment|Ankerkraft|Widerstandsmoment|Profilvorschlag|Grundbruch|Massgebende|Abmessungen|Kippachse|Fundament|Fläche|Schwerpunkt|Eigengewicht|Stützmauer|Erdlast|Ferse|Sporn|Auflast|Erddruck|Anteile|Hebel|Momente|Kippen|Gleiten|Sohldruck|Setzung|Hinweis|Nicht|berechnet|Spundwand|Voraussetzungen|Fiktive|Erforderliche|Grösstes)\b/;
@@ -764,6 +801,14 @@ function wallValues(wall, d = 2) {
       add('U', 'U', u.U, d);
       add('x_U', wall.geometry.soleAngle > 0 ? "x'_U" : 'x_U', u.s, m3);
     }
+    // Schritt „Anhebender Erddruck“ (Entscheide 28.12.2026): E_av und M_av um die Kippachse, Bemessungswerte in Kippen und Gleiten
+    if (wall.vertical && wall.vertical.lift) {
+      const v = wall.vertical;
+      add('E_av', v.items.some((item) => item.group === 'w') ? 'E_{\\text{av,ges}}' : 'E_{\\text{av}}', v.V, d);
+      add('M_av', 'M_{\\text{av}}', v.M - v.V * wall.axis.x, d);
+      if (wall.tipping && wall.tipping.lift && !(wall.tipping.lift.raw < 0)) add('M_av,d', 'M_{\\text{av},d}', wall.tipping.lift.design, d);
+      if (wall.sliding && wall.sliding.lift && !(wall.sliding.lift.raw < 0)) add('E_av,d', 'E_{\\text{av},d}', wall.sliding.lift.design, d);
+    }
     if (wall.moments) {
       add('ΣM_stb', '\\Sigma M_{\\text{stb}}', wall.moments.sums.stabRaw, d);
       add('ΣM_dst', '\\Sigma M_{\\text{dst}}', wall.moments.sums.driveRaw, d);
@@ -796,7 +841,7 @@ function wallValues(wall, d = 2) {
       } else {
         add('N (Gleiten)', 'N', s.N, d, nx('N'));
         add('N_d (Gleiten)', 'N_d', s.Nd, d, nx('N_d')); // γ_G = 0.8 auf der Eigenlast (Prüfrunde 26-12)
-        if (s.U > 0) add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
+        if (s.U > 0 || (s.lift && s.lift.design > 0)) add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
         add('H_d', 'H_d', s.denominator, d, nx('H_d'));
       }
       // Kohäsion nur auf der gedrückten Breite: e (und x_R, b_c) aus den Lasten des Gleitens
@@ -826,7 +871,8 @@ function wallValues(wall, d = 2) {
         if (k.Rcohesion > 0) add('l', 'l', k.l, m3); // nur mit Kohäsion gebraucht
       }
     }
-    const top = wall.soilPressure;
+    const eav = wall.soilPressureEav; // Sätze ohne und mit E_av (Entscheide 28.12.2026); oben steht immer der ohne E_av
+    const top = eav ? eav.without : wall.soilPressure;
     // ausführlich steht der Fall mit der Auflast (soilPressure.cases.withQ), kurz danach der ohne q
     const sp = top && top.cases ? top.cases.withQ : top;
     const spU = sp && sp.U > 0;
@@ -872,6 +918,21 @@ function wallValues(wall, d = 2) {
           add('σ_max (ohne q)', '\\sigma_{\\max}', c0.sigmaMax, d, 1);
           if (c0.inCore) add('σ_min (ohne q)', '\\sigma_{\\min}', c0.sigmaMin, d, 1);
         }
+      }
+      // mit E_av: beide Fälle, wenn er die Ausmitte vergrössert, sonst nur der mit dem grössten Druck
+      if (eav && (eav.applied || eav.larger) && Number.isFinite(sp.M) && sp.valid && (!top.cases || top.cases.withoutQ.valid)) {
+        const more = eav.with.cases ? (eav.applied ? ['withQ', 'withoutQ'] : [eav.with.sigmaCase]).map((key) => eav.with.cases[key]) : [eav.with];
+        const first = top.cases ? 2 : 1;
+        more.forEach((c, i) => {
+          if (c.inclined || spU) add('V_S (mit E_av)', 'V_S', c.V, d, nx('V_S'));
+          const NS = c.inclined ? "N'_S" : 'N_S';
+          add(`${NS} (mit E_av)`, NS, c.N, d, nx(NS));
+          const xs = c.inclined ? "x'_R" : 'x_R';
+          add(`${xs} (mit E_av)`, xs, c.xR, m3, nx(xs));
+          add('e (mit E_av)', 'e', c.e, m3, nx('e'));
+          nx('e');
+          if (c.valid) add('σ_max (mit E_av)', '\\sigma_{\\max}', c.sigmaMax, d, first + i);
+        });
       }
     }
     const set = wall.settlement;
@@ -1260,7 +1321,8 @@ function checkedTextGroup() {
       const cut = ({ M, xR, e, sigmaMean, sigmaMax, sigmaMin, a, bContact, ...rest }) => ({ ...rest, N: -1, valid: false, inCore: false, gaping: false, ok: false });
       const sp = wall.soilPressure;
       const cases = sp.cases && { withQ: cut(sp.cases.withQ), withoutQ: cut(sp.cases.withoutQ) };
-      const changed = { ...wall, soilPressure: { ...cut(sp), ...(cases ? { cases, sigmaCase: null } : {}) } };
+      const none = { ...cut(sp), ...(cases ? { cases, sigmaCase: null } : {}) };
+      const changed = { ...wall, soilPressure: none, soilPressureEav: wall.soilPressureEav && { ...wall.soilPressureEav, applied: false, larger: false, without: none } };
       return { ep, wall: changed, render: (mode, start) => wallSolution(model, ep, changed, { mode, decimals: 2, start }) };
     };
     const [lift, both] = [noForce(0), noForce(1)];
@@ -1400,6 +1462,151 @@ function checkedTextGroup() {
   return { title: 'Lösungsweg Stützmauer: Rechenprüfung 26.12.2026', checks };
 }
 
+// Entscheide 28.12.2026: E_av im Lösungsweg – anhebend mit eigenem Schritt und in den Nachweisen, sonst nur als Zusatz im Sohldruck
+function upliftGroup() {
+  const checks = [];
+  const text = (html) => unescape(html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const lay = (gamma, phi) => (layers) => layers.splice(0, layers.length, { id: 0, side: 'active', h: 9, gamma, phi, c: 0, ME: null });
+  const own = { crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, axis: 'toeL' };
+  // dieselben zwei Mauern wie in tests-wall.js (dort von Hand nachgerechnet)
+  const lean = wallRun(wallModel({ ...own, pressureOn: 'back', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 120, bWtop: 60, bR: 0 }, { H: 4, q: 0, gws: null, alpha: 12, beta: 0, delta: '0' }, lay(19, 35)));
+  const usual = wallRun(wallModel({ ...own, pressureOn: 'heel', hW: 300, hFL: 40, hFM: 40, hFR: 40, bL: 70, bW: 30, bWtop: 30, bR: 180 }, { H: 3, q: 0, gws: null, alpha: 0, beta: 0, delta: '2/3' }, lay(21, 30)));
+  const need = (name, html, tex, words) => {
+    const lines = texLines(html);
+    const shown = text(html).replace(/\s/g, ''); // Indizes stehen in eigenen Tags
+    const missing = [...tex.filter((x) => !lines.some((line) => line.includes(x))), ...words.filter((x) => !shown.includes(x.replace(/\s/g, '')))];
+    checks.push(check(!missing.length, `${name}${missing.length ? ` – fehlt: ${missing.join(' | ')}` : ''}`));
+  };
+  for (const mode of ['overview', 'exam', 'explain']) {
+    setLanguage('de', { store: false });
+    need(`Anhebend (${mode}): Schritt, Kippen und Gleiten mit E_av`, lean.render(mode, 1).html,
+      ['E_{\\text{av}} = ', 'M_{\\text{av},d} = \\gamma_E \\cdot \\left|M_{\\text{av}}\\right| = 1.35 \\cdot 15.97', 'E_{\\text{av},d} = \\gamma_E \\cdot \\left|E_{\\text{av}}\\right| = 1.35 \\cdot 7.89', "N' = N_d - E_{\\text{av},d}"],
+      ['Anhebender Erddruck', 'Weglassen wäre hier unsicher', 'Eav zählt hier beim Kippen und beim Gleiten', 'Zum Vergleich: Ohne Eav wäre FG = 1.05']);
+    need(`Übliche Mauer (${mode}): σ_max mit E_av als Zusatz, der Hauptwert bleibt`, usual.render(mode, 1).html, [],
+      ['Mit dem senkrechten Erddruck Eav', 'Mit Eav ist σmax = 80.69 kN/m² statt 63.09 kN/m². Im Ergebnis bleibt der Wert ohne Eav der Hauptwert']);
+    setLanguage('en', { store: false });
+    need(`Uplift (${mode}): step and checks in English`, lean.render(mode, 1).html, ['M_{\\text{av},d} = '],
+      ['Uplifting earth pressure', 'Leaving it out would be unsafe here', 'Here Eav counts for overturning and for sliding', 'For comparison: without Eav, FG would be 1.05']);
+    need(`Usual wall (${mode}): additional σ_max in English`, usual.render(mode, 1).html, [],
+      ['With the vertical earth pressure Eav', 'With Eav, σmax = 80.69 kN/m² instead of 63.09 kN/m². In the result the value without Eav remains the main value']);
+  }
+  setLanguage('de', { store: false });
+  const plainWall = usual.render('exam', 1).html;
+  checks.push(check(!plainWall.includes('Anhebender Erddruck') && !texLines(plainWall).some((x) => x.includes('M_{\\text{av},d}') || x.includes('E_{\\text{av},d}')), 'Übliche Mauer: kein Schritt „Anhebender Erddruck“, kein E_av,d in Kippen und Gleiten'));
+  // überhängende Wand, die oben über die Ferse hinausragt: Es gibt eine Ferse, der Satz darf nicht „Ohne Ferse“ sagen
+  const over = wallRun(wallModel({ ...own, pressureOn: 'heel', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 120, bWtop: 60, bR: 30 }, { H: 4, q: 0, gws: null, alpha: 12, beta: 0, delta: '0' }, lay(19, 35)));
+  const overText = text(over.render('exam', 1).html);
+  checks.push(check(overText.includes('Die Wand ragt oben über das Fersenende hinaus') && !overText.includes('Ohne Ferse') && text(lean.render('exam', 1).html).includes('Ohne Ferse wirkt er direkt auf den Wandrücken'), 'Wand ragt über die Ferse: eigener Satz statt „Ohne Ferse“'));
+  return { title: 'Lösungsweg Stützmauer: senkrechter Erddruck E_av (Entscheide 28.12.2026)', checks };
+}
+
+// Anhebender Erddruck: Mauern an den Grenzen, je mit dem Satz, der dort stehen muss (Gegenprüfung 28.12.2026)
+const OWN = { crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, axis: 'toeL', pressureOn: 'back', bR: 0, slidingCohesion: false, influenceDepth: null, Js: null };
+const eavWall = (wallPatch, patch, layers, options) => wallRun(wallModel({ ...OWN, ...wallPatch }, { q: 0, gws: null, beta: 0, ...patch },
+  (list) => list.splice(0, list.length, ...layers.map(([h, gamma, phi, c = 0], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })))), options);
+function upliftSentences() {
+  const checks = [];
+  const plain = (html) => unescape(html.replace(/<figure[\s\S]*?<\/figure>/g, ' ').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ');
+  const foot = { hFL: 50, hFM: 50, hFR: 50 };
+  const slim = { hFL: 40, hFM: 40, hFR: 40, hW: 480, bL: 30, bW: 60, bWtop: 20 };
+  const spur = { keyX: 20, keyB: 20 };
+  const cases = [
+    ['Eigenlast kleiner als E_av,d, geneigte Sohle', eavWall({ ...slim, soleAngle: 4 }, { H: 4.8, q: 15, alpha: 22, delta: '0' }, [[12, 20, 25]]), (w) => w.sliding.level.Nred < 0 && w.sliding.level.N === 0 && w.sliding.Nred < 0,
+      ["N' = \\max(0,\\ V'_d) = \\max(0,\\ -", "R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}} = 0.00", '- (-'], ['Die Resultierende liegt aber schon ohne ihn ausserhalb der Sohle', 'Beim Sohldruck liegt die Resultierende schon ohne Eav ausserhalb der Sohle'], ['Ausmitte und σmax mit ihm aber nicht grösser']],
+    ['nur das Wasser hebt, mit Lastfaktoren kippt nichts', eavWall({ ...foot, hW: 450, bL: 60, bW: 200, bWtop: 40 }, { H: 4.5, q: 22, qCategory: 'Q1', gws: 1.6, alpha: 12, delta: '2/3' }, [[2, 21, 23, 9], [12, 20, 34, 9]]), (w) => w.tipping.liftNone && !w.tipping.lift && w.tipping.liftNone.sum > 0,
+      ['M_{\\text{av},d} = \\max(0,\\ '], ['Das Wasser drückt rechtwinklig auf sie', 'Der lotrechte Anteil Eav,ges hebt die Mauer an', 'Es bleibt kein kippendes Moment'], ['darum zeigt der Erddruck nach oben', 'dreht sie aber um diese Kippachse nicht nach vorn']],
+    ['Gleiten: E_av nur für die gedrückte Breite', eavWall({ ...foot, hW: 300, bL: 80, bW: 160, bWtop: 40, slidingCohesion: true }, { H: 3, gws: 2.5, alpha: 19, delta: '2/3' }, [[12, 18, 21, 10]]), (w) => w.sliding.lift && w.sliding.lift.design === 0 && w.sliding.cohesionWidth.Mav !== undefined,
+      ['E_{\\text{av},d} = \\max(0,\\ ', '\\left|E_{\\text{av,ges}}\\right|', ' - M_U - \\left|M_{\\text{av}}\\right| = '], ['Mit den Lastfaktoren bleibt in der Sohle keine anhebende Kraft übrig. Eav,ges zählt hier nur ohne Faktoren für die gedrückte Breite bc.', 'Eav,ges ändert FG hier fast nicht'], ['macht FG hier aber nicht kleiner']],
+    ['hebt an, aber kein Nachweis wird schlechter', eavWall({ ...foot, hW: 250, axis: 'wallL', bL: 140, bW: 200, bWtop: 40, slidingCohesion: true }, { H: 2.5, q: 25, gws: 0.5, alpha: 4, delta: '1/3' }, [[12, 18, 23, 5]]), (w) => w.vertical.lift && !w.tipping.lift && !w.sliding.lift && !w.soilPressureEav.applied && !w.soilPressureEav.larger,
+      [], ['Er zählt in jedem Nachweis, der damit schlechter wird; hier ist das keiner'], ['zählt in den Nachweisen', 'Weglassen wäre hier unsicher', 'Hier schadet er']],
+    ['Teile heben sich fast auf: keine Lage x_av', eavWall({ ...foot, hW: 500, bL: 140, bW: 280, bWtop: 40 }, { H: 5, q: 25, qCategory: 'G', gws: 4.5, alpha: 15, delta: '2/3' }, [[3, 18, 35, 10], [12, 20, 20]]), (w) => w.vertical.lift && !eavPlaced(w),
+      [], ['Die Teile heben sich fast auf', 'Der Sohldruck rechnet ohne Faktoren'], ['Jeder Teil bekommt dort denselben Faktor wie seine waagrechte Kraft'], ['The parts almost cancel out']],
+    // Nachbarfälle der Nachprüfung (28.12.2026)
+    ['Gleiten: E_av nur für die gedrückte Breite und in der waagrechten Fuge', eavWall({ ...foot, hW: 350, axis: 'wallL', bL: 40, bW: 160, bWtop: 40, bR: 40, slidingCohesion: true, ...spur, keyT: 30 }, { H: 3.5, q: 40, qCategory: 'Q1', gws: 2.5, alpha: 10, delta: '1/3' }, [[3.5, 19, 36], [12, 19, 32]]), (w) => w.sliding.lift.design === 0 && w.sliding.cohesionWidth && !w.sliding.cohesionWidth.full && w.sliding.level.lift.design > 0,
+      [], ['zählt hier nur ohne Faktoren für die gedrückte Breite bc und in der waagrechten Fuge (Unterkante Nocke).'], ['ist beim Gleiten darum nicht angesetzt'], ['With the load factors no uplifting force remains in the base. Eav,tot only counts without factors for the compressed width bc and in the horizontal joint (key underside) here.']],
+    ['Gleiten: E_av nur in der waagrechten Fuge, ohne Sohlkohäsion', eavWall({ ...foot, hW: 300, bL: 20, bW: 160, bWtop: 40, ...spur, keyT: 60 }, { H: 3, q: 40, qCategory: 'G', gws: 1.5, alpha: 12, delta: '2/3' }, [[12, 19, 24, 10]]), (w) => w.sliding.lift.design === 0 && !w.sliding.cohesionWidth && w.sliding.level.lift.design > 0,
+      [], ['Eav,ges zählt hier nur in der waagrechten Fuge (Unterkante Nocke).'], ['ohne Faktoren für die gedrückte Breite', 'ist beim Gleiten darum nicht angesetzt'], ['Eav,tot only counts in the horizontal joint (key underside) here.']],
+    ['Kippen: M_av hält ohne Faktoren und kippt mit ihnen', eavWall({ ...foot, hW: 450, axis: 'heelR', bL: 80, bW: 160, bWtop: 40, bR: 100 }, { H: 4.5, q: 20, qCategory: 'Q1', gws: 1.5, alpha: 10, delta: '2/3' }, [[12, 19, 24]]), (w) => w.tipping.lift.sum < 0 && w.tipping.lift.design > 0,
+      [], ['Ohne Faktoren hält Mav um diese Kippachse noch, mit den Lastfaktoren kippt es.'], ['hebt die Mauer an und kippt sie dabei'], ['Without factors Mav still stabilises about this overturning axis, with the load factors it overturns.']],
+    ['Gleiten: mit Lastfaktoren hebt nichts mehr', eavWall({ ...foot, hW: 300, axis: 'heelR', bL: 40, bW: 120, bWtop: 40, bR: 40, ...spur, keyT: 60 }, { H: 3, q: 20, qCategory: 'Q1', gws: 1, alpha: 6, delta: '1/3' }, [[12, 18, 24, 10]]), (w) => w.sliding.liftNone && !w.sliding.lift && w.sliding.liftNone.design === 0,
+      [], ['Mit den Lastfaktoren bleibt keine anhebende Kraft übrig. Eav,ges ist beim Gleiten darum nicht angesetzt.'], ['macht FG hier aber nicht kleiner'], ['With the load factors no uplifting force remains. Eav,tot is therefore not used for sliding.']],
+    ['Kippachse Ferse: E_av dreht die Mauer nicht nach vorn', eavWall({ ...foot, hW: 350, axis: 'heelR', bL: 60, bW: 160, bWtop: 40, bR: 40 }, { H: 3.5, q: 20, qCategory: 'Q1', gws: 2, alpha: 4, delta: '0' }, [[12, 21, 30]]), (w) => w.vertical.lift && !w.tipping.lift && !w.tipping.liftNone,
+      [], ['hebt die Mauer an, dreht sie aber um diese Kippachse nicht nach vorn. Beim Kippen ist er darum nicht angesetzt.', 'darum zeigt der Erddruck nach oben'], ['überwiegt der haltende Teil'], ['lifts the wall but does not turn it forwards about this overturning axis. It is therefore not used for overturning.']],
+    ['starker Überhang: x_av liegt weit hinten, aber noch bei der Krone', eavWall({ ...foot, hW: 500, axis: 'heelR', bL: 100, bW: 160, bWtop: 40, ...spur, keyT: 30 }, { H: 5, alpha: 20, delta: '2/3' }, [[3, 21, 20], [12, 20, 36, 10]]), (w) => w.vertical.x > 2 * w.geometry.b && eavPlaced(w),
+      ['x_{\\text{av}} ='], [], ['Die Teile heben sich fast auf']],
+    ['nur Wasser: Kohäsion hebt den Erddruck auf', eavWall({ ...foot, hW: 400, bL: 80, bW: 160, bWtop: 40 }, { H: 4, gws: 0.5, alpha: 14, delta: '2/3' }, [[12, 20, 28, 30]], { options: { minPressure: false } }), (w) => w.vertical.lift && w.vertical.soil[0] + w.vertical.coh[0] === 0,
+      [], ['Das Wasser drückt rechtwinklig auf sie, also schräg nach oben: Eav,ges ist negativ.'], ['als der Erddruck durch die Wandreibung nach unten zieht'], ['that is obliquely upwards: Eav,tot is negative.']],
+  ];
+  setLanguage('de', { store: false });
+  for (const [name, run, state, tex, words, never, english = []] of cases) {
+    const html = run.render('explain', 1).html;
+    const [lines, shown] = [texLines(html), plain(html)];
+    const wrong = [...(run.wall.ok && run.wall.vertical && state(run.wall) ? [] : ['Fall trifft nicht zu']), ...tex.filter((x) => !lines.some((l) => l.includes(x))).map((x) => `fehlt ${x}`),
+      ...words.filter((x) => !shown.includes(x)).map((x) => `fehlt „${x}“`), ...never.filter((x) => shown.includes(x)).map((x) => `falsch „${x}“`),
+      ...relationErrors(html).errors, ...gapErrors(html), ...doubleSigns(html), ...(html.replace(/<[^>]*>/g, ' ').match(BAD_TEXT) || [])];
+    if (english.length) {
+      setLanguage('en', { store: false });
+      const other = run.render('explain', 1).html;
+      setLanguage('de', { store: false });
+      wrong.push(...english.filter((x) => !plain(other).includes(x)).map((x) => `englisch fehlt „${x}“`), ...(other.replace(/<[^>]*>/g, ' ').match(BAD_TEXT) || []));
+    }
+    checks.push(check(!wrong.length, `${name}${wrong.length ? ` – ${wrong.join(' | ')}` : ''}`));
+  }
+  const far = cases[4][1].render('exam', 1).html;
+  checks.push(check(!texLines(far).some((x) => x.startsWith('x_{\\text{av}} =')) && !/upliftEav/.test(far), 'Teile heben sich fast auf: keine Zeile x_av, keine Skizze zu E_av'));
+  // Eigenlast kleiner als E_av,d: In der Fuge bleibt N′ = 0, so angeschrieben in Karte und Skizze
+  const card = plain(wallHtml(cases[0][1].wall, { decimals: 2 }));
+  const joint = [...cases[0][1].render('exam', 1).html.matchAll(/<figure[\s\S]*?<\/figure>/g)].map((m) => plain(m[0].replace('<figure', '<i'))).filter((x) => x.includes('N′ = 0.00'));
+  checks.push(check(/Waagrechte Fuge: Normalkraft N′ ?0\.00/.test(card) && joint.length > 0, `Waagrechte Fuge ohne Restlast: N′ = 0.00 in Karte und Skizze (${joint.length})`));
+  // Bildbeschreibungen ohne TeX-Klammern
+  const labels = cases.flatMap(([, run]) => [...run.render('exam', 1).html.matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]));
+  checks.push(check(labels.length > 20 && !labels.some((x) => /[{}\\]/.test(x)), `Bildbeschreibungen ohne Klammern { } (${labels.length})${labels.filter((x) => /[{}\\]/.test(x)).slice(0, 2).join(' | ')}`));
+  return { title: 'Lösungsweg Stützmauer: Sätze zum anhebenden Erddruck an den Grenzen (28.12.2026)', checks };
+}
+
+// Zufallsmauern mit anhebendem Erddruck: jede Zeile „Zahlen = Ergebnis“ nachgerechnet, kein NaN, Bilder und HTML gültig
+function upliftSweep() {
+  let seed = 23;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const between = (a, b, st = 1) => Math.round((a + rnd() * (b - a)) / st) * st;
+  const count = { walls: 0, english: 0, lines: 0, negative: 0, key: 0, inclined: 0, width: 0, tipZero: 0 };
+  const wrong = [];
+  setLanguage('de', { store: false });
+  for (let i = 0; i < 110; i += 1) {
+    const slim = i >= 90; // schlank und leicht: Die Eigenlast wird kleiner als E_av,d
+    const H = slim ? between(4, 5, 0.5) : between(2, 5, 0.5);
+    const key = rnd() < 0.3;
+    const english = i % 3 === 0;
+    setLanguage(english ? 'en' : 'de', { store: false });
+    const soil = () => [between(17, 21), slim ? between(18, 26) : between(22, 36), slim ? 0 : pick([0, 0, 5, 10])];
+    const decimals = pick([1, 2, 2, 3]);
+    const run = eavWall({ hW: H * 100, hFL: 50, hFM: 50, hFR: 50, bL: slim ? 20 : between(30, 120, 10), bW: slim ? between(40, 60, 10) : between(60, 200, 10), bWtop: slim ? 20 : between(20, 60, 10), bR: slim ? 0 : pick([0, 0, 30]), axis: pick(['toeL', 'toeL', 'wallL', 'heelR']),
+      soleAngle: rnd() < 0.3 ? between(2, 8) : 0, slidingCohesion: rnd() < 0.5, ...(key ? { keyX: 30, keyB: 40, keyT: 40 } : {}) },
+    { H, q: slim ? 25 : pick([0, 10, 25]), qCategory: pick(['Q1', 'G']), gws: rnd() < 0.3 ? between(1, H, 0.25) : null, alpha: slim ? between(20, 25) : between(10, 22), delta: slim ? '0' : pick(['0', '0', '1/3']) },
+    rnd() < 0.5 ? [[14, ...soil()]] : [[between(1, H, 0.25), ...soil()], [12, ...soil()]], { decimals });
+    const w = run.wall;
+    if (!w.ok || !w.vertical || !w.vertical.lift) continue;
+    const { html } = run.render('exam', 1);
+    const rel = relationErrors(html);
+    const bad = [...rel.errors, ...gapErrors(html), ...doubleSigns(html), ...htmlProblems(html), ...(html.replace(/<[^>]*>/g, ' ').match(BAD_TEXT) || [])];
+    if (bad.length) wrong.push(`Mauer ${i}: ${bad.slice(0, 2).join('; ')}`);
+    count.walls += 1;
+    count.lines += rel.checked;
+    if (english) count.english += 1;
+    if (w.sliding && (w.sliding.Nred < 0 || (w.sliding.level && w.sliding.level.Nred < 0))) count.negative += 1;
+    if (w.sliding && w.sliding.deep) count.key += 1;
+    if (w.geometry.drop > 0) count.inclined += 1;
+    if (w.sliding && w.sliding.lift && w.sliding.cohesionWidth) count.width += 1;
+    if (w.tipping && w.tipping.liftNone) count.tipZero += 1;
+  }
+  setLanguage('de', { store: false });
+  return { title: 'Lösungsweg Stützmauer: Zufallsmauern mit anhebendem Erddruck nachgerechnet', checks: [
+    check(!wrong.length, `${count.walls} Mauern, ${count.lines} Zeilen gehen mit den gezeigten Zahlen auf${wrong.length ? ` – ${wrong.length} falsch: ${wrong.slice(0, 3).join(' | ')}` : ''}`),
+    check(count.walls > 45 && count.lines > 1500 && count.key > 8 && count.inclined > 8 && count.width > 8 && count.negative > 3 && count.tipZero > 0 && count.english > 20, `Abgedeckt: ${JSON.stringify(count)}`),
+  ] };
+}
+
 function wallGroups() {
   const groups = [];
   const cases = [];
@@ -1478,6 +1685,20 @@ function wallGroups() {
   add('alle neuen Formen, Grundwasser', wallRun(wallModel(ALL, { gws: 2 })));
   add('alle neuen Formen, Kippachse Ferse', wallRun(wallModel({ ...ALL, axis: 'heelR' })));
   add('alle neuen Formen, 3 Dezimalstellen', wallRun(wallModel({ ...ALL, influenceDepth: 3, Js: 0.8 }), { decimals: 3 }), { d: 3 });
+  // Entscheide 28.12.2026: Wand zur Erdseite geneigt, δ = 0 – E_av hebt die Mauer an und zählt in den Nachweisen, die damit
+  // schlechter werden (mit Auflast, Wasser, geneigter Sohle, Nocke, anderer Kippachse, anderen Dezimalstellen)
+  const LEAN = { pressureOn: 'back', bL: 90, bW: 150, bWtop: 60, bR: 40 };
+  const lean = (wallPatch = {}, patch = {}, layerPatch = null) => wallModel({ ...LEAN, ...wallPatch }, { alpha: 14, delta: '0', ...patch }, layerPatch);
+  add('anhebender Erddruck', wallRun(lean()));
+  add('anhebender Erddruck, ohne Auflast', wallRun(lean({}, { q: 0 })));
+  add('anhebender Erddruck, ständige Auflast', wallRun(lean({}, { qCategory: 'G' })));
+  add('anhebender Erddruck, Grundwasser', wallRun(lean({}, { gws: 2, delta: '1/3' })));
+  add('anhebender Erddruck, geneigte Sohle', wallRun(lean({ soleAngle: 6, slidingCohesion: true }, {}, (layers) => { layers[1].c = 6; })));
+  add('anhebender Erddruck, Nocke', wallRun(lean({ keyX: 40, keyB: 60, keyT: 50 }, {}, WEAK_CLAY)));
+  add('anhebender Erddruck, Kippachse Wand links', wallRun(lean({ axis: 'wallL' })));
+  add('anhebender Erddruck, Kippachse Ferse', wallRun(lean({ axis: 'heelR' })));
+  add('anhebender Erddruck, 0 Dezimalstellen', wallRun(lean(), { decimals: 0 }), { d: 0 });
+  add('anhebender Erddruck, 4 Dezimalstellen', wallRun(lean({ influenceDepth: 3, Js: 0.8 }), { decimals: 4 }), { d: 4 });
   add('ohne Erddruck', wallRun(wallModel(), { ep: null }), { values: false });
   add('Eingabefehler', wallRun(wallModel({ bW: 0 })), { values: false, why: false });
 
@@ -1485,8 +1706,16 @@ function wallGroups() {
   for (const [name, run, extra] of cases) {
     const values = extra.values === false ? null : wallValues(run.wall, extra.d ?? 2);
     checks.push(...caseChecks(`Stützmauer ${name}`, run.render, { values, expectWhy: extra.why !== false }));
+    if (extra.d !== 0) {
+      setLanguage('de', { store: false });
+      const gaps = gapErrors(run.render('exam', 1).html);
+      checks.push(check(!gaps.length, `Stützmauer ${name}: „≈“ verdeckt nur das Runden${gaps.length ? ` – ${gaps.length}: ${gaps.slice(0, 2).join(' | ')}` : ''}`));
+    }
   }
   groups.push({ title: 'Lösungsweg Stützmauer: Stufen, Sprachen, Zahlen', checks });
+  groups.push(upliftGroup());
+  groups.push(upliftSentences());
+  groups.push(upliftSweep());
 
   // Inhalt einzelner Fälle
   const content = [];
@@ -1612,7 +1841,7 @@ function wallGroups() {
       const w = wallOf(name);
       const text = html(name);
       const res = texLines(text, 'sol-res').filter((t) => t.startsWith('\\sigma_{\\max} ='));
-      content.push(check(w.soilPressure.governing === gov && res.length === 2
+      content.push(check(w.soilPressure.governing === gov && res.length === (w.soilPressureEav && w.soilPressureEav.larger ? 3 : 2) // mit E_av ein Wert mehr (Zusatz)
         && text.includes(gov === 'withQ' ? 'Massgebend ist der Fall mit q' : 'Für die Ausmitte e ist der Fall ohne q massgebend, für σ<sub>max</sub> der Fall mit q') && html(name, 'explain').includes('Warum auch ohne q?'),
       `${name}: Sohldruck mit und ohne q, massgebend ${gov === 'withQ' ? 'mit' : 'ohne'} q`));
     }

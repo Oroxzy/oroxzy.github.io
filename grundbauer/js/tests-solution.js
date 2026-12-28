@@ -5,7 +5,7 @@
 // „… = Rechnung (=|≈) Wert“ rechnet mit den gezeigten Zahlen richtig; Gliederung (stepOutline); englische Texte ohne
 // deutsche Wörter; Sonderfälle (Druckbeginn t0, GWS, passive Seite aus dem aktiven Profil, Mindesterddruck
 // massgebend, leeres Modell). Alle Zahlen sind frei gewählte Bodenkennwerte, keine Werte aus Kursunterlagen.
-import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, midText, compareTexts, roundingNote, wallVerticalMoment } from './solution.js';
+import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, midText, compareTexts, roundingNote } from './solution.js';
 import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
@@ -1151,7 +1151,8 @@ function wallForceGroup() {
   const pb = run.ep.polygon.active;
   const VOf = (from, to) => (pb.Ev * (to ** 2 - from ** 2)) / 16; // Dreieck über D = 4 m
   const hand = VOf(0, 3.5) * ((3.5 / 3) * Math.tan(-10 * DEG)) + VOf(3.5, 4) * 1.8;
-  const M = wallVerticalMoment(run.extra.wall, pb);
+  const aboutAxis = (wall) => wall.vertical.M - wall.vertical.V * wall.axis.x; // wall.vertical.M zählt um x = 0
+  const M = aboutAxis(run.extra.wall);
   checks.push(check(hand > 0 && Math.abs(M - hand) < 1e-6 * hand, `Moment von E_av um die Wandrückseite: ${hand.toFixed(3)} kNm/m haltend (App ${M.toFixed(3)})`));
   // dasselbe in 4000 Streifen für Kohäsion, Schichten, Mindesterddruck, Wasser und Erdwiderstand
   const strips = (model) => {
@@ -1169,7 +1170,7 @@ function wallForceGroup() {
       add(part.top, part.h, (s) => Math.max(0, eo + (eu - eo) * s - sc), ((2 / 3) * phiOf(part) - (heel ? 0 : model.alpha)) * DEG);
     }
     for (const part of (ep.water && ep.water.parts) || []) add(part.top, part.bottom - part.top, (s) => part.eTop + (part.eBottom - part.eTop) * s, -(heel ? 0 : model.alpha) * DEG);
-    return [wallVerticalMoment(w, ep.polygon.active), sum];
+    return [aboutAxis(w), sum];
   };
   const mixed = [layer(0, 'active', 1.8, 18, 24, 6), layer(1, 'active', 6.2, 20, 36)];
   for (const [name, model] of [
@@ -1184,22 +1185,23 @@ function wallForceGroup() {
   }
 
   // Der Satz am Schluss: Beim Kippen zählt das Moment um die gewählte Kippachse, nicht das Vorzeichen von E_av.
-  // Geprüft wird die ganze Aussage ab „E_av“, samt „auf der sicheren Seite“ oder „nicht“
+  // Geprüft wird die ganze Aussage ab „E_av“, samt „auf der sicheren Seite“ oder „nicht“, dahinter der Satz zum Sohldruck.
+  // Entscheide 28.12.2026: Hebt E_av die Mauer an, zählt er in den Nachweisen; sonst zeigt der Sohldruck ihn als Zusatz
   const de = {
-    both: 'Eav drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Der Sohldruck',
-    through: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse. Der Sohldruck',
-    tips: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite. Der Sohldruck',
-    lifts: 'hebt die Mauer an und wäre beim Kippen und Gleiten ungünstig: Das Weglassen liegt hier nicht auf der sicheren Seite. Der Sohldruck',
-    liftsSlide: 'hebt die Mauer an und wäre beim Gleiten ungünstig: Das Weglassen liegt dort nicht auf der sicheren Seite. Der Sohldruck',
-    mixed: 'ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen auf der sicheren Seite liegt, sagt die App nicht.',
+    both: 'Eav drückt nach unten und würde beim Kippen und Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite.',
+    through: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Beim Kippen ändert dieser Anteil nichts, er geht durch die gewählte Kippachse.',
+    tips: 'Eav drückt nach unten und würde beim Gleiten helfen; das Weglassen liegt dort in der Regel auf der sicheren Seite. Um die gewählte Kippachse dreht dieser Anteil die Mauer aber in Kipprichtung; beim Kippen liegt das Weglassen nicht auf der sicheren Seite.',
+    idle: 'Eav hebt die Mauer an. Er zählt in jedem Nachweis, der mit ihm schlechter wird; hier ist das keiner (Schritt „Anhebender Erddruck“).',
+    lifts: 'Eav hebt die Mauer an und ist damit ungünstig. Er zählt darum in jedem Nachweis, der mit ihm schlechter wird (Schritt „Anhebender Erddruck“).',
+    mixed: 'ist weggelassen: Die Anteile von Boden und Wasser wirken hier gegeneinander. Ob das Weglassen beim Kippen und Gleiten auf der sicheren Seite liegt, sagt die App nicht.',
   };
   const en = {
-    both: 'Eav acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there. With this component',
-    through: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. This component does not change overturning, as it passes through the chosen overturning axis. With this component',
-    tips: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side. With this component',
-    lifts: 'lifts the wall and would be unfavourable for overturning and sliding: leaving it out is not on the safe side here. With this component',
-    liftsSlide: 'lifts the wall and would be unfavourable for sliding: leaving it out is not on the safe side there. With this component',
-    mixed: 'is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side.',
+    both: 'Eav acts downwards and would help against overturning and sliding; leaving it out is generally on the safe side there.',
+    through: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. This component does not change overturning, as it passes through the chosen overturning axis.',
+    tips: 'Eav acts downwards and would help against sliding; leaving it out is generally on the safe side there. About the chosen overturning axis, however, this component acts in the overturning direction; for overturning, leaving it out is not on the safe side.',
+    idle: 'Eav lifts the wall. It counts in every check that becomes worse with it; here there is none (step “Uplifting earth pressure”).',
+    lifts: 'Eav lifts the wall and is therefore unfavourable. That is why it counts in every check that becomes worse with it (step “Uplifting earth pressure”).',
+    mixed: 'is left out: the shares of soil and water act against each other here. The app does not say whether leaving it out is on the safe side for overturning and sliding.',
   };
   const phis = [layer(0, 'active', 2, 19, 28), layer(1, 'active', 6, 20, 33)];
   const cases = [
@@ -1213,15 +1215,24 @@ function wallForceGroup() {
     ['ohne Ferse, α = −10°, zwei Schichten', make({ alpha: -10 }, { pressureOn: 'back', axis: 'wallR', bR: 0 }, phis), 'tips'],
     ['überhängend, δ = 0', make({ alpha: 12, delta: '0' }, { pressureOn: 'back' }), 'lifts'],
     ['überhängend, δ = 0, zwei Schichten', make({ alpha: 12, delta: '0' }, { pressureOn: 'back' }, phis), 'lifts'],
-    ['überhängend, Achse Ferse', make({ alpha: 12, delta: '0' }, { pressureOn: 'back', axis: 'heelR' }), 'liftsSlide'],
+    ['überhängend, Achse Ferse', make({ alpha: 12, delta: '0' }, { pressureOn: 'back', axis: 'heelR' }), 'lifts'],
     ['Boden nach unten, Wasser nach oben', make({ alpha: 10, gws: 2 }, { pressureOn: 'back', soleAngle: 5 }, heavy), 'mixed'],
     ['Boden nach unten, Wasser stärker nach oben', make({ alpha: 20, gws: 1 }, { pressureOn: 'back' }, heavy), 'lifts'],
+    ['Wasser hebt wenig, kein Nachweis wird schlechter', make({ H: 2.5, q: 25, alpha: 4, delta: '1/3', gws: 0.5 }, { pressureOn: 'back', axis: 'wallL', hW: 250, hFL: 50, hFM: 50, hFR: 50, bL: 140, bW: 200, bWtop: 40, bR: 0, slidingCohesion: true }, [layer(0, 'active', 12, 18, 23, 5)]), 'idle'],
     ['Boden und Wasser nach unten', make({ alpha: -8, gws: 2 }, { pressureOn: 'back' }, heavy), 'both'],
   ];
   for (const [name, model, key] of cases) {
     const [textDe, textEn] = [forceText(model, 'exam', 'de').replace(/Eav,ges/g, 'Eav'), forceText(model, 'exam', 'en').replace(/Eav,tot/g, 'Eav')];
     checks.push(check(textDe.includes(de[key]) && textEn.includes(en[key]), `Satz zu E_av, ${name}: „${de[key].slice(0, 90)} …“`));
-    if (key !== 'mixed') checks.push(check(textDe.includes('Der Sohldruck kann mit diesem Anteil grösser werden.') && textEn.includes('With this component the base pressure can become larger.'), `Satz zu E_av, ${name}: Sohldruck genannt`));
+    // Sohldruck: grösser mit E_av oder nicht, passend zur Rechnung; anhebend steht dazu der eigene Schritt
+    const eav = compute(model).extra.wall.soilPressureEav;
+    const up = key === 'lifts' || key === 'idle';
+    const [baseDe, baseEn] = up ? ['', ''] : eav.larger
+      ? [' Der Druck auf den Boden wird mit Eav grösser: Der Schritt „Sohldruck“ zeigt diesen Wert als Zusatz.', ' The pressure on the soil becomes larger with Eav: the step “Base pressure” gives this value in addition.']
+      : [' Der grösste Sohldruck wird mit Eav nicht grösser.', ' The largest base pressure does not become larger with Eav.'];
+    checks.push(check(textDe.includes(de[key] + baseDe) && textEn.includes(en[key] + baseEn), `Satz zu E_av, ${name}: Sohldruck ${up ? 'im eigenen Schritt' : eav.larger ? 'grösser' : 'nicht grösser'}`));
+    const own = [stepsOf(model, 'exam', 'de').some((s) => s.title.startsWith('Anhebender Erddruck')), stepsOf(model, 'exam', 'en').some((s) => s.title.startsWith('Uplifting earth pressure'))];
+    checks.push(check(own.every((x) => x === up), `Satz zu E_av, ${name}: Schritt „Anhebender Erddruck“ ${up ? 'steht da' : 'fehlt'}`));
   }
   const wetText = [forceText(make({ gws: 2.5 }), 'exam', 'de'), forceText(make({ gws: 2.5 }), 'exam', 'en')];
   checks.push(check(wetText[0].includes('Vom Erddruck und Wasserdruck hinter der Mauer gehen nur die waagrechten Kräfte (Eah und W) in die Nachweise ein.') && wetText[1].includes('Of the earth and water pressure behind the wall, only the horizontal forces (Eah and W) enter the checks.'),

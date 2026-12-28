@@ -387,6 +387,7 @@ function decisionGroup() {
   const run = compute(model, MODULES);
   const { withQ, withoutQ } = run.wall.soilPressure.cases;
   const [big, small] = [withQ.sigmaMax.toFixed(2), withoutQ.sigmaMax.toFixed(2)];
+  const more = run.wall.soilPressureEav.sigmaMax.toFixed(2); // mit E_av (Zusatz, Entscheid 28.12.2026)
   checks.push(check(run.wall.soilPressure.governing === 'withoutQ' && withoutQ.e > withQ.e && withQ.sigmaMax > withoutQ.sigmaMax + 20, `Breite Ferse: e ohne q grösser, σ_max mit q grösser (${big} statt ${small} kN/m²)`));
   for (const [code, wo, wi, both] of [['de', 'ohne q', 'mit q', 'Für die Ausmitte e ist der Fall ohne q massgebend, für σ_max der Fall mit q'], ['en', 'without q', 'with q', 'The case without q governs for the eccentricity e, the case with q for σ_max']]) {
     const card = inLang(code, () => plain(wallHtml(run.wall, { decimals: 2 })));
@@ -394,9 +395,11 @@ function decisionGroup() {
     const drawing = inLang(code, () => drawFigure(model, run.ep, { sheet: null, wall: run.wall, slope: null, footing: null }, { width: 900, decimals: 2, pressure: 'normal' }).svg);
     checks.push(check(plain(drawing).includes(`= ${big} (${wi})`) && !plain(drawing).includes(small), `Skizze: Sohldruck ${big} mit seinem Fall (${code})`));
     for (const mode of ['overview', 'exam', 'explain']) {
-      const step = plain(stepOf(inLang(code, () => renderSolution(model, run.ep, { sheetPile: null, wall: run.wall }, { mode, decimals: 2, sketch: true })), code === 'de' ? 'Sohldruck' : 'Base pressure'));
-      checks.push(check(step.includes(both) && step.includes(`σ_max = ${big} kN/m²`) && step.includes(code === 'de' ? '(massgebend für σ_max)' : '(governs for σ_max)') && step.includes(code === 'de' ? '(massgebend für e)' : '(governs for e)'), `Lösungsweg Sohldruck nennt beide Fälle und σ_max = ${big} (${mode}, ${code})`));
-      checks.push(check(step.includes(`σ_max = ${big}`) && !step.includes(`σ_max = ${small}`), `Schrittskizze Sohldruck zeigt ${big} (${mode}, ${code})`));
+      const raw = stepOf(inLang(code, () => renderSolution(model, run.ep, { sheetPile: null, wall: run.wall }, { mode, decimals: 2, sketch: true })), code === 'de' ? 'Sohldruck' : 'Base pressure');
+      const step = plain(raw);
+      const picture = plain((raw.match(/<figure[\s\S]*?<\/figure>/) || [''])[0]);
+      checks.push(check(step.includes(both) && step.includes(code === 'de' ? `ist σ_max = ${more} kN/m² statt ${big} kN/m²` : `σ_max = ${more} kN/m² instead of ${big} kN/m²`) && step.includes(code === 'de' ? '(massgebend für σ_max)' : '(governs for σ_max)') && step.includes(code === 'de' ? '(massgebend für e)' : '(governs for e)'), `Lösungsweg Sohldruck nennt beide Fälle, σ_max = ${big} und mit E_av ${more} (${mode}, ${code})`));
+      checks.push(check(picture.includes(`= ${big}`) && !picture.includes(small) && !picture.includes(more), `Schrittskizze Sohldruck zeigt ${big} (${mode}, ${code})`));
     }
   }
   const target = selfCheckTargets(model, run.ep, { wall: run.wall }).find((t) => t.key === 'mSmax');

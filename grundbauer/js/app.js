@@ -20,7 +20,7 @@ import { loadSharedEnglish, hasSharedEnglish } from './shared-lang.js';
 import { MODE_MODULES } from './mode-modules.js';
 import { initLangSwitch } from '../shared/i18n.js';
 import { message, fieldPathText } from './messages.js';
-import { verdictTexts, fixedUp, sigmaCaseOf, sigmaDiffers, slopePartNames, NOT_CHECKED, footingMaxLoadNote, footingNotChecked } from './verdict.js';
+import { verdictTexts, fixedUp, sigmaCaseOf, sigmaDiffers, eavName, slopePartNames, NOT_CHECKED, footingMaxLoadNote, footingNotChecked } from './verdict.js';
 import { parseNumber, readNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { notChecked } from './verdict.js'; // Stützmauer: Satz mit oder ohne Setzung
@@ -253,7 +253,7 @@ const T = (key) => {
 
 const esc = escapeHtml;
 // wie esc, dazu Indizes: „E_ph“ wird E<sub>ph</sub> (für Hinweistexte mit Formelzeichen)
-export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+(?:,[A-Za-z](?![A-Za-z]))?)/g, '$1<sub>$2</sub>'); // auch „E_h,i“
+export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+(?:,(?:ges|tot|[A-Za-z])(?![A-Za-z]))?)/g, '$1<sub>$2</sub>'); // auch „E_h,i“, „E_av,ges“
 // Zahl für die Ausgabe: feste Dezimalstellen, echtes Minus, „–“ wenn nicht berechenbar
 export const fx = (value, decimals = 2) => (Number.isFinite(value) ? fixed(value, decimals).replace('-', '−') : '–');
 // Mindestmass aufgerundet (verdict.js fixedUp): erforderliche Tiefen und Längen der Spundwand
@@ -2226,6 +2226,8 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
         : L('Kohäsion (vor allem unter der Kippachse: vergrössert das Kippmoment)', 'Cohesion (mainly below the overturning axis: increases the overturning moment)');
       rows.push(kvRow(`${esc(label)} ΣM<sub>c</sub>`, fx(tip.cohesionRaw, d), 'kNm/m'));
     }
+    // anhebender Erddruck (Entscheid 28.12.2026): sein Moment um die Kippachse, mit den Lastfaktoren; steckt in M_dst,d
+    if (tip.lift && has(tip.lift.design)) rows.push(kvRow(`${esc(L('Anhebender Erddruck (mit Lastfaktoren)', 'Uplifting earth pressure (with load factors)'))} M<sub>av,d</sub>`, fx(tip.lift.design, d), 'kNm/m'));
     if (has(tip.MstabDesign)) rows.push(kvRow(`M<sub>stb,d</sub>`, fx(tip.MstabDesign, d), 'kNm/m'));
     if (has(tip.MdriveDesign)) rows.push(kvRow(`M<sub>dst,d</sub>`, fx(tip.MdriveDesign, d), 'kNm/m'));
     const text = tip.noDrive
@@ -2255,6 +2257,10 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // Eigenlast mit dem Lastfaktor γ_G = 0.8 beim Gleiten (Entscheid Prüfrunde 26-12): N_d = γ_G·N, geneigt V_d = γ_G·V
     const vdSym = sl.inclined ? 'V<sub>d</sub>' : 'N<sub>d</sub>';
     if (has(sl.Nd)) rows.push(kvRow(`${esc(L('Eigenlast beim Gleiten', 'Self-weight for sliding'))} ${vdSym} = ${fx(has(sl.gammaG) ? sl.gammaG : 0.8, 2)}·${sl.inclined ? 'V' : 'N'}`, fx(sl.Nd, d), 'kN/m'));
+    // anhebender Erddruck (Entscheid 28.12.2026): E_av,d mindert die Kraft auf die Sohle, geneigt V′_d = V_d − E_av,d
+    const up = sl.lift && sl.lift.design > 0 ? sl.lift : null;
+    if (up) rows.push(kvRow(`${esc(L('Anhebender Erddruck (mit Lastfaktoren)', 'Uplifting earth pressure (with load factors)'))} E<sub>av,d</sub>`, fx(up.design, d), 'kN/m'));
+    const vrSym = up ? 'V′<sub>d</sub>' : vdSym;
     // geneigte Sohle: Nachweis in der schiefen Fuge (N′ = V_d·cos α_s + H_k·sin α_s mit dem charakteristischen H_k,
     // T_d = H_d·cos α_s − V_d·sin α_s); Sohlwasserdruck U mindert N′ (× γ_U, Entscheid 08.12.2026)
     const upl = has(sl.U) && sl.U > 0;
@@ -2263,9 +2269,10 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (sl.inclined) {
       rows[0] = kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} V`, fx(sl.N, d), 'kN/m');
       rows.push(kvRow(`${esc(L('Sohlneigung', 'Base inclination'))} α<sub>s</sub>`, fx(sl.soleAngle, 1), '°'));
-      if (has(sl.Nnormal)) rows.push(kvRow(`${esc(L('Normalkraft in der schiefen Fuge', 'Normal force in the inclined joint'))} N′ = ${vdSym}·cos α<sub>s</sub> + H<sub>k</sub>·sin α<sub>s</sub>${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
-    } else if (upl && has(sl.Nnormal)) {
-      rows.push(kvRow(`${esc(L('Normalkraft ohne Wasserdruck', 'Normal force without water pressure'))} N′ = ${has(sl.Nd) ? vdSym : 'N'}${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
+      if (up) rows.push(kvRow(`${esc(L('Eigenlast ohne den anhebenden Anteil', 'Self-weight minus the uplifting part'))} V′<sub>d</sub> = V<sub>d</sub> − E<sub>av,d</sub>`, fx(sl.Nred, d), 'kN/m'));
+      if (has(sl.Nnormal)) rows.push(kvRow(`${esc(L('Normalkraft in der schiefen Fuge', 'Normal force in the inclined joint'))} N′ = ${vrSym}·cos α<sub>s</sub> + H<sub>k</sub>·sin α<sub>s</sub>${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
+    } else if ((upl || up) && has(sl.Nnormal)) {
+      rows.push(kvRow(`${esc(up ? L('Normalkraft für die Reibung', 'Normal force for the friction') : L('Normalkraft ohne Wasserdruck', 'Normal force without water pressure'))} N′ = ${has(sl.Nd) ? vdSym : 'N'}${up ? ' − E<sub>av,d</sub>' : ''}${uTerm}`, fx(sl.Nnormal, d), 'kN/m'));
     }
     const cw = sl.cohesionWidth;
     if (cw && !cw.full && sl.cohesionUsed && sl.sole && sl.sole.c > 0) rows.push(kvRow(`${esc(L('Gedrückte Breite für die Kohäsion', 'Compressed width for the cohesion'))} b<sub>c</sub> = 3·(b/2 − e)`, fx(cw.L, d), 'm'));
@@ -2281,7 +2288,7 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (sl.inclined && has(sl.Hd)) rows.push(kvRow(`${esc(L('Horizontalkraft', 'Horizontal force'))} H<sub>d</sub>`, fx(sl.Hd, d), 'kN/m'));
     if (has(sl.denominator)) {
       rows.push(sl.inclined
-        ? kvRow(`${esc(L('Schub in der schiefen Fuge', 'Shear in the inclined joint'))} T<sub>d</sub> = H<sub>d</sub>·cos α<sub>s</sub> − ${vdSym}·sin α<sub>s</sub>`, fx(sl.denominator, d), 'kN/m')
+        ? kvRow(`${esc(L('Schub in der schiefen Fuge', 'Shear in the inclined joint'))} T<sub>d</sub> = H<sub>d</sub>·cos α<sub>s</sub> − ${vrSym}·sin α<sub>s</sub>`, fx(sl.denominator, d), 'kN/m')
         : kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
     }
     if (sl.key && has(sl.key.depth)) rows.push(kvRow(esc(L('Schubnocke: Erdwiderstand bis zur Tiefe', 'Shear key: passive resistance down to depth')), fx(sl.key.depth, d), 'm'));
@@ -2308,7 +2315,7 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     const flat = sl.level;
     if (flat) {
       rows.push(kvRow(`${esc(flat.atHeel ? L('Waagrechte Fuge (Unterkante Ferse): Tiefe', 'Horizontal surface (heel underside): depth') : L('Waagrechte Fuge (Unterkante Nocke): Tiefe', 'Horizontal surface (key underside): depth'))} z<sub>UK</sub>`, fx(flat.depth, d), 'm'));
-      if (has(flat.N)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Normalkraft', 'Horizontal surface: normal force'))} ${flat.U > 0 ? 'N′' : 'V<sub>d</sub>'}`, fx(flat.N, d), 'kN/m'));
+      if (has(flat.N)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Normalkraft', 'Horizontal surface: normal force'))} ${flat.U > 0 || flat.Nred < 0 ? 'N′' : flat.lift ? 'V′<sub>d</sub>' : 'V<sub>d</sub>'}`, fx(flat.N, d), 'kN/m'));
       if (has(flat.Rd)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Widerstand', 'Horizontal surface: resistance'))} R<sub>d</sub>`, fx(flat.Rd, d), 'kN/m'));
       if (has(flat.Td)) rows.push(kvRow(`${esc(L('Waagrechte Fuge: Schub', 'Horizontal surface: thrust'))} H<sub>d</sub>`, fx(flat.Td, d), 'kN/m'));
       // alle Fugen nebeneinander; der Index mit Komma wird tiefgestellt („F_G,N“ → F<sub>G,N</sub>)
@@ -2336,7 +2343,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // veränderliche Auflast: Gehören e und σ_max zu verschiedenen Fällen, steht bei jeder Zahl, zu welchem
     const differs = sigmaDiffers(sp);
     const caseName = (key) => (key === 'withoutQ' ? L('ohne q', 'without q') : L('mit q', 'with q'));
-    const tag = differs ? ` <small>(${esc(caseName(sp.governing))})</small>` : '';
+    // Sohldruck mit E_av (Entscheide 28.12.2026): Hebt E_av die Mauer an und wird e damit grösser, steht dieser Fall da (applied); ist
+    // σ_max im anderen Fall grösser (larger), steht er als Zusatzzeile
+    const eav = wall.soilPressureEav || null;
+    const eavSym = eav && (eav.applied || eav.larger) ? L(...eavName(wall.vertical)) : '';
+    const eavWith = eavSym && eav.applied ? `${L('mit', 'with')} ${eavSym}` : '';
+    const tagText = [eavWith, differs ? caseName(sp.governing) : ''].filter(Boolean).join(', ');
+    const tag = tagText ? ` <small>(${escSub(tagText)})</small>` : '';
     const rows = sp.inclined
       ? [kvRow(`${esc(L('Länge der geneigten Sohle', 'Length of the inclined base'))} b′ = b / cos α<sub>s</sub>`, fx(sp.b, d), 'm'),
         kvRow(`${esc(L('Normalkraft auf die Sohle', 'Normal force on the base'))} N′<sub>S</sub>${tag}`, fx(sp.N, d), 'kN/m')]
@@ -2352,8 +2365,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Kern limit'))} ${bSym}/6`, core ? core.limit : fx(sp.kern, d), 'm'));
     // σ_max aus dem Fall, der den grössten Druck gibt (kann ein anderer sein als der mit der grösseren Ausmitte)
     const peak = sigmaCaseOf(sp);
-    const peakTag = differs ? `${caseName(sp.sigmaCase)}${peak.maxAt ? ', ' : ''}` : '';
-    if (has(peak.sigmaMax)) rows.push(kvRow(`σ<sub>max</sub>${peak.maxAt || differs ? ` <small>(${esc(peakTag + (!peak.maxAt ? '' : peak.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel')))})</small>` : ''}`, fx(peak.sigmaMax, d), 'kN/m²'));
+    const edge = (s) => (!s.maxAt ? '' : s.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel'));
+    const peakRow = (s, words) => { const text = [...words, edge(s)].filter(Boolean).join(', '); return kvRow(`σ<sub>max</sub>${text ? ` <small>(${escSub(text)})</small>` : ''}`, fx(s.sigmaMax, d), 'kN/m²'); };
+    if (has(peak.sigmaMax)) rows.push(peakRow(peak, [eavWith, differs ? caseName(sp.sigmaCase) : '']));
+    if (eavSym && eav.larger) {
+      const side = eav.applied ? eav.without : eav.with;
+      rows.push(peakRow(sigmaCaseOf(side), [`${eav.applied ? L('ohne', 'without') : L('mit', 'with')} ${eavSym}`, side.sigmaCase ? caseName(side.sigmaCase) : '']));
+    }
     if (has(sp.sigmaMin)) rows.push(kvRow(`σ<sub>min</sub>${tag}`, fx(sp.sigmaMin, d), 'kN/m²'));
     if (sp.gaping && has(sp.bContact)) rows.push(kvRow(`${esc(L('Gedrückte Breite', 'Width in compression'))} 3·a<sub>R</sub>${tag}`, fx(sp.bContact, d), 'm'));
     let note = '';
@@ -2363,6 +2381,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
       note = `<p class="gb-verdict is-bad">${esc(L('Die Fuge klafft über mehr als die halbe Sohle', 'The joint opens over more than half of the base'))}: 3·a<sub>R</sub> = ${half.value} m &lt; ${bSym}/2 = ${half.limit} m ✗</p>`;
     } else if (sp.valid) note = `<p class="gb-verdict is-warn">${esc(L('Die Resultierende liegt ausserhalb des Kerns (e > b/6): klaffende Fuge.', 'The resultant lies outside the kern (middle third, e > b/6): the base gapes.'))}</p>`;
     else note = `<p class="gb-verdict is-bad">${esc(L('Die Resultierende liegt ausserhalb der Sohle – kein Sohldruck bestimmbar.', 'The resultant lies outside the base – no base pressure can be determined.'))}</p>`;
+    if (eavSym) {
+      note += `<p class="gb-muted">${escSub(eav.applied
+        ? L(`${eavSym} hebt die Mauer an. Die Ausmitte e wird damit grösser, darum zählt der Fall mit ${eavSym}.${eav.larger ? ` σ_max ist ohne ${eavSym} grösser; dieser Wert steht als Zusatz da.` : ''}`,
+          `${eavSym} lifts the wall. The eccentricity e becomes larger with it, so the case with ${eavSym} counts.${eav.larger ? ` σ_max is larger without ${eavSym}; this value is given in addition.` : ''}`)
+        : L(`Der Hauptwert rechnet ohne den senkrechten Erddruck ${eavSym}. Mit ihm ist σ_max grösser; dieser Wert steht als Zusatz da.`,
+          `The main value is calculated without the vertical earth pressure ${eavSym}. With it σ_max is larger; this value is given in addition.`))}</p>`;
+    }
     // veränderliche Auflast: mit und ohne q gerechnet, gezeigt ist der massgebende Fall
     if (sp.cases) {
       const other = sp.governing === 'withoutQ' ? sp.cases.withQ : sp.cases.withoutQ;

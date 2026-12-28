@@ -57,7 +57,7 @@ const PASSIVE_RATIO = 1 / 3; // δ_p = −φ/3 fest wie Desktop (StandardPassive
 // |δ_p|/φ für ein Modell. Wand mit mehreren Ankern: höchstens so viel wie hinter der Wand (Entscheid des Nutzers 25.12.2026).
 // Vorher rechnete eine glatte Wand vorne mit φ/3, und die Einbindetiefe war zu klein (5.33 statt 7.70 m)
 export const passiveRatioOf = (model) => (isBeamWall(model) ? Math.min(PASSIVE_RATIO, Math.max(0, ratioNumber(model.delta))) : PASSIVE_RATIO);
-const MIN_PHI = 40; // Mindesterddruck: Ersatzreibungswinkel φ = 40°
+export const MIN_PHI = 40; // Mindesterddruck: Ersatzreibungswinkel φ = 40°
 // Gelände vor der Wand: ab β_p = φ/2 ein Hinweis mit K_ph bei ebenem Gelände (Entscheid des Nutzers vom 25.12.2026; vorher
 // erst ab β_p > φ, und φ = 32.5°, β_p = 32.5° stand grün mit dem 8.4-fachen Erdwiderstand)
 const passiveRises = (betaP, phi) => betaP > 1e-9 && betaP >= phi / 2 - 1e-9;

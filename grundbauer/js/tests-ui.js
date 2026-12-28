@@ -19,6 +19,7 @@ import {
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES, figureFitFor,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
+import { eavPlaced } from './verdict.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { keepEntries } from '../shared/self-check.js';
@@ -26,6 +27,8 @@ import { parseNumber, fixed } from '../shared/format.js';
 import { EXAMPLES } from './examples.js';
 import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES, DEFAULT_SKETCH_STYLE } from './model.js';
 import { FIGURE_STYLE_DEFS } from './figure.js';
+import * as earthPressure from './earth-pressure.js';
+import * as retainingWall from './retaining-wall.js';
 import { setLanguage, lang, LANGUAGE_KEY, OLD_LANGUAGE_KEY, adoptOldLanguage } from './i18n.js';
 import { LANG_KEY, pickLang, lang as sharedLang, t as sharedT } from '../shared/i18n.js';
 import { THEME_KEY, pickTheme } from '../shared/ui-prefs.js';
@@ -865,6 +868,33 @@ function resultGroup() {
     && dec.includes('F G in der Sohle 1.33, in der tieferen Fuge F G,N = 2.54, in der waagrechten Fuge F G,UK = 1.21; massgebend ist die waagrechte Fuge')
     && dec.includes('N S = V S − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
   'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere und waagrechte Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
+  // Entscheide vom 28.12.2026: σ_max mit E_av als Zusatzzeile, der Hauptwert bleibt; hebt E_av an, steht er in Kippen, Gleiten und Ausmitte
+  {
+    const card = (language, patch, wallPatch, gamma, phi) => {
+      setLanguage(language, { store: false });
+      const m = exampleModel(EXAMPLES.find((e) => e.id === 'stuetzmauer'));
+      Object.assign(m, { q: 0, gws: null, beta: 0, ...patch, layers: [{ ...m.layers[0], side: 'active', h: 9, gamma, phi, c: 0 }] });
+      Object.assign(m.wall, { axis: 'toeL', soleAngle: 0, ...wallPatch });
+      return wallHtml(compute(sanitizeModel(m), { earth: earthPressure, wall: retainingWall }).wall, { decimals: 2 });
+    };
+    const before = lang();
+    const USUAL = [{ H: 3, alpha: 0, delta: '2/3' }, { pressureOn: 'heel', hW: 300, hFL: 40, hFM: 40, hFR: 40, bL: 70, bW: 30, bWtop: 30, bR: 180 }, 21, 30];
+    const LEAN = [{ H: 4, alpha: 12, delta: '0' }, { pressureOn: 'back', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 60, bW: 120, bWtop: 60, bR: 0 }, 19, 35];
+    const WET = [{ H: 4, alpha: 14, delta: '0', gws: 2 }, { pressureOn: 'back', hW: 400, hFL: 50, hFM: 50, hFR: 50, bL: 90, bW: 150, bWtop: 60, bR: 40 }, 19, 33];
+    const [usual, usualEn, up, upEn, wet, wetEn] = [['de', USUAL], ['en', USUAL], ['de', LEAN], ['en', LEAN], ['de', WET], ['en', WET]].map(([l, args]) => card(l, ...args));
+    setLanguage(before, { store: false });
+    const [a, b, c, d] = [usual, usualEn, up, upEn].map(plainText);
+    checks.push(check(a.includes('63.09 kN/m² σ max (mit E av , rechts, an der Ferse) 80.69 kN/m²') && a.includes('Der Hauptwert rechnet ohne den senkrechten Erddruck E av') && !a.includes('Anhebender'), 'Karte, übliche Mauer: σ_max 63.09 bleibt, Zusatzzeile mit E_av 80.69'));
+    checks.push(check(b.includes('63.09 kN/m² σ max (with E av , right, at the heel) 80.69 kN/m²') && b.includes('The main value is calculated without the vertical earth pressure E av'), 'Karte, übliche Mauer: Zusatzzeile englisch'));
+    checks.push(check(c.includes('Anhebender Erddruck (mit Lastfaktoren) M av,d 21.56') && c.includes('Anhebender Erddruck (mit Lastfaktoren) E av,d 10.65') && c.includes('F K = 1.62 ≥ 1.00 ✓') && /F G = 0\.92 (?:< )?1\.00 ✗/.test(c), 'Karte, anhebend: M_av,d, E_av,d, F_K = 1.62 und F_G = 0.92'));
+    checks.push(check(d.includes('Uplifting earth pressure (with load factors) M av,d 21.56') && d.includes('E av,d 10.65') && !/Erddruck|Anhebend/.test(d), 'Karte, anhebend: englisch'));
+    checks.push(check(wet.includes('E<sub>av,ges</sub>') && wetEn.includes('E<sub>av,tot</sub>') && !/<\/sub>,(ges|tot)/.test(wet + wetEn), 'Karte mit Wasser: „E_av,ges“ bzw. „E_av,tot“ ganz tiefgestellt'));
+  }
+  // Lage der Resultierenden E_av: bis b vor der Spornspitze und b hinter Fersenende bzw. Krone
+  {
+    const at = (x, top) => eavPlaced({ vertical: { x }, geometry: { b: 2, ...(top ? { terrainAtWall: { right: { x: top } } } : {}) } });
+    checks.push(check(at(-1.99, 1) && !at(-2.01, 1) && at(3.99, 1) && !at(4.01, 1) && at(4.99, 3) && !at(5.01, 3) && at(3.99) && !at(4.01) && !at(NaN) && !eavPlaced({}), 'E_av: Lage gilt von −b bis b hinter Fersenende oder Krone'));
+  }
   // ΣM_c behält sein Vorzeichen (Entscheid 26.12.2026): Unter der Kippachse vergrössert die Kohäsion das Kippmoment, und das steht da
   const below = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90, cohesionRaw: -3.5 } }, { decimals: 2 }));
   const none0 = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.2, required: 1, stabRaw: 200, driveRaw: 90, cohesionRaw: 0 } }, { decimals: 2 }));
