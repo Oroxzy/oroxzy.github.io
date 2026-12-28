@@ -7,7 +7,7 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { captureGain, varyStarts } from './explain.js';
 import { pieceOf } from './judge.js';
-import { LEADS, STILL, COACH, MISSED_MATE, MISSED_PIECE, gradeWords, moveWords, takePhrase, gainPhrase } from './phrases.js';
+import { LEADS, STILL, COACH, MISSED_MATE, MISSED_PIECE, gradeWords, moveWords, castles, takePhrase, gainPhrase } from './phrases.js';
 
 const square = (uci) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
 const field = (uci) => [uci.slice(0, 2), uci.slice(2, 4)];
@@ -30,8 +30,9 @@ const bare = (phrase = []) => phrase.filter((part) => !part.startsWith('Von der 
 // Zugfolge: nummerierte Pfeile, die Antworten dazwischen grau; mehr als drei sind nie deutlich zu sehen
 const sequence = (line, kind) => line && { line: { moves: line.moves, cross: line.cross }, arrows: line.moves.map((uci, i) => ({ ...square(uci), kind: i % 2 ? 'reply' : kind, n: i + 1, faded: i < line.moves.length - 3 })) };
 const marks = ({ scales, guard, aim } = {}) => ({ ...(scales && !scales.long && { scales }), ...(guard && { guard }), ...(aim && { aim }) });
-// Überschrift mit einem Zug: bis „Leicht“ in Wörtern hinter einem Doppelpunkt, sonst (letters) in Schach-Buchstaben
-const titled = (letters, phrase, words, short) => (!letters && phrase?.length ? `${words}: ${moveWords(bare(phrase))}` : short);
+// Überschrift mit einem Zug: bis „Leicht“ in Wörtern hinter einem Doppelpunkt, sonst (letters) in Schach-Buchstaben.
+// „kann jetzt“ und eine Rochade: „kann jetzt kurz rochieren“
+const titled = (letters, phrase, words, short) => (letters || !phrase?.length ? short : castles(phrase) && / kann /.test(words) ? `${words} ${castles(phrase)}` : `${words}: ${moveWords(bare(phrase))}`);
 const plain = { pick: (list) => list[0], vary: (list) => list };
 
 export const MUCH = 20;                          // Prozentpunkte: ab hier war der andere Zug nicht nur „etwas“ besser

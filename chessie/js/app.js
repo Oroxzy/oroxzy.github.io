@@ -11,7 +11,7 @@ import { OpeningField, infoOf, mountField } from './opening-field.js';
 import { OpeningStage } from './opening-stage.js';
 import { PIECE, VALUE, SIDE, LEVELS, GRADES, MEANS, germanSan, findTypedMove, looksLikeMove, asksPromotion, forWhite, forSide, flip, winChance, ratePromotions, queenFirst, promotionReason, scoreText, scoreWords, gradeMove, tellable, explained, overlooked, stopsFor, isNotable, keyMoments, pickMove } from './judge.js';
 import { advice, hintPhrases } from './advice.js';
-import { explainMove, freeFirst, asRated, stillFalls, varyStarts, explainThreat, explainMistake, mainReason, priceOf, settled, severalGood, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
+import { explainMove, freeFirst, asRated, stillFalls, varyStarts, explainThreat, explainMistake, mainReason, priceOf, settled, severalGood, namesPiece, moveCost, prizeOf, offerOf, keptGain, unanswered, mateAnswer, threatStays, harmless, nullMoveFen, lineText, extras } from './explain.js';
 import { LEADS, TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
@@ -730,7 +730,7 @@ const stage = new OpeningStage({ board: () => board, voice: () => (voiceId() ===
 }) });
 const field = new OpeningField({ stage, voiced: () => isOn() && !$('gameSay').hidden, who: voiceName, said: openingSaid, speak: recite, ready: prepare, hush, store: safeStore, onChange: () => shine() });
 const fieldSeat = mountField(field, { board: () => board.svg });
-onTale({ busy: () => field.telling, stop: () => field.stop() });
+onTale({ busy: () => field.telling && field.aloud, stop: () => field.stop() });
 function drawOpening() {
   const found = learning() ? null : openingAt(fens, state.cursor);
   field.update(found && infoOf(found.name), found?.ply, state.cursor);
@@ -1264,10 +1264,10 @@ async function gradeLastMove(current, aloud = false) {
     // gelobt wird der gespielte Zug, auch wenn er nicht unter den berechneten war
     // (Stockfish zählt ein Matt ab dem Gegenzug; mitgezählt wird der eigene Zug)
     const better = new Chess(before).move(fromUci(best.pv[0])), own = { ...score, ...(score.mate > 0 && !mated && { mate: score.mate + 1 }), pv: [uci, ...(reply?.pv || [])] };
-    const why = grade !== 'found' ? [main].filter(Boolean) : best.pv[0] === uci ? whyBest : explainMove(before, lines.find(({ pv }) => pv[0] === uci) || own, { best, last }).slice(0, 2);
+    const why = grade !== 'found' ? record.piece || (record.free && !record.fades) ? namesPiece(main, before, best, whyBest) : [main].filter(Boolean) : best.pv[0] === uci ? whyBest : explainMove(before, lines.find(({ pv }) => pv[0] === uci) || own, { best, last }).slice(0, 2);
     Object.assign(record, {
       better: germanSan(better.san), betterUci: best.pv[0], betterPhrase: movePhrase(better),
-      why: why.map(({ trap, text, say, ...more }) => ({ text, say, ...(trap && { trap }), ...extras(more) })), gifted, ...(severalGood(lines) && !['mate', 'forced-mate', 'wins'].includes(main?.kind) && { many: true }),
+      why: why.map(({ trap, text, say, ...more }) => ({ text, say, ...(trap && { trap }), ...extras(more) })), gifted, ...(severalGood(lines) && !['mate', 'forced-mate', 'wins'].includes(why[0]?.kind) && { many: true }),
       reason: ['inaccuracy', 'mistake', 'blunder'].includes(grade) ? reason : null, ...(priceOf(grade, reason, before, uci, reply) && { price: reason }),
       ...((grade === 'blunder' || loss >= MUCH) && { shift: [best, score].map((side) => scoreWords(forWhite(side, played.color), opponentNamed())) }),
       reply: reply?.pv[0] || '', still: winChance(score) >= SAFE,

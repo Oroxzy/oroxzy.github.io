@@ -4,7 +4,7 @@
 //   e2e4 Zug (+ Schach, # Matt), =3 Stellung nach dem 3. Zug, < einen Zug zurück; + Zeichen bleiben (am Schluss: so lange dauert der
 //   Abschnitt); @ Feld, ! Gefahr, | Linien, a>b greift an, a~b deckt, a»b Linie über das Brett, a-b Plan, a/b geht nicht oder ist nicht gut
 // OPENING_TIMED: Fingerabdruck der Aufnahmen, zu denen die Sekunden gehören (geprüft in tools/run-tests.mjs)
-export const OPENING_TIMED = { oswald: 'a348f836a847', anna: 'ff0b0771d0d1' };
+export const OPENING_TIMED = { oswald: '9f2e95c5a6a3', anna: 'b7535525efaf' };
 export const OPENING_SHOW = {
   "Königsbauer-Eröffnung": {"line":"e2e4","from":0,"was":[[0,0,"e2e4"],[3.44,3.44,"@d4 @e4 @d5 @e5"],[4.48,4.6,"d1»h5 f1»a6"],[6.56,6.72,"+"]],"woher":[[1.52,1.6,"@e4"],[8.88,8.64,"+"]],"tipp":[[1.12,1.24,"g1-f3"],[1.84,1.76,"+ f1-c4"],[3.04,3.12,"g1f3 f1c4 e1g1"],[4.32,4.4,"+"]]},
   "Damenbauer-Eröffnung": {"line":"d2d4","from":0,"was":[[0,0,"d2d4"],[3.2,3.28,"d1~d4"],[6.64,6.72,"+"]],"woher":[[1.28,1.2,"@d4"],[5.52,5.36,"=0 e2-e4"],[7.92,7.68,"=1 @d4"],[10.56,10.24,"+"]],"tipp":[[1.44,1.4,"c2-c4"],[3.68,3.84,"d7-d5"],[5.72,5.84,"g8-f6"],[7.52,7.68,"+"]]},
@@ -39,7 +39,7 @@ export const OPENING_SHOW = {
   "Wiener Partie": {"line":"e2e4 e7e5 b1c3","from":2,"was":[[0.76,0.68,"b1c3"],[4.32,4.2,"f2-f4"],[6.72,6.64,"+"]],"woher":[[4.96,4.96,"+"]],"tipp":[[1.12,1.12,"f2-f4"],[3.6,3.68,"g8f6"],[5.52,5.52,"+"]]},
   "Läuferspiel": {"line":"e2e4 e7e5 f1c4","from":2,"was":[[0.64,0.64,"f1c4"],[3.2,3.04,"c4>f7"],[4.16,4,"+"]],"woher":[[1.04,1.2,"@c4"],[8.08,8.4,"+"]],"tipp":[[1.68,1.76,"g8f6"],[3.68,3.76,"=3"],[4.08,4.16,"b8c6 d1h5 h5>e5 h5>f7"],[6.32,6.48,"d8e7"],[9.28,9.32,"e7~e5"],[10.24,10.32,"+ e7~f7"],[11.2,11.28,"+"]]},
   "Königsgambit": {"line":"e2e4 e7e5 f2f4","from":2,"was":[[0.88,0.88,"f2f4 e5-f4"],[3.12,3.24,"e5f4"],[4.64,4.64,"|f"],[7.36,7.52,"+"]],"woher":[[10.32,10.32,"+"]],"tipp":[[1.28,1.28,"!e1"],[2.8,2.8,"e5f4 f1c4"],[4,4.08,"d8h4+ h4>e1"],[6.08,6.24,"+"]]},
-  "Angenommenes Königsgambit": {"line":"e2e4 e7e5 f2f4 e5f4","from":3,"was":[[0.88,0.88,"e5f4"],[2.96,3.04,"|f"],[5.68,5.84,"+"]],"woher":[[9.76,9.68,"+"]],"tipp":[[1.6,1.6,"g1f3"],[4.56,4.4,"d8/h4 f3>h4"],[6.88,6.72,"+"]]},
+  "Angenommenes Königsgambit": {"line":"e2e4 e7e5 f2f4 e5f4","from":3,"was":[[0.88,0.88,"e5f4"],[2.96,3.04,"|f"],[5.68,5.84,"+"]],"woher":[[9.76,9.68,"+"]],"tipp":[[1.6,1.6,"g1f3"],[3.76,3.64,"d8h4+ h4>e1"],[6.24,6.24,"f3h4"],[7.2,7.28,"+"]]},
   "Falkbeer-Gegengambit": {"line":"e2e4 e7e5 f2f4 d7d5","from":3,"was":[[0.96,0.88,"@f4"],[2.88,2.84,"d7d5 d5>e4"],[4.32,4.24,"+"]],"woher":[[7.04,6.96,"+"]],"tipp":[[0.96,0.96,"e4d5"],[2.24,2.24,"<"],[2.52,2.52,"f4e5"],[4.4,4.4,"d8h4+ h4>e1"],[6.56,6.56,"+"]]},
   "Mittelgambit": {"line":"e2e4 e7e5 d2d4","from":2,"was":[[0.84,0.84,"d2d4"],[3.68,3.68,"e5d4 d1d4"],[6.24,6.08,"@d4"],[7.68,7.52,"+"]],"woher":[[6.96,6.96,"+"]],"tipp":[[1.48,1.64,"e5d4"],[3.52,3.6,"d1d4"],[5.12,5.12,"b8c6 c6>d4"],[8.8,8.72,"+"]]},
   "Nordisches Gambit": {"line":"e2e4 e7e5 d2d4 e5d4 c2c3","from":4,"was":[[0.88,0.88,"c2c3 d4-c3"],[2.88,2.88,"d4c3 f1c4 c3b2 c1b2 c4»f7 b2»g7"],[6.16,6.08,"+"]],"woher":[[8,8,"+"]],"tipp":[[1.76,1.76,"d7d5"],[2.36,2.4,"e4d5 d8d5 c3d4"],[4.8,4.88,"+"]]},

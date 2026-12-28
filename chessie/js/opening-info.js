@@ -103,7 +103,7 @@ export const OPENING_INFO = {
     tipp: "Auch der weisse König steht jetzt offener. Weiss muss auf ein Schach der Dame auf h4 achten." },
   "Angenommenes Königsgambit": { was: "Schwarz nimmt den Bauern. Weiss bekommt dafür freie Linien und einen schnellen Angriff.",
     woher: "So begann 1851 in London die „Unsterbliche Partie“: Anderssen opferte einen Läufer und beide Türme und gewann.",
-    tipp: "Weiss zieht meist zuerst den Springer nach f3, damit die schwarze Dame auf h4 kein Schach geben kann." },
+    tipp: "Weiss zieht meist zuerst den Springer nach f3. Gibt die schwarze Dame dann auf h4 Schach, schlägt er sie." },
   "Falkbeer-Gegengambit": { was: "Schwarz nimmt den Bauern nicht, sondern greift selbst in der Mitte an.",
     woher: "Benannt nach Ernst Falkbeer. Er kam zum Studieren nach Wien und wurde dort Journalist und Schachmeister.",
     tipp: "Weiss nimmt auf d5, aber nicht auf e5: Sonst kommt die Dame mit Schach nach h4." },

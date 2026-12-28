@@ -2,7 +2,7 @@
 // und in Sätze gefasst. Reine Funktionen ohne Browser.
 import { Chess } from '../vendor/chess.js/chess.js';
 import { PIECE, VALUE, SIDE, germanSan, winChance, pieceOf } from './judge.js';
-import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, inTheEnd, MORE, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase, keepPhrase, giftPhrase, trapPhrase, TURN, unansweredPhrase, UNGUARDED, CHEAPER, takePhrase } from './phrases.js';
+import { WHY, THEIRS, movePhrase, forkPhrase, gainPhrase, inTheEnd, MORE, mateIn, checkPhrase, attackPhrase, rescuePhrase, developText, protectPhrase, keepPhrase, giftPhrase, trapPhrase, TURN, unansweredPhrase, UNGUARDED, CHEAPER, takePhrase, EVEN } from './phrases.js';
 
 const FILES = 'abcdefgh';
 const other = (color) => (color === 'w' ? 'b' : 'w');
@@ -403,7 +403,7 @@ function findReasons(fen, uci, { pv, score, last, who }) {
     const home = color === 'w' ? '1' : '8';
     if ((move.piece === 'n' || move.piece === 'b') && move.from[1] === home) add('develop', developText(move.piece));
     if (move.piece === 'p' && CENTER.includes(landed)) add('center', WHY.center);
-    else if (!move.captured && move.piece !== 'k' && move.piece !== 'q' && move.piece !== 'r') {
+    else if (!move.captured && !move.promotion && move.piece !== 'k' && move.piece !== 'q' && move.piece !== 'r') {
       const watched = CENTER.filter((s) => after.attackers(s, color).includes(landed));
       if (watched.length) add('center', `${move.piece === 'p' ? 'Damit' : 'Von dort'} kontrolliert ${pieceOf(move.piece, 'dein')} ${watched.length > 1 ? 'die Felder' : 'das Feld'} ${list(watched)} im Zentrum.`, move.piece === 'p' ? WHY.watchPawn : WHY.watch);
     }
@@ -636,6 +636,18 @@ export function mainReason(fen, uci, best, reply, { last = null } = {}) {
   return turned ? kept(fen, best, turned) : pick('king') || null;
 }
 
+// „Du hättest eine Figur gewinnen können“: Dann sagt der bessere Zug, welche. „Dann behältst du deinen Turm“ oder „Damit hältst du
+// länger durch“ stimmt zwar auch, aber die versprochene Figur sucht man vergeblich. Rettet der Zug nebenbei eine wertvollere, steht das
+// dahinter. main: mainReason, found: explainMove zum besseren Zug; gibt eine Liste
+const NO_PIECE = ['keep', 'delays', 'defend', 'king'];
+export function namesPiece(main, fen, best, found) {
+  const prey = new Chess(fen).get(best.pv[0].slice(2, 4));
+  if (!prey || VALUE[prey.type] < 3 || (main && !NO_PIECE.includes(main.kind))) return [main].filter(Boolean);
+  const prize = found.find(({ kind, say }) => kind === 'wins' && say.length) || { kind: 'wins', text: takePhrase(prey.type), say: [takePhrase(prey.type)] };
+  const saved = main?.kind === 'keep' && main.square ? new Chess(fen).get(main.square) : null;
+  return saved && VALUE[saved.type] > VALUE[prey.type] ? [prize, main] : [prize];
+}
+
 // Waren mehrere Züge fast gleich gut wie der beste? Dann war nicht genau einer gesucht
 export const severalGood = (lines) => lines.filter((line) => winChance(lines[0]) - winChance(line) <= 3).length >= 3;
 
@@ -718,7 +730,8 @@ export function explainMove(fen, line, { best = line, last = null } = {}) {
   found = namePrey(fen, line, found);
   if (!found.length) found = uncovered(fen, line.pv[0]);
   if (winChance(best) - winChance(line) >= WEAKER) return [...found.slice(0, 1), plain('weaker')];
-  if (found.length) return found.slice(0, 2);
+  // (nach „Damit schlägst du die Figur, die dir Schach gibt“ nicht nochmals „Damit schlägst du“)
+  if (found.length) return found.slice(0, 2).map((one, i, two) => (i && one.say.includes(WHY.swap) && two[0].say.includes(WHY.takeAttacker) ? { ...one, say: [EVEN] } : one));
   if (winChance(line) >= LOST) return [plain('quiet')];
   return [best.pv[0] === line.pv[0] ? plain('lost') : plain('lost', 'Auch dieser Zug rettet deine Stellung nicht.', [])];
 }

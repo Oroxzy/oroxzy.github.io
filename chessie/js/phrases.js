@@ -5,7 +5,7 @@
 // gezogen; was auf etwas folgt, ist damit verbunden (denn, darum, damit, so). „du“ ist, wer gerade zieht oder gezogen hat.
 // Kein Doppelpunkt vor einem ganzen Satz: [softly] steht nur vor Sätzen, die nach . ! ? anfangen (tools/sprechtext.mjs).
 import { Chess } from '../vendor/chess.js/chess.js';
-import { PIECE, SIDE, pieceOf } from './judge.js';
+import { PIECE, SIDE, pieceOf, simpler, meant } from './judge.js';
 
 const FILES = 'abcdefgh', RANKS = '12345678';
 const RANK_WORD = ['ersten', 'zweiten', 'dritten', 'vierten', 'fünften', 'sechsten', 'siebten', 'achten'];
@@ -39,6 +39,8 @@ const SPOKEN_AFTER = 'Der beste Zug ist:';
 export const nameOn = (type, square) => `${PIECE[type].name} ${square}.`;
 const taking = (type, square) => `${PIECE[type].name} schlägt ${square}.`;
 const castle = { k: 'Kurze Rochade.', q: 'Lange Rochade.' };
+// „Der Gegner kann jetzt …“: als Tätigkeit, nicht „kann jetzt: Kurze Rochade“
+export const castles = (phrase) => ({ [castle.k]: 'kurz rochieren', [castle.q]: 'lang rochieren' })[phrase?.[0]] || '';
 const PASSING = 'En passant.';
 const becomes = (type) => `Umwandlung ${BECOMES[type]}.`;
 const fromFile = (file) => `Von der ${file}-Linie aus.`;
@@ -52,7 +54,8 @@ export function movePhrase(move) {
   // könnte eine zweite gleiche Figur dorthin, nennt die Kurznotation Linie oder Reihe
   let from = move.piece === 'p' ? '' : move.san.replace(/[x+#]/g, '').slice(1, -2);
   if (move.piece === 'p' && move.captured) {
-    const others = new Chess(move.before).moves({ verbose: true }).filter((m) => m.piece === 'p' && m.to === move.to && m.from !== move.from);
+    // (in den Lektionen über die Figuren steht oft kein König auf dem Brett)
+    const others = new Chess(move.before, { skipValidation: true }).moves({ verbose: true }).filter((m) => m.piece === 'p' && m.to === move.to && m.from !== move.from);
     if (others.length) from = move.from[0];
   }
   for (const sign of from) out.push(FILES.includes(sign) ? fromFile(sign) : fromRank(sign));
@@ -126,6 +129,7 @@ export const WHY = {
   mateStays: 'Vorsicht, das Matt droht trotzdem weiter.',
   threatStays: 'Die Drohung bleibt aber bestehen. Kümmere dich im nächsten Zug darum.',
 };
+export const EVEN = 'Das läuft auf einen Tausch hinaus.';
 // Das Endspiel ist gekippt: vorher und nachher, woran man es sieht, und was der bessere Zug gebracht hätte
 export const TURN = {
   wonDraw: 'Vorher konntest du gewinnen, jetzt reicht es nur noch zum Remis.',
@@ -178,7 +182,7 @@ export const OTHERS = {
   [WHY.center]: ['Denn in der Mitte steht dein Bauer stark.', 'So bekommst du mehr Platz in der Mitte.', 'So nimmst du dir die Mitte.', 'Ein klassischer Zug für die Mitte.'],
   [WHY.watch]: ['Von dort hat deine Figur die Mitte im Blick.'],
   [WHY.watchPawn]: ['Damit ist das Zentrum besser bewacht.'],
-  [WHY.trade]: ['Das läuft auf einen Tausch hinaus.', 'Danach wird getauscht.'],
+  [WHY.trade]: [EVEN, 'Danach wird getauscht.'],
   [WHY.quiet]: ['So verbesserst du deine Stellung, ganz ohne Eile.', 'Ein kleiner, nützlicher Zug.', 'Nichts Grosses, aber deine Stellung wird besser.'],
   ...Object.fromEntries([...'qrbnp'].map((type) => [protectPhrase(type), [protectOther(type)]])),
   ...Object.fromEntries([...'kqrbnp'].map((type) => [tipPhrase(type), [tipOther(type)]])),
@@ -190,11 +194,17 @@ export const moveWords = (phrase) => phrase.map((part, i) => { const text = part
 export const TYPE_HELP = 'Das verstehe ich nicht. Schreib zum Beispiel e4 oder Springer f3.';
 export const CHOOSE_FIRST = 'Wähle zuerst, wie es weitergeht.';
 
-// Eingabe in denselben Worten wie die Überschriften: „Bauer schlägt e4“, „Springer d2, von der b-Linie aus“. moves: chess.js, verbose
+// Eingabe in denselben Worten wie die Überschriften: „Bauer schlägt e4“, „Springer d2, von der b-Linie aus“. Beim Bauern geht es auch
+// kürzer, wenn nur einer passt: „Bauer d6“ für einen Schlagzug, ohne „en passant“ und ohne die neue Figur (dann fragt das Fenster).
+// moves: chess.js, verbose
+const WISH = { dame: 'q', turm: 'r', läufer: 'b', springer: 'n' };
 export function findSaidMove(text, moves) {
   const plain = (words) => words.toLowerCase().replace(/[^a-zäöü0-9]/g, ''), typed = plain(text);
   const same = typed ? moves.filter((move) => plain(moveWords(movePhrase(move))) === typed) : [];
-  return same.length === 1 ? same[0] : null;
+  if (same.length === 1) return same[0];
+  const [, square, wish] = plain(simpler(text)).match(/^bauer(?:schlägt|nimmt)?(?:nach|auf)?([a-h][1-8])(dame|turm|läufer|springer)?$/) || [];
+  const pawns = square ? meant(text, moves).filter((move) => move.to === square && (move.promotion ? move.promotion === (WISH[wish] || 'q') : !wish)) : [];
+  return pawns.length === 1 ? pawns[0] : null;
 }
 
 // ---------- Einstufung des eigenen Zugs ----------

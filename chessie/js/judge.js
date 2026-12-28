@@ -25,27 +25,40 @@ export const germanSan = (san) => san.replace(/O/g, '0').replace(/[KQRBN]/g, (c)
 
 // getippter Zug (deutsch) gegen die erlaubten Züge (chess.js verbose); Gross-/Kleinschreibung der Figur,
 // x, +, #, = und 0/O sind egal. Mehrdeutig oder unbekannt → null
-// auch in Wörtern: „Springer f3“, „Dame schlägt h5“, „Bauer e4“, „kurze Rochade“
-const IN_WORDS = [[/(kurze|kleine)\s+rochade|^\s*rochade\s*$/i, '0-0'], [/(lange|grosse|große)\s+rochade/i, '0-0-0'], [/\bbauer\b/gi, ''], [/\bspringer\b/gi, 'S'], [/\bläufer\b/gi, 'L'], [/\bturm\b/gi, 'T'], [/\bdame\b/gi, 'D'], [/\bkönig\b/gi, 'K'], [/(^|\s)(schlägt|nimmt|nach|auf|von)(?=\s)/gi, ' ']];
+// auch in Wörtern: „Springer f3“, „Dame schlägt h5“, „Bauer e4“, „kurze Rochade“, „Rochade lang“, „kurz rochieren“
+const IN_WORDS = [[/\b(kurze?|kleine?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(kurz|klein)(?![a-z])|^\s*roch(ade|ieren?)\s*$/i, '0-0'], [/\b(lange?|grosse?|große?)\s+roch(ade|ieren?)|\broch(ade|ieren?)[\s,]+(lang|gross|groß)(?![a-zß])/i, '0-0-0'], [/\bbauer\b/gi, ''], [/\bspringer\b/gi, 'S'], [/\bläufer\b/gi, 'L'], [/\bturm\b/gi, 'T'], [/\bdame\b/gi, 'D'], [/\bkönig\b/gi, 'K'], [/(^|\s)(schlägt|nimmt|nach|auf|von)(?=\s)/gi, ' ']];
+// „D-Bauer“ ist der Bauer auf der d-Linie; was geschlagen wird („Bauer schlägt Läufer auf c4“), braucht es nicht, und „e. p.“ auch nicht
+export const simpler = (text) => text.replace(/^\s*([a-h])\s*-?\s*(?=bauer\b)/i, (_, file) => `${file.toLowerCase()}-`)
+  .replace(/((?:schlägt|nimmt)\s+)(?:de[nr]\s+|die\s+|das\s+)?(?:bauern?|springer|läufer|turm|dame)\s+(?=(?:(?:auf|in)\s+)?[a-h][1-8])/i, '$1').replace(/\s*(?:\be\.?\s?p\.?|,?\s*en passant\.?)\s*$/i, '');
+// Wer „Bauer“ schreibt, meint einen Bauern, wer „schlägt“ schreibt, will schlagen, und nennt er die geschlagene Figur, muss sie dort stehen
+const PREY = { bauer: 'p', bauern: 'p', springer: 'n', läufer: 'b', turm: 'r', dame: 'q' };
+export const meant = (text, moves) => {
+  const pawn = /^\s*(?:[a-h]\s*-?\s*)?bauer\b/i.test(text), takes = /(^|\s)(schlägt|nimmt)\s/i.test(text);
+  const prey = PREY[text.match(/(?:schlägt|nimmt)\s+(?:de[nr]\s+|die\s+|das\s+)?(bauern?|springer|läufer|turm|dame)\s+(?:(?:auf|in)\s+)?[a-h][1-8]/i)?.[1].toLowerCase()];
+  return moves.filter((m) => (m.piece === 'p' || !pawn) && (m.captured || !takes) && (!prey || m.captured === prey));
+};
 export const inLetters = (text) => IN_WORDS.reduce((words, [from, to]) => words.replace(from, to), text);
 // Sieht das wie ein Zug aus? Sonst sagt das Eingabefeld, wie man einen schreibt
 export const looksLikeMove = (text) => /[a-h][1-8]/i.test(text) || /^\s*[0oO](-?[0oO]){1,2}\s*$/.test(inLetters(text));
 
-export function findTypedMove(text, moves) {
+const GERMAN = { q: 'd', r: 't', b: 'l', n: 's' };
+export function findTypedMove(text, all) {
   const clean = (s) => s.replace(/[x:+#=!?.\s-]/g, '').replace(/O/gi, '0');
-  const typed = clean(inLetters(text));
+  // („d-Bauer nach d4“: Die Linie steht dann doppelt)
+  const short = clean(inLetters(simpler(text))), typed = /bauer/i.test(text) ? short.replace(/^([a-h])\1(?=[1-8])/, '$1') : short, moves = meant(text, all);
   if (!typed) return null;
-  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || m.from + m.to + (m.promotion || '') === typed.toLowerCase() || (m.promotion === 'q' && m.from + m.to === typed.toLowerCase()));
+  const exact = moves.filter((m) => clean(germanSan(m.san)) === typed || [m.promotion || '', GERMAN[m.promotion] || ''].some((piece) => m.from + m.to + piece === typed.toLowerCase()) || (m.promotion === 'q' && m.from + m.to === typed.toLowerCase()));
   if (exact.length === 1) return exact[0];
-  const loose = moves.filter((m) => clean(germanSan(m.san)).toLowerCase() === typed.toLowerCase());
+  // („Dc4“ und „Dame c4“ meinen die Dame: Kann sie nicht, darf nicht der d-Bauer auf c4 schlagen; „D4“ ist ein Feld)
+  const queen = /^D.*[a-hA-H][1-8]$/.test(typed), loose = moves.filter((m) => clean(germanSan(m.san)).toLowerCase() === typed.toLowerCase() && !(queen && m.piece === 'p'));
   if (loose.length === 1) return loose[0];
   // Umwandlung ohne Angabe: Dame
-  const promo = moves.filter((m) => m.promotion === 'q' && clean(germanSan(m.san)).slice(0, -1).toLowerCase() === typed.toLowerCase());
+  const promo = moves.filter((m) => m.promotion === 'q' && !queen && clean(germanSan(m.san)).slice(0, -1).toLowerCase() === typed.toLowerCase());
   return promo.length === 1 ? promo[0] : null;
 }
 
 // Umwandlung getippt, ohne die neue Figur zu nennen („e8“, „e7e8“, „Bauer e8“)? Dann fragt dasselbe Fenster wie auf dem Brett
-export const asksPromotion = (move, text) => Boolean(move?.promotion) && !/[dtlsqrbn]$/i.test(text.replace(/[^a-z0-9]/gi, '')) && !/dame|turm|läufer|springer/i.test(text);
+export const asksPromotion = (move, text) => Boolean(move?.promotion) && !/[dtlsqrbn]$/i.test(text.replace(/[^a-z0-9]/gi, '')) && !/dame|turm|läufer|springer/i.test(simpler(text));
 
 // ---------- Bewertung ----------
 // score: { cp } oder { mate }, aus Sicht der Seite am Zug. flip dreht die Sicht um.

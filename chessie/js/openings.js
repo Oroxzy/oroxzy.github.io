@@ -61,7 +61,7 @@ export const OPENINGS = [
   ['Französisch: Vorstossvariante', 'e4 e6 d4 d5 e5', 'Weiss schiebt den Bauern nach e5 und gewinnt Platz.'],
   ['Französisch: Abtauschvariante', 'e4 e6 d4 d5 exd5', 'Weiss tauscht in der Mitte; die Stellung wird offen und ruhig.'],
   ['Französisch: Winawer-Variante', 'e4 e6 d4 d5 Nc3 Bb4', 'Der Läufer fesselt den Springer, der e4 deckt.'],
-  ['Französisch: Tarrasch-Variante', 'e4 e6 d4 d5 Nd2', 'Der Springer deckt e4, ohne gefesselt werden zu können.'],
+  ['Französisch: Tarrasch-Variante', 'e4 e6 d4 d5 Nd2', 'Der Springer deckt e4. Kommt der Läufer nach b4, vertreibt ihn der c-Bauer.'],
   ['Caro-Kann-Verteidigung', 'e4 c6', 'Schwarz bereitet d5 vor, ohne den Läufer c8 einzusperren.'],
   ['Caro-Kann: Vorstossvariante', 'e4 c6 d4 d5 e5', 'Weiss schiebt den Bauern nach e5 und gewinnt Platz.'],
   ['Caro-Kann: Abtauschvariante', 'e4 c6 d4 d5 exd5 cxd5', 'Nach dem Tausch ist die Mitte offen und symmetrisch.'],

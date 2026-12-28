@@ -116,7 +116,7 @@ export function whyOver(chess, { mode, color, rival = false }) {
     const takers = chess.attackers(attacker, loser).filter((s) => s !== king);
     // der König selbst: Den Angreifer neben ihm beschützt jemand, am liebsten eine Figur, die schon vorkam
     const covers = beside ? empty.attackers(attacker, winner) : [], cover = covers.find((s) => groups.some(({ guard }) => guard === s)) || covers[0];
-    add('Schlagen?', (cover ? `Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length ? `Eine Figur käme an ${the(type)} heran, darf aber nicht.` : `Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
+    add('Schlagen?', (cover ? `Der König darf ${the(type)} nicht schlagen, weil ${on(cover)} ${it(type)} beschützt.` : takers.length ? `${takers.length > 1 ? 'Andere Figuren kämen' : 'Eine Figur käme'} an ${the(type)} heran, ${takers.length > 1 ? 'dürfen' : 'darf'} aber nicht.` : `Keine Figur kommt an ${the(type)} heran.`) + pinned(takers),
       cover ? [SOLVE.beside(type), lookAt(cover), SOLVE.cover(chess.get(cover).type, type)] : SOLUTION.take, { from: cover ? [cover] : [], tries: cover ? [{ square: attacker, by: cover }] : [], own: takers, check: [attacker], extra: pinned(takers).trim() });
     const gap = between(attacker, king), helpers = [...new Set(gap.flatMap((square) => reachers(chess, square, loser)))];
     add('Dazwischenstellen?', type === 'n' ? 'Das nützt nichts, denn ein Springer springt über alles hinweg.' : !gap.length ? `Zwischen ${type === 'q' ? 'der Dame' : `dem ${PIECE[type].name.replace(/^Bauer$/, 'Bauern')}`} und dem König ist kein Feld frei.` : `${helpers.length ? 'Auch das geht nicht.' : `Keine Figur kommt auf ${list(gap, 'oder')}.`}${pinned(helpers)}`,
