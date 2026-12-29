@@ -240,19 +240,30 @@ html[lang="en"] .move-list:empty::before { content: "No moves yet."; }
   .topbar .hdr-long, .topbar .theme-word { display: none; }
   .topbar .hdr-short { display: inline; }
 }
-/* Knapp darüber reicht der Platz seit den Knöpfen „Tanz“ und Vollbild nicht mehr für die ganze Zeile unter dem Namen: Bis 1645 px
-   bleibt sie kurz wie in der gedrängten Kopfzeile, statt abgeschnitten zu werden. Knöpfe und Abstände sind schon die grossen */
-@container app (min-width: 1500.02px) and (max-width: 1645px) {
+/* Knapp darüber reicht der Platz seit den Knöpfen „Tanz“, Vollbild und „Aussehen“ nicht mehr für die ganze Zeile unter dem Namen: Bis
+   1735 px bleibt sie kurz wie in der gedrängten Kopfzeile, statt abgeschnitten zu werden. Der Name reserviert dann nur die 250 px, die
+   er so braucht (sonst 300), der Abstand daneben ist kleiner: So bleibt die Kopfzeile einzeilig, zu sehen ist davon nichts. Die Knöpfe sind schon die grossen */
+@container app (min-width: 1500.02px) and (max-width: 1735px) {
+  .topbar { column-gap: 12px; }
+  .topbar .brand { flex-basis: 250px; }
   .topbar .brand p > span:not(.home-wrap, .credit) { display: none; }
 }
-/* Seit dem Umschalter DE | EN ist die Zeile bis 1300 px voll: Die Knöpfe rücken enger zusammen, statt dass die Kopfzeile umbricht und
+/* Auf Deutsch sind die Knöpfe rund 110 px breiter als auf Englisch: Bis 1580 px bleiben dort „Link“ und die engen Abstände der gedrängten
+   Kopfzeile, sonst bräche sie um und das Brett würde rund 49 px kleiner. Alles andere ist ab 1500 px gross beschriftet. Die Grenzen haben
+   Luft für andere Bildschirme: Bei Windows-Skalierung 100, 150 und 200 % ist die Zeile rund 16 px breiter als bei 125 % (Knopfränder) */
+@container app (min-width: 1500.02px) and (max-width: 1580px) {
+  html:not([lang="en"]) .topbar .actions { gap: 4px; }
+  html:not([lang="en"]) .topbar .hdr-long { display: none; }
+  html:not([lang="en"]) .topbar .hdr-short { display: inline; }
+}
+/* Seit dem Umschalter DE | EN ist die Zeile bis 1320 px voll: Die Knöpfe rücken enger zusammen, statt dass die Kopfzeile umbricht und
    das Brett kleiner wird. Schriftgrösse und Sprache sind schon ab 981 px schmaler (darunter sind es Tippflächen): So bleibt auch das
    offene Menü bei 1100 px auf einer Zeile */
-@container app (min-width: 981px) and (max-width: 1300px) {
+@container app (min-width: 981px) and (max-width: 1320px) {
   .topbar .actions :is(.zoom-buttons, .lang-switch) button { padding-left: 5px; padding-right: 5px; }
   .topbar .actions .zoom-buttons .zoom-value { min-width: 46px; }
 }
-@container app (min-width: 1180.02px) and (max-width: 1300px) {
+@container app (min-width: 1180.02px) and (max-width: 1320px) {
   .topbar .actions > button { padding-left: 5px; padding-right: 5px; }
   .topbar .actions .segmented button { padding-left: 8px; padding-right: 8px; }
 }
@@ -827,9 +838,6 @@ html[data-gfx="pixel"] .keys { background: var(--card); box-shadow: inset 2px 2p
 html[data-gfx="pixel"] .full-button[aria-pressed="true"] { background: var(--hud-btn); }
 @container app (min-width: 640.02px) { .full-button .full-word { display: none; } .topbar .actions .full-button { padding-left: 7px; padding-right: 7px; } }
 @container app (min-width: 1180.02px) and (max-width: 1259.98px) { .topbar .actions .full-button { display: none; } }
-/* Ab 1500 px sind die Knöpfe gross beschriftet, die Zeile ist wieder knapp. Bis 1580 px hat der Name 50 px mehr Platz reserviert,
-   als er braucht (kurze Zeile darunter): Die bekommt der Knopf, sonst bräche die Kopfzeile um. Zu sehen ist davon nichts */
-@container app (min-width: 1500.02px) and (max-width: 1580px) { .topbar:has(.full-button:not([hidden])) .brand { flex-basis: 250px; } }
 /* der Hinweis nach dem Einschalten (app.js fullHint): steht bei den Tafeln neben dem Brett, nie darauf, und verdeckt nichts */
 .full-hint { margin: 0; padding: 8px 10px; font-size: var(--fs-m); line-height: 1.35; color: var(--text); background: var(--hud-inset, var(--soft)); border: 2px solid var(--hud-edge, var(--line)); box-shadow: inset 0 0 0 2px #c98a12, 3px 3px 0 rgba(0, 0, 0, 0.35); }
 @media (hover: hover) and (pointer: fine) {
