@@ -33,6 +33,7 @@ import { whyNot, whyIdle, guardOf } from './refuse.js';
 import { canMate, drawnBy, mateReason, nearDraw, stuck as aimless, times, towardsMate, winning } from './endgame.js';
 import { coachSteps, sameThreat, betterStep, feedbackTexts, luckOf, MUCH } from './coach.js';
 import { CoachShow } from './coach-show.js';
+import { HoverView, HoverPanel } from './hover-view.js';
 import { glow, glowing, onGlow } from './glow.js';
 import { KEYS, HINTS, keyRow, initKeys, ownsKeys } from './keys.js';
 import { canFull, initFull, toggleFull, hintDue } from './fullscreen.js';
@@ -60,7 +61,7 @@ const LESSON_WAIT = 8000;     // so lange wartet Chessie höchstens mit ihrem Zu
 const SAFE = 60;              // Gewinnchance (%), ab der man auch nach einem Fehler noch gut steht
 
 const state = {
-  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, coach: true, count: 3, flipped: false, motion: true,
+  mode: 'play', color: 'w', level: 0, help: { play: 'tip', analyse: 'always' }, coach: true, relations: false, count: 3, flipped: false, motion: true,
   // grades: Einstufung je Zugnummer; rival: die Züge, die Chessie selbst gespielt hat (werden nie eingestuft)
   startFen: START_FEN, moves: [], cursor: 0, grades: {}, rival: [],
   mating: '',                // Hilfe beim Mattsetzen: 'asked' schon angeboten, 'on' angenommen
@@ -124,7 +125,7 @@ const learning = () => state.mode === 'learn';
 const boardOptions = {
   movesFrom: (square) => (learning() ? learn.movesFrom(square) : movesFrom(square)),
   onMove: (from, to) => (learning() ? learn.onMove(from, to) : tryMove(from, to)),
-  onSelect: (square) => (learning() ? learn.onSelect(square) : showPieceHelp(square)),
+  onSelect: (square) => { if (learning()) learn.onSelect(square); else { hover.select(); showPieceHelp(square); } },
   // das Schlussfenster steht neben dem Brett: Ein Klick aufs Brett ändert nichts, das Fenster meldet sich nur kurz
   // Vorführung zur Eröffnung: Ein Klick aufs Brett holt die Partie zurück
   onSquare: (square) => (learning() ? learn.onSquare(square) : stage.on ? (stage.end(), true) : !$('noticeResult').hidden ? (nudgeResult($('noticeResult')), true) : whyShow.active ? (whyShow.tap(), true) : coachShow.holds && (coachShow.tap(), true)),
@@ -536,6 +537,7 @@ function restore() {
     if (saved.color === 'b') state.color = 'b';
     if (LEVELS[saved.level]) state.level = saved.level;
     if (saved.coach === false) state.coach = false;
+    if (saved.relations === true) state.relations = true;
     for (const mode of ['play', 'analyse']) if (['tip', 'always', 'off'].includes(saved.help?.[mode])) state.help[mode] = saved.help[mode];
     if ([1, 3, 5].includes(saved.count)) state.count = saved.count;
     state.flipped = Boolean(saved.flipped);
@@ -625,6 +627,12 @@ const keyDeeds = {
   say: () => pressAnywhere(learning() ? 'lessonSay' : 'gameSay'),
   sound: () => pressAnywhere('soundButton'),
   flip: () => pressAnywhere('flipButton'),
+  // der Haken „Angriff und Deckung zeigen“; wo es ihn nicht gibt (Lektion, Gegenüber), tut die Taste nichts
+  relations() {
+    if (!$('relationsToggle').getClientRects().length) return;
+    setRelations(!state.relations);
+    toast(state.relations ? t('Angriff und Deckung: an. Fahr mit der Maus auf eine Figur.') : t('Angriff und Deckung: aus.'));
+  },
   // gegen ein Gegenüber wäre die Partie weg: dort nur mit dem Knopf. Mitten in der Partie zweimal N: Wer „Nf3“ tippt, meint den Springer
   new() {
     if (friend()) { toast(t('Gegen ein Gegenüber geht das nur mit dem Knopf „Neu“.')); return; }
@@ -738,6 +746,28 @@ const stage = new OpeningStage({ board: () => board, voice: () => Math.max(0, VO
 const field = new OpeningField({ stage, voiced: () => isOn() && !$('gameSay').hidden, who: voiceName, said: openingSaid, speak: recite, ready: prepare, hush, store: safeStore, onChange: () => shine() });
 const fieldSeat = mountField(field, { board: () => board.svg });
 onTale({ busy: () => field.telling && field.aloud, stop: () => field.stop() });
+// ---------- Angriff und Deckung zeigen (hover-view.js) ----------
+// Haken neben „Fehler erklären“, Taste I: beim Spielen und in der Analyse, nicht gegen ein Gegenüber (dort sind die Hilfen aus). „Hilfen aus“
+// ändert daran nichts: Der Haken gilt für sich. Solange etwas anderes das Brett braucht (free), zeigt sich nichts
+const relating = () => state.relations && !learning() && !friend();
+let hoverLive = false;        // eine Figur wird gerade auf dem Brett gezeigt: Pfeile und Urteilszeichen weichen so lange
+let hoverSpot = '';           // Stellung, Seite unten und Partie, für die HoverView zuletzt von vorn begann
+const hover = new HoverView({
+  board: () => board, chess: () => chess,
+  // wie die Erklärungen sprechen: beim Spielen deine Farbe; wo du beide Seiten ziehst (Analyse, ohne Stockfish), wer am Zug ist
+  you: () => (state.mode === 'play' && !engineError ? state.color : chess.turn()),
+  free: () => !stage.on && !whyShow.active && !coachShow.active && !coachShow.holds && !coachShow.rolling && $('noticeResult').hidden && $('promotion').hidden
+    && !dancing && !board.party && !board.rave && !document.querySelector('dialog[open]'),
+  onChange: (shown, live) => { hoverPanel.render(shown); if (live !== hoverLive) { hoverLive = live; drawExplain(); drawArrows(); drawVerdict(); } },
+});
+const hoverPanel = new HoverPanel($('explainCard'), $('relations'), { body: $('explain'), frame: document.querySelector('.board-wrap'), view: hover });
+function setRelations(on) { state.relations = on; save(); draw(); }
+// neue Stellung, gedrehtes Brett, andere Partie: von vorn; sonst nur nachsehen, ob inzwischen eine Sperre gilt
+function drawHover() {
+  const spot = [chess.fen(), board.flipped, state.mode, state.game].join();
+  if (spot !== hoverSpot) { hoverSpot = spot; hover.reset(); } else hover.update();
+}
+
 function drawOpening() {
   const found = learning() ? null : openingAt(fens, state.cursor);
   field.update(found && infoOf(found.name), found?.ply, state.cursor);
@@ -1452,6 +1482,7 @@ function draw() {
   document.documentElement.dataset.view = state.mode;
   document.querySelectorAll('button[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
   drawOffer();
+  hover.enabled = hoverPanel.enabled = relating();
   if (learning()) { endDue = null; verdict.clear(); learn.enter(); drawOpening(); shine(); return; }
   const last = state.cursor ? fromUci(state.moves[state.cursor - 1]) : null;
   const kings = chess.inCheck() ? chess.findPiece({ type: 'k', color: chess.turn() })[0] : null;
@@ -1459,6 +1490,7 @@ function draw() {
   board.flip(state.mode === 'play' ? (state.color === 'b') !== state.flipped : state.flipped);
   if (coachShow.holds || coachShow.rolling) motion = null;  // die Vorführung zeigt ihre eigene Stellung
   else if (!stage.on) drawBoard(last, kings, mate);
+  drawHover();
   describe();
   drawStatus();
   drawPlayers();
@@ -1546,6 +1578,8 @@ function drawStatus() {
   $('helpLabel').hidden = friend();
   $('coachLabel').hidden = !playing || friend();
   $('coachToggle').checked = state.coach;
+  $('relationsLabel').hidden = friend();
+  $('relationsToggle').checked = state.relations;
   $('opponentSelect').value = friend() ? 'friend' : 'stockfish';
   $('colorSelect').disabled = friend();
   $('friendBox').hidden = !friend();
@@ -1667,7 +1701,8 @@ function rivalDeed() {
 function drawExplain() {
   const box = $('explain');
   const lines = linesNow().slice(0, state.count);
-  const selected = board.selected && chess.get(board.selected);
+  // „Angriff und Deckung zeigen“ schreibt zur gewählten Figur selbst (hover-view.js): Darunter bleibt stehen, was vorher dastand, so behält die Tafel ihre Höhe
+  const selected = !hoverLive && board.selected && chess.get(board.selected);
   const show = revealed() && !thinking && lines.length && !chess.isGameOver() && !computerTurn();
   const paragraphs = [], why = selected ? null : whyOver(chess, sides());
   let title = t('Erklärung');
@@ -1800,7 +1835,7 @@ function drawArrows() {
     lines.forEach((line, rank) => arrows.push({ ...fromUci(line.pv[0]), kind: `rank${rank + 1}`, faded: active !== null && active !== rank }));
   }
   if (!$('threat').hidden && !board.selected) arrows.unshift({ ...fromUci(threat.uci), kind: 'threat', faded: hoverRank !== null });
-  board.setArrows(arrows);
+  board.setArrows(hoverLive ? [] : arrows);          // „Angriff und Deckung zeigen“: Solange eine Figur gezeigt wird, gehört das Brett ihren Linien
   const hint = coachShow.hint ? [coachShow.hint] : help() === 'tip' && tipStage === 1 && !thinking && lines.length ? [lines[0].pv[0].slice(0, 2)] : [];
   board.setHint(hint);
 }
@@ -1831,7 +1866,7 @@ const marks = new Marks(() => board);
 const verdict = new Marks(() => board);
 function drawVerdict() {
   verdict.clear();
-  if (stage.on || state.mode !== 'play' || friend() || !(coaching() || help() !== 'off') || coachShow.active || whyShow.active || asking || retry >= 0 || chess.isGameOver()) return;
+  if (hoverLive || stage.on || state.mode !== 'play' || friend() || !(coaching() || help() !== 'off') || coachShow.active || whyShow.active || asking || retry >= 0 || chess.isGameOver()) return;
   const index = [state.cursor - 1, state.cursor - 2].find((one) => one >= 0 && ownMove(one)), { grade } = state.grades[index] || {};
   if (!(isNotable(grade) || grade === 'found' || (grade === 'best' && help() !== 'off')) || chess.get(state.moves[index].slice(2, 4))?.color !== state.color) return;
   verdict.open(board);
@@ -1932,6 +1967,7 @@ const TIP_SWAP_MS = 450;
 let tipMoved = -TIP_SWAP_MS;
 function seatTip() {
   const explain = $('explainCard'), moves = $('movesCard'), button = $('tipButton');
+  seatExplain();
   const up = explain.classList.contains('leads') && getComputedStyle(document.querySelector('.chess-layout')).getPropertyValue('--tip-up').trim() === '1';
   const home = up && help() === 'tip' && !moves.hidden ? explain : moves;      // ist die Rangliste weg, bleibt er mit ihr versteckt
   if ((explain.nextElementSibling === moves) === up && button.parentNode === home) return;
@@ -1942,6 +1978,22 @@ function seatTip() {
     tipMoved = performance.now();
   }
   if (held) button.focus({ preventScroll: true });
+}
+
+// „Angriff und Deckung zeigen“: Neben dem Brett steht die Tafel „Erklärung“ oben, solange der Haken an ist (hover.css --relations-first), gleich
+// unter dem Knopf zur Eröffnung (seatOpening). Dort sieht man den Text zur Figur ohne Rollen, auch wenn „Dein letzter Zug“ und „Beste Züge“
+// dastehen. Teilen sich Einstellungen und Tafeln eine Spalte (--relations-first: 2), steht sie gleich unter den Spielerzeilen, am grossen
+// Handy quer davor (3). Umgehängt wie der Tipp-Knopf: nur wenn sich der Ort ändert. So gehen auch Tabulatortaste und Vorleser in der
+// Reihenfolge, die man sieht
+function seatExplain() {
+  const explain = $('explainCard'), players = $('playersCard'), now = $('movesCard').parentNode, lead = [...now.children].filter((one) => one !== fieldSeat.slot);
+  const want = relating() ? Number(getComputedStyle(document.querySelector('.chess-layout')).getPropertyValue('--relations-first')) || 0 : 0;
+  const seat = explain.nextElementSibling === players ? 3 : explain.previousElementSibling === players ? 2 : lead[0] === explain ? 1 : 0;
+  if (seat === want) return;
+  const held = explain.contains(document.activeElement) ? document.activeElement : null;
+  if (want === 3) players.before(explain); else if (want === 2) players.after(explain); else if (want === 1) lead[0].before(explain); else $('movesCard').after(explain);
+  if (held) held.focus({ preventScroll: true });
+  hoverPanel.fill();
 }
 
 // Breites Fenster (chessie.css --wide): Spielerzeilen, Balken und Eingabe stehen an der Seite, das Brett bekommt ihre Höhe
@@ -2035,6 +2087,7 @@ function setUp() {
   $('helpSelect').onchange = (e) => { const was = help(); state.help[state.mode] = e.target.value; tipStage = 0; advised = ''; save(); quiet(); if (was === 'off') { refresh(); return; } draw(); if (help() === 'always' && !thinking && !computerTurn()) advise(); };
   // mitten in einer Erklärung ausgeschaltet: gleich weiterspielen
   $('coachToggle').onchange = (e) => { state.coach = e.target.checked; save(); if (!state.coach && waiting) waiting(); };
+  $('relationsToggle').onchange = (e) => setRelations(e.target.checked);
   $('motionSelect').onchange = (e) => { setMotion(e.target.value === 'on'); save(); };
   $('countSelect').onchange = (e) => { state.count = Number(e.target.value); focusRank = 0; save(); draw(); };
   $('tipButton').onclick = ({ detail }) => {

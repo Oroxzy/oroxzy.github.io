@@ -35,7 +35,7 @@ export const SOUNDS = {
   crumble: { files: wood([], ['crumble_1', 'crumble_2']), gain: 0.7 },  // ein geschlagener Turm zerbröckelt
   zap: { files: wood([], ['zap_1', 'zap_2']), gain: 0.8 },            // Schlag von Läufer und Dame
   walk: { files: wood(GLIDE, ['walk_1', 'walk_2']), gain: soft(0.15, 0.35) },        // Schritte, starten mit der Bewegung
-  gallop: { files: wood(GLIDE, XMAS ? ['rentier_1', 'rentier_2'] : ['gallop']), gain: soft(0.15, 0.4) },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe
+  gallop: { files: wood([], XMAS ? ['rentier_1', 'rentier_2'] : ['gallop']), gain: 0.4 },  // zu Weihnachten sind die Springer Rentiere: Schellen statt Hufe; der hölzerne hüpft, da gleitet nichts
   grind: { files: wood(GLIDE, ['grind']), gain: soft(0.15, 0.4) },
   castle: { files: wood(['rochade'], ['castle']), gain: soft(0.5, 0.85) },
   promote: { files: ['promote'], gain: 0.75 },
@@ -126,7 +126,7 @@ function start(name, file) {
   volume.gain.linearRampToValueAtTime(0, end);
   source.connect(volume).connect(context.destination);
   source.start(0, clip.start, clip.length);
-  if (WOOD && ['walk', 'gallop', 'grind'].includes(name)) glide = volume;
+  if (WOOD && ['walk', 'grind'].includes(name)) glide = volume;
   if (name !== 'glow') ends = Math.max(ends, performance.now() + clip.length * 1000);
 }
 

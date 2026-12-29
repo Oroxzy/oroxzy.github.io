@@ -17,6 +17,7 @@ export const KEYS = T([
   { keys: ['W'], text: 'nochmals hören', voice: true },
   { keys: ['M'], text: 'Ton an oder aus' },
   { keys: ['U'], text: 'Brett umdrehen' },
+  { keys: ['I'], text: 'Angriff und Deckung zeigen' },
   { keys: [NEW], text: 'neue Partie' },
   { keys: [PARTY], text: 'Party: Figuren tanzen' },
   { keys: ['V'], text: 'Vollbild an oder aus', full: true },
@@ -31,7 +32,7 @@ export function keyRow({ keys, typed, then, text }) {
 // Was am Knopf steht, wenn man mit der Maus darauf zeigt (app.js keyHint): die Taste zu einem Knopf der Kopfzeile oder der Stimme
 export const HINTS = { newButton: NEW, flipButton: 'U', danceButton: PARTY, fullButton: 'V', soundButton: 'M', gameSay: 'W', lessonSay: 'W', undoButton: '←', redoButton: '→', keysButton: '?' };
 
-const DEEDS = { ' ': 'main', w: 'say', m: 'sound', u: 'flip', [NEW.toLowerCase()]: 'new', [PARTY.toLowerCase()]: 'dance', v: 'full', '?': 'help' };
+const DEEDS = { ' ': 'main', w: 'say', m: 'sound', u: 'flip', i: 'relations', [NEW.toLowerCase()]: 'new', [PARTY.toLowerCase()]: 'dance', v: 'full', '?': 'help' };
 // Was tut diese Taste? type: beginnt einen Zug („Sf3“, „e4“, „0-0“, „Rochade“); pick: der wievielte Knopf (ab 0); null: nichts
 export function deedOf(key) {
   if (/^[1-9]$/.test(key)) return { deed: 'pick', index: Number(key) - 1 };
@@ -47,7 +48,7 @@ export function ownsKeys(target) {
   return Boolean(field) && field.type !== 'checkbox' && !(field.id === 'typeInput' && !field.value.trim());
 }
 
-// deeds: { main(), pick(index), type(), say(), sound(), flip(), new(), dance(), full(), help() }; busy(): Ein Fenster will zuerst eine Antwort,
+// deeds: { main(), pick(index), type(), say(), sound(), flip(), relations(), new(), dance(), full(), help() }; busy(): Ein Fenster will zuerst eine Antwort,
 // dann gilt nur, was es zulässt ('pick' oder nichts). main, pick und type geben zurück, ob die Taste damit verbraucht ist
 export function initKeys(deeds, busy) {
   // Wer mit Tab auf einen Knopf gegangen ist, drückt mit der Leertaste diesen; nach einem Mausklick steht der Fokus auch noch dort,

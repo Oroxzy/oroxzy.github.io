@@ -74,6 +74,7 @@
 <link rel="stylesheet" href="css/learn.css">
 <link rel="stylesheet" href="css/why.css">
 <link rel="stylesheet" href="css/opening.css">
+<link rel="stylesheet" href="css/hover.css">
 </head>
 <body>
 <header class="topbar" data-header>
@@ -155,6 +156,7 @@
         <label id="helpLabel">Hilfen <select id="helpSelect"><option value="tip">auf Knopfdruck</option><option value="always">immer</option><option value="off">aus</option></select></label>
         <label>Bewegung <select id="motionSelect"><option value="on" data-t>an</option><option value="off">aus</option></select></label>
         <label id="coachLabel" class="check" title="Nach einem Fehler zeigt Chessie auf dem Brett, was schiefging, und wartet mit ihrem Zug" hidden><input type="checkbox" id="coachToggle"> Fehler erklären</label>
+        <label id="relationsLabel" class="check" title="Fahr mit der Maus auf eine Figur: Das Brett zeigt, wohin sie ziehen kann, wer sie angreift und wer sie deckt"><input type="checkbox" id="relationsToggle" aria-keyshortcuts="i"> Angriff und Deckung zeigen</label>
       </div>
       <!-- Partie gegen ein Gegenüber (app.js, online.js): einladen und aufgeben -->
       <div id="friendBox" class="friend-box" hidden>
@@ -231,6 +233,8 @@
         <div class="card-head"><h2 id="explainTitle">Erklärung</h2></div>
         <div id="explain"></div>
         <p id="threat" class="threat" hidden></p>
+        <!-- „Angriff und Deckung zeigen“ (js/hover-view.js, css/hover.css): der Text zur Figur, liegt über der Erklärung, solange eine gezeigt wird -->
+        <div id="relations" class="hv-panel" hidden></div>
       </section>
       <!-- vor dem ersten Zug einer neuen Partie: die Stelle von letztem Mal (app.js drawOffer, why.css) -->
       <section class="card offer" id="offer" aria-label="Von letztem Mal" hidden>

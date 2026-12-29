@@ -24,6 +24,7 @@ import { saluteTests } from './tests-salute.js';
 import { notebookTests } from './tests-notebook.js';
 import { fullscreenTests } from './tests-fullscreen.js';
 import { recallTests } from './tests-recall.js';
+import { relationsTests } from './tests-relations.js';
 import { joined, levels } from './voice.js';
 import { VOICES } from './voices.js';
 import { openingTable, openingOf } from './openings.js';
@@ -452,6 +453,7 @@ export async function runTests() {
   lessonTests(check);
   await glowTests(check);
   keysTests(check);
+  relationsTests(check);
   await openingTests(check);
   danceTests(check);
   saluteTests(check);

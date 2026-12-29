@@ -1,0 +1,124 @@
+/* „Angriff und Deckung zeigen“ (js/hover-view.js): was aufs Brett gezeichnet wird, der Text dazu in der Tafel „Erklärung“ und der Haken.
+   Grundlage: shared/app.css und css/chessie.css. */
+
+/* ---------- Zeichen: Bildpunkte im Raster, dunkler Rand, je Buchstabe eine Farbe (ICONS in hover-view.js) ---------- */
+.hv-icon, .hv-ico { shape-rendering: crispEdges; --hv-tone: #b9c0ca; }      /* ohne Ton: grau */
+.tone-good { --hv-tone: #3ecf74; } .tone-warn { --hv-tone: #ffb629; } .tone-bad { --hv-tone: #ff4a3a; }
+.hv-c-k { fill: #14121a; }
+.hv-c-r { fill: #ff4a3a; } .hv-c-w { fill: #fff6ee; } .hv-c-g { fill: #ffd24a; } .hv-c-b { fill: #a8763a; }
+.hv-c-t { fill: #0ea5a4; } .hv-c-l { fill: #8df2ea; } .hv-c-d { fill: #0a7c7b; } .hv-c-o { fill: #2fd6cf; }
+.hv-c-s { fill: #f1f4f8; } .hv-c-e { fill: #a4b0bf; }
+.hv-c-a { fill: var(--hv-tone); }
+
+/* ---------- Ebenen auf dem Brett ---------- */
+.layer-hover { pointer-events: none; }
+.pixel-board .layer-hover { shape-rendering: crispEdges; }
+/* Linien: dunkle Kante, farbiger Kern. Von laut nach ruhig:
+   greift an: rot, breit, mit Spitze · deckt die Figur: türkis, voll, Klotz am Ende (wie der volle Schild)
+   wird von ihr gedeckt: heller, schmal, gepunktet, hohler Klotz (wie der Umriss-Schild) */
+.hv-line path { fill: none; stroke-linecap: butt; stroke-linejoin: miter; }
+.hv-line .edge { stroke: #1c0605; stroke-width: 12; }
+.hv-line .core { stroke-width: 6; }
+.hv-line.attack .core { stroke: #ff4a3a; }
+.hv-line.attack .head { fill: #ff4a3a; stroke: #1c0605; stroke-width: 3; stroke-linejoin: miter; }
+.hv-line.defend .edge { stroke: #04201f; stroke-width: 8; }
+.hv-line.defend .core { stroke: #0ea5a4; stroke-width: 4; }
+.hv-line.defend .knob { fill: #0ea5a4; stroke: #04201f; stroke-width: 3; }
+.hv-line.guard .edge { stroke: #04201f; stroke-width: 8; }
+.hv-line.guard .core { stroke: #6fe9e2; stroke-width: 4; stroke-dasharray: 5 7; stroke-dashoffset: -3; }
+.hv-line.guard .knob { fill: #04201f; stroke: #6fe9e2; stroke-width: 4; paint-order: normal; }
+/* gefesselt: dieselbe rote Linie, mit hellen Gliedern wie eine Kette */
+.hv-line.pin .edge { stroke-width: 14; }
+.hv-line.pin .core { stroke-width: 8; }
+.hv-line.pin .links { stroke: #fff6ee; stroke-width: 3; stroke-dasharray: 7 9; }
+/* Bauer: Felder, auf die er nur schlagen könnte */
+.hv-aim path { fill: none; stroke-linecap: butt; stroke-linejoin: miter; }
+.hv-aim .edge { stroke: #2a0504; stroke-width: 9; stroke-opacity: 0.45; }
+.hv-aim .line { stroke: #ff6a5c; stroke-width: 5; stroke-dasharray: 7 6; stroke-opacity: 0.8; }
+/* zurückgetreten: was nicht zu der Zeile der Tafel gehört, die unter der Maus liegt */
+.layer-hover .hv-back { opacity: 0.25; }
+.board.hv-moves-back .layer-dots { opacity: 0.25; }
+/* Felder einer Zeile der Tafel leuchten auf */
+.hv-lit { fill: none; }
+.hv-lit.edge { stroke: #14121a; stroke-width: 10; }
+.hv-lit.line { stroke: #ffffff; stroke-width: 5; fill: rgba(255, 255, 255, 0.3); }
+/* kurz einblenden, in Stufen; nur Füllung und Strich, keine Ebene über den Figuren (board.js, Kommentar zu play) */
+html:not([data-motion="off"]) .layer-hover.hv-in :is(line, polygon, path, rect) { animation: hv-in 0.12s steps(3, end); }
+html:not([data-motion="off"]) .hv-lit.line { animation: hv-lit 0.5s steps(2, jump-none) 2; }
+@keyframes hv-in { from { fill-opacity: 0.3; stroke-opacity: 0.3; } }
+
+/* ---------- Tafel „Erklärung“: Text zur Figur ---------- */
+/* Neben dem Brett steht die Tafel zuoberst, solange der Haken an ist (app.js seatExplain liest --relations-first): Dort sieht man ihren Text
+   ohne Rollen, auch wenn „Dein letzter Zug“ und „Beste Züge“ dastehen. Eine Mindesthöhe hält den Platz frei; die Höhe selbst gibt immer die
+   Erklärung, die darunter stehen bleibt. So springt nichts, wenn die Maus übers Brett fährt. Unter dem Brett (Handy hoch) bleibt alles, wo es ist.
+   --hv-fill (hover-view.js fill): Endet die Spalte über der Unterkante des Bretts, wächst die Tafel in den freien Platz, höchstens so weit,
+   wie der längste übliche Text braucht */
+@container app (min-width: 900.02px) {
+  .chess-layout { --relations-first: 2; }
+  /* in der gemeinsamen Spalte rollt die Seite ohnehin: Die Tafel ist so hoch, dass der Text die Einstellungen darunter kaum je zudeckt */
+  #explainCard.hv-on { --hv-least: 20rem; min-height: max(var(--hv-least), min(20rem, var(--hv-fill, 0px))); }
+}
+/* 2: Einstellungen und Tafeln teilen sich eine Spalte rechts vom Brett. Dort steht die Tafel gleich unter den Spielerzeilen, vor „Du bist am
+   Zug“, sonst begänne sie erst unter dem Fensterrand. 1: Die Tafeln haben eine eigene Spalte (chessie.css, drei Spalten), sie steht dort zuoberst */
+@container app (min-width: 1240px) { @media (min-aspect-ratio: 8/5) {
+  .chess-layout { --relations-first: 1; }
+  #explainCard.hv-on { --hv-least: 150px; }
+  @media (min-height: 800px) { #explainCard.hv-on { --hv-least: 210px; } }
+  @media (min-height: 900px) { #explainCard.hv-on { --hv-least: 240px; } }
+  @media (min-height: 1000px) { #explainCard.hv-on { --hv-least: 280px; } }
+} }
+/* Handy quer (chessie.css): Auch dort stehen die Tafeln neben dem Brett, zuoberst, was gerade hilft */
+@media (max-height: 500px) and (orientation: landscape), (min-width: 981px) and (orientation: landscape) {
+  @container app (min-width: 480px) and (max-width: 900px) { .chess-layout { --relations-first: 1; } #explainCard.hv-on { min-height: 150px; } }
+  /* grosses Handy quer: Die Einstellungen stehen wieder vor den Tafeln, und unter den Spielerzeilen bleibt bei 430 px Höhe zu wenig. 3: ganz zuoberst */
+  @container app (min-width: 900.02px) and (max-width: 980px) { .chess-layout { --relations-first: 3; } #explainCard.hv-on { --hv-least: 150px; } }
+}
+/* bei den Einstellungen und Spielerzeilen gehört die Tafel nicht mehr zu „was gerade hilft“ (.side-now): Sie verschwindet mit ihm (why.css) */
+.chess-layout:is(.is-why, .is-end) .side > #explainCard { display: none; }
+#explainCard.hv-on { position: relative; }
+#explainCard.hv-live { z-index: 4; }
+/* Titel der Figur: liegt über dem Titel der Erklärung, der unsichtbar seinen Platz behält (die Titelzeile bleibt gleich hoch) */
+#explainCard.hv-on .card-head { position: relative; flex-wrap: nowrap; }
+#explainCard.hv-live #explainTitle { visibility: hidden; }
+html[data-gfx="pixel"] #explainCard .hv-title { position: absolute; inset: 0 34px 0 0; padding: inherit; display: flex; align-items: center; text-transform: none; white-space: nowrap; overflow: hidden; }
+html[data-gfx="pixel"] #explainCard .hv-title:is(.fit-1, .fit-2, .fit-3, .fit-4) { letter-spacing: 0; }
+html[data-gfx="pixel"] #explainCard .hv-title.fit-2 { font-size: 14px; }
+html[data-gfx="pixel"] #explainCard .hv-title.fit-3 { font-size: 13px; }
+html[data-gfx="pixel"] #explainCard .hv-title.fit-4 { font-size: 12px; }
+/* „?“: die Legende */
+html[data-gfx="pixel"] #explainCard .hv-help { flex: none; position: relative; width: 22px; min-width: 0; height: 18px; min-height: 0; margin: -2px 0 -2px auto; padding: 0; font: 400 14px/1 var(--px-font); letter-spacing: 0; }
+html[data-gfx="pixel"] #explainCard .hv-help[aria-expanded="true"] { background: var(--hud-on); color: var(--hud-on-text); }
+@media (pointer: coarse) { html[data-gfx="pixel"] #explainCard .hv-help { width: 34px; height: 26px; margin: -5px 0 -5px auto; } html[data-gfx="pixel"] #explainCard .hv-title { right: 46px; } }
+/* Der Text liegt über der Erklärung (hover-view.js place setzt Ort, Ränder und Mindesthöhe) und sieht aus wie die Tafel selbst; ist er länger als sie,
+   deckt er zu, was darunter steht */
+.hv-panel { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; border: 0 solid var(--hud-edge); background: var(--card); box-shadow: inset 2px 0 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 3px 0 rgba(0, 0, 0, 0.35); font-size: var(--fs-m); line-height: 1.35; }
+.hv-panel[hidden] { display: none; }
+.hv-panel.is-over { box-shadow: inset 2px 0 0 var(--hud-hi), inset -2px -2px 0 var(--hud-lo), 3px 6px 0 rgba(0, 0, 0, 0.5); }      /* länger als die Tafel: liegt sichtbar obenauf */
+.hv-panel > * { margin: 0; }
+.hv-panel.is-dim > * { opacity: 0.4; }
+.hv-ico { flex: none; height: 20px; width: auto; display: block; }
+.hv-ico-line { display: inline-block; height: 17px; width: 55px; vertical-align: -4px; margin-left: 3px; shape-rendering: crispEdges; }
+.hv-legend .hv-ico-chain, .hv-row .hv-ico-chain { width: 100%; height: auto; }      /* die Kette ist breit: Sie richtet sich nach der Spalte */
+.hv-ico-move .edge { fill: #1a1203; stroke: #1a1203; stroke-width: 2.2; } .hv-ico-move .line { fill: #ffd24a; stroke: #fff1b0; stroke-width: 0.6; }
+.hv-ico-take path, .hv-ico-aim path { fill: none; stroke-linecap: square; }
+.hv-ico-take .edge, .hv-ico-aim .edge { stroke: #2a0504; stroke-width: 3; } .hv-ico-take .line { stroke: #ff4a3a; stroke-width: 1.4; } .hv-ico-aim .edge { stroke-opacity: 0.35; } .hv-ico-aim .line { stroke: #ff6a5c; stroke-width: 1.4; stroke-dasharray: 1.6 1.2; }
+.hv-look { font-weight: 600; }
+.hv-legend, .hv-rows { list-style: none; padding: 0; display: grid; gap: 3px; }
+.hv-legend { gap: 5px; }
+.hv-legend li, .hv-row { display: grid; grid-template-columns: 28px 1fr; align-items: center; gap: 7px; }
+.hv-legend .hv-ico, .hv-row .hv-ico { justify-self: center; }
+.hv-row { padding: 2px 5px 2px 2px; border: 2px solid transparent; cursor: default; }
+.hv-row b { font-weight: 700; }
+.hv-row.is-lit, .hv-row:hover { background: var(--hud-inset); border-color: var(--hud-edge); }
+.hv-row.hv-none { display: block; color: var(--muted); padding-left: 4px; }
+.hv-why { color: var(--muted); padding-left: 4px; }
+.hv-verdict { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; padding: 6px 9px 6px 7px; border: 2px solid var(--hud-edge); border-left-width: 8px; background: var(--hud-inset); }
+.hv-verdict .hv-ico { height: 26px; justify-self: center; }
+.hv-verdict.no-sign { grid-template-columns: 1fr; padding-left: 9px; }
+.hv-verdict.tone-good { border-left-color: #1f9a50; } .hv-verdict.tone-warn { border-left-color: #d98a12; } .hv-verdict.tone-bad { border-left-color: #d42a1e; }
+/* unter dem Brett ist die Tafel breit: die Legende in zwei Spalten */
+@container app (max-width: 900px) { .hv-legend { grid-template-columns: 1fr 1fr; gap: 6px 10px; } }
+
+/* ---------- Haken in den Einstellungen ---------- */
+/* schmale Tafel (chessie.css: Einstellungen in zwei Spalten): Der Haken bekommt die ganze Zeile */
+.settings #relationsLabel { grid-column: 1 / -1; }
