@@ -53,11 +53,11 @@
     var view = 'learn';
     try { view = JSON.parse(localStorage.getItem('chessie-state')).mode || view; } catch (e) { /* erster Besuch: Lernen */ }
     document.documentElement.setAttribute('data-view', /^#lernen/.test(location.hash) ? 'learn' : view);
-    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert (gemeinsam mit den anderen Apps), sonst die des Browsers.
+    // Sprache (js/lang.js startLang): ?lang=, Chessies eigene Wahl, beim ersten Mal die der anderen Apps, sonst die des Browsers.
     // Englisch: Seite verborgen, bis übersetzt ist (js/lang.js)
     var kept = function (name) { try { return localStorage.getItem(name); } catch (e) { return null; } };       // ohne Speicher entscheidet der Browser
     try {
-      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1], from = ['baustatik-web-lang', 'trigobro-web-language', 'fachwerker-web-language'];
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1], from = ['chessie-lang', 'baustatik-web-lang', 'trigobro-web-language', 'fachwerker-web-language'];
       for (var i = 0; !lang && i < from.length; i++) if (/^(de|en)$/.test(kept(from[i]))) lang = kept(from[i]);
       if (!lang) lang = ((navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']).map(function (one) { return String(one).slice(0, 2).toLowerCase(); }).filter(function (one) { return one === 'de' || one === 'en'; })[0]) || 'de';
       if (lang === 'en') {

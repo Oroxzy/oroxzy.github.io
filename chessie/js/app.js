@@ -2,7 +2,7 @@
 // refresh() alles neu und startet die Suche für die neue Stellung. Antworten zu alten Stellungen werden über
 // turnId verworfen.
 import { Chess } from '../vendor/chess.js/chess.js';
-import { t, tr, isEnglish } from './lang.js';
+import { t, tr, isEnglish, initLangSwitch, LANG_STORE } from './lang.js';
 import { VOICES } from './voices.js';
 import { Engine } from './engine.js';
 import { PixelBoard, pixelPiece, pixelSheet } from './board-pixel.js';
@@ -17,7 +17,6 @@ import { explainMove, freeFirst, asRated, stillFalls, varyStarts, explainThreat,
 import { LEADS, TAILS, WHY, CHECK, HOW_IT_MOVES, FRIEND, RETRY, RECALL, recallPhrases, improvedWords, MOMENTS, REFUSE, refuseText, DRAWN, MATING, deedTexts, movePhrase, moveWords, TYPE_HELP, CHOOSE_FIRST, findSaidMove, gradePhrases, promotionPhrase, lookAt, tipPhrase } from './phrases.js';
 import { initHeader } from '../shared/header.js';
 import { initTheme, initZoom } from '../shared/ui-prefs.js';
-import { initLangSwitch } from '../shared/i18n.js';
 import { toast } from '../shared/flash.js';
 import { sfx, shot, readySound, moveCues, shotCues, initSound, glowSound, music, readyMusic } from './sound.js';
 import { TRACK, dancePlan } from './dance.js';
@@ -2138,13 +2137,14 @@ function setUp() {
   $('undoButton').onclick = () => { sound('undo'); step(-1); };
   // Alles zurücksetzen (unter den Lektionen), erst nach Rückfrage. Gelöscht wird nur, was Chessie speichert (chessie-…),
   // nicht Hell/Dunkel und Zoom: Die teilen alle Web-Apps auf dieser Seite. Danach von vorn wie beim ersten Besuch.
+  // Die Sprache bleibt: Wer auf Englisch zurücksetzt, will danach nicht vor einer deutschen Seite stehen.
   const askReset = (open) => { $('resetAsk').hidden = !open; $('resetButton').hidden = open; drawHeft(); $(open ? 'resetNo' : 'resetButton').focus(); };
   $('heftCopy').onclick = () => copy(report(book.games, { done: LESSONS.filter((_, index) => learn.done(index)).length }), t('Kopiert. Füg den Text im Gespräch mit Claude ein.'));
   $('resetButton').onclick = () => askReset(true);
   $('resetNo').onclick = () => askReset(false);
   $('resetYes').onclick = () => {
     hush();
-    try { for (const key of Object.keys(localStorage)) if (key.startsWith('chessie-')) localStorage.removeItem(key); } catch { /* ohne Speicher: nichts zu löschen */ }
+    try { for (const key of Object.keys(localStorage)) if (key.startsWith('chessie-') && key !== LANG_STORE) localStorage.removeItem(key); } catch { /* ohne Speicher: nichts zu löschen */ }
     history.replaceState(null, '', location.pathname + location.search);
     location.reload();
   };

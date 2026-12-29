@@ -362,7 +362,7 @@ html[data-gfx="pixel"] .segmented button[aria-pressed="true"] { background: var(
 html[data-gfx="pixel"] .segmented button:last-child { border-left: none; }
 html[data-gfx="pixel"] button:disabled { color: var(--muted); cursor: default; box-shadow: inset 2px 2px 0 var(--hud-lo), inset -2px -2px 0 var(--hud-lo); }
 html[data-gfx="pixel"] :is(.history-buttons, .zoom-buttons, .lang-switch) button { border-radius: 0; }
-/* Sprache DE | EN (shared/i18n.js initLangSwitch): zwei eckige Knöpfe wie die Schriftgrösse; die Wahl ist versenkt und blau wie die Betriebsart */
+/* Sprache DE | EN (js/lang.js initLangSwitch): zwei eckige Knöpfe wie die Schriftgrösse; die Wahl ist versenkt und blau wie die Betriebsart */
 html[data-gfx="pixel"] .lang-switch button + button { margin-left: -2px; }
 html[data-gfx="pixel"] .lang-switch button.on { background: var(--hud-on); border-color: var(--hud-edge); color: var(--hud-on-text); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.25); }
 html[data-gfx="pixel"] .history-buttons button { font-size: 17px; }
