@@ -11,7 +11,7 @@ import { sanitizeModel, clone, emptyModel, suggestAnchors, LIMITS } from './mode
 import { EXAMPLES } from './examples.js';
 import {
   embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, footingAdoptText, wallSuggestItems,
-  earthSuggestItems, sheetSuggestItems, sheetOptionItems,
+  earthSuggestItems, sheetSuggestItems, sheetOptionItems, slopeEdgeText, slopeSearchBarHtml,
 } from './app.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -98,7 +98,7 @@ async function slopeGroup() {
     }
     const good = r ? r.options.filter((o) => o.ok) : [];
     const allOk = good.length > 0 && good.every((o) => verdictOf(patched(model, o.patch)).ok);
-    checks.push(check(allOk, `${ex.id}: F = ${f3(v.F)} < ${f3(v.Freq)} → ${good.map((o) => (o.kind === 'water' ? `Grundwasser ${f3(o.gws)} m` : `flacher 1 : ${o.parts.map((p) => p.n.toFixed(2)).join(' / ')}`)).join(', ')}, nachgerechnet erfüllt`));
+    checks.push(check(allOk, `${ex.id}: F = ${f3(v.F)} < ${f3(v.Freq)} → ${good.map((o) => (o.kind === 'water' ? `Grundwasser ${f3(o.gws)} m` : o.kind === 'berm' ? `Berme ${o.b} m` : o.kind === 'load' ? `Auflast ${o.d} m` : `flacher 1 : ${o.parts.map((p) => p.n.toFixed(2)).join(' / ')}`)).join(', ')}, nachgerechnet erfüllt`));
   }
   // flacher reicht nicht (sehr weicher Boden): auch mit 5° nicht erfüllt
   const soft = slopeModel({ H: 10, phi: 0.1, c: 3, beta: 30 });
@@ -106,6 +106,26 @@ async function slopeGroup() {
   const sf = rs && rs.options.find((o) => o.kind === 'flatter');
   checks.push(check(sf && !sf.ok && sf.patch === null && sf.F < rs.Freq && sf.parts.every((p) => p.angle === 5),
     `H 10, c 3, φ 0.1°: auch mit 5° nur F = ${f3(sf && sf.F)} – flacher allein reicht nicht`));
+  // Verschieden geneigte Teile (Fehler bis 30.12.2026): Die Suche endete, sobald der flachste Teil 5° erreichte, und meldete „auch mit
+  // 5° nicht erfüllt“ mit dem F dieses Zwischenstands. Jetzt bleibt er bei 5° stehen, die steileren werden weiter flacher; hier genügt es
+  // dann, nur den obersten Teil flacher zu machen
+  const uneven = (phi, c, beta, upper) => slopeModel({ H: 7, q: 5, phi, c, beta, berms: [{ z: 2.5, b: 2, angle: upper }], method: 'sia267' });
+  for (const beta of [6, 5]) {
+    const model = uneven(26, 3, beta, 45);
+    const r = await suggestSlope(model, computeSlope);
+    const o = r && r.options.find((x) => x.kind === 'flatter');
+    const after = o && o.ok ? verdictOf(patched(model, o.patch)) : null;
+    const less = o && o.ok ? verdictOf(patched(model, { 'slope.berms.0.angle': angleOf(o.parts[0].n - SUGGEST.step) })) : null;
+    checks.push(check(o && o.ok && o.only === 2 && o.parts.length === 1 && o.parts[0].nr === 2 && o.parts[0].angle > 5 && o.parts[0].angle < 45 && Object.keys(o.patch).join() === 'slope.berms.0.angle'
+      && after.ok && Math.abs(after.F - o.F) < 1e-12 && less && !less.ok,
+      `unten ${beta}°, oben 45°: nur oben 1 : ${o && o.ok ? o.parts[0].n.toFixed(2) : '–'} → F = ${f3(after && after.F)}, einen Schritt steiler F = ${f3(less && less.F)} nicht (vorher „auch mit 5° nicht erfüllt“)`));
+  }
+  const weak = uneven(1, 2, 8, 40);
+  const rw = await suggestSlope(weak, computeSlope);
+  const wf = rw && rw.options.find((o) => o.kind === 'flatter');
+  const flat5 = verdictOf(patched(weak, { 'slope.angle': 5, 'slope.berms.0.angle': 5 }));
+  checks.push(check(wf && !wf.ok && wf.parts.every((p) => p.angle === 5) && !flat5.ok && Math.abs(wf.F - flat5.F) < 1e-12,
+    `unten 8°, oben 40°, φ 1°, c 2: auch mit 5° nur F = ${f3(wf && wf.F)} – wirklich mit beiden Teilen auf 5° gerechnet (${f3(flat5.F)})`));
   // Abbruch: wirft pause, bricht die Suche ab (die Oberfläche verwirft dann den Lauf)
   let thrown = false;
   try {
@@ -117,6 +137,114 @@ async function slopeGroup() {
   checks.push(check(await suggestSlope(null, computeSlope) === null && await suggestSlope({ ...slopeModel(SLOPE_CASES[0].o), mode: 'footing' }, computeSlope) === null,
     'ohne Modell bzw. nicht im Modus Böschung: null'));
   return { title: 'Lösungsvorschläge: Böschung flacher oder Grundwasser tiefer (suggestSlope)', checks };
+}
+
+// Vorschläge mit wenig Platz (Wunsch vom 30.12.2026: „warum werden nicht erst bermen eingebaut“): Berme, Auflast abrücken, nur der
+// oberste Teil flacher. Jeder Vorschlag nachgerechnet, ein Schritt weniger reicht nicht; Zahlen frei gewählt
+const layered = (o) => sanitizeModel({
+  v: 1, mode: 'slope', H: o.H, q: o.q ?? 0, gws: o.gws ?? null,
+  layers: o.layers.map(([h, gamma, phi, c], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })),
+  slope: { angle: o.beta, water: 'level', berms: o.berms ?? [], qDist: o.qDist ?? 0, method: 'sia267' },
+});
+const lengthOf = (model) => {
+  const parts = computeSlope(model).geometry.parts;
+  return Math.max(...parts.flatMap((p) => [p.x0, p.x1])) - Math.min(...parts.flatMap((p) => [p.x0, p.x1]));
+};
+const CLAY = { H: 6, q: 10, beta: 38.66, layers: [[9, 20, 25, 6]] };
+const EDGE = { H: 7, q: 35, beta: 16, layers: [[0.9, 19, 32, 0], [10, 18.5, 35, 0]] };
+
+async function spaceGroup() {
+  const checks = [];
+  const keep = lang();
+  const kind = (r, k) => r && r.options.find((o) => o.kind === k);
+  const same = (a, b) => Math.abs(a - b) < 1e-9 * Math.abs(b);
+  try {
+    setLanguage('de', { store: false });
+    // Berme genügt und braucht weniger Platz als flacher
+    const clay = layered(CLAY);
+    const rc = await suggestSlope(clay, computeSlope);
+    const berm = kind(rc, 'berm');
+    const flat = kind(rc, 'flatter');
+    const after = berm && berm.ok ? patched(clay, berm.patch) : null;
+    const narrower = berm && berm.ok ? [2, 3, 4].map((z) => verdictOf(patched(clay, { 'slope.berms': [{ z, b: berm.b - SUGGEST.bermStep, angle: null }] }))) : [];
+    checks.push(check(after && after.slope.berms.length === 1 && verdictOf(after).ok && same(verdictOf(after).F, berm.F) && berm.b > SUGGEST.bermMin && narrower.every((v) => !v.ok)
+      && berm.space === berm.b && berm.b < flat.space,
+    `Lehm 6 m: Berme ${berm && berm.b} m auf z = ${berm && berm.z} m → F_d = ${f3(berm && berm.F)}; 25 cm schmaler auf keiner Höhe (${narrower.map((v) => f3(v.F)).join(' / ')}); flacher braucht ${flat && flat.space.toFixed(2)} m`));
+    checks.push(check(same(lengthOf(patched(clay, flat.patch)) - lengthOf(clay), flat.space) || Math.abs(lengthOf(patched(clay, flat.patch)) - lengthOf(clay) - flat.space) < 1e-5,
+      `Mehrbedarf an Platz = Länge der Böschung nachher − vorher: ${flat.space.toFixed(2)} m`));
+    const load = kind(rc, 'load');
+    const bare = verdictOf(patched(clay, { q: 0 }));
+    checks.push(check(load && !load.ok && load.d === null && load.patch === null && same(load.F, bare.F) && !bare.ok, `Lehm: auch ohne Auflast nur F_d = ${f3(bare.F)} – abrücken allein reicht nicht`));
+    // Auflast abrücken: kleinster Abstand, alle kleineren im Raster reichen nicht (F steigt mit dem Abstand)
+    const edge = layered(EDGE);
+    const re = await suggestSlope(edge, computeSlope);
+    const far = kind(re, 'load');
+    const dists = far && far.ok ? [0.3, 0.45, far.d - 0.05, far.d, far.d + 0.05].map((d) => verdictOf(patched(edge, { 'slope.qDist': d }))) : [];
+    checks.push(check(far && far.ok && far.d0 === 0 && onGrid(far.d) && dists.length === 5 && dists.slice(0, 3).every((v) => !v.ok) && dists.slice(3).every((v) => v.ok) && dists.every((v, i) => i === 0 || v.F > dists[i - 1].F) && same(dists[3].F, far.F),
+      `Auflast ${far && far.d} m von der Kante: F_d = ${dists.map((v) => f3(v.F)).join(' < ')}; 5 cm näher reicht nicht`));
+    // Berme berührt den massgebenden Bruch nicht: F bleibt mit einer breiten Berme auf jeder Höhe gleich
+    const none = kind(re, 'berm');
+    const withBerm = [1, 2.35, 3.5, 4.65].map((z) => verdictOf(patched(edge, { 'slope.berms': [{ z, b: 3, angle: null }] })).F);
+    checks.push(check(none && !none.ok && none.reason === 'body' && !none.more && withBerm.every((F) => F <= re.F * (1 + 1e-9)), `kleiner Bruch an der Kante: Berme 3 m auf 4 Höhen F_d = ${withBerm.map(f3).join(' / ')}, ohne ${f3(re.F)}`));
+    const sand = layered({ H: 6, beta: 33.69, layers: [[9, 19, 33, 0]] });
+    const rs = await suggestSlope(sand, computeSlope);
+    const sb = kind(rs, 'berm');
+    checks.push(check(sb && !sb.ok && sb.reason === 'infinite' && same(verdictOf(patched(sand, { 'slope.berms': [{ z: 3, b: 5, angle: null }] })).F, rs.F) && !kind(rs, 'load') && !kind(rs, 'water'),
+      `Sand ohne Kohäsion: Berme ändert F∞ = ${f3(rs.F)} nicht; ohne Auflast und Wasser keine Zeile dazu`));
+    // Nur der oberste Teil: mit zwei Bermen, Bruch ganz oben
+    const stepped = layered({ ...EDGE, layers: [[0.9, 19, 32, 3], EDGE.layers[1]], berms: [{ z: 2, b: 1, angle: null }, { z: 4.5, b: 1, angle: 30 }] });
+    const rt = await suggestSlope(stepped, computeSlope);
+    const top = kind(rt, 'flatter');
+    const topLess = top && top.ok ? verdictOf(patched(stepped, { 'slope.berms.1.angle': angleOf(top.parts[0].n - SUGGEST.step) })) : null;
+    checks.push(check(top && top.ok && top.only === 3 && Object.keys(top.patch).join() === 'slope.berms.1.angle' && verdictOf(patched(stepped, top.patch)).ok && topLess && !topLess.ok && Math.abs(top.space - 2.5 * (top.parts[0].n - nOf(30))) < 1e-3,
+      `nur der oberste Teil: 1 : ${top && top.ok ? `${top.parts[0].n0.toFixed(2)} → 1 : ${top.parts[0].n.toFixed(2)}` : '–'}, braucht ${top && top.ok ? top.space.toFixed(2) : '–'} m; einen Schritt steiler F_d = ${f3(topLess && topLess.F)}`));
+    // Berme zwischen bestehenden: Reihenfolge, Neigungen und Breiten der anderen bleiben; mit drei Bermen kein Vorschlag
+    const two = layered({ ...CLAY, H: 8, q: 0, berms: [{ z: 1.5, b: 0.5, angle: 45 }], layers: [[12, 20, 25, 7]] });
+    const r2 = await suggestSlope(two, computeSlope);
+    const b2 = kind(r2, 'berm');
+    const list = b2 && b2.ok ? b2.patch['slope.berms'] : [];
+    checks.push(check(list.length === 2 && list[0].z === 1.5 && list[0].b === 0.5 && list[0].angle === 45 && list[1].z > 1.5 && list[1].z < 8 && list[1].angle === 45 && list[1].b === b2.b && verdictOf(patched(two, b2.patch)).ok && two.slope.berms.length === 1,
+      `zweite Berme über einer bestehenden: z = ${list.map((b) => b.z).join(' / ')} m, b = ${list.map((b) => b.b).join(' / ')} m, Neigung 45° bleibt`));
+    // im höchsten Teil hilft keine Berme, im nächsten schon (vorher „auch 7 m breit nur 0.92“)
+    const upper = layered({ H: 7, q: 29, beta: 42, berms: [{ z: 3.8, b: 1, angle: null }], layers: [[30, 18, 26, 7.5]] });
+    const bu = kind(await suggestSlope(upper, computeSlope), 'berm');
+    checks.push(check(bu && bu.ok && bu.z > 3.8 && bu.patch['slope.berms'].length === 2 && verdictOf(patched(upper, bu.patch)).ok, `Berme im niedrigeren oberen Teil: z = ${bu && bu.z} m, b = ${bu && bu.b} m → F_d = ${f3(bu && bu.F)}`));
+    // Nur der oberste Teil, deutlich flacher als mit allen Teilen, braucht trotzdem viel weniger Platz
+    const wideBerm = layered({ H: 8.75, q: 38, beta: 49.5, layers: [[0.7, 17.5, 26.5, 5.5], [1.05, 17.5, 35, 6.5], [30, 20.5, 24.5, 7]], berms: [{ z: 1.7, b: 3, angle: 34.5 }, { z: 7.1, b: 0.5, angle: null }] });
+    wideBerm.slope.qDist = 0.15;
+    const tw = kind(await suggestSlope(wideBerm, computeSlope), 'flatter');
+    checks.push(check(tw && tw.ok && tw.only === 3 && tw.space < 3 && verdictOf(patched(wideBerm, tw.patch)).ok, `nur der oberste Teil 1 : ${tw && tw.ok ? tw.parts[0].n.toFixed(2) : '–'}: ${tw && tw.ok ? tw.space.toFixed(2) : '–'} m mehr Platz (alle Teile 8.51 m)`));
+    // „Alle Teile“ braucht nur wenig mehr Platz: Auch dann wird der oberste Teil bis an diese Grenze geprüft (vorher 1 : 1.15 für beide, 2.75 m)
+    const near = layered({ H: 7.75, q: 18, beta: 51.5, layers: [[30, 19, 27, 8.5]], berms: [{ z: 3, b: 1.75, angle: null }] });
+    const tn = kind(await suggestSlope(near, computeSlope), 'flatter');
+    checks.push(check(tn && tn.ok && tn.only === 2 && tn.space < 2.3 && verdictOf(patched(near, tn.patch)).ok, `nur der oberste Teil 1 : ${tn && tn.ok ? tn.parts[0].n.toFixed(2) : '–'}: ${tn && tn.ok ? tn.space.toFixed(2) : '–'} m mehr Platz statt 2.75 m mit allen Teilen`));
+    const three = layered({ ...CLAY, berms: [1.5, 3, 4.5].map((z) => ({ z, b: 0.25, angle: null })) });
+    const r3 = await suggestSlope(three, computeSlope);
+    checks.push(check(r3 && !kind(r3, 'berm') && kind(r3, 'flatter'), 'mit drei Bermen (Höchstzahl) kein Vorschlag für eine weitere'));
+    // Anzeige: Reihenfolge nach Platz, Satz zum kleinen Bruch, Koten, beide Sprachen
+    const [slClay, slEdge, slSand, slStepped] = [clay, edge, sand, stepped].map((m) => computeSlope(m));
+    const bar = (model, sl, r, crest) => { const items = slopeSuggestItems(sl, { status: 'done', result: r }, model.H, crest); return suggestBarHtml(items, { space: true, lead: slopeEdgeText(sl) }); };
+    const kinds = (html) => [...html.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]).join();
+    const card = (sl, r) => slopeSuggestHtml(sl, { status: 'done', result: r });
+    const texts = () => [bar(clay, slClay, rc), bar(edge, slEdge, re), bar(sand, slSand, rs), bar(stepped, slStepped, rt), bar(clay, slClay, rc, 438.5), card(slClay, rc), card(slEdge, re), card(slSand, rs), card(slStepped, rt)];
+    const de = texts();
+    checks.push(check(kinds(de[0]) === 'berm,flatter' && de[0].includes(`Berme ${berm.b.toFixed(2)} m breit auf z = ${berm.z.toFixed(2)} m einbauen`) && de[0].includes(`braucht ${berm.b.toFixed(2)} m mehr Platz`) && de[0].includes('beste zuerst: am wenigsten Platz')
+      && de[0].includes('auch ohne Auflast nur') && !de[0].includes('gb-sbar-lead') && kinds(de[5]) === 'berm,flatter' && de[4].includes(`auf Kote ${(432.5 + berm.z).toFixed(2)} einbauen`),
+    'Leiste und Karte Lehm: Berme vor flacher, Mehrbedarf an Platz genannt, im Koten-Modus die Kote'));
+    checks.push(check(kinds(de[1]).startsWith('load') && de[1].includes(`Auflast ${far.d.toFixed(2)} m von der Kante abrücken`) && de[1].includes('Böschung bleibt, wie sie ist') && de[1].includes('Eine Berme hilft hier nicht') && de[1].includes('ganz in Schicht 1. Bessere Schichten darunter helfen hier nicht.')
+      && de[2].includes('F∞ der Schicht ohne Kohäsion hängt nur von der Neigung ab') && de[3].includes('Nur den obersten Teil flacher: 1 : ') && de[8].includes('Nur der oberste Teil flacher: β<sub>2</sub> = '),
+    'Leiste: Auflast zuerst, Satz zum kleinen Bruch an der Kante, Gründe gegen eine Berme, nur der oberste Teil'));
+    const far0 = slopeSuggestItems(slEdge, { status: 'done', result: { ...re, options: [{ kind: 'load', ok: false, F: 0.9, d: 14, d0: 0, patch: null }, { kind: 'berm', ok: false, reason: 'narrow', wide: 7, F: 0.9, patch: null }] } }, 7).map((i) => i.text);
+    checks.push(check(far0[0].includes('auch 14.00 m von der Kante nur F<sub>d</sub> = 0.90') && far0[1].includes('Eine Berme auf ⅓, ½ oder ⅔ der Höhe reicht allein nicht: auch 7.00 m breit nur F<sub>d</sub> = 0.90'), `nicht genügend: ${far0.join(' ').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<')}`));
+    setLanguage('en', { store: false });
+    const en = [...texts(), slopeSearchBarHtml(slopeEdgeText(slEdge))].join(' ');
+    const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(Berme|Auflast|Kante|Schicht|Schichten|Platz|Kote|nur|bisher|Neigung|einbauen|Bruch|Böschung)\b/);
+    checks.push(check(!german && en.includes(`Add a berm ${berm.b.toFixed(2)} m wide at z = ${berm.z.toFixed(2)} m`) && en.includes('best first: least space') && en.includes('more space') && en.includes('Move the surcharge') && en.includes('Flatten only the top part')
+      && en.includes('at elevation') && en.includes('A small failure at the crest edge') && en.includes('usually takes 10 to 30 seconds') && !/NaN|undefined|null/.test(en + de.join(' ')), `Englisch vollständig${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsvorschläge: Berme, Auflast abrücken, nur der oberste Teil (am wenigsten Platz zuerst)', checks };
 }
 
 // Fundament (Vorschläge wie auf der Baustelle, Entscheid vom 30.12.2026). Zahlen frei gewählt, von Hand bzw. mit einer eigenen Rechnung
@@ -487,6 +615,17 @@ async function htmlGroup() {
     const none = slopeSuggestHtml(sl, { status: 'done', result: { ...result, options: [] } });
     checks.push(check(none.includes('Kein Vorschlag gefunden.') && !none.includes('<button'), 'ohne Option: „Kein Vorschlag gefunden.“'));
     setLanguage('en', { store: false });
+    // verschieden geneigte Teile, beide müssen flacher werden (beide Sprachen)
+    const two = slopeModel({ H: 7, q: 5, phi: 26, c: 3, beta: 40, berms: [{ z: 3.5, b: 1, angle: 45 }], method: 'sia267' });
+    const twoSl = computeSlope(two);
+    const twoRun = { status: 'done', result: await suggestSlope(two, computeSlope) };
+    const twoEn = slopeSuggestHtml(twoSl, twoRun) + slopeSuggestItems(twoSl, twoRun, two.H).map((i) => i.button || i.text).join(' ');
+    setLanguage('de', { store: false });
+    const twoDe = slopeSuggestHtml(twoSl, twoRun) + slopeSuggestItems(twoSl, twoRun, two.H).map((i) => i.button || i.text).join(' ');
+    setLanguage('en', { store: false });
+    checks.push(check(twoDe.includes('Neigungen übernehmen') && twoDe.includes('(bisher 1 : 1.19)') && twoDe.includes('(bisher 1 : 1.00)') && /Neigungen 1 : \d\.\d\d, 1 : \d\.\d\d übernehmen/.test(twoDe) && !twoDe.includes('auch mit 5° nur')
+      && twoEn.includes('Adopt inclinations') && twoEn.includes('(was 1 : 1.19)') && !twoEn.includes('even at 5° only') && !/[äöüß]|bisher|Neigung/.test(twoEn.replace(/<[^>]+>/g, ' ')),
+    'unten 40°, oben 45°: Karte und Leiste nennen beide Neigungen – DE und EN'));
     const en = slopeSuggestHtml(sl, null) + slopeSuggestHtml(sl, { status: 'running', n: 2 }) + slopeSuggestHtml(sl, { status: 'done', result });
     const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(bisher|Neigung|übernehmen|Rechnet|Grundwasser|Breiter|Flacher)\b/);
     checks.push(check(!german && en.includes('Suggest a solution') && en.includes('Adopt inclination') && en.includes('below the crest'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
@@ -1109,7 +1248,7 @@ async function barGroup() {
     const sl = computeSlope(model);
     const result = await suggestSlope(model, computeSlope);
     const sItems = slopeSuggestItems(sl, { status: 'done', result }, model.H);
-    checks.push(check(sItems.length === 2 && sItems.every((i) => i.ok && Number.isFinite(i.cost)) && slopeSuggestItems(sl, { status: 'running', n: 2 }, model.H).length === 0 && slopeSuggestItems(sl, null, model.H).length === 0,
+    checks.push(check(sItems.filter((i) => i.ok).map((i) => i.kind).filter((k) => k !== 'berm').join() === 'flatter,water' && sItems.every((i) => (i.ok ? Number.isFinite(i.cost) : i.text)) && slopeSuggestItems(sl, { status: 'running', n: 2 }, model.H).length === 0 && slopeSuggestItems(sl, null, model.H).length === 0,
       'Böschung: flacher und Grundwasser als Knöpfe, erst wenn die Suche fertig ist'));
     setLanguage('en', { store: false });
     const en = suggestBarHtml([...wallSuggestItems(suggestWallSite(wm, wallEvaluate)), ...earthSuggestItems({ ok: false, max: 5 })], { concrete: true })
@@ -1123,5 +1262,5 @@ async function barGroup() {
 }
 
 export async function testGroups() {
-  return [await slopeGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), sheetGroup(), await barGroup()];
+  return [await slopeGroup(), await spaceGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), sheetGroup(), await barGroup()];
 }

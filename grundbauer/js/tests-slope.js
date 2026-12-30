@@ -1020,10 +1020,12 @@ function ownCircleGroup() {
   const m2 = msgLower({ deep: true, outside: true });
   const m3 = msgLower({});
   const m4 = msgLower({ design: true, narrow: true });
+  const m5 = msgLower({ crown: true });
   checks.push(check(m1.includes('F_eigen = 1.231 < F_min = 1.235') && m1.includes('b_min = 2.5 m') && m1.includes('Das Urteil bleibt bei ihm'),
     `slOwnCircleLower: Zahlen mit so vielen Stellen, dass sie sich unterscheiden („${m1}“)`));
-  checks.push(check(m2.includes('Der Kreis reicht unter die Suchtiefe; sein Mittelpunkt liegt ausserhalb des Suchbereichs') && m3.includes('nicht gefunden') && m4.includes('F_eigen,d') && m4.includes('F_d = '),
-    'slOwnCircleLower: Gründe (Suchtiefe, Suchbereich, nicht gefunden) und Index d mit SIA 267'));
+  checks.push(check(m2.includes('Der Kreis reicht unter die Suchtiefe; sein Mittelpunkt liegt ausserhalb des Suchbereichs') && m3.includes('nicht gefunden') && m4.includes('F_eigen,d') && m4.includes('F_d = ')
+    && m5.includes('Der Gleitkörper liegt ganz auf der Krone (Grundbruch unter der Last, kein Böschungsbruch) – solche Kreise lässt die Suche aus'),
+  'slOwnCircleLower: Gründe (Suchtiefe, Suchbereich, Krone, nicht gefunden) und Index d mit SIA 267'));
   return { title: 'Böschung: eigener Gleitkreis', checks };
 }
 
@@ -2091,6 +2093,71 @@ function thinLayersGroup() {
     checks.push(check(rel(cut.F, whole.F) < 2e-3 && rel(cut.infinite.governing.F, whole.infinite.governing.F) < 1e-9 && cut.circle.search.thin.from === 1 && cut.circle.search.thin.to === 2,
       `q = ${q}: Deckschicht geteilt 0.3 + 0.4 m: F = ${f4(cut.F)} wie ungeteilt ${f4(whole.F)}, F∞ gleich, Kreis in den Schichten 1 bis 2`));
   }
+  // Die Mindestbreite gilt nur im Böschungsteil, aus dem sie kommt (Fehler bis 30.12.2026): Schicht 2 steht unter der Berme nur 0.5 m an
+  // (0.25 m breit), die Suche dieser Zone lief aber bis an die Krone und liess dort 0.25 statt 0.6 m gelten: F = 0.554 bei 1 : 1.5,
+  // weniger als mit dem steileren 1 : 1.45. Endet Schicht 2 auf der Berme, ist derselbe Bruch an der Krone gleich ungünstig
+  const crown = (n, h2) => computeSlope(slopeModel({
+    H: 6, q: 8, layers: [layer(0, 1.2, 18.5, 31, 0), layer(1, h2, 20, 36, 0), layer(2, 6, 20.5, 38, 4)],
+    slope: { angle: 14.036, berms: [{ z: 3, b: 2, angle: Math.round((Math.atan(1 / n) / DEG) * 1000) / 1000 }], method: 'sia267' },
+  }));
+  const [k1, k2, k3, kEnd] = [crown(1.45, 2.3), crown(1.5, 2.3), crown(1.55, 2.3), crown(1.5, 1.8)];
+  checks.push(check([k1, k2, k3].every((s) => s.circle.search.thin && near(s.circle.search.thin.minWidth, 0.6, 1e-9) && inZone(s) && s.circle.exit.y > 3) && k1.F < k2.F && k2.F < k3.F && near(k2.F, 0.651, 2e-3) && rel(k2.F, kEnd.F) < 1e-3,
+    `Bruch an der Krone über einer Berme: oben 1 : 1.45 / 1.5 / 1.55 → F = ${[k1, k2, k3].map((s) => f4(s.F)).join(' / ')} (vorher 0.554 bei 1 : 1.5), gleich mit Schicht 2 bis auf die Berme ${f4(kEnd.F)}`));
+  // Auflast mit Abstand (berichtigt am 30.12.2026): Der Kreis von der Kante bis unter die Last wird bei jedem Abstand gefunden, F steigt
+  // mit ihm ohne Sprung. Vorher fehlte der Startkreis, sobald der Abstand die Mindestbreite 0.45 m überschritt (0.8 m: 1.43 statt 1.11).
+  // Soll: eigene Rechnung ohne App-Code (Rastersuche mit Bishop, Austritt in der Böschung oder an der Kante)
+  const SETBACK = { 0.3: 0.8432, 0.42: 0.8945, 0.6: 1.0018, 0.8: 1.1095, 1: 1.2088, 1.2: 1.3020, 2: 1.6375 };
+  for (const berms of [[], [{ z: 3, b: 1.5, angle: null }]]) {
+    const dists = Object.keys(SETBACK).map(Number).sort((a, b) => a - b).filter((d) => !berms.length || d <= 1);
+    const setback = dists.map((qDist) => computeSlope(slopeModel({ H: 7, q: 35, layers: [layer(0, 0.9, 19, 32, 0), layer(1, 10, 18.5, 35, 0)], slope: { angle: 16, berms, qDist, method: 'sia267' } })));
+    checks.push(check(setback.every((s, i) => s.governs === 'circle' && s.circle.search.thin && near(s.circle.search.thin.minWidth, 0.45, 1e-9) && inZone(s) && s.circle.entry.x > s.geometry.load.x1 && s.circle.exit.x < 1e-3 && rel(s.F, SETBACK[dists[i]]) < 1e-3),
+      `Auflast mit Abstand ${dists.join(' / ')} m${berms.length ? ', mit Berme' : ''}: F = ${setback.map((s) => f4(s.F)).join(' / ')} (eigene Rechnung ${dists.map((d) => f4(SETBACK[d])).join(' / ')})`));
+  }
+  // Ganz auf der Krone zählt auch ein Kreis ab b_min nicht (Gegenprüfung vom 30.12.2026): Das Raster traf ihn nur bei einzelnen
+  // Abständen, F sprang dort um 9 % nach unten. Der eigene Kreis darf dort liegen, der Hinweis nennt den Grund. Soll wie oben
+  const crownModel = (qDist, extra = {}) => slopeModel({ H: 5.5, q: 40, layers: [layer(0, 1.2, 17.5, 34.5, 1), layer(1, 1.5, 21, 32, 7), layer(2, 20, 18, 32.5, 3)],
+    slope: { angle: 30, berms: [{ z: 4.2, b: 2.25, angle: null }], qDist, method: 'sia267', ...extra } });
+  const CROWN = { 1.2: 1.3704, 1.3: 1.3819, 1.7: 1.3819 };
+  const back = Object.keys(CROWN).map((d) => computeSlope(crownModel(Number(d))));
+  checks.push(check(back.every((s, i) => rel(s.F, Object.values(CROWN)[i]) < 1e-3 && s.circle.exit.x < 1e-6),
+    `Auflast ${Object.keys(CROWN).join(' / ')} m hinter der Kante: F = ${back.map((s) => f4(s.F)).join(' / ')} (eigene Rechnung ${Object.values(CROWN).join(' / ')}), kein Kreis ganz auf der Krone`));
+  const own = { on: true, x: 1.05, y: 5.82, R: 0.6 };
+  const onCrown = computeSlope(crownModel(1.3, { ownCircle: own }));
+  const oc = onCrown.ownCircle;
+  const note = onCrown.warnings.find((w) => w.code === 'slOwnCircleLower');
+  checks.push(check(oc && oc.valid && oc.exit.x > 0.1 && oc.compare.crown && oc.compare.lower && onCrown.F === back[1].F && note && note.params.crown === true
+    && analyseCircle(onCrown.geometry, own.x, own.y, own.R) === null && !back[1].warnings.some((w) => w.code === 'slOwnCircleLower'),
+  `eigener Kreis ganz auf der Krone: F_eigen = ${f4(oc && oc.F)} mit Grund „crown“, Urteil unverändert`));
+  // Last weit hinter der Kante über weicher Schicht: Der flache Kreis von der Schichtgrenze bzw. vom Fuss bis unter die Last hat den Mittelpunkt
+  // über dem Suchbereich (setbackSearch; vorher 0.954 und 1.446). Und mit zwei Mulden am Rand der Suche verdrängte die eine die andere (1.456)
+  const FAR = [
+    [{ H: 2.4, q: 32, layers: [layer(0, 1.5, 18, 2, 7), layer(1, 30, 21, 33, 30)], slope: { angle: 60, berms: [], qDist: 4.4, qWidth: 4 } }, 0.7853],
+    [{ H: 3, q: 22, layers: [layer(0, 2.3, 18, 9, 9), layer(1, 30, 20, 33, 11)], slope: { angle: 46, berms: [{ z: 1.6, b: 2, angle: null }], qDist: 4 } }, 1.4361],
+    [{ H: 2.2, q: 50, layers: [layer(0, 1.1, 18, 20, 10.5), layer(1, 30, 19, 34, 8)], slope: { angle: 57, berms: [{ z: 1.2, b: 1, angle: null }], qDist: 2.3, qWidth: 4 } }, 1.4167],
+  ];
+  const farOff = FAR.map(([o]) => computeSlope(slopeModel({ ...o, slope: { ...o.slope, method: 'sia267' } })));
+  checks.push(check(farOff.every((s, i) => rel(s.F, FAR[i][1]) < 3e-3 && s.circle.exit.x < 1e-6 && s.circle.entry.x > s.geometry.load.x1),
+    `Last weit hinter der Kante: F = ${farOff.map((s) => f4(s.F)).join(' / ')} (eigene Rechnung ${FAR.map((x) => f4(x[1])).join(' / ')})`));
+  // Dünne weiche Deckschicht: Der ungünstigste schmale Kreis tritt unterhalb der Kante aus (vorher 1.047 und 0.830)
+  const SOFT = [
+    [{ H: 8.5, q: 75, layers: [layer(0, 0.55, 19, 6, 20.5), layer(1, 30, 20, 35, 31)], slope: { angle: 55, berms: [], qDist: 1.15 } }, 1.0257],
+    [{ H: 5, q: 52, layers: [layer(0, 0.5, 19, 11, 7), layer(1, 30, 20, 33, 20)], slope: { angle: 55, berms: [], qDist: 1.05 } }, 0.7983],
+  ];
+  const soft = SOFT.map(([o]) => computeSlope(slopeModel({ ...o, slope: { ...o.slope, method: 'sia267' } })));
+  checks.push(check(soft.every((s, i) => rel(s.F, SOFT[i][1]) < 3e-3 && s.circle.search.thin && s.circle.exit.x < -0.02),
+    `dünne weiche Deckschicht, Last mit Abstand: F = ${soft.map((s) => f4(s.F)).join(' / ')} (eigene Rechnung ${SOFT.map((x) => f4(x[1])).join(' / ')})`));
+  // Auch eine freie Gleitfläche tritt höchstens an der Kante aus: F steigt mit dem Abstand (vorher 0.690 / 0.689 / 0.901 mit Austritt
+  // bis 1.6 m hinter der Kante)
+  const freeBack = [2, 2.4, 2.8].map((qDist) => computeSlope(slopeModel({ H: 5, q: 48, layers: [layer(0, 0.4, 19, 22, 2.5), layer(1, 30, 20, 28, 9.5)], slope: { angle: 43, berms: [{ z: 2.8, b: 1.25, angle: null }], qDist, qWidth: 0.6, method: 'sia267', freeSurface: true } })));
+  checks.push(check(freeBack.every((s, i) => s.free && s.free.exit.x < 1e-5 && (i === 0 || s.F > freeBack[i - 1].F)) && rel(freeBack[0].F, 0.7901) < 3e-3 && rel(freeBack[2].F, 0.9008) < 3e-3,
+    `freie Gleitfläche, Auflast 2 / 2.4 / 2.8 m hinter der Kante: F = ${freeBack.map((s) => f4(s.F)).join(' / ')}, Austritt nicht auf der Krone`));
+  // Schmale Last mit Abstand: Der ungünstigste Kreis tritt an ihrem hinteren Rand ein (vorher bis 7 % zu hoch)
+  const strips = [
+    [slopeModel({ H: 4, q: 50, layers: [layer(0, 0.6, 18, 25.5, 3), layer(1, 1.2, 20.5, 35, 9), layer(2, 30, 20.5, 29, 15)], slope: { angle: 50, berms: [{ z: 2.2, b: 1.25, angle: null }], qDist: 1.95, qWidth: 0.8, method: 'sia267' } }), 1.3168],
+    [slopeModel({ H: 6, q: 45, layers: [layer(0, 0.7, 17.5, 22, 2), layer(1, 2.2, 19, 35, 14), layer(2, 30, 19, 28, 10.5)], slope: { angle: 36, berms: [{ z: 2.6, b: 0.75, angle: null }], qDist: 1.65, qWidth: 0.5, method: 'sia267' } }), 1.0544],
+    [slopeModel({ H: 6, q: 35, layers: [layer(0, 0.7, 21, 22, 3.5), layer(1, 1.8, 20.5, 32, 8.5), layer(2, 20, 18.5, 34.5, 13.5)], slope: { angle: 38, qDist: 1.25, qWidth: 0.5 } }), 1.8037],
+  ].map(([m, want]) => [F(m), want]);
+  checks.push(check(strips.every(([got, want]) => rel(got, want) < 2e-3), `schmale Last mit Abstand: F = ${strips.map(([got, want]) => `${f4(got)} (eigene Rechnung ${f4(want)})`).join(', ')}`));
   // dünne Schicht mitten in der Fläche
   const seam = (c) => computeSlope(slopeModel({ H: 6, layers: [layer(0, 3, 20, 30, 10), layer(1, 0.4, 18, 12, c), layer(2, 10, 20, 30, 15)], slope: { angle: 33.69 } }));
   const [s0, s1, s2] = [0, 0.01, 1].map(seam);

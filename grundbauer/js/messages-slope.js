@@ -186,6 +186,7 @@ export const MESSAGES = {
     const min = p.design ? 'F_d' : 'F_min';
     const reasons = [];
     if (p.narrow) reasons.push([`der Gleitkörper ist schmaler als b_min = ${fmt(p.minWidth, 2)} m`, `the sliding body is narrower than b_min = ${fmt(p.minWidth, 2)} m`]);
+    if (p.crown) reasons.push(['der Gleitkörper liegt ganz auf der Krone (Grundbruch unter der Last, kein Böschungsbruch)', 'the sliding body lies entirely on the crest (bearing capacity failure under the load, not a slope failure)']);
     if (p.deep) reasons.push(['der Kreis reicht unter die Suchtiefe', 'the circle reaches below the search depth']);
     if (p.outside) reasons.push(['sein Mittelpunkt liegt ausserhalb des Suchbereichs', 'its centre lies outside the search range']);
     const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);

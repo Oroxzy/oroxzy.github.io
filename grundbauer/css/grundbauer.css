@@ -361,6 +361,7 @@ html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-m
 .gb-sbar-result sub, .gb-sbar button sub { font-size: 0.75em; }
 .gb-sbar .gb-muted { margin: 6px 0 0; }
 .gb-sbar-note { font-size: 12px; }
+.gb-sbar-lead { margin: 0 0 6px; }
 @media print { #suggestBar { display: none; } }
 .messages li.note { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 /* reiner Methodenhinweis der Böschung (app.js SLOPE_HINTS, Vorschlag 2 vom 21.12.2026): grau ohne Kasten; --muted auf Karte und Grund hell ≥ 5.8 : 1, dunkel ≥ 6.6 : 1 */

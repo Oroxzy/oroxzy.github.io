@@ -1586,6 +1586,12 @@ function circleStep(ctx, sl) {
       'A critical circle first lay at the edge of the search area; the search was therefore repeated deeper or wider.',
     ));
   }
+  if (search.setback) {
+    body += note(tx(
+      'Die Auflast liegt hinter der Kante. Die Suche ging darum auch von flachen Kreisen aus, die bis unter die Last reichen; von dort kommt dieser Kreis.',
+      'The surcharge lies behind the edge. The search therefore also started from flat circles reaching under the load; this circle comes from there.',
+    ));
+  }
   const berms = bermsOf(g);
   // mit Bermen aus dem niedrigsten Teil (Schema: b_min = max(1, 0.5·h_min)); nur, wenn das zur Rechnung passt
   const hMin = berms.length ? Math.min(...g.parts.map((p) => p.h)) : null;
@@ -1613,6 +1619,12 @@ function circleStep(ctx, sl) {
     body += given(tx(
       'Gültig ist ein Kreis, wenn der Gleitkörper zwischen Ein- und Austritt mindestens b_min breit ist und der Bogen dazwischen unter dem Gelände liegt. So zählt kein Abbröckeln einer dünnen Schale an der Oberfläche.',
       'A circle is valid if the sliding body is at least b_min wide between entry and exit and the arc in between lies below the ground surface. So the crumbling of a thin shell at the surface does not count.',
+    ));
+  }
+  if (g.load && finite(g.load.q) && g.load.q > 0 && g.load.x1 > 0) {
+    body += note(tx(
+      'Kreise, die ganz auf der ebenen Krone liegen, zählen nicht: Das wäre ein Grundbruch unter der Last und kein Böschungsbruch.',
+      'Circles that lie entirely on the level crest do not count: this would be a bearing capacity failure under the load and not a slope failure.',
     ));
   }
   if (Number.isFinite(search.thinTested)) {
@@ -2063,7 +2075,7 @@ function ownCircleStep(ctx, sl) {
     body += eq(`${Fown} = ${fixed(oc.F, n)} ${rel} ${fixed(Fmin, n)} = ${Fm}`);
     if (lower) {
       const cmp = oc.compare;
-      const params = { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth, design: Boolean(ctx.design) };
+      const params = { F: oc.F, Fmin, narrow: cmp.narrow, crown: cmp.crown, deep: cmp.deep, outside: cmp.outside, minWidth, design: Boolean(ctx.design) };
       if (gov) params.governs = gov;
       if (gov === 'infinite' && sl.infinite && sl.infinite.governing) params.layer = sl.infinite.governing.nr;
       const text = message({ code: 'slOwnCircleLower', params }, { decimals: ctx.d });
@@ -2243,8 +2255,8 @@ function freeSurfaceStep(ctx, sl) {
   // (wie dort nur, wenn der Rand der Last im untersuchten Bereich liegt)
   if (g.load && finite(g.load.q) && g.load.q > 0 && g.load.x1 > g.xMin && g.load.x1 < g.xMax) {
     body += note(tx(
-      'Wegen der Auflast prüft die Feinsuche zusätzlich Flächen mit einem Knick genau unter dem vorderen Rand der Last. Sie treten spätestens an der Böschungskante aus. Weiter hinten, auf der ebenen Krone, wäre es ein Grundbruch unter der Last und kein Böschungsbruch.',
-      'Because of the surcharge, the fine search also checks surfaces with a kink exactly below the front edge of the load. They exit no further back than the top edge of the slope. Further back, on the level crest, it would be a bearing capacity failure below the load and not a slope failure.',
+      'Wegen der Auflast prüft die Feinsuche zusätzlich Flächen mit einem Knick genau unter dem vorderen Rand der Last. Alle Flächen treten spätestens an der Böschungskante aus. Weiter hinten, auf der ebenen Krone, wäre es ein Grundbruch unter der Last und kein Böschungsbruch.',
+      'Because of the surcharge, the fine search also checks surfaces with a kink exactly below the front edge of the load. All surfaces exit no further back than the top edge of the slope. Further back, on the level crest, it would be a bearing capacity failure under the load and not a slope failure.',
     ));
   }
   const search = j.search || {};

@@ -5,9 +5,14 @@
 //
 //   suggestSlope(model, computeSlope, { pause, progress }) → Promise<SlopeSuggest | null>
 //     null: kein Ergebnis oder der Nachweis ist erfüllt. Sonst { F, Freq, design, options: [Option], evaluations }:
-//     Option = { kind: 'flatter' | 'water', ok, F, patch, … }
-//       flatter: alle Böschungsteile flacher, je Teil n → k·n (Bermen bleiben), parts: [{ nr, angle, n, angle0, n0 }];
+//     Option = { kind: 'flatter' | 'berm' | 'load' | 'water', ok, F, patch, … } – space: so viel wird die Böschung länger [m]
+//       flatter: alle Böschungsteile flacher, je Teil n → k·n (Bermen bleiben), parts: [{ nr, angle, n, angle0, n0 }], space;
+//                only = Nummer des obersten Teils, wenn es genügt, nur ihn flacher zu machen (parts nennt dann nur ihn);
 //                ok = false: auch mit der flachsten erlaubten Neigung (5°) nicht erfüllt (F bei 5°)
+//       berm:    eine Berme mehr, z und b, space = b (Wunsch vom 30.12.2026: „warum werden nicht erst bermen eingebaut“);
+//                ok = false: reason 'narrow' (auch wide breit nicht erfüllt), 'body' (der massgebende Gleitkörper berührt keine
+//                der Bermen) oder 'infinite' (F∞ hängt nur an der Neigung); fehlt bei drei Bermen und in Teilen unter 2 m Höhe
+//       load:    Auflast weiter von der Kante weg, d und d0; ok = false: d = null auch ohne Auflast nicht, sonst auch mit d nicht
 //       water:   Grundwasser tiefer (gws grösser; bei slope.water 'parallel' der Flurabstand), gws, gws0;
 //                gws = null: erst ganz ohne Grundwasser erfüllt; ok = false: auch ohne Grundwasser nicht (F ohne)
 //       patch:   { 'slope.angle': …, 'slope.berms.0.angle': …, gws: … } – nur bei ok, zum Übernehmen
@@ -46,6 +51,11 @@ export const SUGGEST = Object.freeze({
   waterK: [0.25, 0.5, 1, 1.5, 2, 3], // Absenkung in Vielfachen von H beim Abtasten
   bisect: 6, // Halbierungen der Böschung (je eine Rechnung des Kerns)
   bumps: 6, // gerundeter Wert reicht nicht: so oft um einen Schritt weiter
+  bermAt: [1 / 2, 2 / 3, 1 / 3], // Berme auf diesen Anteilen der Höhe des Böschungsteils
+  bermStep: 0.25, // Raster der Bermenbreite, kleinste Breite bermMin
+  bermMin: 1,
+  bermPart: 2, // Teile unter dieser Höhe bekommen keine Berme
+  topK: [1, 1.3, 1.7, 2.3, 3.2], // nur der oberste Teil: Faktoren auf das n des Vorschlags mit allen Teilen
 });
 
 const fin = Number.isFinite;
@@ -67,7 +77,16 @@ function slopeCheck(computeSlope, model) {
     return null;
   }
   const v = sl && sl.ok ? sl.verdict : null;
-  return v && fin(v.F) && fin(v.Freq) ? { F: v.F, Freq: v.Freq, ok: !!v.ok && !v.open } : null; // open: ebene Fuge unter der Grenze, kein ✓
+  if (!v || !fin(v.F) || !fin(v.Freq)) return null;
+  const body = sl.governs === 'free' ? sl.free : sl.governs === 'circle' ? sl.circle : null;
+  return {
+    F: v.F,
+    Freq: v.Freq,
+    ok: !!v.ok && !v.open, // open: ebene Fuge unter der Grenze, kein ✓
+    governs: sl.governs,
+    from: body && body.exit ? body.exit.y : null, // Höhe des massgebenden Gleitkörpers: Austritt bis Eintritt
+    to: body && body.entry ? body.entry.y : null,
+  };
 }
 
 // Neigungen der Böschungsteile von unten nach oben (Teil 1 = slope.angle, Teil k+1 über Berme k; null = wie β)
@@ -93,10 +112,159 @@ function flatterModel(model, k, extra = 0) {
   return { model: m, parts };
 }
 
-// grösster Faktor k, bis eine Neigung die untere Grenze 5° erreicht
+// Faktor k, bei dem auch der steilste Teil die untere Grenze 5° erreicht; flachere Teile bleiben vorher bei 5° stehen
+// (flatterModel). Bis 30.12.2026 endete die Suche beim flachsten Teil: unten 1 : 8, oben 1 : 1.5 gab „auch mit 5° nicht erfüllt“
 function maxFlatter(model) {
   const tanMin = Math.tan(limitAngle * DEG);
-  return Math.min(...partAngles(model).filter((a) => a !== null).map((a) => Math.tan(a * DEG) / tanMin));
+  return Math.max(...partAngles(model).filter((a) => a !== null).map((a) => Math.tan(a * DEG) / tanMin));
+}
+
+const bermsOf = (model) => (Array.isArray(model.slope.berms) ? model.slope.berms : []);
+
+// Waagrechte Länge der Böschung vom Fuss bis zur Krone, mit den Bermen
+function slopeLength(model) {
+  const berms = bermsOf(model);
+  const levels = [0, ...berms.map((b) => b.z), model.H];
+  const parts = partAngles(model).map((a, i) => (levels[i + 1] - levels[i]) * nOf(a === null ? model.slope.angle : a));
+  return [...parts, ...berms.map((b) => b.b)].reduce((s, x) => s + x, 0);
+}
+
+// Nur der oberste Teil flacher (Raster 1 : n auf 0.05): liegt der Bruch ganz oben, braucht das viel weniger Platz als alles flacher.
+// flat: Vorschlag mit allen Teilen; sein n genügt meist auch hier, sonst weiter (SUGGEST.topK), solange es weniger Platz braucht als flat
+// und F noch steigt. → Vorschlag nur mit dem obersten Teil oder null
+async function onlyTopPart(model, flat, check) {
+  const last = bermsOf(model).length - 1;
+  if (last < 0) return null;
+  const angles = partAngles(model);
+  const angle0 = angles[last + 1] === null ? model.slope.angle : angles[last + 1];
+  const topAt = (i) => {
+    const m = clone(model);
+    m.slope.berms[last].angle = angleOf(i * SUGGEST.step);
+    return m;
+  };
+  const like = flat.parts.find((p) => p.nr === last + 2) || flat.parts[0]; // „wie β“: der oberste Teil folgt Teil 1
+  const start = Math.round(like.n / SUGGEST.step);
+  let lo = Math.floor(nOf(angle0) / SUGGEST.step + 1e-6);
+  let hi = null;
+  let F = null;
+  let below = null; // F beim letzten Versuch, der nicht reicht
+  const test = async (i) => {
+    const r = await check(topAt(i));
+    if (r && r.ok) {
+      hi = i;
+      F = r.F;
+    } else {
+      lo = i;
+      below = r ? r.F : null;
+    }
+  };
+  for (const k of SUGGEST.topK) {
+    let i = Math.ceil(k * start);
+    if (hi !== null || i <= lo) continue;
+    while (k > 1 && i > lo && (angleOf(i * SUGGEST.step) < limitAngle || slopeLength(topAt(i)) - slopeLength(model) > flat.space + 1e-6)) i -= 1;
+    if (i <= lo || angleOf(i * SUGGEST.step) < limitAngle) break;
+    const before = below;
+    await test(i);
+    if (hi === null && (below === null || (before !== null && below < 1.002 * before))) break; // der Bruch liegt nicht im obersten Teil
+  }
+  if (hi === null) return null;
+  if (hi - lo > 1) await test(hi - 1); // meist reicht ein Schritt steiler nicht mehr
+  while (hi - lo > 1) await test(Math.floor((lo + hi) / 2));
+  const n = round6(hi * SUGGEST.step);
+  const angle = angleOf(n);
+  const space = round6(slopeLength(topAt(hi)) - slopeLength(model));
+  return { ...flat, F, space, only: last + 2, parts: [{ nr: last + 2, angle, n, angle0, n0: nOf(angle0) }], patch: { [`slope.berms.${last}.angle`]: angle } };
+}
+
+// Eine Berme mehr: im höchsten Böschungsteil, dessen Berme den massgebenden Gleitkörper träfe, auf ½, ⅔ oder ⅓ seiner Höhe; reicht sie
+// dort nicht, im nächsten. Die Neigung bleibt. Breite ab 1 m im Raster 25 cm, höchstens H. Liegt der Gleitkörper ganz unter oder über einer Berme, bleibt er mit
+// ihr derselbe, F kann nicht steigen: Solche Höhen werden nicht gerechnet
+async function anotherBerm(model, base, check) {
+  const berms = bermsOf(model);
+  if (berms.length >= LIMITS.berms || !fin(model.H)) return null;
+  if (base.governs === 'infinite') return { kind: 'berm', ok: false, reason: 'infinite', F: base.F, patch: null };
+  if (!fin(base.from) || !fin(base.to)) return null;
+  const levels = [0, ...berms.map((b) => b.z), model.H];
+  const parts = levels.slice(1).map((y1, i) => {
+    const h = y1 - levels[i];
+    const heights = SUGGEST.bermAt.map((t) => round6(Math.round((levels[i] + t * h) / SUGGEST.step) * SUGGEST.step));
+    return { i, h, heights: heights.filter((z) => z > base.from + 1e-6 && z < base.to - 1e-6) };
+  }).filter((p) => p.heights.length).sort((a, c) => c.h - a.h);
+  if (!parts.length) return { kind: 'berm', ok: false, reason: 'body', more: berms.length > 0, F: base.F, patch: null };
+  const tall = parts.filter((p) => p.h >= SUGGEST.bermPart - 1e-9);
+  if (!tall.length) return null;
+  const withBerm = (i, z, b) => {
+    const m = clone(model);
+    const angle = i === 0 ? null : berms[i - 1].angle ?? null; // über der neuen Berme so steil wie darunter
+    m.slope.berms = [...m.slope.berms.slice(0, i), { z, b, angle }, ...m.slope.berms.slice(i)];
+    return m;
+  };
+  const wide = Math.max(SUGGEST.bermMin, Math.ceil(model.H / SUGGEST.bermStep) * SUGGEST.bermStep);
+  let best = null;
+  let most = null;
+  for (const { i, z } of tall.flatMap((p) => p.heights.map((y) => ({ i: p.i, z: y })))) {
+    if (best && best.i !== i) break;
+    // spätere Höhen nur, wenn sie mit höchstens der besten Breite auskommen
+    let hi = best ? best.b : wide;
+    const r = await check(withBerm(i, z, hi));
+    if (r && (most === null || r.F > most)) most = r.F;
+    if (!r || !r.ok) continue;
+    let F = r.F;
+    let lo = SUGGEST.bermMin - SUGGEST.bermStep;
+    while (hi - lo > SUGGEST.bermStep + 1e-9) {
+      const b = Math.round((lo + hi) / 2 / SUGGEST.bermStep) * SUGGEST.bermStep;
+      const s = await check(withBerm(i, z, b));
+      if (s && s.ok) {
+        hi = b;
+        F = s.F;
+      } else lo = b;
+    }
+    if (!best || hi < best.b - 1e-9 || F > best.F) best = { i, z, b: hi, F };
+  }
+  if (best) return { kind: 'berm', ok: true, F: best.F, z: best.z, b: best.b, space: best.b, patch: { 'slope.berms': withBerm(best.i, best.z, best.b).slope.berms } };
+  return most === null ? null : { kind: 'berm', ok: false, reason: 'narrow', more: berms.length > 0, F: most, wide, patch: null };
+}
+
+// Auflast weiter von der Kante weg: zuerst ganz ohne Auflast, dann der kleinste Abstand auf dem 5-cm-Raster, höchstens 2·H mehr
+async function loadFurther(model, base, check) {
+  if (!fin(model.q) || !(model.q > 0) || !fin(model.H)) return null;
+  const d0 = fin(model.slope.qDist) ? model.slope.qDist : 0;
+  const bare = clone(model);
+  bare.q = 0;
+  const free = await check(bare);
+  if (!free) return null;
+  // ohne Auflast nicht erfüllt: nur sagen, wenn sie überhaupt eine Rolle spielt
+  if (!free.ok) return free.F > 1.002 * base.F ? { kind: 'load', ok: false, F: free.F, d: null, d0, patch: null } : null;
+  const at = (i) => round6((Math.floor(d0 / SUGGEST.step + 1e-9) + i) * SUGGEST.step);
+  const iMax = Math.min(Math.ceil((2 * model.H) / SUGGEST.step), Math.floor((LIMITS.qDist[1] - d0) / SUGGEST.step));
+  const test = async (i) => {
+    const m = clone(model);
+    m.slope.qDist = at(i);
+    return check(m);
+  };
+  let bad = 0;
+  let good = null;
+  let F = null;
+  for (let i = Math.min(2, iMax); i > bad; i = Math.min(iMax, 2 * i)) {
+    const r = await test(i);
+    if (!r) return null;
+    F = r.F;
+    if (r.ok) {
+      good = i;
+      break;
+    }
+    bad = i;
+  }
+  if (good === null) return bad > 0 ? { kind: 'load', ok: false, F, d: at(bad), d0, patch: null } : null;
+  while (good - bad > 1) {
+    const mid = Math.floor((bad + good) / 2);
+    const r = await test(mid);
+    if (r && r.ok) {
+      good = mid;
+      F = r.F;
+    } else bad = mid;
+  }
+  return { kind: 'load', ok: true, F, d: at(good), d0, patch: { 'slope.qDist': at(good) } };
 }
 
 export async function suggestSlope(model, computeSlope, { pause = null, progress = null } = {}) {
@@ -140,7 +308,7 @@ export async function suggestSlope(model, computeSlope, { pause = null, progress
       let extraOk = 0;
       for (let extra = 0; extra <= SUGGEST.bumps && !found; extra++) {
         const cand = flatterModel(model, hi, extra);
-        if (cand.parts.some((p) => p.angle <= limitAngle + 1e-9) && extra > 0) break;
+        if (cand.parts.every((p) => p.angle <= limitAngle + 1e-9) && extra > 0) break;
         const r = await check(cand.model);
         if (r && r.ok) {
           found = { ...cand, F: r.F };
@@ -150,7 +318,8 @@ export async function suggestSlope(model, computeSlope, { pause = null, progress
       // ein Schritt steiler reicht auch? (Halbieren auf 1 % plus Aufrunden kann einen Schritt zu viel geben)
       for (let down = extraOk - 1; found && down >= extraOk - SUGGEST.bumps; down--) {
         const cand = flatterModel(model, hi, down);
-        if (cand.parts.some((p, i) => !(p.n > found.parts[i].n0 + 1e-9))) break;
+        // (ein Teil, der schon mit 5° eingegeben ist, bleibt dabei)
+        if (cand.parts.some((p) => p.angle0 > limitAngle + 1e-9 && !(p.n > p.n0 + 1e-9))) break;
         const r = await check(cand.model);
         if (!r || !r.ok) break;
         found = { ...cand, F: r.F };
@@ -160,14 +329,19 @@ export async function suggestSlope(model, computeSlope, { pause = null, progress
         found.parts.forEach((p) => {
           patch[p.nr === 1 ? 'slope.angle' : `slope.berms.${p.nr - 2}.angle`] = p.angle;
         });
-        options.push({ kind: 'flatter', ok: true, F: found.F, parts: found.parts, patch });
+        const flat = { kind: 'flatter', ok: true, F: found.F, parts: found.parts, space: round6(slopeLength(found.model) - slopeLength(model)), patch };
+        const top = await onlyTopPart(model, flat, check);
+        options.push(top && top.space < flat.space + 1e-6 ? top : flat); // gleich viel: Die unteren Teile stehen schon bei 5°
       }
     } else if (atLimit) {
-      options.push({ kind: 'flatter', ok: false, F: atLimit.F, parts: flatterModel(model, kMax).parts.map((p) => ({ ...p, angle: limitAngle, n: nOf(limitAngle) })), patch: null });
+      options.push({ kind: 'flatter', ok: false, F: atLimit.F, parts: flatterModel(model, kMax).parts, patch: null });
     }
   }
 
-  // 2. Grundwasser tiefer (nur mit Grundwasser): erst ohne Wasser prüfen, dann abtasten und halbieren
+  // 2. eine Berme mehr, 3. Auflast weiter weg
+  for (const option of [await anotherBerm(model, base, check), await loadFurther(model, base, check)]) if (option) options.push(option);
+
+  // 4. Grundwasser tiefer (nur mit Grundwasser): erst ohne Wasser prüfen, dann abtasten und halbieren
   if (fin(model.gws)) {
     const g0 = model.gws;
     const H = fin(model.H) ? model.H : 1;

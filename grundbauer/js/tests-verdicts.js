@@ -385,7 +385,7 @@ function slopeGroup() {
     && !far.warnings.some((w) => w.code === 'slOwnCircleLower') && statusOf(sand, run, all).level === 'bad',
   `eigener Kreis ausserhalb des Suchbereichs: F_min = F∞ = ${far.F.toFixed(3)} < F_eigen = ${own.F.toFixed(3)} < F_Kreis = ${far.circle.F.toFixed(3)}, kein Hinweis, Kopfzeile ✗`));
   const alarm = (params, Freq) => statusOf(sand, { slope: { ok: true, F: 1.5, Freq, verdict: { F: 1.5, Freq, ok: true }, warnings: [{ code: 'slOwnCircleLower', params: { F: 1.2, Fmin: 1.5, minWidth: 1, ...params } }] } }, all).level;
-  checks.push(check(alarm({ deep: true }, 1.3) === 'warn' && alarm({ outside: true }, 1.3) === 'warn' && alarm({ narrow: true, deep: true }, 1.3) === 'ok' && alarm({ deep: true }, 1.1) === 'ok', 'eigener Kreis unter F_erf: „!“, wenn nur die Grenzen der Suche ihn auslassen; schmaler als b_min oder über F_erf bleibt ✓'));
+  checks.push(check(alarm({ deep: true }, 1.3) === 'warn' && alarm({ outside: true }, 1.3) === 'warn' && alarm({ narrow: true, deep: true }, 1.3) === 'ok' && alarm({ crown: true }, 1.3) === 'ok' && alarm({ deep: true }, 1.1) === 'ok', 'eigener Kreis unter F_erf: „!“, wenn nur die Grenzen der Suche ihn auslassen; schmaler als b_min oder über F_erf bleibt ✓'));
   // ohne den Haken „frei geformte Gleitflächen“ sagt die Karte, dass sie fehlen
   const lehm = example('boeschung-lehm');
   const circleOnly = plain(slopeHtml(compute(lehm, { slope: slopeCore }).slope));

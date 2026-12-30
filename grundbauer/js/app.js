@@ -1121,8 +1121,8 @@ export const slopeGovernsName = (sl) => {
 };
 
 // Eigener Kreis unter der Grenze, den die Suche nur auslässt, weil er tiefer oder weiter aussen liegt (nicht schmaler als
-// b_min): Das sind Grenzen der Suche, keine der Mechanik – die Kopfzeile bleibt dann nicht grün (Prüfrunde 19.12.2026)
-const ownCircleAlarm = (item, sl) => item.code === 'slOwnCircleLower' && !(item.params && item.params.narrow) && Boolean(item.params) && item.params.F < sl.Freq;
+// b_min, nicht ganz auf der Krone): Das sind Grenzen der Suche, keine der Mechanik – die Kopfzeile bleibt dann nicht grün (Prüfrunde 19.12.2026)
+const ownCircleAlarm = (item, sl) => item.code === 'slOwnCircleLower' && !(item.params && (item.params.narrow || item.params.crown)) && Boolean(item.params) && item.params.F < sl.Freq;
 
 // Kopfzeile im Modus Böschung: massgebend ist der Gleitkreis nach Bishop (F_min gegen F_erf), mit dem Umschalter
 // slope.freeSurface das kleinere F von Kreis und freier Gleitfläche (sl.governs nennt die Methode)
@@ -1633,25 +1633,32 @@ export function slopeSuggestHtml(sl, run) {
   const wrap = (html) => `<section class="gb-suggest" data-suggest="slope">${head}${html}</section>`;
   if (!run) {
     return wrap(`<p class="gb-muted">${esc(L(
-      'Der Nachweis ist nicht erfüllt. Grundbauer kann ausrechnen, wie flach die Böschung sein müsste und – mit Grundwasser – wie tief der Wasserspiegel; je nur eine Grösse verändert. Das dauert einige Sekunden.',
-      'The check is not satisfied. Grundbauer can work out how flat the slope would have to be and – with groundwater – how deep the water table; only one quantity changed at a time. This takes a few seconds.'))}</p>`
+      'Der Nachweis ist nicht erfüllt. Grundbauer kann ausrechnen, ob eine Berme genügt, wie weit die Auflast von der Kante weg müsste, wie flach die Böschung und – mit Grundwasser – wie tief der Wasserspiegel sein müsste; je nur eine Grösse verändert. Das dauert einige Sekunden.',
+      'The check is not satisfied. Grundbauer can work out whether a berm is enough, how far the surcharge would have to be from the edge, how flat the slope and – with groundwater – how deep the water table would have to be; only one quantity changed at a time. This takes a few seconds.'))}</p>`
       + `<p><button type="button" class="small" data-action="slope-suggest">${esc(L('Lösung vorschlagen', 'Suggest a solution'))}</button></p>`);
   }
   if (run.status === 'running') {
     return wrap(`<p class="gb-muted" aria-live="polite">${esc(L(`Rechnet … (${run.n || 1}. Rechnung)`, `Calculating … (run ${run.n || 1})`))}</p>`);
   }
   const r = run.result;
-  const options = r && Array.isArray(r.options) ? r.options : [];
+  const all = r && Array.isArray(r.options) ? r.options : [];
+  const options = [...all.filter((o) => o.ok).sort((a, c) => slopeSpaceCost(a) - slopeSpaceCost(c)), ...all.filter((o) => !o.ok)];
   const out = [];
   const { reached, missed } = slopeFTexts(sl);
   const button = (kind, text) => `<br><button type="button" class="small" data-action="suggest-apply" data-kind="${kind}">${esc(text)}</button>`;
   for (const o of options) {
     if (o.kind === 'flatter' && o.ok) {
       const parts = o.parts.map((p) => `${p.nr === 1 ? 'β' : `β<sub>${p.nr - 1}</sub>`} = ${pl(p.angle)}° = 1 : ${fx(p.n, 2)} (${esc(L('bisher', 'was'))} 1 : ${fx(p.n0, 2)})`);
-      out.push(`<p class="gb-verdict is-info" data-option="flatter">${esc(L('Flacher', 'Flatter'))}: ${parts.join(', ')} → ${reached(o.F)}`
+      out.push(`<p class="gb-verdict is-info" data-option="flatter">${esc(o.only ? L('Nur der oberste Teil flacher', 'Only the top part flatter') : L('Flacher', 'Flatter'))}: ${parts.join(', ')} → ${reached(o.F)}${spaceText(o)}`
         + `${button('flatter', o.parts.length > 1 ? L('Neigungen übernehmen', 'Adopt inclinations') : L('Neigung übernehmen', 'Adopt inclination'))}</p>`);
     } else if (o.kind === 'flatter') {
       out.push(`<p class="gb-muted" data-option="flatter">${esc(L('Flacher allein reicht nicht: auch mit 5° nur', 'Flatter alone is not enough: even at 5° only'))} ${missed(o.F)}.</p>`);
+    } else if (o.kind === 'berm' && o.ok) {
+      out.push(`<p class="gb-verdict is-info" data-option="berm">${esc(slopeBermText(o))} → ${reached(o.F)}${spaceText(o)}${button('berm', L('Berme einbauen', 'Add the berm'))}</p>`);
+    } else if (o.kind === 'load' && o.ok) {
+      out.push(`<p class="gb-verdict is-info" data-option="load">${esc(L(`Auflast weiter weg: ${fx(o.d, 2)} m von der Kante (bisher ${fx(o.d0, 2)} m)`, `Surcharge further away: ${fx(o.d, 2)} m from the edge (was ${fx(o.d0, 2)} m)`))} → ${reached(o.F)}${button('load', L('Abstand übernehmen', 'Adopt distance'))}</p>`);
+    } else if (o.kind === 'berm' || o.kind === 'load') {
+      out.push(`<p class="gb-muted" data-option="${o.kind}">${slopeNotEnough(o, missed)}</p>`);
     } else if (o.kind === 'water' && o.ok) {
       const parallel = !!(sl.geometry && sl.geometry.water && sl.geometry.water.kind === 'parallel');
       const what = o.gws === null
@@ -1666,15 +1673,15 @@ export function slopeSuggestHtml(sl, run) {
   }
   if (!out.length) out.push(`<p class="gb-muted">${esc(L('Kein Vorschlag gefunden.', 'No suggestion found.'))}</p>`);
   out.push(`<p class="gb-muted">${esc(L(
-    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: ' + (sl && sl.governs === 'infinite' ? 'die Schicht ohne Kohäsion abdecken, verbessern oder sichern (eine Berme bei gleicher Neigung ändert F∞ nicht)' : sl && sl.governs === 'circle' && sl.circle.search && sl.circle.search.thin ? (sl.circle.search.thin.from === sl.circle.search.thin.to ? 'die dünne Schicht' : 'die dünnen Schichten') + ' abdecken, verbessern oder sichern' : 'Berme, Boden verbessern oder die Böschung sichern') + '.',
-    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: ' + (sl && sl.governs === 'infinite' ? 'cover, improve or secure the layer without cohesion (a berm at the same inclination does not change F∞)' : sl && sl.governs === 'circle' && sl.circle.search && sl.circle.search.thin ? 'cover, improve or secure the thin ' + (sl.circle.search.thin.from === sl.circle.search.thin.to ? 'layer' : 'layers') : 'a berm, improving the soil or securing the slope') + '.'))}</p>`);
+    `Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Bermen auf 25 cm, Abstand und Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: ${slopeOtherWays(sl)[0]}.`,
+    `Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, berms to 25 cm, distance and water level to 5 cm) and recalculated with it. Other ways: ${slopeOtherWays(sl)[1]}.`))}</p>`);
   return wrap(out.join(''));
 }
 
 // ---------- Leiste „Lösungsvorschläge“ unter der Skizze (Wunsch vom 10.12.2026: „Vorschläge, die man per Knopf einfach
 // drücken kann, die besten Optionen zuerst“). Jede Berechnung liefert Einträge { kind, ok, cost, button, result, action };
 // suggestBarHtml ordnet die erfüllten nach cost – kleinste Änderung zuerst (Verhältnis zum bisherigen Wert), bei der
-// Stützmauer zuerst ohne Umbau der Mauer, dann am wenigsten Beton und Aushub, beim Fundament (site) am wenigsten Aushub und Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
+// Stützmauer zuerst ohne Umbau der Mauer, dann am wenigsten Beton und Aushub, bei der Böschung am wenigsten zusätzlicher Platz, beim Fundament (site) am wenigsten Aushub und Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
 // stehen grau darunter (ok false, text).
 
 const cmText = (v) => `${pl(v)} cm`;
@@ -1691,21 +1698,87 @@ function waterAdoptedText(gws) {
     : L(`Wasserspiegel ${pl(gws)} m unter der Krone übernommen`, `Water level ${pl(gws)} m below the crest adopted`);
 }
 
+// Reihenfolge der Vorschläge (Entscheid vom 30.12.2026): am wenigsten zusätzlicher Platz zuerst. Auflast und Wasser brauchen keinen
+// (kleine Zahl nur für die Reihenfolge); ganz ohne Grundwasser zuletzt: reicht erst eine Absenkung um mehr als 3·H nicht mehr
+function slopeSpaceCost(o) {
+  if (o.kind === 'load') return 0;
+  if (o.kind === 'water') return o.gws === null ? 1e6 : 1e-6;
+  return Number.isFinite(o.space) ? o.space : 1e5;
+}
+
+const spaceText = (o) => (Number.isFinite(o.space) ? ` · ${esc(L(`braucht ${fx(o.space, 2)} m mehr Platz`, `needs ${fx(o.space, 2)} m more space`))}` : '');
+
+// toe: Kote des Fusses im Koten-Modus (sonst NaN) – das Feld der Berme zeigt dann auch die Kote
+function slopeBermText(o, toe = NaN) {
+  const at = Number.isFinite(toe) ? L(`Kote ${fx(toe + o.z, 2)}`, `elevation ${fx(toe + o.z, 2)}`) : `z = ${fx(o.z, 2)} m`;
+  return L(`Berme ${fx(o.b, 2)} m breit auf ${at}`, `Berm ${fx(o.b, 2)} m wide at ${at}`);
+}
+
+// Berme oder Auflast allein genügt nicht: Satz mit dem Grund
+function slopeNotEnough(o, missed) {
+  if (o.kind === 'load') {
+    return o.d === null
+      ? `${esc(L('Auflast abrücken allein reicht nicht: auch ohne Auflast nur', 'Moving the surcharge alone is not enough: even without surcharge only'))} ${missed(o.F)}.`
+      : `${esc(L(`Auflast abrücken allein reicht nicht: auch ${fx(o.d, 2)} m von der Kante nur`, `Moving the surcharge alone is not enough: even ${fx(o.d, 2)} m from the edge only`))} ${missed(o.F)}.`;
+  }
+  if (o.reason === 'infinite') return escSub(L('Eine Berme hilft hier nicht: F∞ der Schicht ohne Kohäsion hängt nur von der Neigung ab.', 'A berm does not help here: F∞ of the layer without cohesion depends only on the inclination.'));
+  if (o.reason === 'body') return esc(o.more ? L('Eine weitere Berme hilft hier nicht: Der massgebende Bruch berührt sie nicht.', 'Another berm does not help here: the governing failure does not touch it.') : L('Eine Berme hilft hier nicht: Der massgebende Bruch berührt sie nicht.', 'A berm does not help here: the governing failure does not touch it.'));
+  return `${esc(L(`Eine ${o.more ? 'weitere ' : ''}Berme auf ⅓, ½ oder ⅔ ${o.more ? 'der Höhe eines Böschungsteils' : 'der Höhe'} reicht allein nicht: auch ${fx(o.wide, 2)} m breit nur`, `${o.more ? 'Another' : 'A'} berm at ⅓, ½ or ⅔ of ${o.more ? 'the height of a part of the slope' : 'the height'} alone is not enough: even ${fx(o.wide, 2)} m wide only`))} ${missed(o.F)}.`;
+}
+
+// Wege, die Grundbauer nicht ausrechnet: [deutsch, englisch]
+function slopeOtherWays(sl) {
+  if (sl && sl.governs === 'infinite') return ['die Schicht ohne Kohäsion abdecken, verbessern oder sichern', 'cover, improve or secure the layer without cohesion'];
+  const t = sl && sl.governs === 'circle' && sl.circle && sl.circle.search ? sl.circle.search.thin : null;
+  if (t) return t.from === t.to ? ['die dünne Schicht abdecken, verbessern oder sichern', 'cover, improve or secure the thin layer'] : ['die dünnen Schichten abdecken, verbessern oder sichern', 'cover, improve or secure the thin layers'];
+  return ['Boden verbessern oder Böschung sichern', 'improving the soil or securing the slope'];
+}
+
+// Massgebend ist ein kleiner Bruch an der Kante unter der Auflast: Satz über den Vorschlägen, sonst ''. Tiefere Schichten und Bermen
+// nennt er nur, wenn der Kreis ganz in dünnen Schichten liegt (dort kommt die Mindestbreite nur aus diesen Schichten)
+export function slopeEdgeText(sl) {
+  const v = sl && sl.verdict;
+  const g = sl && sl.geometry;
+  const body = sl && (sl.governs === 'free' ? sl.free : sl.governs === 'circle' ? sl.circle : null);
+  if (!v || v.ok || !g || !body || !body.exit || !body.entry || !Array.isArray(body.slices)) return '';
+  const width = body.entry.x - body.exit.x;
+  const top = g.parts[g.parts.length - 1];
+  if (!body.slices.some((s) => s.P > 0) || !(width < g.H / 3) || !(body.exit.y > top.y0)) return '';
+  const nrs = body.slices.map((s) => s.nr);
+  const [from, to] = [Math.min(...nrs), Math.max(...nrs)];
+  const thin = sl.governs === 'circle' && body.search && body.search.thin;
+  const deeper = thin && to < g.layers.length;
+  const berms = thin && g.parts.length > 1;
+  const de = deeper && berms ? ' Bessere Schichten darunter und Bermen weiter unten helfen hier nicht.' : deeper ? ' Bessere Schichten darunter helfen hier nicht.' : berms ? ' Bermen weiter unten helfen hier nicht.' : '';
+  const en = deeper && berms ? ' Better layers below and berms further down do not help here.' : deeper ? ' Better layers below do not help here.' : berms ? ' Berms further down do not help here.' : '';
+  return L(`Massgebend ist ein kleiner Bruch an der Böschungskante unter der Auflast: ${fx(width, 2)} m breit, ganz in ${from === to ? `Schicht ${from}` : `den Schichten ${from} bis ${to}`}.${de}`,
+    `A small failure at the crest edge under the surcharge governs: ${fx(width, 2)} m wide, entirely in ${from === to ? `layer ${from}` : `layers ${from} to ${to}`}.${en}`);
+}
+
 export function slopeSuggestItems(sl, run, H, crest = NaN) {
   const v = sl && sl.verdict;
   const r = run && run.status === 'done' ? run.result : null;
   if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq) || !r || !Array.isArray(r.options)) return [];
   const { reached, missed } = slopeFTexts(sl);
   const parallel = !!(sl.geometry && sl.geometry.water && sl.geometry.water.kind === 'parallel');
+  const stays = () => esc(L('Böschung bleibt, wie sie ist', 'slope stays as it is'));
   const items = [];
   for (const o of r.options) {
     if (o.kind === 'flatter' && o.ok) {
       const ratios = o.parts.map((p) => `1 : ${fx(p.n, 2)}`).join(', ');
-      const button = o.parts.length === 1
-        ? L(`Neigung 1 : ${fx(o.parts[0].n, 2)} (β = ${pl(o.parts[0].angle)}°) übernehmen`, `Adopt inclination 1 : ${fx(o.parts[0].n, 2)} (β = ${pl(o.parts[0].angle)}°)`)
-        : L(`Neigungen ${ratios} übernehmen`, `Adopt inclinations ${ratios}`);
-      const was = o.parts.map((p) => `1 : ${fx(p.n0, 2)}`).join(', ');
-      items.push({ kind: 'flatter', ok: true, cost: Math.max(...o.parts.map((p) => p.n / p.n0 - 1)), button: esc(button), result: `${wasText(was)} → ${reached(o.F)}` });
+      const button = o.only
+        ? L(`Nur den obersten Teil flacher: ${ratios} übernehmen`, `Flatten only the top part: adopt ${ratios}`)
+        : o.parts.length === 1
+          ? L(`Neigung ${ratios} (β = ${pl(o.parts[0].angle)}°) übernehmen`, `Adopt inclination ${ratios} (β = ${pl(o.parts[0].angle)}°)`)
+          : L(`Neigungen ${ratios} übernehmen`, `Adopt inclinations ${ratios}`);
+      items.push({ kind: 'flatter', ok: true, cost: slopeSpaceCost(o), button: esc(button), result: `${reached(o.F)}${spaceText(o)}` });
+    } else if (o.kind === 'berm' && o.ok) {
+      const text = slopeBermText(o, Number.isFinite(crest) ? crest - H : NaN);
+      items.push({ kind: 'berm', ok: true, cost: slopeSpaceCost(o), button: esc(L(`${text} einbauen`, `Add ${text.replace('Berm', 'a berm')}`)), result: `${reached(o.F)}${spaceText(o)}` });
+    } else if (o.kind === 'load' && o.ok) {
+      items.push({ kind: 'load', ok: true, cost: slopeSpaceCost(o), button: esc(L(`Auflast ${fx(o.d, 2)} m von der Kante abrücken`, `Move the surcharge ${fx(o.d, 2)} m away from the edge`)), result: `${reached(o.F)} · ${stays()}` });
+    } else if (o.kind === 'berm' || o.kind === 'load') {
+      items.push({ kind: o.kind, ok: false, text: slopeNotEnough(o, missed) });
     } else if (o.kind === 'flatter') {
       items.push({ kind: 'flatter', ok: false, text: `${esc(L('Flacher allein reicht nicht: auch mit 5° nur', 'Flatter alone is not enough: even at 5° only'))} ${missed(o.F)}.` });
     } else if (o.kind === 'water' && o.ok) {
@@ -1716,9 +1789,8 @@ export function slopeSuggestItems(sl, run, H, crest = NaN) {
           : Number.isFinite(crest)
             ? L(`Wasserspiegel auf Kote ${fx(crest - o.gws, 2)} (${pl(o.gws)} m unter der Krone) übernehmen`, `Adopt water level at elevation ${fx(crest - o.gws, 2)} (${pl(o.gws)} m below the crest)`)
             : L(`Wasserspiegel ${pl(o.gws)} m unter der Krone übernehmen`, `Adopt water level ${pl(o.gws)} m below the crest`);
-      const cost = o.gws === null ? 10 : (o.gws - o.gws0) / Math.max(Number.isFinite(H) ? H : 1, 0.01);
       const was = !parallel && Number.isFinite(crest) && Number.isFinite(o.gws0) ? fx(crest - o.gws0, 2) : `${pl(o.gws0)} m`;
-      items.push({ kind: 'water', ok: true, cost, button: esc(button), result: `${wasText(was)} → ${reached(o.F)}` });
+      items.push({ kind: 'water', ok: true, cost: slopeSpaceCost(o), button: esc(button), result: `${wasText(was)} → ${reached(o.F)} · ${stays()}` });
     } else if (o.kind === 'water') {
       items.push({ kind: 'water', ok: false, text: `${esc(L('Grundwasser absenken allein reicht nicht: auch ohne Grundwasser nur', 'Lowering the groundwater alone is not enough: even without groundwater only'))} ${missed(o.F)}.` });
     }
@@ -2021,19 +2093,20 @@ function siteOrderText(items) {
     : L('beste zuerst: möglichst ohne „Achtung“, dann am wenigsten Aushub und Beton', 'best first: without “Caution” if possible, then least excavation and concrete');
 }
 
-// site: Fundament – je Weg können mehrere Grössen ändern, ein Weg mit „Achtung“ ist nicht hervorgehoben
-export function suggestBarHtml(items, { running = false, n = 0, concrete = false, site = false, sheet = false } = {}) {
+// lead: Satz über den Vorschlägen (Böschung: slopeEdgeText); site: Fundament – je Weg können mehrere Grössen ändern, ein Weg mit „Achtung“ ist nicht hervorgehoben
+export function suggestBarHtml(items, { running = false, n = 0, concrete = false, space = false, lead = '', site = false, sheet = false } = {}) {
   const list = Array.isArray(items) ? items : [];
   const ok = list.filter((item) => item.ok).sort((a, c) => a.cost - c.cost);
   const no = list.filter((item) => !item.ok && item.text);
   if (!ok.length && !no.length && !running) return '';
   const order = ok.length > 1
-    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : sheet ? (ok[0].caution ? L('kürzeste Wand zuerst', 'shortest wall first') : L('zuerst, was auf der Baustelle am einfachsten ist', 'first what is easiest on site')) : concrete ? (ok[0].stays ? L('beste zuerst: ohne Umbau der Mauer, dann am wenigsten Beton und Aushub', 'best first: without changing the wall, then least concrete and excavation') : L('beste zuerst: am wenigsten Beton und Aushub', 'best first: least concrete and excavation')) + (ok.some((item) => item.caution) ? L('; klaffende Sohlfuge zuletzt', '; gaping base last') : '') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
+    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : sheet ? (ok[0].caution ? L('kürzeste Wand zuerst', 'shortest wall first') : L('zuerst, was auf der Baustelle am einfachsten ist', 'first what is easiest on site')) : concrete ? (ok[0].stays ? L('beste zuerst: ohne Umbau der Mauer, dann am wenigsten Beton und Aushub', 'best first: without changing the wall, then least concrete and excavation') : L('beste zuerst: am wenigsten Beton und Aushub', 'best first: least concrete and excavation')) + (ok.some((item) => item.caution) ? L('; klaffende Sohlfuge zuletzt', '; gaping base last') : '') : space ? L('beste zuerst: am wenigsten Platz', 'best first: least space') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
     : '';
   const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 && !(site && item.caution) ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
     + `${i === 0 && ok.length > 1 && !item.caution ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
     + ` <span class="gb-sbar-result">${item.result}</span></li>`);
   const parts = [`<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}${order}</h3>`];
+  if (lead) parts.push(`<p class="gb-sbar-lead">${esc(lead)}</p>`);
   if (rows.length) parts.push(`<ol class="gb-sbar-list">${rows.join('')}</ol>`);
   if (running) parts.push(`<p class="gb-muted">${esc(L(`Sucht Lösungen … (${n || 1}. Rechnung)`, `Searching for solutions … (run ${n || 1})`))}</p>`);
   for (const item of no) parts.push(`<p class="gb-muted">${item.text}</p>`);
@@ -2169,7 +2242,7 @@ export function slopeOwnSection(oc, { decimals = 2, design = false, Fmin = null,
       `${own} = ${fx(oc.F, n)} ${rel} ${fx(Fmin, n)} = ${min}`, ''));
     if (lower) {
       const cmp = oc.compare;
-      const params = { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design, governs };
+      const params = { F: oc.F, Fmin, narrow: cmp.narrow, crown: cmp.crown, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design, governs };
       if (infGov && Number.isFinite(layer)) params.layer = layer;
       notes.push(escSub(message({ code: 'slOwnCircleLower', params }, { decimals: d })));
     } else {
@@ -5788,9 +5861,10 @@ export function slopeSearchManual(model) {
 }
 
 // Leiste mit dem Knopf „Lösungen suchen“ (freie Gleitfläche: keine Suche von selbst)
-export function slopeSearchBarHtml() {
+export function slopeSearchBarHtml(lead = '') {
   return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}"><h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>`
-    + `<p class="gb-muted">${esc(L('Mit freier Gleitfläche dauert die Suche einige Sekunden; sie startet darum erst auf Knopfdruck.', 'With a free slip surface the search takes a few seconds; it therefore only starts on request.'))}</p>`
+    + (lead ? `<p class="gb-sbar-lead">${esc(lead)}</p>` : '')
+    + `<p class="gb-muted">${esc(L('Mit freier Gleitfläche dauert die Suche meist 10 bis 30 Sekunden; sie startet darum erst auf Knopfdruck.', 'With a free slip surface the search usually takes 10 to 30 seconds; it therefore only starts on request.'))}</p>`
     + `<p><button type="button" class="small" data-action="slope-suggest">${esc(L('Lösungen suchen', 'Search for solutions'))}</button></p></section>`;
 }
 
@@ -5847,7 +5921,9 @@ function renderSuggestBar() {
     }
   } else scheduleSlopeSuggest();
   const before = bar.offsetHeight;
-  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', site: model.mode === 'footing', sheet: model.mode === 'sheetPile' && items.some((item) => String(item.kind).startsWith('sheet-')) }));
+  // der Satz zum kleinen Bruch nur zusammen mit Vorschlägen oder dem Suchknopf (sonst blinkte er beim Tippen)
+  const lead = model.mode === 'slope' && (manual || running || items.length) ? slopeEdgeText(last.slope) : '';
+  setHtml(bar, manual ? slopeSearchBarHtml(lead) : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', space: model.mode === 'slope', lead, site: model.mode === 'footing', sheet: model.mode === 'sheetPile' && items.some((item) => String(item.kind).startsWith('sheet-')) }));
   // die Skizze misst ihren Platz mit der Leiste: wächst oder schrumpft sie, neu zeichnen (Prüfrunde 10.12.2026: die
   // Karte lief auf grossen Bildschirmen bis 176 px über das Fenster, bis sich die Fenstergrösse änderte)
   const h = bar.offsetHeight;
@@ -5916,7 +5992,11 @@ function applySuggestion(kind) {
     patch = option.patch;
     text = kind === 'water'
       ? (option.gws === null ? L('Grundwasser entfernt', 'Groundwater removed') : waterAdoptedText(option.gws))
-      : L('Flachere Neigung übernommen', 'Flatter inclination adopted');
+      : kind === 'load'
+        ? L(`Abstand der Auflast ${fx(option.d, 2)} m übernommen`, `Surcharge distance ${fx(option.d, 2)} m adopted`)
+        : kind === 'berm'
+          ? L(`Berme ${fx(option.b, 2)} m breit eingebaut`, `Berm ${fx(option.b, 2)} m wide added`)
+          : L('Flachere Neigung übernommen', 'Flatter inclination adopted');
   }
   // neue Schichten: Die Nummer kann von einer zurückgenommenen Schicht stammen; Kopie, weil der Vorschlag gemerkt bleibt
   const added = (patch.layers || []).filter((layer) => !state.model.layers.some((item) => item.id === layer.id)).map((layer) => layer.id);

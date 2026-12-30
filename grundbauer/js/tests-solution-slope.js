@@ -1879,6 +1879,20 @@ export async function testGroups() {
     });
     freeGroup.push(check(said[0].inside && said[0].says && !said[1].inside && !said[1].says, 'Last ab 40 m ausserhalb des untersuchten Bereichs: kein Satz über Flächen mit Knick unter dem Lastrand, ab 20 m schon'));
   }
+  // Kreis aus den Startkreisen bis unter eine Last mit Abstand: Der Satz sagt das und nicht, es habe einer am Rand gelegen (30.12.2026)
+  {
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;
+    const m = sanitizeModel({
+      ...clone(ex), H: 2.4, q: 32, gws: null, layers: [[1.5, 18, 2, 7], [30, 21, 33, 30]].map(([h, gamma, phi, c], id) => ({ id, side: 'active', h, gamma, phi, c, ME: null })),
+      slope: { ...clone(ex.slope), method: 'sia267', angle: 60, qDist: 4.4, qWidth: 4, berms: [], freeSurface: false, ownCircle: null },
+    });
+    const sl = core.computeSlope(m);
+    const before = lang();
+    const said = ['de', 'en'].map((lng) => { setLanguage(lng, { store: false }); return slopeSolution(m, sl, { mode: 'explain', decimals: 2, lang: lng }).html; });
+    setLanguage(before, { store: false });
+    freeGroup.push(check(sl.circle.search.setback === true && sl.circle.search.rounds === 1 && said[0].includes('von dort kommt dieser Kreis') && !said[0].includes('Am Rand des Suchbereichs lag zuerst')
+      && said[1].includes('this circle comes from there') && !said[1].includes('first lay at the edge of the search area'), 'Last weit hinter der Kante: Satz zu den Startkreisen bis unter die Last, kein Satz zum Rand der Suche'));
+  }
   // Austritt genau auf der Böschungskante (Last 3 m dahinter): „auf der Krone“ widersprach dem Satz zur Suche (Änderungsprüfung 25.12.2026)
   {
     const ex = EXAMPLES.find((e) => e.id === 'boeschung-gws-auflast').model;

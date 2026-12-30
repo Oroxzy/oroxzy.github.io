@@ -61,15 +61,15 @@ export const BISHOP = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 1
 // toe*: weiche Schicht am Fuss: Austritt toeShift · b_min vor dem Fuss, ψ im gültigen Band (toeBand: 0 = lotrechter Eintritt,
 // 1 = Bogen durch den Fuss), am Fuss selbst toeFlat. polish: erster Schritt des Feinschliffs (in b_min und in 20°);
 // slide: erster Schritt beim waagrechten Verschieben des besten Kreises (in D)
-export const SEARCH = Object.freeze({ nx: 13, ny: 13, nr: 12, starts: 5, more: 3, arcPoints: 81, flatSteps: 4, flatPsi: Object.freeze([3, 8, 16, 30]), toePsi: Object.freeze([16, 28, 40, 52]), seamPsi: Object.freeze([40, 52, 64]), seamThick: 3, seamExit: Object.freeze([0.06, 0.14, 0.25, 0.4, 0.6, 0.8]), toeShift: Object.freeze([0.1, 0.25, 0.4, 0.55, 0.7, 0.85]), toeBand: Object.freeze([0, 0.5]), toeFlat: Object.freeze([12, 24, 40]), polish: 0.05, slide: 0.04, flatStarts: 22, flatMoves: 10, flatGain: 1e-3 });
+export const SEARCH = Object.freeze({ nx: 13, ny: 13, nr: 12, starts: 5, more: 3, arcPoints: 81, flatSteps: 4, flatPsi: Object.freeze([3, 8, 16, 30]), toePsi: Object.freeze([16, 28, 40, 52]), seamPsi: Object.freeze([40, 52, 64]), seamThick: 3, seamExit: Object.freeze([0.06, 0.14, 0.25, 0.4, 0.6, 0.8]), toeShift: Object.freeze([0.1, 0.25, 0.4, 0.55, 0.7, 0.85]), toeBand: Object.freeze([0, 0.5]), toeFlat: Object.freeze([12, 24, 40]), polish: 0.05, slide: 0.04, flatStarts: 22, flatMoves: 10, flatGain: 1e-3, loadStarts: 3, loadNear: 1.35 });
 // Starrkörper: Abtastung der Fugenneigung θ in Grad
 export const WEDGE_STEP = 0.25;
 // Schmale Kreise in dünnen Schichten (searchThinLayers, Entscheid vom 21.12.2026, N1/N3): Mindestbreite width · Höhe der
 // Schicht in der Böschungsfläche (gleich gebaut wie b_min = 0.5 · Höhe des Böschungsteils), Startkreise mit Austritt exits (Anteil dieser
-// Höhe), Eintritt auf der Fläche inside bzw. behind · Höhe hinter der Oberkante, ψ in Grad; je Fenster höchstens starts
+// Höhe), Eintritt auf der Fläche inside bzw. behind · Höhe hinter der Oberkante, unter der Auflast load · Abstand hinter ihrem Rand, ψ in Grad; je Fenster höchstens starts
 // Verfeinerungen, nur von Kreisen mit F ≤ worth · F des bisher besten; tol: Endschritt in Mindestbreiten; below: so viel (relativ)
 // muss ein schmaler Kreis unter F∞ einer Schicht ohne Kohäsion liegen
-export const THIN = Object.freeze({ width: 0.5, exits: Object.freeze([1e-3, 0.25, 0.5]), inside: Object.freeze([0.8, 1]), behind: Object.freeze([0.15, 0.4, 0.8]), psi: Object.freeze([3, 8, 16, 30, 45, 60]), starts: 3, worth: 1.5, tol: 5e-3, below: 1e-3 });
+export const THIN = Object.freeze({ width: 0.5, exits: Object.freeze([1e-3, 0.25, 0.5]), inside: Object.freeze([0.8, 1]), behind: Object.freeze([0.15, 0.4, 0.8]), load: Object.freeze([0.3, 0.6]), face: Object.freeze([0.5, 0.75]), psi: Object.freeze([3, 8, 16, 30, 45, 60]), starts: 3, worth: 1.5, tol: 5e-3, below: 1e-3 });
 // Lamellen: höchstens maxArcStep [°] Mittelpunktswinkel je Lamelle (0 = aus); an steilen Kreisenden feiner, höchstens
 // steep·(90° − |α|), aber nicht unter maxArcStep·minPart (Zusatzgrenzen, siehe refineByArc)
 export const SLICE_ARC = Object.freeze({ maxArcStep: 5, steep: 0.5, minPart: 0.1 });
@@ -816,6 +816,10 @@ function circleCore(geo, xc, yc, R, cut, detail, why = null) {
     const left = cuts[i];
     const right = cuts[i + 1];
     if (right.x - left.x < minWidth) continue;
+    // Ganz auf der ebenen Krone: Grundbruch unter der Auflast, kein Böschungsbruch (Entscheid vom 30.12.2026, wie bei der freien
+    // Gleitfläche); das Raster traf solche Kreise nur zufällig, F sprang mit dem Abstand der Auflast (bis 9 %).
+    // Der eigene Kreis (why) darf dort liegen
+    if (!why && geo.crest && left.x > geo.crest.x + 1e-6) continue;
     if (!arcBelowGround(geo.ground, xc, yc, R, left.x, right.x, cut.n)) {
       if (why) note('above', right.x - left.x, false);
       continue;
@@ -895,6 +899,7 @@ export function searchCircle(geo, options = {}) {
   const scale = options && isNum(options.gridScale) && options.gridScale > 0 ? options.gridScale : 1;
   const rim = options && Array.isArray(options.rim) ? options.rim : null;
   const zone = options && options.zone && Array.isArray(options.zone.spans) ? options.zone : null;
+  const load = options && isNum(options.load) ? options.load : 0; // nur Startkreise unter der Auflast mit F höchstens load (setbackSearch)
   const seeds = zone ? [] : options && Array.isArray(options.seeds) ? options.seeds.filter((p) => p && isNum(p.xc) && isNum(p.yc) && isNum(p.R)) : null;
   const collect = options && Array.isArray(options.collect) ? options.collect : null;
   const box = searchBox(geo);
@@ -942,7 +947,7 @@ export function searchCircle(geo, options = {}) {
     }
   }
   const coarse = seeds ? seeds.map((p) => evaluate(p.xc, p.yc, p.R)).filter(Boolean) : cells.filter(Boolean);
-  if (!coarse.length && !zone) return null;
+  if (!coarse.length && !zone && !load) return null;
   if (seeds) {
     rMin = Math.min(...coarse.map((p) => p.R));
     rMax = Math.max(...coarse.map((p) => p.R));
@@ -1082,7 +1087,7 @@ export function searchCircle(geo, options = {}) {
   //   je Böschungsteil: am Fuss, um den Fuss herum, in der Fläche, über die Oberkante; je Schichtgrenze in der Böschungsfläche: knapp darüber,
 //   an einer dünnen weichen Schicht dazu steiler.
   // Breiten b_min, 2·b_min und 4·b_min sowie bis zu den Geländeknicken dahinter, ψ klein.
-  if (!seeds && Array.isArray(geo.parts)) {
+  if ((!seeds || load) && Array.isArray(geo.parts)) {
     const bm = isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth : 0.1 * box.D;
     const groups = [];
     const group = (spans, angles = SEARCH.flatPsi) => {
@@ -1098,9 +1103,10 @@ export function searchCircle(geo, options = {}) {
     const widths = [1.02 * bm, 2 * bm, 4 * bm];
     const strength = (l, h) => l.c + l.gamma * h * Math.tan(l.phi * DEG); // Scherfestigkeit in der Tiefe h, zum Vergleich zweier Schichten
     // weiche Schicht zwischen b_min über und unter der Höhe y, mit einer festeren darüber
+    const parts = load ? [] : geo.parts;
     const weakNear = (y) => geo.layers.some((l, i) => i > 0 && l.yTop > y - bm && (!isNum(l.yBottom) || l.yBottom < y + bm) && strength(l, bm) < strength(geo.layers[i - 1], bm));
     const from = (xa) => [...widths.map((w) => [xa, xa + w]), ...geo.ground.filter((g) => g.x > xa + 1.02 * bm && g.x < gx1).map((g) => [xa, g.x])];
-    for (const p of geo.parts) {
+    for (const p of parts) {
       group(from(p.x0));
       group([0.2, 0.5, 0.8].flatMap((s) => widths.slice(0, 2).map((w) => [p.x0 - s * bm, p.x0 - s * bm + w])), SEARCH.toePsi);
       if (weakNear(p.y0)) {
@@ -1154,7 +1160,24 @@ export function searchCircle(geo, options = {}) {
     groups.sort(order);
     const limit = 2 * Math.min(groups.length ? groups[0].F : Infinity, minima.length ? minima[0].F : Infinity) + 1e-9;
     for (const p of groups.slice(0, SEARCH.flatStarts)) if (p.F <= limit) starts.push(p);
+    // Auflast mit Abstand: Kreise von der Kante bis unter die Last, bei einer schmalen Last bis an ihren hinteren Rand. Sie sind steil,
+    // die flachen Startkreise und das Raster verfehlen sie (Gegenprüfung vom 30.12.2026: 1.40 statt 1.30)
+    // Mit options.load (setbackSearch) stattdessen vom Fuss, von den Bermen und den Schichtgrenzen in der Fläche aus, je Austritt einer
+    if (geo.load && geo.load.x1 > 1e-9 && geo.crest) {
+      const { x1, x2 } = geo.load;
+      const top = geo.crest.x;
+      const entries = [...new Set([...THIN.load.map((s) => Math.min(x2, (1 + s) * x1)), ...(x2 < 3 * x1 ? [x2] : [])])].map((xb) => top + Math.max(xb, 1.02 * bm));
+      const exits = [top];
+      if (load) {
+        exits.push(...geo.ground.filter((p) => p.x > gx0 && p.x < top - 1e-6).map((p) => p.x));
+        for (const p of geo.parts) for (const y of levels) if (y > p.y0 && y < p.y1) for (const s of [1e-3, 0.1]) exits.push(p.x0 + (y + s * (p.y1 - y) - p.y0) * p.n);
+      }
+      groups.length = 0;
+      for (const xa of exits) group(entries.map((xb) => [xa, xb]), (a, b) => [...THIN.psi, ...specialPsi(a, b).values()]);
+      starts.push(...groups.sort(order).slice(0, SEARCH.loadStarts).filter((p) => p.F <= (load || limit)));
+    }
   }
+  if (!starts.length && !zone) return null;
 
   // Schmale Kreise in dünnen Schichten: je Spanne der beste Startkreis, davon die besten verfeinern
   if (zone) {
@@ -1266,7 +1289,7 @@ export function searchCircle(geo, options = {}) {
   // 4. Feinschliff des besten Kreises nach Nelder und Mead: In schmalen schrägen Tälern (Bogen knapp über oder unter einer
   // Schichtgrenze) bleibt die Verfeinerung mit festen Richtungen 1 bis 2 % über dem Minimum stehen
   if (zone && !(best.F < 1.05 * zone.limit)) return null;
-  if (!seeds || zone) {
+  if (!seeds || zone || load) {
     const b = isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth : 0.1 * box.D;
     const unit = [b, b, 20];
     const point = (v) => {
@@ -1334,8 +1357,13 @@ function soilBands(layers) {
 }
 
 // Bleibt der Gleitkörper body in der Zone? Bogen nicht unter bottom, Eintritt nicht über top, schmaler als maxWidth (b_min:
-// breitere Kreise deckt die Suche ab b_min ab – sonst gälte ihr Kreis, im Rauschen wiedergefunden, als schmal; searchThinLayers)
+// breitere Kreise deckt die Suche ab b_min ab – sonst gälte ihr Kreis, im Rauschen wiedergefunden, als schmal; searchThinLayers).
+// Austritt im Böschungsteil, aus dem die Mindestbreite kommt (nicht unter foot, nicht hinter xTop, seinem oberen Rand): Sonst lief die Suche
+// einer Schicht, die unter einer Berme nur wenig ansteht, bis an die Krone, und dort galt ein halb so breiter Körper wie nach der Schicht
+// dort. An der Krone ist xTop die Kante (Entscheid vom 30.12.2026): Ein Bruch, der erst auf der Krone vor der Auflast austritt, ist ein
+// Grundbruch auf ebenem Boden und kein Böschungsbruch; sein F hängt nicht vom Abstand der Auflast ab
 function inZone(zone, xc, yc, R, body) {
+  if (body.left.y < zone.foot - 1e-6 || body.left.x > zone.xTop + 1e-6) return false;
   const low = xc > body.left.x && xc < body.right.x ? yc - R : Math.min(body.left.y, body.right.y);
   return low >= zone.bottom - 1e-6 && body.right.y <= zone.top + 1e-6 && !(body.right.x - body.left.x >= zone.maxWidth - 1e-9);
 }
@@ -1375,10 +1403,18 @@ export function searchThinLayers(geo, main, Finf = null, options = {}) {
         const add = (xa, xb) => {
           if (xb - xa >= width - 1e-9 && !spans.some(([a, b]) => Math.abs(a - xa) + Math.abs(b - xb) < 1e-6)) spans.push([xa, xb]);
         };
-        // Auflast nahe der Kante: der schmalste Körper, der sie gerade noch trägt
-        if (geo.load && y1 >= geo.H - 1e-9 && geo.load.x1 < width) {
-          const xb = at(y1) + geo.load.x1 + 0.1 * width;
-          add(xb - 1.001 * width, xb);
+        // Auflast nahe der Kante: der schmalste Körper, der sie gerade noch trägt; liegt sie weiter weg, Körper von der Kante bis unter
+        // die Last (ohne sie sprang F von 0.85 auf 1.43, sobald der Abstand die Mindestbreite überschritt). Je weiter weg, desto mehr
+        // Last trägt der ungünstigste mit; einer, der sie nur berührt, gälte als aussichtslos (THIN.worth)
+        if (geo.load && y1 >= geo.H - 1e-9 && geo.load.x1 < geo.minWidth) {
+          for (const on of new Set([0.1 * width, ...THIN.load.map((s) => Math.max(0.1 * width, s * geo.load.x1))])) {
+            const xb = at(y1) + geo.load.x1 + on;
+            if (xb - at(y1) < geo.minWidth) add(Math.min(at(y1), xb - 1.001 * width), xb);
+            // auch aus der Fläche: Von der Kante aus blieb die Verfeinerung dort stehen (weiche Schicht 0.55 m, Last ab 1.15 m: 1.012 statt 0.990)
+            if (geo.load.x1 > 1e-9) for (const q of THIN.face) if (xb - at(y0 + q * h) < geo.minWidth) add(at(y0 + q * h), xb);
+          }
+          // schmale Last: Körper, die sie gerade ganz tragen (F hat am hinteren Rand einen Knick), Austritt an der Kante und in der Fläche
+          if (isNum(geo.load.x2) && geo.load.x2 >= width && geo.load.x2 < geo.minWidth) for (const q of [1, ...THIN.exits]) add(at(y0 + q * h), at(y1) + geo.load.x2);
         }
         // wet: Höhe, bis zu der die Fläche im Wasser liegt (waagrechter Spiegel) – dort hält die Reibung am wenigsten
         const wet = geo.water && geo.water.kind === 'level' ? Math.min(y1, geo.H - geo.water.depth) - y0 : 0;
@@ -1412,7 +1448,7 @@ export function searchThinLayers(geo, main, Finf = null, options = {}) {
           same.bound = Math.min(same.bound, bound);
           same.i = Math.max(same.i, i);
           same.k = Math.min(same.k, k);
-        } else zones.push({ part: p, y0, i, k, bound, zone: { bottom, top, y1, width, maxWidth: geo.minWidth, spans, count: out } });
+        } else zones.push({ part: p, y0, i, k, bound, zone: { bottom, top, y1, foot: p.y0, xTop: at(y1), width, maxWidth: geo.minWidth, spans, count: out } });
         if (bottom <= p.y0 - h) break; // tiefer reicht ein so schmaler Kreis kaum
       }
     }
@@ -1892,12 +1928,13 @@ function polyThickness(geo, nodes) {
 }
 
 // Regeln der Suche für die freie Fläche: b_min, t_min, die Grenzwinkel nach Rankine und kein Streifen entlang des Geländes
-const searchRules = (geo) => ({ minWidth: geo.minWidth, minThickness: freeMinThickness(geo), rankine: true, strip: FREE_SURFACE.strip });
+const searchRules = (geo) => ({ minWidth: geo.minWidth, minThickness: freeMinThickness(geo), rankine: true, strip: FREE_SURFACE.strip, exitMax: geo.crest ? geo.crest.x : null });
 
 // Ist der Polygonzug zulässig (ohne die Lamellen)? Immer: Enden auf dem Gelände, x streng steigend, |α| ≤ 85°, α nimmt
 // nach rechts nie ab, im Bild. rules (null = nur diese): minWidth (b_min), minThickness (t_min), rankine (jeder
 // Abschnitt zwischen −(45° − φ/2) und 45° + φ/2, φ der Schicht in seiner Mitte: nicht steiler als der passive bzw.
-// aktive Bruchkeil nach Rankine), strip (stripOk)
+// aktive Bruchkeil nach Rankine), strip (stripOk), exitMax (Austritt höchstens an der Böschungskante: Ganz auf der Krone wäre es ein
+// Grundbruch unter der Last; Entscheid des Nutzers vom 30.12.2026, „Ja, auch freie“)
 function polyAdmissible(geo, nodes, rules = null) {
   const k = nodes.length;
   if (k < 2) return false;
@@ -1921,6 +1958,7 @@ function polyAdmissible(geo, nodes, rules = null) {
     if (p === nodes[k - 1] && rules && rules.crack ? !(g > p.y + 1e-6) : !(Math.abs(g - p.y) <= 1e-6)) return false;
   }
   if (!rules) return true;
+  if (isNum(rules.exitMax) && nodes[0].x > rules.exitMax + 1e-6) return false;
   if (isNum(rules.minWidth) && nodes[k - 1].x - nodes[0].x < rules.minWidth - 1e-9) return false;
   if (isNum(rules.minThickness) && rules.minThickness > 0 && polyThickness(geo, nodes) < rules.minThickness - 1e-9) return false;
   if (rules.rankine && !rankineOk(geo, nodes)) return false;
@@ -3760,6 +3798,21 @@ export function searchEdge(geo, circle) {
   };
 }
 
+// Auflast mit Abstand: Der ungünstigste Kreis reicht von der Fläche bis unter die Last und ist flach; sein Mittelpunkt liegt dann oft über
+// dem Suchbereich, der nur mit H und L wächst (Gegenprüfung vom 30.12.2026: Last 1.5·H hinter der Kante, 1.57 statt 1.50). Darum
+// werden seine Startkreise im grössten Suchbereich gesucht und verfeinert, wenn ihr F höchstens SEARCH.loadNear-mal so gross ist wie das
+// gefundene. → { geo, circle, boxScale } mit dem kleinsten Suchbereich, in dem der bessere Kreis liegt, oder null
+function setbackSearch(input, geo0, circle, { deeper, boxScale }, options) {
+  if (!geo0.load || !(geo0.load.x1 > 1e-9)) return null;
+  const wide = geometryFromInput(input, { deeper, boxScale: SEARCH_EXTEND.scale });
+  const found = searchCircle(wide, { slices: options.slices, maxArcStep: options.maxArcStep, seeds: [], load: SEARCH.loadNear * circle.F });
+  if (!found || !(found.F < circle.F * (1 - 1e-6))) return null;
+  for (let s = boxScale; ; s += SEARCH_EXTEND.scaleStep) {
+    const geo = s < SEARCH_EXTEND.scale - 1e-9 ? geometryFromInput(input, { deeper, boxScale: s }) : wide;
+    if (geo === wide || !searchEdge(geo, found).side) return { geo, circle: found, boxScale: Math.min(s, SEARCH_EXTEND.scale) };
+  }
+}
+
 // Suche mit Erweiterung: Liegt der beste Kreis am Rand, wird die Geometrie tiefer (eine Böschungshöhe je Runde, bis
 // SEARCH_EXTEND.depth·H unter den Fuss) bzw. mit grösserem Suchbereich neu aufgebaut und ab diesem Kreis weiter
 // verfeinert (searchCircle mit seeds, ohne neues Raster). Rein reibende Kreise (c = 0 an allen Lamellen) streben zu
@@ -3793,7 +3846,10 @@ function searchExtended(input, geo0, options) {
   let last = null; // kleinstes F der anderen Kreise am Rand in der Runde davor
   for (let r = 0; r < SEARCH_EXTEND.rounds; r++) {
     const own = searchEdge(geo, circle);
-    const near = rim.filter((p) => p.F <= SEARCH_EXTEND.near * circle.F).sort((p, q) => p.F - q.F).slice(0, SEARCH_EXTEND.rim);
+    // Fast gleiche Kreise zählen einmal, sonst belegten Startkreise derselben Mulde alle Plätze (1.46 statt 1.43)
+    const apart = 0.02 * searchBox(geo0).D;
+    const near = rim.filter((p) => p.F <= SEARCH_EXTEND.near * circle.F).sort((p, q) => p.F - q.F)
+      .filter((p, i, all) => !all.slice(0, i).some((q) => Math.hypot(p.xc - q.xc, p.yc - q.yc, p.R - q.R) < apart)).slice(0, SEARCH_EXTEND.rim);
     // Rein reibend: weiter als eine Runde nur, solange F noch spürbar sinkt (steile Böschungen)
     const limit = frictional(circle) && !(gain > SEARCH_EXTEND.worth) ? 1 + SEARCH_EXTEND.scaleStep : SEARCH_EXTEND.scale;
     const canDeep = geo.yMin > -SEARCH_EXTEND.depth * geo.H + 1e-9;
@@ -3821,6 +3877,12 @@ function searchExtended(input, geo0, options) {
     if (atEdge || circle.F < kept.circle.F * (1 - 1e-6)) kept = { geo, circle, rounds, deeper, boxScale };
   }
   ({ geo, circle, rounds, deeper, boxScale } = kept);
+  const back = setbackSearch(input, geo0, circle, { deeper, boxScale }, options);
+  if (back) {
+    ({ geo, circle, boxScale } = back);
+    tested += circle.search.tested;
+    valid += circle.search.valid;
+  }
   const edge = searchEdge(geo, circle);
   const box = searchBox(geo);
   circle.search = {
@@ -3828,6 +3890,7 @@ function searchExtended(input, geo0, options) {
     grid: { xMin: box.xMin, xMax: box.xMax, yMin: Math.min(box.yMin, circle.center.y), yMax: box.yMax, rMin: first.grid.rMin, rMax: Math.max(first.grid.rMax, circle.R) },
     starts: first.starts,
     rounds,
+    ...(back ? { setback: true } : {}),
     edge: edge.bottom ? 'bottom' : edge.side ? 'side' : null,
   };
   const warnEdge = edge.bottom || (edge.side && !frictional(circle));
@@ -3870,14 +3933,15 @@ function ownCircleResult(input, geo, ext, own, options, Fmin, governs = null) {
   const width = c.entry.x - c.exit.x;
   let compare = null;
   if (isNum(Fmin)) {
-    // Gründe, warum die Suche diesen Kreis nicht sieht: schmaler als b_min, Kreisunterkante unter der Suchtiefe,
-    // Mittelpunkt ausserhalb des Suchbereichs (sonst hat die Suche ihn verfehlt)
+    // Gründe, warum die Suche diesen Kreis nicht sieht: schmaler als b_min, ganz auf der Krone, Kreisunterkante unter der
+    // Suchtiefe, Mittelpunkt ausserhalb des Suchbereichs (sonst hat die Suche ihn verfehlt)
     const box = searchBox(geo);
     compare = {
       F: Fmin, dF: c.F - Fmin,
       lower: c.F < Fmin - OWN_CIRCLE.lower,
       narrow: width < minWidth - 1e-9,
       deep: own.y - own.R < geo.yMin - 1e-9,
+      crown: c.exit.x > geo.crest.x + 1e-6,
       outside: own.x < box.xMin - 1e-9 || own.x > box.xMax + 1e-9 || own.y < box.yLow - 1e-9 || own.y > box.yMax + 1e-9,
     };
     // mit freier Fläche: womit verglichen wird ('circle' | 'free' | 'infinite'); ohne Umschalter fehlt das Feld, ausser F∞
@@ -3988,7 +4052,7 @@ export function computeSlope(model, options = {}) {
         warn('slOwnCircleInvalid', { reason: oc.reason, x: shown(oc.input.x), y: shown(oc.input.y), R: shown(oc.input.R), field: 'slope.ownCircle.x' });
       } else if (oc.compare && oc.compare.lower) {
         const cmp = oc.compare;
-        const params = { F: oc.F, Fmin: cmp.F, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design };
+        const params = { F: oc.F, Fmin: cmp.F, narrow: cmp.narrow, crown: cmp.crown, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design };
         if (cmpGoverns) params.governs = governs;
         // F∞ massgebend: Nummer der Schicht für den Text
         if (governs === 'infinite') params.layer = infGov.nr;
