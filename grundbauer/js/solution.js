@@ -1350,6 +1350,7 @@ function ratioStep(ctx, ratio) {
   body += sk('Eph Eah', res(`\\dfrac{E_{\\text{ph}}}{${den}} = \\dfrac{${Eph}}{${Eah}} ${relation(nn(Eph) / nn(Eah), value)} {${underlined(value)} ${ok ? '\\ge' : '<'} ${req}${checkMark(ok)}}`), Boolean(ok));
   body += note(ok
     ? L('Der Erdwiderstand reicht: Das erforderliche Verhältnis ist eingehalten.', 'The passive resistance is sufficient: the required ratio is met.')
+      + (ctx.model.mode === 'earth' ? ` ${L('Geprüft sind nur die waagrechten Kräfte: Steht die Wand frei (ohne Anker, Spriesse oder Decke), darf sie auch nicht um den Wandfuss kippen.', 'Only the horizontal forces are checked: a wall standing free (without anchor, strut or slab) must not tip over about its toe either.')}` : '')
     : L('Der Erdwiderstand reicht nicht: Das erforderliche Verhältnis ist nicht eingehalten.', 'The passive resistance is not sufficient: the required ratio is not met.'));
   if (ctx.explain) {
     body += why(L('Warum eine Reserve?', 'Why a reserve?'), [

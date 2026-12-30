@@ -12,6 +12,9 @@
    Schrift-Zoom geteilt, --ui-zoom wie bei der Eingabespalte in shared/app.css) */
 /* --gb-sbar-h: Höhe der Vorschlagsleiste unter der Skizze (app.js renderSuggestBar) – mit ihr lief die Karte über */
 @media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh / var(--ui-zoom, 1) - 150px - var(--gb-sbar-h, 0px)); } } }
+/* Erddruck: Die Leiste ist hoch (frei stehend und gehalten getrennt), die Skizze bliebe auf einem Laptop kaum 200 px hoch. Ab 420 px darf die
+   Karte höher werden als das Fenster, stickyTop (app.js) hält dann ihren unteren Rand */
+@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked.gb-mode-earth { max-height: max(420px, calc(100vh / var(--ui-zoom, 1) - 150px - var(--gb-sbar-h, 0px))); } } }
 
 @media screen {
   html[data-theme="dark"] .gb-sketch:not(.print, .gb-style-book, .gb-style-sepia, .gb-style-accent) {

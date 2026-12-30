@@ -1,7 +1,7 @@
 // Tests der Lösungsvorschläge (suggest.js) und ihrer Abschnitte in den Ergebniskarten (app.js): Böschung flacher bzw.
 // Grundwasser tiefer, Fundament rücken, breiter oder tiefer. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
 // (erfüllt, ein Schritt weniger nicht).
-import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestWallSite, wallFillPit, WALL_SITE, WALL_FILL, suggestEmbedment, suggestSheet, SHEET_LONG, WALL_KEY_MIN } from './suggest.js';
+import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestWallSite, wallFillPit, WALL_SITE, WALL_FILL, suggestEmbedment, suggestFreeStanding, suggestEarthWays, suggestSheet, SHEET_LONG, WALL_KEY_MIN } from './suggest.js';
 import * as earthModule from './earth-pressure.js';
 import * as wallModule from './retaining-wall.js';
 import { computeSlope } from './slope.js';
@@ -11,7 +11,7 @@ import { sanitizeModel, clone, emptyModel, suggestAnchors, LIMITS } from './mode
 import { EXAMPLES } from './examples.js';
 import {
   embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, footingAdoptText, wallSuggestItems,
-  earthSuggestItems, sheetSuggestItems, sheetOptionItems, slopeEdgeText, slopeSearchBarHtml,
+  earthSuggestItems, sheetSuggestItems, sheetOptionItems, slopeEdgeText, slopeSearchBarHtml, earthSuggestBarHtml, earthHtml, freeStandingHtml,
 } from './app.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -1078,6 +1078,90 @@ function depthGroup() {
   pl.T = se && se.T - 0.05;
   checks.push(check(se && se.ok && onGrid(se.T) && se.value >= se.required && !ev(pl).ok && se.patch.T === se.T, `Erddruck, T = 1.25 m: Vorschlag T = ${se && se.T} m (E_ph / E_ah = ${se && se.value.toFixed(3)}), 5 cm weniger nicht`));
   {
+    // 30.12.2026: Zahlen frei gewählt
+    const all = { earth: earthModule };
+    const evApp = (m) => embedmentRatio(compute(m, all));
+    const wallModel = (o) => sanitizeModel({
+      v: 1, mode: 'earth', H: o.H, T: o.T, q: o.q, gws: o.gws ?? null, beta: o.beta ?? 0, delta: o.delta ?? '2/3', continueLast: o.cont !== false,
+      layers: [...o.active.map((x) => ['active', ...x]), ...o.passive.map((x) => ['passive', ...x])].map(([side, h, gamma, phi, c], id) => ({ id, side, h, gamma, phi, c: c || 0, ME: null })),
+    });
+    const at = (m, T) => evApp({ ...clone(m), T });
+    // fest über weich: Das Verhältnis steigt, sinkt unter der Schichtgrenze und steigt wieder. Ein Fenster ab 0.30 m genügt, der Hinweis
+    // nennt sein Ende
+    const band = wallModel({ H: 4.75, T: 0.95, q: 10, delta: '1/3', active: [[4.5, 21, 35], [20, 15, 15]], passive: [[2.4, 21, 35], [20, 15, 15]] });
+    const sb = suggestEmbedment(band, evApp);
+    checks.push(check(sb && sb.ok && Math.abs(sb.T - 2.4) < 1e-9 && Math.abs(sb.bandTo - 3) < 1e-9 && !at(band, 2.35).ok && at(band, 2.4).ok && at(band, 3).ok && !at(band, 3.05).ok
+      && suggestBarHtml(earthSuggestItems(sb)).includes('Von T = 2.40 m bis 3.00 m ist der Nachweis erfüllt; etwas tiefer nicht mehr.'),
+    `Erddruck, vorn fest über weich: Vorschlag T = ${sb && sb.T} m mit Hinweis auf das Ende bei 3.00 m (vorher ohne Hinweis)`));
+    // schmaleres Fenster: die Tiefe, ab der der Nachweis erfüllt bleibt
+    const slim = wallModel({ H: 1.75, T: 1.15, q: 5, gws: 0.5, delta: '1/3', active: [[1.5, 21, 35], [20, 15, 15]], passive: [[1.8, 21, 35], [20, 15, 15]] });
+    const sn = suggestEmbedment(slim, evApp);
+    const stays = Array.from({ length: 40 }, (_, i) => 4.05 + i * 0.05).every((T) => at(slim, T).ok);
+    checks.push(check(sn && sn.ok && Math.abs(sn.T - 4.05) < 1e-9 && sn.bandTo === null && at(slim, 1.8).ok && at(slim, 1.95).ok && !at(slim, 2).ok && !at(slim, 4).ok && stays
+      && !suggestBarHtml(earthSuggestItems(sn)).includes('etwas tiefer'),
+    `Erddruck, Fenster von 1.80 bis 1.95 m zu schmal: Vorschlag T = ${sn && sn.T} m, ab da bleibt der Nachweis erfüllt`));
+    // nirgends dauerhaft erfüllt: das Fenster, und der Hinweis nennt sein Ende
+    const only = wallModel({ H: 3, T: 0.9, q: 10, gws: 0.5, delta: '1/3', active: [[2.25, 22, 38], [20, 15, 15]], passive: [[2.6, 22, 38], [20, 15, 15]] });
+    const so = suggestEmbedment(only, evApp);
+    checks.push(check(so && so.ok && Math.abs(so.T - 2.6) < 1e-9 && Math.abs(so.bandTo - 2.75) < 1e-9 && at(only, 2.6).ok && !at(only, 2.55).ok && at(only, 2.75).ok && !at(only, 2.8).ok
+      && suggestBarHtml(earthSuggestItems(so)).includes('Von T = 2.60 m bis 2.75 m ist der Nachweis erfüllt; etwas tiefer nicht mehr.'),
+    `Erddruck, vorn fest über sehr weich: T = ${so && so.T} m mit Hinweis auf das Ende bei 2.75 m (vorher „reicht nicht“)`));
+    // „Unterste Schicht fortsetzen“ aus: Die Sprünge der Suche gingen unter das Ende der Schichten und das galt als „reicht nicht“
+    const short = wallModel({ H: 4, T: 0.5, q: 10, cont: false, active: [[6, 19, 32.5]], passive: [[2, 19, 32.5]] });
+    const ss = suggestEmbedment(short, evApp);
+    checks.push(check(ss && ss.ok && Math.abs(ss.T - 1.65) < 1e-9 && at(short, 1.65).ok && !at(short, 1.65 - 0.05).ok && at(short, 2.05) === null,
+      `Erddruck, Schichten enden bei T = 2.00 m: Vorschlag T = ${ss && ss.T} m (vorher „auch mit T = 8.50 m zu klein“)`));
+    // Schichten enden neben dem 5-cm-Raster: Die letzten cm zählen
+    const odd = wallModel({ H: 4, T: 0.5, q: 9, cont: false, active: [[6, 19, 32.5]], passive: [[1.64, 19, 32.5]] });
+    const so1 = suggestEmbedment(odd, evApp);
+    checks.push(check(so1 && so1.ok && Math.abs(so1.T - 1.63) < 1e-9 && !at(odd, so1.T - 0.01).ok && at(odd, 1.65) === null, `Erddruck, Schichten enden bei T = 1.64 m: Vorschlag T = ${so1 && so1.T} m`));
+    const odd2 = suggestEmbedment(wallModel({ H: 4, T: 1.02, q: 10, cont: false, active: [[6, 19, 32.5]], passive: [[1.04, 19, 32.5]] }), evApp);
+    checks.push(check(odd2 && !odd2.ok && odd2.limited === 'layers' && Math.abs(odd2.max - 1.04) < 1e-9, `Erddruck, Schichten enden bei T = 1.04 m: gerechnet bis T = ${odd2 && odd2.max} m`));
+    // zwei Fenster: das erste genügt, und die Suche endet auf dem Raster, auch wenn T daneben liegt
+    const two = wallModel({ H: 2.14, T: 0.75, q: 10, delta: '0', active: [[2.89, 20, 41], [20, 14, 11]], passive: [[0.95, 21, 34], [0.5, 13, 11], [0.4, 21, 36], [0.45, 13, 10]] });
+    const st = suggestEmbedment(two, evApp);
+    checks.push(check(st && st.ok && Math.abs(st.T - 0.8) < 1e-9 && Math.abs(st.bandTo - 1.1) < 1e-9 && !at(two, 1.15).ok && at(two, 2).ok, `Erddruck, zwei Fenster: T = ${st && st.T} m, erstes Fenster bis ${st && st.bandTo} m`));
+    const offGrid = suggestEmbedment(wallModel({ H: 3.02, T: 1.02, q: 10, gws: 1, active: [[20, 13, 18, 2]], passive: [[20, 13, 18, 2]] }), evApp);
+    checks.push(check(offGrid && !offGrid.ok && Math.abs(offGrid.max - 7.05) < 1e-9, `Erddruck, T = 1.02 m: Suche bis ${offGrid && offGrid.max} m, auf 5 cm`));
+    const hintEn = (sug) => {
+      const keep = lang();
+      setLanguage('en', { store: false });
+      try { return suggestBarHtml(earthSuggestItems(sug)); } finally { setLanguage(keep, { store: false }); }
+    };
+    // Grenze 0.30 m: 0.25 m sind zu schmal; ein breites Fenster geht vor einem schmalen darüber
+    const quarter = wallModel({ H: 4.8, T: 0.96, q: 10, delta: '1/3', active: [[6, 20, 36], [6, 17, 17]], passive: [[2.6, 15, 17], [0.8, 21, 38], [20, 15, 11, 2]] });
+    const sq = suggestEmbedment(quarter, evApp);
+    const run = (m, from, to) => at(m, from).ok && at(m, to).ok && !at(m, from - 0.05).ok && !at(m, to + 0.05).ok;
+    checks.push(check(sq && sq.ok && run(quarter, 3.4, 3.65) && sq.T > 3.7 && sq.bandTo === null, `Erddruck, Fenster von 0.25 m zu schmal: T = ${sq && sq.T} m`));
+    const thenWide = wallModel({ H: 3.5, T: 0.75, q: 10, delta: '0', active: [[4.5, 20, 41], [20, 14, 11]], passive: [[1.4, 21, 34], [0.7, 13, 11], [0.4, 21, 36], [20, 13, 10]] });
+    const sw = suggestEmbedment(thenWide, evApp);
+    checks.push(check(sw && sw.ok && at(thenWide, 1.4).ok && !at(thenWide, 1.45).ok && run(thenWide, 2.35, 3.15) && Math.abs(sw.T - 2.35) < 1e-9 && Math.abs(sw.bandTo - 3.15) < 1e-9
+      && hintEn(sw).includes('From T = 2.35 m to 3.15 m the check is satisfied; slightly deeper it is not.'),
+    `Erddruck, zuerst schmales, dann breites Fenster: T = ${sw && sw.T} m, bis ${sw && sw.bandTo} m`));
+    // reichen die Schichten nicht tief genug, sagt der Text das und nicht „Tiefer allein reicht nicht“
+    const text = (sug, code) => {
+      const keep = lang();
+      setLanguage(code, { store: false });
+      try { return earthSuggestItems(sug)[0].text; } finally { setLanguage(keep, { store: false }); }
+    };
+    const shorter = wallModel({ H: 4, T: 1.5, q: 10, cont: false, active: [[5.55, 19, 32.5]], passive: [[3, 19, 32.5]] });
+    const se1 = suggestEmbedment(shorter, evApp);
+    checks.push(check(se1 && !se1.ok && se1.limited === 'layers' && Math.abs(se1.max - 1.55) < 1e-9
+      && text(se1, 'de').startsWith('Bis T = 1.55 m ist') && text(se1, 'de').includes('„Unterste Schicht fortsetzen“') && !text(se1, 'de').includes('reicht nicht')
+      && text(se1, 'en').startsWith('Down to T = 1.55 m,') && text(se1, 'en').includes('“Continue the lowest layer”'),
+    `Erddruck, Schichten hinten enden bei T = 1.55 m: ${text(se1, 'de')}`));
+    // K_ah einer tieferen Schicht nicht definiert (β > φ)
+    const steepLow = wallModel({ H: 4, T: 1, q: 10, beta: 15, active: [[5.5, 19, 30], [20, 17, 12]], passive: [[20, 18, 20]] });
+    const sl1 = suggestEmbedment(steepLow, evApp);
+    checks.push(check(sl1 && !sl1.ok && sl1.limited === 'coef' && Math.abs(sl1.max - 1.5) < 1e-9 && at(steepLow, 1.55) === null
+      && text(sl1, 'de').includes('Erddruckbeiwert nicht definiert') && text(sl1, 'en').includes('coefficient of a layer below is not defined'),
+    `Erddruck, K_ah der Schicht ab T = 1.50 m nicht definiert: ${text(sl1, 'de')}`));
+    // ohne solche Grenze bleibt der bisherige Text
+    const peat = wallModel({ H: 3, T: 1, q: 10, gws: 1, active: [[20, 13, 18, 2]], passive: [[20, 13, 18, 2]] });
+    const sp1 = suggestEmbedment(peat, evApp);
+    checks.push(check(sp1 && !sp1.ok && sp1.limited === null && sp1.max === 7 && text(sp1, 'de').startsWith('Tiefer allein reicht nicht: auch mit T = 7.00 m'), 'Erddruck, Torf unter Wasser: auch T = 7.00 m reicht nicht'));
+  }
+  {
     // Prüfrunde 10.12.2026: Kote beim Wasser (F7)
     const keep = lang();
     setLanguage('de', { store: false });
@@ -1211,6 +1295,149 @@ function sheetGroup() {
   return { title: 'Lösungsvorschläge: Spundwand mit Anker, Grundwasser, Auflast oder tiefer', checks };
 }
 
+// Erddruck: frei stehende Wand und weitere Wege (Ja des Nutzers 30.12.2026). Zahlen frei gewählt; Sollwerte mit eigener Druckkurve gerechnet
+function earthWaysGroup() {
+  const checks = [];
+  const keep = lang();
+  const all = { earth: earthModule };
+  const ev = (m) => embedmentRatio(compute(m, all), { always: true });
+  const near = (a, b, tol = 1e-9) => Math.abs(a - b) < tol;
+  const wall = (o) => sanitizeModel({
+    v: 1, mode: 'earth', H: o.H, T: o.T, q: o.q ?? 10, minPressure: o.min !== false, gws: o.gws ?? null, delta: o.delta ?? '2/3', continueLast: o.cont !== false, passiveFromActive: o.passive === undefined,
+    layers: [...o.active.map((x) => ['active', ...x]), ...(o.passive || []).map((x) => ['passive', ...x])].map(([side, h, gamma, phi, c], id) => ({ id, side, h, gamma, phi, c: c || 0, ME: null })),
+  });
+  const sand = [20, 19, 32.5];
+  const adopt = (m, way) => {
+    const next = clone(m);
+    for (const [path, value] of Object.entries(way.patch)) setPath(next, path, value);
+    return next;
+  };
+  const fits = (m) => { const r = ev(sanitizeModel(clone(m))); return Boolean(r && r.ok); };
+  const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  try {
+    setLanguage('de', { store: false });
+    const dry = wall({ H: 4, T: 1.5, active: [sand], passive: [sand] });
+    const w = suggestEarthWays(dry, ev);
+    // Momente um den Wandfuss: vorn ein Dreieck, also E_ph · T/3
+    const at = ev(dry);
+    const ep = earthModule.computeEarthPressure(dry);
+    checks.push(check(near(at.tip, ep.active.E * (5.5 - ep.active.z), 1e-9) && near(at.hold, ep.passive.E * 1.5 / 3, 1e-6) && at.tip / at.hold > 3,
+      `Erddruck, Momente um den Wandfuss: vorn ${at.hold.toFixed(1)} (= E_ph · T/3), hinten ${at.tip.toFixed(1)} kNm/m`));
+    checks.push(check(w && near(w.deeper.T, 1.65) && near(w.share, 0.365, 0.006) && w.free.ok && near(w.free.T, 3.25) && near(w.free.T0, 2.7, 0.01) && near(w.free.share, 0.30, 0.01),
+      `Erddruck, Sand H 4: waagrecht T = ${w && w.deeper.T} m, frei stehend T = ${w && w.free.T} m, dort nur ${w && w.share.toFixed(3)} des Moments`));
+    checks.push(check(near(w.dig.d, 0.15) && near(w.strip.d, 0.4) && w.load === null && w.water === null, 'Erddruck: Aushub 0.15 m weniger, Gelände 0.40 m tiefer; Auflast 10 kN/m² bleibt'));
+    for (const key of ['free', 'dig', 'strip']) checks.push(check(fits(adopt(dry, w[key])), `Erddruck, Weg „${key}“ übernommen: E_ph / E_ah erfüllt`));
+    const lessDig = adopt(dry, { patch: { H: 3.9, T: 1.5 + 0.1 } });
+    checks.push(check(!fits(lessDig) && adopt(dry, w.dig).H === 3.85 && near(adopt(dry, w.dig).T, 1.65) && adopt(dry, w.dig).layers.length === 2 && !fits(adopt(dry, { patch: { H: 3.65 } })),
+      'Erddruck: ein Schritt weniger Aushub oder Abtrag reicht nicht; gleicher Boden gibt keine neue Schicht'));
+    checks.push(check(suggestFreeStanding({ ...dry, T: 3.25 }, ev) === null && near(suggestFreeStanding({ ...dry, T: 3 }, ev).T, 3.25) && suggestFreeStanding({ ...dry, T: 3 }, ev).share > 1
+      && near(suggestFreeStanding({ ...dry, T: 1.65 }, ev).T, 3.25) && suggestEarthWays({ ...dry, T: 1.65 }, ev) === null, 'Erddruck, frei stehend: ab T = 3.25 m kein Hinweis, darunter immer dieselbe Tiefe'));
+    // Aushub weniger tief: vor der Wand bleibt der Boden der Rückseite stehen, nicht die erste Schicht vorn
+    const mixed = wall({ H: 5, T: 1.3, active: [[5, 20, 27, 5], [20, 21, 35]], passive: [[20, 21, 35]] });
+    const wm = suggestEarthWays(mixed, ev);
+    const front = wm && wm.dig ? adopt(mixed, wm.dig).layers.filter((layer) => layer.side === 'passive') : [];
+    checks.push(check(front.length === 2 && front[0].phi === 27 && front[0].c === 5 && near(front[0].h, wm.dig.d) && front[1].phi === 35 && new Set(adopt(mixed, wm.dig).layers.map((layer) => layer.id)).size === 4 && fits(adopt(mixed, wm.dig)),
+      `Erddruck, Lehm über Kies: ${wm && wm.dig && wm.dig.d} m weniger Aushub lässt Lehm vor der Wand stehen`));
+    // Profil vorn aus der Rückseite: keine eigenen Schichten
+    const same = wall({ H: 4, T: 1.5, active: [sand] });
+    const ws = suggestEarthWays(same, ev);
+    checks.push(check(ws && near(ws.dig.d, 0.15) && adopt(same, ws.dig).layers.length === 1 && near(ws.free.T, 3.25), 'Erddruck mit „Passivprofil aus Aktivprofil“: dieselben Wege'));
+    // Auflast: nur bis 10 kN/m² hinunter
+    const heavy = wall({ H: 4, T: 1.65, q: 25, active: [sand], passive: [sand] });
+    const wh = suggestEarthWays(heavy, ev);
+    checks.push(check(wh.load && wh.load.q === 10 && wh.load.q0 === 25 && fits(adopt(heavy, wh.load)) && suggestEarthWays({ ...heavy, T: 1.5 }, ev).load === null, 'Erddruck, q 25: auf 10 kN/m² begrenzen; reicht das nicht, kein Vorschlag'));
+    // Grundwasser: Hinweis mit der Tiefe nach dem Absenken
+    const wet = wall({ H: 4, T: 1.5, gws: 2, active: [sand], passive: [sand] });
+    const ww = suggestEarthWays(wet, ev);
+    checks.push(check(near(ww.deeper.T, 3.7) && near(ww.free.T, 6.1) && ww.water && !ww.water.ok && near(ww.water.gws, 4.5) && near(ww.water.T, 2.1) && ww.dig === null && ww.strip === null, `Erddruck, GWS 2 m: T = ${ww.deeper.T} m, abgesenkt ${ww.water && ww.water.T} m, frei ${ww.free.T} m`));
+    // Schichten enden, bevor die frei stehende Wand hält
+    const short = wall({ H: 4, T: 1.5, cont: false, active: [[6.4, 19, 32.5]], passive: [[2.42, 19, 32.5]] });
+    const wsh = suggestEarthWays(short, ev);
+    checks.push(check(wsh.deeper.ok && !wsh.free.ok && wsh.free.limited === 'layers' && near(wsh.free.max, 2.4), `Erddruck, Schichten bis T = 2.40 m: frei stehend gerechnet bis ${wsh.free.max} m`));
+    // Grenzen der Wege: Aushub höchstens 0.50 m, Abtrag höchstens H/4, Auflast mindestens 10 kN/m² (sonst wären es 0.60 m, 2.25 m und 9 kN/m²)
+    const far = suggestEarthWays(wall({ H: 5, T: 1.2, active: [[1, 19, 32.5]] }), ev);
+    const crane = suggestEarthWays(wall({ H: 2, T: 1, q: 30, active: [sand] }), ev);
+    checks.push(check(far.dig === null && far.strip === null && near(far.free.T, 4) && suggestEarthWays(wall({ H: 5, T: 2, q: 20, active: [sand] }), ev).load === null && crane.load.q === 15,
+      'Erddruck, Wege: Aushub bis 0.50 m, Abtrag bis H/4, Auflast von 30 auf 15 kN/m², nie unter 10'));
+    // mehrere Schichten: Reihenfolge vorn, Fortsetzung der untersten Schicht, ganze Schichten abgetragen
+    const bands = wall({ H: 4, T: 1.2, active: [[3.8, 20, 27, 5], [0.15, 18, 25], sand], passive: [[20, 20, 35]] });
+    const pit = adopt(bands, suggestEarthWays(bands, ev).dig).layers.filter((layer) => layer.side === 'passive').map((layer) => `${layer.h}/${layer.phi}`).join(' ');
+    const thin = wall({ H: 5, T: 1.8, active: [[1, 18, 25]], passive: [[20, 20, 35]] });
+    const below = adopt(thin, suggestEarthWays(thin, ev).dig).layers.filter((layer) => layer.side === 'passive').map((layer) => `${layer.h}/${layer.phi}`).join(' ');
+    checks.push(check(pit === '0.15/25 0.05/32.5 20/35' && below === '0.25/25 20/35', `Erddruck, Aushub weniger tief: Schichten vorn von oben ${pit}; unterste Schicht hinten läuft weiter: ${below}`));
+    const top = wall({ H: 4, T: 2.5, active: [[0.5, 20, 35], [20, 18, 25]] });
+    const cut = adopt(top, suggestEarthWays(top, ev).strip);
+    const strips = [0.5, 1, 20].map((h) => suggestEarthWays(wall({ H: 4, T: 1.4, active: [[h, 19, 32.5]] }), ev).strip?.d).join(' ');
+    checks.push(check(cut.H === 3.35 && cut.layers.length === 1 && near(cut.layers[0].h, 19.85) && strips === '0.7 0.7 0.7', `Erddruck, Gelände abtragen: oberste Schicht ganz weg, die unterste läuft weiter (${strips} m)`));
+    // Grundwasser bleibt beim Abtragen auf seiner Höhe, tiefer als bis dorthin geht es nicht
+    const low = wall({ H: 3, T: 1.8, q: 30, gws: 3, active: [[20, 20, 35]] });
+    const high = suggestEarthWays(wall({ H: 4, T: 3.2, gws: 0.1, active: [[20, 20, 35]] }), ev);
+    checks.push(check(near(suggestEarthWays(low, ev).strip.d, 0.5) && adopt(low, suggestEarthWays(low, ev).strip).gws === 2.5 && !suggestEarthWays(low, ev).heave && high.strip === null && near(high.dig.d, 0.4) && high.heave,
+      'Erddruck, Gelände abtragen mit Grundwasser: es bleibt auf seiner Höhe, höchstens bis dorthin'));
+    // E_ah oder E_ph ist bei kleiner Tiefe null (Kohäsion ohne Mindesterddruck; γ = 10 unter Wasser): kein Ende der Suche
+    const stiff = suggestFreeStanding(wall({ H: 2.4, T: 2, min: false, active: [[20, 20, 26, 18]] }), ev);
+    const crust = suggestEarthWays(wall({ H: 2.6, T: 1, min: false, active: [[2.9, 20, 26, 18], [20, 18, 27]], passive: [[20, 17, 21]] }), ev);
+    const mud = suggestFreeStanding(wall({ H: 3, T: 3, gws: 2, active: [[20, 20, 30]], passive: [[0.4, 10, 16], [20, 20, 35]] }), ev);
+    checks.push(check(stiff === null && near(crust.free.T, 1.15) && near(mud.T, 4.8) && near(mud.share, 0.576, 0.001) && embedmentRatio(compute(wall({ H: 2.4, T: 0.2, min: false, active: [[20, 20, 26, 18]] }), all)) === null,
+      'Erddruck, frei stehend: E_ah = 0 oder E_ph = 0 bei kleiner Tiefe beendet die Suche nicht'));
+    const noPush = ev(wall({ H: 2.4, T: 0.2, min: false, active: [[20, 20, 26, 18]] }));
+    const noHold = ev(wall({ H: 3, T: 0.2, gws: 2, active: [[20, 20, 30]], passive: [[0.4, 10, 16], [20, 20, 35]] }));
+    checks.push(check(noPush.ok && noPush.value === null && noPush.tip === 0 && !noHold.ok && noHold.value === 0 && noHold.hold === 0 && noHold.tip > 0
+      && text(earthHtml(compute(wall({ H: 3, T: 0.2, gws: 2, active: [[20, 20, 30]], passive: [[0.4, 10, 16], [20, 20, 35]] }), all).ep)).includes('0.00 &lt; 1.35 ✗ – Einbindung genügt nicht'), 'Erddruck: E_ah = 0 genügt; E_ph = 0 (γ′ = 0 vor der Wand) gibt das Urteil „genügt nicht“'));
+    // Boden vorn schon mit der grössten Dicke eingegeben
+    const deep = wall({ H: 4, T: 1.5, active: [sand], passive: [[100, 19, 32.5]] });
+    const kept = adopt(deep, suggestEarthWays(deep, ev).dig);
+    checks.push(check(kept.H === 3.85 && kept.layers.length === 2 && kept.layers[1].h === 100, 'Erddruck, Aushub weniger tief: Schichtdicke vorn bleibt in den Grenzen der Eingabe'));
+    // gehalten und frei gleich weit gesucht; frei muss auch E_ph / E_ah erfüllt sein
+    const soft = suggestEarthWays(wall({ H: 2, T: 1, gws: 0.5, active: [[20, 19, 21]] }), ev);
+    const peat = suggestEarthWays(wall({ H: 4, T: 0.8, gws: 3, active: [[20, 20, 27, 5]], passive: [[1.5, 20, 27, 15], [20, 15, 15]] }), ev);
+    checks.push(check(!soft.deeper.ok && !soft.free.ok && soft.deeper.max === 5 && soft.free.max === 5 && near(peat.deeper.T, 8.95) && near(peat.free.T, 8.95) && peat.free.T0 < 5
+      && text(earthSuggestBarHtml(soft)).includes('Auch T = 5.00 m reicht nicht. Wand ist oben gehalten') && !text(earthSuggestBarHtml(soft)).includes('Auch das ist')
+      && text(earthSuggestBarHtml(suggestEarthWays(wall({ H: 2, T: 5, gws: 0, active: [[20, 19, 18]] }), ev))).includes('Tiefer ist hier keine Lösung mehr: T = 5.00 m ist schon mehr als das Doppelte der Wandhöhe H.'), 'Erddruck: Suche für beide Wände gleich weit, kein „frei genügt, gehalten nicht“'));
+    // das Suchende hängt nicht an T: Nach dem Übernehmen darf die Karte keine Tiefe nennen, die die Leiste ausschloss
+    const clay = wall({ H: 4, T: 1, gws: 0.4, active: [[20, 21, 26]] });
+    const wc = suggestEarthWays(clay, ev);
+    const after = suggestFreeStanding({ ...clay, T: wc.deeper.T }, ev);
+    checks.push(check(wc.deeper.ok && !wc.free.ok && wc.free.max === 9 && !after.ok && after.max === 9 && text(earthSuggestBarHtml(wc)).includes('Auch T = 9.00 m reicht nicht: Die Wand oben halten.'),
+      `Erddruck: Leiste und Karte sagen dasselbe, auch nach dem Übernehmen von T = ${wc.deeper.T} m`));
+    // Suche der frei stehenden Wand an frei erfundenen Verläufen: Momente erst ab 1.0 m, wieder zu klein bei 1.5 m, dann ab 2.0 m; Kräfte nur kurz erfüllt
+    const fake = (stands, fits2) => (m) => ({ ok: fits2(m.T), value: 2, required: 1.35, hold: stands(m.T) ? 2 : 1, tip: 1.5, withWater: false });
+    const from = (a) => (T) => T >= a - 1e-9;
+    const probe = (stands, fits2) => suggestFreeStanding({ mode: 'earth', H: 2, T: 0.5, layers: [] }, fake(stands, fits2));
+    const again = probe((T) => (T >= 1 - 1e-9 && T < 1.5 - 1e-9) || T >= 2 - 1e-9, from(1.45));
+    const narrow = probe(from(1), (T) => (T >= 1.2 - 1e-9 && T < 1.4 - 1e-9) || T >= 3 - 1e-9);
+    checks.push(check(near(probe(from(1), from(0)).T, 1.2) && near(again.T0, 2, 1e-3) && near(again.T, 2.4) && near(narrow.T, 3) && near(probe(from(1.01), from(0)).T0, 1.01, 1e-3),
+      `Erddruck, frei stehend: 1.2 · T0 vom letzten Beginn an (${again.T} m), ein Fenster unter 0.30 m zählt nicht (${narrow.T} m)`));
+    const until = probe(from(1), (T) => T < 2.5 - 1e-9);
+    checks.push(check(near(until.T, 1.2) && near(until.bandTo, 2.45) && probe(from(1), from(0)).bandTo === null && text(earthSuggestBarHtml({ ...w, free: { ...until, T: 2 } })).includes('dazu 20 % Von T = 2.00 m bis 2.45 m reicht es; etwas tiefer nicht mehr. Mit T = 1.65 m')
+      && text(freeStandingHtml({ ...until, share: 0.5 })).includes('nötig wäre überschlägig T = 1.20 m (nicht tiefer als 2.45 m). Die Wand ist noch zu bemessen.'),
+      'Erddruck, frei stehend über weichem Boden: der Hinweis nennt das Ende'));
+    // Leiste
+    const bar = earthSuggestBarHtml(w);
+    const kinds = [...bar.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]).join(' ');
+    checks.push(check(kinds === 'free embedment dig strip' && (bar.match(/small primary/g) || []).length === 1 && /small primary" data-action="suggest-apply" data-kind="free"/.test(bar)
+      && text(bar).includes('Mit T = 1.65 m würde sie kippen: Der Boden vor der Wand liefert nur 37 % des nötigen Moments.') && text(bar).includes('Nur eine Schätzung: Die Bemessung ergibt meist eine grössere Tiefe.') && text(bar).includes('Auch das ist noch keine Bemessung') && bar.includes('Aushub 0.15 m weniger tief') && bar.includes('Gelände hinter der Wand 0.40 m abtragen')
+      && !/Wasser|Grundbruch/.test(text(bar)), 'Leiste Erddruck: frei stehend und oben gehalten getrennt, ein Hauptknopf'));
+    const wetText = text(earthSuggestBarHtml(ww));
+    checks.push(check(wetText.includes('Wasser vor und hinter der Wand (nicht nur in der Grube) bis 0.50 m unter die Sohle abgesenkt: Dann genügt T = 2.10 m statt 3.70 m.') && wetText.includes('hydraulische Grundbruch') && earthSuggestBarHtml(ww).includes('E<sub>ah,ges</sub>') && !/NaN|undefined|null/.test(wetText + text(bar)), 'Leiste Erddruck mit Wasser: Satz zum Absenken, E_ah,ges'));
+    checks.push(check(text(earthSuggestBarHtml(wsh)).includes('Bis T = 2.40 m reicht es nicht, tiefer reichen die eingegebenen Schichten nicht.') && /small primary" data-action="suggest-apply" data-kind="embedment"/.test(earthSuggestBarHtml(wsh)) && earthSuggestBarHtml(null) === '',
+      'Leiste Erddruck, Schichten enden: Grund genannt, Hauptknopf bei der gehaltenen Wand; ohne Vorschlag leer'));
+    // Karte
+    const card = (T) => { const m = { ...dry, T }; return text(earthHtml(compute(m, all).ep, { free: suggestFreeStanding(m, ev) })); };
+    checks.push(check(card(1.65).includes('– genügt für die waagrechten Kräfte') && card(1.65).includes('Frei stehend würde sie kippen: Der Boden vor der Wand liefert nur 37 % des nötigen Moments, nötig wäre überschlägig T = 3.25 m. Die Wand ist noch zu bemessen.')
+      && card(3).includes('nur knapp im Gleichgewicht, mit dem üblichen Zuschlag von 20 % wären es überschlägig T = 3.25 m.') && !card(3.25).includes('rei stehend') && !card(1.5).includes('rei stehend') && card(1.5).includes('– Einbindung genügt nicht')
+      && !card(1.65).includes('Grundbruch') && text(earthHtml(compute({ ...wet, T: 6.1 }, all).ep)).includes('Der hydraulische Grundbruch kann mehr Tiefe verlangen') && !text(earthHtml(compute(wet, all).ep)).includes('Grundbruch'),
+    'Karte Erddruck: Hinweis zum Kippen nur, wenn E_ph / E_ah erfüllt ist und die Tiefe frei stehend nicht reicht'));
+    setLanguage('en', { store: false });
+    const en = [w, ww, wsh, wh].map((x) => text(earthSuggestBarHtml(x))).join(' ') + card(1.65) + card(3);
+    const german = en.match(/[äöüÄÖÜß„]|\b(Wand|Aushub|Einbindetiefe|Spriesse|bisher|kippen|Gelände|Wasser|Auflast)\b/);
+    checks.push(check(!german && en.includes('it would tip over') && en.includes('Limit the surcharge') && en.includes('tot') && en.includes('behind the wall (not only inside the pit)') && en.includes('hydraulic heave'), `Erddruck, neue Texte auf Englisch${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsvorschläge: Erddruck, frei stehende und oben gehaltene Wand', checks };
+}
+
 async function barGroup() {
   const checks = [];
   const keep = lang();
@@ -1262,5 +1489,5 @@ async function barGroup() {
 }
 
 export async function testGroups() {
-  return [await slopeGroup(), await spaceGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), sheetGroup(), await barGroup()];
+  return [await slopeGroup(), await spaceGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), earthWaysGroup(), sheetGroup(), await barGroup()];
 }

@@ -33,7 +33,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
-import { suggestSlope, suggestFooting, suggestWallSite, WALL_SITE, WALL_FILL, suggestEmbedment, suggestSheet, SHEET_LONG, SHEET_FREE } from './suggest.js';
+import { suggestSlope, suggestFooting, suggestWallSite, WALL_SITE, WALL_FILL, suggestEarthWays, suggestFreeStanding, suggestSheet, SHEET_LONG, SHEET_FREE } from './suggest.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1314,7 +1314,7 @@ export function ratioHtml(ratio, withWater = false) {
   const good = !!ratio.ok;
   const shown = verdictShown(ratio.value, ratio.required, good);
   return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah${withWater ? `,${esc(L('ges', 'tot'))}` : ''}</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${shown.value} ${good ? '≥' : '&lt;'} ${shown.limit} ${good ? '✓' : '✗'} `
-    + `<span>${esc(good ? L('– Einbindung genügt', '– embedment is sufficient') : L('– Einbindung genügt nicht', '– embedment is not sufficient'))}</span></p>`;
+    + `<span>${esc(good ? L('– genügt für die waagrechten Kräfte', '– sufficient for the horizontal forces') : L('– Einbindung genügt nicht', '– embedment is not sufficient'))}</span></p>`;
 }
 
 // Erddruck-Tabellen nach dem Schema EP (docs/web/ARCHITEKTUR.md). colorOf(layerId) → Farbnummer der Schicht
@@ -1322,7 +1322,8 @@ export function ratioHtml(ratio, withWater = false) {
 const notLoadedText = () => L('Nicht geladen – siehe die Meldung bei der Skizze.', 'Not loaded – see the message by the sketch.');
 const pendingNote = (text) => `<p class="gb-empty">${esc(failedNow() ? notLoadedText() : text)}</p>`;
 
-export function earthHtml(ep, { decimals = 2, colorOf = null, available = true } = {}) {
+// free: frei stehend reicht die Tiefe nicht (suggestFreeStanding), sonst null
+export function earthHtml(ep, { decimals = 2, colorOf = null, available = true, free = null } = {}) {
   if (!available) return pendingNote(L('Die Erddruck-Tabelle erscheint, sobald die Berechnung geladen ist.', 'The earth pressure table appears as soon as the calculation has been loaded.'));
   if (!ep || !ep.ok) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
   const parts = [];
@@ -1333,7 +1334,7 @@ export function earthHtml(ep, { decimals = 2, colorOf = null, available = true }
   if (ep.water && list(ep.water.parts).length) parts.push(waterTable(ep.water, decimals));
   parts.push(polygonTable(ep.polygon, decimals));
   // E_ph/E_ah gehört zur Wand mit Einbindung; die Spundwand weist Kap. 8 nach, die Stützmauer Kippen/Gleiten
-  if (ep.mode !== 'wall' && ep.mode !== 'sheetPile') parts.push(ratioHtml(ep.ratio, !!(ep.polygon && ep.polygon.active && ep.polygon.active.withWater)));
+  if (ep.mode !== 'wall' && ep.mode !== 'sheetPile') parts.push(ratioHtml(ep.ratio, !!(ep.polygon && ep.polygon.active && ep.polygon.active.withWater)) + (ep.ratio && ep.ratio.ok ? freeStandingHtml(free) + (ep.water && ep.water.E > 0 ? `<p class="gb-note">${esc(heaveText())}</p>` : '') : ''));
   const html = parts.filter(Boolean).join('');
   return html || `<p class="gb-empty">${esc(L('Kein Erddruck: Die Schichten ergeben keine Kraft.', 'No earth pressure: the layers give no force.'))}</p>`;
 }
@@ -2019,10 +2020,98 @@ export function wallSuggestItems(sug) {
 export function earthSuggestItems(sug) {
   if (!sug) return [];
   const ratio = `E<sub>ph</sub> / E<sub>ah${sug.withWater ? `,${esc(L('ges', 'tot'))}` : ''}</sub>`;
+  // Weiter unten gibt es kein Ergebnis: „Tiefer reicht nicht“ wäre dort falsch (30.12.2026)
+  if (!sug.ok && sug.limited) {
+    return [{ kind: 'embedment', ok: false, text: `${esc(L(`Bis T = ${fx(sug.max, 2)} m ist`, `Down to T = ${fx(sug.max, 2)} m,`))} ${ratio} ${esc(sug.limited === 'layers'
+      ? L('zu klein, tiefer reichen die eingegebenen Schichten nicht. Weitere Schichten eingeben oder „Unterste Schicht fortsetzen“ einschalten.', 'is too small, and the entered layers do not reach deeper. Enter further layers or switch on “Continue the lowest layer”.')
+      : L('zu klein. Tiefer lässt es sich nicht rechnen: Für eine Schicht darunter ist der Erddruckbeiwert nicht definiert.', 'is too small. Deeper it cannot be calculated: the earth pressure coefficient of a layer below is not defined.'))}` }];
+  }
+  // T liegt schon am Ende der Suche (suggest.js depthEnd)
+  if (!sug.ok && sug.T0 >= sug.max - 1e-9) return [{ kind: 'embedment', ok: false, text: esc(L(`Tiefer ist hier keine Lösung mehr: T = ${fx(sug.T0, 2)} m ist schon mehr als das Doppelte der Wandhöhe H.`, `Going deeper is no solution here: T = ${fx(sug.T0, 2)} m is already more than twice the wall height H.`)) }];
   if (!sug.ok) return [{ kind: 'embedment', ok: false, text: `${esc(L(`Tiefer allein reicht nicht: auch mit T = ${fx(sug.max, 2)} m ist`, `Deeper alone is not enough: even with T = ${fx(sug.max, 2)} m`))} ${ratio} ${esc(L('zu klein.', 'is too small.'))}` }];
   const shown = verdictShown(sug.value, sug.required, true);
-  return [{ kind: 'embedment', ok: true, cost: 0, button: esc(L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(sug.T, 2)} m`)),
+  // Weiche Schicht unter der festen: Die Tiefe gilt nur in einem Fenster
+  const note = Number.isFinite(sug.bandTo) ? esc(L(`Von T = ${fx(sug.T, 2)} m bis ${fx(sug.bandTo, 2)} m ist der Nachweis erfüllt; etwas tiefer nicht mehr.`, `From T = ${fx(sug.T, 2)} m to ${fx(sug.bandTo, 2)} m the check is satisfied; slightly deeper it is not.`)) : '';
+  return [{ kind: 'embedment', ok: true, cost: 0, note, button: esc(L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(sug.T, 2)} m`)),
     result: `${wasText(`${fx(sug.T0, 2)} m`)} → ${ratio} = ${shown.value} ≥ ${shown.limit}` }];
+}
+
+// Leiste beim Erddruck (Ja des Nutzers 30.12.2026): E_ph / E_ah vergleicht nur die waagrechten Kräfte, darum getrennt nach frei
+// stehender und oben gehaltener Wand. ways: suggestEarthWays
+const sharePct = (x) => `${Math.max(0, Math.min(99, Math.round(x * 100)))} %`;
+export function earthSuggestBarHtml(ways) {
+  if (!ways || !ways.deeper) return '';
+  const { deeper, free } = ways;
+  const line = (html) => `<p class="gb-muted">${html}</p>`;
+  const group = (title, rows, notes) => `<h4 class="gb-sbar-group">${esc(title)}</h4>`
+    + (rows.length ? `<ol class="gb-sbar-list">${rows.map((row) => `<li><button type="button" class="small${row.primary ? ' primary' : ''}" data-action="suggest-apply" data-kind="${row.kind}">${row.button}</button> <span class="gb-sbar-result">${row.result}</span></li>`).join('')}</ol>` : '')
+    + notes.map(line).join('');
+  const parts = [`<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>`,
+    `<p class="gb-sbar-lead">${esc(L('Der Nachweis vergleicht nur die waagrechten Kräfte. Entscheidend ist zuerst, ob die Wand oben gehalten ist.', 'The check only compares the horizontal forces. What matters first is whether the wall is held at the top.'))}</p>`];
+  if (free) {
+    const rows = [];
+    const notes = [];
+    if (free.ok) {
+      rows.push({ kind: 'free', primary: true, button: esc(L(`Einbindetiefe T = ${fx(free.T, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(free.T, 2)} m`)),
+        result: esc(L('überschlägig: Momente um den Wandfuss im Gleichgewicht, dazu 20 %', 'approximate: moments about the wall toe in equilibrium, plus 20 %')) });
+      if (free.bandTo) notes.push(esc(L(`Von T = ${fx(free.T, 2)} m bis ${fx(free.bandTo, 2)} m reicht es; etwas tiefer nicht mehr.`, `From T = ${fx(free.T, 2)} m to ${fx(free.bandTo, 2)} m it is enough; slightly deeper it is not.`)));
+      if (deeper.ok && Number.isFinite(ways.share) && deeper.T < free.T - 1e-9) {
+        notes.push(esc(ways.share < 1
+          ? L(`Mit T = ${fx(deeper.T, 2)} m würde sie kippen: Der Boden vor der Wand liefert nur ${sharePct(ways.share)} des nötigen Moments.`, `With T = ${fx(deeper.T, 2)} m it would tip over: the soil in front provides only ${sharePct(ways.share)} of the required moment.`)
+          : L(`Mit T = ${fx(deeper.T, 2)} m wäre sie nur knapp im Gleichgewicht, ohne den Zuschlag von 20 %.`, `With T = ${fx(deeper.T, 2)} m it would only just be in equilibrium, without the additional 20 %.`)));
+      }
+      // die Spundwand (Kap. 8) rechnet vorsichtiger als dieser Überschlag, unverankert aber nur einheitlichen Boden ohne Kohäsion
+      notes.push(esc(L('Nur eine Schätzung: Die Bemessung ergibt meist eine grössere Tiefe. Bei einheitlichem Boden ohne Kohäsion und waagrechtem Gelände macht sie die Berechnung „Spundwand“.', 'Only an estimate: the design usually gives a greater depth. For uniform soil without cohesion and level ground the “Sheet pile wall” calculation does it.')));
+    } else notes.push(esc(freeFailText(free, deeper.ok)));
+    parts.push(group(L('Wand steht frei, ohne Anker oder Spriesse', 'Wall stands free, without anchor or strut'), rows, notes));
+  }
+  const [item] = earthSuggestItems(deeper);
+  const verdict = (o) => {
+    const shown = verdictShown(o.value, o.required, true);
+    return `E<sub>ph</sub> / E<sub>ah${o.withWater ? `,${esc(L('ges', 'tot'))}` : ''}</sub> = ${shown.value} ≥ ${shown.limit}`;
+  };
+  const rows = [];
+  const notes = [];
+  if (item.ok) rows.push({ kind: 'embedment', primary: !(free && free.ok), button: item.button, result: item.result });
+  if (ways.load) rows.push({ kind: 'load', button: esc(L(`Auflast auf ${pl(ways.load.q)} kN/m² begrenzen`, `Limit the surcharge to ${pl(ways.load.q)} kN/m²`)), result: `${wasText(`${pl(ways.load.q0)} kN/m²`)} → ${verdict(ways.load)}` });
+  if (ways.dig) rows.push({ kind: 'dig', button: esc(L(`Aushub ${fx(ways.dig.d, 2)} m weniger tief`, `Excavate ${fx(ways.dig.d, 2)} m less deep`)), result: `${verdict(ways.dig)} · ${esc(L('Wand bleibt gleich lang', 'wall length unchanged'))}` });
+  if (ways.strip) rows.push({ kind: 'strip', button: esc(L(`Gelände hinter der Wand ${fx(ways.strip.d, 2)} m abtragen`, `Lower the ground behind the wall by ${fx(ways.strip.d, 2)} m`)), result: `${verdict(ways.strip)} · ${esc(L('braucht Platz hinter der Wand', 'needs space behind the wall'))}` });
+  if (item.ok && item.note) notes.push(item.note);
+  if (!item.ok) notes.push(item.text);
+  const water = ways.water;
+  if (water && (water.ok || !deeper.ok || water.T < deeper.T - 1e-9)) {
+    const enough = water.ok ? L('Dann genügt die heutige Tiefe.', 'Then the present depth is sufficient.')
+      : deeper.ok ? L(`Dann genügt T = ${fx(water.T, 2)} m statt ${fx(deeper.T, 2)} m.`, `Then T = ${fx(water.T, 2)} m is sufficient instead of ${fx(deeper.T, 2)} m.`)
+        : L(`Dann genügt T = ${fx(water.T, 2)} m.`, `Then T = ${fx(water.T, 2)} m is sufficient.`);
+    notes.push(esc(`${L('Wasser vor und hinter der Wand (nicht nur in der Grube) bis 0.50 m unter die Sohle abgesenkt:', 'Water lowered in front of and behind the wall (not only inside the pit) to 0.50 m below excavation level:')} ${enough} ${L('Setzungen beim Nachbarn und die Bewilligung beachten.', 'Mind settlements of neighbouring buildings and the permit.')}`));
+  }
+  parts.push(group(L('Wand ist oben gehalten: Anker, Spriesse oder Decke', 'Wall is held at the top: anchor, strut or slab'), rows, notes));
+  const some = rows.length > 0 || Boolean(free && free.ok);
+  parts.push(`<p class="gb-muted gb-sbar-note">${esc(`${rows.length ? L('Auch das ist noch keine Bemessung: Anker, Spriessen und Einbindung rechnet die Berechnung „Spundwand“, dort kann T grösser werden.', 'This is not a design yet either: the “Sheet pile wall” calculation designs anchors, struts and embedment, and T may become greater there.') : L('Anker, Spriessen und Einbindung rechnet die Berechnung „Spundwand“.', 'The “Sheet pile wall” calculation designs anchors, struts and embedment.')}${ways.heave ? ` ${heaveText()}` : ''}${some ? ` ${L('Je Knopf ist nur eine Massnahme gerechnet; ↶ macht sie rückgängig.', 'Each button covers only one measure; ↶ undoes it.')}` : ''}`)}</p>`);
+  return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
+}
+
+// Keine Tiefe für die frei stehende Wand gefunden (suggestFreeStanding, ok false)
+function freeFailText(free, held) {
+  const T = fx(free.max, 2);
+  if (free.limited === 'layers') return L(`Bis T = ${T} m reicht es nicht, tiefer reichen die eingegebenen Schichten nicht.`, `Down to T = ${T} m it is not enough, and the entered layers do not reach deeper.`);
+  if (free.limited) return L(`Bis T = ${T} m reicht es nicht, tiefer lässt es sich nicht rechnen: Für eine Schicht darunter ist der Erddruckbeiwert nicht definiert.`, `Down to T = ${T} m it is not enough; deeper it cannot be calculated: the earth pressure coefficient of a layer below is not defined.`);
+  return held ? L(`Auch T = ${T} m reicht nicht: Die Wand oben halten.`, `Even T = ${T} m is not enough: hold the wall at the top.`) : L(`Auch T = ${T} m reicht nicht.`, `Even T = ${T} m is not enough.`);
+}
+
+// Wasser über der Sohle: E_ph / E_ah sagt nichts zum hydraulischen Grundbruch (Leiste und Karte)
+const heaveText = () => L('Das Wasser steht über der Sohle: Der hydraulische Grundbruch kann mehr Tiefe verlangen, ihn prüft die Berechnung „Spundwand“.', 'The water stands above excavation level: hydraulic heave may require more depth; the “Sheet pile wall” calculation checks it.');
+
+// Karte: E_ph / E_ah ist erfüllt, frei stehend reicht die Tiefe aber nicht (suggestFreeStanding)
+export function freeStandingHtml(free) {
+  if (!free || !Number.isFinite(free.share)) return '';
+  const upTo = free.bandTo ? L(` (nicht tiefer als ${fx(free.bandTo, 2)} m)`, ` (not deeper than ${fx(free.bandTo, 2)} m)`) : '';
+  const text = free.share < 1
+    ? L(`Frei stehend würde sie kippen: Der Boden vor der Wand liefert nur ${sharePct(free.share)} des nötigen Moments${free.ok ? `, nötig wäre überschlägig T = ${fx(free.T, 2)} m${upTo}` : ''}.`,
+      `Standing free it would tip over: the soil in front provides only ${sharePct(free.share)} of the required moment${free.ok ? `; roughly T = ${fx(free.T, 2)} m${upTo} would be needed` : ''}.`)
+    : L(`Frei stehend ist sie nur knapp im Gleichgewicht${free.ok ? `, mit dem üblichen Zuschlag von 20 % wären es überschlägig T = ${fx(free.T, 2)} m${upTo}` : ', ohne den üblichen Zuschlag von 20 %'}.`,
+      `Standing free it is only just in equilibrium${free.ok ? `; with the usual additional 20 % it would be roughly T = ${fx(free.T, 2)} m${upTo}` : ', without the usual additional 20 %'}.`);
+  return `<p class="gb-note">${esc(`${L('Das gilt für eine oben gehaltene Wand (Anker, Spriesse, Decke).', 'This applies to a wall held at the top (anchor, strut, slab).')} ${text} ${L('Die Wand ist noch zu bemessen.', 'The wall still has to be designed.')}`)}</p>`;
 }
 
 // Spundwand: die Einbindetiefe reicht nicht (T < T_massg) – derselbe Weg wie der Knopf in der Karte (sheet-adopt)
@@ -5367,7 +5456,7 @@ function renderResults() {
   const d = model.view.decimals;
   const avail = available();
   $('epTitle').textContent = model.mode === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : T('epTitle');
-  setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth }));
+  setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth, free: freeStandingNow() }));
   if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T, picture: anchoredPicture(last.sheet), earthReady: Boolean(last.ep && last.ep.ok && isBeamWall(model)) }));
   if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
   if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope, suggest: slopeSuggestRun() }));
@@ -5832,11 +5921,16 @@ function wallSuggestionNow() {
 
 // E_ph / E_ah eines Modells für die Vorschläge, oder null. Fehlt einer Schicht der Beiwert (ep.errors, z. B. β > φ), ist E_ah
 // zu klein und das Verhältnis zu gut: kein Vorschlag (Änderungsprüfung 20.12.2026)
-export function embedmentRatio(result) {
+// always: auch wenn E_ah null ist und es darum kein Verhältnis gibt (value null, ok)
+export function embedmentRatio(result, { always = false } = {}) {
   const ep = result && result.ep;
-  if (!ep || result.blocked || !ep.ratio || (Array.isArray(ep.errors) && ep.errors.length)) return null;
-  const { ok, value, required } = ep.ratio;
-  return { ok, value, required, withWater: Boolean(ep.polygon && ep.polygon.active && ep.polygon.active.withWater) };
+  if (!ep || result.blocked || (Array.isArray(ep.errors) && ep.errors.length)) return null;
+  if (!ep.ratio && !(always && ep.active && ep.passive)) return null;
+  const { ok, value, required } = ep.ratio || { ok: !(ep.active.E > 0 || (ep.water && ep.water.E > 0)), value: null, required: null };
+  // hold, tip: Momente der waagrechten Kräfte um den Wandfuss (kNm/m) für die frei stehende Wand
+  const toe = ep.H + ep.T;
+  const moment = (side) => (side && side.E > 0 ? side.E * (toe - side.z) : 0);
+  return { ok, value, required, hold: moment(ep.passive), tip: moment(ep.active) + moment(ep.water), withWater: Boolean(ep.polygon && ep.polygon.active && ep.polygon.active.withWater) };
 }
 
 function sheetSuggestionNow() {
@@ -5845,11 +5939,21 @@ function sheetSuggestionNow() {
   return cachedSuggestion('sheet', () => suggestSheet(clone(state.model), mods.sheet.solveSheetPileDepth));
 }
 
+const balanceOf = (model) => embedmentRatio(compute(model, mods), { always: true });
+
 function embedmentSuggestion() {
   if (state.model.mode !== 'earth' || !mods.earth) return null;
   const now = embedmentRatio(state.last);
   if (!now || now.ok) return null;
-  return cachedSuggestion('embedment', () => suggestEmbedment(clone(state.model), (model) => embedmentRatio(compute(model, mods))));
+  return cachedSuggestion('embedment', () => suggestEarthWays(clone(state.model), balanceOf));
+}
+
+// Karte: E_ph / E_ah erfüllt, aber frei stehend zu wenig tief
+function freeStandingNow() {
+  if (state.model.mode !== 'earth' || !mods.earth) return null;
+  const now = embedmentRatio(state.last);
+  if (!now || !now.ok) return null;
+  return cachedSuggestion('free', () => suggestFreeStanding(clone(state.model), balanceOf));
 }
 
 // Böschung: die Suche startet von selbst, sobald die Eingabe kurz ruht (beim Tippen nicht bei jeder Taste)
@@ -5896,6 +6000,7 @@ function renderSuggestBar() {
   const model = state.model;
   const last = state.last || {};
   let items = [];
+  let own = null;
   let running = false;
   let manual = false;
   let n = 0;
@@ -5914,7 +6019,7 @@ function renderSuggestBar() {
     } else if (model.mode === 'wall') {
       items = wallSuggestItems(wallSuggestionNow());
     } else if (model.mode === 'earth') {
-      items = earthSuggestItems(embedmentSuggestion());
+      own = earthSuggestBarHtml(embedmentSuggestion());
     } else if (model.mode === 'sheetPile' && last.sheet) {
       items = sheetOptionItems(sheetSuggestionNow(), { T: model.T, H: model.H });
       if (!items.length) items = sheetSuggestItems(model.T, sheetDepthOffer(last.sheet), sheetTooShort(last.sheet), sheetCaseChange(last.sheet));
@@ -5923,7 +6028,7 @@ function renderSuggestBar() {
   const before = bar.offsetHeight;
   // der Satz zum kleinen Bruch nur zusammen mit Vorschlägen oder dem Suchknopf (sonst blinkte er beim Tippen)
   const lead = model.mode === 'slope' && (manual || running || items.length) ? slopeEdgeText(last.slope) : '';
-  setHtml(bar, manual ? slopeSearchBarHtml(lead) : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', space: model.mode === 'slope', lead, site: model.mode === 'footing', sheet: model.mode === 'sheetPile' && items.some((item) => String(item.kind).startsWith('sheet-')) }));
+  setHtml(bar, own !== null ? own : manual ? slopeSearchBarHtml(lead) : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', space: model.mode === 'slope', lead, site: model.mode === 'footing', sheet: model.mode === 'sheetPile' && items.some((item) => String(item.kind).startsWith('sheet-')) }));
   // die Skizze misst ihren Platz mit der Leiste: wächst oder schrumpft sie, neu zeichnen (Prüfrunde 10.12.2026: die
   // Karte lief auf grossen Bildschirmen bis 176 px über das Fenster, bis sich die Fenstergrösse änderte)
   const h = bar.offsetHeight;
@@ -5967,11 +6072,20 @@ function applySuggestion(kind) {
     if (!option) return;
     patch = option.patch;
     text = footingAdoptText(sug, kind);
+  } else if (state.model.mode === 'earth' && ['free', 'load', 'dig', 'strip'].includes(kind)) {
+    const ways = embedmentSuggestion();
+    const way = ways && ways[kind];
+    if (!way || !way.patch) return;
+    patch = way.patch;
+    if (kind === 'free') text = L(`Einbindetiefe T = ${fx(way.T, 2)} m übernommen (geschätzt, noch zu bemessen)`, `Embedment depth T = ${fx(way.T, 2)} m adopted (estimate, still to be designed)`);
+    else if (kind === 'load') text = L(`Auflast q = ${pl(way.q)} kN/m² übernommen`, `Surcharge q = ${pl(way.q)} kN/m² adopted`);
+    else if (kind === 'dig') text = L(`Aushub ${fx(way.d, 2)} m weniger tief übernommen`, `Excavation ${fx(way.d, 2)} m less deep adopted`);
+    else text = L(`Gelände hinter der Wand ${fx(way.d, 2)} m tiefer übernommen`, `Ground behind the wall ${fx(way.d, 2)} m lower adopted`);
   } else if (kind === 'embedment') {
-    const sug = embedmentSuggestion();
+    const sug = embedmentSuggestion()?.deeper;
     if (!sug || !sug.ok) return;
     patch = sug.patch;
-    text = L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernommen`, `Embedment depth T = ${fx(sug.T, 2)} m adopted`);
+    text = L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernommen (noch zu bemessen)`, `Embedment depth T = ${fx(sug.T, 2)} m adopted (still to be designed)`);
   } else if (state.model.mode === 'wall') {
     const sug = wallSuggestionNow();
     const option = sug && sug.options.find((o) => (o.id || o.kind) === kind && o.ok && o.patch);

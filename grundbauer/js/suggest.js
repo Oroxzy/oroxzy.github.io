@@ -32,7 +32,13 @@
 //     bleibt gleich), big (Mass unüblich, steht grau), soil und concrete (Aushub und Beton in m³/m), space (mehr Platz in m), pit (Baugrube für den Kies).
 //     Texte: app.js wallSuggestItems
 //   suggestEmbedment(model, evaluate) → { ok, T, T0, value, required, patch } | null: Erddruck mit passiver Seite,
-//     kleinste Einbindetiefe T auf 5 cm mit E_ph / E_ah ≥ erforderlich; evaluate(model) → { ok, value, required } | null
+//     kleinste Einbindetiefe T auf 5 cm, bei der E_ph / E_ah ≥ erforderlich ist und mindestens 0.30 m weit (oder bis zum Ende der Suche) bleibt; evaluate(model) → { ok, value, required } | null
+//     bandTo: etwas tiefer als bandTo ist der Nachweis nicht mehr erfüllt (weiche Schicht unter der festen), sonst null
+//     ok = false: bis T = max nicht erfüllt; limited sagt, warum es unter max nicht weitergeht: 'layers' (die Schichten
+//     enden dort, „Unterste Schicht fortsetzen“ ist aus) | 'coef' (Beiwert einer Schicht darunter nicht definiert) | null
+//   suggestFreeStanding(model, evaluate) → { ok, T, T0, share, value, required, bandTo, patch } | { ok: false, share, max, limited } | null: Tiefe der
+//     frei stehenden Wand (Momente um den Wandfuss, dazu 20 %); evaluate liefert dafür auch hold und tip (kNm/m), auch ohne Verhältnis (value null)
+//   suggestEarthWays(model, evaluate) → { deeper, free, share, dig, strip, load, water, heave } | null: alle Wege beim Erddruck
 //   gridSearch(v0, step, max, test) → { value, result } | null: kleinster Wert auf dem Raster über v0 (siehe unten)
 //   suggestFooting(model, computeFooting) → FootingSuggest | null (Vorschläge wie auf der Baustelle, 30.12.2026)
 //     null: kein Ergebnis, ohne Last oder alles erfüllt. Sonst { options: [Option], strip, from, s0, layer0, inclined,
@@ -42,7 +48,7 @@
 //       centred) · long: Last in der Mitte, nur die längere Seite länger · width: breiter (Rechteck: b und l) · depth: tiefer
 //       Option = { kind, b, l, t, eb, el, VG, weight, volume (m³, Streifen m³/m), eta, s, layer, patch, cautions, rank }
 //       cautions: weak (weiche Schicht darunter trägt nicht), water, pit (Baugrube), wide
-import { clone, emptyModel, LIMITS, isBeamWall, suggestAnchors, resizeAnchors } from './model.js';
+import { clone, emptyModel, LIMITS, isBeamWall, suggestAnchors, resizeAnchors, nextId } from './model.js';
 
 const DEG = Math.PI / 180;
 export const SUGGEST = Object.freeze({
@@ -1063,6 +1069,21 @@ export function suggestWallSite(model, evaluate) {
 
 // ---------------------------------------------------------------- Erddruck: Einbindetiefe für E_ph / E_ah
 
+// So tief reichen die eingegebenen Schichten unter die Sohle, wenn die unterste nicht fortgesetzt wird (sonst unbegrenzt)
+function enteredEmbedment(model) {
+  if (model.continueLast !== false) return Infinity;
+  const sum = (side) => model.layers.filter((layer) => layer.side === side).reduce((s, layer) => s + layer.h, 0);
+  const passive = sum('passive');
+  return Math.min(sum('active') - model.H, passive > 0 ? passive : Infinity);
+}
+
+// Ende der Suche, gehalten und frei stehend gleich: tiefer als 2H + 1 m (mindestens 4 m) ist es keine Lösung mehr. Das Ende hängt nicht an T, sonst nennt die
+// Karte nach dem Übernehmen eine Tiefe, die die Leiste vorher ausschloss
+function depthEnd(model) {
+  const end = ceilStep(Math.max(3, 2 * (fin(model.H) ? model.H : 1)) + 1);
+  return Math.min(LIMITS.depth[1], model.T <= end ? end : ceilStep(model.T + 3));
+}
+
 export function suggestEmbedment(model, evaluate) {
   if (!model || model.mode !== 'earth' || !fin(model.T) || typeof evaluate !== 'function') return null;
   let base = null;
@@ -1073,16 +1094,50 @@ export function suggestEmbedment(model, evaluate) {
   }
   if (!base || base.ok) return null;
   const T0 = model.T;
-  const H = fin(model.H) ? model.H : 1;
-  const max = Math.min(LIMITS.depth[1], T0 + Math.max(3, 2 * H));
-  const hit = gridSearch(T0, SUGGEST.step, max, (T) => {
+  const max = depthEnd(model);
+  // Jede Stufe von oben, bis zum Ende der Suche (30.12.2026): Folgt vorn eine weiche Schicht auf eine feste, sinkt das Verhältnis
+  // mit der Tiefe zuerst wieder. Vorgeschlagen wird die kleinste Tiefe, ab der es mindestens 0.30 m weit oder bis zum Ende der Suche erfüllt bleibt (bandTo nennt
+  // das Ende); ein schmaleres Fenster ist auf der Baustelle nicht zu treffen und zählt nur, wenn es nichts anderes gibt.
+  // Die Sprünge 0, 1, 3, 7, … trafen einmal das Fenster und einmal nicht.
+  // Ohne Ergebnis (die Schichten enden, ein Beiwert fehlt) gibt es auch tiefer keines: dort hört die Suche auf, vorher hiess das
+  // „reicht nicht“. Die letzten cm bis dorthin zählen noch (Schichtende bei 1.64 m)
+  const step = SUGGEST.step;
+  const wide = (b) => b.to - b.value >= 0.3 - 1e-9;
+  let reached = T0;
+  let stop = null;
+  let hit = null;
+  let band = null;
+  const tryDepth = (T) => {
     const m = clone(model);
     m.T = T;
-    return evaluate(m);
-  });
+    let r = null;
+    try {
+      r = evaluate(m);
+    } catch (error) {
+      r = null;
+    }
+    if (!r) {
+      stop = T;
+      return false;
+    }
+    if (r.ok) hit = hit || { value: T, result: r };
+    else if (hit) {
+      const next = { ...hit, to: reached };
+      if (!band || (!wide(band) && wide(next))) band = next;
+      hit = null;
+    }
+    reached = T;
+    return true;
+  };
+  for (let T = round6(Math.floor(T0 / step + 1e-9) * step + step); reached < max - 1e-9 && tryDepth(Math.min(max, T)); T = round6(T + step));
+  for (let T = round6(Math.floor(reached * 100 + 1e-6) / 100 + 0.01), end = stop; end !== null && T < end - 1e-9 && tryDepth(T); T = round6(T + 0.01));
+  if (band && (!hit || wide(band))) hit = band;
   // withWater: Verhältnis mit Wasserdruck (E_ph / E_ah,ges), wie Kopf und Karte es bezeichnen
-  if (!hit) return { ok: false, T: null, T0, max, required: base.required, withWater: Boolean(base.withWater), patch: null };
-  return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, withWater: Boolean(hit.result.withWater), patch: { T: hit.value } };
+  if (!hit) {
+    const limited = stop === null ? null : stop > enteredEmbedment(model) + 1e-9 ? 'layers' : 'coef';
+    return { ok: false, T: null, T0, max: limited ? reached : max, limited, required: base.required, withWater: Boolean(base.withWater), patch: null };
+  }
+  return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, withWater: Boolean(hit.result.withWater), bandTo: hit.to ?? null, patch: { T: hit.value } };
 }
 
 // ---------------------------------------------------------------- Spundwand: was auf der Baustelle zur Wahl steht (Ja des Nutzers 30.12.2026)
@@ -1161,4 +1216,194 @@ export function suggestSheet(model, solve) {
     }
   }
   return { by: base.by, options };
+}
+
+// ---------------------------------------------------------------- Erddruck: frei stehende Wand, weitere Wege (30.12.2026)
+
+const holds = (r) => Boolean(r) && fin(r.hold) && fin(r.tip) && r.hold >= r.tip;
+const quiet = (evaluate, model) => {
+  try {
+    return evaluate(model);
+  } catch (error) {
+    return null;
+  }
+};
+
+// E_ph / E_ah vergleicht nur die waagrechten Kräfte. Eine frei stehende Wand (ohne Anker, Spriesse, Decke) muss auch um den Wandfuss
+// im Gleichgewicht sein. Überschlägig wie Blum: T0 aus hold = tip, dazu 20 %; bemessen wird in der Spundwand.
+// null: die Wand steht schon mit dem Zuschlag. T ist sonst tiefer als heute und erfüllt auch E_ph / E_ah (0.30 m weit oder bis zum Ende).
+// evaluate liefert hold und tip auch ohne Verhältnis (E_ah oder E_ph ist bei kleinem T noch null): Die Suche beginnt bei T = 5 cm
+export function suggestFreeStanding(model, evaluate) {
+  if (!model || model.mode !== 'earth' || !fin(model.T) || typeof evaluate !== 'function') return null;
+  const at = (T) => {
+    const m = clone(model);
+    m.T = T;
+    return quiet(evaluate, m);
+  };
+  const now = at(model.T);
+  if (!now || !fin(now.hold) || !(now.tip > 0)) return null;
+  const share = now.hold / now.tip;
+  const max = depthEnd(model);
+  const step = SUGGEST.step;
+  let reached = 0;
+  let stop = null;
+  let T0 = null;
+  let hit = null;
+  let bandTo = null;
+  const wide = () => Boolean(hit) && reached - hit.T >= 0.3 - 1e-9;
+  // weiter = true; Ende bei fehlendem Ergebnis (stop) oder wenn ein Vorschlag, der 0.30 m weit hält, wieder zu wenig ist (bandTo)
+  const visit = (T) => {
+    const r = at(T);
+    if (!r) {
+      stop = T;
+      return false;
+    }
+    if (wide() && !(holds(r) && r.ok)) {
+      bandTo = reached;
+      return false;
+    }
+    if (!holds(r)) {
+      T0 = null;
+      hit = null;
+    } else {
+      if (T0 === null) {
+        let lo = reached;
+        T0 = T;
+        for (let i = 0; i < 14; i++) { // auf rund 3 µm, darum unten 1e-5 Spiel
+          const mid = (lo + T0) / 2;
+          if (holds(at(mid))) T0 = mid;
+          else lo = mid;
+        }
+      }
+      if (!r.ok) hit = null;
+      else if (!hit && T > model.T + 1e-9 && T >= 1.2 * T0 - 1e-5) hit = { T, T0, r };
+    }
+    reached = T;
+    return true;
+  };
+  const enough = () => now.ok && share >= 1 && T0 !== null && model.T >= 1.2 * T0 - 1e-5;
+  let T = step;
+  for (; T <= model.T + 1e-9 && visit(T); T = round6(T + step));
+  if (enough()) return null;
+  if (stop === null) for (; T <= max + 1e-9 && visit(T); T = round6(T + step));
+  if (stop !== null) for (let c = round6(Math.floor(reached * 100 + 1e-6) / 100 + 0.01), end = stop; c < end - 1e-9 && visit(c); c = round6(c + 0.01));
+  if (!hit) return { ok: false, share, T: null, max: stop === null ? max : reached, limited: stop === null ? null : stop > enteredEmbedment(model) + 1e-9 ? 'layers' : 'coef', patch: null };
+  return { ok: true, share, T: hit.T, T0: hit.T0, value: hit.r.value, required: hit.r.required, withWater: Boolean(hit.r.withWater), bandTo, patch: { T: hit.T } };
+}
+
+// Alle Wege, wenn E_ph / E_ah nicht erfüllt ist: tiefer (suggestEmbedment) und frei stehend (suggestFreeStanding), dazu
+//   dig   { d, … }  Aushub um d weniger tief, höchstens 0.50 m; Wandkopf und Wandfuss bleiben
+//   strip { d, … }  Gelände hinter der Wand um d abtragen, höchstens ein Viertel der Höhe
+//   load  { q, … }  Auflast begrenzen, nur wenn 10 kN/m² oder mehr bleiben (übliche Annahme für Verkehr und Lager)
+//   water { gws, ok, T }  Hinweis: Grundwasser vor und hinter der Wand bis 0.50 m unter die Sohle abgesenkt genügt heute (ok) oder mit T
+//   heave  das Wasser steht über der Sohle: der hydraulische Grundbruch (Spundwand) kann mehr Tiefe verlangen
+// share: hold / tip mit der Tiefe aus deeper. evaluate wie bei suggestFreeStanding; null, wenn der Nachweis erfüllt ist
+export function suggestEarthWays(model, evaluate) {
+  if (!model || typeof evaluate !== 'function') return null;
+  const seen = new Map();
+  const byDepth = (m) => {
+    if (!seen.has(m.T)) seen.set(m.T, quiet(evaluate, m));
+    return seen.get(m.T);
+  };
+  const deeper = suggestEmbedment(model, byDepth);
+  if (!deeper) return null;
+  const change = (edit) => {
+    const m = clone(model);
+    if (edit(m) === false) return null;
+    const r = quiet(evaluate, m);
+    return r && r.ok && fin(r.value) ? { m, value: r.value, required: r.required, withWater: Boolean(r.withWater) } : null;
+  };
+  const first = (max, edit) => {
+    for (let d = SUGGEST.step; d <= max + 1e-9; d = round6(d + SUGGEST.step)) {
+      const found = change((m) => edit(m, d));
+      if (found) return { d, ...found };
+    }
+    return null;
+  };
+  const way = (found, keys) => {
+    if (!found) return null;
+    const { m, ...rest } = found;
+    return { ...rest, patch: Object.fromEntries(keys.map((key) => [key, m[key]])) };
+  };
+  const at = deeper.ok ? byDepth({ ...clone(model), T: deeper.T }) : null;
+  const ways = {
+    deeper, share: at && fin(at.hold) && at.tip > 0 ? at.hold / at.tip : null, free: suggestFreeStanding(model, byDepth),
+    dig: way(first(Math.min(0.5, model.H - 0.5), digLess), ['H', 'T', 'layers']),
+    strip: way(first(0.25 * model.H, stripGround), fin(model.gws) ? ['H', 'gws', 'layers'] : ['H', 'layers']),
+    load: null, water: null, heave: fin(model.gws) && model.gws < model.H - 1e-9,
+  };
+  const enough = (q) => quiet(evaluate, { ...clone(model), q })?.ok;
+  if (model.q > 10 && enough(10)) {
+    let lo = 10;
+    let hi = Math.ceil(model.q);
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (enough(mid)) lo = mid;
+      else hi = mid;
+    }
+    const found = change((m) => { m.q = lo; });
+    if (found) ways.load = { q: lo, q0: model.q, ...way(found, ['q']) };
+  }
+  if (fin(model.gws) && model.gws < model.H + 0.5) {
+    const m = clone(model);
+    m.gws = round6(model.H + 0.5);
+    const r = quiet(evaluate, m);
+    const sug = r && !r.ok ? suggestEmbedment(m, evaluate) : null;
+    if (r && (r.ok || (sug && sug.ok && sug.bandTo === null))) ways.water = { gws: m.gws, ok: Boolean(r.ok), T: r.ok ? model.T : sug.T };
+  }
+  return ways;
+}
+
+const sameSoil = (a, b) => a.gamma === b.gamma && a.phi === b.phi && a.c === b.c;
+
+// Sohle um d höher: Vor der Wand bleibt der gewachsene Boden stehen, also der hinter der Wand auf dieser Höhe (nicht die erste Schicht vorn)
+function digLess(m, d) {
+  const from = round6(m.H - d);
+  const own = m.layers.filter((layer) => layer.side === 'passive');
+  if (own.length) {
+    const active = m.layers.filter((layer) => layer.side === 'active');
+    const kept = [];
+    let top = 0;
+    active.forEach((layer, i) => {
+      const bottom = i === active.length - 1 ? Math.max(m.H, top + layer.h) : top + layer.h;
+      const h = round6(Math.min(bottom, m.H) - Math.max(top, from));
+      if (h > 1e-6) kept.push({ ...layer, side: 'passive', h });
+      top = bottom;
+    });
+    const last = kept[kept.length - 1];
+    if (last && sameSoil(last, own[0])) {
+      own[0].h = round6(own[0].h + last.h);
+      if (own[0].h > LIMITS.h[1] && m.T + d > LIMITS.h[1]) return false;
+      own[0].h = Math.min(own[0].h, LIMITS.h[1]);
+      kept.pop();
+    }
+    if (kept.some((layer) => layer.h < LIMITS.h[0]) || m.layers.length + kept.length > LIMITS.layers) return false;
+    kept.forEach((layer) => { layer.id = nextId(m.layers); m.layers.splice(m.layers.indexOf(own[0]), 0, layer); });
+  }
+  m.H = from;
+  m.T = round6(m.T + d);
+  return true;
+}
+
+// Gelände hinter der Wand um d tiefer, höchstens bis zum Grundwasser: es bleibt auf seiner Höhe
+function stripGround(m, d) {
+  if (fin(m.gws) && d > m.gws + 1e-9) return false;
+  const active = m.layers.filter((layer) => layer.side === 'active');
+  let left = d;
+  for (const layer of active) {
+    // die unterste Schicht läuft weiter, auch wenn weniger eingegeben ist, als abgetragen wird
+    if (m.continueLast !== false && layer === active[active.length - 1] && layer.h - left < LIMITS.h[0]) {
+      left = 0;
+      break;
+    }
+    const cut = Math.min(left, layer.h);
+    layer.h = round6(layer.h - cut);
+    left = round6(left - cut);
+  }
+  if (left > 1e-9) return false;
+  m.layers = m.layers.filter((layer) => layer.side !== 'active' || layer.h > 1e-9);
+  if (m.layers.some((layer) => layer.h < LIMITS.h[0]) || !m.layers.some((layer) => layer.side === 'active')) return false;
+  m.H = round6(m.H - d);
+  if (fin(m.gws)) m.gws = round6(m.gws - d);
+  return m.H >= LIMITS.H[0];
 }

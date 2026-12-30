@@ -1289,6 +1289,11 @@ async function familyGroup() {
     checks.push(check(!/\.inputs\s*\{[^}]*max-height/.test(css) && sharedCss.includes('100vh / var(--ui-zoom, 1)')
       && figCss.includes('max-height: calc(100vh / var(--ui-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("initZoom($('zoomControl'), wideChanged)") && !(css + figCss + appJs).includes('--gb-zoom'),
     'Schrift-Zoom: Eingabespalte (shared/app.css) und stehende Skizze teilen durch --ui-zoom und reichen auch bei 90 % und 125 % bis an den Fensterrand'));
+    // Erddruck: die hohe Leiste drückte die Skizze im Breitbild auf 209 px; Leiste, Karte und Knöpfe hängen an der Seite. „load“ gibt es
+    // auch bei der Böschung (Auflast abrücken), darum gelten die Knöpfe hier nur beim Erddruck
+    checks.push(check(/gb-stacked\.gb-mode-earth \{ max-height: max\(420px,/.test(figCss) && appJs.includes('free: freeStandingNow() }') && appJs.includes('own = earthSuggestBarHtml(embedmentSuggestion());')
+      && appJs.includes("} else if (state.model.mode === 'earth' && ['free', 'load', 'dig', 'strip'].includes(kind)) {"),
+    'Erddruck: Skizze im Breitbild mindestens 420 px hoch; Leiste, Kartenhinweis und die vier neuen Knöpfe sind angeschlossen, nur beim Erddruck'));
   }
   // Das Fenster „Skizze gross zeigen“ war bei 150 % breiter als der Bildschirm (320 px: 437 px)
   if (skCss && solUi) {

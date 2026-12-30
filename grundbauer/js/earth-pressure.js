@@ -718,10 +718,12 @@ export function computeEarthPressure(model, options = {}) {
   // E_ph / E_ah (aktiv inklusive Netto-Wasser wie Desktop)
   const pa = ep.polygon.active;
   const pp = ep.polygon.passive;
-  if (pa && pp && pa.Eh > 0 && pp.Eh > 0) {
+  // Boden vor der Wand, aber kein Erdwiderstand (γ′ = 0): Verhältnis 0, sonst fehlte das Urteil (30.12.2026). Ohne Boden vorn bleibt es beim Hinweis
+  const Eph = pp ? pp.Eh : 0;
+  if (pa && pa.Eh > 0 && (Eph > 0 || (model.mode === 'earth' && ep.passive && ep.passive.parts.length > 0))) {
     const required = Number.isFinite(model.ratioRequired) && model.ratioRequired > 0 ? model.ratioRequired : 1.35;
-    const value = pp.Eh / pa.Eh;
-    ep.ratio = { Eph: pp.Eh, Eah: pa.Eh, value, required, ok: value >= required };
+    const value = Eph / pa.Eh;
+    ep.ratio = { Eph, Eah: pa.Eh, value, required, ok: value >= required };
   }
 
   ep.ok = errors.length === 0;
