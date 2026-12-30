@@ -33,7 +33,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
-import { suggestSlope, suggestFooting, suggestWall, suggestEmbedment, suggestSheet, SHEET_LONG, SHEET_FREE } from './suggest.js';
+import { suggestSlope, suggestFooting, suggestWallSite, WALL_SITE, WALL_FILL, suggestEmbedment, suggestSheet, SHEET_LONG, SHEET_FREE } from './suggest.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1674,7 +1674,7 @@ export function slopeSuggestHtml(sl, run) {
 // ---------- Leiste „Lösungsvorschläge“ unter der Skizze (Wunsch vom 10.12.2026: „Vorschläge, die man per Knopf einfach
 // drücken kann, die besten Optionen zuerst“). Jede Berechnung liefert Einträge { kind, ok, cost, button, result, action };
 // suggestBarHtml ordnet die erfüllten nach cost – kleinste Änderung zuerst (Verhältnis zum bisherigen Wert), bei der
-// Stützmauer am wenigsten zusätzlicher Beton, beim Fundament (site) am wenigsten Aushub und Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
+// Stützmauer zuerst ohne Umbau der Mauer, dann am wenigsten Beton und Aushub, beim Fundament (site) am wenigsten Aushub und Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
 // stehen grau darunter (ok false, text).
 
 const cmText = (v) => `${pl(v)} cm`;
@@ -1834,53 +1834,112 @@ export function footingSuggestHtml(sug) {
   return `<section class="gb-suggest" data-suggest="footing"><h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>${out.join('')}</section>`;
 }
 
-function concreteText(a) {
-  return Number.isFinite(a) && a > 0 ? ` · +${fx(a, 2)} m² ${esc(L('Beton je m', 'concrete per m'))}` : '';
-}
-
 const WALL_PART_NAMES = { heel: ['Ferse', 'heel', 'b<sub>R</sub>'], toe: ['Sporn', 'toe', 'b<sub>L</sub>'] };
 
+// Name eines Vorschlags für Knopf und Meldung (HTML), z. B. „Drainage + Ferse b_R = 240 cm“
+function wallOptionName(o) {
+  const part = (kind) => `${esc(L(WALL_PART_NAMES[kind][0], WALL_PART_NAMES[kind][1]))} ${WALL_PART_NAMES[kind][2]} = ${esc(cmText(o.value))}`;
+  const change = { drain: L('Drainage', 'drainage'), fill: L('Kies-Hinterfüllung', 'gravel backfill'), key: L(`Nocke ${WALL_SITE.keyNew} × ${pl(o.keyT)} cm`, `key ${WALL_SITE.keyNew} × ${pl(o.keyT)} cm`) };
+  const phi = ` φ = ${WALL_FILL.phi}°`;
+  if (o.kind === 'drain') return esc(change.drain);
+  if (o.kind === 'fill') return esc(change.fill + phi);
+  if (o.kind === 'drainFill') return esc(`${change.drain} + ${change.fill}${phi}`);
+  if (o.kind === 'pack') return `${esc(o.parts.map((p) => change[p]).join(' + '))}${o.value > o.value0 ? ` + ${part('heel')}` : ''}`;
+  if (o.kind === 'key') return esc(L(`Schubnocke ${pl(o.keyB)} × ${pl(o.value)} cm`, `shear key ${pl(o.keyB)} × ${pl(o.value)} cm`));
+  return part(o.kind);
+}
+
+// Ferse, Sporn oder Nocke reicht allein nicht, und es gibt etwas dazu zu sagen: Mass, bis zu dem sich rechnen lässt (value null bzw.
+// short: mehr gibt kein Ergebnis – kein „reicht nicht“ für Masse, die nie gerechnet wurden), oder kein Boden vor der Mauer
+function wallLimitText(o) {
+  const known = Number.isFinite(o.value);
+  if (o.kind === 'key') {
+    const why = o.noPassive
+      ? L(' Vor der Mauer ist keine Schicht eingegeben; die Nocke hält nur über den Erdwiderstand.', ' No layer is entered in front of the wall; the key only holds through the passive resistance.')
+      : '';
+    const text = !known
+      ? (!(o.value0 > 0) ? L('Eine Schubnocke ab 20 cm Tiefe lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', 'A shear key 20 cm deep or more cannot be calculated with the entered soil layers.')
+        : L('Eine tiefere Schubnocke lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', 'A deeper shear key cannot be calculated with the entered soil layers.'))
+      : L(`Schubnocke allein reicht nicht: auch ${pl(o.value)} cm tief nicht erfüllt.`, `A shear key alone is not enough: not satisfied even ${pl(o.value)} cm deep.`)
+        + (o.short ? L(' Tiefer lässt sie sich mit den eingegebenen Bodenschichten nicht rechnen.', ' Deeper, it cannot be calculated with the entered soil layers.') : '');
+    return esc(text + why);
+  }
+  const heel = o.kind === 'heel';
+  if (!known) {
+    return esc(heel ? L('Eine längere Ferse lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', 'A longer heel cannot be calculated with the entered soil layers.')
+      : L('Ein längerer Sporn lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', 'A longer toe cannot be calculated with the entered soil layers.'));
+  }
+  const [de, en, symbol] = WALL_PART_NAMES[o.kind];
+  const more = !o.short ? '' : heel
+    ? L(' Eine noch längere Ferse lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', ' An even longer heel cannot be calculated with the entered soil layers.')
+    : L(' Ein noch längerer Sporn lässt sich mit den eingegebenen Bodenschichten nicht rechnen.', ' An even longer toe cannot be calculated with the entered soil layers.');
+  return `${esc(L(`${de} allein reicht nicht: auch mit`, `A longer ${en} alone is not enough: not satisfied even with`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' nicht erfüllt.', '.') + more)}`;
+}
+
+// Vorschläge der Stützmauer für die Leiste (suggest.js suggestWallSite, Wunsch vom 30.12.2026): zuerst, was die Mauer gleich lässt,
+// dann übliche Masse mit Platz und Aushub; was allein kaum ausführbar ist oder nicht reicht, steht grau darunter
 export function wallSuggestItems(sug) {
   if (!sug || !Array.isArray(sug.options)) return [];
   const has = (v) => Number.isFinite(v);
-  const checkText = (c) => [
-    c && has(c.S) ? `${esc(L('Kippen', 'overturning'))} F<sub>K</sub> = ${fx(c.S, 2)} ≥ 1.00` : '',
-    c && has(c.F) ? `${esc(L('Gleiten', 'sliding'))} F<sub>G</sub> = ${fx(c.F, 2)} ≥ 1.00` : '',
-  ].filter(Boolean).join(', ');
-  const gapText = (o) => (o.gaping && o.check && has(o.check.e) && has(o.check.kern)
-    ? ` · <strong>${esc(L('Sohlfuge klafft', 'base gapes'))}</strong>: e = ${fx(o.check.e, 2)} m > b/6 = ${fx(o.check.kern, 2)} m`
-    : '');
-  // Sohldruck nicht erfüllt: Der Vorschlag nennt die Ausmitte gegen b/3 (Fuge höchstens bis zur Mitte)
-  const baseText = (c) => (list(sug.failed).includes('soilPressure') && c && has(c.e) && has(c.kern) ? `, ${esc(L('Sohldruck', 'base pressure'))} e = ${fx(c.e, 2)} ≤ b/3 = ${fx(2 * c.kern, 2)} m` : '');
-  const reached = (o) => `${checkText(o.check)}${baseText(o.check)}${concreteText(o.concrete)}${gapText(o)}`;
+  const reached = (c) => {
+    const safety = [has(c.S) ? `F<sub>K</sub> = ${fx(c.S, 2)}` : '', has(c.F) ? `F<sub>G</sub> = ${fx(c.F, 2)}` : ''].filter(Boolean).join(', ');
+    // Sohldruck nicht erfüllt: Der Vorschlag nennt die Ausmitte gegen b/3 (Fuge höchstens bis zur Mitte)
+    const base = list(sug.failed).includes('soilPressure') && has(c.e) && has(c.kern) ? `${esc(L('Sohldruck', 'base pressure'))} e = ${fx(c.e, 2)} ≤ b/3 = ${fx(2 * c.kern, 2)} m` : '';
+    return [safety ? `${safety} ≥ 1.00` : '', base].filter(Boolean).join(', ');
+  };
+  const missing = (c) => {
+    const key = list(c.failed).includes('sliding') ? 'F' : list(c.failed).includes('tipping') ? 'S' : '';
+    return key && has(c[key]) ? ` (F<sub>${key === 'F' ? 'G' : 'K'}</sub> = ${verdictShown(c[key], 1, false).value})` : '';
+  };
+  const gap = (o) => (o.gaping ? ` · <strong>${esc(L('Sohlfuge klafft', 'base gapes'))}</strong>${o.check && has(o.check.e) && has(o.check.kern) ? `: e = ${fx(o.check.e, 2)} m > b/6 = ${fx(o.check.kern, 2)} m` : ''}` : '');
+  const work = (o) => (has(o.soil) && has(o.concrete) ? ` · ${esc(L(`+${fx(o.soil, 1)} m³ Aushub, +${fx(o.concrete, 2)} m³ Beton je m`, `+${fx(o.soil, 1)} m³ excavation, +${fx(o.concrete, 2)} m³ concrete per m`))}` : '');
+  const room = (o) => (!(o.space > 0) ? L('kein zusätzlicher Platz', 'no additional space')
+    : o.kind === 'toe' ? L(`${fx(o.space, 2)} m mehr Platz vor der Mauer`, `${fx(o.space, 2)} m more space in front of the wall`)
+      : L(`${fx(o.space, 2)} m mehr Platz hinter der Mauer`, `${fx(o.space, 2)} m more space behind the wall`));
+  // die breiteste Baugrube der gezeigten Vorschläge mit Kies
+  const pit = sug.options.filter((o) => o.ok && !o.big && o.pit).map((o) => o.pit).sort((a, b) => b.width - a.width)[0];
+  const notes = {
+    drain: () => L('Drainage: Sickerschicht und Sickerleitung mit freiem Auslauf vor der Mauer.', 'Drainage: filter layer and drain pipe with a free outlet in front of the wall.'),
+    fill: () => L(`Kies zählt nur, wenn die Baugrube höchstens ${pit.slope}° steil geböscht ist: oben rund ${fx(pit.width, 1)} m Platz hinter der Ferse, nur während des Baus, dazu rund ${fx(pit.soil, 0)} m³ Aushub je m (oben nicht mitgezählt).`, `Gravel only counts if the excavation slope is no steeper than ${pit.slope}°: about ${fx(pit.width, 1)} m of space behind the heel at the top, during construction only, plus about ${fx(pit.soil, 0)} m³ of excavation per m (not included above).`),
+    front: () => L('Der Boden vor der Mauer bleibt; er steht danach als eigene Schicht in der Tabelle.', 'The soil in front of the wall stays; it is then listed as its own layer in the table.'),
+    key: () => L('Schubnocke: nur in festem Boden, der beim Aushub steht, und direkt gegen ihn betoniert.', 'Shear key: only in firm soil that stands when excavated, and concreted directly against it.'),
+  };
+  const noteOf = { drain: ['drain'], fill: ['fill'], drainFill: ['drain', 'fill'], key: ['key'] };
   const items = [];
-  for (const o of sug.options) {
-    if (o.kind === 'key') {
-      const newKey = !(o.value0 > 0);
-      if (o.ok) {
-        const button = newKey
-          ? L(`Schubnocke ${pl(o.keyB)} × ${pl(o.value)} cm übernehmen`, `Adopt shear key ${pl(o.keyB)} × ${pl(o.value)} cm`)
-          : L(`Schubnocke ${pl(o.value)} cm tief übernehmen`, `Adopt shear key ${pl(o.value)} cm deep`);
-        const was = newKey ? esc(L('bisher ohne Nocke', 'no key so far')) : wasText(cmText(o.value0));
-        items.push({ kind: 'key', ok: true, cost: o.cost, caution: o.gaping, button: esc(button), result: `${was} → ${reached(o)}` });
-      } else {
-        const why = o.noPassive
-          ? L(' Vor der Mauer ist keine Schicht eingegeben; die Nocke hält nur über den Erdwiderstand.', ' No layer is entered in front of the wall; the key only holds through the passive resistance.')
-          : '';
-        items.push({ kind: 'key', ok: false, text: esc(L(`Schubnocke allein reicht nicht: auch ${pl(o.value)} cm tief nicht erfüllt.`, `A shear key alone is not enough: not satisfied even ${pl(o.value)} cm deep.`) + why) });
-      }
-      continue;
+  const big = [];
+  const weak = [];
+  const limits = [];
+  const told = new Set(); // jeder Hinweis einmal, beim ersten Vorschlag, der ihn braucht
+  sug.options.forEach((o, cost) => {
+    const wall = o.kind === 'heel' || o.kind === 'toe' || o.kind === 'key';
+    if (!o.ok) {
+      if (wall && (o.short || o.noPassive || !has(o.value))) limits.push(wallLimitText(o));
+      else if (wall) weak.push(esc(o.kind === 'key' ? L('Schubnocke', 'shear key') : L(WALL_PART_NAMES[o.kind][0], WALL_PART_NAMES[o.kind][1])));
+      else if (o.kind !== 'drainFill') weak.push(esc(o.kind === 'drain' ? L('Drainage', 'drainage') : L('Kies-Hinterfüllung', 'gravel backfill')) + missing(o.check));
+      return;
     }
-    const part = WALL_PART_NAMES[o.kind];
-    if (!part) continue;
-    const [de, en, symbol] = part;
-    if (o.ok) {
-      items.push({ kind: o.kind, ok: true, cost: o.cost, caution: o.gaping, button: `${esc(L(de, `Adopt ${en}`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' übernehmen', ''))}`,
-        result: `${wasText(cmText(o.value0))} → ${reached(o)}` });
-    } else {
-      items.push({ kind: o.kind, ok: false, text: `${esc(L(`${de} allein reicht nicht: auch mit`, `A longer ${en} alone is not enough: not satisfied even with`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' nicht erfüllt.', '.'))}` });
+    if (o.big) {
+      const pitText = o.pit && has(o.pit.width) ? L(` (Baugrube oben rund ${fx(o.pit.width, 0)} m breit)`, ` (excavation about ${fx(o.pit.width, 0)} m wide at the top)`) : '';
+      big.push(wallOptionName(o) + esc((o.wet ? L(' im Grundwasser', ' in groundwater') : '') + pitText));
+      return;
     }
+    const was = !o.stays && o.value0 > 0 && o.value > o.value0 ? `${wasText(cmText(o.value0))} → ` : '';
+    const name = wallOptionName(o);
+    // „Passivprofil aus Aktivprofil“: Der Vorschlag mit Kies trägt den Boden vorn ein (suggest.js filledWall)
+    const front = o.patch && o.patch.passiveFromActive === false ? ['front'] : [];
+    const keys = [...(o.parts || noteOf[o.kind] || []), ...front].filter((k) => !told.has(k));
+    for (const k of keys) told.add(k);
+    items.push({ kind: o.id || o.kind, ok: true, cost, stays: o.stays, caution: o.gaping, button: L(`${name} übernehmen`, `Adopt ${name}`),
+      result: `${was}${reached(o.check)} · ${esc(o.stays ? L('Mauer bleibt gleich', 'wall stays the same') : room(o))}${o.stays ? '' : work(o)}${gap(o)}`,
+      note: keys.length ? () => keys.map((k) => esc(notes[k]())).join(' ') : null });
+  });
+  // Was sich nicht rechnen lässt, ist kein „geht nicht“
+  if (!items.length && !sug.options.some((o) => !o.ok && (o.short || o.value === null))) {
+    items.push({ kind: 'none', ok: false, text: esc(L(`Mit üblichen Massen geht diese Mauer nicht. Andere Wege: ${sug.q > 0 ? 'Auflast weiter weg, ' : ''}tiefer gründen, Anker oder eine andere Stützkonstruktion.`, `This wall does not work with usual dimensions. Other ways: ${sug.q > 0 ? 'surcharge further away, ' : ''}deeper foundation, anchors or another retaining structure.`)) });
   }
+  if (big.length) items.push({ kind: 'big', ok: false, text: `${esc(L('Allein kaum ausführbar:', 'Hardly feasible on its own:'))} ${big.join(', ')}.` });
+  if (weak.length) items.push({ kind: 'weak', ok: false, text: `${esc(L('Allein reicht nicht:', 'Not enough on its own:'))} ${weak.join(', ')}.` });
+  for (const text of limits) items.push({ kind: 'limit', ok: false, text });
   return items;
 }
 
@@ -1969,7 +2028,7 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
   const no = list.filter((item) => !item.ok && item.text);
   if (!ok.length && !no.length && !running) return '';
   const order = ok.length > 1
-    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : sheet ? (ok[0].caution ? L('kürzeste Wand zuerst', 'shortest wall first') : L('zuerst, was auf der Baustelle am einfachsten ist', 'first what is easiest on site')) : concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
+    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : sheet ? (ok[0].caution ? L('kürzeste Wand zuerst', 'shortest wall first') : L('zuerst, was auf der Baustelle am einfachsten ist', 'first what is easiest on site')) : concrete ? (ok[0].stays ? L('beste zuerst: ohne Umbau der Mauer, dann am wenigsten Beton und Aushub', 'best first: without changing the wall, then least concrete and excavation') : L('beste zuerst: am wenigsten Beton und Aushub', 'best first: least concrete and excavation')) + (ok.some((item) => item.caution) ? L('; klaffende Sohlfuge zuletzt', '; gaping base last') : '') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
     : '';
   const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 && !(site && item.caution) ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
     + `${i === 0 && ok.length > 1 && !item.caution ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
@@ -1981,7 +2040,7 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
   // Hinweise der Knöpfe (je Text einmal), z. B. Mehrgewicht des Fundaments
   const notes = [...new Set(ok.map((item) => (typeof item.note === 'function' ? item.note() : item.note)).filter(Boolean))];
   for (const text of notes) parts.push(`<p class="gb-muted gb-sbar-note">${text}</p>`);
-  if (!site && ok.some((item) => !item.open)) parts.push(`<p class="gb-muted gb-sbar-note">${esc(sheet ? L('Zu jedem Vorschlag ist die Einbindetiefe neu gerechnet, mit hydraulischem Grundbruch; ↶ macht ihn rückgängig.', 'The embedment depth was recalculated for each suggestion, including hydraulic heave; ↶ undoes it.') : L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
+  if (!site && ok.some((item) => !item.open)) parts.push(`<p class="gb-muted gb-sbar-note">${esc(sheet ? L('Zu jedem Vorschlag ist die Einbindetiefe neu gerechnet, mit hydraulischem Grundbruch; ↶ macht ihn rückgängig.', 'The embedment depth was recalculated for each suggestion, including hydraulic heave; ↶ undoes it.') : concrete ? L('Jeder Vorschlag ist nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion was recalculated; ↶ undoes it.') : L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
   return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
 }
 
@@ -5695,7 +5754,7 @@ function wallSuggestionNow() {
   if (state.model.mode !== 'wall' || !mods.wall || !mods.earth) return null;
   const wall = state.last && state.last.wall;
   if (!wall || !wall.ok || !wallChecks(wall).some((item) => item.ok === false)) return null;
-  return cachedSuggestion('wall', () => suggestWall(clone(state.model), wallEvaluate));
+  return cachedSuggestion('wall', () => suggestWallSite(clone(state.model), wallEvaluate));
 }
 
 // E_ph / E_ah eines Modells für die Vorschläge, oder null. Fehlt einer Schicht der Beiwert (ep.errors, z. B. β > φ), ist E_ah
@@ -5837,16 +5896,13 @@ function applySuggestion(kind) {
     if (!sug || !sug.ok) return;
     patch = sug.patch;
     text = L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernommen`, `Embedment depth T = ${fx(sug.T, 2)} m adopted`);
-  } else if (kind === 'heel' || kind === 'toe' || kind === 'key') {
+  } else if (state.model.mode === 'wall') {
     const sug = wallSuggestionNow();
-    const option = sug && sug.options.find((o) => o.kind === kind && o.ok && o.patch);
+    const option = sug && sug.options.find((o) => (o.id || o.kind) === kind && o.ok && o.patch);
     if (!option) return;
     patch = option.patch;
-    text = kind === 'key'
-      ? L(`Schubnocke ${pl(option.keyB)} × ${pl(option.value)} cm übernommen`, `Shear key ${pl(option.keyB)} × ${pl(option.value)} cm adopted`)
-      : kind === 'heel'
-        ? L(`Ferse bR = ${pl(option.value)} cm übernommen`, `Heel bR = ${pl(option.value)} cm adopted`)
-        : L(`Sporn bL = ${pl(option.value)} cm übernommen`, `Toe bL = ${pl(option.value)} cm adopted`);
+    const name = wallOptionName(option).replace(/<[^>]+>/g, '');
+    text = L(`${name} übernommen`, `${name[0].toUpperCase()}${name.slice(1)} adopted`);
   } else if (kind.startsWith('sheet-')) {
     const sug = sheetSuggestionNow();
     const option = sug && sug.options.find((o) => `sheet-${o.kind}` === kind && o.ok);
@@ -5862,10 +5918,13 @@ function applySuggestion(kind) {
       ? (option.gws === null ? L('Grundwasser entfernt', 'Groundwater removed') : waterAdoptedText(option.gws))
       : L('Flachere Neigung übernommen', 'Flatter inclination adopted');
   }
-  for (const [path, value] of Object.entries(patch)) setPath(state.model, path, value);
+  // neue Schichten: Die Nummer kann von einer zurückgenommenen Schicht stammen; Kopie, weil der Vorschlag gemerkt bleibt
+  const added = (patch.layers || []).filter((layer) => !state.model.layers.some((item) => item.id === layer.id)).map((layer) => layer.id);
+  for (const id of added) labValues.delete(id);
+  for (const [path, value] of Object.entries(patch)) setPath(state.model, path, value && typeof value === 'object' ? clone(value) : value);
   renderInputs();
   changed();
-  const fields = Object.keys(patch).map((path) => fieldElement(path)).filter(Boolean);
+  const fields = Object.keys(patch).flatMap((path) => (path === 'layers' ? added.map((id) => fieldElement('layer.phi', id)) : [fieldElement(path)])).filter(Boolean);
   flash(fields);
   focusChanged(fields[0]);
   toast(L(`${text} – ↶ macht es rückgängig.`, `${text} – ↶ undoes this.`), 4000);

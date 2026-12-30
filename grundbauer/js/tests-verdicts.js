@@ -12,7 +12,7 @@ import * as wall from './retaining-wall.js';
 import * as footing from './footing.js';
 import * as sheetCore from './sheet-pile.js';
 import * as slopeCore from './slope.js';
-import { suggestFooting, suggestWall } from './suggest.js';
+import { suggestFooting, suggestWallSite } from './suggest.js';
 import { NOT_CHECKED, footingMaxLoadNote, footingNotChecked, notChecked } from './verdict.js';
 import { wallDimSymbol } from './wall-editor.js';
 import { renderSolution } from './solution.js';
@@ -68,7 +68,7 @@ function wallGroup() {
     const failed = wallChecks(r).filter((item) => item.ok === false).map((item) => item.key);
     return { ok: !failed.length, failed, S: r.tipping.S, F: r.sliding.F, e: r.soilPressure.e, kern: r.soilPressure.kern, gaping: r.soilPressure.gaping, concrete: r.bodies.total.G / 25 };
   };
-  const sug = suggestWall(gap.m, evaluate);
+  const sug = suggestWallSite(gap.m, evaluate);
   const items = wallSuggestItems(sug).filter((item) => item.ok);
   checks.push(check(sug && sug.failed.join() === 'soilPressure' && items.length >= 1 && items.every((item) => /Sohldruck e = [\d.]+ ≤ b\/3 = [\d.]+ m/.test(plain(item.result))), `Vorschlag bei klaffender Fuge: ${items.length ? plain(items[0].result) : 'keiner'}`));
   // Resultierende ausserhalb der Sohle

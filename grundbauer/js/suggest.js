@@ -18,6 +18,14 @@
 //       heel: Ferse länger (wall.bR), toe: Sporn länger (wall.bL, eine Nocke bleibt an ihrer Stelle), key: Schubnocke
 //       (wall.keyT tiefer; ohne Nocke eine neue unter der Wand, Breite 0.6 · b_W) – nur wenn Gleiten nicht erfüllt ist.
 //       Option = { kind, ok, value, value0, patch, concrete (zusätzlicher Beton in m²/m), cost, check }; Masse in cm auf 5 cm
+//       ok = false: value = grösstes gerechnetes Mass; short: mehr lässt sich mit den eingegebenen Schichten nicht rechnen
+//       (evaluate gibt null), value = null: gar nichts davon. Unter 30 cm Fundamentbreite gibt es keine neue Nocke.
+//   suggestWallSite(model, evaluate) → { …WallSuggest, D, q } | null (Wunsch vom 30.12.2026: Vorschläge, die auf
+//     der Baustelle gehen). Die Optionen von suggestWall, dazu drain (gws auf die Geländehöhe vorn), fill (Kies bis UK Fundament),
+//     drainFill und, wenn davon keine genügt, pack (parts: 'drain' | 'fill' | 'key', dazu die Ferse, wenn value > value0).
+//     Zusätzlich je Option: rank (0 Mauer bleibt gleich, 1 Mauer ändert sich, 2 Sohlfuge klafft, 9 reicht nicht), stays (Mauer
+//     bleibt gleich), big (Mass unüblich, steht grau), soil und concrete (Aushub und Beton in m³/m), space (mehr Platz in m), pit (Baugrube für den Kies).
+//     Texte: app.js wallSuggestItems
 //   suggestEmbedment(model, evaluate) → { ok, T, T0, value, required, patch } | null: Erddruck mit passiver Seite,
 //     kleinste Einbindetiefe T auf 5 cm mit E_ph / E_ah ≥ erforderlich; evaluate(model) → { ok, value, required } | null
 //   gridSearch(v0, step, max, test) → { value, result } | null: kleinster Wert auf dem Raster über v0 (siehe unten)
@@ -560,6 +568,25 @@ export function gridSearch(v0, step, max, test, { breaks = [], linear = false, f
 
 export const WALL_STEP = 5; // cm
 export const WALL_KEY_MIN = 20; // cm, kleinste Tiefe einer neuen Schubnocke
+export const WALL_KEY_WIDTH_MIN = 30; // cm, kleinste Breite einer neuen Schubnocke
+
+// Grösster Rasterwert über v0 bis max, für den evaluate(make(v)) ein Ergebnis hat, oder null. Reicht die Mauer unter die
+// eingegebenen Schichten („Unterste Schicht fortsetzen“ aus) oder in eine Schicht mit β > φ, gibt es keines: Das ist kein
+// „nicht erfüllt“, und die Sprünge von gridSearch gingen dort an erfüllten Werten vorbei (Prüfung 30.12.2026).
+// Angenommen ist: Was sich mit v rechnen lässt, lässt sich auch mit jedem kleineren Wert rechnen. Das gilt nicht, wenn das Gelände
+// vorn steiler fällt als φ einer dünnen Schicht vor der Mauer; dort nennt der Text ein zu kleines Mass.
+function reachable(v0, max, calc) {
+  if (calc(max)) return max;
+  const first = round6(Math.floor(v0 / WALL_STEP + 1e-9) * WALL_STEP + WALL_STEP);
+  let lo = -1;
+  let hi = Math.ceil((max - first) / WALL_STEP - 1e-9);
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (calc(first + mid * WALL_STEP)) lo = mid;
+    else hi = mid;
+  }
+  return lo < 0 ? null : first + lo * WALL_STEP;
+}
 
 const GAPING_PENALTY = 1e6;
 
@@ -572,6 +599,13 @@ export function suggestWall(model, evaluate) {
     base = null;
   }
   if (!base || base.ok || !Array.isArray(base.failed) || !base.failed.length) return null;
+  const calc = (m) => {
+    try {
+      return evaluate(m);
+    } catch (error) {
+      return null;
+    }
+  };
   const w = model.wall;
   const num = (v) => (fin(v) ? v : 0);
   const hW = num(w.hW);
@@ -586,6 +620,8 @@ export function suggestWall(model, evaluate) {
     const cost = option.ok ? (gaping ? GAPING_PENALTY : 0) + (concrete ?? Math.abs(option.value - option.value0) / 100) : Infinity;
     options.push({ ...option, concrete, gaping, cost });
   };
+  const has = num(w.keyT) > 0 && num(w.keyB) > 0;
+  const width = num(w.bL) + num(w.bW) + num(w.bR);
   // Ferse bzw. Sporn länger: bis 3 · h_W (mindestens 1 m mehr)
   const longer = (kind, field, shift) => {
     const v0 = num(w[field]);
@@ -595,10 +631,17 @@ export function suggestWall(model, evaluate) {
       if (shift && num(m.wall.keyT) > 0) m.wall.keyX = round6(num(m.wall.keyX) + (v - v0));
       return m;
     };
-    const max = Math.min(cmMax, Math.max(v0 + 100, 3 * hW));
-    const hit = gridSearch(v0, WALL_STEP, max, (v) => evaluate(make(v)), { linear: true });
+    const most = Math.min(cmMax, Math.max(v0 + 100, 3 * hW));
+    const test = (v) => calc(make(v));
+    // Ein Mass kann genügen und ein grösseres nicht (geneigte Sohle erreicht eine weichere Schicht, Kippachse an der Wand,
+    // Auftrieb bei fallendem Gelände). Die Sprünge verkürzen darum nur den Weg: Nach ihrem Treffer zählt jeder kleinere
+    // Rasterwert, ohne Treffer jeder bis zum grössten (gemeldet war „auch mit 1530 cm nicht erfüllt“, 400 cm genügten –
+    // Prüfung 30.12.2026)
+    const far = gridSearch(v0, WALL_STEP, reachable(v0, most, test), test) || { value: most };
+    const hit = gridSearch(v0, WALL_STEP, far.value, test, { full: true });
     if (!hit) {
-      push({ kind, ok: false, field, value: max, value0: v0, patch: null, check: null });
+      const max = reachable(v0, most, test);
+      push({ kind, ok: false, field, value: max, short: max !== most, value0: v0, patch: null, check: null });
       return;
     }
     const m = make(hit.value);
@@ -608,11 +651,11 @@ export function suggestWall(model, evaluate) {
   };
   longer('heel', 'bR', false);
   longer('toe', 'bL', true);
-  // Schubnocke gegen Gleiten: vorhandene tiefer, sonst eine neue unter der Wand (vorn bündig mit der Wand)
-  if (base.failed.includes('sliding')) {
-    const has = num(w.keyT) > 0 && num(w.keyB) > 0;
-    const keyB = has ? num(w.keyB) : Math.max(30, Math.round((0.6 * num(w.bW)) / WALL_STEP) * WALL_STEP);
-    const keyX = has ? num(w.keyX) : num(w.bL);
+  // Schubnocke gegen Gleiten: vorhandene tiefer, sonst eine neue unter der Wand (vorn bündig mit der Wand; ragte sie hinten
+  // über das Fundament hinaus, hinten bündig mit ihm)
+  if (base.failed.includes('sliding') && (has || width >= WALL_KEY_WIDTH_MIN)) {
+    const keyB = has ? num(w.keyB) : Math.min(width, Math.max(WALL_KEY_WIDTH_MIN, Math.round((0.6 * num(w.bW)) / WALL_STEP) * WALL_STEP));
+    const keyX = has ? num(w.keyX) : Math.max(0, Math.min(num(w.bL), round6(width - keyB)));
     const t0 = has ? num(w.keyT) : 0;
     // eine neue Nocke mindestens WALL_KEY_MIN tief (5 cm unter der Sohle wären keine Nocke)
     const from = has ? t0 : WALL_KEY_MIN - WALL_STEP;
@@ -621,15 +664,227 @@ export function suggestWall(model, evaluate) {
       Object.assign(m.wall, { keyT: t, keyB, keyX });
       return m;
     };
-    const max = Math.min(cmMax, t0 + 150);
-    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)), { full: true });
-    // ohne Schicht vor der Mauer gibt es keinen Erdwiderstand, über den die Nocke hält (Prüfrunde 5, O4)
-    const noPassive = !(Array.isArray(model.layers) && model.layers.some((layer) => layer && layer.side === 'passive'));
-    if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, noPassive, patch: null, check: null });
+    const most = Math.min(cmMax, t0 + 150);
+    const max = reachable(from, most, (t) => calc(make(t)));
+    const hit = max === null ? null : gridSearch(from, WALL_STEP, max, (t) => calc(make(t)), { full: true });
+    // ohne Schicht vor der Mauer gibt es keinen Erdwiderstand, über den die Nocke hält (Prüfrunde 5, O4); mit dem Haken
+    // „Passivprofil aus Aktivprofil“ gibt es ihn
+    const noPassive = !model.passiveFromActive && !(Array.isArray(model.layers) && model.layers.some((layer) => layer && layer.side === 'passive'));
+    if (!hit) push({ kind: 'key', ok: false, value: max, short: max !== most, value0: t0, keyB, keyX, noPassive, patch: null, check: null });
     else push({ kind: 'key', ok: true, value: hit.value, value0: t0, keyB, keyX, patch: { 'wall.keyT': hit.value, 'wall.keyB': keyB, 'wall.keyX': keyX }, check: hit.result });
   }
   options.sort((a, c) => a.cost - c.cost);
   return { failed: base.failed, S: base.S, F: base.F, options };
+}
+
+// ---------------------------------------------------------------- Stützmauer: Vorschläge für die Baustelle
+
+// Grenzen für übliche Masse (Einschätzung vom 30.12.2026, keine Norm): Fundament höchstens so breit wie die Mauer hoch (D), Sporn
+// höchstens 4 · h_F, Nocke höchstens 1.5 · Breite und 60 cm tief und nicht im Grundwasser, Baugrube für den Kies oben höchstens
+// 2 · D breit. Reihenfolge nach Beton + 0.2 · Aushub (1 m³ Aushub samt Auffüllen kostet rund so viel wie 0.2 m³ Beton).
+// keyNew × keyDepths: Nocke in den Kombinationen; tiefer als 40 cm nur, wenn sonst nichts genügt
+export const WALL_SITE = Object.freeze({ toe: 4, keyRatio: 1.5, keyDepth: 60, keyNew: 40, keyDepths: [40, 50, 60], pit: 2, soilCost: 0.2, gapMargin: 1.02 });
+export const WALL_FILL = Object.freeze({ gamma: 20, phi: 35 }); // Hinterfüllung mit Kies
+
+// Baugrube für den Kies: steilste Böschung [°, auf 5° abgerundet], bei der der massgebende Bruchkeil (Coulomb, δ = 2/3 φ, α = 0) ganz
+// im Kies liegt, ihre Breite oben hinter der Ferse b_R [m] und ihr Aushub [m³/m]; das Gelände steht dort um b_R · tan β höher als an der Wand. Steiler
+// geböscht läge der Keil teils im gewachsenen Boden
+export function wallFillPit(beta, D, bR = 0) {
+  const phi = WALL_FILL.phi * DEG;
+  const slopeTan = Math.tan((fin(beta) ? beta : 0) * DEG);
+  let best = 0;
+  let angle = 0;
+  for (let deg = WALL_FILL.phi + 0.1; deg < 89.9; deg += 0.1) {
+    const t = Math.tan(deg * DEG);
+    const push = Math.sin(deg * DEG - phi) / Math.cos(deg * DEG - (5 / 3) * phi) / (t - slopeTan);
+    if (t > slopeTan && push > best) {
+      best = push;
+      angle = deg;
+    }
+  }
+  const slope = Math.floor(angle / 5) * 5;
+  const run = Math.tan(slope * DEG) - slopeTan;
+  const height = D + bR * slopeTan;
+  const top = run > 1e-9 ? height / run : Infinity;
+  return { slope, width: top, soil: (height * top) / 2 };
+}
+
+// Modell mit Kies hinter der Mauer von OK Gelände bis UK Fundament (D); darunter und vor der Mauer bleibt der Boden. null: hinten
+// steht schon Boden mit φ ≥ 35°, oder unter dem Fundament ist keine Schicht eingegeben
+function filledWall(model, D) {
+  const active = model.layers.filter((l) => l.side === 'active');
+  const last = active[active.length - 1];
+  let id = Math.max(-1, ...model.layers.map((l) => l.id));
+  // Schichten ab der Tiefe from; endet das Profil darüber, geht die unterste weiter („Unterste Schicht fortsetzen“)
+  const below = (from) => {
+    const out = [];
+    let z = 0;
+    for (const l of active) {
+      const bottom = z + l.h;
+      if (bottom > from + 1e-9) out.push({ ...clone(l), h: round6(bottom - Math.max(z, from)) });
+      z = bottom;
+    }
+    return !out.length && last && model.continueLast !== false ? [clone(last)] : out;
+  };
+  let z = 0;
+  let soft = false;
+  for (const l of active) {
+    if (z < D - 1e-9 && l.phi < WALL_FILL.phi - 1e-9) soft = true;
+    z += l.h;
+  }
+  const rest = below(D);
+  if (!soft || !rest.length) return null;
+  const m = clone(model);
+  const fill = { id: (id += 1), side: 'active', h: D, gamma: WALL_FILL.gamma, phi: WALL_FILL.phi, c: 0, ME: null };
+  let front = m.layers.filter((l) => l.side === 'passive');
+  // „Passivprofil aus Aktivprofil“: vorn steht weiter der bisherige Boden, darum als eigene Schichten
+  if (!front.length && m.passiveFromActive) {
+    front = below(model.H).map((l) => ({ ...l, id: (id += 1), side: 'passive' }));
+    m.passiveFromActive = false;
+  }
+  m.layers = [fill, ...rest, ...front];
+  return m.layers.length <= LIMITS.layers ? m : null;
+}
+
+export function suggestWallSite(model, evaluate) {
+  const plain = suggestWall(model, evaluate);
+  if (!plain) return null;
+  const num = (v) => (fin(v) ? v : 0);
+  const w = model.wall;
+  const D = (num(w.hW) + num(w.hFM)) / 100;
+  const width = num(w.bL) + num(w.bW) + num(w.bR);
+  const calc = (m) => {
+    try {
+      return m && evaluate(m);
+    } catch (error) {
+      return null;
+    }
+  };
+  const base = calc(model);
+  const more = (r) => Math.max(0, num(r.concrete) - num(base.concrete)); // zusätzlicher Beton
+  const volume = (concrete, soil) => num(concrete) + WALL_SITE.soilCost * soil;
+  // Klafft die Fuge, sagt es der Vorschlag, auch wenn sie schon vorher klaffte; e = b/6 auf dem Papier zählt nicht (Spielraum 2 %)
+  const gaps = (r) => Boolean(r && r.gaping && !(r.e <= WALL_SITE.gapMargin * r.kern));
+  const patchOf = (m) => {
+    const patch = {};
+    for (const k of ['gws', 'layers', 'passiveFromActive']) if (JSON.stringify(m[k]) !== JSON.stringify(model[k])) patch[k] = m[k];
+    for (const k of ['bR', 'bL', 'keyX', 'keyB', 'keyT']) if (m.wall[k] !== w[k]) patch[`wall.${k}`] = m.wall[k];
+    return patch;
+  };
+  const drain = fin(model.gws) && model.gws < model.H - 1e-9 ? (m) => ({ ...clone(m), gws: model.H }) : null;
+  const fill = filledWall(model, D) ? (m) => filledWall(m, D) : null;
+  const both = drain && fill ? (m) => fill(drain(m)) : null;
+  // Baugrube für den Kies hinter einer Ferse bR [cm]
+  const pitOf = (bR) => wallFillPit(model.beta, D, bR / 100);
+  const pitFits = (bR) => pitOf(bR).width <= WALL_SITE.pit * D;
+  const options = [];
+
+  // 1. Die Mauer bleibt gleich: Drainage, Kies, sonst beides
+  const alone = (kind, change) => {
+    const m = change && change(model);
+    const r = calc(m);
+    if (!r) return;
+    const gaping = r.ok && gaps(r);
+    const pit = kind === 'drain' ? null : pitOf(num(w.bR));
+    options.push({ kind, ok: r.ok, check: r, stays: true, gaping, pit, big: Boolean(r.ok && pit && !pitFits(num(w.bR))), rank: !r.ok ? 9 : gaping ? 2 : 0, volume: 0, patch: patchOf(m) });
+  };
+  alone('drain', drain);
+  alone('fill', fill);
+  // beides zusammen, wenn keines allein genügt; oder wenn nur einzeln die Fuge klafft
+  if (both && !options.some((o) => o.ok && !o.gaping)) {
+    const single = options.some((o) => o.ok);
+    alone('drainFill', both);
+    if (single && options[options.length - 1].kind === 'drainFill' && (options[options.length - 1].gaping || !options[options.length - 1].ok)) options.pop();
+  }
+
+  // 2. Ferse, Sporn und Nocke einzeln. UK Nocke hinten, mit geneigter Sohle: D + (a_N + b_N) · tan α_s + t_N
+  const wet = (t, x, b) => fin(model.gws) && model.gws < D + ((x + b) / 100) * Math.tan(num(w.soleAngle) * DEG) + t / 100;
+  // grösstes übliches Mass [cm]
+  const limit = { heel: () => 100 * D - (width - num(w.bR)), toe: () => Math.min(100 * D - (width - num(w.bL)), WALL_SITE.toe * num(w.hFL)), key: (o) => Math.min(WALL_SITE.keyRatio * o.keyB, WALL_SITE.keyDepth) };
+  const change = (o, v) => {
+    const m = clone(model);
+    if (o.kind === 'heel') m.wall.bR = v;
+    else if (o.kind === 'toe') {
+      m.wall.bL = v;
+      if (num(w.keyT) > 0) m.wall.keyX = round6(num(w.keyX) + v - o.value0);
+    } else Object.assign(m.wall, { keyT: v, keyB: o.keyB, keyX: o.keyX });
+    return m;
+  };
+  for (const found of plain.options) {
+    if (!found.ok) {
+      options.push({ ...found, rank: 9, volume: 0 });
+      continue;
+    }
+    let o = found;
+    // Beim kleinsten Mass klafft die Fuge: das kleinste übliche ohne Klaffen, wenn es eines gibt
+    if (gaps(o.check)) {
+      const hit = gridSearch(o.value, WALL_STEP, Math.floor(limit[o.kind](o) / WALL_STEP + 1e-9) * WALL_STEP, (v) => {
+        const r = calc(change(o, v));
+        return r && { ...r, ok: r.ok && !gaps(r) };
+      }, { full: true });
+      if (hit) o = { ...o, value: hit.value, check: hit.result, concrete: more(hit.result), patch: patchOf(change(o, hit.value)) };
+    }
+    const isKey = o.kind === 'key';
+    const space = isKey ? 0 : (o.value - o.value0) / 100;
+    const soil = isKey ? num(o.concrete) : space * (o.kind === 'heel' ? D : Math.max(0, D - model.H));
+    const gaping = gaps(o.check);
+    const inWater = isKey && wet(o.value, o.keyX, o.keyB);
+    options.push({ ...o, gaping, big: o.value > limit[o.kind](o) + 1e-9 || inWater, wet: inWater, space, soil, rank: gaping ? 2 : 1, volume: volume(o.concrete, soil) });
+  }
+
+  // 3. Genügt davon nichts in üblichen Massen, oder steht Wasser hinter der Mauer: Drainage, Kies und Nocke zusammen, dazu die
+  // kürzeste Ferse, die genügt (mit Nocke auch die bisherige). Gezeigt werden die zwei günstigsten; beim Kies zählt der Aushub der
+  // Baugrube mit, sonst stünde er vor jeder längeren Ferse
+  const usual = (o) => o.ok && !o.big;
+  const packs = (gapsToo) => {
+    for (const depth of WALL_SITE.keyDepths) {
+      const x = num(w.bL);
+      const keyFits = plain.failed.includes('sliding') && !(num(w.keyT) > 0) && width - x >= WALL_SITE.keyNew && !wet(depth, x, WALL_SITE.keyNew);
+      const key = keyFits ? (m) => {
+        const n = clone(m);
+        Object.assign(n.wall, { keyX: x, keyB: WALL_SITE.keyNew, keyT: depth });
+        return n;
+      } : null;
+      const kinds = [...(depth === WALL_SITE.keyDepths[0] ? [[['drain'], drain], [['fill'], fill], [['drain', 'fill'], both]] : []), [['key'], key], [['fill', 'key'], fill && key ? (m) => key(fill(m)) : null]];
+      const found = [];
+      for (const [parts, make] of kinds) {
+        const start = make ? make(model) : null;
+        if (!start) continue;
+        const filled = parts.includes('fill');
+        const at = (v) => {
+          const m = clone(start);
+          m.wall.bR = v;
+          return m;
+        };
+        const test = (v) => {
+          if (filled && !pitFits(v)) return null;
+          const r = calc(at(v));
+          return r && { ...r, ok: r.ok && (gapsToo || !gaps(r)) };
+        };
+        const v0 = num(w.bR);
+        const same = parts.includes('key') ? test(v0) : null;
+        const hit = same && same.ok ? { value: v0, result: same } : gridSearch(v0, WALL_STEP, Math.floor(limit.heel() / WALL_STEP + 1e-9) * WALL_STEP, test, { full: true });
+        if (!hit) continue;
+        const space = (hit.value - v0) / 100;
+        const soil = space * D + (parts.includes('key') ? (WALL_SITE.keyNew * depth) / 1e4 : 0);
+        const concrete = more(hit.result);
+        const gaping = gaps(hit.result);
+        const pit = filled ? pitOf(hit.value) : null;
+        found.push({ kind: 'pack', parts, ok: true, value: hit.value, value0: v0, keyT: parts.includes('key') ? depth : 0, check: hit.result, gaping, pit, space, soil, concrete,
+          rank: gaping ? 2 : 1, volume: volume(concrete, soil + (pit ? pit.soil : 0)), patch: patchOf(at(hit.value)) });
+      }
+      // mehr Aufwand ohne kürzere Ferse: weglassen
+      const beats = (o, p) => (o.kind === 'heel' || o.kind === 'pack') && usual(o) && !(o.gaping && !p.gaping) && o.value <= p.value && (o.parts || []).length < p.parts.length;
+      const best = found.filter((p) => ![...options, ...found].some((o) => beats(o, p))).sort((a, c) => a.rank - c.rank || a.volume - c.volume);
+      best.slice(0, 2).forEach((p, i) => options.push({ ...p, id: `pack${i + 1}` }));
+      if (options.some((o) => usual(o) && (gapsToo || !o.gaping))) return;
+    }
+  };
+  if (!options.some((o) => usual(o) && !o.gaping) || (drain && !options.some((o) => usual(o) && o.rank === 0))) packs(false);
+  // Klafft die Fuge überall, ist auch das eine Lösung (e ≤ b/3) und steht so da
+  if (!options.some(usual)) packs(true);
+  options.sort((a, c) => a.rank - c.rank || a.volume - c.volume);
+  return { ...plain, options, D, q: num(model.q) };
 }
 
 // ---------------------------------------------------------------- Erddruck: Einbindetiefe für E_ph / E_ah

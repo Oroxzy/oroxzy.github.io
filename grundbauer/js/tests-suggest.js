@@ -1,13 +1,13 @@
 // Tests der Lösungsvorschläge (suggest.js) und ihrer Abschnitte in den Ergebniskarten (app.js): Böschung flacher bzw.
 // Grundwasser tiefer, Fundament rücken, breiter oder tiefer. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
 // (erfüllt, ein Schritt weniger nicht).
-import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestEmbedment, suggestSheet, SHEET_LONG, WALL_KEY_MIN } from './suggest.js';
+import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestWallSite, wallFillPit, WALL_SITE, WALL_FILL, suggestEmbedment, suggestSheet, SHEET_LONG, WALL_KEY_MIN } from './suggest.js';
 import * as earthModule from './earth-pressure.js';
 import * as wallModule from './retaining-wall.js';
 import { computeSlope } from './slope.js';
 import { computeFooting } from './footing.js';
 import { computeSheetPile, solveSheetPileDepth } from './sheet-pile.js';
-import { sanitizeModel, clone, emptyModel, suggestAnchors } from './model.js';
+import { sanitizeModel, clone, emptyModel, suggestAnchors, LIMITS } from './model.js';
 import { EXAMPLES } from './examples.js';
 import {
   embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, footingAdoptText, wallSuggestItems,
@@ -556,21 +556,15 @@ function wallGroup() {
     checks.push(check(base && !base.gaping && gap.length >= 1 && gap.every((o) => o.check.e > o.check.kern)
       && firstGap >= 0 && okOpts.slice(firstGap).every((o) => o.gaping) && okOpts.some((o) => !o.gaping),
     `Vorschlag mit klaffender Sohlfuge steht hinter den anderen (${okOpts.map((o) => `${o.kind}${o.gaping ? '*' : ''}`).join(', ')})`));
-    const html = suggestBarHtml(wallSuggestItems(sug), { concrete: true });
-    const lis = html.split('<li>').slice(1);
-    const gapLi = lis.filter((li) => li.includes('Sohlfuge klafft') || li.includes('base joint opens'));
-    checks.push(check(gapLi.length === gap.length && gapLi.every((li) => /e = \d+\.\d\d m &gt; b\/6 = \d+\.\d\d m|e = \d+\.\d\d m > b\/6 = \d+\.\d\d m/.test(li)) && !gapLi.some((li) => li.includes('is-accent')),
-      'Knopf nennt „Sohlfuge klafft: e > b/6“ und ist nicht „empfohlen“'));
   }
   // Prüfrunde 5, O4: Nocke ohne Schicht vor der Mauer – der Grund steht im Text
   {
     const m = clone(ok);
     m.layers = m.layers.filter((layer) => layer.side !== 'passive');
     Object.assign(m.wall, { bR: 60 });
-    const sug = suggestWall(sanitizeModel(m), wallEvaluate);
+    const sug = suggestWallSite(sanitizeModel(m), wallEvaluate);
     const key = sug && sug.options.find((o) => o.kind === 'key');
-    const items = wallSuggestItems(sug);
-    const keyText = items.find((item) => item.kind === 'key' && !item.ok);
+    const keyText = wallSuggestItems(sug).find((item) => !item.ok && /Schubnocke allein/.test(item.text));
     checks.push(check(!key || key.ok || (key.noPassive && keyText && /keine Schicht|No layer/.test(keyText.text)), `Nocke ohne passive Schicht nennt den Grund (${key ? (key.ok ? 'erfüllt' : keyText && keyText.text) : 'keine Nocke'})`));
   }
   const cases = [
@@ -621,7 +615,291 @@ function wallGroup() {
     const softKey = soft && soft.options.find((o) => o.kind === 'key');
     checks.push(check(softKey && !softKey.ok, 'Vorschlag Schubnocke: Auch die waagrechte Fuge unter der Nocke muss reichen'));
   }
+  checks.push(...wallReachChecks(), ...wallSiteChecks());
   return { title: 'Lösungsvorschläge: Stützmauer (Ferse, Sporn, Schubnocke)', checks };
+}
+
+// Prüfung 30.12.2026: „reicht nicht: auch mit … nicht erfüllt“ nur für Masse, die gerechnet wurden und wirklich nicht reichen
+function wallReachChecks() {
+  const checks = [];
+  const wall = (o) => {
+    const m = exampleModel('stuetzmauer');
+    const { t, ...dims } = o.wall;
+    Object.assign(m, { H: o.H, q: o.q, qCategory: 'Q1', gws: null, alpha: 0, beta: 0, continueLast: o.continueLast ?? true, passiveFromActive: o.fromActive ?? false });
+    m.layers = [...o.act.map((l, i) => ({ id: i, side: 'active', h: l[0], gamma: l[1], phi: l[2], c: 0, ME: 30 })), ...(o.pas ?? []).map((l, i) => ({ id: 10 + i, side: 'passive', h: l[0], gamma: l[1], phi: l[2], c: 0 }))];
+    Object.assign(m.wall, { crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, axis: 'toeL', pressureOn: 'heel', hFL: t, hFM: t, hFR: t }, dims);
+    return m;
+  };
+  const optionOf = (m, kind) => {
+    const sug = suggestWall(m, wallEvaluate);
+    const o = sug && sug.options.find((i) => i.kind === kind);
+    const item = o && wallSuggestItems({ ...sug, options: [o] }).find((i) => i.kind === 'limit');
+    return { o, text: item ? item.text : '' };
+  };
+  const smallest = (m, field, from, to) => {
+    for (let v = from; v <= to; v += 5) {
+      const n = clone(m);
+      n.wall[field] = v;
+      const r = wallEvaluate(n);
+      if (r && r.ok) return v;
+    }
+    return null;
+  };
+  // geneigte Sohle über weichem Boden: Der längere Sporn genügt nur, bis die Ferse die weiche Schicht erreicht
+  {
+    const m = wall({ H: 5, q: 10, act: [[6.15, 20, 35], [10, 18, 18]], pas: [[5, 19, 30]], wall: { hW: 510, bWtop: 25, bW: 40, bL: 20, bR: 70, t: 55, soleAngle: 5 } });
+    const { o } = optionOf(m, 'toe');
+    const first = smallest(m, 'bL', 25, 700);
+    checks.push(check(first !== null && first < 450 && smallest(m, 'bL', 465, 900) === null && o && o.ok && o.value === first,
+      `geneigte Sohle über weicher Schicht: Sporn ${o && o.ok ? o.value : 'keiner'} cm (Stufe für Stufe ${first} cm)`));
+    // Auch die mittlere Tiefe der Sohle wechselt die Schicht: schmale und breite Fenster (Beispiele des zweiten Prüfers)
+    for (const [q, phi, phi2, dims] of [[15, 28, 15, { hW: 490, bL: 50, bR: 130, t: 40, soleAngle: 10 }], [10, 29, 15, { hW: 510, bL: 70, bR: 130, t: 40, soleAngle: 11 }], [10, 32, 14, { hW: 510, bL: 70, bR: 60, t: 40, soleAngle: 12 }]]) {
+      const n = wall({ H: 4.5, q, act: [[6.1, 19, phi], [10, 19, phi2]], pas: [[5, 19, 32]], wall: { bWtop: 25, bW: 50, ...dims } });
+      const found = optionOf(n, 'toe').o;
+      const want = smallest(n, 'bL', dims.bL + 5, 3 * dims.hW);
+      checks.push(check(want !== null && found && found.ok && found.value === want, `geneigte Sohle ${dims.soleAngle}°, φ ${phi}° über ${phi2}°: Sporn ${found && found.ok ? found.value : 'keiner'} cm (Stufe für Stufe ${want} cm)`));
+    }
+  }
+  // Kippachse Wand links: Mit längerem Sporn sinkt F_K, er genügt nur in einem engen Bereich
+  {
+    const m = wall({ H: 4.25, q: 19, act: [[12, 19, 30.5]], pas: [[5, 17, 15.5]], wall: { hW: 385, bWtop: 50, bW: 55, bL: 25, bR: 190, t: 60, hFL: 55, hFM: 75, hFR: 60, axis: 'wallL', pressureOn: 'back' } });
+    const { o } = optionOf(m, 'toe');
+    const want = smallest(m, 'bL', 30, 1155);
+    checks.push(check(want !== null && o && o.ok && o.value === want, `Kippachse Wand links: Sporn ${o && o.ok ? o.value : 'keiner'} cm (Stufe für Stufe ${want} cm)`));
+  }
+  // waagrechte Sohle, Gelände hinten fällt, Grundwasser: Mit der Ferse wächst der Auftrieb, F_G sinkt wieder
+  {
+    const m = wall({ H: 4.5, q: 5, act: [[6.2, 19, 32], [15, 19, 20]], pas: [[6, 19, 30]], wall: { hW: 510, bWtop: 25, bW: 50, bL: 60, bR: 40, t: 50, pressureOn: 'back' } });
+    Object.assign(m, { gws: 1.5, beta: -20 });
+    const { o } = optionOf(m, 'heel');
+    const want = smallest(m, 'bR', 45, 1530);
+    checks.push(check(want !== null && o && o.ok && o.value === want, `fallendes Gelände mit Grundwasser: Ferse ${o && o.ok ? o.value : 'keine'} cm (Stufe für Stufe ${want} cm)`));
+  }
+  // Wand ohne Ferse, dünner als die Mindestbreite der Nocke: Die Nocke rückt nach vorn und bleibt unter dem Fundament
+  {
+    const m = wall({ H: 1, q: 5, act: [[12, 19, 30]], pas: [[3, 19, 30]], wall: { hW: 110, bWtop: 25, bW: 25, bL: 80, bR: 0, t: 20 } });
+    const { o } = optionOf(m, 'key');
+    const r = o && o.ok ? wallEvaluate(patchedWall(m, o.patch)) : null;
+    checks.push(check(o && o.ok && o.keyX === 75 && o.keyB === 30 && r && r.ok, `Nocke breiter als die Wand, ohne Ferse: hinten bündig (x = ${o && o.keyX} cm) und erfüllt`));
+    const thin = clone(m);
+    Object.assign(thin.wall, { bL: 0 });
+    checks.push(check(!optionOf(thin, 'key').o && optionOf(thin, 'heel').o.ok, 'Fundament unter 30 cm breit: kein Satz über eine Schubnocke, die nicht darunter passt'));
+  }
+  // „Unterste Schicht fortsetzen“ aus: Unter den eingegebenen Schichten gibt es kein Ergebnis und kein „reicht nicht“
+  {
+    const dims = { hW: 420, bWtop: 30, bW: 40, bL: 60, bR: 150, t: 40 };
+    const base = (depth, extra = {}) => wall({ H: 4, q: 10, continueLast: false, act: [[depth, 19, 30]], pas: [[depth - 4, 19, 30]], wall: { ...dims, ...extra } });
+    const keep = lang();
+    try {
+      setLanguage('de', { store: false });
+      const none = optionOf(base(4.6), 'key');
+      checks.push(check(none.o && !none.o.ok && none.o.value === null && none.text.includes('nicht rechnen') && !none.text.includes('reicht nicht'), `Boden endet an der Sohle: „${none.text}“`));
+      const part = optionOf(base(4.9), 'key');
+      checks.push(check(part.o && !part.o.ok && part.o.value === 30 && part.o.short && part.text.includes('auch 30 cm tief') && part.text.includes('nicht rechnen'), `Boden endet 30 cm unter der Sohle: „${part.text}“`));
+      const toe = optionOf(base(4.9, { soleAngle: 5 }), 'toe');
+      const last = toe.o && toe.o.value;
+      const next = clone(base(4.9, { soleAngle: 5 }));
+      next.wall.bL = last + 5;
+      checks.push(check(toe.o && !toe.o.ok && toe.o.short && last < 400 && wallEvaluate(next) === null && toe.text.includes('noch längerer Sporn lässt sich'), `geneigte Sohle, Boden endet: Sporn nur bis ${last} cm gerechnet`));
+      setLanguage('en', { store: false });
+      const en = [optionOf(base(4.6), 'key').text, optionOf(base(4.9), 'key').text, optionOf(base(4.9, { soleAngle: 5 }), 'toe').text].join(' ');
+      checks.push(check(/cannot be calculated with the entered soil layers/.test(en) && !/[äöü]|nicht|Bodenschichten/.test(en), 'dieselben Sätze auf Englisch'));
+      setLanguage('de', { store: false });
+      // „Passivprofil aus Aktivprofil“: Es gibt Erdwiderstand, der Grund „keine Schicht vor der Mauer“ gilt dann nicht
+      const open = { H: 4, q: 10, act: [[12, 19, 30]], wall: { ...dims, bR: 100 } };
+      const off = optionOf(wall(open), 'key');
+      const on = optionOf(wall({ ...open, fromActive: true }), 'key');
+      checks.push(check(!off.o.ok && off.text.includes('keine Schicht') && !on.o.ok && !on.text.includes('keine Schicht'), `Passivprofil aus Aktivprofil: ohne falschen Grund („${on.text}“)`));
+    } finally {
+      setLanguage(keep, { store: false });
+    }
+  }
+  return checks;
+}
+
+// Wunsch vom 30.12.2026: Vorschläge, die auf der Baustelle gehen – zuerst ohne Umbau der Mauer, dann übliche Masse mit Platz und Aushub
+function wallSiteChecks() {
+  const checks = [];
+  const plain = (html) => html.replace(/<[^>]+>/g, '');
+  const wall = (o = {}) => {
+    const m = exampleModel('stuetzmauer');
+    const { t = 40, ...dims } = o.wall ?? {};
+    Object.assign(m, { H: 4, q: 10, qCategory: 'Q1', gws: null, alpha: 0, beta: 0, delta: '2/3', continueLast: true, passiveFromActive: false }, o.model);
+    m.layers = [...(o.act ?? [[12, 19, 30]]).map((l, i) => ({ id: i, side: 'active', h: l[0], gamma: l[1], phi: l[2], c: l[3] ?? 0, ME: 30 })), ...(o.pas ?? [[3, 19, 30]]).map((l, i) => ({ id: 20 + i, side: 'passive', h: l[0], gamma: l[1], phi: l[2], c: l[3] ?? 0, ME: null }))];
+    Object.assign(m.wall, { hW: 420, bWtop: 30, bW: 40, bL: 60, bR: 150, crown: 0, crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0, axis: 'toeL', pressureOn: 'heel', hFL: t, hFM: t, hFR: t }, dims);
+    return m;
+  };
+  const shownOf = (sug) => sug.options.filter((o) => o.ok && !o.big);
+  const holds = (m, o) => {
+    const r = wallEvaluate(patchedWall(m, o.patch));
+    return !!(r && r.ok);
+  };
+  const keep = lang();
+  try {
+    setLanguage('de', { store: false });
+    // Sand 30°: Kies zuerst, dann die Ferse; die schmale tiefe Nocke und der lange Sporn stehen grau
+    {
+      const m = wall();
+      const sug = suggestWallSite(m, wallEvaluate);
+      const shown = shownOf(sug);
+      const items = wallSuggestItems(sug);
+      const text = plain(suggestBarHtml(items, { concrete: true }));
+      checks.push(check(shown.map((o) => o.kind).join() === 'fill,heel' && shown.every((o) => holds(m, o)) && shown[0].stays && !shown[1].stays, `Sand 30°: zuerst Kies, dann Ferse, beide erfüllt (${shown.map((o) => o.kind).join(', ')})`));
+      const [gravel, rest] = shown[0].patch.layers;
+      checks.push(check(gravel.h === 4.6 && gravel.phi === WALL_FILL.phi && gravel.c === 0 && Math.abs(rest.h - 7.4) < 1e-9 && rest.id === 0 && rest.phi === 30 && !m.layers.some((l) => l.id === gravel.id),
+        'Kies von OK Gelände bis UK Fundament (4.60 m), darunter der bisherige Boden'));
+      const heel = shown[1];
+      checks.push(check(Math.abs(heel.space - (heel.value - 150) / 100) < 1e-9 && Math.abs(heel.soil - heel.space * 4.6) < 1e-9 && Math.abs(heel.concrete - heel.space * 0.4) < 1e-6, `Ferse: Platz ${heel.space} m, Aushub ${heel.soil.toFixed(2)} m³, Beton ${heel.concrete.toFixed(2)} m³ je m`));
+      checks.push(check(text.includes('beste zuerst: ohne Umbau der Mauer') && text.includes('Mauer bleibt gleich') && text.includes('0.45 m mehr Platz hinter der Mauer') && text.includes('+2.1 m³ Aushub, +0.18 m³ Beton je m')
+        && text.includes('Allein kaum ausführbar: Schubnocke 30 × 55 cm, Sporn bL = 335 cm.') && text.includes('höchstens 55° steil') && text.includes('Jeder Vorschlag ist nachgerechnet') && !text.includes('nur eine Grösse'), 'Texte: Platz, Aushub, kaum Ausführbares und Baugrube'));
+    }
+    // Wasser hinter der Mauer: Drainage und Ferse zusammen, keine Nocke im Grundwasser
+    {
+      const m = wall({ model: { gws: 2 } });
+      const sug = suggestWallSite(m, wallEvaluate);
+      const [first] = shownOf(sug);
+      const less = patchedWall(m, first.patch);
+      less.wall.bR -= 5;
+      const heel = sug.options.find((o) => o.kind === 'heel');
+      checks.push(check(first.kind === 'pack' && first.parts.join() === 'drain' && first.patch.gws === m.H && first.patch['wall.bR'] === first.value && holds(m, first) && !wallEvaluate(less).ok && heel.big && first.value < heel.value,
+        `Grundwasser auf 2 m: Drainage + Ferse ${first.value} cm statt Ferse ${heel.value} cm, 5 cm weniger genügt nicht`));
+      const text = plain(suggestBarHtml(wallSuggestItems(sug), { concrete: true }));
+      checks.push(check(text.includes('Drainage + Ferse bR = 240 cm übernehmen') && text.includes('Allein reicht nicht: Drainage (FG = 0.69)') && text.includes('freiem Auslauf') && text.split('freiem Auslauf').length === 2 && !text.includes('ohne Umbau der Mauer'), 'Texte: Kombination, Drainage allein, Hinweis nur einmal'));
+      const dry = suggestWallSite(wall({ model: { gws: 4 } }), wallEvaluate);
+      checks.push(check(!dry.options.some((o) => o.kind === 'drain'), 'Wasser schon auf der Geländehöhe vorn: keine Drainage'));
+    }
+    // „Passivprofil aus Aktivprofil“: Der Kies steht nur hinten, vorn bleibt der bisherige Boden
+    {
+      const m = wall({ pas: [], act: [[4.2, 19, 30], [12, 20, 32]], model: { passiveFromActive: true } });
+      const sug = suggestWallSite(m, wallEvaluate);
+      const fill = sug.options.find((o) => o.kind === 'fill');
+      checks.push(check(suggestBarHtml(wallSuggestItems(sug), { concrete: true }).includes('Der Boden vor der Mauer bleibt') && !suggestBarHtml(wallSuggestItems(suggestWallSite(wall(), wallEvaluate)), { concrete: true }).includes('Der Boden vor der Mauer bleibt'), 'der Hinweis zum Boden vorn steht nur mit dem Haken „Passivprofil aus Aktivprofil“'));
+      const pas = fill.patch.layers.filter((l) => l.side === 'passive');
+      const resist = (x) => compute(x, { earth: earthModule, wall: wallModule }).ep.passive.parts.reduce((sum, part) => sum + part.E, 0);
+      const n = patchedWall(m, fill.patch);
+      checks.push(check(fill.patch.passiveFromActive === false && pas.map((l) => `${l.h} ${l.phi}`).join() === '0.2 30,12 32' && Math.abs(resist(n) - resist(m)) < 1e-6 && new Set(n.layers.map((l) => l.id)).size === n.layers.length,
+        `Kies bei „Passivprofil aus Aktivprofil“: Erdwiderstand unverändert (${resist(m).toFixed(2)} → ${resist(n).toFixed(2)} kN/m)`));
+    }
+    // Boden endet über dem Fundament: Mit „Unterste Schicht fortsetzen“ geht er unter dem Kies weiter, ohne gibt es keinen Kies
+    {
+      const on = suggestWallSite(wall({ act: [[4, 19, 30]] }), wallEvaluate).options.find((o) => o.kind === 'fill');
+      checks.push(check(on && on.patch.layers.filter((l) => l.side === 'active').map((l) => l.phi).join() === '35,30', 'Boden endet über UK Fundament: unter dem Kies bleibt der bisherige Boden'));
+      const off = suggestWallSite(wall({ act: [[4.6, 19, 30]], model: { continueLast: false } }), wallEvaluate);
+      checks.push(check(off && !off.options.some((o) => o.kind === 'fill'), 'Boden endet genau an UK Fundament, nicht fortgesetzt: kein Kies'));
+      const good = suggestWallSite(wall({ act: [[12, 19, 36]], pas: [[3, 19, 20]], wall: { bR: 60 } }), wallEvaluate);
+      checks.push(check(good && !good.options.some((o) => o.kind === 'fill'), 'hinten schon φ = 36°: kein Kies'));
+      const many = wall({ act: Array.from({ length: LIMITS.layers - 1 }, () => [0.5, 19, 30]) });
+      checks.push(check(suggestWallSite(many, wallEvaluate).options.filter((o) => o.patch && o.patch.layers).every((o) => o.patch.layers.length <= LIMITS.layers), 'nie mehr Schichten, als die Tabelle fasst'));
+    }
+    // Übliche Masse in jedem Knopf; geordnet; erfüllt; klaffende Fuge zuletzt
+    {
+      const cases = [wall({ wall: { bR: 90 } }), wall({ model: { gws: 1 } }), wall({ model: { beta: 15 } }), wall({ act: [[12, 19, 25]], pas: [[3, 19, 25]] }), wall({ model: { H: 6, q: 5 }, wall: { hW: 640, bW: 60, bL: 90, bR: 220, t: 60 } }), wall({ model: { H: 2, gws: 1.5 }, wall: { hW: 230, bW: 30, bL: 30, bR: 60, t: 30 } }), wall({ wall: { pressureOn: 'back', bR: 110 } })];
+      let n = 0;
+      const bad = [];
+      cases.forEach((m, i) => {
+        const sug = suggestWallSite(m, wallEvaluate);
+        const shown = sug ? shownOf(sug) : [];
+        if (!shown.length) bad.push(`${i + 1} ohne`);
+        shown.forEach((o, k) => {
+          n += 1;
+          const w = { ...m.wall, ...Object.fromEntries(Object.entries(o.patch).filter(([p]) => p.startsWith('wall.')).map(([p, v]) => [p.slice(5), v])) };
+          const usual = (o.stays || o.kind === 'key' || w.bL + w.bW + w.bR <= 100 * sug.D) && (o.kind !== 'toe' || w.bL <= WALL_SITE.toe * w.hFL) && (!(w.keyT > 0) || (w.keyT <= WALL_SITE.keyRatio * w.keyB && w.keyT <= WALL_SITE.keyDepth));
+          const order = k === 0 || shown[k - 1].rank < o.rank || (shown[k - 1].rank === o.rank && shown[k - 1].volume <= o.volume);
+          if (!usual || !order || !holds(m, o)) bad.push(`${i + 1} ${o.kind}`);
+        });
+      });
+      checks.push(check(n >= 12 && !bad.length, `${n} Vorschläge an ${cases.length} Mauern: üblich, geordnet, nach dem Übernehmen erfüllt${bad.length ? ` – nicht: ${bad.join(', ')}` : ''}`));
+    }
+    // Klafft die Sohlfuge, steht der Vorschlag zuletzt, nennt e gegen b/6 und ist nicht „empfohlen“ (Prüfrunde 5, O3)
+    {
+      const m = wall({ model: { H: 2.5 }, wall: { hW: 270, bW: 30, bL: 40, bR: 90, t: 30 } });
+      const shown = shownOf(suggestWallSite(m, wallEvaluate));
+      const cut = shown.findIndex((o) => o.gaping);
+      const lis = suggestBarHtml(wallSuggestItems(suggestWallSite(m, wallEvaluate)), { concrete: true }).split('<li>').slice(1);
+      checks.push(check(cut >= 1 && shown.slice(cut).every((o) => o.gaping && o.check.e > o.check.kern) && shown.slice(0, cut).every((o) => !o.check.gaping)
+        && lis.every((li, k) => (k >= cut) === /Sohlfuge klafft<\/strong>: e = \d+\.\d\d m > b\/6 = \d+\.\d\d m/.test(li)) && !lis[cut].includes('is-accent'), `klaffende Sohlfuge zuletzt und genannt (${shown.map((o) => `${o.kind}${o.gaping ? '*' : ''}`).join(', ')})`));
+    }
+    // Funde der Gegenprüfung vom 30.12.2026
+    {
+      const at = (H, o) => wall({ act: [[12, o.g, o.phi, o.c ?? 0]], pas: [[3, o.g, o.phiP ?? o.phi, o.c ?? 0]], model: { H, q: o.q, beta: o.beta ?? 0, gws: o.gws ?? null }, wall: o.wall });
+      const names = (sug) => shownOf(sug).map((o) => `${o.parts ? o.parts.join('+') : o.kind} ${o.value ?? ''}${o.gaping ? '*' : ''}`).join(', ');
+      // Beim kleinsten Mass klafft die Fuge: Es gilt das nächste ohne Klaffen, nicht die teurere Kombination
+      const m1 = at(2.5, { g: 18, phi: 32, c: 5, q: 5, beta: 15, wall: { hW: 280, bWtop: 25, bW: 25, bL: 30, bR: 50, t: 30 } });
+      const s1 = suggestWallSite(m1, wallEvaluate);
+      const heel = s1.options.find((o) => o.kind === 'heel');
+      const less = patchedWall(m1, heel.patch);
+      less.wall.bR -= 5;
+      const gapOf = (r) => r.gaping && r.e > WALL_SITE.gapMargin * r.kern;
+      checks.push(check(heel.ok && !heel.gaping && heel.value > suggestWall(m1, wallEvaluate).options.find((o) => o.kind === 'heel').value && holds(m1, heel) && gapOf(wallEvaluate(less)) && !s1.options.some((o) => o.kind === 'pack')
+        && shownOf(s1).every((o) => holds(m1, o)) && Math.abs(heel.concrete - heel.space * 0.3) < 1e-6, `kleinste Ferse klafft: die nächste ohne Klaffen, 5 cm weniger klafft, keine Kombination nötig (${names(s1)})`));
+      // Fundament schon so breit wie die Mauer hoch: Kies und Nocke ohne längere Ferse
+      const m2 = at(2, { g: 19, phi: 28, q: 20, beta: 20, wall: { hW: 260, bWtop: 25, bW: 40, bL: 80, bR: 180, t: 40 } });
+      const s2 = suggestWallSite(m2, wallEvaluate);
+      const p2 = s2.options.find((o) => o.kind === 'pack');
+      const t2 = plain(suggestBarHtml(wallSuggestItems(s2), { concrete: true }));
+      checks.push(check(p2 && p2.parts.join() === 'fill,key' && p2.value === 180 && !('wall.bR' in p2.patch) && holds(m2, p2) && t2.includes('Kies-Hinterfüllung + Nocke 40 × 40 cm übernehmen') && t2.includes('kein zusätzlicher Platz') && !t2.includes('geht diese Mauer nicht'),
+        `Fundament so breit wie D: Kies und Nocke, Ferse bleibt (${names(s2)})`));
+      // tiefere Nocke in der Kombination erst, wenn sonst nichts genügt
+      const m3 = wall({ model: { H: 3.5, q: 20, beta: 15 }, act: [[12, 19, 28, 5]], pas: [[3, 19, 30]], wall: { hW: 350, bWtop: 25, bW: 50, bL: 50, bR: 100, t: 50 } });
+      const s3 = suggestWallSite(m3, wallEvaluate);
+      const p3 = s3.options.find((o) => o.kind === 'pack');
+      checks.push(check(p3 && p3.parts.includes('key') && p3.keyT > 40 && p3.keyT <= WALL_SITE.keyDepth && holds(m3, p3), `Nocke bis ${WALL_SITE.keyDepth} cm in der Kombination (${names(s3)}, Nocke ${p3 && p3.keyT} cm tief)`));
+      // Baugrube: Das Gelände steht am Fersenende höher; ist sie oben breiter als 2 · D, steht der Kies grau
+      checks.push(check(Math.abs(wallFillPit(20, 4.6, 3).width - 6.88) < 0.01 && wallFillPit(35, 4, 2).width === Infinity, 'Baugrube am Hang: Höhe am Fersenende, bei β = φ unendlich breit'));
+      const m4 = wall({ model: { H: 2, q: 0, beta: 34.5 }, act: [[12, 19, 34.6]], pas: [[3, 19, 38]], wall: { hW: 260, bW: 40, bL: 200, bR: 250, t: 40 } });
+      const s4 = suggestWallSite(m4, wallEvaluate);
+      const f4 = s4 && s4.options.find((o) => o.kind === 'fill');
+      const t4 = plain(suggestBarHtml(wallSuggestItems(s4), { concrete: true }));
+      checks.push(check(f4 && f4.ok && f4.big && !shownOf(s4).some((o) => o.pit) && /kaum ausführbar: Kies-Hinterfüllung φ = 35° \(Baugrube oben rund \d+ m breit\)/.test(t4) && !t4.includes('Kies zählt nur'), 'steiler Hang: Kies braucht zu viel Platz und steht ohne Knopf'));
+      // „ohne Umbau der Mauer“ nur, wenn der erste Vorschlag das ist; ohne Auflast kein Rat zur Auflast
+      const m5 = at(2, { g: 19, phi: 30, q: 10, wall: { hW: 220, bWtop: 25, bW: 30, bL: 0, bR: 80, t: 40 } });
+      const s5 = suggestWallSite(m5, wallEvaluate);
+      const t5 = plain(suggestBarHtml(wallSuggestItems(s5), { concrete: true }));
+      checks.push(check(t5.includes('ohne Umbau der Mauer') === Boolean(shownOf(s5)[0].stays) && t5.includes('klaffende Sohlfuge zuletzt') === shownOf(s5).some((o) => o.gaping) && shownOf(s5).some((o) => o.gaping), `Titel passt zur Reihenfolge (${names(s5)})`));
+      // Klafft die Fuge mit Drainage oder Kies allein, kommt beides zusammen vor jedem grösseren Fundament
+      const m6 = at(4, { g: 19, phi: 32, q: 0, gws: 3.4, wall: { hW: 460, bWtop: 25, bW: 25, bL: 30, bR: 170, t: 40 } });
+      const s6 = suggestWallSite(m6, wallEvaluate);
+      const first = shownOf(s6)[0];
+      checks.push(check(first.kind === 'drainFill' && first.stays && !first.gaping && holds(m6, first) && s6.options.filter((o) => o.kind === 'drain' || o.kind === 'fill').every((o) => o.ok && o.gaping) && !s6.options.some((o) => o.kind === 'pack'),
+        `einzeln klafft die Fuge: Drainage und Kies zusammen, Mauer bleibt gleich (${names(s6)})`));
+      // Von den Kombinationen stehen die zwei günstigsten da, nicht die ersten zwei
+      const m7 = at(2.5, { g: 19, phi: 28, q: 0, gws: 1.25, wall: { hW: 300, bWtop: 25, bW: 30, bL: 50, bR: 85, t: 30 } });
+      const s7 = suggestWallSite(m7, wallEvaluate);
+      const p7 = s7.options.filter((o) => o.kind === 'pack');
+      const all3 = p7.find((o) => o.parts.join() === 'drain,fill');
+      const less7 = all3 && patchedWall(m7, all3.patch);
+      if (less7) less7.wall.bR -= 5;
+      checks.push(check(p7.length === 2 && all3 && all3.value === 90 && holds(m7, all3) && !wallEvaluate(less7).ok && p7.every((o) => o === all3 || o.value > all3.value) && p7[0].volume <= p7[1].volume,
+        `Drainage, Kies und 5 cm Ferse stehen neben Drainage und langer Ferse (${names(s7)})`));
+      checks.push(check(Math.abs(wallFillPit(0, 4.6, 1.5).soil - (4.6 * 4.6 / Math.tan((55 * Math.PI) / 180)) / 2) < 1e-9, 'Aushub der Baugrube: halbe Höhe mal Breite oben'));
+      const none = wallSuggestItems({ failed: ['sliding'], options: [], q: 0 })[0].text;
+      checks.push(check(none.includes('Andere Wege: tiefer gründen') && wallSuggestItems({ failed: ['sliding'], options: [], q: 5 })[0].text.includes('Auflast weiter weg, tiefer gründen'), 'ohne Auflast steht kein Rat zur Auflast'));
+    }
+    // Geht nichts, sagt es die Leiste – aber nicht, wenn sich die Mauer nur nicht rechnen liess
+    {
+      const none = wallSuggestItems(suggestWallSite(wall({ act: [[12, 19, 20]], pas: [[3, 19, 18]], model: { beta: 12, q: 20 }, wall: { bR: 80 } }), wallEvaluate));
+      checks.push(check(none.every((i) => !i.ok) && none[0].kind === 'none' && none[0].text.includes('Mit üblichen Massen geht diese Mauer nicht'), 'weicher Boden mit Hang: Mit üblichen Massen geht es nicht, mit anderen Wegen'));
+      const short = suggestWallSite(wall({ act: [[4.75, 19, 26]], pas: [[0.75, 19, 26]], model: { continueLast: false }, wall: { bR: 60, soleAngle: 5 } }), wallEvaluate);
+      const items = wallSuggestItems(short);
+      checks.push(check(items.length >= 3 && items.every((i) => !i.ok) && !items.some((i) => i.kind === 'none') && items.some((i) => i.text.includes('nicht rechnen')), 'nicht rechenbar ist kein „geht nicht“: Der Satz fehlt, der Grund steht da'));
+    }
+    const pits = [0, 20, 30].map((beta) => wallFillPit(beta, 4.6));
+    checks.push(check(pits.map((p) => p.slope).join() === '55,50,45' && Math.abs(pits[0].width - 3.22) < 0.01, `Baugrube für den Kies: β 0/20/30° höchstens ${pits.map((p) => p.slope).join('/')}° steil, oben ${pits[0].width.toFixed(2)} m`));
+    setLanguage('en', { store: false });
+    const en = [wall(), wall({ model: { gws: 2 } }), wall({ act: [[12, 19, 20]], pas: [[3, 19, 18]], model: { beta: 12, q: 20 }, wall: { bR: 80 } }), wall({ model: { H: 6 }, wall: { hW: 640, bW: 60, bL: 90, bR: 240, t: 60 } })]
+      .map((m) => plain(suggestBarHtml(wallSuggestItems(suggestWallSite(m, wallEvaluate)), { concrete: true }))).join(' ');
+    const german = en.match(/[äöüß]|\b(bisher|Ferse|Sporn|Nocke|Kies|Mauer|Aushub|Beton|Platz|übernehmen|Allein|und|nicht)\b/);
+    checks.push(check(!german && en.includes('Adopt gravel backfill φ = 35°') && en.includes('Adopt drainage + heel bR = 240 cm') && en.includes('wall stays the same') && en.includes('does not work with usual dimensions') && en.includes('best first: without changing the wall'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
+function patchedWall(model, patch) {
+  const m = clone(model);
+  for (const [path, value] of Object.entries(patch)) setPath(m, path, value);
+  return m;
 }
 
 function depthGroup() {
@@ -811,16 +1089,16 @@ async function barGroup() {
     'Leiste: kleinste Änderung zuerst, erster Knopf hervorgehoben und „empfohlen“, nicht reichende Wege grau darunter'));
     const one = suggestBarHtml([items[0]]);
     checks.push(check(!one.includes('empfohlen') && !one.includes('beste zuerst') && suggestBarHtml([]) === '' && suggestBarHtml(null) === ''
-      && suggestBarHtml([], { running: true, n: 3 }).includes('Sucht Lösungen … (3. Rechnung)') && suggestBarHtml(items, { concrete: true }).includes('am wenigsten zusätzlicher Beton'),
-    'ein Vorschlag ohne „empfohlen“; leer ohne Leiste; während der Suche „Sucht Lösungen …“; Stützmauer nach Beton'));
+      && suggestBarHtml([], { running: true, n: 3 }).includes('Sucht Lösungen … (3. Rechnung)') && suggestBarHtml(items, { concrete: true }).includes('beste zuerst: am wenigsten Beton und Aushub'),
+    'ein Vorschlag ohne „empfohlen“; leer ohne Leiste; während der Suche „Sucht Lösungen …“; Stützmauer nach Beton und Aushub'));
     // Bausteine je Berechnung
     const wm = exampleModel('stuetzmauer-boeschung');
     wm.wall.bR = 100;
-    const wallItems = wallSuggestItems(suggestWall(wm, wallEvaluate));
+    const wallItems = wallSuggestItems(suggestWallSite(wm, wallEvaluate)).filter((item) => item.ok);
     const wallHtml = suggestBarHtml(wallItems, { concrete: true });
-    checks.push(check(wallItems.length === 3 && wallHtml.includes('Ferse b<sub>R</sub> = 105 cm übernehmen') && wallHtml.includes('Schubnocke 40 × 20 cm übernehmen') && wallHtml.includes('Sporn b<sub>L</sub>')
-      && wallHtml.includes('Gleiten F<sub>G</sub> = ') && wallHtml.includes('Kippen F<sub>K</sub> = ') && wallHtml.includes('m² Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
-    'Stützmauer: Ferse, Schubnocke und Sporn mit Kippen, Gleiten und zusätzlichem Beton'));
+    checks.push(check(wallItems.length >= 3 && wallHtml.includes('Ferse b<sub>R</sub> = 150 cm übernehmen') && wallHtml.includes('Schubnocke 40 × 20 cm übernehmen') && wallHtml.includes('Sporn b<sub>L</sub>')
+      && wallHtml.includes('F<sub>G</sub> = ') && wallHtml.includes('F<sub>K</sub> = ') && wallHtml.includes('m³ Aushub') && wallHtml.includes('m³ Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
+    'Stützmauer: Ferse (150 cm, mit 105 cm klafft die Sohlfuge), Schubnocke und Sporn mit F_K, F_G, Aushub und zusätzlichem Beton'));
     const sheet = sheetSuggestItems(1, 3.71);
     checks.push(check(sheet.length === 1 && sheet[0].action === 'sheet-adopt' && suggestBarHtml(sheet).includes('data-action="sheet-adopt"') && sheetSuggestItems(3.71, 3.71).length === 0 && sheetSuggestItems(4, 3.71).length === 0,
       'Spundwand: Knopf nur, wenn T unter T_massg liegt (derselbe Weg wie in der Karte)'));
@@ -834,10 +1112,10 @@ async function barGroup() {
     checks.push(check(sItems.length === 2 && sItems.every((i) => i.ok && Number.isFinite(i.cost)) && slopeSuggestItems(sl, { status: 'running', n: 2 }, model.H).length === 0 && slopeSuggestItems(sl, null, model.H).length === 0,
       'Böschung: flacher und Grundwasser als Knöpfe, erst wenn die Suche fertig ist'));
     setLanguage('en', { store: false });
-    const en = suggestBarHtml([...wallSuggestItems(suggestWall(wm, wallEvaluate)), ...earthSuggestItems({ ok: false, max: 5 })], { concrete: true })
+    const en = suggestBarHtml([...wallSuggestItems(suggestWallSite(wm, wallEvaluate)), ...earthSuggestItems({ ok: false, max: 5 })], { concrete: true })
       + suggestBarHtml(slopeSuggestItems(sl, { status: 'done', result }, model.H)) + suggestBarHtml(sheetSuggestItems(1, 3.71)) + suggestBarHtml([], { running: true });
     const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(bisher|Ferse|Sporn|Nocke|übernehmen|Beton|Neigung|Grundwasser|Sucht|empfohlen|Kippen|Gleiten)\b/);
-    checks.push(check(!german && en.includes('Adopt heel') && en.includes('least additional concrete') && en.includes('Searching for solutions'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+    checks.push(check(!german && en.includes('Adopt heel') && en.includes('least concrete and excavation') && en.includes('Searching for solutions'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
   } finally {
     setLanguage(keep, { store: false });
   }
