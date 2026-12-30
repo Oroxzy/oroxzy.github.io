@@ -1,6 +1,6 @@
 // Lösungsvorschläge, wenn ein Nachweis nicht erfüllt ist (Wunsch vom 10.12.2026: „die Software nennt automatisch
-// Lösungen, wenn etwas nicht stimmt“). Je Vorschlag wird genau eine Grösse verändert und mit dem Rechenkern geprüft,
-// bis der Nachweis knapp erfüllt ist; Werte auf 5 cm bzw. 1 : n auf 0.05 gerundet (zur sicheren Seite) und mit dem
+// Lösungen, wenn etwas nicht stimmt“). Je Vorschlag wird genau eine Grösse verändert (Fundament: ein Weg) und mit dem Rechenkern
+// geprüft, bis der Nachweis knapp erfüllt ist; Werte auf 5 cm bzw. 1 : n auf 0.05 gerundet (zur sicheren Seite) und mit dem
 // gerundeten Wert nachgerechnet. Ohne DOM; die Rechenkerne kommen als Argument (computeSlope, computeFooting).
 //
 //   suggestSlope(model, computeSlope, { pause, progress }) → Promise<SlopeSuggest | null>
@@ -18,14 +18,17 @@
 //       heel: Ferse länger (wall.bR), toe: Sporn länger (wall.bL, eine Nocke bleibt an ihrer Stelle), key: Schubnocke
 //       (wall.keyT tiefer; ohne Nocke eine neue unter der Wand, Breite 0.6 · b_W) – nur wenn Gleiten nicht erfüllt ist.
 //       Option = { kind, ok, value, value0, patch, concrete (zusätzlicher Beton in m²/m), cost, check }; Masse in cm auf 5 cm
-//   suggestFootingDepth(model, computeFooting) → { ok, t, t0, eta, patch } | null: kleinste Einbindetiefe auf 5 cm
 //   suggestEmbedment(model, evaluate) → { ok, T, T0, value, required, patch } | null: Erddruck mit passiver Seite,
 //     kleinste Einbindetiefe T auf 5 cm mit E_ph / E_ah ≥ erforderlich; evaluate(model) → { ok, value, required } | null
 //   gridSearch(v0, step, max, test) → { value, result } | null: kleinster Wert auf dem Raster über v0 (siehe unten)
-//   suggestFooting(model, computeFooting) → FootingSuggest | null
-//     null: kein Ergebnis, ohne Last oder der Grundbruch ist erfüllt. Sonst { ok, b, l, strip, b0, l0, eta, E, R,
-//     patch }: kleinste Breite (Einzelfundament: b und l im selben Verhältnis), mit der E_N,d ≤ R_N,d und die klaffende
-//     Fuge höchstens bis zur Hälfte reicht; ok = false: auch mit b = 100 m nicht.
+//   suggestFooting(model, computeFooting) → FootingSuggest | null (Vorschläge wie auf der Baustelle, 30.12.2026)
+//     null: kein Ergebnis, ohne Last oder alles erfüllt. Sonst { options: [Option], strip, from, s0, layer0, inclined,
+//     surcharge, slid, down, tips, steep, centredEta }, beste zuerst (ohne „Achtung“, weiche Schicht darunter zuletzt, sonst am wenigsten Aushub und
+//     Beton). Jede Option erfüllt Grundbruch, klaffende Fuge und Gleiten mit dem Mehrgewicht des Fundaments in V_G:
+//       shift: unter die Last rücken (moveB, moveL) · side: nur auf der Lastseite breiter bzw. mittig und breiter (size, grow,
+//       centred) · long: Last in der Mitte, nur die längere Seite länger · width: breiter (Rechteck: b und l) · depth: tiefer
+//       Option = { kind, b, l, t, eb, el, VG, weight, volume (m³, Streifen m³/m), eta, s, layer, patch, cautions, rank }
+//       cautions: weak (weiche Schicht darunter trägt nicht), water, pit (Baugrube), wide
 import { clone, LIMITS } from './model.js';
 
 const DEG = Math.PI / 180;
@@ -35,7 +38,6 @@ export const SUGGEST = Object.freeze({
   waterK: [0.25, 0.5, 1, 1.5, 2, 3], // Absenkung in Vielfachen von H beim Abtasten
   bisect: 6, // Halbierungen der Böschung (je eine Rechnung des Kerns)
   bumps: 6, // gerundeter Wert reicht nicht: so oft um einen Schritt weiter
-  footK: [1.1, 1.25, 1.5, 2, 3, 5, 8, 13, 20, 40],
 });
 
 const fin = Number.isFinite;
@@ -228,82 +230,255 @@ function footingCheck(computeFooting, model) {
   return { ok, ft };
 }
 
+// Vorschläge wie auf der Baustelle (Entscheid des Nutzers vom 30.12.2026). Annahmen:
+const FOOTING_SITE = Object.freeze({
+  gamma: 25, // kN/m³: Mehrgewicht wie voller Beton bis Oberkante Gelände (sichere Seite)
+  slab: 0.3, // m: Dicke des Fundaments, wenn es auf dem Gelände steht (t = 0)
+  wide: 4, // m: breiter ist ein einzelnes Fundament selten sinnvoll → Achtung
+  pit: 1.5, // m: ab dieser Tiefe die Baugrube böschen oder spriessen → Achtung
+  deep: 10, // m: weiter tiefer sucht der Vorschlag nicht
+  ratio: 3, // nur in einer Richtung grösser: höchstens 3-mal so lang wie breit
+  linear: 40, // so viele Stufen der Reihe nach, dann in Sprüngen
+});
+
 export function suggestFooting(model, computeFooting) {
   if (!model || model.mode !== 'footing' || !model.footing || typeof computeFooting !== 'function') return null;
   const f = model.footing;
-  if (!fin(f.b) || !(f.b > 0)) return null;
+  if (!fin(f.b) || !(f.b > 0) || !fin(f.t)) return null;
   const base = footingCheck(computeFooting, model);
   if (!base) return null;
   const outside = (base.ft.errors || []).some((e) => e && e.code === 'ftResultantOutside');
-  // nicht erfüllt: Grundbruch oder klaffende Fuge über die Hälfte, oder die Resultierende liegt ausserhalb der Sohle
+  // nicht erfüllt: Grundbruch, klaffende Fuge über die Hälfte, Gleiten oder β ≥ φ_d (footingCheck), oder die Resultierende liegt
+  // ausserhalb der Sohle
   if (base.ok || !(base.ft.verdict || outside)) return null;
+  const num = (v) => (fin(v) ? v : 0);
   const strip = f.shape === 'strip';
-  const b0 = f.b;
-  const l0 = strip ? f.l : fin(f.l) ? f.l : f.b;
-  const bMax = LIMITS.footB[1];
-  const lMax = LIMITS.footL[1];
-  const kMax = strip ? bMax / b0 : Math.min(bMax / b0, lMax / l0);
-  const sized = (k, extra = 0) => {
-    const m = clone(model);
-    const b = Math.min(bMax, round6(ceilStep(b0 * k) + extra * SUGGEST.step));
-    m.footing.b = b;
-    let l = l0;
-    if (!strip) {
-      l = Math.min(lMax, round6(ceilStep(l0 * k) + extra * SUGGEST.step));
-      m.footing.l = l;
-    }
-    return { model: m, b, l };
+  const from = { b: f.b, l: strip ? 1 : fin(f.l) && f.l > 0 ? f.l : f.b, t: f.t, eb: num(f.eb), el: strip ? 0 : num(f.el) };
+  const V = num(f.VG) + num(f.VQ);
+  if (!(V > 0)) return null;
+  const gws = fin(model.gws) ? model.gws : null;
+  const q0 = num(model.q);
+  const factor = (key, v) => (fin(f[key]) ? f[key] : v);
+  const tanDelta = Math.tan(num(f.deltaR) * DEG);
+  const body = (q) => q.b * q.l * Math.max(q.t, FOOTING_SITE.slab); // m³ bzw. m³/m
+  const wet = (q) => (gws === null ? 0 : q.b * q.l * Math.max(0, q.t - gws));
+  // Anteil der Last, der beim Verschieben stehen bleibt: Das Fundament wandert mit seinem Gewicht mit, die Stütze nicht
+  const share = Math.max(0, V - FOOTING_SITE.gamma * body(from)) / V;
+  const cm = (v) => (v <= 1e-9 ? 0 : round6(Math.ceil(v * 100 - 1e-6) / 100)); // Ausmitte auf cm aufgerundet
+  const up = (v0, i) => round6((Math.floor(v0 / SUGGEST.step + 1e-9) + i) * SUGGEST.step);
+
+  // Anteil der Bemessungslast, wenn das Gewicht G dazukommt: H und das Moment bleiben, tan δ und e nehmen um diesen Anteil ab
+  const lighter = (VG, G) => {
+    const Vd = factor('gammaG', 1.35) * VG + factor('gammaQ', 1.5) * num(f.VQ);
+    return Vd / (Vd + factor('gammaG', 1.35) * G);
   };
-  // auf die grösste Breite begrenzt: 0.71·(100/0.71) ergibt 100.00000000000001 und damit einen Eingabefehler
-  // (Prüfrunde 10.12.2026: „auch mit 100 m nicht erfüllt“, obwohl 66.15 m reichten)
-  const exact = (k) => {
-    const m = clone(model);
-    m.footing.b = Math.min(bMax, b0 * k);
-    if (!strip) m.footing.l = Math.min(lMax, l0 * k);
-    return footingCheck(computeFooting, m);
+
+  // Ein Kandidat mit dem Mehrgewicht in V_G (auf ganze kN aufgerundet), samt der Auflast q auf der neuen Fläche. e und δ_R bleiben,
+  // obwohl sie mit dem Mehrgewicht etwas kleiner würden (sichere Seite; geneigte Sohle siehe run)
+  const make = (change) => {
+    const q = { ...from, ...change };
+    const weight = Math.max(0, (body(q) - body(from)) * FOOTING_SITE.gamma - (wet(q) - wet(from)) * 10 + q0 * (q.b * q.l - from.b * from.l));
+    const VG = weight > 1e-9 ? Math.ceil(num(f.VG) + weight - 1e-9) : num(f.VG);
+    const footing = { ...f, b: q.b, t: q.t, eb: q.eb, VG };
+    if (!strip) Object.assign(footing, { l: q.l, el: q.el });
+    return { q, VG, weight: VG - num(f.VG), model: { ...model, footing } };
   };
-  let lo = 1;
-  let hi = null;
-  for (const k of [...SUGGEST.footK.filter((x) => x < kMax), kMax]) {
-    const r = exact(k);
-    if (r && r.ok) {
-      hi = k;
-      break;
+  const fits = (q, VG) => q.b <= LIMITS.footB[1] && q.l <= LIMITS.footL[1] && q.t <= LIMITS.footT[1] && VG <= LIMITS.footV[1];
+  // ohne Setzung (sie kostet Zeit und zählt für den Nachweis nicht); sie kommt am Schluss dazu
+  const bare = (c) => ({ ...c.model, footing: { ...c.model.footing, zs: null } });
+  let tips = false; // ein Weg fiel nur weg, weil das Fundament die geneigte Sohle hinunter gleiten würde
+  const run = (change) => {
+    const c = change ? make(change) : null;
+    if (!c || !fits(c.q, c.VG)) return null;
+    const m = bare(c);
+    const r = footingCheck(computeFooting, m);
+    if (!r || !r.ok) return null;
+    // Geneigte Sohle: Mit dem Mehrgewicht wird δ_R kleiner, das Fundament kann die Sohle hinunter gleiten. Beide müssen halten
+    if (tanDelta > 0 && num(f.alpha) > 0 && c.weight > 0) {
+      const deltaR = Math.atan(tanDelta * lighter(num(f.VG), c.weight)) / DEG;
+      const less = footingCheck(computeFooting, { ...m, footing: { ...m.footing, deltaR } });
+      if (!less || !less.ok) {
+        tips = true;
+        return null;
+      }
     }
-    lo = k;
-  }
-  // grösste geprüfte Breite (beim Rechteck kann l = 1000 m vor b = 100 m die Grenze sein – Prüfrunde 10.12.2026)
-  const bTried = Math.min(bMax, b0 * kMax);
-  const lTried = strip ? null : Math.min(lMax, l0 * kMax);
-  if (hi === null) return { ok: false, strip, b0, l0, b: null, l: null, bMax: bTried, lMax: lTried, patch: null };
-  for (let it = 0; it < 50 && hi - lo > 1e-6; it++) {
-    const mid = (lo + hi) / 2;
-    const r = exact(mid);
-    if (r && r.ok) hi = mid;
-    else lo = mid;
-  }
-  // ab einer Stufe unter dem aufgerundeten Wert: liegt die Grenze genau auf dem Raster (e = b/3 bei b = 2.40), endet
-  // die Halbierung knapp darüber und das Aufrunden gäbe eine Stufe zu viel (Prüfrunde 10.12.2026)
-  for (let extra = -1; extra <= SUGGEST.bumps; extra++) {
-    const cand = sized(hi, extra);
-    if (extra < 0 && !(cand.b > b0 + 1e-9)) continue;
-    const r = footingCheck(computeFooting, cand.model);
-    if (r && r.ok) {
-      const v = r.ft.verdict;
-      const patch = strip ? { 'footing.b': cand.b } : { 'footing.b': cand.b, 'footing.l': cand.l };
-      return { ok: true, strip, b0, l0, b: cand.b, l: strip ? null : cand.l, eta: v.eta, E: v.E, R: v.R, patch };
+    c.nr = r.ft.soil ? r.ft.soil.nr : null;
+    return c;
+  };
+  // Kleinste Stufe 1 … n, die alles erfüllt: die ersten der Reihe nach, dann Sprünge und Halbieren
+  const smallest = (n, at) => {
+    const all = Math.min(n, FOOTING_SITE.linear);
+    for (let i = 1; i <= all; i++) {
+      const c = run(at(i));
+      if (c) return c;
     }
+    let lo = all;
+    let hi = null;
+    let hit = null;
+    for (let i = Math.min(n, 2 * all); lo < n; i = Math.min(n, 2 * i)) {
+      hit = run(at(i));
+      if (hit) {
+        hi = i;
+        break;
+      }
+      lo = i;
+    }
+    if (!hit) return null;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      const c = run(at(mid));
+      if (c) {
+        hi = mid;
+        hit = c;
+      } else lo = mid;
+    }
+    return hit;
+  };
+  const steps = (v0, max) => Math.max(0, Math.floor(max / SUGGEST.step + 1e-9) - Math.floor(v0 / SUGGEST.step + 1e-9));
+
+  // Weichere Schicht unter der Sohle: Ersatzfundament auf ihrer Oberkante, waagrecht, Lastausbreitung 2 : 1 (b + d, l + d), dazu das
+  // Gewicht des Bodens darauf (unter der Sohle auf der ganzen Fläche, darüber mit q neben dem Fundament). H bleibt gleich und greift d
+  // höher an. Gibt die ungünstigste Schicht zurück, die das nicht trägt (eta null: ohne Festigkeit)
+  const layers = (Array.isArray(model.layers) ? model.layers : []).filter((x) => x && x.side !== 'passive' && fin(x.h));
+  const soil = (z1, z2) => { // kN/m² zwischen zwei Tiefen, unter dem Grundwasser mit Auftrieb
+    let z = 0;
+    let sum = gws === null ? 0 : -10 * Math.max(0, z2 - Math.max(z1, gws));
+    layers.forEach((x, i) => {
+      const end = i === layers.length - 1 ? Infinity : z + x.h;
+      sum += num(x.gamma) * Math.max(0, Math.min(z2, end) - Math.max(z1, z));
+      z += x.h;
+    });
+    return sum;
+  };
+  const weaker = (c) => {
+    let worst = null;
+    let top = 0;
+    layers.forEach((layer, i) => {
+      const d = top - c.q.t;
+      if (d > 1e-9 && d < 3 * Math.min(c.q.b, strip ? c.q.b : c.q.l) && top <= LIMITS.footT[1]) {
+        const B = c.q.b + d;
+        const Lx = strip ? 1 : c.q.l + d;
+        const G = soil(c.q.t, top) * B * Lx + (soil(0, c.q.t) + q0) * (B * Lx - c.q.b * c.q.l);
+        const k = lighter(c.VG, G);
+        const footing = {
+          ...c.model.footing, b: B, t: top, VG: c.VG + G, zs: null, alpha: 0,
+          deltaR: Math.atan(tanDelta * k) / DEG, eb: (c.q.eb + d * tanDelta) * k,
+        };
+        if (!strip) Object.assign(footing, { l: Lx, el: c.q.el * k });
+        const r = footingCheck(computeFooting, { ...c.model, footing });
+        const failed = r && (r.ft.errors || []).some((e) => e && (e.code === 'ftNoStrength' || e.code === 'ftResultantOutside'));
+        const eta = failed ? null : r && r.ft.verdict ? r.ft.verdict.eta : NaN;
+        if ((failed || eta > 1) && (!worst || (worst.eta !== null && (failed || eta > worst.eta)))) worst = { code: 'weak', nr: i + 1, depth: d, eta };
+      }
+      top += layer.h;
+    });
+    return worst;
+  };
+
+  const settlement = (ft) => (ft && ft.settlement && fin(ft.settlement.sCm) ? ft.settlement.sCm : null);
+  const options = [];
+  const push = (kind, c, extra = {}, weak = c && weaker(c)) => {
+    if (!c) return;
+    const r = footingCheck(computeFooting, c.model);
+    if (!r || !r.ok) return;
+    const { q } = c;
+    const cautions = [];
+    if (weak) cautions.push(weak);
+    if (kind === 'depth' && gws !== null && q.t > gws + 1e-9) cautions.push({ code: 'water', depth: q.t - gws });
+    if (kind === 'depth' && q.t > FOOTING_SITE.pit + 1e-9 && !(from.t > FOOTING_SITE.pit + 1e-9)) cautions.push({ code: 'pit', t: q.t });
+    if (kind !== 'depth' && kind !== 'shift' && (strip ? q.b : Math.min(q.b, q.l)) > FOOTING_SITE.wide + 1e-9) cautions.push({ code: 'wide' });
+    const patch = {};
+    for (const key of strip ? ['b', 't', 'eb'] : ['b', 'l', 't', 'eb', 'el']) if (q[key] !== from[key]) patch[`footing.${key}`] = q[key];
+    if (c.VG !== num(f.VG)) patch['footing.VG'] = c.VG;
+    options.push({
+      kind, ...q, ...extra, VG: c.VG, weight: c.weight, patch, cautions,
+      volume: kind === 'depth' ? q.b * q.l * (q.t - from.t) : body(q) - body(from), // m³ Aushub und Beton, beim Streifen m³/m
+      eta: r.ft.verdict.eta, s: settlement(r.ft), layer: r.ft.soil ? r.ft.soil.nr : null,
+    });
+  };
+
+  // Unter die Last rücken (kein zusätzlicher Beton): beide Richtungen zugleich in Stufen von 5 cm, zuletzt genau mittig. Höchstens um die
+  // halbe Seite, sonst stünde eine Stütze aus der Mitte neben dem Fundament
+  const eccentric = from.eb > 0 || from.el > 0;
+  if (eccentric && share > 0) {
+    const most = [[from.eb, from.b], [from.el, from.l]].map(([e, side]) => Math.min(e / share, round6(Math.floor(side / 2 / SUGGEST.step + 1e-9) * SUGGEST.step)));
+    push('shift', smallest(Math.ceil(Math.max(...most) / SUGGEST.step - 1e-9), (i) => {
+      const [moveB, moveL] = most.map((v) => Math.min(v, i * SUGGEST.step));
+      return { eb: cm(from.eb - moveB * share), el: cm(from.el - moveL * share), moveB: round6(moveB), moveL: round6(moveL) };
+    }));
   }
-  return { ok: false, strip, b0, l0, b: null, l: null, bMax: bTried, lMax: lTried, patch: null };
+  // Breiter in der Richtung mit der grösseren Ausmitte: zuerst nur auf der Lastseite (die Mitte rückt um die halbe Verbreiterung zur
+  // Last); reicht das bis zur Mitte nicht, mittig unter der Last und breiter
+  if (eccentric && share > 0) {
+    const [size, ecc, limit] = strip || from.eb / from.b >= from.el / from.l ? ['b', 'eb', LIMITS.footB[1]] : ['l', 'el', LIMITS.footL[1]];
+    const max = strip ? limit : Math.min(limit, FOOTING_SITE.ratio * from[size === 'b' ? 'l' : 'b']);
+    const c = smallest(steps(from[size], max), (i) => {
+      const v = up(from[size], i);
+      return { [size]: v, [ecc]: cm(from[ecc] - ((v - from[size]) / 2) * share) };
+    });
+    if (c) push('side', c, { size, ecc, grow: round6(c.q[size] - from[size]), centred: ((c.q[size] - from[size]) / 2) * share >= from[ecc] - 1e-9 });
+  } else if (!strip) {
+    // Last in der Mitte: nur die längere Seite länger, die kürzere bleibt
+    const [size, short] = from.l >= from.b ? ['l', from.b] : ['b', from.l];
+    const limit = Math.min(FOOTING_SITE.ratio * short, size === 'l' ? LIMITS.footL[1] : LIMITS.footB[1]);
+    const c = smallest(steps(from[size], limit), (i) => ({ [size]: up(from[size], i) }));
+    if (c) push('long', c, { size, grow: round6(c.q[size] - from[size]) });
+  }
+  // Breiter, beim Rechteck auf allen Seiten im selben Verhältnis: die kürzere Seite auf 5 cm, die längere dazu aufgerundet (gleiches
+  // Ergebnis, egal welche Seite als b eingegeben ist)
+  if (strip) push('width', smallest(steps(from.b, LIMITS.footB[1]), (i) => ({ b: up(from.b, i) })));
+  else {
+    const [short, long] = from.b <= from.l ? ['b', 'l'] : ['l', 'b'];
+    const max = Math.min(LIMITS.footB[1], (LIMITS[long === 'l' ? 'footL' : 'footB'][1] * from[short]) / from[long]);
+    push('width', smallest(steps(from[short], max), (i) => {
+      const v = up(from[short], i);
+      return { [short]: v, [long]: ceilStep((v * from[long]) / from[short]) };
+    }));
+  }
+  // Tiefer: Stufe um Stufe von oben, weil mehr Tiefe nicht immer hilft (feste über weicher Schicht, φ = 0 mit dem Mehrgewicht). Eine
+  // schiefe Last trifft die tiefere Sohle um Δt · tan δ_R weiter aussen. Trägt eine weichere Schicht darunter nicht, weiter bis auf eine
+  // Schicht, unter der alles trägt; gibt es keine, bleibt der erste Treffer mit „Achtung“
+  if (base.ft.verdict) {
+    const reach = Math.min(FOOTING_SITE.deep, Math.max(3, 2 * (strip ? from.b : Math.min(from.b, from.l))));
+    const n = steps(from.t, Math.min(LIMITS.footT[1], ceilStep(from.t + reach)));
+    let first = null;
+    let nr = null;
+    for (let i = 1; i <= n; i++) {
+      const t = up(from.t, i);
+      const c = run({ t, eb: tanDelta > 0 ? cm(from.eb + (t - from.t) * tanDelta) : from.eb });
+      if (!c || (first && c.nr === nr)) continue; // in derselben Schicht kommt die weichere nur näher
+      nr = c.nr;
+      const weak = weaker(c);
+      if (!first || !weak) first = { c, weak };
+      if (!weak) break;
+    }
+    if (first) push('depth', first.c, {}, first.weak);
+  }
+  // Gleich breit wie einseitig: „auf der Lastseite“ entfällt, denn „breiter“ gilt auch, wenn die Last die Seite wechselt
+  const wide = options.find((o) => o.kind === 'width');
+  const side = options.findIndex((o) => o.kind === 'side' && wide && o.b === wide.b && o.l === wide.l);
+  if (side >= 0) options.splice(side, 1);
+  // beste zuerst: ohne „Achtung“, dann mit, zuletzt mit einer Schicht darunter, die nicht trägt; je am wenigsten Aushub und Beton
+  const rank = (o) => (o.cautions.some((x) => x.code === 'weak') ? 2 : o.cautions.length ? 1 : 0);
+  for (const o of options) o.rank = rank(o);
+  options.sort((a, c) => a.rank - c.rank || round6(a.volume - c.volume));
+  const centred = eccentric && !options.some((o) => o.kind === 'shift') ? footingCheck(computeFooting, bare(make({ eb: 0, el: 0 }))) : null;
+  return {
+    options, strip, from, s0: settlement(base.ft), layer0: base.ft.soil ? base.ft.soil.nr : null,
+    inclined: tanDelta > 0, surcharge: q0 > 0 && options.some((o) => o.b * o.l > from.b * from.l + 1e-9), slid: Boolean(base.ft.sliding && base.ft.sliding.ok === false),
+    down: Boolean(base.ft.sliding && base.ft.sliding.down), tips, steep: base.ft.slopeValid === false,
+    // auch genau unter der Last nicht erfüllt: η dort (nur wenn es am Grundbruch liegt)
+    centredEta: centred && centred.ft.verdict && centred.ft.verdict.eta > 1 ? centred.ft.verdict.eta : null,
+  };
 }
 
-// ---------------------------------------------------------------- Raster-Suche (Stützmauer, Fundament, Erddruck)
+// ---------------------------------------------------------------- Raster-Suche (Stützmauer, Erddruck)
 
 // Kleinster Wert v auf dem Raster step mit v0 < v ≤ max, für den test(v).ok gilt; angenommen wird, dass ein erfüllter
 // Nachweis mit grösserem v erfüllt bleibt. Abtasten mit wachsenden Sprüngen (1, 2, 4, … Schritte), dann halbieren auf
 // dem Raster. Das Ergebnis ist mit test geprüft: { value, result } (result = Rückgabe von test), null = auch mit max nicht.
 // Wo die Annahme nicht gilt (Prüfrunde 10.12.2026):
-// - breaks: Werte, an denen sie bricht (Fundament: Schichtgrenzen und GWS – unter einer festen Schicht kann eine
+// - breaks: Werte, an denen sie bricht (z. B. Schichtgrenzen und GWS – unter einer festen Schicht kann eine
 //   weichere folgen). Gesucht wird dann Abschnitt für Abschnitt, im ersten mit einem Treffer der kleinste.
 // - linear: nach dem Treffer alle kleineren Rasterwerte der Reihe nach prüfen (Stützmauer: eine tiefere Nocke oder ein
 //   längerer Sporn kann Kippen bzw. Gleiten auch verschlechtern). Kostet höchstens so viele Rechnungen wie der Treffer weit weg ist.
@@ -455,35 +630,6 @@ export function suggestWall(model, evaluate) {
   }
   options.sort((a, c) => a.cost - c.cost);
   return { failed: base.failed, S: base.S, F: base.F, options };
-}
-
-// ---------------------------------------------------------------- Fundament tiefer
-
-export function suggestFootingDepth(model, computeFooting) {
-  if (!model || model.mode !== 'footing' || !model.footing || typeof computeFooting !== 'function') return null;
-  const f = model.footing;
-  if (!fin(f.t) || !fin(f.b)) return null;
-  const base = footingCheck(computeFooting, model);
-  if (!base || base.ok || !base.ft.verdict) return null;
-  const t0 = f.t;
-  const max = Math.min(LIMITS.footT[1], t0 + Math.max(3, 2 * f.b));
-  // Schichtgrenzen und GWS: dort kann die Tragfähigkeit mit grösserer Tiefe wieder sinken (feste über weicher Schicht)
-  const breaks = [];
-  let z = 0;
-  for (const layer of Array.isArray(model.layers) ? model.layers : []) {
-    if (!layer || layer.side === 'passive' || !fin(layer.h)) continue;
-    z += layer.h;
-    breaks.push(z);
-  }
-  if (fin(model.gws)) breaks.push(model.gws);
-  const hit = gridSearch(t0, SUGGEST.step, max, (t) => {
-    const m = clone(model);
-    m.footing.t = t;
-    return footingCheck(computeFooting, m);
-  }, { breaks });
-  if (!hit) return { ok: false, t: null, t0, max, patch: null };
-  const v = hit.result.ft.verdict;
-  return { ok: true, t: hit.value, t0, eta: v.eta, E: v.E, R: v.R, patch: { 'footing.t': hit.value } };
 }
 
 // ---------------------------------------------------------------- Erddruck: Einbindetiefe für E_ph / E_ah

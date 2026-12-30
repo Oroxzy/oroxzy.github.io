@@ -160,7 +160,7 @@ function footingGroup() {
   // ✕ nur wegen Gleiten: Die Suche findet die Breite, ab der die Kohäsion hält
   const cohesive = footCase('fundament-streifen-kies', { b: 2.2, t: 1.6, VG: 420, VQ: 0, eb: 0, deltaR: 27 }, { q: 30 }, (x) => { x.phi = 26.5; x.c = 11; });
   const wider = suggestFooting(cohesive.m, footing.computeFooting);
-  checks.push(check(cohesive.r.sliding.ok === false && wider && (!wider.ok || wider.b > 2.2), `Gleiten allein: Vorschlag „breiter“ wird gesucht (${wider && wider.ok ? `b = ${wider.b} m` : 'keiner'})`));
+  checks.push(check(cohesive.r.sliding.ok === false && wider && wider.slid && wider.options.every((o) => o.b > 2.2 || o.t > 1.6), `Gleiten allein: Vorschläge werden gesucht (${wider && wider.options.length ? wider.options.map((o) => `${o.kind}: b = ${o.b} m, t = ${o.t} m`).join(', ') : 'keiner'})`));
   // leere ständige Last: „✓“ ohne Hinweis, obwohl das Eigengewicht fehlt (Prüfrunde 24.12.2026)
   const bare = footCase('fundament-streifen-kies', { VG: 0 });
   checks.push(check(codesOf(bare.r).includes('ftNoPermanent') && bare.head.level === 'warn' && resultMessages(bare.result).warnings.some((text) => /Eigengewicht des Fundaments/.test(text)), `V_G,k = 0: Hinweis und „!“ statt „✓“ (${bare.head.level})`));

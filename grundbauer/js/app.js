@@ -33,7 +33,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
-import { suggestSlope, suggestFooting, suggestWall, suggestFootingDepth, suggestEmbedment } from './suggest.js';
+import { suggestSlope, suggestFooting, suggestWall, suggestEmbedment } from './suggest.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1669,33 +1669,10 @@ export function slopeSuggestHtml(sl, run) {
   return wrap(out.join(''));
 }
 
-// Abschnitt des Fundaments (suggestFooting, rechnet schnell und darum sofort): kleinste Breite, mit der der Grundbruch
-// erfüllt ist und die klaffende Fuge höchstens bis zur Hälfte reicht
-export function footingSuggestHtml(sug) {
-  if (!sug) return '';
-  const head = `<h3>${esc(L('Lösungsvorschlag', 'Suggested solution'))}</h3>`;
-  const wrap = (html) => `<section class="gb-suggest" data-suggest="footing">${head}${html}</section>`;
-  if (!sug.ok) {
-    return wrap(`<p class="gb-muted">${esc(L(
-      'Auch mit der grössten Breite (100 m) ist der Nachweis nicht erfüllt – Last, Einbindetiefe oder Boden prüfen.',
-      'Even with the largest width (100 m) the check is not satisfied – check the load, the embedment depth or the soil.'))}</p>`);
-  }
-  const dims = sug.strip ? `b = ${fx(sug.b, 2)} m` : `b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m`;
-  const was = sug.strip ? `${fx(sug.b0, 2)} m` : `${fx(sug.b0, 2)} × ${fx(sug.l0, 2)} m`;
-  // knapp unter 1: eine Stelle mehr, damit nicht „1.00 ≤ 1“ dasteht
-  const etaDigits = Number.isFinite(sug.eta) && sug.eta < 1 && fixed(sug.eta, 2) === '1.00' ? 3 : 2;
-  const eta = Number.isFinite(sug.eta) ? ` → η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${fx(sug.eta, etaDigits)} ≤ 1` : '';
-  return wrap(`<p class="gb-verdict is-info" data-option="width">${esc(L('Breiter', 'Wider'))}: ${dims} (${esc(L('bisher', 'was'))} ${was})${eta}`
-    + `<br><button type="button" class="small" data-action="suggest-apply" data-kind="width">${esc(L(`${dims} übernehmen`, `Adopt ${dims}`))}</button></p>`
-    + `<p class="gb-muted">${esc(L(
-      `Kleinste Breite auf 5 cm, mit der der Grundbruch erfüllt ist und die klaffende Fuge höchstens bis zur Hälfte reicht${sug.strip ? '' : '; b und l im selben Verhältnis wie bisher'}. Gerechnet mit derselben Last: Das grössere Eigengewicht des Fundaments in V_G nachführen und neu prüfen.`,
-      `Smallest width to 5 cm with which the bearing capacity is satisfied and the open joint reaches at most half${sug.strip ? '' : '; b and l in the same ratio as before'}. Calculated with the same load: add the larger self-weight of the footing to V_G and check again.`)).replace('V_G', 'V<sub>G</sub>')}</p>`);
-}
-
 // ---------- Leiste „Lösungsvorschläge“ unter der Skizze (Wunsch vom 10.12.2026: „Vorschläge, die man per Knopf einfach
 // drücken kann, die besten Optionen zuerst“). Jede Berechnung liefert Einträge { kind, ok, cost, button, result, action };
 // suggestBarHtml ordnet die erfüllten nach cost – kleinste Änderung zuerst (Verhältnis zum bisherigen Wert), bei der
-// Stützmauer am wenigsten zusätzlicher Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
+// Stützmauer am wenigsten zusätzlicher Beton, beim Fundament (site) am wenigsten Aushub und Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
 // stehen grau darunter (ok false, text).
 
 const cmText = (v) => `${pl(v)} cm`;
@@ -1747,40 +1724,112 @@ export function slopeSuggestItems(sl, run, H, crest = NaN) {
   return items;
 }
 
-// η des Fundaments; knapp unter 1 eine Stelle mehr, damit nicht „1.00 ≤ 1“ dasteht
+// η des Fundaments; knapp neben 1 mehr Stellen, damit nicht „1.00 ≤ 1“ oder „1.00 > 1“ dasteht
+function etaValue(eta) {
+  let digits = 2;
+  while (eta !== 1 && digits < 6 && Number(fixed(eta, digits)) === 1) digits += 1;
+  return fx(eta, digits);
+}
 function etaText(eta) {
-  if (!Number.isFinite(eta)) return '';
-  const digits = eta < 1 && fixed(eta, 2) === '1.00' ? 3 : 2;
-  return `η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${fx(eta, digits)} ≤ 1`;
+  return Number.isFinite(eta) ? `η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${etaValue(eta)} ≤ 1` : '';
 }
 
-// Breiter und tiefer sind mit derselben Last gerechnet (Schema Fundament); das Mehrgewicht gehört in V_G
-// (Prüfrunde 10.12.2026: t 0.80 → 2.15 m gab η 0.995, mit nachgeführtem V_G 1.025)
-const FOOTING_WEIGHT_NOTE = () => escSub(L(
-  'Breiter und tiefer sind mit derselben Last gerechnet: Das Mehrgewicht von Fundament und Überschüttung (etwa Δb · t · γ bzw. Δt · b · γ) in V_G nachführen und neu prüfen.',
-  'Wider and deeper are calculated with the same load: add the extra weight of footing and backfill (about Δb · t · γ or Δt · b · γ) to V_G and check again.',
-));
+// Vorschläge des Fundaments wie auf der Baustelle (suggest.js suggestFooting, Entscheid des Nutzers vom 30.12.2026): Einträge für
+// die Leiste und die Karte, in der Reihenfolge der Suche (cost = Platz). label: was sich ändert (Knopf und Meldung)
+const metre = (v) => `${fx(v, 2)}\u00a0m`;
 
-export function footingSuggestItems(width, depth) {
-  const items = [];
-  if (width && width.ok) {
-    const dims = width.strip ? `b = ${fx(width.b, 2)} m` : `b × l = ${fx(width.b, 2)} × ${fx(width.l, 2)} m`;
-    const was = width.strip ? `${fx(width.b0, 2)} m` : `${fx(width.b0, 2)} × ${fx(width.l0, 2)} m`;
-    items.push({ kind: 'width', ok: true, cost: width.b / width.b0 - 1, button: esc(L(`${dims} übernehmen`, `Adopt ${dims}`)), result: `${wasText(was)} → ${etaText(width.eta)}`, note: FOOTING_WEIGHT_NOTE });
-  } else if (width) {
-    // die wirklich geprüfte grösste Fläche nennen (Rechteck: l = 1000 m kann vor b = 100 m die Grenze sein)
-    const bM = Number.isFinite(width.bMax) ? width.bMax : 100;
-    const most = !width.strip && Number.isFinite(width.lMax) ? `b × l = ${fx(bM, 2)} × ${fx(width.lMax, 2)} m` : `b = ${fx(bM, 2)} m`;
-    items.push({ kind: 'width', ok: false, text: esc(L(`Breiter allein reicht nicht: auch mit ${most} nicht erfüllt.`, `Wider alone is not enough: not satisfied even with ${most}.`)) });
+function footingOptionLabel(o, from) {
+  if (o.kind === 'shift') {
+    const [b, l] = [o.moveB > 0, o.moveL > 0];
+    if (b && l) return L(`Fundament zur Last rücken: ${metre(o.moveB)} in Richtung b, ${metre(o.moveL)} in Richtung l`, `Move the footing towards the load: ${metre(o.moveB)} in direction b, ${metre(o.moveL)} in direction l`);
+    return L(`Fundament ${metre(b ? o.moveB : o.moveL)} zur Last rücken`, `Move the footing ${metre(b ? o.moveB : o.moveL)} towards the load`);
   }
-  if (depth && depth.ok) {
-    // tiefer gegen breiter: Änderung im Verhältnis zur Breite (1 m tiefer bei b = 2 m zählt wie 50 % breiter)
-    const b = width && Number.isFinite(width.b0) ? width.b0 : 1;
-    items.push({ kind: 'depth', ok: true, cost: (depth.t - depth.t0) / Math.max(b, 0.1), button: esc(L(`Einbindetiefe t = ${fx(depth.t, 2)} m übernehmen`, `Adopt embedment t = ${fx(depth.t, 2)} m`)), result: `${wasText(`${fx(depth.t0, 2)} m`)} → ${etaText(depth.eta)}`, note: FOOTING_WEIGHT_NOTE });
-  } else if (depth) {
-    items.push({ kind: 'depth', ok: false, text: esc(L(`Tiefer allein reicht nicht: auch mit t = ${fx(depth.max, 2)} m nicht erfüllt.`, `Deeper alone is not enough: not satisfied even with t = ${fx(depth.max, 2)} m.`)) });
+  const size = o.size ? `${o.size} = ${metre(o[o.size])}` : '';
+  if (o.kind === 'side') {
+    const [de, en] = o.size === 'l' ? ['länger', 'longer'] : ['breiter', 'wider'];
+    const other = o.size === 'l' ? o.eb : o.el; // die andere Richtung bleibt ausmittig
+    if (o.centred && other > 0) return L(`In Richtung ${o.size} mittig unter der Last und ${de}: ${size}`, `Centred below the load in direction ${o.size} and ${en}: ${size}`);
+    return o.centred
+      ? L(`Mittig unter der Last und ${de}: ${size}`, `Centred below the load and ${en}: ${size}`)
+      : L(`Nur auf der Lastseite ${metre(o.grow)} ${de}: ${size}`, `Only ${metre(o.grow)} ${en} on the load side: ${size}`);
   }
+  if (o.kind === 'long') return o.size === 'l' ? L(`Nur länger: ${size}, b bleibt`, `Only longer: ${size}, b unchanged`) : L(`Nur länger: ${size}, l bleibt`, `Only longer: ${size}, l unchanged`);
+  if (o.kind === 'width') return o.strip ? L(`Breiter: b = ${metre(o.b)}`, `Wider: b = ${metre(o.b)}`) : L(`Breiter und länger: ${fx(o.b, 2)} × ${metre(o.l)}`, `Wider and longer: ${fx(o.b, 2)} × ${metre(o.l)}`);
+  const layer = o.layer !== null && o.layer !== from.layer;
+  return L(`Tiefer: t = ${metre(o.t)}${layer ? ` (Sohle auf Schicht ${o.layer})` : ''}`, `Deeper: t = ${metre(o.t)}${layer ? ` (base on layer ${o.layer})` : ''}`);
+}
+
+const FOOTING_CAUTION = {
+  weak: (c) => L(`Schicht ${c.nr} liegt ${metre(c.depth)} unter der Sohle und trägt die Last nicht (${c.eta === null ? '' : `η = ${etaValue(c.eta)}, `}Lastausbreitung 2\u00a0:\u00a01)`, `layer ${c.nr} lies ${metre(c.depth)} below the base and does not carry the load (${c.eta === null ? '' : `η = ${etaValue(c.eta)}, `}load spread 2\u00a0:\u00a01)`),
+  water: (c) => L(`Sohle ${metre(c.depth)} im Grundwasser, Wasserhaltung nötig`, `base ${metre(c.depth)} below the groundwater level, dewatering needed`),
+  pit: (c) => L(`Baugrube ${metre(c.t)} tief: böschen oder spriessen, Nachbarfundamente beachten`, `pit ${metre(c.t)} deep: slope or brace it, mind neighbouring footings`),
+  wide: () => L('so breit ist ein einzelnes Fundament selten sinnvoll: Bodenplatte, Bodenersatz oder Pfähle prüfen', 'a single footing this wide rarely makes sense: consider a raft, soil replacement or piles'),
+};
+
+export function footingSuggestItems(sug) {
+  if (!sug || !Array.isArray(sug.options)) return [];
+  const { from, strip } = sug;
+  const ecc = (key, o) => {
+    if (o[key] === from[key]) return '';
+    const digits = fx(o[key], 2) === fx(from[key], 2) ? 3 : 2;
+    return `e<sub>${key === 'eb' ? 'b' : 'l'}</sub> = ${fx(from[key], digits)} → ${fx(o[key], digits)}\u00a0m`;
+  };
+  const was = (o) => {
+    if (o.kind === 'shift') return '';
+    if (o.kind === 'depth') return wasText(metre(from.t));
+    if (o.size) return wasText(metre(from[o.size]));
+    return wasText(strip ? metre(from.b) : `${fx(from.b, 2)} × ${metre(from.l)}`);
+  };
+  const volume = (o) => (o.volume >= 0.005
+    ? `+${fx(o.volume, o.volume < 0.095 ? 2 : 1)}\u00a0${strip ? 'm³/m' : 'm³'} ${esc(L('Aushub und Beton', 'excavation and concrete'))}`
+    : esc(L('kein zusätzlicher Beton', 'no additional concrete')));
+  const settled = (o) => (Number.isFinite(o.s) && Number.isFinite(sug.s0) ? `s\u00a0=\u00a0${fx(sug.s0, 1)}\u00a0→\u00a0${fx(o.s, 1)}\u00a0cm` : '');
+  const moves = sug.options.some((o) => o.kind === 'shift' || o.kind === 'side');
+  const eccentric = from.eb > 0 || from.el > 0;
+  const note = () => escSub([
+    sug.surcharge
+      ? L('Das Mehrgewicht (25\u00a0kN/m³, dazu q auf der neuen Fläche) ist eingerechnet und kommt beim Übernehmen in V_G; ↶ macht alles rückgängig.', 'The extra weight (25\u00a0kN/m³, plus q on the new area) is included and is added to V_G when adopted; ↶ undoes everything.')
+      : L('Das Mehrgewicht (25\u00a0kN/m³) ist eingerechnet und kommt beim Übernehmen in V_G; ↶ macht alles rückgängig.', 'The extra weight (25\u00a0kN/m³) is included and is added to V_G when adopted; ↶ undoes everything.'),
+    eccentric && sug.inclined ? L('Ausmitte und Lastneigung würden mit dem Mehrgewicht etwas kleiner; das ist nicht abgezogen (sichere Seite).', 'With the extra weight, eccentricity and load inclination would become slightly smaller; this is not deducted (safe side).')
+      : eccentric ? L('Die Ausmitte würde mit dem Mehrgewicht etwas kleiner; das ist nicht abgezogen (sichere Seite).', 'With the extra weight, the eccentricity would become slightly smaller; this is not deducted (safe side).')
+        : sug.inclined ? L('Die Lastneigung würde mit dem Mehrgewicht etwas kleiner; das ist nicht abgezogen (sichere Seite).', 'With the extra weight, the load inclination would become slightly smaller; this is not deducted (safe side).') : '',
+    moves ? L('Rücken und einseitig breiter gelten nur, wenn die Last immer auf derselben Seite steht (nicht bei Wind).', 'Moving and widening on one side only apply if the load always acts on the same side (not for wind).') : '',
+  ].filter(Boolean).join(' '));
+  const items = sug.options.map((o, i) => {
+    const label = footingOptionLabel({ ...o, strip }, { layer: sug.layer0 });
+    const change = [was(o), ecc('eb', o), strip ? '' : ecc('el', o)].filter(Boolean).join(', ');
+    const caution = o.cautions.length ? `<br><strong>${esc(L('Achtung', 'Caution'))}:</strong> ${esc(o.cautions.map((c) => FOOTING_CAUTION[c.code](c)).join('; '))}.` : '';
+    const after = [etaText(o.eta), volume(o), settled(o)].filter(Boolean).join(' · ') + caution;
+    return { kind: o.kind, ok: true, cost: i, caution: o.cautions.length > 0, rank: o.rank, label, button: esc(label), change, after, result: `${change} → ${after}`, note };
+  });
+  const no = (text) => items.push({ kind: 'none', ok: false, text });
+  if (Number.isFinite(sug.centredEta)) no(esc(L(`Unter die Last rücken allein reicht nicht: auch mittig ist η = ${etaValue(sug.centredEta)}.`, `Moving it below the load alone is not enough: even centred, η = ${etaValue(sug.centredEta)}.`)));
+  if (sug.steep && !sug.options.length) no(escSub(L('Das Gelände neben dem Fundament ist mindestens so steil wie φ_d; breiter oder tiefer hilft dagegen nicht. Gelände abflachen oder sichern.', 'The ground next to the footing is at least as steep as φ_d; wider or deeper does not help. Flatten or secure the slope.')));
+  else if (sug.down && !sug.options.length) no(esc(L('Das Fundament gleitet die geneigte Sohle hinunter; breiter oder tiefer hilft dagegen nicht. Sohle flacher oder waagrecht ausführen.', 'The footing slides down the inclined base; wider or deeper does not help. Make the base flatter or horizontal.')));
+  else if (sug.tips && !sug.options.length) no(esc(L('Breiter oder tiefer würde das Fundament die geneigte Sohle hinunter gleiten. Sohle flacher oder waagrecht ausführen.', 'Wider or deeper, the footing would slide down the inclined base. Make the base flatter or horizontal.')));
+  else if (sug.slid && !sug.options.length) no(esc(L('Das Fundament gleitet; breiter oder tiefer hilft dagegen nicht. Die waagrechte Last anders abtragen (Zugband, Sporn, geneigte Sohle).', 'The footing slides; wider or deeper does not help. Carry the horizontal load in another way (tie, key, inclined base).')));
+  else if (sug.options.every((o) => o.cautions.length)) no(esc(L('Andere Wege: Boden unter dem Fundament bis auf eine feste Schicht ersetzen (Magerbeton, verdichteter Kies), Last auf eine Bodenplatte verteilen oder Pfähle.', 'Other ways: replace the soil below the footing down to a firm layer (lean concrete, compacted gravel), spread the load with a raft, or use piles.')));
   return items;
+}
+
+// Meldung nach dem Übernehmen: Text wie auf dem Knopf, dazu V_G mit dem Mehrgewicht (Zeichen ohne Unterstrich, Prüfrunde 10.12.2026)
+export function footingAdoptText(sug, kind) {
+  const { label } = footingSuggestItems(sug).find((item) => item.kind === kind);
+  const { patch } = sug.options.find((o) => o.kind === kind);
+  const load = 'footing.VG' in patch ? `, VG = ${pl(patch['footing.VG'])} ${sug.strip ? 'kN/m' : 'kN'}` : '';
+  return L(`Übernommen: ${label}${load}`, `Adopted: ${label}${load}`);
+}
+
+// Abschnitt des Fundaments in der Ergebniskarte: dieselben Vorschläge in derselben Reihenfolge wie in der Leiste
+export function footingSuggestHtml(sug) {
+  const items = footingSuggestItems(sug);
+  if (!items.length) return '';
+  const ok = items.filter((item) => item.ok);
+  const out = ok.map((item) => `<p class="gb-verdict is-info" data-option="${esc(item.kind)}">${item.button} (${item.change}) → ${item.after}`
+    + `<br><button type="button" class="small" data-action="suggest-apply" data-kind="${esc(item.kind)}">${esc(L('Übernehmen', 'Adopt'))}</button></p>`);
+  for (const item of items) if (!item.ok) out.push(`<p class="gb-muted">${item.text}</p>`);
+  if (ok.length) out.push(`<p class="gb-muted">${esc(L('Je Weg die kleinste Änderung auf 5 cm, mit der Grundbruch, klaffende Fuge und Gleiten erfüllt sind.', 'For each way, the smallest change to 5 cm with which bearing capacity, open joint and sliding are satisfied.'))} ${ok[0].note()}</p>`);
+  return `<section class="gb-suggest" data-suggest="footing"><h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>${out.join('')}</section>`;
 }
 
 function concreteText(a) {
@@ -1850,15 +1899,25 @@ export function sheetSuggestItems(T, Tnew) {
     result: `${wasText(`${fx(T, 2)} m`)} → T ≥ T<sub>${esc(L('massg', 'gov'))}</sub>` }];
 }
 
-export function suggestBarHtml(items, { running = false, n = 0, concrete = false } = {}) {
+// Reihenfolge des Fundaments (rank aus suggest.js: 0 ohne „Achtung“, 1 mit, 2 die Schicht darunter trägt nicht), nur was die Liste zeigt
+function siteOrderText(items) {
+  const ranks = new Set(items.map((item) => item.rank));
+  if (ranks.size < 2) return L('beste zuerst: am wenigsten Aushub und Beton', 'best first: least excavation and concrete');
+  return ranks.has(2)
+    ? L('beste zuerst: möglichst ohne „Achtung“, zuletzt was darunter nicht trägt', 'best first: without “Caution” if possible, weak soil below at the end')
+    : L('beste zuerst: möglichst ohne „Achtung“, dann am wenigsten Aushub und Beton', 'best first: without “Caution” if possible, then least excavation and concrete');
+}
+
+// site: Fundament – je Weg können mehrere Grössen ändern, ein Weg mit „Achtung“ ist nicht hervorgehoben
+export function suggestBarHtml(items, { running = false, n = 0, concrete = false, site = false } = {}) {
   const list = Array.isArray(items) ? items : [];
   const ok = list.filter((item) => item.ok).sort((a, c) => a.cost - c.cost);
   const no = list.filter((item) => !item.ok && item.text);
   if (!ok.length && !no.length && !running) return '';
   const order = ok.length > 1
-    ? ` <span class="gb-sbar-order">${esc(concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
+    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
     : '';
-  const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
+  const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 && !(site && item.caution) ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
     + `${i === 0 && ok.length > 1 && !item.caution ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
     + ` <span class="gb-sbar-result">${item.result}</span></li>`);
   const parts = [`<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}${order}</h3>`];
@@ -1868,7 +1927,7 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
   // Hinweise der Knöpfe (je Text einmal), z. B. Mehrgewicht des Fundaments
   const notes = [...new Set(ok.map((item) => (typeof item.note === 'function' ? item.note() : item.note)).filter(Boolean))];
   for (const text of notes) parts.push(`<p class="gb-muted gb-sbar-note">${text}</p>`);
-  if (rows.length) parts.push(`<p class="gb-muted gb-sbar-note">${esc(L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
+  if (rows.length && !site) parts.push(`<p class="gb-muted gb-sbar-note">${esc(L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
   return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
 }
 
@@ -5537,7 +5596,7 @@ function slopeSuggestRun() {
   return slopeSuggest && slopeSuggest.key === contentKey(state.model) ? slopeSuggest : null;
 }
 
-// Vorschlag des Fundaments: schnell, darum bei jeder Eingabe neu (nur wenn der Grundbruch nicht erfüllt ist)
+// Vorschlag des Fundaments: schnell, darum bei jeder Eingabe neu (nur wenn ein Nachweis nicht erfüllt ist, siehe suggestFooting)
 function footingSuggestion() {
   if (!mods.footing || state.model.mode !== 'footing') return null;
   const ft = state.last && state.last.footing;
@@ -5549,7 +5608,7 @@ function footingSuggestion() {
   return footingSuggestCache.value;
 }
 
-// Vorschläge von Stützmauer, Fundament (tiefer) und Erddruck: schnell (Millisekunden), darum bei jeder Eingabe neu, je
+// Vorschläge von Stützmauer und Erddruck: schnell (Millisekunden), darum bei jeder Eingabe neu, je
 // Eingabe einmal gerechnet (contentKey)
 const suggestCache = {};
 function cachedSuggestion(slot, make) {
@@ -5583,13 +5642,6 @@ function wallSuggestionNow() {
   const wall = state.last && state.last.wall;
   if (!wall || !wall.ok || !wallChecks(wall).some((item) => item.ok === false)) return null;
   return cachedSuggestion('wall', () => suggestWall(clone(state.model), wallEvaluate));
-}
-
-function footingDepthSuggestion() {
-  if (!mods.footing || state.model.mode !== 'footing') return null;
-  const ft = state.last && state.last.footing;
-  if (!ft || !ft.verdict || (ft.verdict.ok && !footingFaults(ft).length)) return null;
-  return cachedSuggestion('footingDepth', () => suggestFootingDepth(clone(state.model), mods.footing.computeFooting));
 }
 
 // E_ph / E_ah eines Modells für die Vorschläge, oder null. Fehlt einer Schicht der Beiwert (ep.errors, z. B. β > φ), ist E_ah
@@ -5665,7 +5717,7 @@ function renderSuggestBar() {
       n = run ? run.n : 0;
       items = slopeSuggestItems(last.slope, run, model.H, slopeLevelsOn(model) ? slopeLevels(model, slopeToeAnchor).crest : NaN);
     } else if (model.mode === 'footing') {
-      items = footingSuggestItems(footingSuggestion(), footingDepthSuggestion());
+      items = footingSuggestItems(footingSuggestion());
     } else if (model.mode === 'wall') {
       items = wallSuggestItems(wallSuggestionNow());
     } else if (model.mode === 'earth') {
@@ -5675,7 +5727,7 @@ function renderSuggestBar() {
     }
   } else scheduleSlopeSuggest();
   const before = bar.offsetHeight;
-  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall' }));
+  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', site: model.mode === 'footing' }));
   // die Skizze misst ihren Platz mit der Leiste: wächst oder schrumpft sie, neu zeichnen (Prüfrunde 10.12.2026: die
   // Karte lief auf grossen Bildschirmen bis 176 px über das Fenster, bis sich die Fenstergrösse änderte)
   const h = bar.offsetHeight;
@@ -5713,17 +5765,12 @@ async function runSlopeSuggest() {
 function applySuggestion(kind) {
   let patch = null;
   let text = '';
-  if (kind === 'width') {
+  if (state.model.mode === 'footing') {
     const sug = footingSuggestion();
-    if (!sug || !sug.ok) return;
-    patch = sug.patch;
-    // Zahlen wie auf dem Knopf (fx, 2 Stellen), Zeichen ohne Unterstrich (Prüfrunde 10.12.2026)
-    text = sug.strip ? L(`Breite b = ${fx(sug.b, 2)} m übernommen`, `Width b = ${fx(sug.b, 2)} m adopted`) : L(`b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m übernommen`, `b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m adopted`);
-  } else if (kind === 'depth') {
-    const sug = footingDepthSuggestion();
-    if (!sug || !sug.ok) return;
-    patch = sug.patch;
-    text = L(`Einbindetiefe t = ${fx(sug.t, 2)} m übernommen`, `Embedment t = ${fx(sug.t, 2)} m adopted`);
+    const option = sug && sug.options.find((o) => o.kind === kind);
+    if (!option) return;
+    patch = option.patch;
+    text = footingAdoptText(sug, kind);
   } else if (kind === 'embedment') {
     const sug = embedmentSuggestion();
     if (!sug || !sug.ok) return;

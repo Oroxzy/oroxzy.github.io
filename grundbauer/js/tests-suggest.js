@@ -1,7 +1,7 @@
 // Tests der Lösungsvorschläge (suggest.js) und ihrer Abschnitte in den Ergebniskarten (app.js): Böschung flacher bzw.
-// Grundwasser tiefer, Fundament breiter. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
+// Grundwasser tiefer, Fundament rücken, breiter oder tiefer. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
 // (erfüllt, ein Schritt weniger nicht).
-import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestFootingDepth, suggestEmbedment, WALL_KEY_MIN } from './suggest.js';
+import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestEmbedment, WALL_KEY_MIN } from './suggest.js';
 import * as earthModule from './earth-pressure.js';
 import * as wallModule from './retaining-wall.js';
 import { computeSlope } from './slope.js';
@@ -9,7 +9,7 @@ import { computeFooting } from './footing.js';
 import { sanitizeModel, clone } from './model.js';
 import { EXAMPLES } from './examples.js';
 import {
-  embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, wallSuggestItems,
+  embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, footingAdoptText, wallSuggestItems,
   earthSuggestItems, sheetSuggestItems,
 } from './app.js';
 import { setLanguage, lang } from './i18n.js';
@@ -118,59 +118,347 @@ async function slopeGroup() {
   return { title: 'Lösungsvorschläge: Böschung flacher oder Grundwasser tiefer (suggestSlope)', checks };
 }
 
+// Fundament (Vorschläge wie auf der Baustelle, Entscheid vom 30.12.2026). Zahlen frei gewählt, von Hand bzw. mit einer eigenen Rechnung
+// ohne App-Code nachgeprüft
+const footPad = (o, layers, rest = {}) => sanitizeModel({
+  ...exampleModel('fundament-einzel-ausmitte'), q: 0, gws: null, ...rest,
+  layers: layers.map(([h, gamma, phi, c = 0, ME = null], id) => ({ id, side: 'active', h, gamma, phi, c, ME })),
+  footing: { ...exampleModel('fundament-einzel-ausmitte').footing, shape: 'rect', VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0, zs: null, netPressure: false, ...o },
+});
+const footOk = (model) => {
+  const ft = computeFooting(model);
+  return { ft, ok: !!(ft.ok && ft.verdict && ft.verdict.ok && ft.pressure.halfOk && !(ft.sliding && !ft.sliding.ok) && ft.slopeValid !== false) };
+};
+const footOption = (sug, kind) => (sug ? sug.options.find((o) => o.kind === kind) : null) || null;
+const footShown = (o) => (o ? `${o.b} × ${o.l}, t ${o.t}, e ${o.eb}/${o.el}, V_G ${o.VG}` : 'keiner');
+
 function footingGroup() {
   const checks = [];
-  const footOk = (model) => {
-    const ft = computeFooting(model);
-    return { ft, ok: !!(ft.ok && ft.verdict && ft.verdict.ok && (!ft.pressure || ft.pressure.halfOk)) };
-  };
+  const suggest = (m) => suggestFooting(m, computeFooting);
   for (const ex of EXAMPLES.filter((e) => e.model.mode === 'footing')) {
     const model = sanitizeModel(clone(ex.model));
-    checks.push(check(suggestFooting(model, computeFooting) === null, `${ex.id}: Grundbruch erfüllt → kein Vorschlag`));
+    checks.push(check(suggest(model) === null, `${ex.id}: Grundbruch erfüllt → kein Vorschlag`));
     const heavy = clone(model);
     heavy.footing.VG *= 3;
     heavy.footing.VQ *= 3;
     const m = sanitizeModel(heavy);
-    const s = suggestFooting(m, computeFooting);
-    if (!s || !s.ok) {
-      checks.push(check(false, `${ex.id}, dreifache Last: kein Vorschlag`));
-      continue;
-    }
-    const after = footOk(patched(m, s.patch));
-    const ratio = s.strip ? true : Math.abs(s.l / s.b - m.footing.l / m.footing.b) <= SUGGEST.step / s.b + 1e-9;
-    const smaller = s.strip ? { 'footing.b': s.b - SUGGEST.step } : { 'footing.b': s.b - SUGGEST.step, 'footing.l': s.l - SUGGEST.step };
-    const less = footOk(patched(m, smaller));
-    checks.push(check(onGrid(s.b) && (s.strip || onGrid(s.l)) && s.b > s.b0 && ratio && after.ok && Math.abs(after.ft.verdict.eta - s.eta) < 1e-12 && s.eta <= 1 && !less.ok
-      && s.strip === (m.footing.shape === 'strip') && (s.strip ? !('footing.l' in s.patch) : 'footing.l' in s.patch),
-    `${ex.id}, dreifache Last: ${s.strip ? `b ${s.b0} → ${s.b} m` : `b × l ${s.b0} × ${s.l0} → ${s.b} × ${s.l} m`}, η = ${f3(s.eta)}; 5 cm schmaler nicht`));
+    const before = JSON.stringify(m);
+    const s = suggest(m);
+    const bad = !s || !s.options.length ? ['kein Vorschlag'] : s.options.filter((o) => {
+      const after = footOk(sanitizeModel(patched(m, o.patch)));
+      return !after.ok || Math.abs(after.ft.verdict.eta - o.eta) > 1e-12 || after.ft.verdict.eta > 1;
+    }).map((o) => o.kind);
+    checks.push(check(!bad.length && JSON.stringify(m) === before, `${ex.id}, dreifache Last: jeder Vorschlag ist nach dem Übernehmen erfüllt (${s && s.options.map((o) => `${o.kind} ${f3(o.eta)}`).join(', ')}${bad.length ? `; nicht: ${bad.join(', ')}` : ''})`));
   }
-  // Resultierende ausserhalb der Sohle (e_b > b/2): breiter, bis sie wieder innen liegt und alles erfüllt ist
-  const base = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'fundament-streifen-kies').model));
-  const out = clone(base);
-  out.footing.eb = 0.7;
-  const mo = sanitizeModel(out);
-  const so = suggestFooting(mo, computeFooting);
-  const fo = computeFooting(mo);
-  checks.push(check(fo.errors.some((e) => e.code === 'ftResultantOutside') && so && so.ok && so.b > 2 * 0.7 && footOk(patched(mo, so.patch)).ok,
-    `Streifen mit e_b = 0.70 m > b/2: Vorschlag b = ${so && so.b} m (Resultierende wieder in der Sohle, Grundbruch erfüllt)`));
-  // zu grosse Last: auch mit b = 100 m nicht (weicher Ton; im Kies reichen 100 m für 10⁶ kN/m, η ≈ 0.71 – der Test
-  // hing bis zur Prüfrunde 10.12.2026 an 1.2·(100/1.2) > 100)
-  const huge = clone(base);
-  huge.footing.VG = 1e6;
-  huge.layers = [{ id: 0, side: 'active', h: 9, gamma: 18, phi: 0, c: 20, ME: null }];
-  const sh = suggestFooting(sanitizeModel(huge), computeFooting);
-  const kies = clone(base);
-  kies.footing.VG = 1e6;
-  const sk = suggestFooting(sanitizeModel(kies), computeFooting);
-  checks.push(check(sh && !sh.ok && sh.patch === null && sk && sk.ok && sk.b < 100, `V_G = 10⁶ kN/m: im weichen Ton auch mit b = 100 m nicht (kein Wert zum Übernehmen), im Kies b = ${sk && sk.b} m`));
-  // Prüfrunde 10.12.2026: b0·(100/b0) darf nicht über 100 m rutschen; an der Grenze e = b/3 keine Stufe zu viel
-  const wide = sanitizeModel({ ...clone(base), layers: [{ id: 0, side: 'active', h: 2, gamma: 19, phi: 0, c: 30, ME: null }], gws: null, footing: { ...base.footing, shape: 'strip', b: 0.71, t: 1, VG: 6000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0 } });
-  const sw = suggestFooting(wide, computeFooting);
-  checks.push(check(sw && sw.ok && sw.b > 60 && sw.b < 70, `b₀ = 0.71 m, nötig mehr als das 40-Fache: Vorschlag b = ${sw && sw.b} m (nicht „auch mit 100 m nicht“)`));
-  const edge = sanitizeModel({ ...clone(base), layers: [{ id: 0, side: 'active', h: 5, gamma: 20, phi: 35, c: 0, ME: 40 }], gws: null, footing: { ...base.footing, shape: 'strip', b: 2, t: 1, VG: 100, VQ: 0, eb: 0.8, el: 0, deltaR: 0, alpha: 0, beta: 0 } });
-  const se = suggestFooting(edge, computeFooting);
-  checks.push(check(se && se.ok && se.b === 2.4, `e_b = 0.80 m: Fuge bis zur Hälfte ab b = 3·e_b = 2.40 m (Vorschlag ${se && se.b} m)`));
-  return { title: 'Lösungsvorschläge: Fundament breiter (suggestFooting)', checks };
+  // Feste Werte je Weg: b, l, t, e_b, e_l, V_G
+  const eccentricSand = footPad({ b: 1.7, l: 2.1, t: 0.8, VG: 950, VQ: 200, eb: 0.25 }, [[6, 19.5, 30]]);
+  const layered = footPad({ shape: 'strip', b: 0.9, t: 0.7, VG: 260, VQ: 60 }, [[1.1, 18, 26], [0.6, 20, 33], [0.7, 18, 18, 8], [1, 21, 37], [5, 19, 25, 5]]);
+  const rows = [
+    ['Last 0.25 m neben der Mitte', eccentricSand, 'side', [2.1, 2.1, 0.8, 0.07, 0, 967]],
+    ['Last 0.25 m neben der Mitte', eccentricSand, 'width', [2.15, 2.7, 0.8, 0.25, 0, 995]],
+    ['Last 0.25 m neben der Mitte', eccentricSand, 'depth', [1.7, 2.1, 1.65, 0.25, 0, 1026]],
+    ['Kiesschicht zwischen weichem Boden', layered, 'width', [2.25, 1, 0.7, 0, 0, 284]],
+    ['Kiesschicht zwischen weichem Boden', layered, 'depth', [0.9, 1, 2.4, 0, 0, 299]],
+  ];
+  for (const [name, m, kind, want] of rows) {
+    const o = footOption(suggest(m), kind);
+    checks.push(check(o && [o.b, o.l, o.t, o.eb, o.el, o.VG].every((v, i) => Math.abs(v - want[i]) < 1e-9), `${name}, ${kind}: ${footShown(o)} (soll ${want.join(' / ')})`));
+  }
+  // Eine Stufe weniger reicht nicht: Mehrgewicht hier unabhängig nachgerechnet (25 kN/m³, unter dem Grundwasser 15)
+  const loads = (m, change) => {
+    const f = m.footing;
+    const q = { b: f.b, l: f.shape === 'strip' ? 1 : f.l, t: f.t, eb: f.eb, el: f.el, ...change };
+    const size = (b, l, t) => b * l * (25 * Math.max(t, 0.3) - (m.gws === null ? 0 : 10 * Math.max(0, t - m.gws)));
+    const extra = size(q.b, q.l, q.t) - size(f.b, f.shape === 'strip' ? 1 : f.l, f.t);
+    const out = clone(m);
+    Object.assign(out.footing, { b: q.b, t: q.t, eb: q.eb, VG: extra > 1e-9 ? Math.ceil(f.VG + extra - 1e-9) : f.VG }, f.shape === 'strip' ? {} : { l: q.l, el: q.el });
+    return out;
+  };
+  const up5 = (v) => Math.round(Math.ceil(v / 0.05 - 1e-9) * 5) / 100;
+  const tooMuch = [];
+  let tried = 0;
+  for (const phi of [24, 30, 36]) for (const [b, l] of [[1, 1], [1.1, 1.7], [0.95, 2.3], [2, 1.3]]) for (const VG of [400, 700, 1100, 1700, 2600]) for (const gws of [null, 0.4]) {
+    const m = footPad({ b, l, t: 1, VG }, [[6, 20, phi]], { gws });
+    const s = suggest(m);
+    if (!s) continue;
+    for (const o of s.options) {
+      tried += 1;
+      const less = o.kind === 'depth' ? { t: o.t - 0.05 } : o.kind === 'long' ? { [o.size]: o[o.size] - 0.05 } : b <= l ? { b: o.b - 0.05, l: up5(((o.b - 0.05) * l) / b) } : { l: o.l - 0.05, b: up5(((o.l - 0.05) * b) / l) };
+      const same = loads(m, { b: o.b, l: o.l, t: o.t });
+      if (same.footing.VG !== o.VG) tooMuch.push(`${b} × ${l}, φ ${phi}, V ${VG}, ${o.kind}: V_G ${o.VG} statt ${same.footing.VG}`);
+      const smaller = loads(m, less);
+      if (smaller.footing.b > b - 1e-9 && smaller.footing.l > l - 1e-9 && smaller.footing.t > 1 - 1e-9 && footOk(smaller).ok) tooMuch.push(`${b} × ${l}, φ ${phi}, V ${VG}, ${o.kind}: eine Stufe weniger reicht auch`);
+    }
+  }
+  checks.push(check(tried > 150 && !tooMuch.length, `${tried} Vorschläge für Rechtecke: V_G mit dem Mehrgewicht richtig, eine Stufe weniger reicht nicht${tooMuch.length ? ` – ${tooMuch[0]}` : ''}`));
+
+  // Rücken: V = 1150, Fundament 1.7 · 2.1 · 0.8 · 25 = 71.4 kN wandert mit → je Meter nur 1078.6/1150 = 0.938 m weniger Ausmitte
+  const side = footOption(suggest(eccentricSand), 'side');
+  checks.push(check(side && !side.centred && side.grow === 0.4 && Math.abs(side.eb - Math.ceil((0.25 - 0.2 * (1078.6 / 1150)) * 100) / 100) < 1e-9, `Nur auf der Lastseite 0.40 m breiter: e_b = 0.25 − 0.20 · 0.938 = 0.07 m (${side && side.eb})`));
+  const light = footPad({ shape: 'strip', b: 1.2, t: 0.8, VG: 120, VQ: 20, eb: 0.45 }, [[6, 20, 34]]);
+  const shift = footOption(suggest(light), 'shift');
+  // V = 140, Fundament 24 kN/m: Rest 0.45 − 0.15 · 116/140 = 0.326 → 0.33 m
+  checks.push(check(shift && shift.moveB === 0.15 && shift.eb === 0.33 && shift.volume === 0 && !('footing.VG' in shift.patch) && suggest(light).options[0].kind === 'shift', `Rücken 0.15 m: e_b = 0.33 m, V_G bleibt, kein Beton, steht zuerst (${footShown(shift)})`));
+  const both = suggest(footPad({ b: 1.7, l: 2.1, t: 0.8, VG: 700, VQ: 150, eb: 0.2, el: 0.3 }, [[6, 19.5, 30]]));
+  const two = footOption(both, 'shift');
+  checks.push(check(two && two.moveB === 0.2 && two.moveL === 0.2 && two.eb === 0.02 && two.el === 0.12 && footOption(both, 'side').size === 'l', `Ausmitte in beiden Richtungen: beide zugleich, breiter in der Richtung mit der grösseren (${footShown(two)})`));
+  // genau unter der Last: keine Rundungsreste (b 0.75, e 0.15 liess 1 cm stehen und verwarf den Vorschlag)
+  const exact = footOption(suggest(footPad({ b: 0.75, l: 2.25, t: 0.95, VG: 143, VQ: 43, eb: 0.15 }, [[1.5, 18, 22]])), 'shift');
+  checks.push(check(exact && exact.eb === 0 && Math.abs(exact.moveB - 0.191) < 0.001, `Ganz unter die Last: e_b = 0, Weg ${exact && exact.moveB} m`));
+  // über die Mitte hinaus nicht nur auf einer Seite: dann mittig und auf beiden Seiten breiter
+  const past = suggest(footPad({ b: 2, l: 1.5, t: 0.8, VG: 700, VQ: 200, eb: 0.05 }, [[6, 19, 28]]));
+  const mid = footOption(past, 'side');
+  checks.push(check(mid && mid.centred && mid.eb === 0 && mid.grow / 2 > 0.05, `Mehr Breite als bis zur Mitte: mittig unter der Last (${footShown(mid)})`));
+  checks.push(check(past.centredEta > 1 && footOption(past, 'shift') === null, `Rücken allein reicht nicht: η mittig = ${f3(past.centredEta)}`));
+  const thin = suggest(footPad({ b: 1, l: 1, t: 0.8, VG: 4000, eb: 0.1 }, [[6, 19, 28]]));
+  checks.push(check(thin && !footOption(thin, 'side') && footOption(thin, 'width'), 'Einseitig höchstens 3-mal so lang wie breit: sonst nur auf allen Seiten'));
+
+  // Gleiches Ergebnis, egal welche Seite als b eingegeben ist
+  const turned = [];
+  for (const [b, l] of [[1, 1.5], [1.4, 3.6], [1.27, 1.93], [0.8, 9], [1, 15]]) for (const [VG, e] of [[900, 0], [1800, 0], [900, 0.2]]) {
+    const layer = [[2, 19, 30], [8, 19, 26, 3]];
+    const key = (s, swap) => s && s.options.map((o) => [o.kind, ...(swap ? [o.l, o.b, o.el, o.eb] : [o.b, o.l, o.eb, o.el]), o.t, o.VG].join(' ')).join(' | ');
+    const [a, c] = [key(suggest(footPad({ b, l, t: 0.8, VG, eb: e }, layer))), key(suggest(footPad({ b: l, l: b, t: 0.8, VG, el: e }, layer)), true)];
+    if (a !== c) turned.push(`${b} × ${l}, V ${VG}, e ${e}: ${a} / ${c}`);
+  }
+  checks.push(check(!turned.length, `b und l vertauscht eingegeben: dieselben Vorschläge${turned.length ? ` – ${turned[0]}` : ''}`));
+
+  // Weichere Schicht darunter: unabhängig nachgerechnet. Kraft auf der Schicht = Bodenspannung dort · Fläche + Last − Boden, den das
+  // Fundament verdrängt; H bleibt gleich und greift d höher an
+  const weakEta = (m, o) => {
+    const f = m.footing;
+    const isStrip = f.shape === 'strip';
+    const stress = (z) => {
+      let sum = m.q || 0;
+      let top = 0;
+      m.layers.forEach((x, k) => {
+        const end = k === m.layers.length - 1 ? 1e9 : top + x.h;
+        const [z1, z2] = [Math.min(z, top), Math.min(z, end)];
+        sum += (z2 - z1) * x.gamma - (m.gws === null ? 0 : 10 * (Math.max(z2, m.gws) - Math.max(z1, m.gws)));
+        top += x.h;
+      });
+      return sum;
+    };
+    let worst = 0;
+    let nr = 0;
+    let top = 0;
+    m.layers.forEach((x, k) => {
+      const d = top - o.t;
+      if (k && d > 1e-9 && d < 3 * (isStrip ? o.b : Math.min(o.b, o.l))) {
+        const [B, Lx] = [o.b + d, isStrip ? 1 : o.l + d];
+        const G = stress(top) * B * Lx - stress(o.t) * o.b * (isStrip ? 1 : o.l);
+        const V = f.gammaG * o.VG + f.gammaQ * f.VQ;
+        const W = V + f.gammaG * G;
+        const H = V * Math.tan(f.deltaR * DEG);
+        const c = clone(m);
+        Object.assign(c.footing, { b: B, t: top, VG: o.VG + G, alpha: 0, zs: null, eb: (o.eb * V + H * d) / W, deltaR: Math.atan(H / W) / DEG }, isStrip ? {} : { l: Lx, el: (o.el * V) / W });
+        const ft = computeFooting(c);
+        const eta = ft.verdict ? ft.verdict.eta : Infinity;
+        if (eta > 1 && eta > worst) [worst, nr] = [eta, k + 1];
+      }
+      top += x.h;
+    });
+    return { eta: worst, nr };
+  };
+  const weakOf = (o) => (o ? o.cautions.find((c) => c.code === 'weak') : null) || null;
+  const beside = footPad({ b: 2, l: 1.2, t: 1.8, VG: 2060 }, [[3.8, 20, 31], [6, 18, 0, 30]]);
+  const soft = [
+    ['Boden neben dem Fundament zählt mit', beside],
+    ['weit unter der Sohle', footPad({ b: 1.4, l: 3, t: 1, VG: 1700, VQ: 200 }, [[3.8, 20, 31], [5, 17, 0, 12]])],
+    ['fast 3 · b unter der Sohle', footPad({ b: 1.7, l: 3, t: 1, VG: 2300 }, [[5.7, 20, 32], [9, 17, 0, 6]])],
+    ['zwei weiche Schichten', footPad({ b: 1.8, l: 2.6, t: 1, VG: 3400 }, [[2, 20, 34], [0.9, 18, 20, 5], [1, 17, 0, 25], [6, 21, 27]])],
+    ['im Grundwasser, mit q', footPad({ b: 1.8, l: 2.2, t: 1, VG: 3000 }, [[2.2, 20, 33], [6, 17, 0, 35]], { gws: 1.2, q: 10 })],
+    ['schiefe Last', footPad({ b: 2.5, l: 1.8, t: 1, VG: 2300, deltaR: 6 }, [[2.9, 20, 32], [6, 18, 0, 30]])],
+    ['geneigte Sohle', footPad({ b: 1.8, l: 2.4, t: 1, VG: 2900, alpha: 6 }, [[2.1, 20, 34], [6, 18, 0, 38]])],
+    ['Ausmitte', footPad({ b: 1.7, l: 2.3, t: 0.8, VG: 1300, eb: 0.15, el: 0.2 }, [[2, 20, 32], [6, 18, 0, 34]])],
+    ['zwei Schichten tragen nicht', footPad({ shape: 'strip', b: 1.2, t: 1, VG: 450, VQ: 150, deltaR: 1 }, [[2.2, 20, 33], [0.8, 18, 0, 25], [1, 20, 36], [20, 18, 0, 30]])],
+    ['Streifen', footPad({ shape: 'strip', b: 1.2, t: 1, VG: 700 }, [[1.8, 20, 34], [1, 18, 0, 40], [8, 21, 36]], { gws: 1.4 })],
+  ];
+  const wrongWeak = [];
+  let weakCount = 0;
+  for (const [name, m] of soft) for (const o of suggest(m).options) {
+    const want = weakEta(m, o);
+    const got = weakOf(o);
+    weakCount += got ? 1 : 0;
+    if (got ? got.nr !== want.nr || Math.abs(got.eta - want.eta) > 1e-9 : want.eta > 1) wrongWeak.push(`${name}, ${o.kind}: ${got ? `Schicht ${got.nr}, η ${f3(got.eta)}` : 'kein Hinweis'} statt Schicht ${want.nr}, η ${f3(want.eta)}`);
+  }
+  checks.push(check(weakCount >= 12 && !wrongWeak.length, `Weichere Schicht unter der Sohle: ${weakCount} Hinweise stimmen mit der eigenen Rechnung überein${wrongWeak.length ? ` – ${wrongWeak[0]}` : ''}`));
+  // Trägt nirgends alles, bleibt der erste Treffer (t = 1.35 m über Schicht 2), nicht der auf Schicht 3
+  const both2 = footOption(suggest(footPad({ shape: 'strip', b: 1.2, t: 1, VG: 600 }, [[2.2, 20, 33], [0.8, 18, 0, 25], [1, 20, 36], [20, 18, 0, 30]])), 'depth');
+  checks.push(check(both2 && both2.t === 1.35 && weakOf(both2).nr === 2, `Tiefer trägt nirgends alles: erster Treffer mit Hinweis (t = ${both2 && both2.t} m)`));
+  const long = footOption(suggest(beside), 'long');
+  checks.push(check(weakOf(long) && Math.abs(weakOf(long).eta - 1.136) < 0.001, `Ohne den Boden neben dem Fundament wäre es η = 0.979 und kein Hinweis (η = ${weakOf(long) && f3(weakOf(long).eta)})`));
+  const none = footOption(suggest(footPad({ b: 1.2, l: 1.5, t: 0.8, VG: 700, VQ: 200 }, [[1.2, 18, 24, 3], [0.8, 20, 36], [2, 17, 0, 0], [5, 20, 33]])), 'depth');
+  checks.push(check(weakOf(none) && weakOf(none).nr === 3 && weakOf(none).eta === null, 'Schicht darunter ohne Festigkeit (φ = 0, c = 0): Hinweis ohne η'));
+  // Tiefer: nicht auf dem Kies über der weichen Schicht stehen bleiben (t = 1.10 m), sondern bis auf Schicht 4
+  const ls = suggest(layered);
+  const deep = footOption(ls, 'depth');
+  const thinTop = clone(layered);
+  Object.assign(thinTop.footing, { t: 1.1, VG: 269 });
+  checks.push(check(deep && deep.t === 2.4 && deep.layer === 4 && !weakOf(deep) && footOk(thinTop).ok && weakEta(thinTop, { b: 0.9, l: 1, t: 1.1, eb: 0, el: 0, VG: 269 }).eta > 1.2, `Tiefer bis auf eine Schicht, unter der alles trägt: t = ${deep && deep.t} m auf Schicht ${deep && deep.layer}`));
+  // Reihenfolge: ohne „Achtung“, dann mit, zuletzt was darunter nicht trägt
+  const last = suggest(soft[soft.length - 1][1]).options;
+  checks.push(check(ls.options[0].kind === 'width' && last.map((o) => `${o.kind} ${o.cautions.map((c) => c.code).join('+')}`).join() === 'depth water+pit,width weak' && last[1].volume < last[0].volume, `Weiche Schicht darunter steht zuletzt, auch mit weniger Aushub (${last.map((o) => o.kind).join(', ')})`));
+  const good = suggest(footPad({ b: 1.2, l: 1.5, t: 0.8, VG: 700, VQ: 200 }, [[1.2, 18, 24, 3], [8, 20, 36]]));
+  checks.push(check(good.options[0].kind === 'depth' && good.options[0].t === 1.2 && good.options[0].layer === 2 && !good.options[0].cautions.length, `Lehm über Kies: tiefer bis auf den Kies zuerst (t = ${good.options[0].t} m)`));
+  const wet = footOption(suggest(footPad({ b: 1.4, l: 1.8, t: 1, VG: 750, VQ: 250 }, [[6, 20, 31]], { gws: 0.5 })), 'depth');
+  checks.push(check(wet && wet.cautions.map((c) => c.code).join() === 'water,pit' && Math.abs(wet.cautions[0].depth - (wet.t - 0.5)) < 1e-9, `Tiefer ins Grundwasser und unter 1.50 m: zwei Hinweise (t = ${wet && wet.t} m)`));
+  const clay = suggest(footPad({ b: 1.5, l: 1.5, t: 1, VG: 1500, VQ: 500 }, [[12, 18, 0, 20]]));
+  checks.push(check(clay.options.length === 1 && clay.options[0].kind === 'width' && clay.options[0].b === 6 && clay.options[0].cautions[0].code === 'wide', `Weicher Ton: ${footShown(clay.options[0])}, breiter als 4 m → Achtung; tiefer bringt mit dem Mehrgewicht nichts`));
+
+  // Schiefe Last: Die tiefere Sohle trifft sie weiter aussen
+  const slanted = footOption(suggest(footPad({ b: 2, l: 2.5, t: 0.8, VG: 1300, deltaR: 3 }, [[8, 19, 29]])), 'depth');
+  checks.push(check(slanted && slanted.eb === Math.ceil((slanted.t - 0.8) * Math.tan(3 * DEG) * 100 - 1e-6) / 100 && slanted.eb > 0, `Tiefer mit δ_R = 3°: e_b = Δt · tan δ_R (${footShown(slanted)})`));
+  // Resultierende ausserhalb der Sohle, feste über weicher Schicht, Setzung vorher und nachher
+  const out = suggest(footPad({ b: 1, l: 1.4, t: 0.8, VG: 180, VQ: 40, eb: 0.6 }, [[6, 20, 32]]));
+  checks.push(check(out && out.options.map((o) => o.kind).join() === 'shift,side,width', `Last neben der Sohle: ${out && out.options.map((o) => o.kind).join(', ')}`));
+  const firm = footOption(suggest(footPad({ b: 2.5, l: 3.6, t: 0.8, VG: 4500, VQ: 600 }, [[2, 19, 33], [20, 19, 22, 10]])), 'depth');
+  checks.push(check(firm && firm.t < 2, `Feste über weicher Schicht: der erste Treffer über der Schichtgrenze (t = ${firm && firm.t} m)`));
+  const settling = suggest(footPad({ b: 1.4, l: 1.8, t: 1, VG: 900, VQ: 250, zs: 6 }, [[6, 19, 30, 0, 15]]));
+  const wide = footOption(settling, 'width');
+  checks.push(check(settling.s0 > 0 && wide && wide.s > 0 && wide.s < settling.s0 && Math.abs(computeFooting(patched(footPad({ b: 1.4, l: 1.8, t: 1, VG: 900, VQ: 250, zs: 6 }, [[6, 19, 30, 0, 15]]), wide.patch)).settlement.sCm - wide.s) < 1e-12, `Setzung vorher und nachher: ${f3(settling.s0)} → ${wide && f3(wide.s)} cm`));
+
+  const damp = suggest(footPad({ shape: 'strip', b: 1, t: 1.4, VG: 300 }, [[9, 20, 32]], { gws: 0.5 })).options;
+  checks.push(check(damp.map((o) => `${o.kind} ${o.cautions.map((c) => c.code).join('+')}`).join() === 'width ,depth water' && damp[1].volume < damp[0].volume, 'Tiefer ins Grundwasser steht hinter „breiter“, auch mit weniger Aushub'));
+  // Klaffende Fuge allein: Tragfähigkeit erfüllt, Fuge über die Hälfte
+  const gap = footPad({ shape: 'strip', b: 1.2, t: 0.8, VG: 60, eb: 0.45 }, [[6, 20, 36]]);
+  const gapFt = computeFooting(gap);
+  const gapSug = suggest(gap);
+  checks.push(check(gapFt.verdict.ok && !gapFt.pressure.halfOk && gapSug.options.map((o) => `${o.kind} ${o.b} ${o.eb}`).join() === 'shift 1.2 0.39,side 1.3 0.42,width 1.35 0.45', `Nur die klaffende Fuge: e ≤ b/3 überall (${gapSug.options.map(footShown).join(' | ')})`));
+  // Rücken höchstens um die halbe Seite: V = 47, davon 44 Eigengewicht – sonst weiter als b/2 = 1.10 m
+  const heavy = suggest(footPad({ shape: 'strip', b: 2.2, t: 0.8, VG: 33, VQ: 14, eb: 0.8 }, [[6, 20, 18]]));
+  checks.push(check(heavy && heavy.options.length && !footOption(heavy, 'shift') && !footOption(heavy, 'side'), `Fast nur Eigengewicht: kein Rücken, gleich breit einseitig entfällt (${heavy && heavy.options.map((o) => o.kind).join(', ')})`));
+  const edgeMove = footOption(suggest(footPad({ b: 1, l: 1.4, t: 0.8, VG: 180, VQ: 40, eb: 0.6 }, [[6, 20, 32]])), 'shift');
+  checks.push(check(edgeMove && edgeMove.moveB <= 0.5, `Rücken ${edgeMove && edgeMove.moveB} m ≤ halbe Seite`));
+  // V = 80, Fundament 57.6: 0.75 m Weg würde reichen, die halbe Länge ist 0.60 m
+  const across = suggest(footPad({ b: 2.4, l: 1.2, t: 0.8, VG: 80, el: 0.6 }, [[6, 20, 32]]));
+  checks.push(check(across && !footOption(across, 'shift') && footOption(across, 'side').size === 'l', 'Rücken in Richtung l: höchstens l/2'));
+  // Richtung: grösseres e/b, nicht grösseres e
+  const ratio = suggest(footPad({ b: 1.2, l: 2.4, t: 0.8, VG: 600, eb: 0.2, el: 0.25 }, [[6, 20, 31]]));
+  checks.push(check(footOption(ratio, 'side').size === 'b' && footOption(ratio, 'side').b === 1.4, `Einseitig breiter, wo e/b grösser ist: 0.2/1.2 vor 0.25/2.4 (${footShown(footOption(ratio, 'side'))})`));
+  // Auflast q liegt auch auf der neuen Fläche: 1.4 × 1.8 → ΔA · (25 + 12)
+  const loaded = suggest(footPad({ b: 1.4, l: 1.8, t: 1, VG: 1700 }, [[6, 20, 30]], { q: 12 }));
+  const lw = footOption(loaded, 'width');
+  checks.push(check(lw && loaded.surcharge && lw.VG === Math.ceil(1700 + (lw.b * lw.l - 1.4 * 1.8) * 37 - 1e-9), `q = 12 auf der neuen Fläche in V_G: ${footShown(lw)}`));
+  // Geneigte Sohle: Mit dem Mehrgewicht wird die Last steiler, das Fundament darf die Sohle nicht hinunter gleiten
+  const inclined = [];
+  let onSlope = 0;
+  for (const alpha of [8, 12, 16, 20]) for (const deltaR of [2, 5, 8]) for (const VG of [200, 500, 900]) {
+    const m = footPad({ b: 1.3, l: 2, t: 0.5, VG, alpha, deltaR }, [[9, 19, 24]]);
+    const sug = suggest(m);
+    for (const o of sug ? sug.options : []) {
+      onSlope += 1;
+      const same = patched(m, o.patch);
+      same.footing.deltaR = Math.atan((Math.tan(deltaR * DEG) * VG) / o.VG) / DEG; // H bleibt gleich
+      if (!footOk(same).ok) inclined.push(`α ${alpha}, δ ${deltaR}, V ${VG}, ${o.kind}`);
+    }
+  }
+  checks.push(check(onSlope > 10 && !inclined.length, `Geneigte Sohle: ${onSlope} Vorschläge halten auch mit gleich grosser waagrechter Last${inclined.length ? ` – ${inclined[0]}` : ''}`));
+  const steepBase = footPad({ b: 1.3, l: 2, t: 0.5, VG: 300, alpha: 24, deltaR: 9 }, [[9, 19, 20]]);
+  const down = suggest(steepBase);
+  const wider = { 'footing.b': 2.8, 'footing.l': 4.35, 'footing.VG': 420 };
+  checks.push(check(down && !down.options.length && footOk(patched(steepBase, wider)).ok && !footOk(patched(steepBase, { ...wider, 'footing.deltaR': Math.atan((Math.tan(9 * DEG) * 300) / 420) / DEG })).ok, 'Steile Sohle: 2.80 × 4.35 m hielte nur mit dem alten δ_R – kein Vorschlag'));
+  // Grenzen der Suche und Hinweise
+  const slim = footPad({ b: 1, l: 1.4, t: 1, VG: 1500 }, [[9, 20, 33]]);
+  const slimSug = suggest(slim);
+  checks.push(check(slimSug && !footOption(slimSug, 'long') && footOption(slimSug, 'width') && footOk(patched(slim, { 'footing.l': 4.2, 'footing.VG': 1570 })).ok, 'Nur länger: höchstens 3-mal so lang wie breit, auch wenn 4.20 m reichen würde'));
+  const surface = suggest(footPad({ b: 1, l: 1, t: 0, VG: 90 }, [[6, 20, 30]]));
+  checks.push(check(footOption(surface, 'width').b === 1.35 && footOption(surface, 'width').VG === 97, `Auf dem Gelände (t = 0) zählt das Mehrgewicht über 0.30 m: ${footShown(footOption(surface, 'width'))}`));
+  const large = suggest(footPad({ b: 6, l: 6, t: 0.5, VG: 60000 }, [[40, 19, 27]]));
+  const pits = footOption(large, 'depth');
+  checks.push(check(pits && pits.t === 7.35 && Math.abs(pits.volume - 36 * 6.85) < 1e-9, `Grosses Fundament: tiefer als 3 m gesucht, Aushub 36 · 6.85 m³ (t = ${pits && pits.t} m)`));
+  const endless = suggest(footPad({ b: 6, l: 6, t: 0.5, VG: 90000 }, [[60, 19, 27]]));
+  checks.push(check(endless && !footOption(endless, 'depth') && footOk(patched(footPad({ b: 6, l: 6, t: 0.5, VG: 90000 }, [[60, 19, 27]]), { 'footing.t': 11, 'footing.VG': 99450 })).ok, 'Mehr als 10 m tiefer wird nicht vorgeschlagen, auch wenn es reichen würde'));
+  const almost = suggest(footPad({ b: 3, l: 3, t: 1, VG: 12000 }, [[20, 20, 34]]));
+  checks.push(check(footOption(almost, 'width').b === 4.1 && footOption(almost, 'width').cautions.map((c) => c.code).join() === 'wide' && footOption(almost, 'long').l === 6.3 && !footOption(almost, 'long').cautions.length, `Kürzere Seite über 4 m: Achtung (${almost.options.map(footShown).join(' | ')})`));
+  const old = footPad({ b: 1.4, l: 1.8, t: 1.65, VG: 1700 }, [[9, 20, 31]], { gws: 1.2 });
+  const already = suggest(old);
+  checks.push(check(already && footOption(already, 'depth') && footOption(already, 'depth').cautions.map((c) => c.code).join() === 'water' && footOption(already, 'width').cautions.length === 0, 'Schon tiefer als 1.50 m: kein Hinweis zur Baugrube; Grundwasser nur beim Weg „tiefer“'));
+
+  // Kein Weg: gleitet ohne Kohäsion, Gelände zu steil, Last zu gross; ohne Last kein Vorschlag
+  const slides = suggest(footPad({ b: 1.5, l: 1.8, t: 1, VG: 520, VQ: 120, deltaR: 32 }, [[6, 20, 33]]));
+  const steep = suggest(footPad({ b: 1.5, l: 1.8, t: 1, VG: 900, beta: 29 }, [[6, 20, 32]]));
+  const over = suggest(footPad({ shape: 'strip', b: 1.2, t: 0.8, VG: 1e6 }, [[9, 18, 0, 20]]));
+  const downhill = suggest(footPad({ shape: 'strip', b: 2.6, t: 0.8, VG: 70, alpha: 26 }, [[6, 20, 24]]));
+  checks.push(check(slides && !slides.options.length && slides.slid && !slides.down && steep && !steep.options.length && steep.steep && over && !over.options.length && downhill && !downhill.options.length && downhill.down && down.tips && !down.down, 'Gleitet ohne Kohäsion, β ≥ φ_d, 10⁶ kN/m auf weichem Ton oder steile Sohle: kein Weg, Grund genannt'));
+  checks.push(check(suggest(footPad({ VG: 0 }, [[6, 20, 30]])) === null && suggest({ ...eccentricSand, mode: 'wall' }) === null && suggestFooting(eccentricSand, null) === null, 'Ohne Last, andere Berechnung, kein Rechenkern: null'));
+  // Rechenaufwand: auch ohne Lösung bleibt die Suche kurz (sie läuft bei jeder Eingabe)
+  let runs = 0;
+  suggestFooting(footPad({ b: 1.5, l: 1.8, t: 1, VG: 520, VQ: 120, deltaR: 32, eb: 0.3 }, [[6, 20, 33]]), (x) => { runs += 1; return computeFooting(x); });
+  checks.push(check(runs > 20 && runs < 400, `Suche ohne Lösung: ${runs} Rechnungen`));
+  return { title: 'Lösungsvorschläge: Fundament wie auf der Baustelle (suggestFooting)', checks };
+}
+
+function footingTextGroup() {
+  const checks = [];
+  const keep = lang();
+  const suggest = (o, layers, rest) => suggestFooting(footPad(o, layers, rest), computeFooting);
+  const sets = {
+    side: suggest({ b: 1.7, l: 2.1, t: 0.8, VG: 950, VQ: 200, eb: 0.25, zs: 5 }, [[6, 19.5, 30, 0, 30]]),
+    layered: suggest({ shape: 'strip', b: 0.9, t: 0.7, VG: 260, VQ: 60 }, [[1.1, 18, 26], [0.6, 20, 33], [0.7, 18, 18, 8], [1, 21, 37], [5, 19, 25, 5]]),
+    both: suggest({ b: 1.7, l: 2.1, t: 0.8, VG: 700, VQ: 150, eb: 0.2, el: 0.3 }, [[6, 19.5, 30]]),
+    shift: suggest({ shape: 'strip', b: 1.2, t: 0.8, VG: 120, VQ: 20, eb: 0.45, deltaR: 2 }, [[6, 20, 34]]),
+    wet: suggest({ b: 1.4, l: 1.8, t: 1, VG: 750, VQ: 250 }, [[6, 20, 31]], { gws: 0.5 }),
+    clay: suggest({ b: 1.5, l: 1.5, t: 1, VG: 1500, VQ: 500 }, [[12, 18, 0, 20]]),
+    slides: suggest({ b: 1.5, l: 1.8, t: 1, VG: 520, VQ: 120, deltaR: 32 }, [[6, 20, 33]]),
+    steep: suggest({ b: 1.5, l: 1.8, t: 1, VG: 900, beta: 29 }, [[6, 20, 32]]),
+    down: suggest({ shape: 'strip', b: 2.6, t: 0.8, VG: 70, alpha: 26 }, [[6, 20, 24]]),
+    tips: suggest({ b: 1.3, l: 2, t: 0.5, VG: 300, alpha: 24, deltaR: 9 }, [[9, 19, 20]]),
+    centred: suggest({ b: 1.4, l: 1.7, t: 0.8, VG: 900, eb: 0.1 }, [[6, 19.5, 30]]),
+    weak: suggest({ shape: 'strip', b: 1.2, t: 1, VG: 700 }, [[1.8, 20, 34], [1, 18, 0, 40], [8, 21, 36]], { gws: 1.4 }),
+    none: suggest({ b: 1.2, l: 1.5, t: 0.8, VG: 700, VQ: 200 }, [[1.2, 18, 24, 3], [0.8, 20, 36], [2, 17, 0, 0], [5, 20, 33]]),
+    other: suggest({ b: 1.7, l: 2.1, t: 0.8, VG: 1300, eb: 0.1, el: 0.12 }, [[6, 19.5, 30]], { q: 5 }),
+  };
+  const bar = (key) => suggestBarHtml(footingSuggestItems(sets[key]), { site: true });
+  const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
+  try {
+    setLanguage('de', { store: false });
+    const side = bar('side');
+    checks.push(check(/class="small primary" data-action="suggest-apply" data-kind="side">Nur auf der Lastseite 0\.40\u00a0m breiter: b = 2\.10\u00a0m<\/button> <span class="gb-tag is-accent">empfohlen/.test(side)
+      && plain(side).includes('beste zuerst: möglichst ohne „Achtung“, dann am wenigsten Aushub und Beton') && plain(bar('both')).includes('beste zuerst: am wenigsten Aushub und Beton') && plain(side).includes('bisher 1.70 m, eb = 0.25 → 0.07 m → η =') && plain(side).includes('· +0.7 m³ Aushub und Beton · s = ')
+      && plain(side).includes('Unter die Last rücken allein reicht nicht: auch mittig ist η = 1.13.') && plain(side).includes('nicht bei Wind') && plain(side).includes('Die Ausmitte würde') && !side.includes('nur eine Grösse'),
+    'Leiste: einseitig breiter zuerst, mit Ausmitte, Aushub und Setzung'));
+    const text = plain(bar('layered'));
+    checks.push(check(text.indexOf('Breiter: b = 2.25 m') < text.indexOf('Tiefer: t = 2.40 m (Sohle auf Schicht 4)') && text.includes('Achtung: Baugrube 2.40 m tief') && text.includes('m³/m') && !text.includes('Wind') && !text.includes('Ausmitte'),
+      'Leiste: Streifen in m³/m, neue Schicht genannt, keine Sätze zu Wind und Ausmitte'));
+    const weak = plain(bar('weak'));
+    const eta = sets.weak.options[1].cautions[0].eta.toFixed(2);
+    checks.push(check(weak.includes(`Achtung: Schicht 2 liegt 0.80 m unter der Sohle und trägt die Last nicht (η = ${eta}, Lastausbreitung 2 : 1).`) && weak.includes('Sohle 1.40 m im Grundwasser, Wasserhaltung nötig; Baugrube 2.80 m tief') && weak.includes('beste zuerst: möglichst ohne „Achtung“, zuletzt was darunter nicht trägt') && !weak.includes('empfohlen') && !bar('weak').includes('primary')
+      && plain(bar('none')).includes('trägt die Last nicht (Lastausbreitung 2 : 1)'), 'Leiste: „Achtung“ bei weicher Schicht, Grundwasser und Baugrube, nichts empfohlen'));
+    const other = plain(bar('other'));
+    checks.push(check(other.includes('In Richtung b mittig unter der Last und breiter: b = ') && other.includes('eb = 0.10 → 0.00 m') && other.includes('dazu q auf der neuen Fläche') && plain(bar('centred')).includes('Mittig unter der Last und breiter: b = 1.85 m') && !plain(bar('centred')).includes('dazu q'), 'Leiste: zweite Ausmitte bleibt – „In Richtung b mittig“; q genannt'));
+    const fine = clone(sets.shift);
+    Object.assign(fine.options[0], { eb: 0.449 });
+    checks.push(check(plain(suggestBarHtml(footingSuggestItems(fine), { site: true })).includes('eb = 0.450 → 0.449 m'), 'Kleine Änderung von e mit drei Stellen, nie „0.45 → 0.45“'));
+    const adopted = footingAdoptText(sets.side, 'side');
+    checks.push(check(adopted.replace(/\u00a0/g, ' ') === 'Übernommen: Nur auf der Lastseite 0.40 m breiter: b = 2.10 m, VG = 967 kN' && !footingAdoptText(sets.shift, 'shift').includes('VG'), `Meldung nach dem Übernehmen: ${adopted}`));
+    const shift = plain(bar('shift'));
+    checks.push(check(shift.includes('zur Last rücken') && shift.includes('kein zusätzlicher Beton') && shift.includes('Ausmitte und Lastneigung würden') && plain(bar('both')).includes('Fundament zur Last rücken: 0.20 m in Richtung b, 0.20 m in Richtung l') && plain(bar('both')).includes('m länger: l = '), 'Leiste: Rücken in einer und in zwei Richtungen'));
+    const clay = bar('clay');
+    checks.push(check(!clay.includes('primary') && !clay.includes('empfohlen') && plain(clay).includes('Bodenplatte, Bodenersatz oder Pfähle prüfen') && plain(clay).includes('Andere Wege: Boden unter dem Fundament bis auf eine feste Schicht ersetzen') && plain(bar('wet')).includes('im Grundwasser, Wasserhaltung nötig; Baugrube'),
+      'Nur Wege mit „Achtung“: nichts hervorgehoben, andere Wege genannt'));
+    checks.push(check(plain(bar('slides')).includes('Das Fundament gleitet; breiter oder tiefer hilft dagegen nicht.') && !bar('slides').includes('<button') && plain(bar('steep')).includes('mindestens so steil wie φd') && !plain(bar('steep')).includes('gleitet') && plain(bar('down')).includes('gleitet die geneigte Sohle hinunter') && !plain(bar('down')).includes('Zugband') && plain(bar('tips')).includes('würde das Fundament die geneigte Sohle hinunter gleiten') && !plain(bar('tips')).includes('Andere Wege'), 'Kein Weg: Der Satz nennt den Grund'));
+    // Karte: dieselben Wege in derselben Reihenfolge wie in der Leiste (vorher nur „breiter“, während die Leiste „tiefer“ empfahl)
+    const kinds = (html) => [...html.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]).join();
+    const differ = Object.keys(sets).filter((key) => kinds(footingSuggestHtml(sets[key])) !== kinds(bar(key)));
+    const card = footingSuggestHtml(sets.side);
+    checks.push(check(!differ.length && card.includes('data-suggest="footing"') && plain(card).includes('Nur auf der Lastseite 0.40 m breiter: b = 2.10 m (bisher 1.70 m, eb = 0.25 → 0.07 m) → η =') && footingSuggestHtml(null) === '' && suggestBarHtml(footingSuggestItems(null), { site: true }) === '', `Karte und Leiste nennen dieselben Wege${differ.length ? ` – ${differ.join(', ')}` : ''}`));
+    // η knapp neben 1 mit genug Stellen
+    const near = clone(sets.layered);
+    Object.assign(near.options[0], { eta: 0.99996 });
+    near.centredEta = 1.0004;
+    const nearText = plain(suggestBarHtml(footingSuggestItems(near), { site: true }));
+    checks.push(check(nearText.includes('= 0.99996 ≤ 1') && nearText.includes('η = 1.0004.') && !/1\.0+ ≤ 1/.test(nearText), 'η knapp neben 1: genug Stellen, nie „1.000 ≤ 1“'));
+    const all = Object.keys(sets).map((key) => bar(key) + footingSuggestHtml(sets[key])).join('');
+    checks.push(check(!/NaN|undefined|null|Infinity|V_G|φ_d/.test(all), 'Keine leeren Werte, Formelzeichen gesetzt'));
+    setLanguage('en', { store: false });
+    const en = Object.keys(sets).map((key) => bar(key) + footingSuggestHtml(sets[key])).join('');
+    const german = plain(en).match(/[äöüÄÖÜß]|\b(bisher|Fundament|Last|Schicht|breiter|länger|tiefer|Beton|Aushub|Achtung|Sohle|Boden|empfohlen|Übernehmen)\b/i);
+    checks.push(check(!german && plain(en).includes('Only 0.40 m wider on the load side: b = 2.10 m') && plain(en).includes('Caution: layer 2 lies 0.80 m below the base') && plain(en).includes('slides down the inclined base') && plain(en).includes('Centred below the load in direction b and wider') && plain(en).includes('The footing slides') && plain(en).includes('best first: least excavation and concrete'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsvorschläge: Fundament, Texte in Leiste und Karte', checks };
 }
 
 async function htmlGroup() {
@@ -197,21 +485,14 @@ async function htmlGroup() {
     checks.push(check(slopeSuggestHtml(ok, null) === '' && slopeSuggestHtml(null, null) === '', 'Nachweis erfüllt bzw. ohne Ergebnis: kein Abschnitt'));
     const none = slopeSuggestHtml(sl, { status: 'done', result: { ...result, options: [] } });
     checks.push(check(none.includes('Kein Vorschlag gefunden.') && !none.includes('<button'), 'ohne Option: „Kein Vorschlag gefunden.“'));
-    const fm = clone(sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'fundament-einzel-ausmitte').model)));
-    fm.footing.VG *= 3;
-    const fs = suggestFooting(sanitizeModel(fm), computeFooting);
-    const fh = footingSuggestHtml(fs);
-    checks.push(check(fh.includes('data-suggest="footing"') && fh.includes(`b × l = ${fs.b.toFixed(2)} × ${fs.l.toFixed(2)} m übernehmen`) && fh.includes('data-kind="width"') && fh.includes('V<sub>G</sub> nachführen')
-      && footingSuggestHtml(null) === '' && footingSuggestHtml({ ok: false }).includes('Auch mit der grössten Breite'),
-    `Fundament: „b × l = ${fs.b.toFixed(2)} × ${fs.l.toFixed(2)} m übernehmen“, Hinweis zum Eigengewicht`));
     setLanguage('en', { store: false });
-    const en = slopeSuggestHtml(sl, null) + slopeSuggestHtml(sl, { status: 'running', n: 2 }) + slopeSuggestHtml(sl, { status: 'done', result }) + footingSuggestHtml(fs) + footingSuggestHtml({ ok: false });
+    const en = slopeSuggestHtml(sl, null) + slopeSuggestHtml(sl, { status: 'running', n: 2 }) + slopeSuggestHtml(sl, { status: 'done', result });
     const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(bisher|Neigung|übernehmen|Rechnet|Grundwasser|Breiter|Flacher)\b/);
     checks.push(check(!german && en.includes('Suggest a solution') && en.includes('Adopt inclination') && en.includes('below the crest'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
   } finally {
     setLanguage(keep, { store: false });
   }
-  return { title: 'Lösungsvorschläge in den Ergebniskarten (Böschung, Fundament)', checks };
+  return { title: 'Lösungsvorschläge in den Ergebniskarten (Böschung)', checks };
 }
 
 
@@ -344,34 +625,6 @@ function wallGroup() {
 
 function depthGroup() {
   const checks = [];
-  for (const id of ['fundament-streifen-kies', 'fundament-einzel-ausmitte']) {
-    const model = exampleModel(id);
-    model.footing.VG *= 3;
-    const sug = suggestFootingDepth(model, computeFooting);
-    const m = clone(model);
-    m.footing.t = sug && sug.t;
-    const less = clone(model);
-    less.footing.t = sug && sug.t - 0.05;
-    const r = computeFooting(m);
-    const rl = computeFooting(less);
-    const okAt = (ft) => !!(ft && ft.ok && ft.verdict && ft.verdict.ok && (!ft.pressure || ft.pressure.halfOk));
-    checks.push(check(sug && sug.ok && onGrid(sug.t) && okAt(r) && !okAt(rl) && sug.patch['footing.t'] === sug.t, `${id}, V_G · 3: tiefer t = ${sug && sug.t} m (bisher ${model.footing.t} m), 5 cm weniger nicht`));
-  }
-  checks.push(check(suggestFootingDepth(exampleModel('fundament-streifen-kies'), computeFooting) === null, 'Fundament erfüllt: kein Vorschlag'));
-  {
-    // Prüfrunde 10.12.2026 (Fundament F2): feste Schicht über weicher – erfüllt nur knapp über der Schichtgrenze
-    const m = exampleModel('fundament-einzel-ausmitte');
-    m.gws = null;
-    m.q = 0;
-    m.layers = [{ id: 0, side: 'active', h: 2, gamma: 19, phi: 35, c: 0, ME: 40 }, { id: 1, side: 'active', h: 20, gamma: 19, phi: 22, c: 10, ME: 15 }];
-    Object.assign(m.footing, { shape: 'rect', b: 2.5, l: 3.5, t: 0.8, VG: 4500, VQ: 600, eb: 0, el: 0, deltaR: 10, alpha: 0, beta: 0, zs: null });
-    const a = suggestFootingDepth(m, computeFooting);
-    const m2 = clone(m);
-    m2.footing.VG = 4700;
-    const b = suggestFootingDepth(m2, computeFooting);
-    checks.push(check(a && a.ok && Math.abs(a.t - 1.7) < 1e-9 && b && b.ok && Math.abs(b.t - 1.75) < 1e-9,
-      `Fundament über weicher Schicht: tiefer t = ${a && a.t} m bzw. ${b && b.t} m (vorher 5.70 m bzw. „reicht nicht“)`));
-  }
   const ev = (m) => {
     const ep = earthModule.computeEarthPressure(m);
     return ep && ep.ratio ? { ok: ep.ratio.ok, value: ep.ratio.value, required: ep.ratio.required } : null;
@@ -407,19 +660,10 @@ function depthGroup() {
   pl.T = se && se.T - 0.05;
   checks.push(check(se && se.ok && onGrid(se.T) && se.value >= se.required && !ev(pl).ok && se.patch.T === se.T, `Erddruck, T = 1.25 m: Vorschlag T = ${se && se.T} m (E_ph / E_ah = ${se && se.value.toFixed(3)}), 5 cm weniger nicht`));
   {
-    // Prüfrunde 10.12.2026: Hinweis zum Mehrgewicht (F1), grösste geprüfte Fläche (F5), Kote beim Wasser (F7)
+    // Prüfrunde 10.12.2026: Kote beim Wasser (F7)
     const keep = lang();
     setLanguage('de', { store: false });
     try {
-      const bar = suggestBarHtml(footingSuggestItems({ ok: true, strip: true, b0: 1.2, b: 1.5, eta: 0.9 }, { ok: true, t0: 0.8, t: 1.2, eta: 0.95 }));
-      checks.push(check(bar.split('Mehrgewicht').length === 2 && bar.includes('V<sub>G</sub> nachführen') && !bar.includes('V_G'), 'Fundament: Hinweis „Mehrgewicht in V_G nachführen“ einmal unter den Knöpfen'));
-      const m = exampleModel('fundament-einzel-ausmitte');
-      m.layers = [{ id: 0, side: 'active', h: 20, gamma: 18, phi: 0, c: 5, ME: 10 }];
-      Object.assign(m.footing, { shape: 'rect', b: 1, l: 200, t: 0.5, VG: 200000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0 });
-      const wide = suggestFooting(m, computeFooting);
-      const text = footingSuggestItems(wide, null)[0].text;
-      checks.push(check(wide && !wide.ok && wide.bMax === 5 && wide.lMax === 1000 && text.includes('b × l = 5.00 × 1000.00 m') && !text.includes('100 m'),
-        `Fundament breiter: Text nennt die grösste geprüfte Fläche (${text})`));
       const sl = { verdict: { ok: false, F: 1.2, Freq: 1.3 }, geometry: { water: { kind: 'level' } } };
       const run = { status: 'done', result: { options: [{ kind: 'water', ok: true, gws: 5.4, gws0: 1.5, F: 1.31, patch: { gws: 5.4 } }] } };
       const lv = slopeSuggestItems(sl, run, 6, 438.5)[0];
@@ -430,7 +674,7 @@ function depthGroup() {
       setLanguage(keep, { store: false });
     }
   }
-  return { title: 'Lösungsvorschläge: Fundament tiefer, Einbindetiefe beim Erddruck', checks };
+  return { title: 'Lösungsvorschläge: Einbindetiefe beim Erddruck', checks };
 }
 
 async function barGroup() {
@@ -460,12 +704,6 @@ async function barGroup() {
     checks.push(check(wallItems.length === 3 && wallHtml.includes('Ferse b<sub>R</sub> = 105 cm übernehmen') && wallHtml.includes('Schubnocke 40 × 20 cm übernehmen') && wallHtml.includes('Sporn b<sub>L</sub>')
       && wallHtml.includes('Gleiten F<sub>G</sub> = ') && wallHtml.includes('Kippen F<sub>K</sub> = ') && wallHtml.includes('m² Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
     'Stützmauer: Ferse, Schubnocke und Sporn mit Kippen, Gleiten und zusätzlichem Beton'));
-    const fm = exampleModel('fundament-streifen-kies');
-    fm.footing.VG *= 3;
-    const fItems = footingSuggestItems(suggestFooting(fm, computeFooting), suggestFootingDepth(fm, computeFooting));
-    const fHtml = suggestBarHtml(fItems);
-    checks.push(check(fItems.length === 2 && fHtml.indexOf('data-kind="width"') < fHtml.indexOf('data-kind="depth"') && fHtml.includes('Einbindetiefe t = ') && fHtml.includes('η = E<sub>N,d</sub>'),
-      'Fundament: breiter vor tiefer (kleinere Änderung), beide mit η'));
     const sheet = sheetSuggestItems(1, 3.71);
     checks.push(check(sheet.length === 1 && sheet[0].action === 'sheet-adopt' && suggestBarHtml(sheet).includes('data-action="sheet-adopt"') && sheetSuggestItems(3.71, 3.71).length === 0 && sheetSuggestItems(4, 3.71).length === 0,
       'Spundwand: Knopf nur, wenn T unter T_massg liegt (derselbe Weg wie in der Karte)'));
@@ -477,7 +715,6 @@ async function barGroup() {
       'Böschung: flacher und Grundwasser als Knöpfe, erst wenn die Suche fertig ist'));
     setLanguage('en', { store: false });
     const en = suggestBarHtml([...wallSuggestItems(suggestWall(wm, wallEvaluate)), ...earthSuggestItems({ ok: false, max: 5 })], { concrete: true })
-      + suggestBarHtml(footingSuggestItems(suggestFooting(fm, computeFooting), suggestFootingDepth(fm, computeFooting)))
       + suggestBarHtml(slopeSuggestItems(sl, { status: 'done', result }, model.H)) + suggestBarHtml(sheetSuggestItems(1, 3.71)) + suggestBarHtml([], { running: true });
     const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(bisher|Ferse|Sporn|Nocke|übernehmen|Beton|Neigung|Grundwasser|Sucht|empfohlen|Kippen|Gleiten)\b/);
     checks.push(check(!german && en.includes('Adopt heel') && en.includes('least additional concrete') && en.includes('Searching for solutions'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
@@ -488,5 +725,5 @@ async function barGroup() {
 }
 
 export async function testGroups() {
-  return [await slopeGroup(), footingGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), await barGroup()];
+  return [await slopeGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), await barGroup()];
 }
