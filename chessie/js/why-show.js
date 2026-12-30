@@ -8,9 +8,6 @@ import { isEnglish, t, tr } from './lang.js';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TONES = 4;                                            // so viele Farben für Wächter (why.css .t0 … .t3)
 
-// Stern für „Bester Zug“ aus Punkten wie die Figuren (1 Punkt = 2 Einheiten): k Rand, o hell, g Gold, d Schatten
-const STAR = ['.....kk.....', '....kook....', '....kogk....', 'kkkkkogkkkkk', 'kooooggggggk', '.kogggggggk.', '..kggggggk..', '..kggggggk..', '.kggggggddk.', '.kggdkkdgdk.', '.kdkk..kkdk.', '..k......k..'];
-
 const MANY = isEnglish() ? { q: 'queens', r: 'rooks', b: 'bishops', n: 'knights', p: 'pawns' } : { q: 'Damen', r: 'Türme', b: 'Läufer', n: 'Springer', p: 'Bauern' };
 
 // kam die letzte Eingabe von der Tastatur?
@@ -73,9 +70,10 @@ export class Marks {
     const points = { blunder: ring(4, R * 1.25, R * 1.25, Math.PI / 4), mistake: ring(8, R * 1.05, R * 1.05, Math.PI / 8), missed: ring(4, R * 1.15), found: ring(12, R * 1.15, R * 0.85) }[grade];
     if (!points && grade !== 'best') return;
     const group = el('g', { class: `verdict-sign ${grade}` }, this.over);
+    // Bester Zug: goldener Stern mit hellem Kern, glatt gezeichnet wie die anderen Schilder
     if (grade === 'best') {
-      const left = cx - 1.5 * STAR[0].length, top = cy - 1.5 * STAR.length;
-      for (const tone of 'kogd') el('path', { class: tone, d: STAR.flatMap((row, j) => [...row].map((one, i) => (one === tone ? `M${left + 3 * i} ${top + 3 * j}h3v3h-3z` : ''))).join('') }, group);
+      el('polygon', { points: ring(10, 17, 7.5) }, group);
+      el('polygon', { class: 'shine', points: ring(10, 8.5, 3.8) }, group);
       return;
     }
     el('polygon', { points }, group);

@@ -1,6 +1,6 @@
 // „Angriff und Deckung zeigen“ (Haken neben „Fehler erklären“, Taste I): Maus über einer Figur, und das Brett zeigt, wohin sie ziehen kann,
-// wen sie schlägt, wer sie angreift, wer sie deckt und wen sie deckt. Gerechnet wird in relations.js, die Sätze kommen aus relation-words.js;
-// hier wird nur gezeichnet und bedient. Nichts davon wird gesprochen.
+// wen sie schlägt, wer sie angreift, wer sie deckt und wen sie deckt. Gerechnet wird in relations.js, einmal nach jedem Zug für alle Figuren
+// (relation-memo.js), die Sätze kommen aus relation-words.js; hier wird nur gezeichnet und bedient. Nichts davon wird gesprochen.
 // Auf dem Brett: Rauten und Eckklammern wie bei der gewählten Figur, dazu Linien: roter Pfeil = greift an, volle Linie = deckt die Figur,
 // gepunktete Linie = wird von ihr gedeckt. Linien lassen die Zugrauten frei, Springer gehen ums Eck, Nachbarn bekommen keine (dort genügt das Zeichen).
 // Die Zeichen auf dem Brett gehen 120 ms nach dem Verlassen weg; der Text der Figur bleibt noch KEEP_MS in der Tafel stehen. Fährt die Maus
@@ -9,66 +9,79 @@
 // HoverView zeichnet in zwei eigene Ebenen des Bretts (unter und über den Figuren, wie Marks in why-show.js) und meldet über onChange,
 // was gerade gilt; HoverPanel schreibt daraus den Text in die Tafel „Erklärung“. Ausgeschaltet gibt es weder Ebenen noch Takt, und am
 // Brett hört niemand mit.
-// Zeichen (ICONS) sind Bildpunkte im Raster: 1 Punkt = 3 Einheiten des Bretts (ein Feld = 100). Den dunklen Rand rechnet outline dazu.
+// Zeichen (ICONS) und Linien sind glatt gezeichnet wie die Hilfspfeile des Bretts: wenige Formen mit runden Ecken und Enden und einem
+// gleich dicken dunklen Rand. Das Mass der Zeichen ist ein Raster: 1 Einheit = 3 Einheiten des Bretts (ein Feld = 100).
 import { t } from './lang.js';
 import { el } from './board.js';
-import { relations, landing } from './relations.js';
+import { RelationMemo } from './relation-memo.js';
 import { relationWords, landingWords } from './relation-words.js';
 
-export const SHOW_MS = 180, SWITCH_MS = 60, HIDE_MS = 120, KEEP_MS = 3000, DIM_MS = 500;      // DIM_MS: so lange steht nach einem Zug der alte Text blass da, dann gilt wieder die Erklärung
+// SHOW_MS: die erste Figur, SWITCH_MS: von einer zur nächsten. Kurz genug, dass es sofort wirkt; solange die Maus noch fährt, wartet der Wechsel
+// (PASSING_MS): Sonst flackert es quer übers Brett, und auf dem Weg zur Tafel stünde dort plötzlich eine andere Figur
+export const SHOW_MS = 80, SWITCH_MS = 60, HIDE_MS = 120, KEEP_MS = 3000, DIM_MS = 500;      // DIM_MS: so lange steht nach einem Zug der alte Text blass da, dann gilt wieder die Erklärung
 const TICK_MS = 30;                      // so oft wird nachgesehen, ob ein Zug läuft, gezogen wird oder etwas anderes das Brett braucht
 const PASSING_MS = 45, PASSING_TRIES = 5;      // die Maus ist noch unterwegs: so oft wird mit dem Wechsel auf eine andere Figur gewartet
-const DOT = 3;                         // ein Bildpunkt der Zeichen in Einheiten des Bretts
+const DOT = 3;                         // eine Einheit der Zeichen in Einheiten des Bretts
 const CUT_MAX = 48, CUT_GAP = 4;      // Text der Tafel über der Nachbartafel: So hohe Zeilen deckt er noch ganz zu, mit so viel Luft darunter
 
-// Buchstabe = Farbe (hover.css .hv-c-…), Punkt = leer, k = dunkel (auch innen, z. B. das Ausrufezeichen). a = Farbe nach Ton (gut, Achtung, schlecht)
-const ICONS = {
-  // Schwert: Klinge nach rechts oben, Parierstange quer, Griff links unten
-  sword: ['........wr', '.......wrr', '......wrr.', '.....wrr..', '.gg.wrr...', '..ggrr....', '...ggg....', '..bbggg...', '.bb..gg...', 'bb........'],
+// w, h: Platz des Zeichens samt dem dunklen Rand (eine Einheit rundherum); die Formen selbst bleiben zwischen 1 und w − 1 bzw. h − 1.
+// Teile: [Farbe (hover.css .hv-c-…), Pfad, Strichbreite]. Ohne Breite eine Fläche, mit Breite eine Linie mit runden Enden.
+// a = Farbe nach Ton (gut, Achtung, schlecht), k = dunkel. „+“ vor der Farbe: liegt auf einer Fläche und bekommt keinen eigenen Rand
+export const ICONS = {
+  // Schwert: Klinge nach rechts oben mit hellem Grat, Parierstange quer, Griff links unten
+  sword: { w: 12, h: 12, parts: [['b', 'M4 8L2.1 9.9', 1.6], ['r', 'M11 1V3.2L6.4 7.8L4.2 5.6L8.8 1Z'], ['g', 'M2.9 4.9L7.1 9.1', 1.6], ['+w', 'M9.7 2.1L5.6 6.2', 0.7]] },
   // Schild mit hellem Kreuz
-  shield: ['ttttwtttt', 'tlttwtttd', 'tlttwtttd', 'wwwwwwwww', 'ttttwtttd', 'ttttwtttd', '.tttwttd.', '.tttwttd.', '..ttwtd..', '...twd...'],
+  shield: { w: 11, h: 12, parts: [['t', 'M1 1H10V6.2Q10 9.6 5.5 11Q1 9.6 1 6.2Z'], ['+w', 'M5.5 1.8V10M1.9 4.4H9.1', 0.9]] },
   // derselbe Schild, nur der Umriss
-  outline: ['ooooooooo', 'ooooooooo', 'oo.....oo', 'oo.....oo', 'oo.....oo', 'oo.....oo', '.oo...oo.', '.ooo.ooo.', '..ooooo..', '...ooo...'],
+  outline: { w: 11, h: 12, parts: [['o', 'M1.9 1.9H9.1V6.1Q9.1 8.9 5.5 10.1Q1.9 8.9 1.9 6.1Z', 1.8]] },
   // Kette: zwei Ringe, ein Glied dazwischen eingehängt
-  chain: ['.sss.....sss.', 's...s...s...s', 's..eeeeeee..s', 's..eeeeeee..s', 's...s...s...s', '.sss.....sss.'],
+  chain: { w: 15, h: 8, parts: [['s', 'M1.6 4a2 2.4 0 1 0 4 0a2 2.4 0 1 0-4 0ZM9.4 4a2 2.4 0 1 0 4 0a2 2.4 0 1 0-4 0Z', 1.2], ['e', 'M4.9 4H10.1', 1.8]] },
   // sicher: Haken
-  safe: ['........aa', '.......aaa', '......aaa.', 'aa...aaa..', 'aaa.aaa...', '.aaaaa....', '..aaa.....', '...a......'],
+  safe: { w: 12, h: 10, parts: [['a', 'M2 5.4L4.7 8L10 2', 2]] },
   // gedeckt: Schild mit Haken
-  covered: ['aaaaaaaaa', 'aaaaaaaaa', 'aaaaaaaka', 'aaaaaakka', 'akaaakkaa', 'akkakkaaa', '.akkkaaa.', '.aakaaaa.', '..aaaaa..', '...aaa...'],
+  covered: { w: 11, h: 12, parts: [['a', 'M1 1H10V6.2Q10 9.6 5.5 11Q1 9.6 1 6.2Z'], ['+k', 'M3.1 5.6L5 7.5L8 3.7', 1.3]] },
   // ungedeckt: ein Schild mit Kerbe oben und einem dunklen Riss von oben bis unten
-  open: ['aaaa...aaaa', 'aaaaa.aaaaa', 'aaaaakaaaaa', 'aaaakkaaaaa', 'aaaakaaaaaa', 'aaaakkaaaaa', 'aaaaakkaaaa', '.aaaaakaaa.', '.aaaakkaaa.', '..aaakaaa..', '...aakaa...', '....aka....'],
+  open: { w: 13, h: 14, parts: [['a', 'M1 1H5.2L6.5 2.8L7.8 1H12V7.2Q12 11.2 6.5 13Q1 11.2 1 7.2Z'], ['+k', 'M6.5 2.8L5.5 5.2L7.3 7.4L5.9 9.8L6.5 12.4', 1]] },
   // Tausch: zwei dicke Pfeile, einer hin, einer zurück
-  swap: ['.......aa...', '.......aaa..', 'aaaaaaaaaaa.', 'aaaaaaaaaaa.', '.......aaa..', '.......aa...', '...aa.......', '..aaa.......', '.aaaaaaaaaaa', '.aaaaaaaaaaa', '..aaa.......', '...aa.......'],
+  swap: { w: 14, h: 14, parts: [['a', 'M1.9 4.6H11.6M9.2 2.2L11.6 4.6L9.2 7', 1.8], ['a', 'M12.1 9.4H2.4M4.8 7L2.4 9.4L4.8 11.8', 1.8]] },
   // Vorsicht: Dreieck mit Ausrufezeichen
-  care: ['.....a.....', '....aaa....', '....aka....', '...aakaa...', '...aakaa...', '..aaakaaa..', '..aaaaaaa..', '.aaaakaaaa.', '.aaaaaaaaa.', 'aaaaaaaaaaa'],
+  care: { w: 13, h: 12, parts: [['a', 'M6.5 1.5L11.7 10.7H1.3Z'], ['+k', 'M6.5 4.9V7.6M6.5 9.3V9.31', 1.3]] },
 };
 const drawn = new Map();
-// Raster mit dunklem Rand: jede leere Stelle neben einer gefüllten (auch über Eck) wird dunkel. → { w, h, paths: [[Farbe, d]] }
-function outline(name) {
+// Was für ein Zeichen zu zeichnen ist: zuerst der dunkle Rand (alle Flächen in einem Pfad, jede Linie um zwei Einheiten breiter), darauf die
+// Farben. → { w, h, nodes: [[Klasse, d, Strichbreite | 0]] }
+export function outline(name) {
   if (drawn.has(name)) return drawn.get(name);
-  const rows = ICONS[name], w = Math.max(...rows.map((row) => row.length)) + 2, h = rows.length + 2;
-  const at = (x, y) => rows[y - 1]?.[x - 1] ?? '.', filled = (x, y) => at(x, y) !== '.';
-  const tones = new Map();
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let tone = at(x, y);
-    if (tone === '.') { let near = false; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) near ||= filled(x + dx, y + dy); if (!near) continue; tone = 'k'; }
-    tones.set(tone, `${tones.get(tone) ?? ''}M${x} ${y}h1v1h-1z`);
-  }
-  const icon = { w, h, paths: [...tones].sort(([a], [b]) => (b === 'k') - (a === 'k')) };
+  const { w, h, parts } = ICONS[name], rimmed = parts.filter(([tone]) => tone[0] !== '+');
+  const solid = rimmed.filter(([, , width]) => !width).map(([, d]) => d).join('');
+  const nodes = [
+    ...(solid ? [['hv-edge', solid, 0]] : []),
+    ...rimmed.filter(([, , width]) => width).map(([, d, width]) => ['hv-edge hv-l', d, width + 2]),
+    ...parts.map(([tone, d, width = 0]) => [`hv-c-${tone.replace('+', '')}${width ? ' hv-l' : ''}`, d, width]),
+  ];
+  const icon = { w, h, nodes };
   drawn.set(name, icon);
   return icon;
 }
-function paint(name, parent) { for (const [tone, d] of outline(name).paths) el('path', { d, class: `hv-c-${tone}` }, parent); }
+function paint(name, parent) { for (const [cls, d, width] of outline(name).nodes) el('path', { d, class: cls, ...(width ? { 'stroke-width': width } : {}) }, parent); }
 // Zeichen als kleines Bild für die Tafel; name auch 'move' (Raute), 'take' (Eckklammern), 'aim' (gestrichelte Ecken)
 // kleine Linie für die Legende: 'attack' (Pfeil), 'defend' (voll), 'guard' (gepunktet); dieselben Klassen wie auf dem Brett
 export function lineNode(cls) {
   const head = cls === 'attack', svg = el('svg', { viewBox: '0 0 130 40', class: 'hv-ico-line', 'aria-hidden': 'true' }), group = el('g', { class: `hv-line ${cls}` }, svg);
-  const d = `M6 20L${head ? 96 : 110} 20`;
-  el('path', { d, class: 'edge' }, group);
-  if (head) el('polygon', { points: '124,20 96,6 96,34', class: 'head' }, group);
-  el('path', { d, class: 'core' }, group);
-  if (!head) el('rect', { x: 106, y: 11, width: 18, height: 18, class: 'knob' }, group);
+  stroke(group, { d: `M9 20L${head ? 100 : 104} 20`, head: head ? '122,20 96,7 96,33' : '', neck: head ? 'M92 20L100 20' : '', knob: head ? null : [106, 12, 16] });
   return svg;
+}
+// Eine Linie in der Reihenfolge, in der sie gemalt wird: dunkler Rand, heller Rand, Farbe; Spitze (Angriff) oder Klotz (Deckung) obenauf.
+// shaft: wohin der Schaft kommt (unter den Figuren, wenn kein Weg frei ist); knob: [x, y, Seite]; neck: das Stück Schaft in der Spitze
+function stroke(group, { d, head, neck, knob, links = false }, shaft = group) {
+  if (d) el('path', { d, class: 'edge' }, shaft);
+  if (head) el('polygon', { points: head, class: 'head-edge' }, group);
+  if (knob) el('rect', { x: knob[0], y: knob[1], width: knob[2], height: knob[2], rx: 3.5, class: 'knob-edge' }, group);
+  if (d) for (const part of ['rim', 'core']) el('path', { d, class: part }, shaft);
+  if (d && links) el('path', { d, class: 'links' }, shaft);
+  if (head) el('polygon', { points: head, class: 'head' }, group);
+  if (neck) el('path', { d: neck, class: 'core' }, group);
+  if (knob) el('rect', { x: knob[0], y: knob[1], width: knob[2], height: knob[2], rx: 3.5, class: 'knob' }, group);
 }
 export function iconNode(name, tone = '') {
   const mini = { move: 1, take: 1, aim: 1 }[name], { w, h } = mini ? { w: 12, h: 12 } : outline(name);
@@ -88,6 +101,7 @@ export class HoverView {
   // neue Stellung steht; state.blank: nichts
   constructor({ board, chess, you, free = () => true, onChange = () => {} }) {
     Object.assign(this, { board, chess, you, free, onChange });
+    this.memo = new RelationMemo({ chess, busy: () => this.isBusy() });
     this.on = false;
     this.epoch = 0;            // zählt die Stellungen
     this.wipe();
@@ -128,9 +142,17 @@ export class HoverView {
     const on = Boolean(value);
     if (on === this.on) return;
     this.on = on;
-    if (on) { this.listen(); this.pointer = this.rest; this.update(); return; }
+    if (on) {
+      this.listen();
+      this.ended = this.chess().isGameOver();
+      if (!this.ended) this.memo.warm();
+      this.pointer = this.rest;
+      this.update();
+      return;
+    }
     // aus: nichts bleibt zurück, weder am Brett noch im Takt
     this.stop.abort();
+    this.memo.stop();
     for (const timer of [this.pending?.timer, this.memory?.timer, this.dimTimer]) clearTimeout(timer);
     clearInterval(this.timer);
     this.under?.remove();
@@ -200,6 +222,7 @@ export class HoverView {
     this.cancel();
     this.forget();
     this.ended = this.chess().isGameOver();
+    if (this.ended) this.memo.stop(); else this.memo.warm();
     this.settling = true;
     if (!this.dimTimer && !this.dimOver) this.dimTimer = setTimeout(() => { this.dimTimer = 0; this.dimOver = true; this.tell(); }, DIM_MS);
     this.shown = null;
@@ -215,7 +238,7 @@ export class HoverView {
 
   show(square, source) {
     this.ended ??= this.chess().isGameOver();
-    const info = this.ended ? null : relations(this.chess(), square);
+    const info = this.ended ? null : this.memo.piece(square);
     this.forget();
     if (!info || info.over) { this.shown = null; return; }
     this.fresh = !this.shown;
@@ -234,12 +257,13 @@ export class HoverView {
     if (selected) {
       this.settling = false;
       this.cancel();
+      if (this.shown?.square !== selected || this.shown.source !== 'select') this.memo.aim(selected);      // die Zielfelder im Voraus: Gleich fährt die Maus dorthin
       if (this.shown?.square !== selected) this.show(selected, 'select'); else this.shown.source = 'select';
       if (!this.shown) return this.draw();
       // Vorschau aufs Zielfeld, auch beim Ziehen: was der Figur dort geschähe
       const { info } = this.shown, goes = info.turn && info.color === this.you() && over && over !== selected && (info.moves.includes(over) || info.takes.some(({ to }) => to === over));
       if (!goes) this.preview = null;
-      else if (this.preview?.to !== over) { const land = landing(this.chess(), selected, over); this.preview = land && { to: over, landing: land, words: landingWords(land) }; }
+      else if (this.preview?.to !== over) { const land = this.memo.landing(selected, over); this.preview = land && { to: over, landing: land, words: landingWords(land) }; }
       return this.draw();
     }
     this.preview = null;
@@ -352,7 +376,8 @@ export class HoverView {
   }
 
   // Form einer Linie: an beiden Enden gekürzt, damit die Figuren frei bleiben; um Zugrauten auf dem Weg bleibt eine Lücke.
-  // → { d: Schaft, head: Ecken der Spitze | null, knob: [x0, y0, x1, y1] | null, stubs: Punkte nahe den Enden (für die Ecke der Zeichen) }
+  // → { d: Schaft, head: Ecken der Spitze | null, neck: Stück des Schafts in der Spitze (er geht ohne Naht in sie über) | '',
+  //     knob: [x0, y0, x1, y1] | null, stubs: Punkte nahe den Enden (für die Ecke der Zeichen) }
   shape({ way, head = false, start = 30, end = head ? 32 : 30, shift = 0 }) {
     let pts = way.map((square) => this.centre(square));
     if (shift && pts.length === 2) { const [[ax, ay], [bx, by]] = pts, far = Math.hypot(bx - ax, by - ay), nx = -(by - ay) / far * shift, ny = (bx - ax) / far * shift; pts = pts.map(([x, y]) => [x + nx, y + ny]); }
@@ -361,7 +386,8 @@ export class HoverView {
     const at = (s) => { for (const leg of legs) { if (s <= leg.length + 0.01) return [leg.a[0] + leg.ux * s, leg.a[1] + leg.uy * s]; s -= leg.length; } return pts[pts.length - 1]; };
     const tip = at(total - end), base = [tip[0] - last.ux * reach, tip[1] - last.uy * reach];
     // Stücke der Linie (Bogenlänge von … bis): der ganze Schaft, minus die Lücken um die Rauten
-    let parts = [[start, total - end - reach + (head ? 4 : 0)]].filter(([a, b]) => b - a >= 4), run = 0;
+    const stop = total - end - reach + (head ? 4 : 0);
+    let parts = [[start, stop]].filter(([a, b]) => b - a >= 4), run = 0;
     for (const leg of legs) {
       for (const [gx, gy] of this.gaps) {
         const along = (gx - leg.a[0]) * leg.ux + (gy - leg.a[1]) * leg.uy, off = Math.abs((gx - leg.a[0]) * leg.uy - (gy - leg.a[1]) * leg.ux);
@@ -378,6 +404,7 @@ export class HoverView {
     return {
       d,
       head: head ? [tip, [base[0] - last.uy * 12, base[1] + last.ux * 12], [base[0] + last.uy * 12, base[1] - last.ux * 12]] : null,
+      neck: head && parts.some(([, b]) => b === stop) ? `M${fmt(at(stop - 8))}L${fmt(at(stop))}` : '',
       knob: head ? null : [Math.round(tip[0] - 7), Math.round(tip[1] - 7), Math.round(tip[0] - 7) + 14, Math.round(tip[1] - 7) + 14],
       stubs: [at(Math.min(42, total / 2)), at(Math.max(total - 42, total / 2))],
     };
@@ -397,17 +424,13 @@ export class HoverView {
       want.top = hit(best) > 20;
     }
     this.tops = [];
-    for (const { cls, kind = '', under, top, shape: { d, head, knob } } of this.queue.reverse()) {
+    for (const { cls, kind = '', under, top, shape: { d, head, neck, knob } } of this.queue.reverse()) {
       const off = this.off(kind), group = el('g', { class: `hv-line ${cls}${off}`, ...(under && d ? { 'data-under': d } : {}) }, top ? undefined : this.over);
       if (top) this.tops.push(group);
       // kein freier Weg: Der Schaft liegt unter den Figuren, Spitze und Klotz bleiben oben
       const shaft = under && d ? el('g', { class: `hv-line ${cls} is-under${off}` }, this.under) : group;
-      if (d) el('path', { d, class: 'edge' }, shaft);
-      if (head) el('polygon', { points: head.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' '), class: 'head' }, group);
-      if (d) el('path', { d, class: 'core' }, shaft);
-      if (d && cls.includes('pin')) el('path', { d, class: 'links' }, shaft);
       // deckt: ein Klotz am Ende bei der gedeckten Figur (keine Spitze: so bleibt es auch ohne Farbe vom Angriff verschieden); gepunktet: hohl
-      if (knob) el('rect', { x: knob[0], y: knob[1], width: 14, height: 14, class: 'knob' }, group);
+      stroke(group, { d, head: head ? head.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ') : '', neck, knob: knob && [knob[0], knob[1], 14], links: cls.includes('pin') }, shaft);
     }
     this.queue = [];
   }
@@ -418,7 +441,7 @@ export class HoverView {
   // Zeichen unten im Feld: links, rechts oder (wenn beide Ecken etwas verdecken würden) in der Mitte. Oben sitzen Chessies Urteil-Schilder,
   // und die Gesichter bleiben frei. side: die gewünschte Ecke. Gewählt wird der Platz, der am wenigsten kostet: kein anderes Zeichen im
   // selben Feld, keine Pfeilspitze, kein Klotz, kein Linienende darunter; erst danach zählt, ob der Nachbar dieselbe Ecke schon nutzt.
-  // small: kleiner gezeichnet (2 statt 3 Einheiten je Punkt)
+  // small: kleiner gezeichnet (2 statt 3 Einheiten des Bretts je Einheit des Zeichens)
   icon(name, square, side, tone = '', kind = '', { small = false } = {}) {
     const [x, y] = this.board().xy(square), { w, h } = outline(name), dot = small ? 2 : DOT, width = w * dot, height = h * dot;
     const inset = this.framed.has(square) ? 12 : 2, top = y + 100 - inset - height;      // in den roten Eckklammern rückt das Zeichen nach innen, sonst läge es auf ihnen

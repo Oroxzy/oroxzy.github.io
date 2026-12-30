@@ -1,45 +1,58 @@
 /* „Angriff und Deckung zeigen“ (js/hover-view.js): was aufs Brett gezeichnet wird, der Text dazu in der Tafel „Erklärung“ und der Haken.
    Grundlage: shared/app.css und css/chessie.css. */
 
-/* ---------- Zeichen: Bildpunkte im Raster, dunkler Rand, je Buchstabe eine Farbe (ICONS in hover-view.js) ---------- */
-.hv-icon, .hv-ico { shape-rendering: crispEdges; --hv-tone: #b9c0ca; }      /* ohne Ton: grau */
+/* Alles, was auf dem Brett hilft, ist glatt gezeichnet wie die Hilfspfeile (chessie.css .arrow): runde Ecken und Enden, ein gleich dicker
+   dunkler Rand. Pixel bleiben Brett, Figuren, Rahmen, Sterne und Effekte. Kein Filter und keine Maske: Die Zeichen entstehen bei jeder
+   Figur neu und sollen sofort da sein. */
+/* ---------- Zeichen: wenige Formen im Raster, dunkler Rand, je Buchstabe eine Farbe (ICONS in hover-view.js) ---------- */
+.hv-icon, .hv-ico { --hv-tone: #b9c0ca; }      /* ohne Ton: grau */
 .tone-good { --hv-tone: #3ecf74; } .tone-warn { --hv-tone: #ffb629; } .tone-bad { --hv-tone: #ff4a3a; }
-.hv-c-k { fill: #14121a; }
-.hv-c-r { fill: #ff4a3a; } .hv-c-w { fill: #fff6ee; } .hv-c-g { fill: #ffd24a; } .hv-c-b { fill: #a8763a; }
-.hv-c-t { fill: #0ea5a4; } .hv-c-l { fill: #8df2ea; } .hv-c-d { fill: #0a7c7b; } .hv-c-o { fill: #2fd6cf; }
-.hv-c-s { fill: #f1f4f8; } .hv-c-e { fill: #a4b0bf; }
-.hv-c-a { fill: var(--hv-tone); }
+:is(.hv-icon, .hv-ico) path { stroke-linecap: round; stroke-linejoin: round; }
+/* der Rand: unter Flächen eine Einheit rundherum, unter Linien ist er um zwei Einheiten breiter als sie (Breite am Pfad) */
+.hv-edge { fill: #14121a; stroke: #14121a; } .hv-edge:not(.hv-l) { stroke-width: 2; }
+.hv-c-k { --c: #14121a; }
+.hv-c-r { --c: var(--threat); } .hv-c-w { --c: #fff6ee; } .hv-c-g { --c: #ffd24a; } .hv-c-b { --c: #a8763a; }
+.hv-c-t { --c: #0ea5a4; } .hv-c-o { --c: #2fd6cf; }
+.hv-c-s { --c: #f1f4f8; } .hv-c-e { --c: #a4b0bf; }
+.hv-c-a { --c: var(--hv-tone); }
+[class*="hv-c-"] { fill: var(--c); } .hv-l { fill: none; } [class*="hv-c-"].hv-l { stroke: var(--c); }
 
 /* ---------- Ebenen auf dem Brett ---------- */
 .layer-hover { pointer-events: none; }
-.pixel-board .layer-hover { shape-rendering: crispEdges; }
-/* Linien: dunkle Kante, farbiger Kern. Von laut nach ruhig:
-   greift an: rot, breit, mit Spitze · deckt die Figur: türkis, voll, Klotz am Ende (wie der volle Schild)
+/* Linien: dunkler Rand, feiner heller Rand, farbiger Kern, wie der rote Pfeil der Drohung. Von laut nach ruhig:
+   greift an: rot, breit, mit Spitze (der kleine Bruder des Drohungspfeils) · deckt die Figur: türkis, voll, Klotz am Ende (wie der volle Schild)
    wird von ihr gedeckt: heller, schmal, gepunktet, hohler Klotz (wie der Umriss-Schild) */
-.hv-line path { fill: none; stroke-linecap: butt; stroke-linejoin: miter; }
-.hv-line .edge { stroke: #1c0605; stroke-width: 12; }
-.hv-line .core { stroke-width: 6; }
-.hv-line.attack .core { stroke: #ff4a3a; }
-.hv-line.attack .head { fill: #ff4a3a; stroke: #1c0605; stroke-width: 3; stroke-linejoin: miter; }
-.hv-line.defend .edge { stroke: #04201f; stroke-width: 8; }
-.hv-line.defend .core { stroke: #0ea5a4; stroke-width: 4; }
-.hv-line.defend .knob { fill: #0ea5a4; stroke: #04201f; stroke-width: 3; }
-.hv-line.guard .edge { stroke: #04201f; stroke-width: 8; }
-.hv-line.guard .core { stroke: #6fe9e2; stroke-width: 4; stroke-dasharray: 5 7; stroke-dashoffset: -3; }
-.hv-line.guard .knob { fill: #04201f; stroke: #6fe9e2; stroke-width: 4; paint-order: normal; }
-/* gefesselt: dieselbe rote Linie, mit hellen Gliedern wie eine Kette */
+.hv-line path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.hv-line :is(.head, .head-edge, .knob, .knob-edge) { stroke-linejoin: round; }
+.hv-line .edge { stroke: #2a0504; stroke-width: 12; }
+.hv-line .rim { stroke: rgba(255, 255, 255, 0.92); stroke-width: 8; }
+.hv-line .core { stroke-width: 5; }
+.hv-line.attack .core { stroke: var(--threat); }
+.hv-line.attack .head-edge { fill: #2a0504; stroke: #2a0504; stroke-width: 7; }
+.hv-line.attack .head { fill: var(--threat); stroke: rgba(255, 255, 255, 0.92); stroke-width: 3; paint-order: stroke; }
+.hv-line.defend .edge { stroke: #04201f; stroke-width: 9; }
+.hv-line.defend .rim { stroke: rgba(236, 255, 253, 0.9); stroke-width: 6; }
+.hv-line.defend .core { stroke: #0ea5a4; stroke-width: 3.6; }
+.hv-line :is(.knob-edge) { fill: #04201f; stroke: #04201f; stroke-width: 6.5; }
+.hv-line.defend .knob { fill: #0ea5a4; stroke: rgba(236, 255, 253, 0.9); stroke-width: 2.5; paint-order: stroke; }
+.hv-line.guard .edge { stroke: #04201f; stroke-width: 9; }
+.hv-line.guard .rim { display: none; }
+.hv-line.guard .core { stroke: #6fe9e2; stroke-width: 4; stroke-dasharray: 0.1 8.4; }      /* runde Enden machen aus den Strichen Punkte */
+.hv-line.guard .knob { fill: #04201f; stroke: #6fe9e2; stroke-width: 3; }
+/* gefesselt: dieselbe rote Linie, breiter, mit hellen Gliedern wie eine Kette */
 .hv-line.pin .edge { stroke-width: 14; }
-.hv-line.pin .core { stroke-width: 8; }
-.hv-line.pin .links { stroke: #fff6ee; stroke-width: 3; stroke-dasharray: 7 9; }
-/* Bauer: Felder, auf die er nur schlagen könnte */
-.hv-aim path { fill: none; stroke-linecap: butt; stroke-linejoin: miter; }
+.hv-line.pin .rim { stroke-width: 10; }
+.hv-line.pin .core { stroke-width: 7; }
+.hv-line.pin .links { stroke: #fff6ee; stroke-width: 2.6; stroke-dasharray: 5 9; }
+/* Bauer: Felder, auf die er nur schlagen könnte. Die Striche sitzen auf Ecke und Enden (Schenkel 25: alle 12,5 einer; runde Enden machen jeden um 5 länger) */
+.hv-aim path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .hv-aim .edge { stroke: #2a0504; stroke-width: 9; stroke-opacity: 0.45; }
-.hv-aim .line { stroke: #ff6a5c; stroke-width: 5; stroke-dasharray: 7 6; stroke-opacity: 0.8; }
+.hv-aim .line { stroke: #ff6a5c; stroke-width: 5; stroke-dasharray: 3 9.5; stroke-dashoffset: 1.5; stroke-opacity: 0.85; }
 /* zurückgetreten: was nicht zu der Zeile der Tafel gehört, die unter der Maus liegt */
 .layer-hover .hv-back { opacity: 0.25; }
 .board.hv-moves-back .layer-dots { opacity: 0.25; }
 /* Felder einer Zeile der Tafel leuchten auf */
-.hv-lit { fill: none; }
+.hv-lit { fill: none; stroke-linejoin: round; }
 .hv-lit.edge { stroke: #14121a; stroke-width: 10; }
 .hv-lit.line { stroke: #ffffff; stroke-width: 5; fill: rgba(255, 255, 255, 0.3); }
 /* kurz einblenden, in Stufen; nur Füllung und Strich, keine Ebene über den Figuren (board.js, Kommentar zu play) */
@@ -55,7 +68,8 @@ html:not([data-motion="off"]) .hv-lit.line { animation: hv-lit 0.5s steps(2, jum
    wie der längste übliche Text braucht */
 @container app (min-width: 900.02px) {
   .chess-layout { --relations-first: 2; }
-  /* in der gemeinsamen Spalte rollt die Seite ohnehin: Die Tafel ist so hoch, dass der Text die Einstellungen darunter kaum je zudeckt */
+  /* in der gemeinsamen Spalte rollt ohnehin etwas (die Seite, im festen Vollbild die Spalte): Die Tafel ist so hoch, dass der Text die
+     Einstellungen darunter kaum je zudeckt; im festen Vollbild gibt sie davon ab, bevor die Spalte rollt (chessie.css) */
   #explainCard.hv-on { --hv-least: 20rem; min-height: max(var(--hv-least), min(20rem, var(--hv-fill, 0px))); }
 }
 /* 2: Einstellungen und Tafeln teilen sich eine Spalte rechts vom Brett. Dort steht die Tafel gleich unter den Spielerzeilen, vor „Du bist am
@@ -97,11 +111,12 @@ html[data-gfx="pixel"] #explainCard .hv-help[aria-expanded="true"] { background:
 .hv-panel > * { margin: 0; }
 .hv-panel.is-dim > * { opacity: 0.4; }
 .hv-ico { flex: none; height: 20px; width: auto; display: block; }
-.hv-ico-line { display: inline-block; height: 17px; width: 55px; vertical-align: -4px; margin-left: 3px; shape-rendering: crispEdges; }
+.hv-ico-line { display: inline-block; height: 17px; width: 55px; vertical-align: -4px; margin-left: 3px; }
 .hv-legend .hv-ico-chain, .hv-row .hv-ico-chain { width: 100%; height: auto; }      /* die Kette ist breit: Sie richtet sich nach der Spalte */
+.hv-ico-move polygon { stroke-linejoin: round; }
 .hv-ico-move .edge { fill: #1a1203; stroke: #1a1203; stroke-width: 2.2; } .hv-ico-move .line { fill: #ffd24a; stroke: #fff1b0; stroke-width: 0.6; }
-.hv-ico-take path, .hv-ico-aim path { fill: none; stroke-linecap: square; }
-.hv-ico-take .edge, .hv-ico-aim .edge { stroke: #2a0504; stroke-width: 3; } .hv-ico-take .line { stroke: #ff4a3a; stroke-width: 1.4; } .hv-ico-aim .edge { stroke-opacity: 0.35; } .hv-ico-aim .line { stroke: #ff6a5c; stroke-width: 1.4; stroke-dasharray: 1.6 1.2; }
+.hv-ico-take path, .hv-ico-aim path { fill: none; }
+.hv-ico-take .edge, .hv-ico-aim .edge { stroke: #2a0504; stroke-width: 2.8; } .hv-ico-take .line { stroke: #ff4a3a; stroke-width: 1.4; } .hv-ico-aim .edge { stroke-opacity: 0.35; } .hv-ico-aim .line { stroke: #ff6a5c; stroke-width: 1.3; stroke-dasharray: 0.8 2.2; stroke-dashoffset: 0.4; }
 .hv-look { font-weight: 600; }
 .hv-legend, .hv-rows { list-style: none; padding: 0; display: grid; gap: 3px; }
 .hv-legend { gap: 5px; }

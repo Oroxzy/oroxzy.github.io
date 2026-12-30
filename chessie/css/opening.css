@@ -88,32 +88,33 @@ html[data-gfx="pixel"] .opening-field:popover-open .field-body { border-top: 2px
      gemeint     Feld hell getönt mit Rahmen; Gefahr: rot getönt, der Rahmen gestreift wie ein Absperrband
      Linie       die ganze Linie getönt, links und rechts eine Schiene
    Jeder Strich ist hell und hat einen dunklen Rand (--stage-ink): Auf dunklen Feldern trägt der Strich, auf hellen der Rand.
+   Gezeichnet ist alles glatt mit runden Ecken und Enden, wie die Pfeile des Bretts.
    Die Felder liegen unter den Figuren, 9 vom Feldrand: Aussen bleibt der gelbe Rahmen des letzten Zugs zu sehen.
    Masse im Brett: 100 je Feld. Farben gemessen auf Stein, Schnee und Turniergrün (andere Bretter gibt es nicht). */
 .board { --stage-ink: #08090d; --stage-hit: #ff5a3c; --stage-guard: #4fe3c6; --stage-info: #9fd8ff; }
-:is(.stage-square, .stage-goal, .stage-file) { fill: none; stroke-width: 6; stroke-linejoin: miter; stroke-linecap: butt; shape-rendering: crispEdges; }
+:is(.stage-square, .stage-goal, .stage-file) { fill: none; stroke-width: 6; stroke-linejoin: round; stroke-linecap: butt; }
 :is(.stage-square, .stage-goal, .stage-file).edge { fill: none; stroke: var(--stage-ink); stroke-width: 13; }
 .stage-square { fill: rgba(96, 184, 255, 0.42); stroke: var(--stage-info); }
 .stage-square.danger { fill: rgba(240, 40, 30, 0.42); stroke: var(--stage-hit); stroke-dasharray: 12 8.5; }
 .stage-square.edge { fill: none; stroke: var(--stage-ink); stroke-dasharray: none; }
-/* Eckklammern aus dem Rahmen (7 vom Feldrand, Seite 86): je Ecke zwei Schenkel von 26; der Rand steht 3,5 über. Der Rahmen fürs Decken
-   liegt weiter innen (15): Wird ein Feld angegriffen und gedeckt, sieht man beides */
-.stage-goal.hit { stroke: var(--stage-hit); stroke-dasharray: 26 34 52 34 52 34 52 34 26 0; }
-.stage-goal.hit.edge { stroke: var(--stage-ink); stroke-dasharray: 29.5 27 59 27 59 27 59 27 29.5 0; }
+/* Eckklammern aus dem Rahmen (7 vom Feldrand, Seite 86): je Ecke zwei Schenkel von 26 mit runden Enden; der Rand ist derselbe Strich,
+   nur breiter, und steht so rundherum 3,5 über. Der Rahmen fürs Decken liegt weiter innen (15): Wird ein Feld angegriffen und gedeckt, sieht man beides */
+.stage-goal.hit { stroke: var(--stage-hit); stroke-linecap: round; stroke-dasharray: 26 34 52 34 52 34 52 34 26 0; }
+.stage-goal.hit.edge { stroke: var(--stage-ink); }
 .stage-goal.guard { stroke: var(--stage-guard); }
 .stage-goal.guard.edge { stroke: var(--stage-ink); }
 /* nur die Seiten des Felds: acht Felder geben zwei Schienen */
 .stage-file { fill: rgba(96, 184, 255, 0.36); stroke: var(--stage-info); stroke-width: 5; stroke-dasharray: 0 100 100 100 100 0; }
 .stage-file.edge { stroke-width: 11; stroke-dasharray: 0 100 100 100 100 0; }
-.board .why-beam.stage { stroke-linecap: butt; stroke-linejoin: miter; }
 .why-beam.edge.stage { stroke: var(--stage-ink); stroke-width: 17; }
 .why-beam.core.stage { stroke: var(--stage-hit); stroke-width: 9; stroke-dasharray: none; }
-.why-beam.core.stage.guard { stroke: var(--stage-guard); stroke-dasharray: 16 12; }
-.why-beam.edge.stage.guard { stroke-dasharray: 24 4; stroke-dashoffset: 4; }
+/* deckt: gestrichelt. Mit runden Enden ist jeder Strich um seine Breite länger; Rand und Kern haben dasselbe Muster */
+.why-beam.core.stage.guard { stroke: var(--stage-guard); }
+.why-beam.stage.guard { stroke-dasharray: 8 20; }
 .why-beam.core.stage.line { stroke: var(--stage-info); stroke-width: 6; }
 .why-beam.edge.stage.line { stroke-width: 13; }
 /* Ende des Strahls: Spitze oder Schild */
-.stage-end { fill: var(--stage-hit); stroke: var(--stage-ink); stroke-width: 8; stroke-linejoin: miter; paint-order: stroke; shape-rendering: crispEdges; }
+.stage-end { fill: var(--stage-hit); stroke: var(--stage-ink); stroke-width: 8; stroke-linejoin: round; paint-order: stroke; }
 .stage-end.guard { fill: var(--stage-guard); }
 /* Pfeile zeichnet das Brett (board.js). Plan: hell mit dunklem Rand (gestrichelt zerfiel der kurze Pfeil in Punkte). Geht nicht: dunkelgrau mit weissem Rand, dazu das Kreuz */
 .board .arrow.plan { fill: #d9edff; stroke: #0d2f86; stroke-width: 5; opacity: 1; }

@@ -74,3 +74,61 @@ export function hintDue(win, store) {
   } catch { /* ohne Speicher */ }
   return true;
 }
+
+// ---------- Vollbild steht fest ----------
+// Mit Maus und Tafeln neben dem Brett (chessie.css setzt dort --full-fixed an .chess-layout) rollt die Seite im Vollbild nie: Sie ist genau so
+// hoch wie der Bildschirm (html[data-fixed]), die Fusszeile fehlt, und was nicht passt, rollt in seiner Spalte. Hier wird nur geschaltet:
+// data-fixed an <html>, sobald beides gilt, und .more an jeder Spalte, unter deren Rand noch etwas steht (▼, chessie.css).
+// Beim Einschalten steht alles oben, beim Ausschalten ist die Seite wieder so weit gerollt wie vorher. Diese Stelle wird laufend gemerkt
+// (note): Beim Wechsel selbst ist es zu spät, da hat der Browser den Stand schon auf die kürzere Seite gekappt.
+export const COLUMNS = '.side, .side-now, .side-rest, .explain-slot';
+// Steht unter dem unteren Rand noch etwas? Acht Punkte Luft: für die Rundung bei vergrösserter Schrift, und damit ▼ nie sich selbst meint
+export const hasMore = ({ scrollHeight, scrollTop, clientHeight }) => scrollHeight - scrollTop - clientHeight > 8;
+
+// layout: .chess-layout. Ergebnis: sync() gleicht sofort ab (nach dem Wechsel ins Vollbild und zurück) und sagt, ob die Seite feststeht
+export function initFixed(layout, doc = document) {
+  const root = doc.documentElement, win = doc.defaultView, columns = [...layout.querySelectorAll(COLUMNS)];
+  let before = win.scrollY, tall = win.innerHeight, queued = 0;
+  const fixed = () => 'fixed' in root.dataset;
+  // hat sich eben die Höhe des Fensters geändert, hat der Browser gerollt und nicht der Mensch: Das zählt nicht
+  const note = () => {
+    const same = win.innerHeight === tall;
+    tall = win.innerHeight;
+    if (same && !fixed() && !('full' in root.dataset) && !isFull(doc)) before = win.scrollY;
+  };
+  const tell = () => {
+    queued = 0;
+    for (const column of columns) column.classList.toggle('more', fixed() && win.getComputedStyle(column).overflowY !== 'visible' && hasMore(column));
+  };
+  const soon = () => { if (fixed() && !queued) queued = win.requestAnimationFrame(tell); };
+  const sync = () => {
+    const want = 'full' in root.dataset && win.getComputedStyle(layout).getPropertyValue('--full-fixed').trim() === '1';
+    if (want === fixed()) { soon(); return want; }
+    if (want) {
+      root.dataset.fixed = '';
+      win.scrollTo(0, 0);
+      for (const column of columns) column.scrollTop = 0;
+      soon();
+    } else {
+      delete root.dataset.fixed;
+      tell();
+      // gleich, und noch einmal, wenn Kopfzeile und Brett wieder ihre Höhe haben: Vorher ist die Seite oft noch zu kurz für die alte Stelle
+      const back = before, again = () => { if (!fixed() && win.scrollY !== back) win.scrollTo(0, back); };
+      again();
+      win.requestAnimationFrame(() => win.requestAnimationFrame(again));
+    }
+    return want;
+  };
+  // data-full kommt von initFull; die Breite entscheidet mit (Schriftgrösse im Vollbild geändert: Die Tafeln rutschen unters Brett)
+  new win.MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-full'] });
+  const sized = new win.ResizeObserver(() => { sync(); });
+  sized.observe(layout);
+  // Tafeln kommen, gehen und wachsen: Dann stimmt das Zeichen ▼ nicht mehr. Die Tafeln selbst bleiben dieselben, sie wechseln nur den Ort
+  const grown = new win.ResizeObserver(soon);
+  for (const node of [...columns, ...layout.querySelectorAll('.side .card, .full-hint, .why-strip, .opening-slot, #openField, #relations')]) grown.observe(node);
+  for (const column of columns) column.addEventListener('scroll', soon, { passive: true });
+  // sollte die Seite doch einmal rollen (ein Punkt Rundung, ein Sprung des Browsers zu einem Anker): gleich wieder nach oben
+  win.addEventListener('scroll', () => { note(); if (fixed() && (win.scrollY || win.scrollX)) win.scrollTo(0, 0); }, { passive: true });
+  sync();
+  return { sync, get on() { return fixed(); } };
+}

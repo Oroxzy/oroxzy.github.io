@@ -3,6 +3,8 @@
 import { Chess } from '../vendor/chess.js/chess.js';
 import { relations, landing } from './relations.js';
 import { relationWords, landingWords } from './relation-words.js';
+import { RelationMemo, KEPT } from './relation-memo.js';
+import { ICONS, outline } from './hover-view.js';
 
 export function relationsTests(checkAll) {
   const check = (name, got, want) => checkAll(`Angriff und Deckung: ${name}`, got, want);
@@ -73,6 +75,31 @@ export function relationsTests(checkAll) {
   check('Zielfeld: Doppelschritt, im Vorbeigehen geschlagen', l('4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1', 'e2', 'e4').takers, [{ square: 'd4', type: 'p', free: true }]);
   check('Zielfeld: matt', l('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', 'd1', 'd8').mate, true);
 
+  // Gedächtnis: einmal je Stellung für alle Figuren, in Stücken, und danach dasselbe Ergebnis wie frisch gerechnet
+  {
+    let game = open('r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 6 5'), time = 0, moving = false;
+    const jobs = [], memo = new RelationMemo({ chess: () => game, busy: () => moving, later: (run) => jobs.push(run), cancel: () => { jobs.length = 0; }, clock: () => (time += 3) });
+    const run = (limit = 999) => { let n = 0; while (jobs.length && n < limit) { jobs.shift()(); n++; } return n; }, first = game.fen(), squares = game.board().flat().filter(Boolean).map(({ square }) => square);
+    memo.warm();
+    moving = true; run(3); const during = memo.here.pieces.size; moving = false;
+    run(1); const slice = memo.here.pieces.size; run();
+    check('Gedächtnis: Solange ein Zug läuft, wird nicht gerechnet, danach in kleinen Stücken alle Figuren', [during, slice > 0 && slice < 5, memo.here.pieces.size, jobs.length], [0, true, 32, 0]);
+    check('Gedächtnis: dasselbe wie frisch gerechnet, und beim zweiten Mal nichts Neues', [squares.every((square) => JSON.stringify(memo.piece(square)) === JSON.stringify(relations(game, square))), memo.piece('f3') === memo.piece('f3')], [true, true]);
+    memo.aim('f3'); run();
+    check('Gedächtnis: Zielfelder der gewählten Figur im Voraus', [[...memo.here.lands.keys()].sort().join(' '), JSON.stringify(memo.landing('f3', 'g5')) === JSON.stringify(landing(game, 'f3', 'g5'))], [[...r(first, 'f3').moves, ...r(first, 'f3').takes.map(({ to }) => to)].map((to) => `f3${to}`).sort().join(' '), true]);
+    const old = memo.piece('e4');
+    game.move('d3'); memo.warm(); run();
+    const after = [memo.piece('d3')?.type, memo.piece('d2'), memo.piece('e4').defenders.some(({ square }) => square === 'd3')];
+    game.undo(); memo.warm();
+    check('Gedächtnis: nach einem Zug neu, zurück ist alles noch da', [...after, memo.piece('e4') === old, jobs.length], ['p', null, true, true, 0]);
+    // dieselbe FEN, einmal durch dreimalige Wiederholung zu Ende (kein Zug mehr), einmal nicht
+    const play = (line) => { game = new Chess(); for (const move of line.split(' ')) game.move(move); return [game.fen(), memo.piece('e2').moves.length]; };
+    const drawn = play('Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), other = play('Nf3 Nf6 Nd4 Nd5 Nf3 Nf6 Ng1 Ng8');
+    check('Gedächtnis: gleiche FEN, andere Zugfolge: Nach einem Remis durch Wiederholung zieht niemand, sonst schon', [drawn[0] === other[0], drawn[1], other[1]], [true, 0, 2]);
+    for (let n = 1; n < 40; n++) { game = open(`4k3/8/8/8/8/8/8/4K3 w - - 0 ${n}`); memo.warm(); run(); }
+    check('Gedächtnis: höchstens so viele Stellungen, die älteste fällt weg', [memo.kept.size, memo.kept.has(first)], [KEPT, false]);
+  }
+
   // Sätze
   const W = (fen, square) => { const { verdict, why } = words(fen, square); return [verdict.label, verdict.sign, verdict.tone, verdict.text, why]; };
   check('Satz: deine Figur steht umsonst da', W('4k3/8/8/3p1p2/4N3/8/8/4K3 w - - 0 1', 'e4'), ['Vorsicht', 'care', 'bad', 'Der Bauer auf d5 könnte ihn schlagen, und du kannst nicht zurückschlagen.', '']);
@@ -89,4 +116,31 @@ export function relationsTests(checkAll) {
     ['Bauer nach b8, wird zur Dame', 'Feld sicher', 'safe', 'Dein Bauer wird zur Dame. Dort kann sie niemand schlagen. Das gibt Schach.'],
     ['Bauer nach d5', 'Ungedeckt', 'open', 'Du schlägst den Springer, und niemand schlägt zurück.'],
   ]);
+
+  // Zeichen auf dem Brett (hover-view.js ICONS): glatte Formen im Raster. Die Platzrechnung (Kästchen, Spitzen, Klötze) rechnet mit w und h
+  check('Zeichen: jedes braucht so viel Platz wie bisher', Object.entries(ICONS).map(([name, { w, h }]) => `${name} ${w}×${h}`).join(', '),
+    'sword 12×12, shield 11×12, outline 11×12, chain 15×8, safe 12×10, covered 11×12, open 13×14, swap 14×14, care 13×12');
+  // Ausdehnung eines Pfads samt halber Strichbreite; Bögen (Kette): Halbkreise, also Mitte ± Halbachsen
+  const reach = (d, half) => {
+    const xs = [], ys = [];
+    let x = 0, y = 0;
+    for (const [, sign, rest] of d.matchAll(/([MLHVQaZ])([^MLHVQaZ]*)/g)) {
+      const n = (rest.match(/-?\d*\.?\d+/g) || []).map(Number);
+      if (sign === 'H') x = n[0]; else if (sign === 'V') y = n[0];
+      else if (sign === 'a') { const mx = x + n[5] / 2, my = y + n[6] / 2; xs.push(mx - n[0], mx + n[0]); ys.push(my - n[1], my + n[1]); x += n[5]; y += n[6]; }
+      else for (let i = 0; i + 1 < n.length; i += 2) { [x, y] = [n[i], n[i + 1]]; xs.push(x); ys.push(y); }
+      xs.push(x); ys.push(y);
+    }
+    return [Math.min(...xs) - half, Math.min(...ys) - half, Math.max(...xs) + half, Math.max(...ys) + half];
+  };
+  check('Zeichen: Mit dem dunklen Rand (eine Einheit) ragt keine Form aus ihrem Platz', Object.entries(ICONS).filter(([, { w, h, parts }]) => parts.some(([tone, d, width = 0]) => {
+    const [x0, y0, x1, y1] = reach(d, width / 2 + (tone[0] === '+' ? 0 : 1));
+    return x0 < -0.05 || y0 < -0.05 || x1 > w + 0.05 || y1 > h + 0.05;
+  })).map(([name]) => name), []);
+  check('Zeichen: zuerst der Rand, dann die Farben; jede Linie liegt auf einem Rand, der zwei Einheiten breiter ist', Object.keys(ICONS).filter((name) => {
+    const { nodes } = outline(name), edges = nodes.filter(([cls]) => cls.startsWith('hv-edge')), tones = nodes.filter(([cls]) => cls.startsWith('hv-c-'));
+    const lines = ICONS[name].parts.filter(([tone, , width]) => width && tone[0] !== '+');
+    return !edges.length || nodes.indexOf(tones[0]) < edges.length || edges.length + tones.length !== nodes.length || lines.some(([, d, width]) => !edges.some(([, at, wide]) => at === d && wide === width + 2));
+  }), []);
+  check('Zeichen: Zu jedem Urteil gibt es eines', ['safe', 'covered', 'care', 'open', 'swap'].filter((sign) => !ICONS[sign]), []);
 }

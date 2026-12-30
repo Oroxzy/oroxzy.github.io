@@ -51,9 +51,11 @@ html { scrollbar-gutter: stable; }
 .mark-last { fill: var(--mark-last); } .mark-selected { fill: var(--mark-selected); } .mark-hint { fill: var(--mark-hint); }
 .mark-check { fill: rgba(220, 38, 38, 0.6); }
 /* wer mattsetzt: roter Rahmen ums Feld (board.js marks.attack); die Auflösung „Warum matt?“ zeichnet ihre eigenen Rahmen */
-.mark-attack { fill: none; stroke: #e11d2e; stroke-width: 7; }
+.mark-attack { fill: none; stroke: #e11d2e; stroke-width: 7; stroke-linejoin: round; }
 .board:has(.layer-why > *) .mark-attack { display: none; }
 .blocked-tint { fill: var(--threat); fill-opacity: 0.16; } .blocked-x { fill: none; stroke: var(--threat); stroke-width: 9; stroke-linecap: round; stroke-opacity: 0.85; }
+/* dunkler Rand unter dem Kreuz, wie bei allen Zeichen auf dem Brett: So hebt es sich auch von rotbraunen Feldern ab (Nussbaum, Stein) */
+.blocked-x.edge { stroke: #2a0504; stroke-width: 15; stroke-opacity: 0.9; }
 .target.dot { fill: var(--target); } .target.ring { fill: none; stroke: var(--target); stroke-width: 9; }
 .target.other { opacity: 0.5; }
 /* Ziel eines empfohlenen Zugs: in der Farbe seines Pfeils (board.js drawMarks, app.js movesFrom rank) */
@@ -432,12 +434,13 @@ html[data-gfx="pixel"] .toast { border: 3px solid var(--hud-edge); border-radius
    Rahmen und Abstände. 44px: 6 über dem Brett, 4 für den Schatten des Rahmens, 4 darunter, 30 für die Fusszeile */
 html[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 44px)); }
 /* Vollbild mit Maus (unten, „Vollbild“): Die Kopfzeile ist weg, und auch der Platz der Fusszeile gehört dem Brett, soweit die
-   Breite reicht. Über und unter dem Rahmen bleiben 4 px, die Tafeln daneben behalten ihre Mindestbreite (--beside). Die Fusszeile rutscht
-   unter den Rand und bleibt durch Rollen erreichbar. :where: gleiches Gewicht wie die Regel darüber, damit die Regeln für
+   Breite reicht. Über und unter dem Rahmen bleiben 4 px, die Tafeln daneben behalten ihre Mindestbreite (--beside). Die Fusszeile
+   fehlt, und die Seite steht fest (unten, „Vollbild steht fest“): --full-fixed sagt fullscreen.js (initFixed), dass beides gilt,
+   Maus und Tafeln neben dem Brett. :where: gleiches Gewicht wie die Regel darüber, damit die Regeln für
    grosse Schrift und Handy quer weiter unten vorgehen */
 @media (hover: hover) and (pointer: fine) { @container app (min-width: 900.02px) {
   html:where([data-full])[data-gfx="pixel"] .board-column { width: min(calc(100vw / var(--ui-zoom, 1) - var(--beside)), calc(100vh / var(--ui-zoom, 1) - 8px)); }
-  html[data-full] .chess-layout { padding-bottom: 8px; }
+  html[data-full] .chess-layout { --full-fixed: 1; padding-bottom: 8px; }
   html[data-full][data-gfx="pixel"] .chess-layout { padding-top: 4px; }
 } }
 /* Rahmen als dunkle Tafel wie die Fenster der App, im Ton auf die Spielfläche abgestimmt, rundherum gleich dick: von innen nach
@@ -469,12 +472,15 @@ html[data-gfx="pixel"][data-board="turnier"] { --rim-face: #1f2b25; --rim-hi: #3
 .pixel-rim .rim-ranks { left: var(--rim-px); width: calc(var(--rim) - 3 * var(--rim-px)); }
 .pixel-rim .rim-files { top: auto; height: calc(var(--rim) - 2 * var(--rim-px)); align-items: flex-start; }
 .pixel-rim .rim-files span { place-items: start center; padding-top: var(--rim-gap); }
-.pixel-board :is(.layer-marks, .layer-dots, .layer-fx, .layer-flash) { shape-rendering: crispEdges; }
+/* Pixel bleiben die Felder (getönte Flächen), Sterne und Effekte. Alles, was auf dem Brett hilft (Klammern, Rauten, Kreuze, Rahmen, Zeichen,
+   Linien), ist glatt gezeichnet wie die Hilfspfeile: runde Ecken und Enden, dunkler Rand (hier, hover.css, why.css, opening.css) */
+.pixel-board :is(.layer-fx, .layer-flash), .pixel-board .layer-marks :is(rect:not(.mark-attack), .goal-star) { shape-rendering: crispEdges; }
 .pixel-board .mark-last { fill: rgba(250, 204, 21, 0.42); stroke: #ffe14a; stroke-width: 6; stroke-dasharray: 0; paint-order: fill; }
 .pixel-board .mark-selected { fill: rgba(37, 99, 235, 0.42); }
 .pixel-board .mark-hint { fill: rgba(22, 163, 74, 0.55); stroke: #4ade80; stroke-width: 6; }
 .pixel-board .mark-check { fill: rgba(220, 38, 38, 0.62); }
-.pixel-board .blocked-x { stroke-width: 10; stroke-linecap: square; stroke-opacity: 0.9; }
+.pixel-board .blocked-x { stroke-width: 10; stroke-opacity: 1; }
+.pixel-board .blocked-x.edge { stroke-width: 16; stroke-opacity: 0.9; }
 .pixel-board .select-ring { display: block; fill: rgba(10, 30, 80, 0.35); stroke: #9fd8ff; stroke-width: 5; }
 .pixel-board .target.dot { fill: #2456e0; stroke: #ffffff; stroke-width: 4; }
 .pixel-board .target.ring { fill: none; stroke: #2456e0; stroke-width: 10; }
@@ -517,11 +523,11 @@ html[data-board="turnier"] .pixel-board .mark-drop { stroke: #2c2618; }
 html[data-board="nussbaum"] .pixel-board .mark-drop { stroke: #2c2618; }
 
 /* gewählte Figur im Pixel-Brett: goldene Eckklammern wie in Warcraft 2, die stufig zugreifen; die Figur steht still.
-   Ziele sind goldene Rauten, Schlagfelder rote Klammern (board.js brackets) */
+   Ziele sind goldene Rauten, Schlagfelder rote Klammern (board.js brackets). Glatt mit runden Ecken und Enden wie die Pfeile */
 .pixel-board .mark-selected { fill: rgba(255, 200, 60, 0.2); }
 .pixel-board :is(.select-ring, .target) { display: none; }
 .pixel-board :is(.select-frame, .target-frame, .target-diamond) { display: block; }
-.pixel-board :is(.select-frame, .target-frame) path { fill: none; stroke-linecap: square; stroke-linejoin: miter; }
+.pixel-board :is(.select-frame, .target-frame) path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .pixel-board :is(.select-frame, .target-frame) .edge { stroke: #1a1203; stroke-width: 12; }
 .pixel-board .select-frame .line { stroke: #ffd24a; stroke-width: 6; }
 .pixel-board .select-frame.on-last .line { stroke: #fffbe8; }
@@ -530,8 +536,8 @@ html[data-board="nussbaum"] .pixel-board .mark-drop { stroke: #2c2618; }
 html:not([data-motion="off"]) .pixel-board.beat .select-frame { transform: scale(0.9); }
 .pixel-board .target-frame .edge { stroke: #2a0504; }
 .pixel-board .target-frame .line { stroke: #ff4a3a; stroke-width: 6; }
-.pixel-board .target-diamond .edge { fill: #1a1203; stroke: #1a1203; stroke-width: 11; stroke-linejoin: miter; }
-.pixel-board .target-diamond .line { fill: #ffd24a; stroke: #fff1b0; stroke-width: 3; stroke-linejoin: miter; }
+.pixel-board .target-diamond .edge { fill: #1a1203; stroke: #1a1203; stroke-width: 11; stroke-linejoin: round; }
+.pixel-board .target-diamond .line { fill: #ffd24a; stroke: #fff1b0; stroke-width: 3; stroke-linejoin: round; }
 .pixel-board :is(.target-frame, .target-diamond).other { opacity: 0.5; }
 .pixel-board .target-diamond.best .line { fill: var(--best); stroke: #ffffff; stroke-width: 4; }
 .pixel-board .target-frame.best .line { stroke: var(--best); }
@@ -849,6 +855,98 @@ html[data-gfx="pixel"] .full-button[aria-pressed="true"] { background: var(--hud
   html[data-full][data-motion="off"] .topbar { transition: none; }
 }
 @media print { html[data-full] .topbar { position: static; transform: none; } }
+/* ====================================================================================================================
+   Vollbild steht fest: html[data-fixed] (fullscreen.js initFixed setzt es, solange --full-fixed gilt, also im Vollbild mit Maus
+   und Tafeln neben dem Brett). Die Seite ist genau so hoch wie der Bildschirm und rollt nie, weder mit Rad und Tasten noch durch
+   scrollBy im Programm: Es gibt nichts, wohin sie rollen könnte. So steht das Brett immer am selben Ort. Die Fusszeile fehlt
+   (im Fenster bleibt sie). Passen die Tafeln nicht, wird zuerst die Zugliste oder die Liste der Lektionen kleiner; reicht auch
+   das nicht, rollt die Spalte in sich, ohne Balken, mit einem ▼ am unteren Rand, solange dort noch etwas kommt (.more).
+   Eine Spalte, die rollt, schneidet ab, was über sie hinausragt. Darum reicht sie mit ihrem Innenabstand zum Brett hin 26 px weit
+   (bis in dessen Rahmen), sonst bis an den Bildschirmrand: Schatten, goldenes Leuchten und Tasten-Schildchen bleiben ganz.
+   ==================================================================================================================== */
+@media screen {
+  html[data-fixed] { overflow: hidden; scrollbar-gutter: auto; overscroll-behavior: none; }
+  /* clip: Hier kann auch das Programm nichts rollen (bei hidden ginge es noch); wer clip nicht kennt, nimmt hidden */
+  html[data-fixed] body { height: calc(100vh / var(--ui-zoom, 1)); overflow: hidden; overflow: clip; overscroll-behavior: none; }
+  html[data-fixed] .chess-footer { display: none; }
+  html[data-fixed] .chess-layout { height: 100%; padding-bottom: 0; grid-template-rows: minmax(0, 1fr); }
+  html[data-fixed] .chess-layout:is(.is-why, .is-end) { grid-template-rows: auto minmax(0, 1fr); }
+  /* eine Spalte neben dem Brett: Rechts rollt .side als Ganzes, die Erklärung (why.css) steht darüber und rollt für sich.
+     position: Was in den Tafeln absolut steht (Text nur für Vorleser), rollt so mit der Spalte mit, statt die Seite höher zu machen.
+     .side reicht immer bis zum unteren Rand (align-self), auch wenn ihre Tafeln früher enden: Was absolut unter einer Tafel hängt (Feld zur
+     Eröffnung, Text zur Figur), zählt für ihre Höhe nicht mit und würde sonst abgeschnitten, obwohl darunter Platz ist */
+  html[data-fixed] .side { align-self: stretch; }
+  html[data-fixed] .side, html[data-fixed] .chess-layout:is(.is-why, .is-end) .explain-slot {
+    position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 0; max-height: calc(100% + 4px); margin: -4px -11px 0 -26px; padding: 4px 11px 4px 26px;
+    overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  }
+  html[data-fixed] .chess-layout:is(.is-why, .is-end) .explain-slot { max-height: calc(100vh / var(--ui-zoom, 1)); }
+  /* Das Feld zur Eröffnung hängt absolut unter seinem Knopf und zählt für die Höhe der Erklärung nicht mit: Solange es offen ist, schneidet sie
+     nichts ab, und es liegt wie im Fenster über den Tafeln darunter (auch über deren ▼) */
+  html[data-fixed] .chess-layout:is(.is-why, .is-end) .explain-slot:has(.opening-field:not([hidden])) { overflow: visible; z-index: 8; }
+  html[data-fixed] :is(.side, .side-now, .side-rest, .explain-slot)::-webkit-scrollbar { display: none; }
+  /* pointer-events: Die Spalten reichen mit ihrem Innenabstand bis in den Rahmen des Bretts und bis zum unteren Rand. Wo keine Tafel steht,
+     gehen Klicks durch sie hindurch wie im Fenster (Brettrahmen, leere Stellen) */
+  html[data-fixed] :is(.side, .side-now, .side-rest, .explain-slot) { pointer-events: none; }
+  html[data-fixed] :is(.side, .side-now, .side-rest, .explain-slot) > * { flex: none; pointer-events: auto; }
+  /* ▼: klebt am unteren Rand der Spalte und braucht selbst keinen Platz (samt Rand 18 px hoch und um diese Höhe und den Abstand der Tafeln
+     hochgezogen). Es steht immer da und ist nur unsichtbar, solange nichts mehr kommt: So ändert es die Rollhöhe nie, und nichts flackert */
+  html[data-fixed] :is(.side, .side-now, .side-rest, .explain-slot)::after {
+    content: "▼"; display: block; visibility: hidden; box-sizing: border-box; flex: none; order: 9; align-self: center; position: sticky; bottom: 2px; z-index: 7; height: 18px; margin-top: -28px; padding: 0 10px;
+    font-size: 10px; line-height: 14px; color: var(--text); background: var(--card); border: 2px solid var(--hud-edge, var(--line)); box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35); pointer-events: none;
+  }
+  html[data-fixed] :is(.side, .side-now, .side-rest, .explain-slot).more::after { visibility: visible; }
+  /* zuerst gibt die Liste nach: Die Tafel „Partie“ (oder „Lektionen“) schrumpft, bis von der Liste noch --least übrig ist (62: zwei ganze Zeilen
+     zu 24 samt Innenrand, bei den Lektionen gut drei), erst dann rollt die Spalte. --rest-frame ist, was die Tafel ausser der Liste braucht: 84 für Titel,
+     Ränder und die Zeile „Stellung laden“, mit dem Text zur Eröffnung 56 mehr (er ist 36 bis 53 hoch; lieber zu viel, dann bleibt von der Liste etwas
+     mehr). Die Mindesthöhe steht auch an der Liste selbst: Wäre ein Text einmal länger als gerechnet, gibt er nach, nie die Liste. Eine Liste mit nur
+     einer Zeile gibt nicht nach. Aufgeklappt („Stellung laden“, „Alles zurücksetzen?“) braucht die Tafel ihre ganze Höhe */
+  html[data-fixed] .side > .side-rest { --least: 62px; display: flex; flex-direction: column; flex: 0 1 auto; min-height: calc(var(--least) + var(--rest-frame, 84px)); }
+  html[data-fixed]:not([data-view="learn"]) .side > .side-rest:has(#opening:not([hidden])) { --rest-frame: 140px; }
+  html[data-fixed][data-view="learn"] .side > .side-rest { --least: 108px; --rest-frame: 82px; }
+  html[data-fixed] .side-rest > .card { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+  html[data-fixed] .side-rest > .card > * { flex: none; }
+  html[data-fixed] .side-rest > .card > :is(.move-list, .lesson-list) { flex: 0 9999 auto; min-height: var(--least); }
+  html[data-fixed] .side-rest > .card > .move-list:not(:has(> li + li)) { flex: none; min-height: 0; }
+  html[data-fixed] .side-rest > .card > .opening { flex: 0 1 auto; min-height: 0; overflow: hidden; }
+  html[data-fixed] .side-rest > .card > :is(.opening, .move-list) { margin-top: 0; }
+  html[data-fixed] .side > .side-rest:has(.exchange[open], #resetAsk:not([hidden])) { flex: none; }
+  /* „Angriff und Deckung zeigen“ (hover.css): Die Tafel „Erklärung“ hält in der gemeinsamen Spalte 20rem für den Text zur Figur frei. Hier gibt sie
+     davon ab, bevor die Spalte rollt, bis auf ihren eigenen Text; der Text zur Figur liegt dann über der Tafel darunter (hover-view.js place) */
+  html[data-fixed] .side > #explainCard.hv-on { flex: 0 1 20rem; min-height: auto; }
+  html[data-fixed] .side > #explainCard.hv-on > #explain { min-height: 6.5rem; }
+}
+/* Ohne den Streifen des Rollbalkens ist die Seite im Vollbild bis 15 px breiter als im Fenster. Knapp über 1240 px kippte sie dadurch von zwei
+   auf drei Spalten, und das Brett würde kleiner als vorher (1240×775: 761 → 620). In diesem Band (1240 bis 1255 px) bleibt der Inhalt darum
+   15 px schmaler, je die Hälfte links und rechts; die Mauer dahinter reicht weiter bis an den Rand. Die Breite einer Container-Abfrage ist
+   die des Inhalts, also ohne diesen Innenabstand. Die Klammern schalten bei 1240 und bei 1255 px je von 0 auf 15 px. Nur im breiten
+   Format (8:5): Sonst stehen ohnehin alle Tafeln rechts */
+@media screen and (min-aspect-ratio: 8/5) {
+  html[data-fixed] body { padding-left: calc((clamp(0px, (100% - 1239.99px) * 99999, 15px) - clamp(0px, (100% - 1254.99px) * 99999, 15px)) / 2); padding-right: calc((clamp(0px, (100% - 1239.99px) * 99999, 15px) - clamp(0px, (100% - 1254.99px) * 99999, 15px)) / 2); }
+}
+/* drei Spalten: links rollt nur der Rest unter Spielern und Einstellungen, rechts „was gerade hilft“ oder die Erklärung */
+@media screen { @container app (min-width: 1240px) { @media (min-aspect-ratio: 8/5) {
+  html[data-fixed] .chess-layout, html[data-fixed] .chess-layout:is(.is-why, .is-end) { grid-template-rows: auto auto minmax(0, 1fr); }
+  html[data-fixed] .side { display: contents; }
+  /* align-self: Die Spalte reicht immer bis zum unteren Rand, auch wenn ihre Tafeln früher enden. Was absolut unter einer Tafel hängt (Feld zur
+     Eröffnung, Legende und Text zur Figur), zählt für ihre Höhe nicht mit und würde sonst abgeschnitten, obwohl darunter Platz ist */
+  html[data-fixed] .side-now, html[data-fixed] .chess-layout:is(.is-why, .is-end) .explain-slot {
+    align-self: stretch; position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 0; max-height: calc(100% + 4px); margin: -4px -11px 0 -26px; padding: 4px 11px 4px 26px;
+    overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  }
+  html[data-fixed] .chess-layout:is(.is-why, .is-end) .side-now { display: none; }
+  html[data-fixed] .chess-layout:is(.is-why, .is-end) .explain-slot:has(.opening-field:not([hidden])) { overflow: hidden auto; z-index: auto; }
+  /* die Tafel darin schrumpft bis auf ihr Mindestmass (Liste --least hoch), dann rollt der Rest */
+  html[data-fixed] .side > .side-rest {
+    position: relative; contain: none; align-self: stretch; gap: 10px; min-height: 0; margin: -6px -26px 0 -11px; padding: 6px 26px 4px 11px;
+    overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  }
+  /* .side ist hier kein Kasten mehr: Seine beiden Spalten sind selbst durchlässig, ihre Tafeln nicht */
+  html[data-fixed] .side > :is(.side-now, .side-rest) { pointer-events: none; }
+  html[data-fixed] .side > :is(.side-now, .side-rest) > * { pointer-events: auto; }
+  html[data-fixed] .side-rest > .card:has(.move-list > li + li, .lesson-list) { min-height: calc(var(--least) + var(--rest-frame, 84px)); }
+  html[data-fixed] .side-rest:has(.exchange[open], #resetAsk:not([hidden])) > .card { flex: none; }
+} } }
 
 /* das Wichtigste: gross in einem eigenen Feld */
 .keys-top { padding: 2px 12px; background: var(--hud-inset, var(--soft)); border: 2px solid var(--hud-edge, var(--line)); }

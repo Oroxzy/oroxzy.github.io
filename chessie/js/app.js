@@ -35,7 +35,7 @@ import { CoachShow } from './coach-show.js';
 import { HoverView, HoverPanel } from './hover-view.js';
 import { glow, glowing, onGlow } from './glow.js';
 import { KEYS, HINTS, keyRow, initKeys, ownsKeys } from './keys.js';
-import { canFull, initFull, toggleFull, hintDue } from './fullscreen.js';
+import { canFull, initFull, initFixed, toggleFull, hintDue } from './fullscreen.js';
 import { resultOf, resignResult, eventOf, countGrades, showResult, addAction, setCounts, hideResult, nudgeResult, showEvent, eventPlace, hideEvent, danceRow, setNote, closingNote } from './notice.js';
 import { Notebook, themeOf, noteMove, noteSpot, report, closing, fallen, wellKnown, THEMES } from './notebook.js';
 import { recall, answer, verdict as judged } from './recall.js';
@@ -2279,7 +2279,10 @@ function setUp() {
   window.addEventListener('load', () => { if (!window.scrollY) framed(); });
   matchMedia('(orientation: portrait)').addEventListener('change', framed);
   window.addEventListener('resize', () => { if (offer) drawOffer(); });
-  initFull({ button: $('fullButton'), bar: document.querySelector('.topbar'), onChange: (full) => { framed(); fullHint(full); } });
+  // Vollbild mit Maus: Die Seite steht fest (fullscreen.js initFixed). Dann gibt es nichts einzurahmen, und beim Verlassen steht die Seite
+  // wieder, wo sie vorher war
+  const fixed = initFixed(document.querySelector('.chess-layout'));
+  initFull({ button: $('fullButton'), bar: document.querySelector('.topbar'), onChange: (full) => { const was = fixed.on; if (!fixed.sync() && !was) framed(); fullHint(full); } });
   initTheme($('themeButton'));
   initSound($('soundButton'));
   // der Knopf zur Eröffnung leuchtet still: Gleichzeitig sagt die Stimme ihren Namen

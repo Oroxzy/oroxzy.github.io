@@ -338,12 +338,13 @@ export class Board {
     for (const square of this.marks.blocked) {
       const [x, y] = this.xy(square), group = el('g', { class: 'mark-blocked' }, marks);
       el('rect', { x, y, width: 100, height: 100, class: 'blocked-tint' }, group);
-      el('path', { d: `M${x + 30} ${y + 30}L${x + 70} ${y + 70}M${x + 70} ${y + 30}L${x + 30} ${y + 70}`, class: 'blocked-x' }, group);
+      // zuerst der dunkle Rand, darauf das rote Kreuz
+      for (const cls of ['blocked-x edge', 'blocked-x']) el('path', { d: `M${x + 30} ${y + 30}L${x + 70} ${y + 70}M${x + 70} ${y + 30}L${x + 30} ${y + 70}`, class: cls }, group);
     }
     for (const square of this.marks.goals) this.star(...this.xy(square), marks);
     const goals = new Set(this.marks.goals);
     if (this.marks.check) fill(this.marks.check, 'mark-check');
-    for (const square of this.marks.attack) { const [x, y] = this.xy(square); el('rect', { x: x + 4, y: y + 4, width: 92, height: 92, class: 'mark-attack' }, marks); }
+    for (const square of this.marks.attack) { const [x, y] = this.xy(square); el('rect', { x: x + 4, y: y + 4, width: 92, height: 92, rx: 3, class: 'mark-attack' }, marks); }
     for (const image of this.layers.pieces.children) image.classList.toggle('is-selected', image.dataset.square === this.selected);
     if (!this.selected) return;
     fill(this.selected, 'mark-selected');
@@ -509,13 +510,13 @@ export class Board {
       const spots = curve.length < 150 ? [42, -42].map(beside) : [0.5, 0.36, 0.64, 0.24].map((part) => curve.frame(curve.length * part)), { x, y } = spots.find((spot) => taken.every((other) => Math.hypot(spot.x - other.x, spot.y - other.y) > 46)) || spots[0];
       taken.push({ x, y });
       const badge = el('g', { class: `arrow-number ${kind}${faded ? ' faded' : ''}` }, layer);
-      el('rect', { x: x - 19, y: y - 19, width: 38, height: 38 }, badge);
+      el('rect', { x: x - 19, y: y - 19, width: 38, height: 38, rx: 7 }, badge);
       el('text', { x, y: y + 1 }, badge).textContent = n;
     }
     // Namensschilder der Figuren (Lektion 1): { a1: 'Turm', d3e3: 'Bauern' }, bei zwei Feldern in ihrer Mitte
     for (const [squares, name] of Object.entries(this.marks.names || {})) {
       const spots = squares.match(/../g).map((square) => this.xy(square)), x = spots.reduce((sum, [left]) => sum + left, 0) / spots.length + 50, y = spots[0][1] + 84;
-      const tag = el('g', { class: 'name-tag' }, layer), back = el('rect', { y: y - 16, height: 32 }, tag), word = el('text', { x, y: y + 1 }, tag);
+      const tag = el('g', { class: 'name-tag' }, layer), back = el('rect', { y: y - 16, height: 32, rx: 6 }, tag), word = el('text', { x, y: y + 1 }, tag);
       word.textContent = name;
       const width = (word.getComputedTextLength() || 14 * name.length) + 12;
       back.setAttribute('x', x - width / 2);

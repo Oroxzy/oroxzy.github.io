@@ -3,7 +3,7 @@
 .why-king { fill: var(--check); opacity: 0.55; }
 .why-own { fill: #475569; opacity: 0.6; }
 .why-gap { fill: var(--check); opacity: 0.3; }
-.why-from { fill: none; stroke-width: 7; }
+.why-from { fill: none; stroke-width: 7; stroke-linejoin: round; }
 .why-shut { opacity: 0.38; }
 .why-from.check { stroke: var(--check); } .why-from.aim { stroke: var(--t0); } .why-shut.check { fill: var(--check); }
 .why-from.t0 { stroke: var(--t0); } .why-from.t1 { stroke: var(--t1); } .why-from.t2 { stroke: var(--t2); } .why-from.t3 { stroke: var(--t3); }
@@ -22,7 +22,6 @@
 .why-cross.faded { opacity: 0.4; }
 .why-ghost { opacity: 0.9; }
 .why-ghost.is-hit { opacity: 0.35; filter: brightness(1.9); transition: opacity 0.2s steps(3, end); }
-.pixel-board :is(.why-beam, .why-cross) { stroke-linecap: square; stroke-linejoin: miter; shape-rendering: crispEdges; }
 html:not([data-motion="off"]) .why-king { animation: why-pulse 1.1s steps(6, end) infinite alternate; }
 html:not([data-motion="off"]) .why-beam.shot { animation: why-shot 0.16s steps(3, end); }
 @keyframes why-pulse { from { opacity: 0.3; } to { opacity: 0.7; } }
@@ -87,11 +86,12 @@ html[data-motion="off"] .coach-strip { animation: none; outline: 2px solid var(-
 @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { @keyframes coach-nudge { 50% { outline: 3px solid var(--accent, #ffc53d); outline-offset: 2px; } } }
 /* Urteil als Schild am Feld */
-.verdict-sign polygon { fill: #c62828; stroke: #14161f; stroke-width: 5; paint-order: stroke; }
+.verdict-sign polygon { fill: #c62828; stroke: #14161f; stroke-width: 5; stroke-linejoin: round; paint-order: stroke; }
 .verdict-sign text { font: 700 26px system-ui, sans-serif; fill: #fff; }
 .verdict-sign.mistake polygon { fill: #c2620a; } .verdict-sign.missed polygon { fill: #2f6fd6; } .verdict-sign.found polygon { fill: #1f8a4c; }
 .verdict-sign.missed .hollow { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linejoin: round; }
-.verdict-sign.best { shape-rendering: crispEdges; } .verdict-sign .k { fill: #14161f; } .verdict-sign .o { fill: #fff0a0; } .verdict-sign .g { fill: #ffc933; } .verdict-sign .d { fill: #d98a12; }
+/* Bester Zug: goldener Stern, glatt wie die anderen Schilder, mit hellem Kern */
+.verdict-sign.best polygon { fill: #ffc933; } .verdict-sign.best .shine { fill: #fff0a0; stroke: none; }
 /* dieselben Schritte zum Nachlesen in der Tafel „Warum matt?“ */
 .why-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .why-list strong { display: block; }
@@ -204,7 +204,7 @@ html[data-gfx="pixel"] .offer-text strong { font: 400 18px/1.15 var(--px-font); 
 #explain .moments { margin-top: 4px; }
 .arrow.mine, .arrow.reply { fill: #475569; }
 /* Zugfolge: Nummer auf dem Pfeil; die Figur, die gerade unterwegs ist, bleibt blass stehen */
-.arrow-number rect { stroke: #14161f; stroke-width: 4; fill: #475569; } .arrow-number.threat rect { fill: #c62828; } .arrow-number.rank1 rect { fill: #1d63c4; }
+.arrow-number rect { stroke: #14161f; stroke-width: 4; stroke-linejoin: round; fill: #475569; } .arrow-number.threat rect { fill: #c62828; } .arrow-number.rank1 rect { fill: #1d63c4; }
 .arrow-number text { font: 700 27px system-ui, sans-serif; fill: #fff; text-anchor: middle; dominant-baseline: central; }
 .arrow-number.faded { opacity: 0.4; }
 /* Lektion 1: Namen der Figuren */
