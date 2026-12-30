@@ -1,16 +1,17 @@
 // Tests der Lösungsvorschläge (suggest.js) und ihrer Abschnitte in den Ergebniskarten (app.js): Böschung flacher bzw.
 // Grundwasser tiefer, Fundament rücken, breiter oder tiefer. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
 // (erfüllt, ein Schritt weniger nicht).
-import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestEmbedment, WALL_KEY_MIN } from './suggest.js';
+import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestEmbedment, suggestSheet, SHEET_LONG, WALL_KEY_MIN } from './suggest.js';
 import * as earthModule from './earth-pressure.js';
 import * as wallModule from './retaining-wall.js';
 import { computeSlope } from './slope.js';
 import { computeFooting } from './footing.js';
-import { sanitizeModel, clone } from './model.js';
+import { computeSheetPile, solveSheetPileDepth } from './sheet-pile.js';
+import { sanitizeModel, clone, emptyModel, suggestAnchors } from './model.js';
 import { EXAMPLES } from './examples.js';
 import {
   embedmentRatio, slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, footingAdoptText, wallSuggestItems,
-  earthSuggestItems, sheetSuggestItems,
+  earthSuggestItems, sheetSuggestItems, sheetOptionItems,
 } from './app.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -677,6 +678,122 @@ function depthGroup() {
   return { title: 'Lösungsvorschläge: Einbindetiefe beim Erddruck', checks };
 }
 
+// Spundwand: Anker, Grundwasser, Auflast oder tiefer (Ja des Nutzers 30.12.2026). Eigene Wände, Beiwerte nur aus dem Modul
+const sheetWall = (changes = {}, sheet = {}, soil = {}) => {
+  const m = Object.assign(emptyModel(), { mode: 'sheetPile', H: 5, T: 2, q: 10, gws: null, delta: '1/3', alpha: 0, beta: 0 }, changes);
+  m.layers = soil.layers || [{ id: 0, side: 'active', h: 80, gamma: 20, phi: 30, c: 0, ME: null, ...soil }];
+  Object.assign(m.sheetPile, { anchored: false, gammaG: 1 }, sheet);
+  return m;
+};
+function sheetGroup() {
+  const checks = [];
+  const keep = lang();
+  const get = (m) => suggestSheet(m, solveSheetPileDepth);
+  const kinds = (s) => s.options.map((o) => o.kind).join();
+  const order = (m) => [...suggestBarHtml(sheetOptionItems(get(m), m), { sheet: true }).matchAll(/data-kind="sheet-(\w+)"/g)].map((x) => x[1]).join();
+  try {
+    setLanguage('de', { store: false });
+    // jede Massnahme nachgerechnet: übernommen ist alles erfüllt, 1 cm weniger nicht, und die Zahlen daneben stimmen
+    let n = 0;
+    let bad = '';
+    // das kleinste GU-Profil der schwächsten Stahlsorte, für die eines reicht
+    const smallest = (r, o) => {
+      const own = r.profiles.find((p) => p.steel === o.steel && p.name === o.profile);
+      const fit = r.profiles.filter((p) => p.name && p.steel === o.steel && /^GU /.test(p.name) === /^GU /.test(o.profile));
+      return own && fit.every((p) => p.W >= own.W) && (/^GU /.test(o.profile) || !r.profiles.some((p) => p.steel === o.steel && /^GU /.test(p.name || '')));
+    };
+    const walls = [];
+    for (const H of [3, 4.5, 6, 7.5]) for (const wet of [null, 0.2, 0.6]) for (const phi of [25, 32.5, 40]) for (const q of [10, 25]) {
+      const o = { H, q, gws: wet === null ? null : Math.round(wet * H * 10) / 10 };
+      walls.push(sheetWall(o, {}, { phi }), sheetWall(o, { anchored: true }, { phi }), sheetWall(o, { anchored: true, method: 'beam', anchors: suggestAnchors(H, 2) }, { phi }));
+    }
+    for (const m of walls) for (const o of get(m).options) {
+      n += 1;
+      const r = computeSheetPile(patched(m, o.patch));
+      const less = computeSheetPile(patched(m, { ...o.patch, T: o.T - 0.01 }));
+      if (!(r.ok && r.T >= r.Tgov - 1e-6 && r.hydraulic.ok && Math.abs(r.length - o.L) < 1e-9 && Math.abs(r.M - o.M) < 1e-9 && less.T < less.Tgov - 1e-9
+        && (r.anchored ? o.n === (r.method === 'beam' ? r.beam.anchors.length : 1) && Math.abs(r.A - o.A) < 1e-9 : o.n === 0)
+        && (!o.ok || smallest(r, o)))) bad = bad || `${o.kind} H ${m.H} gws ${m.gws}`;
+    }
+    checks.push(check(n > 400 && !bad, `${n} Massnahmen an ${walls.length} Wänden: übernommen erfüllt, 1 cm weniger nicht; Länge, Moment und Profil stimmen${bad ? ` – ${bad}` : ''}`));
+    checks.push(check(walls.every((m) => { const s = get(m); return s.options.slice(1).every((o) => o.L < 0.95 * s.options[0].L || (o.ok && !s.options[0].ok) || (o.kind === 'level' && o.T <= 0.95 * s.options[0].T + 0.01)); }), 'Jede Massnahme neben „tiefer“ macht die Wand mindestens 5 % kürzer (die Ankerlage: die Einbindung), oder erst mit ihr reicht ein Profil'));
+    checks.push(check(walls.filter((m) => m.gws !== null).every((m) => get(m).options.every((o) => !['water', 'both'].includes(o.kind) || o.patch.gws === m.H + 0.5)), 'Absenken heisst 0.5 m unter die Sohle'));
+    // vernünftig heisst: Profil, Wand ≤ 14 m, T ≤ 2·H, frei stehend höchstens 5 m, kein Hinweis zur Schichtgrenze
+    checks.push(check(walls.every((m) => get(m).options.every((o) => o.fits === (o.ok && o.L <= 14 && o.T <= 2 * m.H && !(o.n === 0 && m.H > 5)))), 'vernünftig: Wand ≤ 14 m, T ≤ 2·H, frei stehend höchstens 5 m'));
+    // Reihenfolge: vernünftige zuerst, die anderen nach Wandlänge; „empfohlen“ nur bei einer vernünftigen
+    let wrong = '';
+    for (const m of walls) {
+      const sug = get(m);
+      const list = order(m).split(',').filter(Boolean).map((k) => sug.options.find((o) => o.kind === k));
+      const poor = list.filter((o) => !o.fits);
+      if (list.some((o, i) => o.fits && i && !list[i - 1].fits) || poor.some((o, i) => i && o.L < poor[i - 1].L - 1e-9)
+        || suggestBarHtml(sheetOptionItems(sug, m), { sheet: true }).includes('empfohlen') !== (list.length > 1 && list[0].fits)) wrong = wrong || `H ${m.H} gws ${m.gws}`;
+    }
+    checks.push(check(!wrong, `Reihenfolge: vernünftige zuerst, dann nach Wandlänge; „empfohlen“ nur bei einer vernünftigen${wrong ? ` – ${wrong}` : ''}`));
+    checks.push(check(walls.every((m) => { const list = get(m).options; const both = list.find((o) => o.kind === 'both'); return !both || (!list.some((o) => o !== both && o.fits) && (both.fits || list.every((o) => o === both || !o.ok || both.L < o.L - 0.1))); }), 'Beides zusammen nur, wenn keine einzelne Massnahme vernünftig ist und es mehr bringt'));
+    // Reihenfolge und Auswahl
+    const dry = sheetWall({ H: 3.5 }, {}, { phi: 35 });
+    checks.push(check(kinds(get(dry)).startsWith('depth') && !/water|both/.test(kinds(get(dry))) && order(dry).startsWith('depth'), 'Niedrige Wand ohne Wasser: „tiefer“ zuerst, kein Absenken'));
+    const silt = sheetWall({ gws: 1 }, {}, { phi: 25 });
+    const s = get(silt);
+    const siltHtml = suggestBarHtml(sheetOptionItems(s, silt), { sheet: true });
+    checks.push(check(!s.options[0].ok && s.options.find((o) => o.kind === 'both').L < 0.5 * s.options[0].L && order(silt).startsWith('both,') && /Tiefer einbinden allein reicht nicht: Wand [\d.]+ m lang, M = \d+ kNm\/m, kein Profil reicht\./.test(siltHtml) && !siltHtml.includes('data-kind="sheet-depth"'),
+      'Silt mit hohem Wasser: Anker und Absenken zusammen zuerst; „tiefer“ ohne Profil nur als Satz, ohne Knopf'));
+    checks.push(check(siltHtml.includes('Einverständnis des Nachbarn') && siltHtml.includes('Spriessung') && siltHtml.includes('Wasserhaltung') && siltHtml.includes('sehr lange Bohlen: Transport und Rammen prüfen') && siltHtml.includes('zuerst, was auf der Baustelle am einfachsten ist') && !/NaN|undefined|Infinity|null/.test(siltHtml), 'Sätze zu Nachbar, Spriessung und Wasserhaltung; keine leeren Werte'));
+    const gravel = sheetWall({ H: 6, gws: 0.5 }, { anchored: true, method: 'beam', anchors: [1.5, 4.5] }, { phi: 40 });
+    checks.push(check(get(gravel).by === 'hydraulic' && order(gravel).startsWith('water') && !/level/.test(kinds(get(gravel))) && suggestBarHtml(sheetOptionItems(get(gravel), gravel), { sheet: true }).includes('Mehr Anker machen die Wand nicht kürzer'), 'Grundbruch massgebend: Absenken zuerst, keine weitere Ankerlage'));
+    const enough = sheetWall({ gws: 1, T: 60 }, {}, { phi: 25 });
+    checks.push(check(suggestBarHtml(sheetOptionItems(get(enough), enough), { sheet: true }).includes('Ohne weitere Massnahme reicht es nicht: Wand') && get(enough).options.length > 1 && !order(enough).includes('depth') && order(enough).length > 0, 'T reicht, aber kein Profil: Anker und Wasser stehen trotzdem da'));
+    checks.push(check(kinds(get(sheetWall({ q: 40 }))).includes('load') && !kinds(get(sheetWall({ q: 10 }))).includes('load') && get(sheetWall({ q: 40 })).options.find((o) => o.kind === 'load').patch.q === 10, 'Auflast abrücken nur über 10 kN/m²'));
+    const high = sheetWall({ H: 5.5 }, {}, { phi: 35 });
+    checks.push(check(suggestBarHtml(sheetOptionItems(get(high), high), { sheet: true }).includes('frei stehend über 5 m: Kopf verschiebt sich stark') && order(high).startsWith('anchor'), 'Frei stehend über 5 m: Anker zuerst, „tiefer“ mit Hinweis'));
+    // reicht ein Anker nicht, rechnet die App mehr Lagen, mit den Vorgaben der App statt versteckter Einstellungen
+    const hidden = { foot: 'sole', overdig: 5, loadFactor: 1, loadFigure: 'rect' };
+    const tall = sheetWall({ H: 8, gws: 2 }, hidden);
+    const more = get(tall).options.find((o) => o.kind === 'level');
+    checks.push(check(more && more.ok && more.n >= 2 && more.patch['sheetPile.anchors'].length === more.n && more.patch['sheetPile.foot'] === 'zero' && more.patch['sheetPile.overdig'] === 0.5 && more.patch['sheetPile.loadFactor'] === 1.3 && more.patch['sheetPile.loadFigure'] === 'both'
+      && !/Verankern allein|Ein Anker allein/.test(suggestBarHtml(sheetOptionItems(get(tall), tall), { sheet: true })), `Hohe Wand mit Wasser: ein Anker reicht nicht, ${more && more.n} Lagen schon (mit den Vorgaben der App)`));
+    // ist nichts vernünftig, zählt die Wandlänge, und das steht da; auch Anker mit abgesenktem Wasser rechnet mehrere Lagen
+    const huge = sheetWall({ H: 14, gws: 1 }, {}, { phi: 25 });
+    const hugeHtml = suggestBarHtml([...sheetOptionItems(get(huge), huge), { kind: 'x', ok: true, cost: 999, caution: true, button: 'x', result: 'x' }], { sheet: true });
+    const both = get(huge).options.find((o) => o.kind === 'both');
+    checks.push(check(both && both.ok && both.n > 1 && !both.fits && hugeHtml.includes('kürzeste Wand zuerst') && !hugeHtml.includes('am einfachsten') && !hugeHtml.includes('empfohlen') && hugeHtml.includes('2 Ankerlagen und Grundwasser absenken'), 'Nichts vernünftig: „kürzeste Wand zuerst“ statt „am einfachsten“; Absenken auch mit mehreren Ankerlagen'));
+    const deepToe = sheetWall({ gws: 5 }, { anchored: true, method: 'beam', anchors: [2.5] }, { phi: 25 });
+    const extra = get(deepToe).options;
+    checks.push(check(computeSheetPile({ ...deepToe, T: extra[0].T }).warnings.some((w) => w.code === 'spAnchorDeepToe' && w.params.more) && extra[1] && extra[1].kind === 'level' && extra[1].L > 0.95 * extra[0].L, 'Rät die Meldung zu einer weiteren Ankerlage, steht sie auch in der Leiste'));
+    checks.push(check(suggestBarHtml(sheetOptionItems({ by: 'sheetPile', options: [{ ...extra[0], L: 11.12 }] }, deepToe), { sheet: true }).includes('Wand 11.2 m'), 'Wandlänge aufgerundet: 11.12 m wird 11.2 m'));
+    const cannot = sheetWall({ H: 3, gws: 0 }, {}, { gamma: 12, phi: 25 });
+    checks.push(check(!get(cannot).options.some((o) => o.kind === 'anchor' && o.ok) && !/Verankern allein|undefined|NaN/.test(suggestBarHtml(sheetOptionItems(get(cannot), cannot), { sheet: true })), 'Reicht auch ein Anker nicht, steht „Ein Anker“ da, nicht „Verankern“'));
+    // eigene Ankertiefen bleiben, höchstens fünf Lagen
+    const own = sheetWall({ H: 9 }, { anchored: true, method: 'beam', anchors: [1.2, 4.4] });
+    const level = get(own).options.find((o) => o.kind === 'level');
+    checks.push(check(level && level.n === 3 && level.patch['sheetPile.anchors'].slice(0, 2).join() === '1.2,4.4' && own.sheetPile.anchors.length === 2, 'Eine Ankerlage mehr: eigene Tiefen bleiben, das Modell bleibt unverändert'));
+    checks.push(check(!kinds(get(sheetWall({ H: 12 }, { anchored: true, method: 'beam', anchors: suggestAnchors(12, 5) }))).includes('level'), 'Mit fünf Lagen keine sechste'));
+    // eingegebene Beiwerte (φ zwischen den Tabellenzeilen) gelten nur für ihre Situation
+    const typed = sheetWall({ gws: 1, T: 6 }, { coefAlpha: 2, coefBeta: 1, coefDelta: 20 }, { phi: 31 });
+    typed.sheetPile.coefFor = computeSheetPile(typed).situation.key;
+    const typedKinds = get(typed).options.map((o) => o.kind);
+    // Gegenprobe: gälten sie überall, stünde das Absenken (anderer Fall) zur Wahl
+    const anywhere = (m) => { const hit = solveSheetPileDepth(m); if (hit.result && hit.result.coef) hit.result.coef.stale = false; return hit; };
+    checks.push(check(typedKinds[0] === 'depth' && !typedKinds.includes('water') && !typedKinds.includes('anchor') && suggestSheet(typed, anywhere).options.some((o) => o.kind === 'water'), 'Eigene Beiwerte: keine Massnahme, für die sie nicht gelten'));
+    // Eingabegrenze 200 m
+    const deep = sheetWall({ H: 6, gws: 0.5, T: 3 }, { anchored: true }, { gamma: 10.4, phi: 35 });
+    checks.push(check(computeSheetPile(deep).Tgov > 200 && get(deep).options.length && get(deep).options.every((o) => o.T <= 200), 'T über 200 m steht nicht zur Wahl, das Absenken schon'));
+    // dichte Schicht über durchlässiger: nicht zuerst „tiefer“, und der Satz sagt warum
+    const cap = sheetWall({ H: 4, gws: 1, T: 2 }, { anchored: true, method: 'beam', anchors: [1, 2.5] }, { layers: [{ id: 0, side: 'active', h: 5, gamma: 20, phi: 27.5, c: 0, ME: null }, { id: 1, side: 'active', h: 40, gamma: 21, phi: 37.5, c: 0, ME: null }] });
+    const capSug = get(cap);
+    checks.push(check(capSug.options[0].layer && !capSug.options[0].fits && capSug.options[0].L < SHEET_LONG && order(cap).startsWith('water') && suggestBarHtml(sheetOptionItems(capSug, cap), { sheet: true }).includes('Sohle kann an der Schichtgrenze aufbrechen'), 'Schichtgrenze mit zu wenig Gewicht: Absenken vor „tiefer“, mit Hinweis'));
+    checks.push(check(suggestSheet(null, solveSheetPileDepth) === null && suggestSheet({ ...dry, mode: 'wall' }, solveSheetPileDepth) === null && suggestSheet(dry, () => ({ ok: false })) === null && suggestSheet(dry, () => { throw new Error('x'); }) === null && sheetOptionItems(null, dry).length === 0, 'Ohne rechenbare Wand kein Vorschlag, kein Abbruch'));
+    setLanguage('en', { store: false });
+    const en = [silt, gravel, cap, own, sheetWall({ q: 40, H: 6 }), sheetWall({ H: 8, gws: 0.5 }, {}, { phi: 25 })].map((m) => suggestBarHtml(sheetOptionItems(get(m), m), { sheet: true })).join(' ').replace(/<[^>]+>/g, ' ');
+    const german = en.match(/[äöüÄÖÜß]|\b(Wand|Anker|Ankerlagen|übernehmen|Grundwasser|absenken|Auflast|empfohlen|reicht|kein|Sohle|zuerst)\b/);
+    checks.push(check(!german && en.includes('Anchor and lower the groundwater') && en.includes('first what is easiest on site'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsvorschläge: Spundwand mit Anker, Grundwasser, Auflast oder tiefer', checks };
+}
+
 async function barGroup() {
   const checks = [];
   const keep = lang();
@@ -707,6 +824,9 @@ async function barGroup() {
     const sheet = sheetSuggestItems(1, 3.71);
     checks.push(check(sheet.length === 1 && sheet[0].action === 'sheet-adopt' && suggestBarHtml(sheet).includes('data-action="sheet-adopt"') && sheetSuggestItems(3.71, 3.71).length === 0 && sheetSuggestItems(4, 3.71).length === 0,
       'Spundwand: Knopf nur, wenn T unter T_massg liegt (derselbe Weg wie in der Karte)'));
+    // 30.12.2026: Es fehlen nur Millimeter – Knopf trotzdem, und die Zahl daneben ist sichtbar kleiner; reicht T knapp (short = false), kein Knopf
+    const mm = suggestBarHtml(sheetSuggestItems(3.707, 3.71));
+    checks.push(check(mm.includes('3.707 m') && mm.includes('T = 3.71 m übernehmen') && sheetSuggestItems(3.707, 3.71, false).length === 0, 'Spundwand: Knopf auch, wenn nur 3 mm fehlen, mit „bisher 3.707 m“'));
     const model = slopeModel(SLOPE_CASES[0].o);
     const sl = computeSlope(model);
     const result = await suggestSlope(model, computeSlope);
@@ -725,5 +845,5 @@ async function barGroup() {
 }
 
 export async function testGroups() {
-  return [await slopeGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), await barGroup()];
+  return [await slopeGroup(), footingGroup(), footingTextGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), sheetGroup(), await barGroup()];
 }

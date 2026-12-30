@@ -20,7 +20,7 @@ import { loadSharedEnglish, hasSharedEnglish } from './shared-lang.js';
 import { MODE_MODULES } from './mode-modules.js';
 import { initLangSwitch } from '../shared/i18n.js';
 import { message, fieldPathText } from './messages.js';
-import { verdictTexts, fixedUp, sigmaCaseOf, sigmaDiffers, eavName, slopePartNames, NOT_CHECKED, footingMaxLoadNote, footingNotChecked } from './verdict.js';
+import { verdictTexts, fixedUp, fixedShort, sigmaCaseOf, sigmaDiffers, eavName, slopePartNames, NOT_CHECKED, footingMaxLoadNote, footingNotChecked } from './verdict.js';
 import { parseNumber, readNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { notChecked } from './verdict.js'; // Stützmauer: Satz mit oder ohne Setzung
@@ -33,7 +33,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
-import { suggestSlope, suggestFooting, suggestWall, suggestEmbedment } from './suggest.js';
+import { suggestSlope, suggestFooting, suggestWall, suggestEmbedment, suggestSheet, SHEET_LONG, SHEET_FREE } from './suggest.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1064,7 +1064,7 @@ export function statusOf(model, result, available = {}) {
     // 25.12.2026; vorher stand dort „!“, während der Lösungsweg „nicht erfüllt“ sagte)
     const tooShort = sheetTooShort(sheet);
     if (hydBad) parts.unshift(esc(L('Hydraulischer Grundbruch nicht erfüllt', 'Hydraulic heave check not satisfied')));
-    if (tooShort) parts.unshift(`${esc(L('Einbindetiefe reicht nicht', 'Embedment is not enough'))}: T = ${fx(model.T, d)} m`);
+    if (tooShort) parts.unshift(`${esc(L('Einbindetiefe reicht nicht', 'Embedment is not enough'))}: T = ${shortDepth(model.T, sheet.Tgov, d)} m`);
     const shownLevel = tooShort || hydBad || lacking.all ? 'bad' : lacking.steels.length && level === 'ok' ? 'warn' : level;
     return { level: shownLevel, html: parts.join(' · ') || esc(L('Spundwand berechnet.', 'Sheet pile wall calculated.')) };
   }
@@ -1396,6 +1396,7 @@ const ANCHOR_NOTE = () => L('Vorbemessung, keine Ausführungsstatik: Länge und 
 
 // Eingegebene Einbindetiefe kleiner als die massgebende (Tdelta = T − T_massg, wie spTBelowGov)
 const sheetTooShort = (sheet) => Number.isFinite(sheet.Tgov) && Number.isFinite(sheet.Tdelta) && sheet.Tdelta < -1e-6;
+const shortDepth = (T, need, decimals) => fixedShort(T, need, decimals); // T sichtbar kleiner als das aufgerundete T_massg
 
 export function sheetHtml(sheet, { decimals = 2, available = true, T = null, picture = '', earthReady = false } = {}) {
   if (!available) return pendingNote(L('Die Bemessung der Spundwand erscheint, sobald die Berechnung geladen ist.', 'The sheet pile design appears as soon as the calculation has been loaded.'));
@@ -1464,11 +1465,12 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null, pic
     if (has(sheet.Tgov) && !sheet.caseOutdated) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
     if (has(sheet.length) && !sheet.caseOutdated) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
     const Tnew = sheetDepthOffer(sheet);
-    const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
+    // zu kurz: Knopf auch, wenn nur Millimeter fehlen; reicht T knapp, keinen Knopf für die auf cm aufgerundete Tiefe
+    const offer = has(Tnew) && has(T) && (sheetTooShort(sheet) ? Tnew > T : Math.abs(T - Tnew) > 0.005 && !(Tnew > T && Tnew - T < 0.01))
       ? `${bits.length ? '<br>' : ''}<button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
       : '';
     const short = sheetTooShort(sheet) && !sheet.caseOutdated; // überholter Fall: Der Satz oben sagt es schon
-    if (short && has(T)) bits.unshift(`T = ${fx(T, d)} m &lt; T<sub>${esc(L('massg', 'gov'))}</sub> ✗`);
+    if (short && has(T)) bits.unshift(`T = ${shortDepth(T, sheet.Tgov, d)} m &lt; T<sub>${esc(L('massg', 'gov'))}</sub> ✗`);
     if (bits.length || offer) parts.push(`<p class="gb-verdict ${short ? 'is-bad' : 'is-info'}">${bits.join(' · ')}${offer}</p>`);
     // eigene Schichten vor der Wand, Boden dahinter zu wenig tief eingegeben: dieselbe Aussage wie der Hinweis unter der Skizze
     if (sheet.behindShort) parts.push(`<p class="gb-muted">${escSub(message({ code: 'spSoilBehindShort', params: sheet.behindShort }, { decimals: d }))}</p>`);
@@ -1893,10 +1895,62 @@ export function earthSuggestItems(sug) {
 }
 
 // Spundwand: die Einbindetiefe reicht nicht (T < T_massg) – derselbe Weg wie der Knopf in der Karte (sheet-adopt)
-export function sheetSuggestItems(T, Tnew) {
-  if (!Number.isFinite(T) || !Number.isFinite(Tnew) || !(Tnew > T + 0.005)) return [];
+// short: sheetTooShort – T reicht knapp, obwohl es unter der auf cm aufgerundeten Tiefe liegt: kein Vorschlag; es fehlen Millimeter: doch
+// change: Meldung spCaseChangesAtTgov mit eingegebenen Beiwerten – ob T dann reicht, steht erst mit den Beiwerten des neuen Falls fest
+export function sheetSuggestItems(T, Tnew, short = true, change = null) {
+  if (!short || !Number.isFinite(T) || !Number.isFinite(Tnew) || !(Tnew > T)) return [];
   return [{ kind: 'sheetDepth', action: 'sheet-adopt', ok: true, cost: 0, button: esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`)),
-    result: `${wasText(`${fx(T, 2)} m`)} → T ≥ T<sub>${esc(L('massg', 'gov'))}</sub>` }];
+    open: Boolean(change), result: change ? `${wasText(`${shortDepth(T, Tnew, 2)} m`)} · ${escSub(message(change))}` : `${wasText(`${shortDepth(T, Tnew, 2)} m`)} → T ≥ T<sub>${esc(L('massg', 'gov'))}</sub>` }];
+}
+
+// Spundwand: die Massnahmen der Baustelle (suggest.js suggestSheet; Ja des Nutzers 30.12.2026). „Tiefer“ steht nur zuerst, wenn
+// die Wand vernünftig bleibt (fits), sonst kommen Anker und Grundwasser; „empfohlen“ heisst nur, was fits erfüllt.
+// was = { T, H } der Eingabe
+export function sheetOptionItems(sug, was) {
+  if (!sug) return [];
+  const RANK = { depth: 0, load: 1, anchor: 2, level: 2, water: 3, both: 4 };
+  const items = [];
+  const anchorNote = () => esc(L('Anker brauchen Platz im Boden hinter der Wand und das Einverständnis des Nachbarn. Sonst innen aussteifen (Spriessung, gleiche Kraft A).', 'Anchors need room in the ground behind the wall and the consent of the neighbour. Otherwise prop the wall inside (struts, same force A).'));
+  const waterNote = () => esc(L('Absenken heisst Wasserhaltung, solange die Grube offen ist. Setzungen bei den Nachbarn prüfen.', 'Lowering means pumping as long as the excavation is open. Check settlements of the neighbouring buildings.'));
+  const shown = sug.options.filter((o) => o.ok).map((o) => o.kind);
+  const texts = [shown.some((k) => k === 'anchor' || k === 'level' || k === 'both') && anchorNote(), shown.some((k) => k === 'water' || k === 'both') && waterNote()].filter(Boolean);
+  const note = texts.length ? texts.join('<br>') : null;
+  for (const o of sug.options) {
+    const T = `T\u00a0=\u00a0${fx(o.T, 2)}\u00a0m`; // bricht auf dem Handy nicht um
+    const levels = L(`${o.n} Ankerlagen`, `${o.n} anchor levels`);
+    const label = {
+      depth: L(`Einbindetiefe ${T} übernehmen`, `Adopt embedment depth ${T}`),
+      load: L(`Auflast abrücken (q = 10 kN/m²), ${T}`, `Move the surcharge away (q = 10 kN/m²), ${T}`),
+      anchor: L(`Wand oben verankern, ${T}`, `Anchor the wall near the top, ${T}`),
+      level: L(`${levels}, ${T}`, `${levels}, ${T}`),
+      water: L(`Grundwasser hinter der Wand 0.5 m unter die Sohle absenken, ${T}`, `Lower the groundwater behind the wall to 0.5 m below the base, ${T}`),
+      both: o.n > 1 ? L(`${levels} und Grundwasser absenken, ${T}`, `${levels} and lower the groundwater, ${T}`) : L(`Verankern und Grundwasser absenken, ${T}`, `Anchor and lower the groundwater, ${T}`),
+    }[o.kind];
+    const length = fx(Math.ceil(o.L * 10 - 1e-6) / 10, 1); // aufgerundet, wie T
+    if (!o.ok) {
+      const fails = {
+        depth: was.T < o.T - 1e-6 ? L('Tiefer einbinden allein reicht nicht', 'Deeper embedment alone is not enough') : L('Ohne weitere Massnahme reicht es nicht', 'Without another measure it is not enough'),
+        load: L('Auflast abrücken allein reicht nicht', 'Moving the surcharge alone is not enough'),
+        anchor: L('Ein Anker allein reicht nicht', 'One anchor alone is not enough'),
+        level: L(`${levels} allein reichen nicht`, `${levels} alone are not enough`),
+        water: L('Grundwasser absenken allein reicht nicht', 'Lowering the groundwater alone is not enough'),
+        both: o.n > 1 ? L(`Auch ${levels} mit abgesenktem Grundwasser reichen nicht`, `Even ${levels} with lowered groundwater are not enough`) : L('Auch ein Anker mit abgesenktem Grundwasser reicht nicht', 'Even one anchor with lowered groundwater is not enough'),
+      }[o.kind];
+      items.push({ kind: `sheet-${o.kind}`, ok: false, text: esc(L(`${fails}: Wand ${length} m lang, M = ${fx(o.M, 0)} kNm/m, kein Profil reicht.`, `${fails}: wall ${length} m long, M = ${fx(o.M, 0)} kNm/m, no section is enough.`)) });
+      continue;
+    }
+    const bits = [`${L('Wand', 'wall')} ${length} m`, `M = ${fx(o.M, 0)} kNm/m`, L(`z. B. ${o.profile} (${o.steel})`, `e.g. ${o.profile} (${o.steel})`)];
+    if (o.A !== null && o.n) bits.push(`${o.n > 1 ? L('grösstes A', 'largest A') : 'A'}\u00a0=\u00a0${fx(o.A, 0)}\u00a0kN/m`);
+    const flaws = [];
+    if (o.layer) flaws.push(L('Sohle kann an der Schichtgrenze aufbrechen, wenn die obere Schicht dichter ist', 'the base can heave at the layer boundary if the upper layer is tighter'));
+    if (o.free && was.H > SHEET_FREE) flaws.push(L(`frei stehend über ${SHEET_FREE} m: Kopf verschiebt sich stark`, `free standing above ${SHEET_FREE} m: large head displacement`));
+    if (o.L > SHEET_LONG) flaws.push(L('sehr lange Bohlen: Transport und Rammen prüfen', 'very long sheet piles: check transport and driving'));
+    else if (o.T > 2 * was.H) flaws.push(L('tiefer als zweimal die Baugrube', 'deeper than twice the excavation'));
+    items.push({ kind: `sheet-${o.kind}`, action: o.kind === 'depth' ? 'sheet-adopt' : undefined, ok: o.kind !== 'depth' || o.T > was.T + 1e-6, cost: o.fits ? RANK[o.kind] : 100 + o.L + RANK[o.kind] / 1000, caution: !o.fits, note,
+      button: esc(label), result: `${esc(bits.join(' · '))}${flaws.length ? ` · <span class="gb-muted">${esc(flaws.join('; '))}</span>` : ''}` });
+  }
+  if (sug.by === 'hydraulic') items.push({ kind: 'sheet-heave', ok: false, text: esc(L('Massgebend ist der hydraulische Grundbruch: Mehr Anker machen die Wand nicht kürzer. Auch eine dichte Schicht am Wandfuss, Entspannungsbrunnen oder ein Auflastfilter auf der Sohle helfen; das rechnet die App nicht.', 'Hydraulic heave governs: more anchors do not shorten the wall. A tight layer at the toe, relief wells or a loaded filter on the base also help; the app does not calculate this.')) });
+  return items;
 }
 
 // Reihenfolge des Fundaments (rank aus suggest.js: 0 ohne „Achtung“, 1 mit, 2 die Schicht darunter trägt nicht), nur was die Liste zeigt
@@ -1909,13 +1963,13 @@ function siteOrderText(items) {
 }
 
 // site: Fundament – je Weg können mehrere Grössen ändern, ein Weg mit „Achtung“ ist nicht hervorgehoben
-export function suggestBarHtml(items, { running = false, n = 0, concrete = false, site = false } = {}) {
+export function suggestBarHtml(items, { running = false, n = 0, concrete = false, site = false, sheet = false } = {}) {
   const list = Array.isArray(items) ? items : [];
   const ok = list.filter((item) => item.ok).sort((a, c) => a.cost - c.cost);
   const no = list.filter((item) => !item.ok && item.text);
   if (!ok.length && !no.length && !running) return '';
   const order = ok.length > 1
-    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
+    ? ` <span class="gb-sbar-order">${esc(site ? siteOrderText(ok) : sheet ? (ok[0].caution ? L('kürzeste Wand zuerst', 'shortest wall first') : L('zuerst, was auf der Baustelle am einfachsten ist', 'first what is easiest on site')) : concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
     : '';
   const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 && !(site && item.caution) ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
     + `${i === 0 && ok.length > 1 && !item.caution ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
@@ -1927,7 +1981,7 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
   // Hinweise der Knöpfe (je Text einmal), z. B. Mehrgewicht des Fundaments
   const notes = [...new Set(ok.map((item) => (typeof item.note === 'function' ? item.note() : item.note)).filter(Boolean))];
   for (const text of notes) parts.push(`<p class="gb-muted gb-sbar-note">${text}</p>`);
-  if (rows.length && !site) parts.push(`<p class="gb-muted gb-sbar-note">${esc(L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
+  if (!site && ok.some((item) => !item.open)) parts.push(`<p class="gb-muted gb-sbar-note">${esc(sheet ? L('Zu jedem Vorschlag ist die Einbindetiefe neu gerechnet, mit hydraulischem Grundbruch; ↶ macht ihn rückgängig.', 'The embedment depth was recalculated for each suggestion, including hydraulic heave; ↶ undoes it.') : L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
   return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
 }
 
@@ -5653,6 +5707,12 @@ export function embedmentRatio(result) {
   return { ok, value, required, withWater: Boolean(ep.polygon && ep.polygon.active && ep.polygon.active.withWater) };
 }
 
+function sheetSuggestionNow() {
+  const sheet = state.last && state.last.sheet;
+  if (state.model.mode !== 'sheetPile' || !mods.sheet || !sheet || !sheet.ok || !(sheetTooShort(sheet) || sheetProfileGaps(sheet).all)) return null;
+  return cachedSuggestion('sheet', () => suggestSheet(clone(state.model), mods.sheet.solveSheetPileDepth));
+}
+
 function embedmentSuggestion() {
   if (state.model.mode !== 'earth' || !mods.earth) return null;
   const now = embedmentRatio(state.last);
@@ -5723,11 +5783,12 @@ function renderSuggestBar() {
     } else if (model.mode === 'earth') {
       items = earthSuggestItems(embedmentSuggestion());
     } else if (model.mode === 'sheetPile' && last.sheet) {
-      items = sheetSuggestItems(model.T, sheetDepthOffer(last.sheet));
+      items = sheetOptionItems(sheetSuggestionNow(), { T: model.T, H: model.H });
+      if (!items.length) items = sheetSuggestItems(model.T, sheetDepthOffer(last.sheet), sheetTooShort(last.sheet), sheetCaseChange(last.sheet));
     }
   } else scheduleSlopeSuggest();
   const before = bar.offsetHeight;
-  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', site: model.mode === 'footing' }));
+  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall', site: model.mode === 'footing', sheet: model.mode === 'sheetPile' && items.some((item) => String(item.kind).startsWith('sheet-')) }));
   // die Skizze misst ihren Platz mit der Leiste: wächst oder schrumpft sie, neu zeichnen (Prüfrunde 10.12.2026: die
   // Karte lief auf grossen Bildschirmen bis 176 px über das Fenster, bis sich die Fenstergrösse änderte)
   const h = bar.offsetHeight;
@@ -5786,6 +5847,12 @@ function applySuggestion(kind) {
       : kind === 'heel'
         ? L(`Ferse bR = ${pl(option.value)} cm übernommen`, `Heel bR = ${pl(option.value)} cm adopted`)
         : L(`Sporn bL = ${pl(option.value)} cm übernommen`, `Toe bL = ${pl(option.value)} cm adopted`);
+  } else if (kind.startsWith('sheet-')) {
+    const sug = sheetSuggestionNow();
+    const option = sug && sug.options.find((o) => `sheet-${o.kind}` === kind && o.ok);
+    if (!option) return;
+    patch = option.patch;
+    text = { load: L('Auflast 10 kN/m² übernommen', 'Surcharge 10 kN/m² adopted'), anchor: L('Wand verankert', 'Wall anchored'), level: L(`${option.n} Ankerlagen übernommen`, `${option.n} anchor levels adopted`), water: L('Grundwasser 0.5 m unter der Sohle übernommen', 'Groundwater 0.5 m below the base adopted'), both: L('Anker und Grundwasser übernommen', 'Anchors and groundwater adopted') }[option.kind] + L(`, T = ${fx(option.T, 2)} m`, `, T = ${fx(option.T, 2)} m`);
   } else {
     const run = slopeSuggestRun();
     const option = run && run.result && run.result.options.find((o) => o.kind === kind && o.ok && o.patch);
@@ -5828,12 +5895,15 @@ function focusChanged(field) {
 // der Tabelle – nur mit eingegebenen Beiwerten bleibt T stehen und die Meldung sagt, für welchen Fall sie fehlen)
 const DEPTH_REASON = { convergence: 'spDepthConvergence', validation: 'spDepthValidation' };
 
+// Fallwechsel mit eingegebenen Beiwerten: die Meldung, die nach den neuen Beiwerten fragt (sonst null)
+export const sheetCaseChange = (sheet) => list(sheet && sheet.warnings).find((w) => w.code === 'spCaseChangesAtTgov' && !w.params.table) || null;
+
 // Tiefe auf dem Knopf „Einbindetiefe übernehmen“: wechselt mit T_gov der Grundwasserfall, die stimmige Tiefe aus der
 // Tabelle (sheet-pile.js Tadopt), sonst T_gov auf cm aufgerundet
 export function sheetDepthOffer(sheet) {
   if (!sheet || sheet.depthBlocked) return NaN;
-  if (Number.isFinite(sheet.Tadopt)) return sheet.Tadopt;
-  return Number.isFinite(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
+  const T = Number.isFinite(sheet.Tadopt) ? sheet.Tadopt : Number.isFinite(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
+  return T <= LIMITS.depth[1] ? T : NaN; // tiefer nimmt die Eingabe nicht an: kein Knopf
 }
 
 function setSheetDepth(T, text) {

@@ -29,7 +29,7 @@
 //       centred) · long: Last in der Mitte, nur die längere Seite länger · width: breiter (Rechteck: b und l) · depth: tiefer
 //       Option = { kind, b, l, t, eb, el, VG, weight, volume (m³, Streifen m³/m), eta, s, layer, patch, cautions, rank }
 //       cautions: weak (weiche Schicht darunter trägt nicht), water, pit (Baugrube), wide
-import { clone, LIMITS } from './model.js';
+import { clone, emptyModel, LIMITS, isBeamWall, suggestAnchors, resizeAnchors } from './model.js';
 
 const DEG = Math.PI / 180;
 export const SUGGEST = Object.freeze({
@@ -654,4 +654,82 @@ export function suggestEmbedment(model, evaluate) {
   // withWater: Verhältnis mit Wasserdruck (E_ph / E_ah,ges), wie Kopf und Karte es bezeichnen
   if (!hit) return { ok: false, T: null, T0, max, required: base.required, withWater: Boolean(base.withWater), patch: null };
   return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, withWater: Boolean(hit.result.withWater), patch: { T: hit.value } };
+}
+
+// ---------------------------------------------------------------- Spundwand: was auf der Baustelle zur Wahl steht (Ja des Nutzers 30.12.2026)
+
+export const SHEET_LONG = 14; // m: längere Bohlen brauchen meist einen Sondertransport oder einen Stoss
+export const SHEET_DRY = 0.5; // m: Wasserhaltung bis 0.5 m unter die Sohle
+export const SHEET_FREE = 5; // m: frei stehend höher ist unüblich (wie spCantileverHigh)
+
+// solve(model): sheet-pile.js solveSheetPileDepth. Je Massnahme wird die Einbindetiefe neu gerechnet. Rückgabe
+// { by, options: [{ kind: 'depth' | 'load' | 'anchor' | 'level' | 'water' | 'both', ok, fits, patch, T, L, M, A, n, profile, steel }] }
+// ok: ein Profil reicht; by: „hydraulic“, wenn der Grundbruch die Tiefe bestimmt; fits: auch auf der Baustelle vernünftig (Länge, Tiefe, frei stehende Höhe, kein Hinweis spHydLayer)
+export function suggestSheet(model, solve) {
+  if (!model || model.mode !== 'sheetPile' || !model.sheetPile || !fin(model.H) || typeof solve !== 'function') return null;
+  const { H, gws, q, sheetPile: sp } = model;
+  const beam = isBeamWall(model);
+  const run = (patch) => {
+    const m = clone(model);
+    for (const [path, value] of Object.entries(patch)) {
+      if (path.startsWith('sheetPile.')) m.sheetPile[path.slice(10)] = value;
+      else m[path] = value;
+    }
+    let hit = null;
+    try { hit = solve(m); } catch (error) { hit = null; }
+    if (!hit || !hit.ok || !fin(hit.T) || !hit.result) return null;
+    const r = hit.result;
+    // Eigene Beiwerte gelten nur für ihre Situation (verankert, Fall, φ): eine andere Massnahme lässt sich damit nicht rechnen
+    if (Object.keys(patch).length && r.coef && r.coef.stale) return null;
+    // z. B. das kleinste GU-Profil (gängige U-Bohle), sonst das kleinste überhaupt
+    const usable = (steel) => {
+      const all = r.profiles.filter((p) => p.steel === steel && p.name).sort((a, b) => a.W - b.W);
+      return all.find((p) => /^GU /.test(p.name)) || all[0];
+    };
+    const best = ['S240', 'S270', 'S355'].map(usable).find(Boolean) || null;
+    const free = !m.sheetPile.anchored;
+    // layer: unter einer Schichtgrenze über dem Wandfuss kann das Wasser die Sohle aufbrechen (Hinweis spHydLayer)
+    const layer = r.warnings.some((w) => w.code === 'spHydLayer');
+    return { ok: Boolean(best), fits: Boolean(best) && r.length <= SHEET_LONG && hit.T <= 2 * H && !(free && H > SHEET_FREE) && !layer, free, layer, by: r.TgovBy,
+      more: r.warnings.some((w) => w.code === 'spAnchorDeepToe' && w.params.more), // die Meldung rät zu einer weiteren Lage
+      T: hit.T, L: r.length, M: r.M, A: fin(r.A) ? r.A : null, n: m.sheetPile.anchored ? (isBeamWall(m) ? m.sheetPile.anchors.length : 1) : 0,
+      profile: best && best.name, steel: best && best.steel, patch: { ...patch, T: hit.T } };
+  };
+  const options = [];
+  const base = run({});
+  if (!base) return null;
+  if (base.T <= LIMITS.depth[1]) options.push({ kind: 'depth', ...base }); // tiefer nimmt die Eingabe nichts an: nur zum Vergleichen
+  // nur Massnahmen, die etwas bringen: mindestens 5 % kürzere Wand, oder erst damit reicht ein Profil
+  const shorter = (o) => o && o.T <= LIMITS.depth[1] && (o.L < 0.95 * base.L || (o.ok && !base.ok) || (base.more && o.kind === 'level' && o.T <= 0.95 * base.T + 0.01));
+  const add = (o) => { if (shorter(o)) options.push(o); };
+  const wet = fin(gws) && gws < H;
+  const water = { gws: Math.round((H + SHEET_DRY) * 100) / 100 };
+  // Anker: zuerst einer nach Kap. 8 bzw. eine Lage mehr. Reicht damit kein Profil, noch mehr Lagen, solange jede rund 2 m Wand
+  // hält. Der Durchlaufträger beginnt mit den Vorgaben der App, nicht mit früheren Einstellungen, die gerade niemand sieht
+  const n = beam ? sp.anchors.length : sp.anchored ? 1 : 0;
+  const start = emptyModel().sheetPile;
+  const levels = (count) => (beam ? { 'sheetPile.anchors': resizeAnchors(sp.anchors, count, H) } : {
+    'sheetPile.anchored': true, 'sheetPile.method': 'beam', 'sheetPile.anchors': suggestAnchors(H, count),
+    'sheetPile.foot': start.foot, 'sheetPile.overdig': start.overdig, 'sheetPile.loadFigure': start.loadFigure, 'sheetPile.loadFactor': start.loadFactor,
+  });
+  const held = (extra) => {
+    let last = null;
+    for (let count = n + 1; count <= Math.min(LIMITS.anchors, Math.max(n + 1, Math.floor(H / 2))); count++) {
+      const o = run({ ...(count === 1 ? { 'sheetPile.anchored': true, 'sheetPile.method': 'kap8' } : levels(count)), ...extra });
+      if (o) last = { kind: count === 1 ? 'anchor' : 'level', ...o };
+      if (o && o.ok) break;
+    }
+    return last;
+  };
+  if (fin(q) && q > 10) add({ kind: 'load', ...run({ q: 10 }) });
+  add(held({}));
+  if (wet) {
+    add({ kind: 'water', ...run(water) });
+    if (!options.some((o) => o.fits)) {
+      const both = held(water);
+      const L = Math.min(...options.filter((o) => o.ok).map((o) => o.L));
+      if (both && (both.fits || both.L < L - 0.1)) add({ ...both, kind: 'both' }); // zwei Massnahmen nur, wenn sie mehr bringen als eine
+    }
+  }
+  return { by: base.by, options };
 }

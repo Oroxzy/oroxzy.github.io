@@ -43,7 +43,7 @@
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine as sharedDimLine, extLine as sharedExtLine } from '../shared/dimension.js';
-import { fixedUp, sigmaCaseOf, sigmaDiffers } from './verdict.js';
+import { fixedUp, fixedShort, sigmaCaseOf, sigmaDiffers } from './verdict.js';
 import { soilClass } from './soil-classes.js';
 
 // Helle Zeichenfarben (Attribute); die dunklen Gegenstücke stehen in css/figure.css
@@ -1748,7 +1748,8 @@ function build(rawModel, ep, extraIn, viewIn) {
     if (zFoot - H > 1e-6) {
       zs.push(zFoot);
       // Stützmauer: T folgt aus der Mauerhöhe und H, ohne gültiges H also unbekannt
-      labels.push(validH || !geo ? [plainLabel(`T = ${fixed(zFoot - H, 2)}`), plainLabel(fixed(zFoot - H, 2))] : [plainLabel('T = –'), plainLabel('–')]);
+      const depth = sheetGov && T < sheetGov.T - 1e-6 ? fixedShort(T, sheetGov.T, 2) : fixed(zFoot - H, 2); // zu kurz: neben T_massg sichtbar kleiner
+      labels.push(validH || !geo ? [plainLabel(`T = ${depth}`), plainLabel(depth)] : [plainLabel('T = –'), plainLabel('–')]);
     }
     if (u > 1e-6) {
       zs.unshift(-u);

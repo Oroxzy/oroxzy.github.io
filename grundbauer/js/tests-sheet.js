@@ -18,7 +18,8 @@ import { betweenText } from './verdict.js';
 import { sheetSolution } from './solution-sheet.js';
 import { finalTex } from './solution-base.js';
 import { computeEarthPressure } from './earth-pressure.js';
-import { sheetHtml } from './app.js';
+import { sheetHtml, statusOf, sheetDepthOffer, sheetCaseChange, sheetSuggestItems, suggestBarHtml } from './app.js';
+import { drawFigure } from './figure.js';
 import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -269,6 +270,22 @@ function hydraulicGroup() {
   checks.push(check(near(h.treq, 3.56) && h.F === 0 && !h.ok, `Start mit T = 0: t_erf = 1.78·20/10 = 3.56 m (${f(h.treq)})`));
   h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 5, 10, 31)]));
   checks.push(check(h.treqInfinite && h.treq === Infinity && h.length === Infinity && hasCode(h.warnings, 'spHydTreqInfinite') && !hasCode(h.warnings, 'spHydWeightNonPositive') && !hasCode(h.warnings, 'spHydInsufficient'), 'γ = 10 → γ\' = 0: t_erf unendlich, nur ein Hinweis (kein „mindestens ∞ m“)'));
+  // Schichtgrenze zwischen Sohle und Wandfuss (30.12.2026): Gewicht bis zur Grenze gegen den vollen Wasserdruck
+  const layerNote = (o, list) => hyd(sheetModel({ H: 6, T: 9, ...o }, {}, list)).warnings.find((w) => w.code === 'spHydLayer');
+  const cap = (h2, gamma = 20, soil = undefined) => [{ ...layer(0, 'active', 6 + h2, gamma, 25), soil }, layer(1, 'active', 30, 21, 35)];
+  let note = layerNote({ gws: 1 }, cap(2));
+  checks.push(check(note && near(note.params.z, 8) && near(note.params.G, 40) && near(note.params.u, 70), 'Schichtgrenze 2 m unter der Sohle, GWS 1 m: Hinweis mit 2 · 20 = 40 gegen 10 · 7 = 70 kN/m²'));
+  checks.push(check(hyd(sheetModel({ H: 6, T: 9, gws: 1 }, {}, cap(2))).ok === true, 'Der Hinweis zur Schichtgrenze ändert F und den Nachweis nicht'));
+  checks.push(check(layerNote({ gws: 4 }, cap(1.99)) && !layerNote({ gws: 4 }, cap(2)) && !layerNote({ gws: 4 }, cap(3)), 'Grenze des Hinweises: 2 · 20 = 40 = 10 · 4 im Gleichgewicht kein Hinweis, 1 cm dünner schon'));
+  checks.push(check(!layerNote({ gws: 6.5 }, cap(2)) && !layerNote({ gws: null }, cap(2)) && !layerNote({ gws: 1, T: 1.9 }, cap(2)) && !layerNote({ gws: 1 }, [layer(0, 'active', 60, 20, 25)]), 'Kein Hinweis ohne Wasser über der Sohle, mit der Grenze unter dem Wandfuss oder ohne Schichtgrenze'));
+  checks.push(check(!layerNote({ gws: 1 }, cap(2, 20, 'GW')) && !layerNote({ gws: 1 }, cap(2, 20, 'GP')) && layerNote({ gws: 1 }, cap(2, 20, 'ML')) && layerNote({ gws: 1 }, cap(2, 20, 'GM')), 'Sauberer Kies (GW, GP) über der Grenze staut nicht: kein Hinweis; Silt und siltiger Kies schon'));
+  const over = (a, b) => layerNote({ gws: 1 }, [{ ...layer(0, 'active', 8, 19.5, 36), soil: a }, { ...layer(1, 'active', 30, 20, 26), soil: b }]);
+  checks.push(check(!over('SP', 'CL') && !over('SW', 'ML') && over('SP', undefined) && over('SP', 'GW') && over('CL', 'SP'), 'Sauberer Sand über Ton oder Silt staut nicht; ohne Klasse, über Kies oder umgekehrt bleibt der Hinweis'));
+  const twin = [layer(0, 'active', 8, 19.5, 36), layer(1, 'active', 40, 19.5, 36)];
+  checks.push(check(!layerNote({ gws: 1 }, twin) && layerNote({ gws: 1 }, [twin[0], { ...twin[1], c: 5 }]), 'Derselbe Boden in zwei Zeilen ist keine Schichtgrenze'));
+  note = layerNote({ gws: 1 }, [layer(0, 'active', 7, 20, 36), layer(1, 'active', 1, 20, 25), layer(2, 'active', 40, 21, 35)].map((l, k) => ({ ...l, soil: ['GP', 'ML', 'GP'][k] })));
+  checks.push(check(note && near(note.params.z, 8) && near(note.params.G, 40) && near(note.params.u, 70), 'Kies, Silt, Kies: Grenze unter dem Silt, das Gewicht des Kieses darüber zählt mit'));
+  checks.push(check(MESSAGES.spHydLayer({ z: 8, G: 39.8, u: 39.9 }).includes('39.9 kN/m² gegen 39.8 kN/m²') && MESSAGES.spHydLayer({ z: 8, G: 40, u: 70 }).includes('70 kN/m² gegen 40 kN/m²'), 'Druck und Gewicht stehen sichtbar verschieden da'));
   h = hyd(sheetModel({ H: 5, gws: null }));
   checks.push(check(!h.needed && h.reason === 'noGroundwater' && h.ok, 'Kein Grundwasser: kein Nachweis nötig'));
   h = hyd(sheetModel({ H: 5, gws: 5 }));
@@ -425,7 +442,7 @@ function messageGroup() {
     spCoefStale: { expected: 'verankert|Fall 3|phi 30', given: 'unverankert|Fall 1|phi 30' }, spCoefUnconfirmed: { expected: 'unverankert|Fall 2|phi 32.5' },
     spTargetInvalid: { depth: 7.488, reason: 'spLayered', layer: 2, side: 'active' }, spCaseChangesAtTgov: { case: 1, caseNew: 2, depth: 3.888 },
     spTBelowGov: { T: 1, Tgov: 3.888 }, spDepthCaseChanged: { case: 1, caseNew: 2, T: 3.89 },
-    spHydInsufficient: { F: 1.375, Fmin: 1.78, T: 2.5, treq: 3.2364 }, spHydFminInvalid: { value: null },
+    spHydInsufficient: { F: 1.375, Fmin: 1.78, T: 2.5, treq: 3.2364 }, spHydLayer: { z: 8, G: 40, u: 70 }, spHydFminInvalid: { value: null },
     spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },
     spCoefImplausible: { name: 'alpha', value: 2.4, lo: 1.83, hi: 2.06, phiLo: 30, phiHi: 32.5, between: true, perMille: false },
     spCantileverHigh: { H: 6.5, max: 5 }, spGammaOutside: { gamma: 17, min: 19, max: 21 },
@@ -723,6 +740,52 @@ function noteGroup() {
     const card = (r) => sheetHtml(r, { decimals: 2, T: 2 });
     checks.push(check(find(lacking, 'spSoilBehindShort') && near(lacking.Tgov, need.Tgov, 1e-12) && near(lacking.M, need.M, 1e-12) && card(lacking).includes(`nur bis ${fixed(H + 2.4, 2)} m eingegeben`), 'Boden hinter der Wand zu kurz: Hinweis und Karte, die Bemessung bleibt'));
     checks.push(check(!find(need, 'spSoilBehindShort') && !card(need).includes('hinter der Wand ist aber nur') && !find(run(front(H + 2.4, { continueLast: true })), 'spSoilBehindShort') && !find(run(front(H + need.Tgov)), 'spSoilBehindShort') && find(run(front(H + need.Tgov - 0.02)), 'spSoilBehindShort'), 'Reicht der Boden dahinter genau bis zum Fuss oder wird er fortgesetzt, fehlt der Hinweis'));
+
+    // T fehlt nur um Millimeter: Kopf, Karte und Knopf zeigen es (30.12.2026: „T = 1.38 m“ neben T_massg = 1.38 m, ohne Knopf)
+    const dry = (T) => sheetModel({ H, T, continueLast: false }, { gammaG: 1 }, [layer(0, 'active', 30, 20, 32.5)]);
+    const close = dry(Number((run(dry(2)).Tgov - 0.0015).toFixed(3)));
+    const shy = run(close);
+    const shyT = String(close.T);
+    const headOf = statusOf(close, { ep: computeEarthPressure(close), sheet: shy }, { earth: true, sheet: true });
+    const shyCard = sheetHtml(shy, { decimals: 2, T: close.T });
+    checks.push(check(shy.Tdelta < 0 && shy.Tdelta > -0.0025 && headOf.level === 'bad' && headOf.html.includes(`T = ${shyT} m`) && shyCard.includes(`T = ${shyT} m &lt; T`) && shyCard.includes('data-action="sheet-adopt"'),
+      `Es fehlen nur Millimeter (T = ${shyT} m): Kopf und Karte zeigen die kleinere Zahl, der Knopf ist da`));
+
+    // Auch mit vier Stellen unter der aufgerundeten Tiefe: Die Meldung zeigt die kleinere Zahl (Gegenprüfung 30.12.2026)
+    checks.push(check(message({ code: 'spTBelowGov', params: { T: 3.4199, Tgov: 3.42 } }).includes('T = 3.4199 m') && message({ code: 'spTBelowGov', params: { T: 3.4, Tgov: 3.42 } }).includes('T = 3.4 m'), 'T = 3.4199 m unter 3.42 m: Die Meldung rundet nicht auf 3.42 m'));
+
+    // T endet auf 5: gerundet stünde wieder dieselbe Zahl da; reicht T knapp, bietet auch die Karte nichts an (Prüfung 30.12.2026)
+    const five = sheetModel({ H: 3.6, T: 3.815 }, { gammaG: 1 }, [layer(0, 'active', 60, 20, 30)]);
+    const fiveRun = run(five);
+    const fiveCard = sheetHtml(fiveRun, { decimals: 2, T: five.T });
+    const fiveBar = suggestBarHtml(sheetSuggestItems(five.T, sheetDepthOffer(fiveRun)));
+    checks.push(check(near(fiveRun.Tgov, 3.816, 1e-9) && fiveCard.includes('T = 3.815 m &lt; T') && fiveBar.includes('3.815 m') && JSON.stringify(drawFigure(five, computeEarthPressure(five), { sheetPile: fiveRun }, { width: 900 })).includes('T = 3.815'), 'T = 3.815 m unter 3.816 m: Karte, Leiste und Skizze zeigen 3.815, nicht 3.82'));
+    const tight = sheetModel({ H: 6.26, T: 12 }, { gammaG: 1.35 }, [layer(0, 'active', 60, 20, 27.5)]);
+    checks.push(check(!sheetHtml(run({ ...tight, T: 12.671 }), { T: 12.671 }).includes('sheet-adopt') && sheetHtml(run({ ...tight, T: 12.7 }), { T: 12.7 }).includes('sheet-adopt'), 'T reicht knapp: auch in der Karte kein Knopf für die aufgerundete Tiefe'));
+
+    // Der Fall wechselt erst durch das Aufrunden auf cm: Knopf und Übernahme nennen dieselbe Tiefe (Prüfung 30.12.2026)
+    const edge = sheetModel({ H: 5.35, T: 1, gws: 6.75 }, { anchored: true, gammaG: 1 }, [layer(0, 'active', 60, 20, 35)]);
+    const edgeRun = run(edge);
+    const edgeAdopt = solveSheetPileDepth(edge);
+    checks.push(check(near(edgeRun.Tgov, 1.391, 1e-9) && edgeRun.caseAtTgov === 2 && edgeAdopt.ok && edgeAdopt.T > 1.8 && near(sheetDepthOffer(edgeRun), edgeAdopt.T, 1e-9) && message(find(edgeRun, 'spCaseChangesAtTgov')).includes('1.40 m gilt noch für Fall 1'), `Fallwechsel durch das Aufrunden: Der Knopf nennt ${fixed(sheetDepthOffer(edgeRun), 2)} m wie die Übernahme`));
+
+    // Eigene Beiwerte und Fallwechsel: Die Leiste verspricht nicht, dass T reicht (Gegenprüfung 30.12.2026)
+    const own = withCoef(sheetModel({ H: 3.8, T: 1, gws: 6 }, { gammaG: 1 }, [layer(0, 'active', 60, 20, 31)]), 2, 0.25);
+    const ownRun = run(own);
+    const asks = (w) => suggestBarHtml(sheetSuggestItems(own.T, sheetDepthOffer(ownRun), true, w));
+    const ownBar = asks(sheetCaseChange(ownRun));
+    checks.push(check(!solveSheetPileDepth(own).ok && ownBar.includes('data-action="sheet-adopt"') && ownBar.includes('die Beiwerte für Fall 2 eingeben') && !ownBar.includes('T ≥') && !ownBar.includes('nachgerechnet') && asks(null).includes('T ≥') && asks(null).includes('nachgerechnet')
+      && sheetCaseChange(run(sheetModel({ H: 3.8, T: 1, gws: 6 }, { gammaG: 1 }, [layer(0, 'active', 60, 20, 32.5)]))) === null, 'Eigene Beiwerte, neuer Fall: Die Leiste fragt nach den Beiwerten, statt „T ≥ T_massg“ zu versprechen'));
+
+    // Tiefer, als die Eingabe annimmt (200 m): kein Knopf
+    const abyss = [11, 10.5].map((gamma) => run(sheetModel({ H: 6, T: 2, gws: 0 }, { anchored: true, gammaG: 1 }, [layer(0, 'active', 400, gamma, 25)])));
+    checks.push(check(Number.isFinite(sheetDepthOffer(abyss[0])) && abyss[1].Tgov > 200 && !Number.isFinite(sheetDepthOffer(abyss[1])) && !sheetHtml(abyss[1], { T: 2 }).includes('sheet-adopt'), `T_massg = ${fixed(abyss[1].Tgov, 1)} m: kein Knopf, die Eingabe nimmt höchstens 200 m an`));
+
+    // Ausweg ohne Profil: „verankern“, bei der schon verankerten Wand „zusätzlich verankern“
+    const weak = [false, true].map((anchored) => { const m = sheetModel({ H: 9, T: 20, gws: 1 }, { anchored, gammaG: 1 }, [layer(0, 'active', 60, 20, 25)]); return { r: run(m), html: sheetSolution(m, null, run(m), { mode: 'exam', decimals: 2 }).html }; });
+    const textOf = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    checks.push(check(weak.every((w) => w.r.profiles.some((p) => !p.name)) && textOf(weak[0].html).includes('die Wand verankern oder abstützen') && textOf(weak[1].html).includes('die Wand zusätzlich verankern oder abstützen'),
+      'Kein Profil reicht: Der verankerten Wand rät der Lösungsweg, sie zusätzlich zu verankern'));
 
     // „(aufgerundet)“ nur, wenn der Wert davor mehr Stellen zeigt
     const ctx = (d) => ({ d });

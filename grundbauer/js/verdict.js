@@ -132,6 +132,13 @@ export function eavPlaced(wall) {
   return v.x > -g.b && v.x < Math.max(g.b, top) + g.b;
 }
 
+// Zu kleines Mass neben dem aufgerundeten erforderlichen (fixedUp): so viele Stellen, dass die gezeigte Zahl auch kleiner ist
+// (30.12.2026: „T = 1.38 m“ neben „T_massg = 1.38 m“). Nur für value < need
+export function fixedShort(value, need, d = 2) {
+  let k = d;
+  while (k < 6 && !(Number(fixed(value, k)) < Number(fixedUp(need, d)))) k += 1;
+  return fixed(value, k);
+}
 // { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
 export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {
   const d = verdictDigits(value, limit, ok, digits, kind, limitDigits);

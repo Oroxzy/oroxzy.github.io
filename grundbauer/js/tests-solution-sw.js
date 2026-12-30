@@ -657,7 +657,7 @@ function sheetGroups() {
     const big = sheetRun(sheetModel('spundwand-anker', { H: 14, T: 10 }, { coefBeta: 0.9 }));
     const bh = stepHtml(big.render('exam', 1).html, 'Profilvorschlag');
     const none = ['S240', 'S270', 'S355'].every((steel) => !big.sheet.profiles.some((p) => p.steel === steel && p.name));
-    audit.push(check(none && /kein Profil reicht/.test(bh) && /höhere Stahlsorte wählen, die Wand verankern oder abstützen/.test(givenText(bh)) && !/sol-details/.test(bh), 'kein Profil reicht: Hinweis, was zu tun ist; keine leere Reihen-Tabelle'));
+    audit.push(check(none && /kein Profil reicht/.test(bh) && /höhere Stahlsorte wählen, die Wand zusätzlich verankern oder abstützen/.test(givenText(bh)) && !/sol-details/.test(bh), 'kein Profil reicht: Hinweis, was zu tun ist; keine leere Reihen-Tabelle'));
     // B10: T überall mit denselben Stellen
     const longT = sheetRun(sheetModel('spundwand-anker', { T: 3.333 }));
     audit.push(check(texLines(longT.render('exam', 1).html).some((t) => t.startsWith("G' = (\\gamma - \\gamma_w) \\cdot T = (20 - 10) \\cdot 3.333")), 'T = 3.333 m: auch im Grundbruch mit drei Stellen'));

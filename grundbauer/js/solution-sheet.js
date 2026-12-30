@@ -559,9 +559,10 @@ function profileStep(ctx, sheet) {
     body += `<div class="sol-res gb-res-text gb-res-picks" data-verdict="${ok ? 'ok' : 'bad'}">${picks}</div>`;
   }
   if (steels.some((steel) => !best[steel])) {
+    // eine schon verankerte Wand: „zusätzlich“ (30.12.2026)
     body += given(tx(
-      'Wo kein Profil reicht: höhere Stahlsorte wählen, die Wand verankern oder abstützen (kleineres Moment) oder ein stärkeres Profil aus einem eigenen Katalog nehmen.',
-      'Where no section is enough: choose a higher steel grade, anchor or prop the wall (smaller moment) or take a stronger section from your own catalogue.',
+      `Wo kein Profil reicht: höhere Stahlsorte wählen, die Wand ${sheet.anchored ? 'zusätzlich ' : ''}verankern oder abstützen (kleineres Moment) oder ein stärkeres Profil aus einem eigenen Katalog nehmen.`,
+      `Where no section is enough: choose a higher steel grade, ${sheet.anchored ? 'add another anchor or prop' : 'anchor or prop the wall'} (smaller moment) or take a stronger section from your own catalogue.`,
     ));
   }
   // Übersicht aller Reihen (Auswahlhilfe, kein weiterer Nachweis); entfällt, wenn keine Reihe ein Profil hat

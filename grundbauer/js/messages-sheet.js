@@ -30,6 +30,13 @@ const rUp = (value, o = {}) => {
   const d = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
   return fixedUp(value, d).replace('-', '−');
 };
+// Eingegebene Tiefe, die nicht reicht: so viele Stellen, dass sie sichtbar unter der aufgerundeten liegt („3.4199“ statt „3.42“)
+const under = (value, need, o = {}) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return n(value);
+  let d = 3;
+  while (d < 6 && !(Number(value.toFixed(d)) < Number(rUp(need, o)))) d += 1;
+  return n(value, d);
+};
 // Zwei Zahlen für „a ist tiefer als b“: a aufgerundet, b gerundet; sähen sie gleich aus, stehen beide mit mehr Stellen da
 const above = (a, b, o = {}) => {
   const d0 = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
@@ -364,12 +371,12 @@ export const MESSAGES = {
   spCaseChangesAtTgov: (p, o) => {
     if (!p.table) {
       return L(
-        `Mit der massgebenden Einbindetiefe ${r(p.depth, o)} m gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: Einbindetiefe übernehmen und die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
-        `With the governing embedment depth of ${r(p.depth, o)} m, case ${s(p.caseNew)} applies instead of case ${s(p.case)}: adopt the embedment depth and enter the coefficients for case ${s(p.caseNew)}.`);
+        `Mit der massgebenden Einbindetiefe ${rUp(p.depth, o)} m gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: Einbindetiefe übernehmen und die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
+        `With the governing embedment depth of ${rUp(p.depth, o)} m, case ${s(p.caseNew)} applies instead of case ${s(p.case)}: adopt the embedment depth and enter the coefficients for case ${s(p.caseNew)}.`);
     }
     const head = L(
-      `Die massgebende Einbindetiefe ${r(p.depth, o)} m gilt noch für Fall ${s(p.case)}; so tief gilt aber Fall ${s(p.caseNew)}.`,
-      `The governing embedment depth of ${r(p.depth, o)} m still belongs to case ${s(p.case)}; at that depth, however, case ${s(p.caseNew)} applies.`);
+      `Die massgebende Einbindetiefe ${rUp(p.depth, o)} m gilt noch für Fall ${s(p.case)}; so tief gilt aber Fall ${s(p.caseNew)}.`,
+      `The governing embedment depth of ${rUp(p.depth, o)} m still belongs to case ${s(p.case)}; at that depth, however, case ${s(p.caseNew)} applies.`);
     if (p.blocked) {
       const why = REASONS[p.blocked.reason];
       const to = typeof p.blocked.depth === 'number' ? r(p.blocked.depth, o) : '';
@@ -418,9 +425,19 @@ export const MESSAGES = {
         `Auflast q = ${n(p.q, 2)} kN/m² statt 10 kN/m²: Die Beiwerte aus Kap. 8 gelten für 10 kN/m². Die App rechnet mit der fiktiven Höhe H′ = H − 0.5 m + q/γ = ${r(p.Hfict, o)} m.${below ? ' H′ ist damit kleiner als H: Länge und Moment fallen kleiner aus als mit 10 kN/m².' : ''}${tDe}${lowDe}`,
         `Surcharge q = ${n(p.q, 2)} kN/m² instead of 10 kN/m²: the coefficients from chapter 8 apply to 10 kN/m². The app uses the fictitious height H′ = H − 0.5 m + q/γ = ${r(p.Hfict, o)} m.${below ? ' H′ is therefore smaller than H: length and moment come out smaller than with 10 kN/m².' : ''}${tEn}${lowEn}`);
   },
+  // 30.12.2026: F zählt den Boden bis zum Wandfuss; eine dichte Schicht darüber kann vorher aufbrechen. So viele Stellen, dass
+  // Druck und Gewicht verschieden dastehen
+  spHydLayer: (p, o) => {
+    const d = [0, 1, 2].find((k) => r(p.u, { decimals: k }) !== r(p.G, { decimals: k })) ?? 3;
+    const u = r(p.u, { decimals: d });
+    const G = r(p.G, { decimals: d });
+    return L(
+      `Schichtgrenze ${r(p.z, o)} m unter Gelände: Ist die Schicht darüber dichter als die darunter, drückt das Wasser von unten gegen sie (${u} kN/m² gegen ${G} kN/m² Gewicht). Die Sohle kann dann aufbrechen, auch wenn F erfüllt ist: Wasser unter dieser Schicht entspannen.`,
+      `Layer boundary ${r(p.z, o)} m below ground: if the layer above is tighter than the one below, the water pushes up against it (${u} kN/m² against ${G} kN/m² weight). The base can then heave even if F is satisfied: relieve the water below this layer.`);
+  },
   spTBelowGov: (p, o) => `${L(
-    `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${rUp(p.Tgov, o)} m.`,
-    `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${rUp(p.Tgov, o)} m.`)}${p.two ? ` ${twoText(p.two, o)}` : ''}`,
+    `Die eingegebene Einbindetiefe T = ${under(p.T, p.Tgov, o)} m ist kleiner als die massgebende Einbindetiefe ${rUp(p.Tgov, o)} m.`,
+    `The entered embedment depth T = ${under(p.T, p.Tgov, o)} m is smaller than the governing embedment depth of ${rUp(p.Tgov, o)} m.`)}${p.two ? ` ${twoText(p.two, o)}` : ''}`,
   // zwei stimmige Tiefen nach Kap. 8, die eingegebene reicht für die kleinere (Entscheid 26.12.2026: Rechnung lassen, ein Satz dazu)
   spTwoDepths: (p, o) => twoText(p, o),
   spDepthSmall: (p, o) => L(

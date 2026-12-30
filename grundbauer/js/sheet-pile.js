@@ -24,7 +24,7 @@
 //   q < 10 kN/m² ist H′ < H, und L = γ_G·α·H′ gilt für eine Wand der Höhe H′ – mit L − H fehlten 0.5 m − q/γ. Bei
 //   q ≥ 10 kN/m² bleibt T_erf = L − H (H′ ≥ H, sichere Seite).
 
-import { GAMMA_W, STEELS, activeLayers, passiveLayers, isBeamWall } from './model.js';
+import { GAMMA_W, STEELS, LIMITS, activeLayers, passiveLayers, isBeamWall, resizeAnchors } from './model.js';
 import { computeAnchoredWall, soilDepth } from './anchored-wall.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
 import { KAP8 } from './kap8-table.js';
@@ -258,6 +258,15 @@ export function suggestProfiles(Wreq, list = PROFILES) {
 
 // ---------- Hydraulischer Grundbruch ----------
 
+// Kann sich Wasser unter der oberen Schicht stauen? Nicht unter sauberem Kies, nicht unter sauberem Sand über einer Schicht mit
+// Feinanteil und nicht, wenn beide Zeilen derselbe Boden sind. Ohne Klasse bleibt es offen: Dann gilt der Hinweis
+const CLEAN = { GW: 2, GP: 2, SW: 1, SP: 1 };
+function mayConfine(upper, lower) {
+  const clean = CLEAN[upper.soil] || 0;
+  if (clean === 2 || (clean === 1 && lower.soil && !CLEAN[lower.soil])) return false;
+  return !(upper.gamma === lower.gamma && upper.phi === lower.phi && (upper.c || 0) === (lower.c || 0) && (upper.soil || '') === (lower.soil || ''));
+}
+
 // Desktop HydraulischerGrundbruch.Berechne: nur bei 0 ≤ GWS < H. h_w = H − GWS, G' = Σ (γ − γ_w)·Δz über H … H + T,
 // F = G' / (γ_w·h_w) ≥ F_min. Erforderliche Tiefe schichtweise aus Σ G' = F_min·γ_w·h_w; die unterste Schicht gilt
 // darunter weiter; ohne γ' > 0 ist sie unendlich. ep (Erddruck) wird nicht gebraucht.
@@ -323,6 +332,17 @@ export function hydraulicFailure(model, ep = null) { // eslint-disable-line no-u
   res.F = G / (GAMMA_W * res.hw);
   res.ok = res.F >= res.Fmin - 1e-12;
   if (res.hSum > 0 && G <= 0) res.warnings.push({ code: 'spHydWeightNonPositive', params: { Gp: G } });
+
+  // Schichtgrenze über dem Wandfuss: Ist die obere Schicht dichter, wirkt an ihrer Unterseite der volle Wasserdruck
+  // (Prüfung 30.12.2026). Tiefere Grenzen als der Wandfuss sind mit F ≥ F_min gesichert (F_min ≥ 1)
+  let weight = 0;
+  const entered = (layer) => ({ ...layer, ...(model.layers || []).find((item) => item.id === layer.layerId) });
+  for (const [i, layer] of res.layers.slice(0, -1).entries()) {
+    weight += layer.gamma * layer.h;
+    if (!mayConfine(entered(layer), entered(res.layers[i + 1]))) continue;
+    const u = GAMMA_W * (layer.bottom - gws);
+    if (weight < u - 1e-9) { res.warnings.push({ code: 'spHydLayer', params: { z: layer.bottom, G: weight, u } }); break; }
+  }
 
   // erforderliche Einbindetiefe schichtweise (Desktop BerechneErforderlicheEinbindtiefe)
   res.Greq = res.Fmin * GAMMA_W * res.hw;
@@ -469,6 +489,15 @@ function soleLoadNote(r, model, counts) {
 // Durchlaufträger mit 1 bis 5 Ankern statt der Tabelle Kap. 8: beliebige Schichten, Kohäsion und Ankerlagen. A und M sind
 // die grössten Werte aus allen Bauzuständen, T_erf ist die Tiefe, in der der Boden das Fussauflager hält (ohne Fussauflager:
 // nur der Endzustand, T_erf = 0).
+// Eine Ankerlage mehr, gesetzt wie bei der Auswahl der Anzahl (resizeAnchors): Wird die Einbindetiefe um mindestens 5 % kleiner?
+const ANCHOR_GAIN = 0.05;
+function moreAnchorHelps(model, Tgov, tHyd) {
+  const anchors = model.sheetPile.anchors;
+  if (anchors.length >= LIMITS.anchors || !finite(Tgov)) return false;
+  const next = computeAnchoredWall({ ...model, sheetPile: { ...model.sheetPile, anchors: resizeAnchors(anchors, anchors.length + 1, model.H) } });
+  return !next.errors.length && finite(next.Treq) && Math.max(next.Treq, tHyd || 0) <= (1 - ANCHOR_GAIN) * Tgov;
+}
+
 function beamDesign(r, model) {
   const { H, T } = model;
   const err = (code, params = {}) => r.errors.push({ code, params });
@@ -503,6 +532,9 @@ function beamDesign(r, model) {
     r.Tgov = deeper ? tHyd : wall.Treq;
     r.TgovBy = deeper ? 'hydraulic' : wall.foot === 'none' ? 'free' : 'support';
     r.length = finite(r.Tgov) ? r.u + H + r.Tgov : Infinity;
+    // zu einem weiteren Anker nur raten, wenn er die Wand auch kürzer macht: nachgerechnet (Prüfung 30.12.2026)
+    const deepToe = wall.warnings.find((item) => item.code === 'spAnchorDeepToe');
+    if (deepToe && deepToe.params.more) deepToe.params.more = !deeper && moreAnchorHelps(model, r.Tgov, tHyd);
     // bis zum Wandfuss muss der Boden eingegeben sein, sonst liesse sich die Tiefe nicht übernehmen (wie spTargetInvalid)
     // Mit eigenen Schichten vor der Wand zählt auch der Boden dahinter: Er muss selbst bis zum Fuss reichen (Rechenprüfung 26.12.2026)
     const covered = soilDepth(model);
@@ -698,7 +730,9 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
         }
       }
       if (r.Tgov !== null) {
-        r.caseAtTgov = sheetPileCase(H, r.Tgov, gws);
+        // Übernommen wird die auf cm aufgerundete Tiefe: Wechselt der Fall erst durch das Aufrunden, zählt das auch (Prüfung 30.12.2026:
+        // Der Knopf sagte 1.40 m, übernommen wurden 1.88 m)
+        r.caseAtTgov = sheetPileCase(H, T < r.Tgov - 1e-6 ? ceilTo(r.Tgov, 0.01) : r.Tgov, gws);
         r.Tdelta = T - r.Tgov;
         if (r.caseAtTgov !== r.case) {
           // Mit T_gov gilt ein anderer Grundwasserfall, T_gov passt also nicht zu seinem eigenen Fall. Mit der Tabelle

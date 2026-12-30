@@ -318,6 +318,20 @@ function limitGroup() {
   checks.push(check(resizeAnchors([1.5, 4.5], 3, 5).join() === suggestAnchors(5, 3).join() && resizeAnchors([1.2, 3.9], 1, NaN).join() === '1.2', 'Kein Platz unter dem letzten Anker: neu verteilen; ohne Wandhöhe bleiben eigene Tiefen'));
   const toe = computeAnchoredWall(wall({ H: 6, gws: 1.5 }, { anchors: [1.5] }, [layer(0, 60, 19, 28)]));
   checks.push(check(toe.Treq > 6 && has(toe, 'spAnchorDeepToe') && !has(computeAnchoredWall(wall()), 'spAnchorDeepToe'), `Einbindetiefe grösser als H: Hinweis (${f(toe.Treq, 2)} m)`));
+  // Verlangt der Grundbruch mehr als das Fussauflager, hilft ein Anker mehr nicht: Der Hinweis rät dann nur zum Absenken (30.12.2026)
+  {
+    const deep = (gws, anchors) => computeSheetPile(wall({ H: 7, T: 9, gws }, { anchors }, [layer(0, 40, 20, 32)]));
+    const params = (r) => r.warnings.find((w) => w.code === 'spAnchorDeepToe')?.params;
+    const [two, three] = [deep(0, [1.5, 4.5]), deep(0, suggestAnchors(7, 3))];
+    checks.push(check(two.TgovBy === 'hydraulic' && near(two.Tgov, three.Tgov) && three.Treq < two.Treq && params(two)?.more === false && params(two).water === true
+      && !text('spAnchorDeepToe', params(two)).includes('zusätzlichen Anker') && text('spAnchorDeepToe', params(two)).includes('abgesenktem Grundwasser'),
+    `Grundbruch massgebend: kein Rat zu einem weiteren Anker (T_massg ${f([two.Tgov, three.Tgov], 2)} m mit 2 und 3 Lagen)`));
+    // Rat zu einem weiteren Anker nur, wenn er nachgerechnet hilft (Prüfung 30.12.2026)
+    const [one, two2, three2, four] = [1, 2, 3, 4].map((n) => computeSheetPile(wall({ H: 7, T: 9, gws: 2.5 }, { anchors: suggestAnchors(7, n) }, [layer(0, 40, 20, 27)])));
+    const worse = [2, 3].map((n) => computeSheetPile(wall({ H: 5.1, T: 9, gws: 0 }, { anchors: suggestAnchors(5.1, n), gammaG: 1.35, foot: 'zero' }, [layer(0, 40, 20, 27.5)])));
+    checks.push(check([one, two2, three2].every((r) => r.TgovBy === 'support' && params(r)) && params(one).more && params(two2).more && !params(three2).more && !params(four).more
+      && three2.Treq < 0.95 * two2.Treq && four.Treq > 0.95 * three2.Treq && worse[1].Tgov > worse[0].Tgov && params(worse[0]) && !params(worse[0]).more, `Weiterer Anker nur empfohlen, wenn er die Wand um 5 % kürzer macht (T_erf ${f([one.Treq, two2.Treq, three2.Treq, four.Treq], 2)} m)`));
+  }
   checks.push(check(has(computeAnchoredWall(wall({}, { anchors: [5.5, 7.5] })), 'spAnchorDigHigh') && !has(computeAnchoredWall(wall({}, { anchors: [4.5, 7.5] })), 'spAnchorDigHigh'), 'Voraushub über 5 m ohne Anker: Hinweis'));
   const slack = computeAnchoredWall(wall({ gws: null }, { anchors: [1, 1.4, 7] }));
   checks.push(check(has(slack, 'spAnchorSlack') && slack.stages.every((s) => s.kind !== 'beam' || s.anchors.every((a) => a.A >= -1e-6)), 'Ein Anker mit rechnerischem Druck trägt nicht mit und wird gemeldet'));
