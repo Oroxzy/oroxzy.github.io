@@ -55,10 +55,7 @@
 .hv-lit { fill: none; stroke-linejoin: round; }
 .hv-lit.edge { stroke: #14121a; stroke-width: 10; }
 .hv-lit.line { stroke: #ffffff; stroke-width: 5; fill: rgba(255, 255, 255, 0.3); }
-/* kurz einblenden, in Stufen; nur Füllung und Strich, keine Ebene über den Figuren (board.js, Kommentar zu play) */
-html:not([data-motion="off"]) .layer-hover.hv-in :is(line, polygon, path, rect) { animation: hv-in 0.12s steps(3, end); }
 html:not([data-motion="off"]) .hv-lit.line { animation: hv-lit 0.5s steps(2, jump-none) 2; }
-@keyframes hv-in { from { fill-opacity: 0.3; stroke-opacity: 0.3; } }
 
 /* ---------- Tafel „Erklärung“: Text zur Figur ---------- */
 /* Neben dem Brett steht die Tafel zuoberst, solange der Haken an ist (app.js seatExplain liest --relations-first): Dort sieht man ihren Text

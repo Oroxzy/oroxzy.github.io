@@ -3,8 +3,10 @@
 // (relation-memo.js), die Sätze kommen aus relation-words.js; hier wird nur gezeichnet und bedient. Nichts davon wird gesprochen.
 // Auf dem Brett: Rauten und Eckklammern wie bei der gewählten Figur, dazu Linien: roter Pfeil = greift an, volle Linie = deckt die Figur,
 // gepunktete Linie = wird von ihr gedeckt. Linien lassen die Zugrauten frei, Springer gehen ums Eck, Nachbarn bekommen keine (dort genügt das Zeichen).
+// Gezeigt wird sofort, sobald die Maus auf einer Figur ist; nur wenn sie schnell über das Brett fliegt, erst wo sie langsamer wird (RUSH).
 // Die Zeichen auf dem Brett gehen 120 ms nach dem Verlassen weg; der Text der Figur bleibt noch KEEP_MS in der Tafel stehen. Fährt die Maus
-// in dieser Zeit auf die Tafel, kommen die Zeichen zurück und bleiben, solange sie dort ist. Nach einem Zug steht der alte Text blass da,
+// in dieser Zeit auf die Tafel, kommen die Zeichen zurück und bleiben, solange sie dort ist. Auf dem Weg dorthin fährt sie oft über andere
+// Figuren: In der Tafel steht dann wieder die, auf der sie zuletzt geruht hat (rested); die Zeichen der gestreiften gehen dabei sofort weg. Nach einem Zug steht der alte Text blass da,
 // bis klar ist, was unter der Maus steht. Ist die Partie zu Ende (matt, patt), wird nichts gezeigt.
 // HoverView zeichnet in zwei eigene Ebenen des Bretts (unter und über den Figuren, wie Marks in why-show.js) und meldet über onChange,
 // was gerade gilt; HoverPanel schreibt daraus den Text in die Tafel „Erklärung“. Ausgeschaltet gibt es weder Ebenen noch Takt, und am
@@ -16,11 +18,12 @@ import { el } from './board.js';
 import { RelationMemo } from './relation-memo.js';
 import { relationWords, landingWords } from './relation-words.js';
 
-// SHOW_MS: die erste Figur, SWITCH_MS: von einer zur nächsten. Kurz genug, dass es sofort wirkt; solange die Maus noch fährt, wartet der Wechsel
-// (PASSING_MS): Sonst flackert es quer übers Brett, und auf dem Weg zur Tafel stünde dort plötzlich eine andere Figur
-export const SHOW_MS = 80, SWITCH_MS = 60, HIDE_MS = 120, KEEP_MS = 3000, DIM_MS = 500;      // DIM_MS: so lange steht nach einem Zug der alte Text blass da, dann gilt wieder die Erklärung
+export const HIDE_MS = 120, KEEP_MS = 3000, DIM_MS = 500;      // DIM_MS: so lange steht nach einem Zug der alte Text blass da, dann gilt wieder die Erklärung
 const TICK_MS = 30;                      // so oft wird nachgesehen, ob ein Zug läuft, gezogen wird oder etwas anderes das Brett braucht
-const PASSING_MS = 45, PASSING_TRIES = 5;      // die Maus ist noch unterwegs: so oft wird mit dem Wechsel auf eine andere Figur gewartet
+// RUSH: So schnell (Felder je Sekunde) fliegt die Maus nur vorbei, das flackerte bloss. Bleibt sie danach plötzlich stehen, gilt nach RUSH_MS doch, wo sie steht
+export const RUSH = 14, RUSH_MS = 40;
+const TRAIL_MS = 30;                   // über diese Zeit wird das Tempo gemessen
+export const REST_MS = 150, REST_ZONE = 0.15;      // so lange in einem so kleinen Umkreis (in Feldern): Die Maus ruht
 const DOT = 3;                         // eine Einheit der Zeichen in Einheiten des Bretts
 const CUT_MAX = 48, CUT_GAP = 4;      // Text der Tafel über der Nachbartafel: So hohe Zeilen deckt er noch ganz zu, mit so viel Luft darunter
 
@@ -92,6 +95,11 @@ export function iconNode(name, tone = '') {
   return svg;
 }
 
+// Tempo in Feldern je Sekunde; ohne Vorgeschichte (die Maus kommt eben erst oder hat geruht): 0
+export function paceOf(trail) {
+  const first = trail[0], last = trail[trail.length - 1];
+  return trail.length < 2 || last.at <= first.at ? 0 : 1000 * Math.hypot(last.x - first.x, last.y - first.y) / (last.at - first.at);
+}
 
 export class HoverView {
   // board: () => das Brett; chess: () => die Stellung; you: () => deine Farbe ('w' | 'b')
@@ -122,7 +130,6 @@ export class HoverView {
     this.held = false;         // die Maus liegt auf der Tafel: nichts wegnehmen
     this.lit = [];             // Felder, die eine Zeile der Tafel aufleuchten lässt
     this.litKind = '';
-    this.fresh = false;        // eben aus dem Nichts erschienen: kurz einblenden
     this.signature = '';
     this.key = '';
     this.busy = '';            // lief beim letzten Nachsehen ein Zug, galt eine Sperre?
@@ -131,7 +138,10 @@ export class HoverView {
     this.live = null;          // was gerade auf dem Brett gezeigt wird (Zustand für die Tafel)
     this.lastLive = null;
     this.ended = undefined;    // Partie zu Ende?
-    this.moved = 0;            // wann sich die Maus zuletzt bewegt hat
+    this.trail = [];           // die letzten Orte der Maus: { x, y, at }, für das Tempo
+    this.came = true;          // sie kommt eben erst aufs Brett: Das Tempo kennt erst die zweite Meldung
+    this.spot = null;          // wo und seit wann sie ruht
+    this.rested = null;        // { square, at }: die Figur, auf der sie zuletzt geruht hat
     this.dimTimer = 0;
     this.dimOver = false;
     this.timer = 0;            // der Takt (watch)
@@ -170,15 +180,39 @@ export class HoverView {
     const track = (event) => {
       if (event.pointerType === 'touch') { this.finger = this.board().drag ? { clientX: event.clientX, clientY: event.clientY } : null; if (this.finger) this.update(); return; }
       this.pointer = { clientX: event.clientX, clientY: event.clientY };
-      if (event.type === 'pointermove') this.moved = performance.now();
+      this.follow(event);
       this.update();
     };
     svg.addEventListener('pointermove', track, { signal });
     // vor dem Brett erfahren, wo geklickt wird: Zieht der Klick eine Figur, fragt reset schon nach dem Feld unter der Maus
     svg.addEventListener('pointerdown', (event) => { if (event.pointerType !== 'touch') this.pointer = { clientX: event.clientX, clientY: event.clientY }; }, { capture: true, signal });
     svg.addEventListener('pointerdown', (event) => { this.touch = event.pointerType === 'touch'; if (!this.touch) track(event); }, { signal });
-    svg.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') { this.pointer = null; this.update(); } }, { signal });
+    svg.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') { this.settle(); this.pointer = null; this.trail = []; this.came = true; this.spot = null; this.back(); this.update(); } }, { signal });
     for (const type of ['pointerup', 'pointercancel']) svg.addEventListener(type, () => { this.finger = null; queueMicrotask(() => this.update()); }, { signal });
+  }
+
+  // Tempo und Ruhe der Maus; Masse in Feldern, damit es auf jedem Bildschirm gleich gilt
+  follow(event) {
+    const at = performance.now(), [x, y] = this.board().point(event).map((one) => one / 100);
+    this.settle(at);
+    if (this.trail.length) this.came = false;
+    if (!this.spot || Math.hypot(x - this.spot.x, y - this.spot.y) > REST_ZONE) this.spot = { x, y, at };
+    this.trail = [...this.trail.filter((one) => at - one.at <= TRAIL_MS), { x, y, at }];
+  }
+  get pace() { return paceOf(this.trail); }
+  // hat die Maus bis eben auf der gezeigten Figur geruht?
+  settle(at = performance.now()) { if (this.spot && at - this.spot.at >= REST_MS && this.shown?.source === 'hover') this.rested = { square: this.shown.square, at }; }
+  // die Figur, zu der die Tafel zurückkehrt, wenn die Maus vom Brett geht: die letzte, auf der sie geruht hat, nicht die zuletzt gestreifte
+  get anchor() { return this.rested && performance.now() - this.rested.at < KEEP_MS && this.board().pieces.has(this.rested.square) ? this.rested.square : null; }
+  // Nur der Text wechselt; die Zeichen kommen erst zurück, wenn die Maus wirklich auf die Tafel fährt (hold)
+  back() {
+    const { anchor } = this, now = this.shown?.square ?? this.memory?.square;
+    if (!anchor || !now || anchor === now || this.shown?.source === 'select' || this.isBusy() || !this.free()) return;
+    this.show(anchor, 'hover');
+    this.draw();
+    this.remember();
+    this.shown = null;
+    this.draw();
   }
 
   // Der Takt läuft nur, solange etwas zu sehen oder zu erwarten ist: Maus über dem Brett, Figur gezeigt, Text in der Tafel, neue Stellung.
@@ -210,7 +244,7 @@ export class HoverView {
   }
   forget() { clearTimeout(this.memory?.timer); this.memory = null; }
   // die Tafel braucht ihren Platz für etwas anderes (Legende): Der stehengebliebene Text und eine von ihr zurückgeholte Figur gehen weg
-  dismiss() { this.forget(); if (this.shown?.source === 'panel') this.shown = null; this.update(); }
+  dismiss() { this.forget(); this.rested = null; if (this.shown?.source === 'panel') this.shown = null; this.update(); }
   // eine Zeile der Tafel liegt unter der Maus: Ihre Felder leuchten auf, ihre Linien und Zeichen bleiben, die der anderen Zeilen treten zurück
   highlight(squares, kind = '') { if (!this.on) return; this.lit = squares || []; this.litKind = squares ? kind : ''; this.draw(); }
   // das Brett hat eine Figur gewählt oder die Wahl aufgehoben (options.onSelect)
@@ -221,6 +255,7 @@ export class HoverView {
     this.epoch++;
     this.cancel();
     this.forget();
+    this.rested = null;
     this.ended = this.chess().isGameOver();
     if (this.ended) this.memo.stop(); else this.memo.warm();
     this.settling = true;
@@ -241,7 +276,6 @@ export class HoverView {
     const info = this.ended ? null : this.memo.piece(square);
     this.forget();
     if (!info || info.over) { this.shown = null; return; }
-    this.fresh = !this.shown;
     this.shown = { square, source, info, words: relationWords(info, this.you()) };
   }
 
@@ -251,11 +285,12 @@ export class HoverView {
     const board = this.board(), busy = this.isBusy(), free = this.free(), dragging = Boolean(board.drag?.image);
     this.busy = `${busy}|${free}`;
     // eine Sperre gilt: Alles verschwindet sofort, auch der Text in der Tafel
-    if (!free) { this.cancel(); this.forget(); this.shown = null; this.preview = null; this.settling = false; return this.draw(); }
+    if (!free) { this.cancel(); this.forget(); this.rested = null; this.shown = null; this.preview = null; this.settling = false; return this.draw(); }
     const at = this.pointer || this.finger, over = at ? board.squareAt(at) : null;
     const selected = board.selected && board.pieces.has(board.selected) ? board.selected : null;
     if (selected) {
       this.settling = false;
+      this.rested = null;
       this.cancel();
       if (this.shown?.square !== selected || this.shown.source !== 'select') this.memo.aim(selected);      // die Zielfelder im Voraus: Gleich fährt die Maus dorthin
       if (this.shown?.square !== selected) this.show(selected, 'select'); else this.shown.source = 'select';
@@ -280,18 +315,17 @@ export class HoverView {
     if (this.shown?.source === 'select') { if (wanted === this.shown.square) this.shown.source = 'hover'; else this.shown = null; }
     if (this.shown && busy) this.shown = null;
     if (wanted === (this.shown?.square ?? null)) { this.cancel(); return this.draw(); }
-    if (this.pending && this.pending.square === wanted) return this.draw();
-    clearTimeout(this.pending?.timer);
-    const arm = (wait, tries) => setTimeout(() => {
-      // steht schon ein Text da und die Maus fährt nur über die Figur hinweg (zur Tafel), wechselt er noch nicht
-      if (wanted && (this.shown || this.memory) && performance.now() - this.moved < PASSING_MS && tries < PASSING_TRIES) { this.pending.timer = arm(PASSING_MS, tries + 1); return; }
+    // auf einer Figur: sofort, ausser die Maus fliegt vorbei. Der Wecker holt es nach, wenn sie danach ohne weitere Meldung stehen bleibt
+    if (wanted && !this.came && this.pace < RUSH) { this.cancel(); this.show(wanted, 'hover'); return this.draw(); }
+    if (this.pending?.square === wanted) { if (!wanted) return this.draw(); clearTimeout(this.pending.timer); } else this.cancel();
+    this.pending = { square: wanted, timer: setTimeout(() => {
       this.pending = null;
-      if (!wanted) { if (this.held) return this.tell(); this.remember(); this.shown = null; return this.draw(); }
-      if (this.isBusy() || !this.board().pieces.has(wanted) || this.board().selected) return this.update();
-      this.show(wanted, 'hover');
-      this.update();
-    }, wait);
-    this.pending = { square: wanted, timer: arm(wanted ? (this.shown ? SWITCH_MS : SHOW_MS) : HIDE_MS, 0) };
+      if (wanted) { this.trail = []; this.came = false; return this.update(); }
+      if (this.held) return this.tell();
+      this.remember();
+      this.shown = null;
+      this.draw();
+    }, wanted ? RUSH_MS : HIDE_MS) };
     this.draw();
   }
 
@@ -510,9 +544,7 @@ export class HoverView {
     this.framed = new Set(shown ? [...shown.info.takes.map(({ to }) => to), ...(shown.source === 'select' ? [shown.square] : [])] : []);      // Felder mit Eckklammern
     // gewählte Figur, und in der Tafel liegt eine Zeile unter der Maus, die nicht von Zügen handelt: Die Punkte des Bretts treten zurück
     board.svg.classList.toggle('hv-moves-back', Boolean(shown && shown.source === 'select' && !preview && !dragging && this.focus && this.focus !== 'move' && this.focus !== 'take'));
-    if (!shown) { this.fresh = false; this.live = null; return this.tell(); }
-    for (const layer of [this.under, this.over]) layer.classList.toggle('hv-in', this.fresh);
-    this.fresh = false;
+    if (!shown) { this.live = null; return this.tell(); }
     const { info, words, square } = shown, sign = words.verdict.sign;
     this.icons = el('g', { class: 'hv-icons' });
     // Linien lassen um die Zugrauten eine Lücke

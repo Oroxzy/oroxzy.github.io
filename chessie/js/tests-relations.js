@@ -4,7 +4,7 @@ import { Chess } from '../vendor/chess.js/chess.js';
 import { relations, landing } from './relations.js';
 import { relationWords, landingWords } from './relation-words.js';
 import { RelationMemo, KEPT } from './relation-memo.js';
-import { ICONS, outline } from './hover-view.js';
+import { HoverView, ICONS, outline, paceOf, RUSH, REST_MS } from './hover-view.js';
 
 export function relationsTests(checkAll) {
   const check = (name, got, want) => checkAll(`Angriff und Deckung: ${name}`, got, want);
@@ -99,6 +99,13 @@ export function relationsTests(checkAll) {
     for (let n = 1; n < 40; n++) { game = open(`4k3/8/8/8/8/8/8/4K3 w - - 0 ${n}`); memo.warm(); run(); }
     check('Gedächtnis: höchstens so viele Stellungen, die älteste fällt weg', [memo.kept.size, memo.kept.has(first)], [KEPT, false]);
   }
+
+  // Tempo der Maus: sofort zeigen, ausser sie fliegt vorbei
+  const ride = (fields) => [0, 16, 32, 48].map((at) => ({ x: fields * at / 1000, y: 0, at }));
+  check('Maus: Beim Ankommen und beim langsamen Fahren (8 Felder je Sekunde) wird sofort gezeigt, beim Vorbeifliegen (20) nicht',
+    [[], ride(8).slice(0, 1), ride(8), ride(20)].map((trail) => paceOf(trail) < RUSH), [true, true, true, false]);
+  const now = performance.now(), view = (square, rests) => { const one = Object.assign(Object.create(HoverView.prototype), { rested: null, spot: { at: now - rests }, shown: { square, source: 'hover' }, board: () => ({ pieces: new Map([['c6', 1]]) }) }); one.settle(now); return one.anchor; };
+  check('Maus: Die Tafel kehrt zur Figur zurück, auf der die Maus geruht hat, nicht zu einer gestreiften und nicht zu einer, die nicht mehr dasteht', [view('c6', REST_MS), view('c6', REST_MS - 20), view('d6', REST_MS)], ['c6', null, null]);
 
   // Sätze
   const W = (fen, square) => { const { verdict, why } = words(fen, square); return [verdict.label, verdict.sign, verdict.tone, verdict.text, why]; };
